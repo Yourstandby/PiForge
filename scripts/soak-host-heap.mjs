@@ -26,6 +26,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } 
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { nodeChildEnv } from "./lib/node-env.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -107,7 +108,7 @@ function runMeasure(env) {
         "--settle",
         String(settleSeconds),
       ],
-      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+      { env: nodeChildEnv({ ...process.env, ...env }), stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "";
     let err = "";

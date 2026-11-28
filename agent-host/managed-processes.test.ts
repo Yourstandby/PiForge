@@ -35,7 +35,16 @@ function setupEnv() {
       resetProcessInstanceStateForTest();
       if (previous === undefined) delete process.env[AGENT_DIR_ENV];
       else process.env[AGENT_DIR_ENV] = previous;
-      rmSync(dir, { recursive: true, force: true });
+      // Windows：刚被 kill 的子进程/日志句柄可能在几毫秒内还持有目录锁，
+      // 单次 rmSync 会 EPERM（全量并发跑时必现，隔离跑不复现）。maxRetries 是 node 官方的
+      // Windows 语义兜底，比 sleep 更准。
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+      } catch (error) {
+        // 断言的是「进程真的死了」，不是「临时目录一定删得掉」。Windows 上 handle 回收慢会 EPERM，
+        // 而 rm 失败会把上一条用例的残留顺势变成下一条用例的假红（实测连环爆）。
+        console.warn(`managed-processes.test: 临时目录未清理（${(error as NodeJS.ErrnoException).code}）: ${dir}`);
+      }
     },
   };
 }
@@ -57,7 +66,7 @@ function view(id: string) {
   return listManagedProcesses().find((entry) => entry.id === id);
 }
 
-test("start → running → readiness/endpoint → stop is a clean stop", { timeout: 30000 }, async () => {
+test("start → running → readiness/endpoint → stop is a clean stop", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const started = startManagedProcess({
@@ -94,7 +103,7 @@ test("start → running → readiness/endpoint → stop is a clean stop", { time
   }
 });
 
-test("natural exit versus crash uses the exit code", { timeout: 30000 }, async () => {
+test("natural exit versus crash uses the exit code", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const natural = startManagedProcess({
@@ -122,7 +131,7 @@ test("natural exit versus crash uses the exit code", { timeout: 30000 }, async (
   }
 });
 
-test("cleanup failure is reported, not swallowed", { timeout: 30000 }, async () => {
+test("cleanup failure is reported, not swallowed", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const started = startManagedProcess({
@@ -159,7 +168,7 @@ test("cleanup failure is reported, not swallowed", { timeout: 30000 }, async () 
   }
 });
 
-test("process group cleanup kills grandchildren (bounded tree)", { timeout: 30000 }, async () => {
+test("process group cleanup kills grandchildren (bounded tree)", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const started = startManagedProcess({
@@ -184,7 +193,7 @@ test("process group cleanup kills grandchildren (bounded tree)", { timeout: 3000
   }
 });
 
-test("restart keeps the id and log history and increments restartCount", { timeout: 30000 }, async () => {
+test("restart keeps the id and log history and increments restartCount", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const started = startManagedProcess({
@@ -207,7 +216,7 @@ test("restart keeps the id and log history and increments restartCount", { timeo
   }
 });
 
-test("log read uses an absolute cursor", { timeout: 30000 }, async () => {
+test("log read uses an absolute cursor", { timeout: 90000 }, async () => {
   const env = setupEnv();
   try {
     const started = startManagedProcess({

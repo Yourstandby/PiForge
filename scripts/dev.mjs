@@ -9,6 +9,7 @@
  */
 import { spawn } from "node:child_process";
 import { spawnNodeHost } from "./lib/host-spawn.mjs";
+import { ensureHeapFloor, nodeChildEnv } from "./lib/node-env.mjs";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,10 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hostEntry = path.join(repoRoot, "agent-host", "dist", "agent-host", "index.js");
 const nextBin = path.join(repoRoot, "node_modules", "next", "dist", "bin", "next");
+// 自己也可能被宿主塞进小堆（next dev 要编译整棵树）：不够就带大堆重开一次。
+const floor = ensureHeapFloor();
+if (floor.restarted) process.exit(floor.status ?? 1);
+
 const port = process.env.PORT?.trim() || "30141";
 const HOST_READY_TIMEOUT_MS = 10_000;
 
@@ -117,12 +122,12 @@ function waitForHostReady(child) {
 }
 
 function startNext(hostReady) {
-  const env = {
+  const env = nodeChildEnv({
     ...process.env,
     NODE_ENV: process.env.NODE_ENV ?? "development",
     PORT: port,
     NEXT_TELEMETRY_DISABLED: "1",
-  };
+  });
   if (hostReady) {
     env.PIFORGE_AGENT_ENDPOINT = endpoint;
     env.PIFORGE_AGENT_TOKEN = token;

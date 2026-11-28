@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { nodeChildEnv } from "./lib/node-env.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptsDir, "..");
@@ -102,7 +103,7 @@ const uiBridge = spawnSync(
   {
     cwd: projectRoot,
     stdio: "inherit",
-    env: { ...process.env, PIFORGE_HOST_ENTRY: hostEntry },
+    env: nodeChildEnv({ ...process.env, PIFORGE_HOST_ENTRY: hostEntry }),
     windowsHide: true,
   },
 );

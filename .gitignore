@@ -82,3 +82,13 @@ tmp/
 
 # docs screenshot probe scratch (临时截图，不提交)
 /docs/assets/_probe/
+
+# 并行构建隔离（PIFORGE_BUILD_TAG）：产物各自独立，见 docs/parallel-agents.md
+/out-*/
+/.next-*/
+/.next-static-*/
+/agent-host/dist-*/
+/agent-host/bundle-*/
+
+# 并行会话的路径所有权声明（本地约定，不入库）
+/.pi/

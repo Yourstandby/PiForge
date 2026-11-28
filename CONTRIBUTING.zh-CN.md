@@ -69,3 +69,40 @@ docs: refresh README for v0.1.0
 ## 协议
 
 贡献即表示你同意以项目的 **MIT License** 发布你的代码。详见 [`LICENSE`](./LICENSE)。
+
+## 验证（唯一入口）
+
+一个入口，命令定义集中在 `scripts/lib/verify-steps.mjs`，CI 与本地不会漂移：
+
+```bash
+npm run verify -- --fast         # 保存前：lint + tsc + SDK 边界
+npm run verify -- --changed      # 默认：只跑改动相关
+npm run verify -- --full         # 合并前：全量测试 + agent-host 构建 + 冒烟
+npm run verify -- --precommit    # 并行会话：越界检查 + 快速验证
+```
+
+`--json` 输出机器可读结果（进度行全部走 stderr，可直接 `| jq .`）；`--verbose` 实时流式输出长步骤。
+每次运行的耗时追加到 `docs/measurements/verify-trend.csv`。
+
+### 提交闸门（每个 clone 一次）
+
+```bash
+npm run setup:hooks    # git config core.hooksPath .githooks
+```
+
+之后每次 `git commit` 会自动跑 `verify --precommit`：越界检查 + lint + tsc + 改动相关测试。
+确需跳过用 `git commit --no-verify`。
+
+并行会话与子 agent 必须先声明路径所有权，见 `docs/parallel-agents.md`
+（路径所有权、deny 红线、400/800 行预算、`PIFORGE_BUILD_TAG` 并行构建）。
+
+### 堆上限（别自己剥 NODE_OPTIONS）
+
+有些宿主（含 PiForge 驱动的 pi）会给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，
+于是裸跑 `tsc` / `next build` / 全量 `node --test` 会 `FATAL ERROR: Reached heap limit`（exit 134），
+而 CI 不设 → 「本地红、线上绿」。约定：
+
+- 重活走 `npm run *`，仓库根 `.npmrc` 已给 6144MB；
+- 新脚本 spawn node 子进程必须用 `scripts/lib/node-env.mjs` 的 `nodeChildEnv()`；
+- 覆盖默认值用 `PIFORGE_HEAP_MB`（或 `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`）；
+- `npm run check:node-env`（verify 每档位第一步）会拦回退。

@@ -22,10 +22,12 @@ import { builtinModules } from "node:module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { buildDirs } from "./lib/build-dirs.mjs";
 
 const projectRoot = process.cwd();
-const entry = path.join(projectRoot, "agent-host", "dist", "agent-host", "index.js");
-const outDir = path.join(projectRoot, "agent-host", "bundle");
+const dirs = buildDirs(projectRoot);
+const entry = path.join(dirs.agentHostDist, "agent-host", "index.js");
+const outDir = dirs.agentHostBundle;
 const outfile = path.join(outDir, "host.mjs");
 
 /** SDK 里通过 `new URL(..., import.meta.url)` 定位的资源文件（打包后必须并排放）。 */

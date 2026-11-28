@@ -37,18 +37,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-
-      - name: SDK adapter boundary
-        run: npm run check:sdk-imports
-
-      - name: Test
-        timeout-minutes: 5
-        run: npm test
+      # 单点真相：命令定义在 scripts/lib/verify-steps.mjs，本地 npm run verify 用同一份。
+      - name: Verify (lint · typecheck · sdk-imports · test)
+        timeout-minutes: 10
+        run: node scripts/verify.mjs --ci
 
   token-guards:
     name: token guards (prefix · cache · dedupe)
@@ -70,37 +62,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build agent host
-        run: npm run build:agent-host
-
-      # 打包版 Host 默认跑单文件 bundle；Pi SDK 靠 `PI_BUNDLED_NODE` define 判断
-      # “自己被打包过”，否则按 bundle 路径算 alias 加载用户扩展会静默失败。
-      # 这条在 2026-10-25 之前只由 macOS 的 dist 脚本覆盖，这里提前到 CI。
-      - name: Extension UI bridge on bundled host
-        timeout-minutes: 5
-        run: npm run bundle:agent-host && npm run smoke:extension-ui-bundled
-
-      # 静态前缀 ≤7200、稳定段命中率 ≥90%、每轮新增 token 中位数 ≤200、
-      # transcript 字段白名单、按需域激活 + 前缀棘轮（两种配置）。
-      - name: Prefix / cache / transcript guards
-        timeout-minutes: 10
-        run: npm run smoke:prefix-budget
-
-      # 工具结果去重 A/B：命中 ≥1、错误原样、请求体下降。
-      - name: Tool-result dedupe A/B
-        timeout-minutes: 10
-        run: npm run measure:increment
-
-      # 真实模型会话（需要仓库 secret DEEPSEEK_API_KEY；没有就跳过并说明）。
-      - name: Real 30-turn session (skips without secret)
-        id: long_session
-        if: ${{ env.DEEPSEEK_API_KEY != '' }}
-        timeout-minutes: 25
-        run: npm run measure:long-session
-
-      - name: Note when the real-session guard was skipped
-        if: ${{ env.DEEPSEEK_API_KEY == '' }}
-        run: echo "::notice::DEEPSEEK_API_KEY not configured — skipping measure:long-session"
+      # 单点真相：agent-host 打包 + token 护栏 + 真实会话都在 ci-full 档位里；
+      # 没有 DEEPSEEK_API_KEY 时 measure-long-session 自动跳过（不再手写 if）。
+      - name: Verify (agent-host · token guards)
+        timeout-minutes: 45
+        run: node scripts/verify.mjs --ci-full
 
   build:
     name: build (next.js)

@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { nodeChildEnv } from "./lib/node-env.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(scriptsDir, "..");
@@ -69,7 +70,7 @@ try {
   const result = spawnSync(process.execPath, [path.join(scriptsDir, "smoke-extension-ui-bridge.mjs")], {
     cwd: projectRoot,
     stdio: "inherit",
-    env: { ...process.env, PIFORGE_HOST_ENTRY: path.join(hostDir, "index.js") },
+    env: nodeChildEnv({ ...process.env, PIFORGE_HOST_ENTRY: path.join(hostDir, "index.js") }),
     windowsHide: true,
   });
   if (result.error) {

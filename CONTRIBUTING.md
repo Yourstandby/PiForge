@@ -69,3 +69,42 @@ docs: refresh README for v0.1.0
 ## License
 
 By contributing you agree to release your code under the project's **MIT License**. See [`LICENSE`](./LICENSE).
+
+## Verifying a change
+
+One entry point. Every command below runs the same step definitions (`scripts/lib/verify-steps.mjs`),
+so CI and your machine can not drift apart:
+
+```bash
+npm run verify -- --fast         # before saving: lint + tsc + SDK boundary
+npm run verify -- --changed      # default: only what your diff touches
+npm run verify -- --full         # before merging: full tests + agent-host build + smoke
+npm run verify -- --precommit    # parallel sessions: scope check + quick verify
+```
+
+`--json` prints machine-readable results (all progress goes to stderr, so `| jq .` works);
+`--verbose` streams long steps instead of waiting silently.
+Per-run timings are appended to `docs/measurements/verify-trend.csv`.
+
+### Commit gate (one-time per clone)
+
+```bash
+npm run setup:hooks    # git config core.hooksPath .githooks
+```
+
+After that every `git commit` runs `verify --precommit`: scope check + lint + tsc + affected tests.
+Use `git commit --no-verify` only when you know why.
+
+Parallel sessions and sub-agents must declare path ownership first — see
+`docs/parallel-agents.md` (ownership, deny list, 400/800 line budget, `PIFORGE_BUILD_TAG`).
+
+### Node heap floor (do not strip NODE_OPTIONS)
+
+Some hosts (including pi, which PiForge drives) set `NODE_OPTIONS=--max-old-space-size=192`
+for child processes, so a bare `tsc` / `next build` / full `node --test` dies with
+`FATAL ERROR: Reached heap limit` (exit 134) while CI stays green. Conventions:
+
+- run heavy work through `npm run *`; the repo `.npmrc` already sets 6144MB;
+- new scripts that spawn node must use `nodeChildEnv()` from `scripts/lib/node-env.mjs`;
+- override with `PIFORGE_HEAP_MB` (or `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`);
+- `npm run check:node-env` (first step of every verify profile) guards the floor.

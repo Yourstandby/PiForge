@@ -8,6 +8,10 @@ const eslintConfig = [
       ".next/**",
       // P1-4：静态导出产物与它的构建目录（自动生成，不参与 lint）。
       ".next-static/**",
+      // 并行会话的 tag 产物（PIFORGE_BUILD_TAG=iso-a → out-iso-a/、.next-static-iso-a/）。
+      // 漏掉这两行时，另一个会话正在构建中会让 eslint 撞上"文件刚被删"而整轮崩掉。
+      ".next-static-*/**",
+      "out-*/**",
       "electron/dist/**",
       "agent-host/dist/**",
       // esbuild 单文件 host 产物（~15MB 单行），解析会让 eslint 直接 OOM。
