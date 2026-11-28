@@ -1,5 +1,7 @@
 "use client";
 
+import type { TranslationKey } from "@/lib/i18n";
+
 import { Children, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -69,6 +71,7 @@ function FilePathButton({
   onOpenFile?: OpenFileHandler;
   children: React.ReactNode;
 }) {
+  const { t } = useI18n();
   const resolved = resolveFileReferencePath(reference, cwd);
   if (!resolved || !onOpenFile) return <code className={INLINE_CODE_STATIC}>{children}</code>;
   const line = reference.line;
@@ -76,7 +79,7 @@ function FilePathButton({
     <button
       type="button"
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
-      title={`打开 ${resolved}${line ? `:${line}` : ""}`}
+      title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={INLINE_CODE_CLICKABLE}
     >
       {children}
@@ -180,6 +183,7 @@ function CodeBlock({
   onApply?: (code: string, language?: string) => void;
   applyTargetName?: string | null;
 }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   if (lang === "mermaid") return <MermaidBlock code={code} />;
   const copy = async () => {
@@ -201,22 +205,22 @@ function CodeBlock({
           <button
             type="button"
             onClick={() => void copy()}
-            aria-label={copied ? "已复制代码" : "复制代码"}
+            aria-label={copied ? t("transcript.copiedCode") : t("transcript.copyCode")}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#E8EFFB] hover:text-accent-strong"
           >
             {copied ? <Check size={11} strokeWidth={2.4} /> : <Copy size={11} strokeWidth={1.9} />}
-            {copied ? "已复制" : "复制"}
+            {copied ? t("transcript.copied") : t("transcript.copy")}
           </button>
           {onApply && (
             <button
               type="button"
               onClick={() => onApply(code, lang || undefined)}
-              aria-label={applyTargetName ? `将代码应用到 ${applyTargetName}` : "应用代码"}
-              title={applyTargetName ? `将代码应用到 ${applyTargetName}` : "应用代码到右侧打开的文件"}
+              aria-label={applyTargetName ? t("transcript.applyTo", { name: applyTargetName }) : t("transcript.applyCode")}
+              title={applyTargetName ? t("transcript.applyTo", { name: applyTargetName }) : t("transcript.applyCodeHint")}
               className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#E8EFFB] hover:text-accent-strong"
             >
               <CornerDownLeft size={11} strokeWidth={1.9} />
-              应用
+              {t("transcript.apply")}
             </button>
           )}
         </span>
@@ -231,7 +235,7 @@ function CodeBlock({
             onClick={() => onInsertCode(code, lang)}
             className="rounded px-1.5 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#E8EFFB] hover:text-accent-strong"
           >
-            插入到输入框
+            {t("transcript.insertToInput")}
           </button>
         </div>
       )}
@@ -240,6 +244,7 @@ function CodeBlock({
 }
 
 function MermaidBlock({ code }: { code: string }) {
+  const { t } = useI18n();
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const rawId = useId();
@@ -266,7 +271,7 @@ function MermaidBlock({ code }: { code: string }) {
 
   if (failed) return <CodeBlock code={code} lang="" />;
   if (!svg) {
-    return <p className="mb-3 rounded-lg border border-[#E3E8F2] bg-[#F5F8FD] px-3 py-2 text-[11px] text-ink-faint">正在渲染图表…</p>;
+    return <p className="mb-3 rounded-lg border border-[#E3E8F2] bg-[#F5F8FD] px-3 py-2 text-[11px] text-ink-faint">{t("transcript.renderingChart")}</p>;
   }
   return (
     <div
@@ -282,6 +287,7 @@ function createMarkdownComponents(
   onInsertCode?: InsertCodeHandler,
   onApplyCode?: (code: string, language?: string) => void,
   applyTargetName?: string | null,
+  t?: (key: TranslationKey, values?: Record<string, string | number>) => string,
 ): Components {
   const linkify = (children: React.ReactNode) => (
     <LinkifiedChildren cwd={cwd} onOpenFile={onOpenFile}>{children}</LinkifiedChildren>
@@ -309,7 +315,7 @@ function createMarkdownComponents(
         <button
           type="button"
           onClick={() => onOpenFile(target.path, getFileName(target.path), target.line)}
-          title={`打开 ${target.path}${target.line ? `:${target.line}` : ""}`}
+          title={`${t?.("transcript.open")} ${target.path}${target.line ? `:${target.line}` : ""}`}
           className="inline cursor-pointer font-mono text-accent-strong underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
         >
           {children}
@@ -322,7 +328,7 @@ function createMarkdownComponents(
     const safeHref = /^www\./i.test(href?.trim() ?? "") ? `https://${href!.trim()}` : href;
     if (!safeHref || !SAFE_HREF_SCHEME.test(safeHref.trim())) {
       return (
-        <span className="text-ink-muted" title="不是可跳转的链接">
+        <span className="text-ink-muted" title={t?.("transcript.notALink")}>
           {children}
         </span>
       );
@@ -613,6 +619,7 @@ interface ToolOutputPageView {
 
 /** "查看完整输出" footer with in-card pagination over the persisted log. */
 function PersistedOutputPanel({ output }: { output: PersistedOutputView }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<ToolOutputPageView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -652,10 +659,10 @@ function PersistedOutputPanel({ output }: { output: PersistedOutputView }) {
     <div className="border-t border-[#EDF1F7] bg-[#FBFCFE] px-3 py-1.5">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
         <span className="rounded bg-[#FFF3E0] px-1.5 py-0.5 text-[10px] font-medium text-[#9A5B13]">
-          已截断
+          {t("transcript.truncated")}
         </span>
         <span className="text-ink-muted">
-          完整输出已保存 · {output.lines} 行 / {formatBytes(output.bytes)}
+          {t("transcript.fullOutputSaved", { lines: output.lines, bytes: formatBytes(output.bytes) })}
         </span>
         <span className="hidden font-mono text-[10px] text-ink-faint sm:inline">tool_history_get</span>
         <button
@@ -664,20 +671,24 @@ function PersistedOutputPanel({ output }: { output: PersistedOutputView }) {
           aria-expanded={open}
           className="ml-auto shrink-0 rounded-md border border-border bg-white px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
-          {open ? "收起完整输出" : "查看完整输出"}
+          {open ? t("transcript.collapseOutput") : t("transcript.expandOutput")}
         </button>
       </div>
       {open && (
         <div className="mt-1.5 overflow-hidden rounded-md border border-[#E3E8F2] bg-white">
           {loading && !page ? (
-            <p className="px-2 py-2 text-[11px] text-ink-faint">加载中…</p>
+            <p className="px-2 py-2 text-[11px] text-ink-faint">{t("common.loading")}</p>
           ) : error ? (
             <p className="px-2 py-2 text-[11px] text-[#B0443C]">{error}</p>
           ) : page ? (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-[#EDF1F7] px-2 py-1 text-[10.5px] text-ink-faint">
                 <span className="tabular-nums">
-                  第 {page.offset + 1}–{page.offset + lineCount} 行 / 共 {page.totalLines} 行
+                  {t("transcript.outputRange", {
+                    from: page.offset + 1,
+                    to: page.offset + lineCount,
+                    total: page.totalLines,
+                  })}
                 </span>
                 <span className="flex items-center gap-1">
                   <button
@@ -686,7 +697,7 @@ function PersistedOutputPanel({ output }: { output: PersistedOutputView }) {
                     disabled={loading || page.offset <= 0}
                     className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
                   >
-                    上一页
+                    {t("transcript.prevPage")}
                   </button>
                   <button
                     type="button"
@@ -694,12 +705,12 @@ function PersistedOutputPanel({ output }: { output: PersistedOutputView }) {
                     disabled={loading || !page.hasMore}
                     className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
                   >
-                    下一页
+                    {t("transcript.nextPage")}
                   </button>
                 </span>
               </div>
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all px-2 py-1.5 font-mono text-[10.5px] leading-4 text-ink-soft">
-                {page.text || "（空）"}
+                {page.text || t("transcript.empty")}
               </pre>
             </>
           ) : null}
@@ -737,25 +748,26 @@ function readSubagentDetails(details: unknown): SubagentDetailsView | null {
   };
 }
 
-const SUBAGENT_STATUS_LABEL: Record<string, string> = {
-  running: "执行中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
+const SUBAGENT_STATUS_LABEL_KEY: Record<string, TranslationKey> = {
+  running: "transcript.status.running",
+  completed: "transcript.status.done",
+  failed: "transcript.status.failed",
+  cancelled: "transcript.status.cancelled",
 };
 
 /** Compact badges for `classify_decision` results (choice / score / bool). */
 function DecisionBadges({ details }: { details: DecisionDetailsView }) {
+  const { t } = useI18n();
   const entries = Object.entries(details.answers);
   const modelLabel = [details.provider, details.model].filter(Boolean).join("/");
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF1F7] bg-[#F7FAFF] px-3 py-1.5">
       <span className="rounded bg-[#EDF3FD] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
-        决策
+        {t("transcript.decision")}
       </span>
       {!details.ok && (
         <span className="rounded-full border border-[#F5D3D3] bg-white px-2 py-0.5 text-[11px] text-[#B0443C]">
-          {details.error ?? "决策失败"}
+          {details.error ?? t("transcript.decisionFailed")}
         </span>
       )}
       {entries.map(([key, answer]) => {
@@ -779,7 +791,8 @@ function DecisionBadges({ details }: { details: DecisionDetailsView }) {
               className="inline-flex items-center gap-1 rounded-full border border-[#D9E5FB] bg-white px-2 py-0.5 text-[11px] text-ink"
             >
               <span>
-                评分 <span className="font-medium">{answer.score ?? "—"}</span>
+                {t("transcript.score")}{" "}
+                <span className="font-medium">{answer.score ?? "—"}</span>
               </span>
               {confidence && <span className="text-ink-faint">{confidence}</span>}
             </span>
@@ -791,7 +804,8 @@ function DecisionBadges({ details }: { details: DecisionDetailsView }) {
             key={key}
             className="inline-flex items-center gap-1 rounded-full border border-[#D9E5FB] bg-white px-2 py-0.5 text-[11px] text-ink"
           >
-            概率 <span className="font-medium">{probability ?? "—"}</span>
+            {t("transcript.probability")}{" "}
+            <span className="font-medium">{probability ?? "—"}</span>
           </span>
         );
       })}
@@ -948,6 +962,7 @@ function NestedToolRow({
   tree: Map<string | null, NestedCall[]>;
   executions?: Record<string, NestedExecutionView>;
 }) {
+  const { t } = useI18n();
   const children = tree.get(call.id) ?? [];
   const live = executions?.[call.id];
   const status = live?.status ?? call.status;
@@ -964,13 +979,13 @@ function NestedToolRow({
         <span className="shrink-0 font-mono text-ink-muted">{call.name}</span>
         {args && <span className="min-w-0 flex-1 truncate font-mono text-ink-faint">{args}</span>}
         {status === "error" ? (
-          <X size={10} strokeWidth={2.5} className="shrink-0 text-[#C2554E]" aria-label="失败" />
+          <X size={10} strokeWidth={2.5} className="shrink-0 text-[#C2554E]" aria-label={t("transcript.status.failed")} />
         ) : status === "unfinished" || status === "running" ? (
           <span className="shrink-0 text-[10px] text-ink-faint">
-            {status === "running" ? "运行中" : "未完成"}
+            {status === "running" ? t("transcript.status.running") : t("transcript.status.unfinished")}
           </span>
         ) : (
-          <Check size={10} strokeWidth={2.5} className="shrink-0 text-[#3E8A63]" aria-label="完成" />
+          <Check size={10} strokeWidth={2.5} className="shrink-0 text-[#3E8A63]" aria-label={t("transcript.status.done")} />
         )}
         {duration && <span className="shrink-0 tabular-nums text-ink-faint">{duration}</span>}
       </div>
@@ -988,7 +1003,7 @@ function NestedToolRow({
           style={{ paddingLeft: 20 + depth * 12 }}
         >
           <summary className="cursor-pointer select-none hover:text-ink-muted">
-            结果（{output.split("\n").length} 行）
+            {t("transcript.resultLines", { count: output.split("\n").length })}
           </summary>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#F5F8FD] px-2 py-1 font-mono text-[10px] leading-4 text-ink-soft">
             {output}
@@ -1137,6 +1152,7 @@ function ToolCallCard({
   /** 告知父级：用户动过这张卡，自动折叠逻辑要让路。 */
   onUserInteract?: () => void;
 }) {
+  const { t } = useI18n();
   // 手风琴：父级传入 open / onToggleOpen 时完全受控，同一时刻只展开一张卡。
   const isControlled = typeof controlledOpen === "boolean";
   const [internalOpen, setInternalOpen] = useState(() => readStickyOpen(stateKey) ?? defaultExpanded);
@@ -1275,26 +1291,26 @@ function ToolCallCard({
           />
         )}
         <span className="shrink-0 rounded bg-[#EDF3FD] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
-          工具
+          {t("transcript.tool")}
         </span>
         {generatedImage && (
           <span className="shrink-0 rounded bg-[#F1ECFE] px-1.5 py-0.5 text-[10px] font-medium text-[#6D56C1]">
-            生图
+            {t("transcript.image")}
           </span>
         )}
         {name === "spawn_agent" && (
           <span className="shrink-0 rounded bg-[#E8F3FF] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
-            子 Agent
+            {t("transcript.subagent")}
           </span>
         )}
         {decision && (
           <span className="shrink-0 rounded bg-[#EAF7F0] px-1.5 py-0.5 text-[10px] font-medium text-[#2F7A55]">
-            决策
+            {t("transcript.decision")}
           </span>
         )}
         <span className="shrink-0 font-mono text-[11px] text-ink-muted">· {name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-soft">
-          {summary || (running ? "" : "（无参数）")}
+          {summary || (running ? "" : t("transcript.noArgs"))}
           {running && (
             <span className="ml-0.5 animate-pulse text-accent" aria-hidden="true">
               ▍
@@ -1302,7 +1318,7 @@ function ToolCallCard({
           )}
         </span>
         {tree && (
-          <span className="shrink-0 text-[10px] text-ink-faint">{nested?.calls.length} 子调用</span>
+          <span className="shrink-0 text-[10px] text-ink-faint">{t("transcript.subCalls", { count: nested?.calls.length ?? 0 })}</span>
         )}
         {running ? (
           <LiveElapsed clock={clock} stalled={Boolean(stalledRow)} />
@@ -1316,14 +1332,14 @@ function ToolCallCard({
             size={12}
             strokeWidth={2.4}
             className="shrink-0 text-[#C2554E]"
-            aria-label="已标记无进展"
+            aria-label={t("transcript.noProgressMarked")}
           />
         )}
         {result ? (
           result.isError ? (
-            <X size={12} strokeWidth={2.5} className="shrink-0 text-[#C2554E]" aria-label="失败" />
+            <X size={12} strokeWidth={2.5} className="shrink-0 text-[#C2554E]" aria-label={t("transcript.status.failed")} />
           ) : (
-            <Check size={12} strokeWidth={2.5} className="shrink-0 text-[#3E8A63]" aria-label="完成" />
+            <Check size={12} strokeWidth={2.5} className="shrink-0 text-[#3E8A63]" aria-label={t("transcript.status.done")} />
           )
         ) : null}
         {hasDetails && (
@@ -1356,12 +1372,12 @@ function ToolCallCard({
           {spawnPending ? (
             <span className="flex items-center gap-1.5 text-accent-strong">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
-              已启动子 Agent：{spawnName}，正在后台执行…
+              {t("transcript.subagentStarted", { name: spawnName })}
             </span>
           ) : (
             <span className="flex flex-wrap items-center gap-1.5 text-ink-muted">
               <span className="truncate">
-                子 Agent：{subagent?.name ?? spawnName}
+                {t("transcript.subagentNamed", { name: subagent?.name ?? spawnName })}
               </span>
               <span
                 className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-medium ${
@@ -1372,21 +1388,21 @@ function ToolCallCard({
                       : "border-[#D9E5FB] bg-white text-accent-strong"
                 }`}
               >
-                {SUBAGENT_STATUS_LABEL[subagent?.status ?? ""] ?? (subagent?.ok === false ? "失败" : "已完成")}
+                {SUBAGENT_STATUS_LABEL_KEY[subagent?.status ?? ""] ? t(SUBAGENT_STATUS_LABEL_KEY[subagent?.status ?? ""]) : subagent?.ok === false ? t("transcript.status.failed") : t("transcript.status.done")}
               </span>
               {subagent?.status === "completed" && subagent.verified === false && (
                 <span
                   title={subagent.verificationReason}
                   className="rounded-full border border-[#F0E0C2] bg-[#FFF9EE] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6B1F]"
                 >
-                  未验证
+                  {t("transcript.unverified")}
                 </span>
               )}
               {subagent?.durationMs !== undefined && (
                 <span className="tabular-nums text-ink-faint">{formatDuration(subagent.durationMs)}</span>
               )}
               {subagent?.toolCalls !== undefined && (
-                <span className="text-ink-faint">{subagent.toolCalls} 次工具调用</span>
+                <span className="text-ink-faint">{t("transcript.toolCalls", { count: subagent.toolCalls })}</span>
               )}
               {subagent?.error && <span className="truncate text-[#B0443C]">{subagent.error}</span>}
               <button
@@ -1394,7 +1410,7 @@ function ToolCallCard({
                 onClick={() => window.dispatchEvent(new Event("piforge:agents-open"))}
                 className="ml-auto shrink-0 rounded border border-border bg-white px-1.5 py-0.5 text-[10px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
               >
-                查看 Agents
+                {t("transcript.viewAgents")}
               </button>
             </span>
           )}
@@ -1404,8 +1420,8 @@ function ToolCallCard({
         <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF1F7] bg-[#FBF9FF] px-3 py-1.5 text-[11px] text-ink-muted">
           <span className="truncate">
             {generatedImage.ok
-              ? `已生成 ${generatedImage.count ?? resultImages.length} 张图片`
-              : `生成失败：${generatedImage.error ?? "未知错误"}`}
+              ? t("transcript.imageGenerated", { count: generatedImage.count ?? resultImages.length })
+              : t("transcript.imageFailed", { error: generatedImage.error ?? t("transcript.unknownError") })}
           </span>
           <span className="ml-auto shrink-0 font-mono text-[10px] text-ink-faint">
             {[generatedImage.provider, generatedImage.model].filter(Boolean).join("/")}
@@ -1419,7 +1435,7 @@ function ToolCallCard({
             <ClickableImage
               key={index}
               src={src}
-              alt={`工具输出图片 ${index + 1}`}
+              alt={t("transcript.toolImageAlt", { index: index + 1 })}
               className={`${TOOL_IMAGE_SIZE} rounded-md border border-[#E3E8F2] object-contain`}
             />
           ))}
@@ -1432,7 +1448,7 @@ function ToolCallCard({
           {tree && (
             <div className="border-b border-[#EDF1F7] px-1 py-1.5">
               <p className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
-                执行树
+                {t("transcript.executionTree")}
               </p>
               {(tree.get(null) ?? []).map((call) => (
                 <NestedToolRow
@@ -1445,7 +1461,7 @@ function ToolCallCard({
               ))}
               {nested && !nested.complete && (
                 <p className="px-2 pt-1 text-[10px] text-ink-faint">
-                  部分子调用未记录（超出数量或体积上限）
+                  {t("transcript.partialCalls")}
                 </p>
               )}
             </div>
@@ -1453,7 +1469,7 @@ function ToolCallCard({
           {codeDiff && codeDiff.length > 0 && codeDiffStats && (
             <div className="border-b border-[#EDF1F7]">
               <p className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
-                <span>代码改动</span>
+                <span>{t("transcript.codeChanges")}</span>
                 {codeDiffPath && (
                   <span className="min-w-0 truncate font-mono text-[10.5px] normal-case tracking-normal text-ink-muted">
                     {getFileName(codeDiffPath)}
@@ -1478,7 +1494,7 @@ function ToolCallCard({
           {decision && Object.keys(decision.answers).length > 0 && (
             <details className="border-b border-[#EDF1F7] last:border-b-0">
               <summary className="cursor-pointer select-none px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
-                决策结果（JSON）
+                {t("transcript.decisionJson")}
               </summary>
               <pre className="max-h-64 overflow-auto px-3 pb-2 font-mono text-[11.5px] leading-5 text-ink-soft">
                 {JSON.stringify(decision.answers, null, 2)}
@@ -1488,7 +1504,7 @@ function ToolCallCard({
           {hasArgs && (
             <details className="border-b border-[#EDF1F7] last:border-b-0" open={!tree && !output}>
               <summary className="cursor-pointer select-none px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
-                原始输入
+                {t("transcript.rawInput")}
               </summary>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-3 pb-2 font-mono text-[11.5px] leading-5 text-ink-soft">
                 {JSON.stringify(input, null, 2)}
@@ -1498,7 +1514,7 @@ function ToolCallCard({
           {result && (
             <details className="border-[#EDF1F7] last:border-b-0" open={!tree && !hasArgs}>
               <summary className="cursor-pointer select-none px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
-                原始输出{result.isError ? "（失败）" : ""}
+                {t("transcript.rawOutput")}{result.isError ? t("transcript.failedSuffix") : ""}
               </summary>
               <pre
                 ref={outputRef}
@@ -1508,8 +1524,8 @@ function ToolCallCard({
                   (streaming
                     ? typedLiveOutput && typedLiveOutput.trim()
                       ? typedLiveOutput
-                      : "正在执行…"
-                    : "（空）")}
+                      : t("transcript.running")
+                    : t("transcript.empty"))}
                 {streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-accent align-middle" aria-hidden="true" />}
               </pre>
             </details>
@@ -1581,6 +1597,7 @@ function ThinkingSection({
   onFork?: (entryId: string) => void;
   forkingEntryId?: string | null;
 }) {
+  const { t } = useI18n();
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const copyItem = (text: string, index: number) => {
     void (async () => {
@@ -1646,7 +1663,7 @@ function ThinkingSection({
           <BrainCircuit size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
         )}
         <span className={live ? "animate-pulse" : undefined}>
-          {live ? "思考中…" : "思考过程"} · {items.length} 段{open ? "" : "（点击展开）"}
+          {live ? t("transcript.thinkingLive") : t("transcript.thinking")} · {t("transcript.thinkingSegments", { count: items.length })}{open ? "" : t("transcript.clickToExpand")}
         </span>
         {speed !== null && (
           <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
@@ -1683,7 +1700,7 @@ function ThinkingSection({
               <div key={`thinking-${index}`} className="group/think">
                 {tailOnly && (
                   <div className="mb-0.5 text-[10px] text-ink-faint">
-                    …已省略前 {item.text.length - THINKING_LIVE_TAIL} 字（结束后可展开全文）
+                    {t("transcript.thinkingTruncated", { count: item.text.length - THINKING_LIVE_TAIL })}
                   </div>
                 )}
                 <div className="whitespace-pre-wrap break-words text-[12px] leading-6 text-ink-faint">
@@ -1701,7 +1718,7 @@ function ThinkingSection({
                   <button
                     type="button"
                     onClick={() => copyItem(item.text, index)}
-                    title={copiedIndex === index ? "已复制" : "复制这段思考"}
+                    title={copiedIndex === index ? t("transcript.copied") : t("transcript.copyThinking")}
                     className="flex items-center gap-1 rounded-md px-1 py-0.5 text-ink-faint opacity-0 transition-colors hover:bg-[#ECECEF] hover:text-ink focus:opacity-100 group-hover/think:opacity-100"
                   >
                     {copiedIndex === index ? (
@@ -1709,17 +1726,17 @@ function ThinkingSection({
                     ) : (
                       <Copy size={10} strokeWidth={1.9} aria-hidden="true" />
                     )}
-                    {copiedIndex === index ? "已复制" : "复制"}
+                    {copiedIndex === index ? t("transcript.copied") : t("transcript.copy")}
                   </button>
                   {entryId && onBranch && (
                     <button
                       type="button"
                       onClick={() => void onBranch(entryId)}
-                      title="从此消息开启新分支"
+                      title={t("transcript.branchFromHere")}
                       className="flex items-center gap-1 rounded-md px-1 py-0.5 text-ink-faint opacity-0 transition-colors hover:bg-[#ECECEF] hover:text-accent-strong focus:opacity-100 group-hover/think:opacity-100"
                     >
                       <GitBranch size={10} strokeWidth={1.9} aria-hidden="true" />
-                      分支
+                      {t("transcript.branch")}
                     </button>
                   )}
                   {entryId && onFork && (
@@ -1727,7 +1744,7 @@ function ThinkingSection({
                       type="button"
                       onClick={() => onFork(entryId)}
                       disabled={forkingEntryId === entryId}
-                      title={forkingEntryId === entryId ? "正在创建会话…" : "从此处派生新会话"}
+                      title={forkingEntryId === entryId ? t("transcript.creatingSession") : t("transcript.forkFromHere")}
                       className={`flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors disabled:cursor-not-allowed ${
                         forkingEntryId === entryId
                           ? "text-accent opacity-100"
@@ -1735,7 +1752,7 @@ function ThinkingSection({
                       }`}
                     >
                       <GitFork size={10} strokeWidth={1.9} aria-hidden="true" />
-                      {forkingEntryId === entryId ? "创建中…" : "派生"}
+                      {forkingEntryId === entryId ? t("transcript.creating") : t("transcript.fork")}
                     </button>
                   )}
                 </div>
@@ -1852,6 +1869,7 @@ function ToolsSection({
   liveOutputFor?: (toolName: string) => string | undefined;
   stateKey?: string;
 }) {
+  const { t } = useI18n();
   const running = live && !finalStarted;
   // 执行中优先"强制展开"，只有非执行态才回落到用户上次的 sticky 选择
   const [open, setOpen] = useState(() => (live && !finalStarted ? true : readStickyOpen(stateKey) ?? false));
@@ -1931,15 +1949,17 @@ function ToolsSection({
           />
         )}
         <span className={`min-w-0 truncate ${running ? "animate-pulse" : ""}`}>
-          {running ? `正在执行 ${items.length} 个操作` : `已执行 ${items.length} 个操作`}
+          {running ? t("transcript.opsRunning", { count: items.length }) : t("transcript.opsDone", { count: items.length })}
           {running && (
             <span className="ml-0.5 animate-pulse text-accent" aria-hidden="true">
               ▍
             </span>
           )}
           {summary && <span className="ml-1 font-mono text-[10.5px]">({summary})</span>}
-          {failed > 0 && <span className="ml-1 text-[#C2554E]">{failed} 个失败</span>}
-          {!open && "（点击展开）"}
+          {failed > 0 && (
+            <span className="ml-1 text-[#C2554E]">{t("transcript.failedCount", { count: failed })}</span>
+          )}
+          {!open && t("transcript.clickToExpand")}
         </span>
         {speed !== null && (
           <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
@@ -2118,6 +2138,7 @@ function AssistantBlocks({
   onFork?: (entryId: string) => void;
   forkingEntryId?: string | null;
 }) {
+  const { t } = useI18n();
   if (blocks.length === 0) {
     return (
       <>
@@ -2165,7 +2186,7 @@ function AssistantBlocks({
             <ClickableImage
               key={`plain-img-${index}`}
               src={block.src}
-              alt="模型输出图片"
+              alt={t("transcript.modelImageAlt")}
               className={`my-2 ${CHAT_IMAGE_SIZE} rounded-lg border border-[#E3E8F2] object-contain`}
             />
           ) : block.kind === "text" ? (
@@ -2234,7 +2255,7 @@ function AssistantBlocks({
         <div className="mt-2">
           <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-ink-faint">
             <span className="h-1 w-1 rounded-full bg-accent" aria-hidden="true" />
-            最终回复
+            {t("transcript.finalReply")}
           </div>
           <div className="text-[14px] leading-7 text-ink">
             <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
@@ -2358,7 +2379,7 @@ function TurnUsage({
   breakdown,
   billable,
   requests,
-  label = "本次请求",
+  label,
   tone = "muted",
   /** 与同一块里另一行对齐的小数位（不传则按月金额大小自适应）。 */
   decimals,
@@ -2382,6 +2403,7 @@ function TurnUsage({
   decimals?: number;
   locale?: string;
 }) {
+  const { t } = useI18n();
   const parts = breakdown ?? {
     input: usage?.input ?? 0,
     output: usage?.output ?? 0,
@@ -2396,24 +2418,40 @@ function TurnUsage({
   const cost = costOverride ?? usage?.cost?.total ?? 0;
   const money = decimals === undefined ? formatMoney(cost, currencySymbol) : formatMoneyFixed(cost, currencySymbol, decimals);
   const cache = parts.cacheRead + parts.cacheWrite;
-  const scope = tone === "round" ? "本轮全部模型请求（含思考与工具轮次）" : "最后一条回复那一次请求";
+  const scope =
+    tone === "round"
+      ? t("transcript.usageScopeRound")
+      : t("transcript.usageScopeLast");
   const billed = billable && billable > 0 ? billable : null;
   const unit = inputUnitPrice(usage);
   const detail = [
-    `计费 ${billed === null ? "不可用" : fmt(billed)} = 费用 ÷ 未缓存输入单价` +
+    t("transcript.usageBilled", {
+      billed: billed === null ? t("transcript.unavailable") : fmt(billed),
+    }) +
       (unit === null ? "" : `（${unit.toFixed(8)}/token）`) +
-      "；缓存读/写与输出已按各自单价折入。",
-    `实际新增 ${fmt(added)}（输入 ${fmt(parts.input)} + 输出 ${fmt(parts.output)}）· 全量 ${fmt(total)}（缓存命中 ${fmt(cache)}）`,
-    `统计范围 = ${scope}${requests ? `，共 ${requests} 次请求` : ""}`,
+      t("transcript.usageBilledNote"),
+    t("transcript.usageAdded", {
+      added: fmt(added),
+      input: fmt(parts.input),
+      output: fmt(parts.output),
+      total: fmt(total),
+      cache: fmt(cache),
+    }),
+    t("transcript.usageScopeLine", {
+      scope,
+      requests: requests ? t("transcript.usageRequests", { count: requests }) : "",
+    }),
   ].join(" · ");
   return (
     <p
       className={`text-right text-[11px] tabular-nums ${tone === "round" ? "mt-0.5 text-[#2563EB]" : "mt-1.5 text-gray-400"}`}
       title={detail}
     >
-      {label}
-      {requests ? `（${requests} 次请求）` : ""}: {formatTokenCount(billed ?? added)}{" "}
-      {billed === null ? "tokens" : "计费 tokens"}
+      {label ?? t("transcript.usageThis")}
+      {requests ? t("transcript.usageRequests", { count: requests }) : ""}
+      {": "}
+      {formatTokenCount(billed ?? added)}{" "}
+      {billed === null ? "tokens" : t("transcript.billedTokens")}
       {money ? ` · ${money}` : ""}
     </p>
   );
@@ -2438,6 +2476,7 @@ function TurnUsagePair({
   currencySymbol: string;
   locale: string;
 }) {
+  const { t } = useI18n();
   const thisCost = usage?.cost?.total ?? 0;
   // 两行共用位数，但只增不减：谁需要更多位就取谁，本轮的钱永远不会被四舍五入变粗。
   const digits = Math.max(moneyDecimals(thisCost), moneyDecimals(totals?.cost ?? 0));
@@ -2464,7 +2503,7 @@ function TurnUsagePair({
           }}
           billable={totals.billable}
           requests={totals.requests}
-          label="本轮合计"
+          label={t("transcript.usageRoundTotal")}
           tone="round"
           decimals={digits}
           locale={locale}
@@ -2721,6 +2760,7 @@ function TurnRowImpl({
   branchSwitch,
   onSwitchBranch,
 }: TurnRowProps) {
+  const { t } = useI18n();
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
   const renderCountRef = useRef(0);
   useEffect(() => {
@@ -2767,14 +2807,14 @@ function TurnRowImpl({
           {switcher && switcher.total > 1 && (
             <span
               className="flex shrink-0 items-center gap-0.5 rounded-full border border-[#E3E8F2] bg-white px-1 py-0.5 text-[10.5px] text-ink-muted shadow-[0_1px_2px_rgba(17,17,17,0.03)]"
-              aria-label={`分支 ${switcher.index + 1}/${switcher.total}`}
+              aria-label={t("transcript.branchOf", { index: switcher.index + 1, total: switcher.total })}
             >
               <button
                 type="button"
                 onClick={() => onSwitchBranch?.(switcher.targets[switcher.index - 1]?.leafId ?? null)}
                 disabled={switcher.index <= 0}
-                aria-label="上一个分支"
-                title="上一个分支"
+                aria-label={t("transcript.prevBranch")}
+                title={t("transcript.prevBranch")}
                 className="flex h-4 w-4 items-center justify-center rounded-full transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:cursor-default disabled:opacity-30"
               >
                 <ChevronLeft size={11} strokeWidth={2.2} aria-hidden="true" />
@@ -2786,8 +2826,8 @@ function TurnRowImpl({
                 type="button"
                 onClick={() => onSwitchBranch?.(switcher.targets[switcher.index + 1]?.leafId ?? null)}
                 disabled={switcher.index >= switcher.total - 1}
-                aria-label="下一个分支"
-                title="下一个分支"
+                aria-label={t("transcript.nextBranch")}
+                title={t("transcript.nextBranch")}
                 className="flex h-4 w-4 items-center justify-center rounded-full transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:cursor-default disabled:opacity-30"
               >
                 <ChevronRight size={11} strokeWidth={2.2} aria-hidden="true" />
@@ -2799,15 +2839,15 @@ function TurnRowImpl({
               turn.systemNote ? "text-ink-faint" : turn.role === "user" ? "text-accent" : "text-gray-700"
             }`}
           >
-            {turn.systemNote ? "系统提示" : turn.role === "user" ? "你" : "PiForge"}
+            {turn.systemNote ? t("transcript.systemNote") : turn.role === "user" ? t("transcript.you") : "PiForge"}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={() => onCopy(index, turnCopyText(turn))}
-          title={copied ? "已复制" : "复制这段内容"}
-          aria-label={copied ? "已复制" : "复制这段内容"}
+          title={copied ? t("transcript.copied") : t("transcript.copyContent")}
+          aria-label={copied ? t("transcript.copied") : t("transcript.copyContent")}
           className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-faint opacity-0 transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink focus:opacity-100 group-hover:opacity-100"
         >
           {copied ? (
@@ -2815,19 +2855,19 @@ function TurnRowImpl({
           ) : (
             <Copy size={11} strokeWidth={1.9} aria-hidden="true" />
           )}
-          {copied ? "已复制" : "复制"}
+          {copied ? t("transcript.copied") : t("transcript.copy")}
         </button>
         {canBranch && (
           <button
             type="button"
             onClick={() => void onBranch!(entryId!)}
             disabled={busy}
-            title={busy ? "本轮回复结束后才能切分支" : "从此消息开启新分支"}
-            aria-label={busy ? "本轮回复结束后才能切分支" : "从此消息开启新分支"}
+            title={busy ? t("transcript.busyBranch") : t("transcript.branchFromHere")}
+            aria-label={busy ? t("transcript.busyBranch") : t("transcript.branchFromHere")}
             className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-faint opacity-0 transition-colors duration-150 hover:bg-[#ECECEF] hover:text-accent-strong focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-ink-faint"
           >
             <GitBranch size={11} strokeWidth={1.9} aria-hidden="true" />
-            分支
+            {t("transcript.branch")}
           </button>
         )}
         {canFork && (
@@ -2835,8 +2875,8 @@ function TurnRowImpl({
             type="button"
             onClick={() => onFork!(entryId!)}
             disabled={forking || Boolean(busy)}
-            title={forking ? "正在创建会话…" : busy ? "本轮回复结束后才能派生新会话" : "从此处派生新会话"}
-            aria-label={forking ? "正在创建会话" : busy ? "本轮回复结束后才能派生新会话" : "从此处派生新会话"}
+            title={forking ? t("transcript.creatingSession") : busy ? t("transcript.busyFork") : t("transcript.forkFromHere")}
+            aria-label={forking ? t("transcript.creatingSession") : busy ? t("transcript.busyFork") : t("transcript.forkFromHere")}
             className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed ${
               forking
                 ? "text-accent opacity-100"
@@ -2844,7 +2884,7 @@ function TurnRowImpl({
             }`}
           >
             <GitFork size={11} strokeWidth={1.9} aria-hidden="true" />
-            {forking ? "创建中…" : "派生"}
+            {forking ? t("transcript.creating") : t("transcript.fork")}
           </button>
         )}
         </div>
@@ -2866,7 +2906,7 @@ function TurnRowImpl({
                 <ClickableImage
                   key={imageIndex}
                   src={src}
-                  alt={`用户图片 ${imageIndex + 1}`}
+                  alt={t("transcript.userImageAlt", { index: imageIndex + 1 })}
                   // 用户气泡的图片：既限高也不许超出气泡宽度（缺 max-w-full 时
                   // 按高度换算出的大宽度会把气泡撑破、被容器裁成半张）。
                   className={`${CHAT_IMAGE_SIZE} rounded-md border border-[#E7E9EE] object-contain`}
@@ -2911,10 +2951,10 @@ function TurnRowImpl({
             // 用户会以为没发出去又按一次（同一秒冒出两条就是这么来的）。
             <span
               className="flex items-center gap-1 rounded bg-[#F1F7FF] px-1.5 py-0.5 text-accent-strong"
-              title="消息已交给宿主，还在等这一轮接住它"
+              title={t("transcript.deliveryPending")}
             >
               <Loader2 size={9} strokeWidth={2.2} className="animate-spin" aria-hidden="true" />
-              投递中…
+              {t("transcript.delivering")}
             </span>
           )}
           {turn.deliveryFailed && (
@@ -2922,10 +2962,10 @@ function TurnRowImpl({
             // 用户就会一直等一个不会来的回复（「发出去了但没有下一步」）。
             <span
               className="flex items-center gap-1 rounded bg-[#FDF1F1] px-1.5 py-0.5 text-danger"
-              title="宿主没有接收这条消息（会话忙 / 正在重载 / 连接断开），需要重发"
+              title={t("transcript.notDeliveredTitle")}
             >
               <TriangleAlert size={9} strokeWidth={2.2} aria-hidden="true" />
-              未送达
+              {t("transcript.notDelivered")}
             </span>
           )}
         </div>
@@ -3068,12 +3108,12 @@ export function Transcript({
    */
   planCardsEnabled?: boolean;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   /** 中文界面用人民币符号，其余用美元。 */
   const currencySymbol = locale.startsWith("zh") ? "¥" : "$";
   const markdownComponents = useMemo(
-    () => createMarkdownComponents(cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName),
-    [cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName],
+    () => createMarkdownComponents(cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t),
+    [cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t],
   );
   const [copiedTurn, setCopiedTurn] = useState<number | null>(null);
   /** 「已复制」提示的定时器：卸载时必须清掉，否则切会话会遗留一堆待触发的 timer。 */
@@ -3531,7 +3571,7 @@ export function Transcript({
   }, [turns, historyTurns, streamingTurns, start]);
 
   if (turns.length === 0) {
-    return <p className="py-10 text-center text-[13px] text-ink-faint">这段会话还没有可显示的对话</p>;
+    return <p className="py-10 text-center text-[13px] text-ink-faint">{t("transcript.emptyConversation")}</p>;
   }
 
   return (
