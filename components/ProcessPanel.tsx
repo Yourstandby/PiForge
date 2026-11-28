@@ -21,6 +21,8 @@ import type {
   ManagedProcessView,
 } from "@contract/domains/processes";
 import { ErrorNotice } from "./ErrorNotice";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 
 const STATUS_DOT: Record<ManagedProcessStatus, string> = {
   starting: "#B7791F",
@@ -31,13 +33,13 @@ const STATUS_DOT: Record<ManagedProcessStatus, string> = {
   crashed: "#C2554E",
 };
 
-const STATUS_LABEL: Record<ManagedProcessStatus, string> = {
-  starting: "启动中",
-  running: "运行中",
-  stopping: "停止中",
-  stopped: "已停止",
-  exited: "已退出",
-  crashed: "崩溃",
+const STATUS_LABEL_KEYS: Record<ManagedProcessStatus, TranslationKey> = {
+  starting: "process.status.starting",
+  running: "process.status.running",
+  stopping: "process.status.stopping",
+  stopped: "process.status.stopped",
+  exited: "process.status.exited",
+  crashed: "process.status.crashed",
 };
 
 const STATUS_STYLE: Record<ManagedProcessStatus, string> = {
@@ -49,11 +51,11 @@ const STATUS_STYLE: Record<ManagedProcessStatus, string> = {
   crashed: "border-[#F0D5D2] bg-[#FDF6F5] text-[#B0443C]",
 };
 
-const EXIT_REASON_LABEL: Record<ManagedProcessExitReason, string> = {
-  natural: "自然退出",
-  stopped: "被停止",
-  crashed: "异常崩溃",
-  "cleanup-failed": "清理失败",
+const EXIT_REASON_LABEL_KEYS: Record<ManagedProcessExitReason, TranslationKey> = {
+  natural: "process.exitReason.natural",
+  stopped: "process.exitReason.stopped",
+  crashed: "process.exitReason.crashed",
+  "cleanup-failed": "process.exitReason.cleanupFailed",
 };
 
 const RUNNING_STATUSES: ManagedProcessStatus[] = ["starting", "running", "stopping"];
@@ -80,6 +82,7 @@ function ProcessCard({
   onAction: (action: Action, id: string) => void;
   onStdin: (id: string, input: string) => Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const [logsOpen, setLogsOpen] = useState(process.status === "running" && process.logs.length > 0);
   const [stdin, setStdin] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,9 +95,9 @@ function ProcessCard({
   const copyLogs = async () => {
     try {
       await navigator.clipboard.writeText(process.logs.join("\n"));
-      flash("已复制日志");
+      flash(t("process.copied"));
     } catch {
-      flash("复制失败");
+      flash(t("process.copyFailed"));
     }
   };
 
@@ -111,7 +114,11 @@ function ProcessCard({
   const active = RUNNING_STATUSES.includes(process.status);
   const retryCleanup = process.cleanup?.ok === false;
   const readiness =
-    process.readiness === "ready" ? "就绪" : process.readiness === "failed" ? "未就绪" : "等待就绪";
+    process.readiness === "ready"
+      ? t("process.ready")
+      : process.readiness === "failed"
+        ? t("process.notReady")
+        : t("process.waitingReady");
 
   return (
     <div className="mx-1.5 mb-1.5 rounded-lg border border-[#E7E9EE] bg-white px-2.5 py-2 shadow-[0_1px_2px_rgba(17,17,17,0.03)]">
@@ -125,12 +132,12 @@ function ProcessCard({
           {process.name}
         </span>
         <span className="shrink-0 rounded border border-[#E3E8F2] bg-[#F7F8FA] px-1 py-0.5 text-[9px] text-ink-faint">
-          {process.owner === "agent" ? "Agent" : "用户"}
+          {process.owner === "agent" ? "Agent" : t("process.ownerUser")}
         </span>
         <span
           className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-medium ${STATUS_STYLE[process.status]}`}
         >
-          {STATUS_LABEL[process.status]}
+          {t(STATUS_LABEL_KEYS[process.status])}
         </span>
         {active && (
           <span className="shrink-0 text-[9.5px] text-ink-faint" title={`readiness: ${process.readiness}`}>
@@ -148,7 +155,9 @@ function ProcessCard({
           {formatDuration(process.durationMs)}
         </span>
         {process.pid !== null && <span>PID {process.pid}</span>}
-        {process.restartCount > 0 && <span>已重启 {process.restartCount} 次</span>}
+        {process.restartCount > 0 && (
+          <span>{t("process.restarted", { count: process.restartCount })}</span>
+        )}
         {process.exitReason && (
           <span
             className={
@@ -157,7 +166,7 @@ function ProcessCard({
                 : undefined
             }
           >
-            {EXIT_REASON_LABEL[process.exitReason]}
+            {t(EXIT_REASON_LABEL_KEYS[process.exitReason])}
             {process.exitCode !== null && process.exitReason !== "stopped"
               ? ` · code ${process.exitCode}`
               : ""}
@@ -182,8 +191,11 @@ function ProcessCard({
         <p className="mt-1 flex items-start gap-1 rounded bg-[#FDF6F5] px-1.5 py-1 text-[10px] text-[#B0443C]">
           <ShieldAlert size={10} strokeWidth={2} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0">
-            清理失败（{process.cleanup.strategy} · {process.cleanup.attempts} 次）：
-            {process.cleanup.error ?? "进程树可能仍在运行"}
+            {t("process.cleanupFailed", {
+              strategy: process.cleanup.strategy,
+              attempts: process.cleanup.attempts,
+            })}
+            {process.cleanup.error ?? t("process.stillRunning")}
           </span>
         </p>
       )}
@@ -194,12 +206,12 @@ function ProcessCard({
             type="button"
             onClick={() => onAction("stop", process.id)}
             disabled={busy || process.status === "stopping"}
-            title="优雅停止（SIGTERM，超时后升级）"
-            aria-label={`停止 ${process.name}`}
+            title={t("process.stopHint")}
+            aria-label={t("process.stopLabel", { name: process.name })}
             className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#FBEDEC] hover:text-[#B0443C] disabled:opacity-40"
           >
             <Square size={9} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
-            停止
+            {t("process.stop")}
           </button>
         )}
         {(active || retryCleanup) && (
@@ -207,12 +219,18 @@ function ProcessCard({
             type="button"
             onClick={() => onAction("force-stop", process.id)}
             disabled={busy}
-            title={retryCleanup && !active ? "上次清理失败，重试终止进程树" : "强制停止进程树（SIGKILL / taskkill）"}
-            aria-label={`强制停止 ${process.name}`}
+            title={
+              retryCleanup && !active
+                ? t("process.forceStopRetryHint")
+                : t("process.forceStopHint")
+            }
+            aria-label={t("process.forceStopLabel", { name: process.name })}
             className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#FBEDEC] hover:text-[#B0443C] disabled:opacity-40"
           >
             <Zap size={10} strokeWidth={2} aria-hidden="true" />
-            {retryCleanup && !active ? "重试清理" : "强制停止"}
+            {retryCleanup && !active
+              ? t("process.retryCleanup")
+              : t("process.forceStop")}
           </button>
         )}
         {!active && !retryCleanup && (
@@ -220,8 +238,8 @@ function ProcessCard({
             type="button"
             onClick={() => onAction("remove", process.id)}
             disabled={busy}
-            title="移除记录"
-            aria-label={`移除 ${process.name}`}
+            title={t("process.removeHint")}
+            aria-label={t("process.removeLabel", { name: process.name })}
             className="flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
           >
             <Trash2 size={11} strokeWidth={1.75} aria-hidden="true" />
@@ -231,12 +249,12 @@ function ProcessCard({
           type="button"
           onClick={() => onAction("restart", process.id)}
           disabled={busy || process.status === "stopping"}
-          title="重启进程（保留 processId 与日志）"
-          aria-label={`重启 ${process.name}`}
+          title={t("process.restartHint")}
+          aria-label={t("process.restartLabel", { name: process.name })}
           className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
         >
           <RotateCw size={10} strokeWidth={2} aria-hidden="true" />
-          重启
+          {t("process.restart")}
         </button>
       </div>
 
@@ -255,14 +273,17 @@ function ProcessCard({
                 aria-hidden="true"
                 className={logsOpen ? "rotate-180" : ""}
               />
-              输出（共 {process.logLineCount} 行，显示最近 {Math.min(process.logs.length, 80)} 行）
+              {t("process.outputTitle", {
+                total: process.logLineCount,
+                shown: Math.min(process.logs.length, 80),
+              })}
             </button>
             <span className="flex-1" />
             <button
               type="button"
               onClick={() => void copyLogs()}
-              title="复制日志"
-              aria-label={`复制 ${process.name} 的日志`}
+              title={t("process.copyHint")}
+              aria-label={t("process.copyLabel", { name: process.name })}
               className="flex h-5 w-5 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink"
             >
               <Copy size={10} strokeWidth={1.75} />
@@ -270,8 +291,8 @@ function ProcessCard({
             <button
               type="button"
               onClick={exportLogs}
-              title="导出日志"
-              aria-label={`导出 ${process.name} 的日志`}
+              title={t("process.exportHint")}
+              aria-label={t("process.exportLabel", { name: process.name })}
               className="flex h-5 w-5 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink"
             >
               <Download size={10} strokeWidth={1.75} />
@@ -291,22 +312,22 @@ function ProcessCard({
             event.preventDefault();
             if (!stdin.trim()) return;
             const ok = await onStdin(process.id, stdin);
-            flash(ok ? "已发送" : "stdin 已关闭");
+            flash(ok ? t("process.sent") : t("process.stdinClosed"));
             if (ok) setStdin("");
           }}
         >
           <input
             value={stdin}
             onChange={(event) => setStdin(event.target.value)}
-            placeholder="向进程发送一行输入…"
-            aria-label={`向 ${process.name} 发送输入`}
+            placeholder={t("process.stdinPlaceholder")}
+            aria-label={t("process.stdinLabel", { name: process.name })}
             className="h-6 min-w-0 flex-1 rounded-md border border-[#E7E9EE] bg-white px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-accent/50"
           />
           <button
             type="submit"
             disabled={busy || !stdin.trim()}
-            title="发送到 stdin"
-            aria-label="发送到 stdin"
+            title={t("process.stdinSubmit")}
+            aria-label={t("process.stdinSubmit")}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
           >
             <Send size={10} strokeWidth={1.75} />
@@ -319,6 +340,7 @@ function ProcessCard({
 }
 
 export function ProcessPanel() {
+  const { t } = useI18n();
   const [processes, setProcesses] = useState<ManagedProcessView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -396,7 +418,7 @@ export function ProcessPanel() {
       <ErrorNotice
         message={error}
         className="block px-3 py-2 text-[11px] text-danger"
-        fallback={<span className="block px-3 py-2 text-[11px] text-ink-faint">正在等待本地引擎就绪…</span>}
+        fallback={<span className="block px-3 py-2 text-[11px] text-ink-faint">{t("settings.dev.waitingEngine")}</span>}
       />
     );
   }
@@ -407,11 +429,12 @@ export function ProcessPanel() {
         <div className="px-3 py-3 text-[11px] text-ink-faint">
           <p className="flex items-center gap-1">
             <Terminal size={12} strokeWidth={1.75} aria-hidden="true" />
-            还没有后台进程
+            {t("process.emptyTitle")}
           </p>
           <p className="mt-1 leading-5">
-            让 Agent 用 <code className="font-mono text-[10.5px]">run_bg</code> 启动 dev
-            server。受管进程会显示 owner、状态、readiness 与退出原因，可随时停止、强制停止或重启。
+            {t("process.emptyPrefix")}
+            <code className="font-mono text-[10.5px]">run_bg</code>
+            {t("process.emptySuffix")}
           </p>
         </div>
       ) : (
