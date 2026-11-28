@@ -218,7 +218,9 @@ function main() {
     grepImporters,
   };
 
-  console.log(
+  // --json 模式下 stdout 必须是纯 JSON，人类可读的头行走 stderr。
+  const say = flags.has("json") ? console.error : console.log;
+  say(
     `verify: ${profileName} · ${changed.length} 个改动文件` +
       (groups.length > 0 ? ` · 涉及 ${groups.join(", ")}` : "") +
       (withAgentHost ? "" : " · 无 agent-host"),
@@ -241,7 +243,11 @@ function main() {
   const totalMs = ran.reduce((sum, row) => sum + row.ms, 0);
   const summary = `${ran.length - failed.length} passed · ${failed.length} failed · ${(totalMs / 1000).toFixed(1)}s`;
 
-  if (!flags.has("no-record")) recordTrend({ profileName, results, totalMs, ok: failed.length === 0 });
+/** 只有重档位值得进趋势（--changed/--fast 每天跑几十次，只会把文件刷成噪音）。 */
+const RECORD_PROFILES = new Set(["full", "ci", "ci-full", "prod"]);
+  if (!flags.has("no-record") && RECORD_PROFILES.has(profileName)) {
+    recordTrend({ profileName, results, totalMs, ok: failed.length === 0 });
+  }
 
   if (flags.has("json")) {
     console.log(JSON.stringify({ profile: profileName, ok: failed.length === 0, changed, summary, steps: results }, null, 2));
