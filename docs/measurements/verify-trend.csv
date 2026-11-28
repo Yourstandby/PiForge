@@ -9,3 +9,5 @@ timestamp,profile,ok,total_ms,steps
 2026-11-28T13:52:32.035Z,ci-full,0,204451,node-env=336|lint=37783|typecheck=7897|sdk-imports=503|test=157932
 2026-11-28T13:57:04.196Z,ci-full,0,227468,node-env=324|lint=44156|typecheck=8935|sdk-imports=590|test=129347|test-processes=15209|agent-host=10280|bundle-agent-host=3953|smoke-extension-ui-bundled=4864|smoke-prefix-budget=9810
 2026-11-28T14:12:21.521Z,ci-full,1,382154,node-env=295|lint=42097|typecheck=8230|sdk-imports=465|test=121415|test-processes=14391|agent-host=9622|bundle-agent-host=4018|smoke-extension-ui-bundled=4633|smoke-prefix-budget=54430|measure-increment=18641|measure-long-session=103917
+2026-11-28T14:37:51.885Z,full,0,45348,node-env=297|lint=37452|typecheck=7599
+2026-11-28T14:41:29.734Z,full,1,197612,node-env=265|lint=36677|typecheck=7384|sdk-imports=450|test=111173|test-processes=9184|agent-host=5210|smoke-agent-host=27269

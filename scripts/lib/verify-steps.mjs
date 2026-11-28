@@ -181,7 +181,13 @@ export function shouldRunStep(step, groups, { gate = true } = {}) {
  * 实测：16 路并发时它们自己 30s 的用例超时会先爆，随后残留的进程树让下一个用例
  * 的临时目录清理 EPERM（连环假红）。单独串行跑只花十几秒。
  */
-export const SERIAL_TEST_FILES = ["agent-host/managed-processes.test.ts"];
+export const SERIAL_TEST_FILES = [
+  "agent-host/managed-processes.test.ts",
+  // 会真的 git worktree add / 起子进程：16 路并发时 Windows 上 worktree index.lock 抢不到，
+  // 报 "Unable to create .../index.lock: No such file or directory"（实测全量跑红、隔离跑绿）。
+  "lib/git-worktree.test.ts",
+  "scripts/session-checkpoint.test.mjs",
+];
 
 const SOURCE_EXT = /\.(ts|tsx|mjs|cjs|js)$/;
 const TEST_FILE = /\.test\.(ts|tsx|mjs|cjs|js)$/;
@@ -358,9 +364,14 @@ export function stepCommand(step, ctx) {
       });
       if (picked.length === 0) return { skip: "改动没有关联 test（要全量请用 --full）" };
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      // 命中了会真起进程的用例就串行跑，避免它自己超时后拖累后面用例的清理。
-      const pickedConcurrency = picked.some((file) => SERIAL_TEST_FILES.includes(file)) ? ["--test-concurrency=1"] : concurrency;
-      return { argv: [[heap, "--test-reporter=spec", ...pickedConcurrency, ...flags, ...picked]], file: ctx.node };
+      // 命中的用例分成两批：普通用例照常并发，会真起进程/建 worktree 的串行跑。
+      // 不能因为「命中了一个串行用例」就把整批压成串行 —— 那会让 pre-commit 从 20s 变成 10 分钟。
+      const nonSerial = picked.filter((file) => !SERIAL_TEST_FILES.includes(file));
+      const serialPicked = picked.filter((file) => SERIAL_TEST_FILES.includes(file));
+      const chain = [];
+      if (nonSerial.length > 0) chain.push([heap, "--test-reporter=spec", ...concurrency, ...flags, ...nonSerial]);
+      if (serialPicked.length > 0) chain.push([heap, "--test-reporter=spec", "--test-concurrency=1", ...flags, ...serialPicked]);
+      return { argv: chain, file: ctx.node };
     }
     case "script":
       return { argv: [[step.file]], file: ctx.node };

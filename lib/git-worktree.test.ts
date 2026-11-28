@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   createGitWorktree,
+  gitEnv,
   GitWorktreeError,
   type GitWorktreeCleanupTarget,
   removeGitWorktree,
@@ -39,7 +40,7 @@ const realGitRunner: GitRunner = (args, { cwd }) =>
         cwd,
         encoding: "utf8",
         windowsHide: true,
-        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+        env: gitEnv(),
       },
       (error, stdout, stderr) => {
         resolvePromise({
@@ -56,7 +57,7 @@ function runTestGit(args: string[], cwd: string): void {
     cwd,
     stdio: "ignore",
     windowsHide: true,
-    env: { ...process.env, LC_ALL: "C", LANG: "C" },
+    env: gitEnv(),
   });
 }
 
@@ -196,6 +197,7 @@ test("createGitWorktree records ownership that real Git can verify", async () =>
         cwd: repoRoot,
         stdio: "ignore",
         windowsHide: true,
+        env: gitEnv(),
       })
     );
     worktree = undefined;

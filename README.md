@@ -133,6 +133,9 @@ Common scripts:
 | `npm run dist` | Full build (static export + host + Electron + installers + smoke) |
 | `npm run verify` | Single verification entry (`--changed` by default, `--full` as the merge gate) |
 | `npm run setup:hooks` | Install the pre-commit gate (`verify --precommit`) |
+| `npm run checkpoint` | Pin the workspace (tracked + untracked) to `refs/piforge/checkpoints/*`; branch off it with `git worktree` |
+| `npm run session:bundle` | One-file session bundle: transcript + patch + env + reproduce commands (secrets redacted) |
+| `npm run grants -- <bundle>` | Print what that session was allowed to do (paths, hosts, credentials, desktop) |
 | `npm run smoke:agent-host` | Host startup and RPC smoke test |
 | `npm run measure:prefix` | Prefix cache hit-rate measurement |
 

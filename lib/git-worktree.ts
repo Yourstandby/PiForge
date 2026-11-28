@@ -75,6 +75,29 @@ export class GitWorktreeError extends Error {
   }
 }
 
+/**
+ * 给 git 子进程准备环境：剥掉父进程可能带的 GIT_DIR / GIT_INDEX_FILE 等。
+ *
+ * 为什么必须剥：从 git 钩子（pre-commit）里启动时，git 会给子进程注入这些变量，指向
+ * **当前仓库**。我们对用户工作区执行 `git worktree add` 时，git 会按这些变量去错的地方写
+ * index，报 `Unable to create <worktree>/.git/index.lock: No such file or directory`。
+ * 同一个坑在 scripts/session-checkpoint.mjs 也有（那边叫 scrubGitEnv）。
+ */
+const GIT_LOCATION_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_NAMESPACE",
+];
+
+export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env, LC_ALL: "C", LANG: "C" };
+  for (const key of GIT_LOCATION_ENV) delete next[key];
+  return next;
+}
+
 function runGitProcess(args: string[], options: { cwd: string }): Promise<GitCommandResult> {
   return new Promise((resolvePromise, reject) => {
     execFile(
@@ -84,7 +107,7 @@ function runGitProcess(args: string[], options: { cwd: string }): Promise<GitCom
         cwd: options.cwd,
         windowsHide: true,
         encoding: "utf8",
-        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+        env: gitEnv(),
         maxBuffer: 1024 * 1024,
       },
       (error, stdout, stderr) => {

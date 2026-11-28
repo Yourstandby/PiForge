@@ -47,3 +47,23 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Trap: 从 git 钩子里跑的子进程会继承 `GIT_DIR`
+
+`pre-commit` 钩子运行时，git 会给钩子进程设 `GIT_DIR` / `GIT_INDEX_FILE` / `GIT_WORK_TREE`，
+指向**当前仓库**。任何「对一个别的仓库执行 git」的代码（临时测试库、用户工作区、
+`scripts/session-checkpoint.mjs`）如果不剥掉这些变量，就会在错误的仓库里操作，报出误导性的错误：
+
+```
+fatal: Unable to create '<worktree>/.git/index.lock': No such file or directory
+```
+
+修法：spawn git 前统一剥掉这些变量 —— `lib/git-worktree.ts` 的 `gitEnv()`、
+`scripts/session-checkpoint.mjs` 的 `scrubGitEnv()`。两处都已被同一条用例覆盖。
+验证方式不是读代码，而是带着钩子环境跑一遍：
+
+```bash
+GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
+  node --test --test-force-exit --test-concurrency=1 scripts/session-checkpoint.test.mjs
+```
+
