@@ -10,6 +10,12 @@
  * 本文件不启动任何定时器，也不接触 pi 的消息队列；纯函数式状态机，方便单测。
  */
 import type { WatchdogTaskStatus } from "../contract/domains/watchdog.ts";
+import {
+  DEFAULT_WATCHDOG_LOCALE,
+  watchdogListJoin,
+  watchdogText,
+  type WatchdogLocale,
+} from "./watchdog-text.ts";
 
 /** 判定「重复调用」时保留多少次成功签名（够覆盖典型的原地打转）。 */
 const SUCCESS_SIGNATURE_MEMORY = 24;
@@ -211,7 +217,11 @@ function resultText(result: unknown): string {
 }
 
 /** 「疑似阻塞点」：纯推导，给 UI 一句人话，不参与任何判定。 */
-export function describeSuspectedBlocker(task: TaskProgress, now: number): string {
+export function describeSuspectedBlocker(
+  task: TaskProgress,
+  now: number,
+  locale: WatchdogLocale = DEFAULT_WATCHDOG_LOCALE,
+): string {
   const running = task.runningTools;
   if (running.length > 1) {
     const longest = running.reduce((worst, tool) =>
@@ -219,32 +229,52 @@ export function describeSuspectedBlocker(task: TaskProgress, now: number): strin
     );
     const seconds = Math.max(0, Math.round((now - longest.lastOutputAt) / 1000));
     const others = running.filter((tool) => tool !== longest).map((tool) => tool.name);
-    const extra = others.length > 0 ? `（另有 ${others.slice(0, 4).join("、")}）` : "";
-    return `${running.length} 个工具并发执行中，最久的 ${longest.name} 已 ${seconds}s 无输出${extra}`;
+    const extra =
+      others.length > 0
+        ? watchdogText(locale, "blocker.multiExtra", {
+            others: watchdogListJoin(locale, others.slice(0, 4)),
+          })
+        : "";
+    return watchdogText(locale, "blocker.multi", {
+      count: running.length,
+      tool: longest.name,
+      seconds,
+      extra,
+    });
   }
   if (running.length === 1) {
     const tool = running[0]!;
     const seconds = Math.max(0, Math.round((now - tool.lastOutputAt) / 1000));
-    return `工具 ${tool.name} 已执行 ${seconds}s ${
-      tool.hasOutput ? "仍无新的输出增量" : "仍无输出增量"
-    }（可能卡在子进程 / 网络等待）`;
+    return watchdogText(
+      locale,
+      tool.hasOutput ? "blocker.singleWithOutput" : "blocker.singleNoOutput",
+      { tool: tool.name, seconds },
+    );
   }
   if (task.pendingTool) {
     const seconds = task.pendingSince ? Math.max(0, Math.round((now - task.pendingSince) / 1000)) : 0;
-    return `工具 ${task.pendingTool} 已执行 ${seconds}s 仍无输出增量（可能卡在子进程 / 网络等待）`;
+    return watchdogText(locale, "blocker.singleNoOutput", { tool: task.pendingTool, seconds });
   }
   if (task.consecutiveFailures >= 2 && task.lastFailedTool) {
-    const detail = task.lastError ? `，最近错误：${truncate(task.lastError, 120)}` : "";
-    return `${task.lastFailedTool} 连续失败 ${task.consecutiveFailures} 次${detail}`;
+    const detail = task.lastError
+      ? watchdogText(locale, "blocker.lastError", { error: truncate(task.lastError, 120) })
+      : "";
+    return watchdogText(locale, "blocker.failures", {
+      tool: task.lastFailedTool,
+      count: task.consecutiveFailures,
+      detail,
+    });
   }
   if (task.failedAttempts > 0 && task.lastFailedTool) {
-    const detail = task.lastError ? `（${truncate(task.lastError, 120)}）` : "";
-    return `${task.lastFailedTool} 调用失败${detail}，模型可能正在原地重试`;
+    const detail = task.lastError
+      ? watchdogText(locale, "blocker.errorDetail", { error: truncate(task.lastError, 120) })
+      : "";
+    return watchdogText(locale, "blocker.failedCall", { tool: task.lastFailedTool, detail });
   }
   if (task.completedSteps === 0) {
-    return "本任务尚无任何成功动作，可能在等待上游模型响应";
+    return watchdogText(locale, "blocker.noSteps");
   }
-  return "最近无新事件（模型或工具可能已停滞，也可能在等待上游）";
+  return watchdogText(locale, "blocker.idle");
 }
 
 export interface ProgressEvent {

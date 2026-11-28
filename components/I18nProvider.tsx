@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { applyUiScale, readStoredUiScale } from "@/lib/ui-scale";
+import { setWatchdogLocale } from "@/hooks/useWatchdogStatus";
 import {
   DEFAULT_LOCALE,
   LOCALE_STORAGE_KEY,
@@ -73,6 +74,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     if (!hydrated) return DEFAULT_LOCALE;
     return resolveLocale(preference, browserLanguages());
   }, [hydrated, preference, systemRevision]);
+
+  useEffect(() => {
+    // 看门狗面板里的结论 / 阻塞点 / 介入回执是 **Host 生成的句子**：
+    // 把界面语言告诉它（并在变化时重拉一次），英文界面才不会冒出中文句子。
+    setWatchdogLocale(locale);
+  }, [locale]);
 
   useEffect(() => {
     // 恢复上次选择的界面缩放（字号设置）。走 applyUiScale：它同时写 `--ui-zoom`，

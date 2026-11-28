@@ -25,9 +25,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!sessionId) return jsonError(req, 400, "sessionId is required");
 
   let actionType: unknown;
+  let locale: string | undefined;
   try {
-    const body = (await req.json()) as { actionType?: unknown };
+    const body = (await req.json()) as { actionType?: unknown; locale?: unknown };
     actionType = body?.actionType;
+    // 可选：让 Host 用界面语言回执（拒绝原因 / 已受理文案由 Host 出句）。
+    if (typeof body?.locale === "string") locale = body.locale;
   } catch {
     return jsonError(req, 400, "invalid JSON body");
   }
@@ -39,6 +42,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const result = await getAgentHostClient().call("agent.intervene", {
       sessionId,
       actionType,
+      ...(locale ? { locale } : {}),
     });
     return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {

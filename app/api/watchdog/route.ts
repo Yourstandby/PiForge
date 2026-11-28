@@ -15,7 +15,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const requestId = getRequestId(req);
   try {
-    const snapshot = await getAgentHostClient().call("watchdog.status", {});
+    // `locale` 只影响 Host 造的那几句人话（结论 / 疑似阻塞点 / 通知）的语言，
+    // 不改变任何判定与阈值；老客户端不带这个参数时 Host 仍回中文。
+    const locale = new URL(req.url).searchParams.get("locale");
+    const snapshot = await getAgentHostClient().call(
+      "watchdog.status",
+      locale ? { locale } : {},
+    );
     return NextResponse.json(snapshot, {
       headers: { "x-request-id": requestId, "cache-control": "no-store" },
     });

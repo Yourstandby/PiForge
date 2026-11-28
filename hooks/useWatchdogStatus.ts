@@ -16,6 +16,7 @@ import {
   sessionStatusDot,
   stallMsOf,
   type StallView,
+  type WatchdogText,
 } from "../lib/watchdog-view";
 
 /**
@@ -34,6 +35,22 @@ import {
  *   - Host 回报 `enabled: false`（开关关闭）后彻底停止轮询，
  *     行为与没有这个功能时一致。
  */
+/**
+ * 请求 Host 时带的界面语言。
+ *
+ * 结论条（verdict）/ 疑似阻塞点 / 通知 / 介入回执都是 **Host 造的句子**，
+ * 语言必须由 Renderer 声明，否则切到英文后这些句子仍是中文。
+ * 初始值 = `lib/i18n` 的 DEFAULT_LOCALE（en），I18nProvider 挂载后会立刻校正。
+ */
+let locale = "en";
+
+/** 语言变化：记住新值并立刻重拉一次，让 Host 按新语言重新出句。 */
+export function setWatchdogLocale(next: string): void {
+  if (!next || next === locale) return;
+  locale = next;
+  refreshWatchdog();
+}
+
 export interface WatchdogStoreState {
   /** 是否已经成功拿到过一次快照。 */
   ready: boolean;
@@ -120,7 +137,9 @@ async function pollOnce(): Promise<void> {
   if (inFlight) return;
   inFlight = true;
   try {
-    const res = await fetch("/api/watchdog", { cache: "no-store" });
+    const res = await fetch(`/api/watchdog?locale=${encodeURIComponent(locale)}`, {
+      cache: "no-store",
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const snapshot = (await res.json()) as WatchdogSnapshot;
     failures = 0;
@@ -206,10 +225,13 @@ export function useWatchdogNotice(
   );
 }
 
-/** 左侧列表状态灯。 */
-export function useSessionStatusDot(sessionId: string | null | undefined) {
+/** 左侧列表状态灯。文案由调用方传进来的 `t` 出句（词典只在 UI 层）。 */
+export function useSessionStatusDot(
+  sessionId: string | null | undefined,
+  t: WatchdogText,
+) {
   const task = useWatchdogTask(sessionId);
-  return useMemo(() => sessionStatusDot(task), [task]);
+  return useMemo(() => sessionStatusDot(task, t), [task, t]);
 }
 
 /** 本地时钟：让「最后活动: N 秒前」自己跳，不牵动上层的轮询快照。 */
@@ -353,7 +375,7 @@ export async function requestIntervention(
   const res = await fetch(`/api/agent/${encodeURIComponent(sessionId)}/intervene`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actionType }),
+    body: JSON.stringify({ actionType, locale }),
   });
   const data = (await res.json().catch(() => null)) as (InterventionResult & { error?: string }) | null;
   if (!res.ok || !data) {

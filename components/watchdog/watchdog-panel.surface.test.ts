@@ -63,17 +63,17 @@ test("multi-session alarms use one shared red-dot language", () => {
 
   // 左栏：stalled → 红呼吸；running → 蓝色静态；空闲 → 不渲染。
   const tree = read("components/session-sidebar/SessionTree.tsx");
-  assert.match(tree, /useSessionStatusDot\(session\.id\)/);
+  assert.match(tree, /useSessionStatusDot\(session\.id, t\)/);
   assert.match(tree, /<StatusPointer tone=\{statusDot\.tone\} text=\{statusDot\.tooltip\} \/>/);
   assert.equal(tree.includes("sidebar-session-status-dot"), false, "旧 CSS 灯已废弃");
 
   // 悬浮提示：一行小字「系统检测到该任务已停滞 N 秒」，fix 定位避免被 overflow 裁掉。
-  assert.match(dot, /系统检测到该任务已停滞 \$\{task\.idleSeconds\} 秒/);
+  assert.match(dot, /watchdog\.dot\.stalledTooltip/, "提示文案走词典");
   assert.match(dot, /role="tooltip"/);
   assert.match(dot, /pointer-events-none fixed/);
   assert.match(dot, /onMouseEnter/);
   // 标签栏与右栏导航复用同一个红点 → 三处 tooltip 文案天然一致。
-  assert.match(dot, /text=\{stallTooltip\(task\)\}/);
+  assert.match(dot, /text=\{stallTooltip\(task, t\)\}/);
 
   // 中间标签栏：看门狗红灯优先，否则回落到原有活动灯。
   const tabs = read("components/SessionTabBar.tsx");
@@ -90,7 +90,7 @@ test("watchdog panel is the single heavy subscriber and intervenes via RPC", () 
   assert.match(src, /useWatchdogStore\(\)/);
   assert.match(src, /useTicker\(active\)/, "心跳用本地时钟，不额外发请求");
   assert.match(src, /requestIntervention\(sessionId, actionType\)/);
-  assert.match(src, /actionType === "skip"\s*\? "正在发送跳过指令…"/);
+  assert.match(src, /actionType === "skip"\s*\? t\("watchdog\.log\.sendingSkip"\)/);
   // 不允许任何模型直连（fetch 只能打本地 API 路由）。
   assert.equal(/api\/(chat|completions|responses)/.test(src), false);
 });
@@ -98,9 +98,9 @@ test("watchdog panel is the single heavy subscriber and intervenes via RPC", () 
 test("ask is split into a token-cheap brief ask by default", () => {
   const panel = read("components/watchdog/WatchdogPanel.tsx");
   // 默认按钮：极简询问；可选按钮：深度诊断。
-  assert.match(panel, /label=\{pending === "ask_brief" \? "发送中…" : "极简询问"\}/);
+  assert.match(panel, /pending === "ask_brief" \? t\("watchdog\.sending"\) : t\("watchdog\.actionAskBrief"\)/);
   assert.match(panel, /onClick=\{\(\) => void send\("ask_brief"\)\}/);
-  assert.match(panel, /label=\{pending === "ask" \? "发送中…" : "深度诊断"\}/);
+  assert.match(panel, /pending === "ask" \? t\("watchdog\.sending"\) : t\("watchdog\.actionAsk"\)/);
   assert.match(panel, /onClick=\{\(\) => void send\("ask"\)\}/);
   assert.equal(panel.includes("询问原因 (Ask)"), false, "旧的一键长追问已下线");
 
@@ -168,7 +168,7 @@ test("host-side intervention reuses existing queues only", () => {
 test("concurrent tools are aggregated in the panel and tracked per tool-call in the host", () => {
   const panel = read("components/watchdog/WatchdogPanel.tsx");
   assert.match(panel, /const tools = task\?\.tools \?\? \[\]/, "面板必须逐个列出并发工具");
-  assert.match(panel, /toolSummary\(task\)/, "心跳要有「N 个工具执行中」的聚合文案");
+  assert.match(panel, /toolSummary\(task, t\)/, "心跳要有「N 个工具执行中」的聚合文案");
   assert.match(panel, /tool\.overThreshold/, "超阈的工具要单独标红");
   assert.match(panel, /livenessSeconds\(task, now\)/, "最后活动用 liveness 而不是 progress 计时");
 

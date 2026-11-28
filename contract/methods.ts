@@ -381,7 +381,11 @@ export interface AgentHostMethods {
 
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
-    params: Record<string, never>;
+    /**
+     * `locale` 只决定 Host 造的那几句人话（结论条 / 疑似阻塞点 / 通知）的语言，
+     * 不影响任何判定与阈值。缺省时 Host 回中文（老客户端行为不变）。
+     */
+    params: { locale?: string };
     result: WatchdogSnapshot;
   };
   /**
@@ -432,7 +436,7 @@ export interface AgentHostMethods {
    * 复用既有 steer / prompt / follow-up 队列，不新增任何模型直连。
    */
   "agent.intervene": {
-    params: { sessionId: string; actionType: InterventionActionType };
+    params: { sessionId: string; actionType: InterventionActionType; locale?: string };
     result: InterventionResult;
   };
 
