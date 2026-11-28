@@ -1460,6 +1460,12 @@ export const en = {
   "plugin.noPanelSuffix": " to display read-only content here.",
   "plugin.emptyPanel": "(empty panel)",
   "runningTools.title": "Running: {names}",
+  "file.opFailed": "Operation failed (HTTP {status})",
+  "upstream.switchable": "pi core {local} → {latest} can be switched (open Settings to pick a version; upgrade or downgrade)",
+  "upstream.currentOnly": "pi core {local}{note} · click to pick a version",
+  "upstream.noteLatest": " (up to date; older versions can still be restored)",
+  "upstream.noteOffline": " (cannot reach the registry)",
+
 
 
 
@@ -2948,6 +2954,12 @@ export const zhCN: Record<TranslationKey, string> = {
   "plugin.noPanelSuffix": " 在此显示只读内容。",
   "plugin.emptyPanel": "(空面板)",
   "runningTools.title": "正在执行：{names}",
+  "file.opFailed": "操作失败（HTTP {status}）",
+  "upstream.switchable": "pi 核心 {local} → {latest} 可切换（打开设置选版本，升级/降级都行）",
+  "upstream.currentOnly": "pi 核心 {local}{note} · 点击选择版本",
+  "upstream.noteLatest": "（已是最新，也可回退旧版本）",
+  "upstream.noteOffline": "（无法连接 registry）",
+
 
 
 

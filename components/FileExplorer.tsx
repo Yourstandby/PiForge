@@ -602,7 +602,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       });
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;
       if (!res.ok) {
-        setOpError(payload?.error ?? `操作失败（HTTP ${res.status}）`);
+        setOpError(payload?.error ?? t("file.opFailed", { status: res.status }));
         setOpBusy(false);
         return false;
       }
