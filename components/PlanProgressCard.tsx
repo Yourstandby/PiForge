@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useI18n } from "./I18nProvider";
 import { Check, ChevronDown, ListTodo, Loader2, Minus } from "lucide-react";
 import {
   planRemainingSteps,
@@ -43,6 +44,7 @@ export function PlanProgressCard({
   onResume?: () => void;
   onAbandon?: () => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   /** 已完成的分组默认收起：展开列表时先看"还剩什么"，而不是先看成绩单。 */
   const [showDone, setShowDone] = useState(false);
@@ -122,7 +124,7 @@ export function PlanProgressCard({
   return (
     <div
       role="group"
-      aria-label={halted ? "计划进度（未完成）" : "计划进度"}
+      aria-label={halted ? t("plan.ariaHalted") : t("plan.aria")}
       className="flex flex-col gap-1.5 rounded-xl border border-[#E6E8EE] bg-white px-2.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
     >
       <button
@@ -132,19 +134,19 @@ export function PlanProgressCard({
         className="flex items-center gap-1.5 text-left"
       >
         <ListTodo size={13} strokeWidth={1.9} className="shrink-0 text-accent" aria-hidden="true" />
-        <span className="shrink-0 text-[12px] text-ink-soft">计划进度</span>
+        <span className="shrink-0 text-[12px] text-ink-soft">{t("plan.title")}</span>
         <span className="min-w-0 flex-1 truncate text-[12px] text-ink-muted">
           {settlement === "done"
-            ? "已完成"
+            ? t("plan.settledDone")
             : settlement === "dropped"
-              ? "已放弃"
+              ? t("plan.settledDropped")
               : settlement === "partial"
-                ? "已收尾（放弃 " + dropped + " 步）"
+                ? t("plan.settledPartial", { count: dropped })
                 : (current?.title ?? "")}
         </span>
         {halted ? (
           <span className="shrink-0 rounded-[4px] bg-[#FFF4E5] px-1 text-[10.5px] leading-[15px] text-[#9A5B00]">
-            未完成
+            {t("plan.haltedBadge")}
           </span>
         ) : null}
         <span className="shrink-0 font-mono text-[11px] text-ink-faint">
@@ -198,7 +200,7 @@ export function PlanProgressCard({
                   <Check size={9} strokeWidth={3.2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-ink-muted">
-                  已完成 {doneItems.length} 步
+                  {t("plan.doneSteps", { count: doneItems.length })}
                 </span>
                 <ChevronDown
                   size={11}
@@ -221,7 +223,7 @@ export function PlanProgressCard({
       {!approval && canSettle && (
         <div className="flex items-center gap-1.5 pt-0.5">
           <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">
-            还剩 {remaining.length} 步未结算
+            {t("plan.remaining", { count: remaining.length })}
           </span>
           {onResume && (
             <button
@@ -229,7 +231,7 @@ export function PlanProgressCard({
               onClick={onResume}
               className="shrink-0 rounded-md border border-[#D9E5FB] bg-[#F5F9FF] px-2 py-1 text-[11.5px] font-medium text-accent transition-colors hover:bg-[#EAF2FF]"
             >
-              继续执行
+              {t("plan.resume")}
             </button>
           )}
           {onAbandon && (
@@ -238,7 +240,7 @@ export function PlanProgressCard({
               onClick={onAbandon}
               className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
             >
-              放弃剩余
+              {t("plan.abandon")}
             </button>
           )}
         </div>
@@ -252,14 +254,14 @@ export function PlanProgressCard({
             disabled={approval.running}
             className="rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            批准并执行
+            {t("plan.approve")}
           </button>
           <button
             type="button"
             onClick={approval.onDismiss}
             className="rounded-md px-1.5 py-1 text-[11.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
           >
-            拒绝
+            {t("plan.reject")}
           </button>
         </div>
       )}

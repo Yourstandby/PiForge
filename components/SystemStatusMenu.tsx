@@ -11,6 +11,8 @@
  * `UpstreamVersionBadge` 自带 idle 拉取，但只在弹层挂载时才开始 —— 打不开就不查。
  */
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 import { createPortal } from "react-dom";
 import { Activity } from "lucide-react";
 import { useHostHealth, type HostEngineState } from "@/hooks/useHostHealth";
@@ -26,12 +28,12 @@ const DOT_COLOR: Record<HostEngineState, string> = {
   unknown: "#C7CBD3",
 };
 
-const STATE_LABEL: Record<HostEngineState, string> = {
-  ready: "引擎正常",
-  starting: "引擎启动中",
-  reconnecting: "引擎重连中",
-  offline: "引擎离线",
-  unknown: "引擎状态未知",
+const STATE_LABEL_KEY: Record<HostEngineState, TranslationKey> = {
+  ready: "engine.state.ready",
+  starting: "engine.state.starting",
+  reconnecting: "engine.state.reconnecting",
+  offline: "engine.state.offline",
+  unknown: "engine.state.unknown",
 };
 
 function formatUptime(ms: number): string {
@@ -58,6 +60,7 @@ const VIEWPORT_MARGIN = 8;
 
 export const SystemStatusMenu = memo(function SystemStatusMenu() {
   const health = useHostHealth();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -99,7 +102,7 @@ export const SystemStatusMenu = memo(function SystemStatusMenu() {
     );
   }, [open, health.detail, health.state]);
 
-  const label = STATE_LABEL[health.state];
+  const label = t(STATE_LABEL_KEY[health.state]);
   const detail = health.detail;
 
   return (
@@ -110,7 +113,7 @@ export const SystemStatusMenu = memo(function SystemStatusMenu() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        title={`${label} · 查看引擎与核心版本`}
+        title={t("engine.menuTitle", { label })}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -130,7 +133,7 @@ export const SystemStatusMenu = memo(function SystemStatusMenu() {
         <div
           ref={panelRef}
           role="dialog"
-          aria-label="引擎与版本"
+          aria-label={t("engine.panelLabel")}
           style={{
             left: position?.left ?? 0,
             top: position?.top ?? 0,
@@ -139,7 +142,7 @@ export const SystemStatusMenu = memo(function SystemStatusMenu() {
           }}
           className="fixed z-[1000] rounded-xl border border-[#E4E6EB] bg-white p-3 shadow-[0_16px_36px_-12px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.06)] [-webkit-app-region:no-drag]"
         >
-          <div className="text-[10px] font-semibold tracking-[0.02em] text-[#9AA1AC]">后台引擎</div>
+          <div className="text-[10px] font-semibold tracking-[0.02em] text-[#9AA1AC]">{t("engine.host")}</div>
           <div className="mt-1 flex items-center gap-1.5">
             <span
               aria-hidden="true"
@@ -155,17 +158,17 @@ export const SystemStatusMenu = memo(function SystemStatusMenu() {
           {detail && (
             <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#EFF0F3] pt-2">
               <Metric label="PID" value={detail.pid} />
-              <Metric label="运行" value={formatUptime(detail.uptimeMs)} />
-              <Metric label="会话" value={detail.sessions} />
-              <Metric label="进程" value={detail.processes} />
+              <Metric label={t("engine.uptime")} value={formatUptime(detail.uptimeMs)} />
+              <Metric label={t("engine.sessions")} value={detail.sessions} />
+              <Metric label={t("engine.processes")} value={detail.processes} />
             </dl>
           )}
 
           <div className="mt-2 border-t border-[#EFF0F3] pt-2">
-            <div className="text-[10px] font-semibold tracking-[0.02em] text-[#9AA1AC]">核心版本</div>
+            <div className="text-[10px] font-semibold tracking-[0.02em] text-[#9AA1AC]">{t("engine.coreVersion")}</div>
             <div className="mt-1 flex items-center justify-between gap-2">
               <UpstreamVersionBadge />
-              <span className="text-[10px] text-[#B4BAC5]">稳定通道</span>
+              <span className="text-[10px] text-[#B4BAC5]">{t("engine.stableChannel")}</span>
             </div>
           </div>
         </div>,
