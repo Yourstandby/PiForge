@@ -13,6 +13,7 @@ import {
 import type { DevEnvironmentReport } from "@contract/domains/dev-environment";
 import { ModalSurface } from "./ModalSurface";
 import { ErrorNotice } from "./ErrorNotice";
+import { useI18n } from "./I18nProvider";
 
 type Tab = "environment" | "browser";
 
@@ -44,6 +45,7 @@ function Switch({
   disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  const { t } = useI18n();
   return (
     <button
       type="button"
@@ -66,7 +68,7 @@ function Switch({
               : "border-[#D9DDE5] bg-[#ECEEF2] text-ink-muted"
           }`}
         >
-          {checked ? "已开启" : "已关闭"}
+          {checked ? t("settings.dev.switchOn") : t("settings.dev.switchOff")}
         </span>
       </span>
       <span className="text-[11px] leading-4 text-ink-faint">{hint}</span>
@@ -188,6 +190,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
     void savePermissions(browserRead, next);
   };
 
+  const { t } = useI18n();
   const missingRequired = report?.missingRequired ?? [];
 
   return (
@@ -198,12 +201,12 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between border-b border-divider px-4 py-3">
         <h3 id="dev-env-title" className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
           <Terminal size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
-          开发环境
+          {t("settings.dev.title")}
         </h3>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t("common.close")}
           className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
         >
           ✕
@@ -212,8 +215,8 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
 
       <div className="flex shrink-0 items-center gap-1 border-b border-divider px-3 py-2">
         {([
-          { id: "environment" as const, label: "环境检测", icon: <Terminal size={12} strokeWidth={1.9} /> },
-          { id: "browser" as const, label: "浏览器权限", icon: <Globe size={12} strokeWidth={1.9} /> },
+          { id: "environment" as const, label: t("settings.dev.tab.environment"), icon: <Terminal size={12} strokeWidth={1.9} /> },
+          { id: "browser" as const, label: t("settings.dev.tab.browser"), icon: <Globe size={12} strokeWidth={1.9} /> },
         ]).map((item) => (
           <button
             key={item.id}
@@ -238,8 +241,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
           <div className="flex flex-col gap-3">
             <div className="flex items-start justify-between gap-3">
               <p className="text-[12px] leading-5 text-ink-muted">
-                由 Agent Host 直接扫描 PATH，检查 Node、Python、Git、Bash、Bun、jq 等工具是否可用，
-                并显示版本号与可执行文件路径。
+                {t("settings.dev.envDescription")}
               </p>
               <button
                 type="button"
@@ -248,7 +250,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
                 className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
               >
                 <RefreshCw size={11} strokeWidth={2} className={refreshing ? "animate-spin" : undefined} />
-                重新检测
+                {t("settings.dev.recheck")}
               </button>
             </div>
 
@@ -260,19 +262,22 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
 
             {missingRequired.length > 0 && (
               <div className="rounded-lg border border-[#F0D5D2] bg-[#FDF6F5] px-3 py-2 text-[12px] text-[#B0443C]">
-                缺少关键工具：{missingRequired.join("、")}。部分 Agent 工作流（如运行脚本、Git 操作）可能无法执行。
+                {t("settings.dev.missingRequired", {
+                  tools: missingRequired.join(", "),
+                })}
               </div>
             )}
 
             {loading ? (
               <p className="flex items-center gap-1.5 py-6 text-[12px] text-ink-faint">
-                <Loader2 size={12} className="animate-spin" aria-hidden="true" /> 正在检测开发工具…
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" />{" "}
+                {t("settings.dev.detecting")}
               </p>
             ) : error ? (
               <ErrorNotice
                 message={error}
                 className="block py-4 text-[12px] text-danger"
-                fallback={<span className="block py-4 text-[12px] text-ink-faint">正在等待本地引擎就绪…</span>}
+                fallback={<span className="block py-4 text-[12px] text-ink-faint">{t("settings.dev.waitingEngine")}</span>}
               />
             ) : (
               <div className="overflow-hidden rounded-lg border border-border">
@@ -287,10 +292,12 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
                         <span className="font-mono text-[10px] text-ink-faint">{tool.command}</span>
                         {tool.required && (
                           <span className="rounded border border-[#D9E5FB] bg-[#F5F9FF] px-1 py-0.5 text-[9.5px] text-accent-strong">
-                            关键
+                            {t("settings.dev.required")}
                           </span>
                         )}
-                        <Badge ok={tool.found}>{tool.found ? "可用" : "未找到"}</Badge>
+                        <Badge ok={tool.found}>
+                          {tool.found ? t("settings.dev.found") : t("settings.dev.notFound")}
+                        </Badge>
                       </div>
                       {tool.found ? (
                         <>
@@ -305,7 +312,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
                         </>
                       ) : (
                         <span className="text-[11px] text-ink-faint">
-                          {tool.error ?? "未在 PATH 中找到"}；安装后点「重新检测」。
+                          {tool.error ?? t("settings.dev.notInPath")}
                         </span>
                       )}
                     </div>
@@ -317,30 +324,29 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
         ) : (
           <div className="flex flex-col gap-3">
             <p className="text-[12px] leading-5 text-ink-muted">
-              内置浏览器是敏感面：读取页面可能暴露登录态内容，导航会以你的身份访问站点。
-              未开启的能力在 Agent 调用时会弹出确认框，确认后仅对当前会话生效。
+              {t("settings.dev.browserDescription")}
             </p>
             <Switch
-              label="只读：读取网页文本 / 截图"
-              hint="允许 Agent 通过 web_preview 读取当前页面文本，或截取可视区域截图。"
+              label={t("settings.dev.browserRead")}
+              hint={t("settings.dev.browserReadHint")}
               checked={browserRead}
               disabled={!permissionsLoaded}
               onChange={changeBrowserRead}
             />
             <Switch
-              label="允许交互：打开 / 导航浏览器"
-              hint="允许 Agent 在内置浏览器中打开 URL（例如本地 dev server）。输入与点击等写操作仍由用户执行。"
+              label={t("settings.dev.browserInteract")}
+              hint={t("settings.dev.browserInteractHint")}
               checked={browserInteract}
               disabled={!permissionsLoaded}
               onChange={changeBrowserInteract}
             />
             <div className="flex items-center gap-2 rounded-lg bg-[#F7F8FA] px-3 py-2 text-[11px] text-ink-faint">
               <Settings2 size={12} strokeWidth={1.9} className="shrink-0" />
-              权限写入 desktop-settings.json，由 Agent Host 在每次 web_preview 调用前校验。
+              {t("settings.dev.permissionsNote")}
             </div>
             {permissionsSaved && (
               <p role="status" className="text-[12px] text-[#3E8A63]">
-                已保存，立即生效。
+                {t("settings.dev.saved")}
               </p>
             )}
             {error && (
@@ -356,7 +362,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
           onClick={onClose}
           className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
-          关闭
+          {t("common.close")}
         </button>
       </div>
     </ModalSurface>

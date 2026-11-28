@@ -26,6 +26,7 @@ import { PluginsConfig } from "./PluginsConfig";
 import { ApplyCodeModal } from "./ApplyCodeModal";
 import { DevEnvironmentConfig } from "./DevEnvironmentConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
+import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
 import { SceneConfig } from "./SceneConfig";
 import type { FloatingFileTarget } from "./FloatingFileViewer";
@@ -176,6 +177,7 @@ export function Workbench() {
   const [modelsVersion, setModelsVersion] = useState(0);
   // Sidebar refetch trigger (fork / delete / new session).
   const [sessionsVersion, setSessionsVersion] = useState(0);
+  const { t } = useI18n();
   const [settingsModal, setSettingsModal] = useState<SettingsModal>(null);
   // 底栏徽章（SystemStatusMenu）只管展示，真正选版本在设置页：用事件请它开。
   useEffect(() => {
@@ -1183,17 +1185,17 @@ ${fenced}`
             {menuOpen && (
               <div className="material-popover absolute bottom-full left-2 right-2 z-[60] mb-1 rounded-xl p-1.5">
                 {[
-                  { label: "General", hint: "常规：语言、字号、热加载", action: () => setSettingsModal("general") },
-                  { label: "Models", hint: "模型与登录：选择模型、登录账号", action: () => setSettingsModal("models") },
-                  { label: "Auto", hint: "Auto 路由：按任务难度自动选快 / 强模型", action: () => setSettingsModal("auto") },
-                  { label: "Aux", hint: "辅助模型：生图、决策、标题等轻量任务", action: () => setSettingsModal("aux") },
-                  { label: "Scene", hint: "场景：私密模式下只用本地模型", action: () => setSettingsModal("scene") },
-                  { label: "Provider", hint: "自定义 Provider：Ollama、自建网关等", action: () => setSettingsModal("providers") },
-                  { label: "Plugins", hint: "插件管理：启用 / 停用扩展", action: () => setSettingsModal("plugins") },
-                  { label: "Dev", hint: "开发环境与内置浏览器权限", action: () => setSettingsModal("dev") },
-                  { label: "Extensions", hint: "扩展与集成总览", action: () => setSettingsModal("extensions") },
-                  { label: "Skills", hint: "技能安装与管理", action: () => setSettingsModal("skills") },
-                  { label: "Help", hint: "帮助：PiForge 功能总览", action: () => setHelpOpen(true) },
+                  { label: "General", hint: t("settings.menu.generalHint"), action: () => setSettingsModal("general") },
+                  { label: "Models", hint: t("settings.menu.modelsHint"), action: () => setSettingsModal("models") },
+                  { label: "Auto", hint: t("settings.menu.autoHint"), action: () => setSettingsModal("auto") },
+                  { label: "Aux", hint: t("settings.menu.auxHint"), action: () => setSettingsModal("aux") },
+                  { label: "Scene", hint: t("settings.menu.sceneHint"), action: () => setSettingsModal("scene") },
+                  { label: "Provider", hint: t("settings.menu.providerHint"), action: () => setSettingsModal("providers") },
+                  { label: "Plugins", hint: t("settings.menu.pluginsHint"), action: () => setSettingsModal("plugins") },
+                  { label: "Dev", hint: t("settings.menu.devHint"), action: () => setSettingsModal("dev") },
+                  { label: "Extensions", hint: t("settings.menu.extensionsHint"), action: () => setSettingsModal("extensions") },
+                  { label: "Skills", hint: t("settings.menu.skillsHint"), action: () => setSettingsModal("skills") },
+                  { label: "Help", hint: t("settings.menu.helpHint"), action: () => setHelpOpen(true) },
                 ].map((item) => (
                   <button
                     key={item.label}
