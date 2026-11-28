@@ -61,7 +61,7 @@ test("pre-commit 钩子存在且跑 verify --precommit", () => {
  * 所以它的体积直接进 token 预算：每 1KB 中文约 +175 tok。
  * 这条守卫的作用是让「往里塞细节」在提交时就被拦住，而不是三个月后发现 prefix 又超了。
  */
-const AGENTS_MAX_BYTES = 11 * 1024;
+const AGENTS_MAX_BYTES = 8 * 1024;
 
 test("AGENTS.md 体积有上限（它进系统提示，直接吃 token 预算）", () => {
   const bytes = statSync(path.join(repoRoot, "AGENTS.md")).size;

@@ -1,0 +1,49 @@
+# AGENTS.md 的详细笔记（不放系统提示）
+
+这些内容原本写在 `AGENTS.md`，但那个文件会被注入系统提示（实测每 1KB 中文约 +175 tok）。
+挪到这里之后仍可检索，需要时按需读取；`AGENTS.md` 只保留铁律与指针。
+
+---
+
+## 阶段八约束（发布基础设施与 Windows 原生体验）
+
+> 当前进度：v0.5.0 已打包、已打 annotated tag `v0.5.0`，未推送、未发 GitHub Release。
+> 阶段八从第 1 步开始，**每步单独 commit，完成后停下汇报**（设计要点 3 行内 / 测试结果含命令与数字 / 未覆盖边界列点），不一次性写完六步。
+
+1. **自动更新**：`electron-updater`，Main 主导；用户确认后下载；任务结束重启安装；**更新源固定**，不得在运行时切换。
+2. **发布管线**：GitHub Actions 由 `v*` tag 触发；产出 NSIS + ZIP + `latest.yml` + SHA-256；支持 `workflow_dispatch` 预演。
+3. **PowerShell 一等公民**：`pwsh` 7 优先，回退 Windows PowerShell 5.1；强制 UTF-8、正确处理多行与引号，统一 `-NoProfile -NonInteractive`；与受管进程生命周期衔接。
+4. **Sub-Agent 验证护栏**：完成时检查测试证据；无证据标记 `verified: false`，UI 显示"未验证"徽章；默认不强制阻断。
+5. **会话标题与搜索**：首条消息后台生成标题、手动优先、搜索、按日期分组。附带两项会话交互韧性：运行中消息队列（`Enter` 立即 steer / `Alt+Enter` 排队 + 重排）、会话加载 deadline + 单次重试。
+6. **文档与测试**：README + ARCHITECTURE + 全量测试 + packaged smoke（含 Extension UI Bridge `confirm` 弹窗用例，验证 Host 不挂起、Renderer 能正常回传）。
+
+---
+
+## 当前 UI 状态与目录结构
+
+界面已稳定在三栏架构（`components/Workbench.tsx`）：
+
+- **左栏**：`components/SessionSidebar.tsx`（包含搜索、项目分组、历史列表、设置齿轮）。
+- **中栏**：`components/ChatSurface.tsx`（包含 `Transcript` 消息渲染、`Composer` 输入框、`StatusBar` 底部状态）。
+- **右栏**：`components/FilePanel.tsx`（包含 `FileExplorer` 文件树、`FileViewer` 多标签页）。
+- **顶栏**：`components/TitleBar.tsx`（支持 Electron 窗口拖拽）。
+
+> 注：旧的 `MessageView` 等组件已被替代，新代码请统一使用 `Transcript.tsx` 和 `Composer.tsx`。
+
+## 外部参考与指令
+
+- **MCP 工具**：如果 `.codegraph/` 存在，优先用 `codegraph_explore` 查代码，少用 `grep`。
+- **Next.js 提示**：不要凭记忆写 Next.js 代码，版本有 breaking changes，必要时查 `node_modules/next/dist/docs/`。
+- **对标项目**：DLYZZT/pi-desktop（功能密度高）与 Chasen-Liao/pi-agent-desktop（桌面交互细节扎实）。只读其设计意图，不复制代码；尤其不要照搬其 `app/api/` 的 REST 路由形态。
+
+<!-- 本文件由人类维护，AI 修改代码前必须重新阅读本文件。 -->
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
