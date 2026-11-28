@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, RotateCcw } from "lucide
 import { compareVersions, isPrerelease } from "@/lib/version-compare";
 import type { PiCoreVersionList } from "@/lib/upstream-version";
 import { getElectronApi, type PiCoreApi, type PiCoreInstallResult } from "@/lib/electron-api";
+import { useI18n } from "./I18nProvider";
 
 interface PiCoreVersionPickerProps {
   local: string | null;
@@ -25,6 +26,7 @@ const inputClass =
   "rounded-lg border border-divider bg-white px-2 py-1 text-[12px] text-ink outline-none transition-colors focus:border-[#C9D9F2]";
 
 export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCoreVersionPickerProps) {
+  const { t } = useI18n();
   const [api, setApi] = useState<PiCoreApi | null>(null);
   const [list, setList] = useState<PiCoreVersionList | null>(null);
   const [target, setTarget] = useState<string>("");
@@ -82,7 +84,7 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
     if (!api || !effective) return;
     setBusy(true);
     setResult(null);
-    setProgress("正在调用 npm…");
+    setProgress(t("settings.core.picker.callingNpm"));
     try {
       const outcome = await api.install(effective);
       setResult(outcome);
@@ -100,21 +102,21 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
     } finally {
       setBusy(false);
     }
-  }, [api, effective]);
+  }, [api, effective, t]);
 
   const actionLabel = busy
-    ? "安装中…"
+    ? t("settings.core.picker.installing")
     : !current || !effective || direction === 0
-      ? "已是该版本"
+      ? t("settings.core.picker.already")
       : direction > 0
-        ? `升级到 ${effective}`
-        : `降级到 ${effective}`;
+        ? t("settings.core.picker.upgrade", { version: effective })
+        : t("settings.core.picker.downgrade", { version: effective });
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="选择 pi 核心版本"
+          aria-label={t("settings.core.picker.selectLabel")}
           className={inputClass}
           value={effective}
           disabled={busy || versions.length === 0}
@@ -123,13 +125,15 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
             setResult(null);
           }}
         >
-          {versions.length === 0 && <option value="">{current ?? "读取中…"}</option>}
+          {versions.length === 0 && (
+            <option value="">{current ?? t("settings.core.picker.reading")}</option>
+          )}
           {versions.map((version) => (
             <option key={version} value={version}>
               {version}
-              {version === current ? "（当前）" : ""}
-              {version === latest ? "（最新）" : ""}
-              {isPrerelease(version) ? " · 预发布" : ""}
+              {version === current ? t("settings.core.picker.currentTag") : ""}
+              {version === latest ? t("settings.core.picker.latestTag") : ""}
+              {isPrerelease(version) ? t("settings.core.picker.prereleaseTag") : ""}
             </option>
           ))}
         </select>
@@ -138,7 +142,7 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
           type="button"
           onClick={() => void install()}
           disabled={!api || busy || direction === 0}
-          title={api ? actionLabel : "浏览器开发模式无法装包，请用底部命令"}
+          title={api ? actionLabel : t("settings.core.picker.noApiTitle")}
           className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] transition-colors disabled:opacity-50 ${
             direction > 0
               ? "border-[#C9D9F2] bg-[#E8EFFB] text-[#2563EB] hover:bg-[#DCE7F9]"
@@ -163,7 +167,7 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
           disabled={checking || busy}
           className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
         >
-          {checking ? "检查中…" : "刷新版本列表"}
+          {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
         </button>
 
         <label className="flex items-center gap-1 text-[11px] text-ink-faint">
@@ -173,21 +177,29 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
             disabled={busy}
             onChange={(event) => setShowPrerelease(event.target.checked)}
           />
-          显示预发布
+          {t("settings.core.picker.showPrerelease")}
         </label>
       </div>
 
-      {busy && <p className="text-[11px] text-ink-muted">正在安装：{progress ?? "准备中…"}（勿关闭应用）</p>}
+      {busy && (
+        <p className="text-[11px] text-ink-muted">
+          {t("settings.core.picker.progress", {
+            progress: progress ?? t("settings.core.picker.preparing"),
+          })}
+        </p>
+      )}
 
       {result?.ok && (
         <p className="flex items-center gap-1.5 text-[11px] text-[#2563EB]">
-          已装上 {result.installed ?? result.version}，重启后生效。
+          {t("settings.core.picker.installed", {
+            version: result.installed ?? result.version,
+          })}
           <button
             type="button"
             onClick={() => void api?.relaunch()}
             className="rounded-md border border-[#C9D9F2] bg-white px-2 py-0.5 text-[11px] text-[#2563EB] hover:bg-[#E8EFFB]"
           >
-            立即重启
+            {t("settings.core.picker.restartNow")}
           </button>
         </p>
       )}
@@ -205,30 +217,30 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
       {/* 没 npm / 目录只读 / 网络不通时，一键切换装不上 → 直接给完整安装包出口 */}
       {(result?.releaseUrl && !result.ok) ? (
         <p className="text-[11px] leading-4 text-ink-faint">
-          换条路：
+          {t("settings.core.picker.alternative")}
           <a
             href={result.releaseUrl}
             target="_blank"
             rel="noreferrer"
             className="text-[#2563EB] underline decoration-dotted underline-offset-2 hover:text-[#1D4ED8]"
           >
-            下载完整安装包（GitHub Releases）
+            {t("settings.core.picker.downloadRelease")}
           </a>
-          ，覆盖安装后仍保留会话。
+          {t("settings.core.picker.alternativeTail")}
         </p>
       ) : null}
 
       {direction < 0 && !busy && (
         <p className="text-[11px] leading-4 text-ink-faint">
-          降级可回滚到旧核心，但旧版本可能不认新会话格式，建议先为新会话建分支。
+          {t("settings.core.picker.downgradeWarning")}
         </p>
       )}
 
       {!api && (
         <p className="text-[11px] leading-4 text-ink-faint">
-          浏览器开发模式不支持一键切换，请执行：
+          {t("settings.core.picker.browserHint")}
           <code className="ml-1 rounded bg-[#F0F1F4] px-1 py-0.5 text-[11px]">
-            npm install @earendil-works/pi-coding-agent@{effective || "版本号"} --save-exact
+            npm install @earendil-works/pi-coding-agent@{effective || t("settings.core.picker.versionPlaceholder")} --save-exact
           </code>
         </p>
       )}

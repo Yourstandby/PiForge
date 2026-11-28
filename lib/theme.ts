@@ -8,18 +8,20 @@
  * 首屏防闪烁由 `app/layout.tsx` 里的内联脚本负责（在 React 之前跑一次），
  * 之后由 `components/ThemeBoot.tsx` 挂载时再校正并监听系统主题变化。
  */
+import type { TranslationKey } from "./i18n/index.ts";
+
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "pi-theme";
 
 export const THEME_OPTIONS: ReadonlyArray<{
-  label: string;
+  labelKey: TranslationKey;
   value: ThemePreference;
 }> = [
-  { label: "跟随系统", value: "system" },
-  { label: "浅色", value: "light" },
-  { label: "深色", value: "dark" },
+  { labelKey: "settings.theme.system", value: "system" },
+  { labelKey: "settings.theme.light", value: "light" },
+  { labelKey: "settings.theme.dark", value: "dark" },
 ];
 
 export function readStoredTheme(): ThemePreference {

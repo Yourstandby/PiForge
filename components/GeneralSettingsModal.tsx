@@ -12,7 +12,7 @@ import type { OnDemandSource } from "@/lib/domain-tools";
 import { Settings2 } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
 import { useI18n } from "./I18nProvider";
-import type { LocalePreference } from "@/lib/i18n";
+import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
 import { PiCoreVersionPicker } from "./PiCoreVersionPicker";
 import {
@@ -30,39 +30,42 @@ import {
 
 export { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale };
 
-const UI_SCALE_OPTIONS: ReadonlyArray<{ label: string; value: number }> = [
-  { label: "小", value: 0.9 },
-  { label: "标准", value: 1 },
-  { label: "大", value: 1.1 },
+const UI_SCALE_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: number }> = [
+  { labelKey: "settings.uiScale.small", value: 0.9 },
+  { labelKey: "settings.uiScale.standard", value: 1 },
+  { labelKey: "settings.uiScale.large", value: 1.1 },
 ];
 
 const LOCALE_OPTIONS: ReadonlyArray<{
-  label: string;
+  labelKey: TranslationKey;
   value: LocalePreference;
 }> = [
-  { label: "跟随系统", value: "system" },
-  { label: "简体中文", value: "zh-CN" },
-  { label: "English", value: "en" },
+  { labelKey: "language.system", value: "system" },
+  { labelKey: "language.chineseSimplified", value: "zh-CN" },
+  { labelKey: "language.english", value: "en" },
 ];
 
-const THINKING_OPTIONS = [
-  { label: "关闭", value: "off" },
-  { label: "低", value: "low" },
-  { label: "中", value: "medium" },
-  { label: "高", value: "high" },
+const THINKING_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: string }> = [
+  { labelKey: "settings.thinking.off", value: "off" },
+  { labelKey: "settings.thinking.low", value: "low" },
+  { labelKey: "settings.thinking.medium", value: "medium" },
+  { labelKey: "settings.thinking.high", value: "high" },
 ];
 
-const ENTER_OPTIONS = [
-  { label: "立即打断并发送", value: "one-at-a-time" },
-  { label: "排队等待", value: "all" },
+const ENTER_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: string }> = [
+  { labelKey: "settings.enter.interrupt", value: "one-at-a-time" },
+  { labelKey: "settings.enter.queue", value: "all" },
 ];
 
 type ProjectSwitchValue = "inherit" | "on" | "off";
 
-const PROJECT_SWITCH_OPTIONS: Array<{ label: string; value: ProjectSwitchValue }> = [
-  { label: "跟随全局", value: "inherit" },
-  { label: "开", value: "on" },
-  { label: "关", value: "off" },
+const PROJECT_SWITCH_OPTIONS: ReadonlyArray<{
+  labelKey: TranslationKey;
+  value: ProjectSwitchValue;
+}> = [
+  { labelKey: "settings.override.inherit", value: "inherit" },
+  { labelKey: "settings.override.on", value: "on" },
+  { labelKey: "settings.override.off", value: "off" },
 ];
 
 /** 项目级三态覆盖行：null = 跟随全局。 */
@@ -77,18 +80,22 @@ function ProjectOverrideRow({
   disabled?: boolean;
   onChange: (next: boolean | null) => void;
 }) {
+  const { t } = useI18n();
   return (
     <Row
       label={label}
       hint={
         disabled
-          ? "打开一个项目后可用"
-          : "项目级设置优先于上面的全局开关；跟随全局时不给本项目单独设值"
+          ? t("settings.override.unavailable")
+          : t("settings.override.hint")
       }
     >
       <Segmented<ProjectSwitchValue>
         value={value === null ? "inherit" : value ? "on" : "off"}
-        options={PROJECT_SWITCH_OPTIONS}
+        options={PROJECT_SWITCH_OPTIONS.map((option) => ({
+          label: t(option.labelKey),
+          value: option.value,
+        }))}
         disabled={disabled}
         onChange={(next) => onChange(next === "inherit" ? null : next === "on")}
       />
@@ -96,10 +103,10 @@ function ProjectOverrideRow({
   );
 }
 
-const CACHE_WARMING_OPTIONS = [
-  { label: "关闭", value: "off" },
-  { label: "流式期间", value: "streaming" },
-  { label: "空闲时保活", value: "idle" },
+const CACHE_WARMING_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: string }> = [
+  { labelKey: "settings.cacheWarming.off", value: "off" },
+  { labelKey: "settings.cacheWarming.streaming", value: "streaming" },
+  { labelKey: "settings.cacheWarming.idle", value: "idle" },
 ];
 
 /** agent.state 上报的真实缓存保活状态（见 agent-host/cache-warming.ts）。 */
@@ -218,7 +225,7 @@ export function GeneralSettingsModal({
   cwd,
   onClose,
 }: GeneralSettingsModalProps) {
-  const { preference, setPreference } = useI18n();
+  const { t, locale, preference, setPreference } = useI18n();
   const [scale, setScale] = useState(1);
   const [theme, setTheme] = useState<ThemePreference>("system");
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
@@ -537,10 +544,12 @@ export function GeneralSettingsModal({
         );
       }
       await Promise.all(jobs);
-      setNotice("已重新加载扩展与技能");
+      setNotice(t("settings.hotReload.done"));
     } catch (error) {
       setNotice(
-        `重新加载失败：${error instanceof Error ? error.message : String(error)}`,
+        t("settings.hotReload.failed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
       );
     } finally {
       setReloading(false);
@@ -563,59 +572,71 @@ export function GeneralSettingsModal({
             className="text-accent"
             aria-hidden="true"
           />
-          常规
+          {t("settings.general.title")}
         </h3>
         <div className="flex items-center gap-2">
           {saving && (
-            <span className="text-[11px] text-ink-faint">保存中…</span>
+            <span className="text-[11px] text-ink-faint">{t("settings.general.saving")}</span>
           )}
           <button
             type="button"
             onClick={onClose}
             className="rounded-md px-2 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
           >
-            关闭
+            {t("common.close")}
           </button>
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
         <section className="flex flex-col gap-2">
-          <SectionTitle>语言</SectionTitle>
+          <SectionTitle>{t("language.label")}</SectionTitle>
           <Segmented
             value={preference}
-            options={LOCALE_OPTIONS}
+            options={LOCALE_OPTIONS.map((option) => ({
+              label: t(option.labelKey),
+              value: option.value,
+            }))}
             onChange={setPreference}
           />
         </section>
 
         <section className="flex flex-col gap-2">
-          <SectionTitle>界面字号</SectionTitle>
+          <SectionTitle>{t("settings.uiScale.title")}</SectionTitle>
           <Segmented
             value={String(scale)}
             options={UI_SCALE_OPTIONS.map((option) => ({
-              label: option.label,
+              label: t(option.labelKey),
               value: String(option.value),
             }))}
             onChange={(value) => changeScale(Number(value))}
           />
-          <p className="text-[11px] text-ink-faint">即时生效，重启后保持。</p>
+          <p className="text-[11px] text-ink-faint">{t("settings.uiScale.hint")}</p>
         </section>
 
         <section className="flex flex-col gap-1">
-          <SectionTitle>思考与交互</SectionTitle>
-          <Row label="默认思考等级" hint="新会话的默认推理强度">
+          <SectionTitle>{t("settings.thinking.title")}</SectionTitle>
+          <Row
+            label={t("settings.thinking.defaultLevel")}
+            hint={t("settings.thinking.defaultLevelHint")}
+          >
             <Segmented
               value={settings?.defaultThinkingLevel ?? "medium"}
-              options={THINKING_OPTIONS}
+              options={THINKING_OPTIONS.map((option) => ({
+                label: t(option.labelKey),
+                value: option.value,
+              }))}
               disabled={!settings}
               onChange={(value) => void update({ defaultThinkingLevel: value })}
             />
           </Row>
-          <Row label="运行中按 Enter" hint="运行中发消息：打断当前回复还是排队">
+          <Row label={t("settings.enter.label")} hint={t("settings.enter.hint")}>
             <Segmented
               value={settings?.steeringMode ?? "one-at-a-time"}
-              options={ENTER_OPTIONS}
+              options={ENTER_OPTIONS.map((option) => ({
+                label: t(option.labelKey),
+                value: option.value,
+              }))}
               disabled={!settings}
               onChange={(value) => void update({ steeringMode: value })}
             />
@@ -623,30 +644,42 @@ export function GeneralSettingsModal({
         </section>
 
         <section className="flex flex-col gap-1">
-          <SectionTitle>显示</SectionTitle>
+          <SectionTitle>{t("settings.display.title")}</SectionTitle>
           <Row
-            label="夜晚模式"
-            hint="跟随系统，或强制浅色 / 深色（即时生效，重启后保持）"
+            label={t("settings.display.theme")}
+            hint={t("settings.display.themeHint")}
           >
             <Segmented
               value={theme}
-              options={THEME_OPTIONS}
+              options={THEME_OPTIONS.map((option) => ({
+                label: t(option.labelKey),
+                value: option.value,
+              }))}
               onChange={changeTheme}
             />
           </Row>
-          <Row label="隐藏思考过程" hint="折叠块不再展示模型推理内容">
+          <Row
+            label={t("settings.display.hideThinking")}
+            hint={t("settings.display.hideThinkingHint")}
+          >
             <Toggle
               checked={settings?.hideThinkingBlock ?? false}
               onChange={(next) => void update({ hideThinkingBlock: next })}
             />
           </Row>
-          <Row label="显示缓存未命中提示" hint="上下文缓存失效时给出提示">
+          <Row
+            label={t("settings.display.cacheMiss")}
+            hint={t("settings.display.cacheMissHint")}
+          >
             <Toggle
               checked={settings?.showCacheMissNotices ?? false}
               onChange={(next) => void update({ showCacheMissNotices: next })}
             />
           </Row>
-          <Row label="显示图片" hint="工具结果中的图片是否展开显示">
+          <Row
+            label={t("settings.display.images")}
+            hint={t("settings.display.imagesHint")}
+          >
             <Toggle
               checked={settings?.showImages ?? true}
               onChange={(next) => void update({ showImages: next })}
@@ -655,46 +688,70 @@ export function GeneralSettingsModal({
         </section>
 
         <section className="flex flex-col gap-1">
-          <SectionTitle>运行</SectionTitle>
-          <Row label="自动压缩上下文" hint="接近窗口上限时自动总结旧轮次">
+          <SectionTitle>{t("settings.runtime.title")}</SectionTitle>
+          <Row
+            label={t("settings.runtime.compaction")}
+            hint={t("settings.runtime.compactionHint")}
+          >
             <Toggle
               checked={settings?.compactionEnabled ?? true}
               onChange={(next) => void update({ compactionEnabled: next })}
             />
           </Row>
-          <Row label="自动重试" hint="请求失败时按退避策略重试">
+          <Row
+            label={t("settings.runtime.retry")}
+            hint={t("settings.runtime.retryHint")}
+          >
             <Toggle
               checked={settings?.retryEnabled ?? true}
               onChange={(next) => void update({ retryEnabled: next })}
             />
           </Row>
           <Row
-            label="缓存保活"
+            label={t("settings.runtime.cacheWarming")}
             hint={
               cacheWarming
-                ? `生效值 ${cacheWarming.mode} · 当前 ${cacheWarming.state}${
-                    cacheWarming.reason ? `（${cacheWarming.reason}）` : ""
-                  }${cacheWarming.prewarm ? ` · 预热${cacheWarming.prewarm.sent ? "已发" : "跳过"}` : ""}`
-                : "按模型声明的 TTL 重放前缀（maxTokens=1）；换取下一轮更快、更便宜"
+                ? `${t(
+                    cacheWarming.reason
+                      ? "settings.runtime.cacheWarmingStatusReason"
+                      : "settings.runtime.cacheWarmingStatus",
+                    {
+                      mode: cacheWarming.mode,
+                      state: cacheWarming.state,
+                      reason: cacheWarming.reason ?? "",
+                    },
+                  )}${
+                    cacheWarming.prewarm
+                      ? t(
+                          cacheWarming.prewarm.sent
+                            ? "settings.runtime.cacheWarmingPrewarmSent"
+                            : "settings.runtime.cacheWarmingPrewarmSkipped",
+                        )
+                      : ""
+                  }`
+                : t("settings.runtime.cacheWarmingHint")
             }
           >
             <Segmented
               value={settings?.cacheWarming ?? "idle"}
-              options={CACHE_WARMING_OPTIONS}
+              options={CACHE_WARMING_OPTIONS.map((option) => ({
+                label: t(option.labelKey),
+                value: option.value,
+              }))}
               disabled={!settings}
               onChange={(value) => void update({ cacheWarming: value })}
             />
           </Row>
           <Row
-            label="按需工具域"
+            label={t("settings.onDemand.label")}
             hint={
               onDemand
-                ? `${formatOnDemandSummary(onDemand)}${
+                ? `${formatOnDemandSummary(onDemand, locale)}${
                     isSettingsOverriddenByEnv(onDemand.source)
-                      ? "（环境变量生效，设置项暂不生效）"
-                      : "（改动对新建会话生效，当前会话需重新加载）"
+                      ? t("settings.onDemand.overriddenByEnv")
+                      : t("settings.onDemand.newSessions")
                   }`
-                : "勾选的域默认不声明，首次使用时用 tool_search 激活"
+                : t("settings.onDemand.hint")
             }
           >
             <div className="flex flex-wrap gap-1.5">
@@ -708,7 +765,7 @@ export function GeneralSettingsModal({
                     key={option.value}
                     type="button"
                     aria-pressed={checked}
-                    aria-label={option.label}
+                    aria-label={t(option.labelKey)}
                     disabled={disabled}
                     onClick={() =>
                       void saveOnDemand(
@@ -731,27 +788,30 @@ export function GeneralSettingsModal({
               })}
             </div>
           </Row>
-          {onDemand && onDemandWarning(onDemand.saved) && (
+          {onDemand && onDemandWarning(onDemand.saved, locale) && (
             <p className="px-1 text-[11px] leading-4 text-[#B45309]">
-              {onDemandWarning(onDemand.saved)}
+              {onDemandWarning(onDemand.saved, locale)}
             </p>
           )}
           {onDemand &&
             !isSettingsOverriddenByEnv(onDemand.source) &&
             onDemand.saved.length === 0 && (
               <p className="px-1 text-[11px] leading-4 text-ink-muted">
-                没有勾选 = 全部常驻（等价于 PIFORGE_ON_DEMAND_DOMAINS=0）。
+                {t("settings.onDemand.empty")}
               </p>
             )}
-          <Row label="技能命令" hint="把已安装技能注册成斜杠命令">
+          <Row
+            label={t("settings.runtime.skillCommands")}
+            hint={t("settings.runtime.skillCommandsHint")}
+          >
             <Toggle
               checked={settings?.enableSkillCommands ?? false}
               onChange={(next) => void update({ enableSkillCommands: next })}
             />
           </Row>
           <Row
-            label="项目隔离"
-            hint="开启后当前项目只能读写自己目录内的文件，别的项目一律拒绝（默认关）"
+            label={t("settings.runtime.projectIsolation")}
+            hint={t("settings.runtime.projectIsolationHint")}
           >
             <Toggle
               checked={projectIsolation}
@@ -759,8 +819,8 @@ export function GeneralSettingsModal({
             />
           </Row>
           <Row
-            label="读取 AGENTS.md"
-            hint="新会话把 AGENTS.md / CLAUDE.md 注进系统提示词；关掉能省掉这段固定 token（默认开）"
+            label={t("settings.runtime.contextFiles")}
+            hint={t("settings.runtime.contextFilesHint")}
           >
             <Toggle
               checked={contextFilesEnabled}
@@ -768,14 +828,14 @@ export function GeneralSettingsModal({
             />
           </Row>
           <ProjectOverrideRow
-            label="当前项目：AGENTS.md"
+            label={t("settings.runtime.projectContextFiles")}
             value={projectContextFiles}
             disabled={!cwd}
             onChange={(next) => void saveProjectContextFiles(next)}
           />
           <Row
-            label="接续上次会话"
-            hint="新会话注入项目根或 docs/ 下的 HANDOFF.md；没有该文件时不注入任何东西（默认关）"
+            label={t("settings.runtime.handoff")}
+            hint={t("settings.runtime.handoffHint")}
           >
             <Toggle
               checked={handoffEnabled}
@@ -783,14 +843,14 @@ export function GeneralSettingsModal({
             />
           </Row>
           <ProjectOverrideRow
-            label="当前项目：接续"
+            label={t("settings.runtime.projectHandoff")}
             value={projectHandoff}
             disabled={!cwd}
             onChange={(next) => void saveProjectHandoff(next)}
           />
           <Row
-            label="计划进度卡片"
-            hint="输入框上方显示 plan 工具维护的步骤清单；关掉后新会话不再声明 plan 工具（默认开）"
+            label={t("settings.runtime.planProgress")}
+            hint={t("settings.runtime.planProgressHint")}
           >
             <Toggle
               checked={planProgressEnabled}
@@ -798,27 +858,33 @@ export function GeneralSettingsModal({
             />
           </Row>
           <p className="px-1 text-[11px] leading-4 text-ink-faint">
-            切换后新会话生效；已有会话维持原上下文。
+            {t("settings.runtime.newSessionNote")}
           </p>
         </section>
 
         <section className="flex flex-col gap-1">
-          <SectionTitle>pi 核心版本</SectionTitle>
+          <SectionTitle>{t("settings.core.title")}</SectionTitle>
           <Row
-            label={upstream ? `当前 ${upstream.local}` : "当前版本读取中…"}
+            label={
+              upstream
+                ? t("settings.core.current", { version: upstream.local })
+                : t("settings.core.loading")
+            }
             hint={
               upstream?.hasUpdate && upstream.latest
-                ? `上游已发布 ${upstream.latest}；选版本 → 安装 → 重启生效`
+                ? t("settings.core.updateAvailable", {
+                    version: upstream.latest,
+                  })
                 : upstream?.latest
-                  ? `上游最新 ${upstream.latest}（已同步）· 也可以回退到任意旧版本`
-                  : "无法连接 npm registry，仅显示本地版本"
+                  ? t("settings.core.upToDate", { version: upstream.latest })
+                  : t("settings.core.offline")
             }
           >
             <span className="text-[11px] text-ink-faint">
               {checkingUpstream
-                ? "检查中…"
+                ? t("settings.core.checking")
                 : upstream?.hasUpdate
-                  ? "有更新"
+                  ? t("settings.core.hasUpdate")
                   : ""}
             </span>
           </Row>
@@ -831,7 +897,7 @@ export function GeneralSettingsModal({
         </section>
 
         <section className="flex flex-col gap-2">
-          <SectionTitle>热加载</SectionTitle>
+          <SectionTitle>{t("settings.hotReload.title")}</SectionTitle>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -841,14 +907,16 @@ export function GeneralSettingsModal({
               disabled={reloading}
               className="rounded-lg border border-divider px-2.5 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-60"
             >
-              {reloading ? "重新加载中…" : "重新加载扩展与技能"}
+              {reloading
+                ? t("settings.hotReload.reloading")
+                : t("settings.hotReload.action")}
             </button>
             {notice && (
               <span className="text-[11px] text-ink-faint">{notice}</span>
             )}
           </div>
           <p className="text-[11px] text-ink-faint">
-            修改扩展 / SKILL.md 后无需重启：下次发送消息或点此按钮立即生效。
+            {t("settings.hotReload.hint")}
           </p>
         </section>
       </div>
