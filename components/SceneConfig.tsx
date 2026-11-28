@@ -11,8 +11,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, ShieldCheck, ShieldAlert, Sparkles } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
 import { ErrorNotice } from "./ErrorNotice";
+import type { TranslationKey, TranslationValues } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 import {
-  SCENE_LANE_LABELS,
+  SCENE_LANE_LABEL_KEYS,
   SCENE_MODEL_LANES,
   type SceneLaneIssue,
   type SceneModelLane,
@@ -47,7 +49,10 @@ interface SceneResponse {
   draft: { provider: string; modelId: string; profile: SceneProfile } | null;
 }
 
-const laneLabel = (lane: SceneModelLane) => SCENE_LANE_LABELS[lane] ?? lane;
+type Translate = (key: TranslationKey, values?: TranslationValues) => string;
+
+const laneLabel = (lane: SceneModelLane, t: Translate) =>
+  t(SCENE_LANE_LABEL_KEYS[lane]);
 
 function refKey(ref?: { provider: string; modelId: string }): string {
   return ref ? `${ref.provider}:${ref.modelId}` : "";
@@ -62,16 +67,27 @@ function fromKey(key: string): { provider: string; modelId: string } | null {
   return { provider, modelId };
 }
 
-function issueText(issue: SceneLaneIssue): string {
-  const lane = laneLabel(issue.lane);
-  if (issue.reason === "unset") return `${lane}：未指定模型`;
-  if (issue.reason === "unknown-provider") {
-    return `${lane}：Provider「${issue.provider}」找不到地址，无法确认是本地`;
+function issueText(issue: SceneLaneIssue, t: Translate): string {
+  const lane = laneLabel(issue.lane, t);
+  if (issue.reason === "unset") {
+    return t("settings.scene.issue.unset", { lane });
   }
-  return `${lane}：${issue.provider} 走的是云端${issue.baseUrl ? `（${issue.baseUrl}）` : ""}`;
+  if (issue.reason === "unknown-provider") {
+    return t("settings.scene.issue.unknownProvider", {
+      lane,
+      provider: issue.provider ?? "",
+    });
+  }
+  return t(
+    issue.baseUrl
+      ? "settings.scene.issue.cloudWithUrl"
+      : "settings.scene.issue.cloud",
+    { lane, provider: issue.provider ?? "", url: issue.baseUrl ?? "" },
+  );
 }
 
 export function SceneConfig({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
   const [data, setData] = useState<SceneResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<SceneName | null>(null);
@@ -190,12 +206,12 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           ) : (
             <ShieldAlert size={14} strokeWidth={1.8} className="text-ink-muted" aria-hidden="true" />
           )}
-          场景：常规 / 私密
+          {t("settings.scene.title")}
         </h3>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t("common.close")}
           className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
         >
           ✕
@@ -204,23 +220,28 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
 
       <div className="flex flex-col gap-4 px-4 py-4">
         <p className="text-[12px] leading-5 text-ink-muted">
-          私密场景下，所有会外发内容的通道（主对话、Auto 快/强档、生图、决策）强制指向本地或内网
-          Provider，网页读取与浏览器交互一并关闭。任一通道仍指向云端时，切换会被拒绝。
+          {t("settings.scene.description")}
         </p>
 
         {loading ? (
           <p className="flex items-center gap-1.5 text-[12px] text-ink-faint">
-            <Loader2 size={12} className="animate-spin" aria-hidden="true" /> 读取场景配置…
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />{" "}
+            {t("settings.scene.loading")}
           </p>
         ) : (
           <>
             <div className="flex items-center gap-2">
               <span className="rounded-full bg-[#E8EFFB] px-2 py-0.5 text-[11px] font-medium text-[#2563EB]">
-                当前：{active === "private" ? "私密" : "常规"}
+                {t("settings.scene.current", {
+                  scene:
+                    active === "private"
+                      ? t("settings.scene.private")
+                      : t("settings.scene.normal"),
+                })}
               </span>
               {localProviders.size === 0 && (
                 <span className="text-[11px] text-ink-faint">
-                  还没有本地 Provider，先在「Provider」里添加 Ollama / 自建网关
+                  {t("settings.scene.noLocalProvider")}
                 </span>
               )}
             </div>
@@ -228,7 +249,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
             <div className="flex flex-col gap-2">
               {SCENE_MODEL_LANES.map((lane) => (
                 <label key={lane} className="flex flex-col gap-1">
-                  <span className="text-[12px] font-medium text-ink">{laneLabel(lane)}</span>
+                  <span className="text-[12px] font-medium text-ink">{laneLabel(lane, t)}</span>
                   <select
                     value={lanes[lane]}
                     onChange={(event) =>
@@ -236,13 +257,15 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
                     }
                     className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50"
                   >
-                    <option value="">未指定（私密场景不接受）</option>
+                    <option value="">{t("settings.scene.laneUnset")}</option>
                     {(data?.models ?? []).map((model) => (
                       <option
                         key={`${model.provider}:${model.id}`}
                         value={`${model.provider}:${model.id}`}
                       >
-                        {localProviders.has(model.provider) ? "本地 · " : "云端 · "}
+                        {localProviders.has(model.provider)
+                          ? t("settings.scene.localTag")
+                          : t("settings.scene.cloudTag")}
                         {model.provider} / {model.name}
                       </option>
                     ))}
@@ -259,22 +282,24 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
                 className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
               >
                 <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" />
-                用本地模型自动填满
+                {t("settings.scene.autofill")}
               </button>
               <span className="text-[11px] text-ink-faint">
-                五个通道都填本地模型才能切到私密
+                {t("settings.scene.autofillHint")}
               </span>
             </div>
 
             {privateIssues.length > 0 && (
               <div className="rounded-md border border-[#F0DFC0] bg-[#FDF7EC] px-3 py-2">
                 <p className="text-[11.5px] font-medium text-[#8A6A2F]">
-                  私密档案尚不可用（{privateIssues.length} 项）
+                  {t("settings.scene.privateUnavailable", {
+                    count: privateIssues.length,
+                  })}
                 </p>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {privateIssues.slice(0, 6).map((issue, index) => (
                     <li key={`${issue.lane}-${index}`} className="text-[11px] text-[#8A6A2F]">
-                      {issueText(issue)}
+                      {issueText(issue, t)}
                     </li>
                   ))}
                 </ul>
@@ -283,11 +308,13 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
 
             {blocked && blocked.length > 0 && (
               <div className="rounded-md border border-[#F0C9C9] bg-[#FDF1F1] px-3 py-2">
-                <p className="text-[11.5px] font-medium text-danger">切换被拒绝，仍然会出网：</p>
+                <p className="text-[11.5px] font-medium text-danger">
+                  {t("settings.scene.blocked")}
+                </p>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {blocked.map((issue, index) => (
                     <li key={`${issue.lane}-${index}`} className="text-[11px] text-danger">
-                      {issueText(issue)}
+                      {issueText(issue, t)}
                     </li>
                   ))}
                 </ul>
@@ -307,7 +334,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
         >
           {busy === "normal" && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
-          切到常规
+          {t("settings.scene.toNormal")}
         </button>
         <button
           type="button"
@@ -316,7 +343,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           className="flex items-center gap-1.5 rounded-md bg-[#256B4A] px-4 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {busy === "private" && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
-          切到私密（仅本地模型）
+          {t("settings.scene.toPrivate")}
         </button>
       </div>
     </ModalSurface>

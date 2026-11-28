@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
 import { ErrorNotice } from "./ErrorNotice";
+import { useI18n } from "./I18nProvider";
 
 interface ModelListItem {
   id: string;
@@ -45,6 +46,7 @@ function ModelSelect({
   models: ModelListItem[];
   fallback?: Selection | null;
 }) {
+  const { t } = useI18n();
   const groups = useMemo(() => {
     const map = new Map<string, ModelListItem[]>();
     for (const model of models) {
@@ -66,8 +68,11 @@ function ModelSelect({
       >
         <option value="">
           {fallback
-            ? `自动选择（${fallback.provider}/${fallback.modelId}）`
-            : "自动选择"}
+            ? t("settings.auto.autoSelectWith", {
+                provider: fallback.provider,
+                model: fallback.modelId,
+              })
+            : t("settings.auto.autoSelect")}
         </option>
         {groups.map(([provider, options]) => (
           <optgroup key={provider} label={provider}>
@@ -161,6 +166,8 @@ export function AutoRoutingConfig({
     }
   }, [fast, strong]);
 
+  const { t } = useI18n();
+
   return (
     <ModalSurface
       panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
@@ -169,12 +176,12 @@ export function AutoRoutingConfig({
       <div className="flex items-center justify-between border-b border-divider px-4 py-3">
         <h3 id="auto-routing-title" className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
           <Sparkles size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
-          Auto 自动路由
+          {t("settings.auto.title")}
         </h3>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t("common.close")}
           className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
         >
           ✕
@@ -183,20 +190,22 @@ export function AutoRoutingConfig({
 
       <div className="flex flex-col gap-4 px-4 py-4">
         <p className="text-[12px] leading-5 text-ink-muted">
-          在模型菜单中选择 <span className="font-medium text-ink">Auto</span> 后，PiForge 会按本轮提问的长度、
-          关键词、是否附图以及当前上下文大小选择模型：简单任务走快模型，复杂任务走强模型。这里可以覆盖自动挑选的结果。
+          {t("settings.auto.descriptionPrefix")}
+          <span className="font-medium text-ink">Auto</span>
+          {t("settings.auto.descriptionSuffix")}
         </p>
 
         {loading ? (
           <p className="flex items-center gap-1.5 text-[12px] text-ink-faint">
-            <Loader2 size={12} className="animate-spin" aria-hidden="true" /> 读取模型列表…
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />{" "}
+            {t("settings.auto.loading")}
           </p>
         ) : (
           <>
             <ModelSelect
               id="auto-fast-model"
-              label="快模型（简单问题）"
-              hint="适合短问答、重命名、单文件小改动等低成本任务。"
+              label={t("settings.auto.fast")}
+              hint={t("settings.auto.fastHint")}
               value={fast}
               onChange={setFast}
               models={models}
@@ -204,8 +213,8 @@ export function AutoRoutingConfig({
             />
             <ModelSelect
               id="auto-strong-model"
-              label="强模型（复杂任务）"
-              hint="适合重构、架构设计、多文件排查、带图片或长上下文的请求。"
+              label={t("settings.auto.strong")}
+              hint={t("settings.auto.strongHint")}
               value={strong}
               onChange={setStrong}
               models={models}
@@ -215,7 +224,7 @@ export function AutoRoutingConfig({
         )}
 
         {error && <ErrorNotice className="block text-[12px] text-danger" message={error} />}
-        {saved && <p role="status" className="text-[12px] text-[#3E8A63]">已保存，下一次提问生效。</p>}
+        {saved && <p role="status" className="text-[12px] text-[#3E8A63]">{t("settings.saved")}</p>}
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
@@ -224,7 +233,7 @@ export function AutoRoutingConfig({
           onClick={onClose}
           className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
-          关闭
+          {t("common.close")}
         </button>
         <button
           type="button"
@@ -233,7 +242,7 @@ export function AutoRoutingConfig({
           className="flex items-center gap-1.5 rounded-md bg-accent px-4 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {saving && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
-          保存
+          {t("settings.save")}
         </button>
       </div>
     </ModalSurface>

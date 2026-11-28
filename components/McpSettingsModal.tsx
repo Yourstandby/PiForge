@@ -3,8 +3,10 @@
 import { X } from "lucide-react";
 import { McpConfigContent } from "./McpConfigModal";
 import { ModalSurface } from "./ModalSurface";
+import { useI18n } from "./I18nProvider";
 
 export function McpSettingsModal({ cwd, onClose }: { cwd: string; onClose: () => void }) {
+  const { t } = useI18n();
   return (
     <ModalSurface ariaLabelledBy="mcp-settings-title">
       <div className="flex h-[76vh] w-[min(820px,92vw)] flex-col overflow-hidden rounded-2xl bg-white">
@@ -13,12 +15,12 @@ export function McpSettingsModal({ cwd, onClose }: { cwd: string; onClose: () =>
             id="mcp-settings-title"
             className="text-[11px] font-medium uppercase tracking-wider text-ink-faint"
           >
-            设置 · MCP 服务
+            {t("settings.mcp.title")}
           </span>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={t("common.close")}
             className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
           >
             <X size={15} strokeWidth={1.75} />
