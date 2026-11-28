@@ -37,18 +37,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-
-      - name: SDK adapter boundary
-        run: npm run check:sdk-imports
-
-      - name: Test
-        timeout-minutes: 5
-        run: npm test
+      # 单点真相：命令定义在 scripts/lib/verify-steps.mjs，本地 npm run verify 用同一份。
+      - name: Verify (lint · typecheck · sdk-imports · test)
+        timeout-minutes: 10
+        run: node scripts/verify.mjs --ci
 
   token-guards:
     name: token guards (prefix · cache · dedupe)
