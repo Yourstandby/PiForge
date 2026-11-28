@@ -9,6 +9,7 @@ import type {
 } from "@contract/domains/aux-models";
 import { ModalSurface } from "./ModalSurface";
 import { ErrorNotice } from "./ErrorNotice";
+import { useI18n } from "./I18nProvider";
 
 function toKey(selection: AuxModelSelection | null | undefined): string {
   return selection ? `${selection.provider}:${selection.modelId}` : "";
@@ -64,6 +65,7 @@ function ProviderModelPicker({
   emptyHint: string;
   icon: React.ReactNode;
 }) {
+  const { t } = useI18n();
   const groups = useMemo(() => groupByProvider(options), [options]);
   const { provider, modelId } = splitKey(value);
   const active = groups.find((group) => group.id === provider);
@@ -102,13 +104,15 @@ function ProviderModelPicker({
             disabled={options.length === 0}
             className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50 disabled:bg-[#F5F7FA] disabled:text-ink-faint"
           >
-            <option value="">未配置（工具不启用）</option>
+            <option value="">{t("settings.aux.unconfigured")}</option>
             {groups.map((group) => (
               <option key={group.id} value={group.id}>
                 {group.name}
               </option>
             ))}
-            {provider && !active && <option value={provider}>当前配置（不可用）</option>}
+            {provider && !active && (
+              <option value={provider}>{t("settings.aux.currentUnavailable")}</option>
+            )}
           </select>
         </label>
         <label htmlFor={`${id}-model`} className="flex flex-col gap-1">
@@ -201,6 +205,8 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
     }
   }, [image, decision]);
 
+  const { t } = useI18n();
+
   return (
     <ModalSurface
       panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
@@ -209,12 +215,12 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between border-b border-divider px-4 py-3">
         <h3 id="aux-models-title" className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
           <Shapes size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
-          辅助模型 · 生图 / 决策
+          {t("settings.aux.title")}
         </h3>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={t("common.close")}
           className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
         >
           ✕
@@ -223,36 +229,38 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
 
       <div className="flex flex-col gap-4 px-4 py-4">
         <p className="text-[12px] leading-5 text-ink-muted">
-          这两条通道使用独立的非对话模型，调用全部在 Agent Host 内完成。配置后，Agent 会获得
-          <span className="font-mono text-[11px] text-ink"> generate_image </span>与
-          <span className="font-mono text-[11px] text-ink"> classify_decision </span>
-          工具；未配置时不会向模型声明，避免占用提示词。
+          {t("settings.aux.descriptionPrefix")}
+          <span className="font-mono text-[11px] text-ink">generate_image</span>
+          {t("settings.aux.descriptionBetween")}
+          <span className="font-mono text-[11px] text-ink">classify_decision</span>
+          {t("settings.aux.descriptionSuffix")}
         </p>
 
         {loading ? (
           <p className="flex items-center gap-1.5 text-[12px] text-ink-faint">
-            <Loader2 size={12} className="animate-spin" aria-hidden="true" /> 读取模型目录…
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />{" "}
+            {t("settings.aux.loading")}
           </p>
         ) : (
           <>
             <ProviderModelPicker
               id="aux-image-model"
-              label="生图模型"
-              hint="用于 /imagine 与 generate_image。支持图片输出的提供商（如 OpenRouter）会出现在这里。"
+              label={t("settings.aux.image")}
+              hint={t("settings.aux.imageHint")}
               value={image}
               onChange={setImage}
               options={catalogue?.image ?? []}
-              emptyHint="当前没有可用的生图模型：请先在「模型与登录」中配置支持图片生成的提供商。"
+              emptyHint={t("settings.aux.imageEmpty")}
               icon={<ImagePlus size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
             />
             <ProviderModelPicker
               id="aux-decision-model"
-              label="决策模型"
-              hint="用于 classify_decision：分类、打分或是否判断，成本远低于主模型思考。"
+              label={t("settings.aux.decision")}
+              hint={t("settings.aux.decisionHint")}
               value={decision}
               onChange={setDecision}
               options={catalogue?.classifier ?? []}
-              emptyHint="当前没有可用的决策模型：请先配置支持结构化分类（classifier）的提供商。"
+              emptyHint={t("settings.aux.decisionEmpty")}
               icon={<Shapes size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
             />
           </>
@@ -261,7 +269,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
         {error && <ErrorNotice className="block text-[12px] text-danger" message={error} />}
         {saved && (
           <p role="status" className="text-[12px] text-[#3E8A63]">
-            已保存，下一次提问生效。
+            {t("settings.saved")}
           </p>
         )}
       </div>
@@ -272,7 +280,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
           onClick={onClose}
           className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
-          关闭
+          {t("common.close")}
         </button>
         <button
           type="button"
@@ -281,7 +289,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
           className="flex items-center gap-1.5 rounded-md bg-accent px-4 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {saving && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
-          保存
+          {t("settings.save")}
         </button>
       </div>
     </ModalSurface>

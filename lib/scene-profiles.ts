@@ -284,10 +284,10 @@ export function draftPrivateProfile(
 }
 
 /** 供 UI 说明用的通道中文名。 */
-export const SCENE_LANE_LABELS: Record<SceneModelLane, string> = {
-  model: "主对话",
-  autoRoutingFast: "Auto 快档",
-  autoRoutingStrong: "Auto 强档",
-  imageModel: "生图",
-  decisionModel: "决策/分类",
-};
+export const SCENE_LANE_LABEL_KEYS = {
+  model: "settings.scene.lane.model",
+  autoRoutingFast: "settings.scene.lane.autoRoutingFast",
+  autoRoutingStrong: "settings.scene.lane.autoRoutingStrong",
+  imageModel: "settings.scene.lane.imageModel",
+  decisionModel: "settings.scene.lane.decisionModel",
+} as const satisfies Record<SceneModelLane, string>;

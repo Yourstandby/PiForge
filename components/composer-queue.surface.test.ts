@@ -25,7 +25,7 @@ test("Composer renders a per-item delete button that calls onRemoveFollowUp", ()
   const src = read("components/Composer.tsx");
   assert.equal(src.includes("onRemoveFollowUp && ("), true, "只有接上回调才渲染删除按钮");
   assert.equal(src.includes("onClick={() => onRemoveFollowUp(item.id)}"), true);
-  assert.equal(src.includes("删除队列消息"), true, "按钮要有可读的 aria-label/title");
+  assert.equal(src.includes('t("composer.deleteQueued"'), true, "按钮要有可读的 aria-label/title");
 });
 
 test("ChatSurface wires the delete callback from the session hook", () => {
@@ -52,7 +52,7 @@ test("排队消息能原地编辑：Composer 行内输入 → hook → 宿主 up
   assert.equal(src.includes("onEditFollowUp?: (id: string, message: string) => void;"), true);
   assert.equal(src.includes("onClick={() => startQueueEdit(item.id, item.message)}"), true, "点击文案进编辑态");
   assert.equal(src.includes("onClick={commitQueueEdit}"), true, "保存按钮");
-  assert.equal(src.includes("编辑队列消息 ${index + 1}"), true, "输入框要有可读 aria-label");
+  assert.equal(src.includes('t("composer.editQueued"'), true, "输入框要有可读 aria-label");
 
   const surface = read("components/ChatSurface.tsx");
   assert.equal(surface.includes("onEditFollowUp={chat.handleUpdateFollowUp}"), true);
@@ -72,7 +72,7 @@ test("排队消息能立即发送：Composer 按钮 → hook → 宿主 expedite
   const src = read("components/Composer.tsx");
   assert.equal(src.includes("onExpediteFollowUp,"), true, "props 必须在函数参数里解构");
   assert.equal(src.includes("onClick={() => onExpediteFollowUp(item.id)}"), true);
-  assert.equal(src.includes("立即发送队列消息 ${index + 1}"), true);
+  assert.equal(src.includes('t("composer.sendQueuedNow"'), true);
 
   const surface = read("components/ChatSurface.tsx");
   assert.equal(surface.includes("chat.handleExpediteFollowUp(id)"), true);
@@ -94,5 +94,5 @@ test("排队消息能立即发送：Composer 按钮 → hook → 宿主 expedite
 test("排到队首有独立按钮（不用连点上移）", () => {
   const src = read("components/Composer.tsx");
   assert.equal(src.includes("moveQueueItem(item.id, 0)"), true);
-  assert.equal(src.includes("插到队首"), true);
+  assert.equal(src.includes('t("composer.moveToFront"'), true);
 });

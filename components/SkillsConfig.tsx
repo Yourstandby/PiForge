@@ -71,14 +71,15 @@ function Toggle({
   loading: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <button
       onClick={onToggle}
       disabled={loading}
       title={
         enabled
-          ? "Visible in model prompt — click to disable"
-          : "Hidden from model prompt — click to enable"
+          ? t("settings.skills.toggleVisible")
+          : t("settings.skills.toggleHidden")
       }
       style={{
         flexShrink: 0,

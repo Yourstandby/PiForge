@@ -3,25 +3,28 @@
  *
  * 为什么要单独一层：设置页要显示的是**实际生效的列表**（环境变量 > 设置项 > 默认），
  * 不是配置文件里那行字。把格式化/提示文案抽出来，才能在单测里断言 UI 文案而不渲染 React。
+ *
+ * 文案走 i18n 词典：函数接收 locale（默认 zh-CN，保持旧断言不变）。
  */
 import type { OnDemandSource } from "./domain-tools.ts";
+import { translate, type Locale, type TranslationKey } from "./i18n/index.ts";
 
 export const ON_DEMAND_DOMAIN_OPTIONS = [
-  { value: "shell", label: "shell（PowerShell + 后台进程）" },
-  { value: "browser", label: "browser（内置浏览器）" },
-  { value: "fleet", label: "fleet（子 Agent / 舰队）" },
-  { value: "orchestrator", label: "orchestrator（工作树 worker）" },
-  { value: "memory", label: "memory（长期记忆）" },
-  { value: "plugin", label: "plugin（插件工具）" },
-] as const;
+  { value: "shell", labelKey: "settings.onDemand.domain.shell" },
+  { value: "browser", labelKey: "settings.onDemand.domain.browser" },
+  { value: "fleet", labelKey: "settings.onDemand.domain.fleet" },
+  { value: "orchestrator", labelKey: "settings.onDemand.domain.orchestrator" },
+  { value: "memory", labelKey: "settings.onDemand.domain.memory" },
+  { value: "plugin", labelKey: "settings.onDemand.domain.plugin" },
+] as const satisfies ReadonlyArray<{ value: string; labelKey: TranslationKey }>;
 
 /** 实测按需为负收益的域：可以勾，但要提示。 */
 export const ON_DEMAND_NEGATIVE_HINT_DOMAINS = ["memory", "orchestrator"] as const;
 
-const SOURCE_LABEL: Record<OnDemandSource, string> = {
-  env: "环境变量 PIFORGE_ON_DEMAND_DOMAINS",
-  settings: "设置项 onDemandDomains",
-  default: "默认值",
+const SOURCE_KEY: Record<OnDemandSource, TranslationKey> = {
+  env: "settings.onDemand.source.env",
+  settings: "settings.onDemand.source.settings",
+  default: "settings.onDemand.source.default",
 };
 
 export interface OnDemandViewInput {
@@ -30,24 +33,33 @@ export interface OnDemandViewInput {
 }
 
 /** 一句话说清「实际生效的是哪些域、来自哪里」。 */
-export function formatOnDemandSummary(input: OnDemandViewInput): string {
-  const source = SOURCE_LABEL[input.source] ?? input.source;
-  const list = input.domains.length > 0 ? input.domains.join(", ") : "无（全部常驻）";
-  return `实际生效：${list} · 来源：${source}`;
+export function formatOnDemandSummary(
+  input: OnDemandViewInput,
+  locale: Locale = "zh-CN",
+): string {
+  const source = SOURCE_KEY[input.source]
+    ? translate(locale, SOURCE_KEY[input.source])
+    : input.source;
+  const list = input.domains.length > 0
+    ? input.domains.join(", ")
+    : translate(locale, "settings.onDemand.none");
+  return translate(locale, "settings.onDemand.summary", { list, source });
 }
 
 /**
  * 勾选 memory/orchestrator 时的提示（不禁止，只提醒）。返回 null 表示不需要提示。
  */
-export function onDemandWarning(domains: readonly string[]): string | null {
+export function onDemandWarning(
+  domains: readonly string[],
+  locale: Locale = "zh-CN",
+): string | null {
   const risky = domains.filter((domain) =>
     (ON_DEMAND_NEGATIVE_HINT_DOMAINS as readonly string[]).includes(domain)
   );
   if (risky.length === 0) return null;
-  return (
-    `${risky.join(" / ")} 实测按需是负收益（激活的一次性开销盖过稳态节省），` +
-    "建议只对无缓存能力的 provider 或超长会话开启。"
-  );
+  return translate(locale, "settings.onDemand.warning", {
+    domains: risky.join(" / "),
+  });
 }
 
 /** 环境变量生效时，设置项被覆盖（UI 据此禁用勾选并解释原因）。 */

@@ -26,6 +26,8 @@ import { PluginsConfig } from "./PluginsConfig";
 import { ApplyCodeModal } from "./ApplyCodeModal";
 import { DevEnvironmentConfig } from "./DevEnvironmentConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
 import { SceneConfig } from "./SceneConfig";
 import type { FloatingFileTarget } from "./FloatingFileViewer";
@@ -99,13 +101,16 @@ interface ChatTab {
 
 let tabSeq = 0;
 
-function tabTitle(session: SessionInfo | null): string {
-  if (!session) return "新会话";
+function tabTitle(
+  session: SessionInfo | null,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): string {
+  if (!session) return t("workbench.newSessionTitle");
   const name = session.name?.trim();
   if (name) return name;
   const first = session.firstMessage?.replace(/\s+/g, " ").trim();
   if (first) return first.length > 48 ? `${first.slice(0, 47)}…` : first;
-  return "未命名会话";
+  return t("workbench.untitledSession");
 }
 
 function draftKeyFor(session: SessionInfo | null, newSessionCwd: string | null): string {
@@ -121,11 +126,15 @@ function readStoredDraft(draftKey: string): string {
   }
 }
 
-function makeTab(session: SessionInfo | null, newSessionCwd: string | null): ChatTab {
+function makeTab(
+  session: SessionInfo | null,
+  newSessionCwd: string | null,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): ChatTab {
   tabSeq += 1;
   return {
     key: `tab-${tabSeq}`,
-    title: tabTitle(session),
+    title: tabTitle(session, t),
     session,
     newSessionCwd,
     draftKey: draftKeyFor(session, newSessionCwd),
@@ -176,6 +185,7 @@ export function Workbench() {
   const [modelsVersion, setModelsVersion] = useState(0);
   // Sidebar refetch trigger (fork / delete / new session).
   const [sessionsVersion, setSessionsVersion] = useState(0);
+  const { t } = useI18n();
   const [settingsModal, setSettingsModal] = useState<SettingsModal>(null);
   // 底栏徽章（SystemStatusMenu）只管展示，真正选版本在设置页：用事件请它开。
   useEffect(() => {
@@ -479,7 +489,7 @@ export function Workbench() {
 
       if (next.length === 0) {
         // Closing the last tab lands on a fresh session tab, like a browser.
-        const fresh = makeTab(null, cwd);
+        const fresh = makeTab(null, cwd, t);
         commitTabs([fresh]);
         setDrafts((drafts) => ({ ...drafts, [fresh.key]: readStoredDraft(fresh.draftKey) }));
         activateTab(fresh.key);
@@ -572,7 +582,7 @@ ${fenced}`
       (params.get("session") ? null : parseCwdParam(window.localStorage.getItem(LAST_CWD_KEY)));
     if (eagerCwd && tabsRef.current.length === 0) {
       setCwd(eagerCwd);
-      openTab(makeTab(null, eagerCwd));
+      openTab(makeTab(null, eagerCwd, t));
     }
     const initialize = async (sorted: SessionInfo[]) => {
       // Strict-mode double mount / hot reload must not open duplicate tabs.
@@ -583,19 +593,19 @@ ${fenced}`
         // Electron opens `/?cwd=<project>` for a new project window: start a
         // blank session in that folder, not the newest on-disk session.
         setCwd(view.cwd);
-        openTab(makeTab(null, view.cwd));
+        openTab(makeTab(null, view.cwd, t));
         return;
       }
       if (view.kind === "session") {
         setCwd(view.session.cwd);
-        openTab(makeTab(view.session, null));
+        openTab(makeTab(view.session, null, t));
         return;
       }
       // Nothing selected: the hero composer is a brand-new session in the
       // most recent project, so the first message can be sent immediately.
       setCwd((current) => current ?? view.cwd);
       if (view.cwd) {
-        openTab(makeTab(null, view.cwd));
+        openTab(makeTab(null, view.cwd, t));
         return;
       }
       // No project at all: ask the server for a default so the first prompt
@@ -609,7 +619,7 @@ ${fenced}`
       }
       if (cancelled) return;
       if (fallback) setCwd(fallback);
-      openTab(makeTab(null, fallback));
+      openTab(makeTab(null, fallback, t));
     };
 
     void loadSessions().then((sorted) => {
@@ -635,7 +645,7 @@ ${fenced}`
       }
       // 不再包 startTransition：侧栏点击是用户最直接的输入，被流式更新打断时
       // 表现为「点了没反应」。开关标签的同步成本可控（pane 本来就要挂载）。
-      openTab(makeTab(session, null));
+      openTab(makeTab(session, null, t));
       if (session.cwd) setCwd(session.cwd);
     },
     [activateTab, openTab],
@@ -657,7 +667,7 @@ ${fenced}`
     // A brand-new session tab can live without a project; the server picks
     // the default cwd when the first message is sent.
     if (target) setCwd(target);
-    openTab(makeTab(null, target ?? null));
+    openTab(makeTab(null, target ?? null, t));
   }, [activeCwd, openTab]);
 
   /**
@@ -675,19 +685,19 @@ ${fenced}`
       try {
         dir = await api.selectDirectory();
       } catch {
-        setProjectError("无法打开文件夹选择器");
+        setProjectError(t("workbench.pickFolderFailed"));
         return;
       }
     } else {
       try {
         const res = await fetch("/api/select-directory", { method: "POST" });
         if (!res.ok) {
-          setProjectError("无法打开文件夹选择器");
+          setProjectError(t("workbench.pickFolderFailed"));
           return;
         }
         dir = ((await res.json()) as { path?: string | null }).path ?? null;
       } catch {
-        setProjectError("无法打开文件夹选择器");
+        setProjectError(t("workbench.pickFolderFailed"));
         return;
       }
     }
@@ -718,7 +728,7 @@ ${fenced}`
       commitTabs(
         tabsRef.current.map((item) =>
           item.key === key
-            ? { ...item, session: created, newSessionCwd: null, title: tabTitle(created), draftKey: nextDraftKey }
+            ? { ...item, session: created, newSessionCwd: null, title: tabTitle(created, t), draftKey: nextDraftKey }
             : item,
         ),
       );
@@ -751,7 +761,7 @@ ${fenced}`
     commitTabs(
       tabsRef.current.map((tab) => {
         const fresh = tab.session ? byId.get(tab.session.id) : null;
-        return fresh ? { ...tab, title: tabTitle(fresh) } : tab;
+        return fresh ? { ...tab, title: tabTitle(fresh, t) } : tab;
       }),
     );
   }, [commitTabs, loadSessions]);
@@ -966,13 +976,13 @@ ${fenced}`
     agentDoneTargets.current.set(key, event.parentSessionId);
     const entry = getSessionTitleEntry(event.parentSessionId);
     const project = projectNameOf(event.cwd || entry?.cwd);
-    const sessionLabel = entry?.title?.trim() || "会话";
+    const sessionLabel = entry?.title?.trim() || t("workbench.session");
     const title = `${project} › ${sessionLabel} · ${event.name}`;
     const summary = event.unverified
-      ? "已完成（无测试证据：未验证）"
+      ? t("workbench.doneUnverified")
       : event.status === "failed" || event.status === "crashed"
-        ? "执行失败，点开看原因"
-        : "已完成，点开切换到该对话";
+        ? t("workbench.failedHint")
+        : t("workbench.doneHint");
     setAgentDone((current) => {
       const rest = current.filter((item) => item.key !== key);
       return [...rest, { key, title, doneAt: Date.now(), summary }].slice(-6);
@@ -1140,8 +1150,8 @@ ${fenced}`
                   setMenuOpen(false);
                   openPanelTab("plugins");
                 }}
-                title="插件"
-                aria-label="插件"
+                title={t("workbench.plugins")}
+                aria-label={t("workbench.plugins")}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900"
               >
                 <Puzzle size={16} strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
@@ -1161,8 +1171,8 @@ ${fenced}`
               <button
                 type="button"
                 onClick={() => setMenuOpen((open) => !open)}
-                title="设置"
-                aria-label="设置"
+                title={t("workbench.settings")}
+                aria-label={t("workbench.settings")}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
@@ -1172,8 +1182,8 @@ ${fenced}`
               <button
                 type="button"
                 onClick={() => setHelpOpen(true)}
-                title="帮助：PiForge 功能总览"
-                aria-label="帮助"
+                title={t("workbench.helpTitle")}
+                aria-label={t("workbench.help")}
                 aria-haspopup="dialog"
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
               >
@@ -1183,17 +1193,17 @@ ${fenced}`
             {menuOpen && (
               <div className="material-popover absolute bottom-full left-2 right-2 z-[60] mb-1 rounded-xl p-1.5">
                 {[
-                  { label: "General", hint: "常规：语言、字号、热加载", action: () => setSettingsModal("general") },
-                  { label: "Models", hint: "模型与登录：选择模型、登录账号", action: () => setSettingsModal("models") },
-                  { label: "Auto", hint: "Auto 路由：按任务难度自动选快 / 强模型", action: () => setSettingsModal("auto") },
-                  { label: "Aux", hint: "辅助模型：生图、决策、标题等轻量任务", action: () => setSettingsModal("aux") },
-                  { label: "Scene", hint: "场景：私密模式下只用本地模型", action: () => setSettingsModal("scene") },
-                  { label: "Provider", hint: "自定义 Provider：Ollama、自建网关等", action: () => setSettingsModal("providers") },
-                  { label: "Plugins", hint: "插件管理：启用 / 停用扩展", action: () => setSettingsModal("plugins") },
-                  { label: "Dev", hint: "开发环境与内置浏览器权限", action: () => setSettingsModal("dev") },
-                  { label: "Extensions", hint: "扩展与集成总览", action: () => setSettingsModal("extensions") },
-                  { label: "Skills", hint: "技能安装与管理", action: () => setSettingsModal("skills") },
-                  { label: "Help", hint: "帮助：PiForge 功能总览", action: () => setHelpOpen(true) },
+                  { label: "General", hint: t("settings.menu.generalHint"), action: () => setSettingsModal("general") },
+                  { label: "Models", hint: t("settings.menu.modelsHint"), action: () => setSettingsModal("models") },
+                  { label: "Auto", hint: t("settings.menu.autoHint"), action: () => setSettingsModal("auto") },
+                  { label: "Aux", hint: t("settings.menu.auxHint"), action: () => setSettingsModal("aux") },
+                  { label: "Scene", hint: t("settings.menu.sceneHint"), action: () => setSettingsModal("scene") },
+                  { label: "Provider", hint: t("settings.menu.providerHint"), action: () => setSettingsModal("providers") },
+                  { label: "Plugins", hint: t("settings.menu.pluginsHint"), action: () => setSettingsModal("plugins") },
+                  { label: "Dev", hint: t("settings.menu.devHint"), action: () => setSettingsModal("dev") },
+                  { label: "Extensions", hint: t("settings.menu.extensionsHint"), action: () => setSettingsModal("extensions") },
+                  { label: "Skills", hint: t("settings.menu.skillsHint"), action: () => setSettingsModal("skills") },
+                  { label: "Help", hint: t("settings.menu.helpHint"), action: () => setHelpOpen(true) },
                 ].map((item) => (
                   <button
                     key={item.label}
@@ -1324,8 +1334,8 @@ ${fenced}`
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="调整右侧面板宽度"
-              title="拖动调整右侧面板宽度"
+              aria-label={t("workbench.resizePanel")}
+              title={t("workbench.resizePanelHint")}
               onPointerDown={startRightPanelResize}
               onPointerMove={moveRightPanelResize}
               onPointerUp={endRightPanelResize}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useMemo } from "react";
 import { toolTone } from "./tool-tone";
 
@@ -26,6 +28,7 @@ export function RunningToolsBadge({
   /** 最多并排几个徽章，其余折成 +N。 */
   max?: number;
 }) {
+  const { t } = useI18n();
   const names = useMemo(() => {
     const seen = new Set<string>();
     for (const tool of tools ?? []) {
@@ -43,7 +46,7 @@ export function RunningToolsBadge({
   return (
     <div
       className={`flex min-w-0 shrink flex-nowrap items-center gap-1 ${className}`}
-      title={`正在执行：${names.join(" · ")}`}
+      title={t("runningTools.title", { names: names.join(" · ") })}
     >
       {shown.map((name) => (
         <RunningToolChip key={name} name={name} />

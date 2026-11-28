@@ -685,13 +685,14 @@ function PlainTextViewer({
 }
 
 function GitDiffViewer({ filePath, cwd }: Props) {
+  const { t } = useI18n();
   const [diff, setDiff] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!cwd) {
-      setError("缺少项目路径，无法读取 Git Diff");
+      setError(t("viewer.missingCwd"));
       setLoading(false);
       return;
     }
@@ -727,12 +728,12 @@ function GitDiffViewer({ filePath, cwd }: Props) {
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {loading ? (
-          <p className="px-4 py-3 text-[11px] text-ink-faint">读取 Git Diff…</p>
+          <p className="px-4 py-3 text-[11px] text-ink-faint">{t("viewer.readingDiff")}</p>
         ) : error ? (
           <ErrorNotice message={error} className="block px-4 py-3 text-[11px] text-danger" />
         ) : !diff?.trim() ? (
           <p className="px-4 py-3 text-[11px] text-ink-faint">
-            工作区没有可显示的差异（文件可能已暂存或已提交）。
+            {t("viewer.noDiff")}
           </p>
         ) : (
           <pre className="m-0 py-1 font-mono text-[11.5px] leading-5">
@@ -957,7 +958,7 @@ function TextFileViewer({ filePath, cwd, line }: Props) {
   if (error) {
     return (
       <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger)", fontSize: 13 }}>
-        <ErrorNotice message={error} fallback="正在等待本地引擎就绪…" />
+        <ErrorNotice message={error} fallback={t("settings.dev.waitingEngine")} />
       </div>
     );
   }

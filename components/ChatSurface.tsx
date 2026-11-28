@@ -19,6 +19,7 @@ import { evaluateStreamHealth, type StreamHealth } from "@/hooks/agent-session/s
 import { promptErrorText, retryActionLabel } from "@/hooks/agent-session/session-busy";
 import { useSessionSplitHint } from "@/hooks/useSessionSplitHint";
 import { useSessionScope } from "@/hooks/useSessionScope";
+import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
 import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-view";
 import { buildImagineMessage } from "@/lib/imagine-command";
@@ -143,18 +144,22 @@ const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS;
  * 85% 变红并配脉冲，同时单独弹一条“建议手动压缩”的提醒。
  */
 function ContextRing({ budget, compacting }: { budget: ContextBudget; compacting?: boolean }) {
+  const { t } = useI18n();
   const filled = Math.max(0, Math.min(1, budget.ratioToCeiling));
   const stroke = contextBudgetStroke(budget.level);
   /** 悬停只给人话；精确数字留给屏幕阅读器（视觉用户不需要 8.8k/48k 这种单位）。 */
   const precise =
     budget.tokens === null
-      ? "用量未知"
-      : `上下文 ${formatContextTokens(budget.tokens)} / 窗口 ${formatContextCeiling(budget.ceiling)}`;
+      ? t("chat.usageUnknown")
+      : t("chat.contextUsage", {
+          tokens: formatContextTokens(budget.tokens),
+          ceiling: formatContextCeiling(budget.ceiling),
+        });
   return (
     <span
       className={`inline-flex items-center ${budget.overshoot ? "context-ring-alert" : ""}`}
       title={budget.hint}
-      aria-label={`${budget.hint}（${precise}）`}
+      aria-label={t("chat.contextAria", { hint: budget.hint, precise })}
       role="img"
     >
       <svg
@@ -236,6 +241,7 @@ function ChatSession({
   );
 
   // 会话加载失败时的优雅重试：手动点「重试」+ 可重试错误自动退避重试。
+  const { t } = useI18n();
   const [retrying, setRetrying] = useState(false);
   const autoRetryRef = useRef(0);
 
@@ -368,7 +374,7 @@ function ChatSession({
       setCompactToast({ ok: false, text: hostHealth.message });
     } else if (hostHealth.state === "ready" && hostWasDown.current) {
       hostWasDown.current = false;
-      setCompactToast({ ok: true, text: "后台引擎已恢复" });
+      setCompactToast({ ok: true, text: t("chat.engineRestored") });
     }
   }, [hostHealth.state, hostHealth.message]);
 
@@ -481,7 +487,7 @@ function ChatSession({
   const handleApplyCode = useCallback(
     (code: string, language?: string) => {
       if (!applyTargetName) {
-        setCompactToast({ ok: false, text: "右侧没有打开的文件，请先在文件树中打开一个文件" });
+        setCompactToast({ ok: false, text: t("chat.noFileOpen") });
         return;
       }
       onApplyCode?.(code, language);
@@ -494,20 +500,20 @@ function ChatSession({
     const markdown = conversationToMarkdown(chat.messages);
     try {
       await navigator.clipboard.writeText(markdown);
-      setCompactToast({ ok: true, text: "对话已复制" });
+      setCompactToast({ ok: true, text: t("chat.conversationCopied") });
     } catch {
-      setCompactToast({ ok: false, text: "复制失败：剪贴板不可用" });
+      setCompactToast({ ok: false, text: t("chat.copyFailed") });
     }
   }, [chat.messages]);
 
   /** Ctrl/Cmd+K: same reset as the /clear slash command. */
   const clearConversation = useCallback(() => {
     if (chat.agentRunning) {
-      setCompactToast({ ok: false, text: "正在生成，先按 Esc 中断" });
+      setCompactToast({ ok: false, text: t("chat.busyInterrupt") });
       return;
     }
     void chat.handleSend("/clear");
-    setCompactToast({ ok: true, text: "已清空当前对话视图" });
+    setCompactToast({ ok: true, text: t("chat.cleared") });
   }, [chat]);
 
   // Global (active-tab only) shortcuts. Capture phase so a focused textarea
@@ -548,11 +554,11 @@ function ChatSession({
         ok: true,
         text:
           saved && saved > 0
-            ? `已压缩历史，释放了 ${saved.toLocaleString("en-US")} Tokens`
-            : "已压缩历史",
+            ? t("chat.compactedSaved", { tokens: saved.toLocaleString("en-US") })
+            : t("chat.compacted"),
       });
     } else {
-      setCompactToast({ ok: false, text: `压缩失败：${outcome.error}` });
+      setCompactToast({ ok: false, text: t("chat.compactFailed", { error: outcome.error }) });
     }
   }, [chat]);
   const availableThinkingLevels = currentModel
@@ -1631,7 +1637,7 @@ function ChatSession({
   const trustCard = trust ? (
     <div className="mb-3 rounded-xl border border-[#D9E5FB] bg-[#F5F9FF] px-4 py-3">
       <p className="text-[12px] text-ink-muted">
-        运行前需要确认信任该项目：
+        {t("chat.trustPrompt")}
         <span className="ml-1 font-mono text-[11px] text-ink-soft">{trust.cwd}</span>
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -1658,14 +1664,14 @@ function ChatSession({
     const message = buildImagineMessage(text);
     if (message === null) return { cancel: false, text };
     if (message === "") {
-      setCompactToast({ ok: false, text: "请在 /imagine 后输入图片描述" });
+      setCompactToast({ ok: false, text: t("chat.imagineNoPrompt") });
       return { cancel: true, text };
     }
     try {
       const res = await fetch("/api/desktop-settings");
       const data = (await res.json()) as { imageModel?: unknown };
       if (res.ok && !data.imageModel) {
-        setCompactToast({ ok: false, text: "请先在 设置 → 辅助模型 中选择生图模型" });
+        setCompactToast({ ok: false, text: t("chat.imagineNoModel") });
         return { cancel: true, text };
       }
     } catch {
@@ -1708,11 +1714,11 @@ function ChatSession({
         chat.canExecutePlan && chat.agentMode === "plan" && (
         <div
           role="group"
-          aria-label="计划已生成"
+          aria-label={t("chat.planReady")}
           className="flex items-center gap-2 self-start rounded-xl border border-[#D9E5FB] bg-[#F5F9FF] px-2.5 py-1.5 text-[12px] text-ink-soft shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
         >
           <ListTodo size={13} strokeWidth={1.9} className="shrink-0 text-accent" aria-hidden="true" />
-          <span className="min-w-0">计划已生成，批准后开始执行。</span>
+          <span className="min-w-0">{t("chat.planReadyHint")}</span>
           <button
             type="button"
             onClick={() => {
@@ -1721,14 +1727,14 @@ function ChatSession({
             disabled={chat.agentRunning}
             className="ml-1 shrink-0 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            批准并执行
+            {t("plan.approve")}
           </button>
           <button
             type="button"
             onClick={() => chat.dismissPlan()}
             className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
           >
-            拒绝
+            {t("plan.reject")}
           </button>
         </div>
         )
@@ -1765,7 +1771,7 @@ function ChatSession({
           <span>
             {hostHealth.message}
             <span className="ml-1 text-ink-faint">
-              （发送已停用；引擎恢复后自动可用）
+              {t("chat.sendDisabled")}
             </span>
           </span>
         </div>
@@ -1779,13 +1785,16 @@ function ChatSession({
           <AlertCircle size={13} strokeWidth={2} className="shrink-0 text-[#D97706]" aria-hidden="true" />
           <span className="min-w-0 truncate">
             {ctxReminder.overshoot
-              ? `上下文已写满窗口（${formatContextTokens(
-                  ctxReminder.tokens ?? 0,
-                )} / ${formatContextCeiling(ctxReminder.ceiling)} token），下一轮可能被拒收`
-              : `上下文已用 ${Math.round(ctxReminder.ratioToCeiling * 100)}%（${formatContextTokens(
-                  ctxReminder.tokens ?? 0,
-                )} / ${formatContextCeiling(ctxReminder.ceiling)} token）`}
-            ，建议手动压缩
+              ? t("chat.ctxOvershoot", {
+                  tokens: formatContextTokens(ctxReminder.tokens ?? 0),
+                  ceiling: formatContextCeiling(ctxReminder.ceiling),
+                })
+              : t("chat.ctxUsed", {
+                  percent: Math.round(ctxReminder.ratioToCeiling * 100),
+                  tokens: formatContextTokens(ctxReminder.tokens ?? 0),
+                  ceiling: formatContextCeiling(ctxReminder.ceiling),
+                })}
+            {t("chat.ctxSuffix")}
           </span>
           <button
             type="button"
@@ -1793,15 +1802,15 @@ function ChatSession({
             disabled={!canCompact}
             className="ml-1 shrink-0 rounded-md bg-accent px-2 py-1 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            压缩
+            {t("chat.compactNow")}
           </button>
           <button
             type="button"
             onClick={() => setCtxReminderMutedAt(ctxReminder.tokens ?? 0)}
-            aria-label="稍后提醒"
+            aria-label={t("chat.later")}
             className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] text-ink-muted transition-colors hover:bg-[#F3EDE1] hover:text-ink"
           >
-            稍后
+            {t("chat.later")}
           </button>
         </div>
       )}
@@ -1815,7 +1824,7 @@ function ChatSession({
         >
           <AlertCircle size={13} strokeWidth={2} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate" title={promptErrorText(failedDelivery.error)}>
-            这条消息没有发出去：{promptErrorText(failedDelivery.error)}
+            {t("chat.deliveryFailed", { error: promptErrorText(failedDelivery.error) })}
           </span>
           <button
             type="button"
@@ -1839,7 +1848,7 @@ function ChatSession({
             onClick={() => setFailedDelivery(null)}
             className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-ink-muted transition-colors hover:bg-[#F3EDE3]"
           >
-            忽略
+            {t("chat.ignore")}
           </button>
         </div>
       )}
@@ -1877,15 +1886,15 @@ function ChatSession({
               {/* 首 token 之前不报「本轮产出 0」：那只是还没开始吐字，
                   写成 0 会让人以为消息没送到、这轮白跑了。 */}
               {chat.agentRunning && turnOutputTokens + liveTokens === 0 && tokensPerSecond === 0 ? (
-                <span className="tabular-nums" title="消息已送达宿主，模型还没产出第一个 token">
-                  等待首个 token…
+                <span className="tabular-nums" title={t("chat.waitingFirstToken")}>
+                  {t("chat.waitingFirstTokenShort")}
                 </span>
               ) : (
                 <span
                   className="tabular-nums"
-                  title="本轮所有模型调用的输出合计（含思考与工具轮次），不是单次请求的输入"
+                  title={t("chat.turnOutputTitle")}
                 >
-                  本轮产出 {formatTokenCount(turnOutputTokens + liveTokens)}
+                  {t("chat.turnOutput", { tokens: formatTokenCount(turnOutputTokens + liveTokens) })}
                 </span>
               )}
               {/* 上下文：一个环就够了——走满=贴满窗口，变红脉冲=已越顶，数字只进 tooltip。 */}
@@ -1922,7 +1931,7 @@ function ChatSession({
             void chat.handleSteer(outgoing.text, images).catch((error) => {
               setCompactToast({
                 ok: false,
-                text: `打断失败：${error instanceof Error ? error.message : String(error)}`,
+                text: t("chat.interruptFailed", { error: error instanceof Error ? error.message : String(error) }),
               });
             });
           });
@@ -1934,7 +1943,7 @@ function ChatSession({
             void chat.handleFollowUp(outgoing.text, images).catch((error) => {
               setCompactToast({
                 ok: false,
-                text: `加入队列失败：${error instanceof Error ? error.message : String(error)}`,
+                text: t("chat.queueFailed", { error: error instanceof Error ? error.message : String(error) }),
               });
             });
           });
@@ -1948,7 +1957,7 @@ function ChatSession({
           void chat.handleExpediteFollowUp(id).catch((error) => {
             setCompactToast({
               ok: false,
-              text: `立即发送失败：${error instanceof Error ? error.message : String(error)}`,
+              text: t("chat.expediteFailed", { error: error instanceof Error ? error.message : String(error) }),
             });
           });
         }}
@@ -2101,9 +2110,9 @@ function ChatSession({
               className="mx-auto text-[#C2554E]"
               aria-hidden="true"
             />
-            <p className="mt-2 text-[13px] font-medium text-ink">无法加载这段会话</p>
+            <p className="mt-2 text-[13px] font-medium text-ink">{t("chat.loadFailed")}</p>
             <p className="mt-1 break-all text-[11px] leading-relaxed text-ink-faint">
-              {visibleErrorMessage(chat.error) ?? "本地引擎尚未就绪"}
+              {visibleErrorMessage(chat.error) ?? t("chat.engineNotReady")}
             </p>
             <button
               type="button"
@@ -2111,10 +2120,10 @@ function ChatSession({
               disabled={retrying || !session}
               className="mt-4 rounded-md border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {retrying ? "重试中…" : "重试"}
+              {retrying ? t("chat.retryingLoad") : t("chat.retry")}
             </button>
             <p className="mt-2.5 text-[10.5px] leading-relaxed text-ink-faint">
-              引擎重启或开发热更新时会出现，稍等几秒再重试即可。
+              {t("chat.loadFailedHint")}
             </p>
           </div>
         </div>
@@ -2131,13 +2140,13 @@ function ChatSession({
           >
             <div className="mx-auto w-full max-w-3xl px-8 py-10">
               {chat.loading && messages.length === 0 ? (
-                <p className="py-10 text-center text-[13px] text-ink-faint">加载会话…</p>
+                <p className="py-10 text-center text-[13px] text-ink-faint">{t("chat.loadingSession")}</p>
               ) : (
                 transcriptNode
               )}
 
               {chat.agentRunning && !streaming && (
-                <p className="text-[12px] text-ink-faint">PiForge 正在思考…</p>
+                <p className="text-[12px] text-ink-faint">{t("chat.thinking")}</p>
               )}
 
               {/* 运行中却一条历史都没有：说清原因并给出重试出口，不留静默空白。 */}
@@ -2147,14 +2156,14 @@ function ChatSession({
                   role="status"
                   className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-[#FAFAFB] px-3 py-2 text-[11.5px] leading-relaxed text-ink-muted"
                 >
-                  <span>这段对话的历史还没取回来（本地引擎正在写本轮），先显示本轮进度。</span>
+                  <span>{t("chat.historyMissing")}</span>
                   <button
                     type="button"
                     onClick={() => void retrySessionLoad()}
                     disabled={retrying || !session}
                     className="rounded-md border border-border bg-white px-2 py-0.5 text-[11px] font-medium text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {retrying ? "重试中…" : "重新加载"}
+                    {retrying ? t("chat.retryingLoad") : t("chat.reload")}
                   </button>
                 </div>
               )}
@@ -2185,7 +2194,7 @@ function ChatSession({
               {chat.sceneState.activeScene === "private" && (
                 <div className="flex items-center gap-1.5 rounded-md border border-[#CFE3D6] bg-[#F1F8F3] px-3 py-1.5 text-[11.5px] text-[#2F6B4A]">
                   <ShieldCheck size={12} strokeWidth={1.9} aria-hidden="true" />
-                  私密模式：仅本地模型，网页读取与浏览器交互已关闭
+                  {t("chat.privateMode")}
                   {privateProvider && (
                     <span className="text-[#4F7F63]">
                       · {privateProvider}/{privateModelId}
@@ -2215,8 +2224,8 @@ function ChatSession({
                     resumeFollow();
                     scrollToBottom("auto");
                   }}
-                  aria-label="回到最新对话"
-                  title="回到最新对话（Ctrl/⌘ + End）"
+                  aria-label={t("chat.backToLatest")}
+                  title={t("chat.backToLatestHint")}
                   className={`absolute -top-11 right-0 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-[#E1E6F0] bg-white/80 text-ink-muted shadow-[0_2px_10px_rgba(17,17,17,0.10)] backdrop-blur-sm transition-all duration-200 hover:bg-white hover:text-ink ${
                     awayFromBottom ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
                   }`}
@@ -2240,7 +2249,7 @@ function ChatSession({
               draggable={false}
               className="h-16 w-16 select-none"
             />
-            <p className="mt-2 text-[13px] text-ink-faint">今天想构建点什么？</p>
+            <p className="mt-2 text-[13px] text-ink-faint">{t("chat.emptyPrompt")}</p>
             <div className="mt-6 flex w-full flex-col gap-2">
               {trustCard}
               <div className="relative">
@@ -2251,8 +2260,8 @@ function ChatSession({
                     resumeFollow();
                     scrollToBottom("auto");
                   }}
-                  aria-label="回到最新对话"
-                  title="回到最新对话（Ctrl/⌘ + End）"
+                  aria-label={t("chat.backToLatest")}
+                  title={t("chat.backToLatestHint")}
                   className={`absolute -top-11 right-0 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-[#E1E6F0] bg-white/80 text-ink-muted shadow-[0_2px_10px_rgba(17,17,17,0.10)] backdrop-blur-sm transition-all duration-200 hover:bg-white hover:text-ink ${
                     awayFromBottom ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
                   }`}
@@ -2283,13 +2292,13 @@ function ChatSession({
         >
           <div className="flex flex-col gap-2 px-4 pb-4 pt-3.5">
             <h3 id="compact-confirm-title" className="text-[14px] font-semibold text-ink">
-              压缩上下文？
+              {t("chat.compactConfirmTitle")}
             </h3>
             <p className="text-[12px] leading-relaxed text-ink-muted">
-              将调用 Pi 的压缩能力，把较早的对话总结成一段摘要（保留改动过的文件、核心需求、当前进度与下一步），最近的内容完整保留。
+              {t("chat.compactConfirmBody")}
             </p>
             <p className="text-[11px] text-ink-faint">
-              压缩后原始历史会被摘要替换，无法撤销。
+              {t("chat.compactConfirmWarn")}
             </p>
           </div>
           <div className="mt-1 flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
@@ -2298,14 +2307,14 @@ function ChatSession({
               onClick={() => setCompactConfirmOpen(false)}
               className="rounded-control border border-border px-3 py-1.5 text-[12px] text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
             >
-              取消
+              {t("common.cancel")}
             </button>
             <button
               type="button"
               onClick={() => void runCompact()}
               className="rounded-control bg-accent px-4 py-1.5 text-[12px] font-medium text-accent-contrast transition-opacity hover:opacity-90"
             >
-              开始压缩
+              {t("chat.startCompact")}
             </button>
           </div>
         </ModalSurface>

@@ -11,7 +11,7 @@ const source = readFileSync(new URL("./ChatSurface.tsx", import.meta.url), "utf8
 test("运行中一条历史都没有时给出重试出口", () => {
   assert.match(source, /chat\.agentRunning && messages\.length === 0/);
   assert.match(source, /data-history-missing="true"/);
-  assert.match(source, /重新加载/);
+  assert.match(source, /t\("chat\.reload"\)/);
 });
 
 test("运行期间自动补取历史（有上限，历史回来就停）", () => {

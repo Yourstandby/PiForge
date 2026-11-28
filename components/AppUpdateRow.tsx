@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 /**
  * 「系统状态」弹层里的应用更新行（阶段八第 1 步）。
  *
@@ -31,6 +33,7 @@ const GHOST =
   "rounded-md px-1.5 py-[3px] text-[10px] text-[#6B7280] transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-60";
 
 export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
+  const { t } = useI18n();
   const { snapshot } = updater;
   const [archives, setArchives] = useState<string[]>([]);
   const loadArchives = updater.loadArchives;
@@ -45,23 +48,23 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
   const rollbackInstall = updater.rollback;
   const rollback = useCallback(
     async (version: string) => {
-      if (typeof window !== "undefined" && !window.confirm(`回退到 v${version}？应用将退出并安装该版本（会话数据不受影响）。`)) {
+      if (typeof window !== "undefined" && !window.confirm(t("appUpdate.rollbackConfirm", { version }))) {
         return;
       }
       const result = await rollbackInstall(version);
       if (!result.ok && typeof window !== "undefined") {
-        window.alert(result.error ?? "回退失败");
+        window.alert(result.error ?? t("appUpdate.rollbackFailed"));
       }
     },
-    [rollbackInstall],
+    [rollbackInstall, t],
   );
 
   if (!updater.supported) {
-    return <div className="mt-1 text-[10px] text-[#B4BAC5]">安装版可用（开发模式不检查更新）</div>;
+    return <div className="mt-1 text-[10px] text-[#B4BAC5]">{t("appUpdate.installedOnly")}</div>;
   }
 
   if (!snapshot) {
-    return <div className="mt-1 text-[10px] text-[#B4BAC5]">读取更新状态…</div>;
+    return <div className="mt-1 text-[10px] text-[#B4BAC5]">{t("appUpdate.readingStatus")}</div>;
   }
 
   const version = snapshot?.version ?? "";
@@ -73,7 +76,7 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
       {phase === "checking" && (
         <div className="flex items-center gap-1 text-[10.5px] text-[#6B7280]">
           <Loader2 size={10} className="animate-spin" aria-hidden="true" />
-          正在检查更新…
+          {t("appUpdate.checking")}
         </div>
       )}
 
@@ -83,7 +86,7 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
             <ArrowUpCircle size={10} aria-hidden="true" />v{version}
           </span>
           <button type="button" className={PRIMARY} onClick={updater.download}>
-            升级
+            {t("appUpdate.upgrade")}
           </button>
         </div>
       )}
@@ -100,16 +103,16 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
             <span className="tabular-nums">
               {percent}% · {formatBytes(snapshot?.bytesPerSecond ?? 0)}/s
             </span>
-            <span>可继续使用</span>
+            <span>{t("appUpdate.canKeepUsing")}</span>
           </div>
         </div>
       )}
 
       {phase === "downloaded" && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-[#3E8A63]">v{version} 已就绪</span>
+          <span className="text-[10.5px] text-[#3E8A63]">{t("appUpdate.ready", { version })}</span>
           <button type="button" className={PRIMARY} onClick={updater.install} disabled={snapshot?.busy}>
-            重启安装
+            {t("appUpdate.restartInstall")}
           </button>
         </div>
       )}
@@ -117,19 +120,21 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
       {(phase === "idle" || phase === "up-to-date") && (
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] text-[#8B93A1]">
-            {phase === "up-to-date" ? `已是最新${version ? ` v${version}` : ""}` : "检查应用更新"}
+            {phase === "up-to-date"
+              ? t("appUpdate.upToDate", { version: version ? ` v${version}` : "" })
+              : t("appUpdate.check")}
           </span>
           <button type="button" className={GHOST} onClick={updater.check}>
-            检查
+            {t("appUpdate.checkShort")}
           </button>
         </div>
       )}
 
       {phase === "error" && (
         <div className="flex items-start justify-between gap-2">
-          <span className="text-[10px] leading-[1.35] text-[#C2554E]">{snapshot?.error ?? "更新失败"}</span>
+          <span className="text-[10px] leading-[1.35] text-[#C2554E]">{snapshot?.error ?? t("appUpdate.failed")}</span>
           <button type="button" className={GHOST} onClick={updater.check}>
-            重试
+            {t("chat.retry")}
           </button>
         </div>
       )}
@@ -139,10 +144,10 @@ export function AppUpdateRow({ updater }: { updater: AppUpdater }) {
           type="button"
           onClick={() => void rollback(rollbackVersion)}
           className="flex items-center gap-1 self-start text-[10px] text-[#8B93A1] transition-colors hover:text-[#2563EB]"
-          title={`留档 ${archives.length} 个版本，回退不动会话数据`}
+          title={t("appUpdate.archivesTitle", { count: archives.length })}
         >
           <RotateCcw size={9} aria-hidden="true" />
-          回退到 v{rollbackVersion}
+          {t("appUpdate.rollbackTo", { version: rollbackVersion })}
         </button>
       )}
     </div>

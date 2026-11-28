@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
@@ -35,13 +37,13 @@ export type ThinkingLevel =
 
 const AGENT_MODE_OPTIONS: Array<{
   value: AgentMode;
-  label: string;
-  description: string;
+  labelKey: TranslationKey;
+  descriptionKey: TranslationKey;
   Icon: typeof ShieldCheck;
 }> = [
-  { value: "full", label: "完全访问", description: "工具直接执行，不再逐次确认", Icon: ShieldCheck },
-  { value: "ask", label: "标准", description: "写入与命令类工具执行前确认", Icon: ShieldAlert },
-  { value: "plan", label: "计划", description: "只读分析，先输出计划再执行", Icon: BookOpen },
+  { value: "full", labelKey: "agentMode.full", descriptionKey: "agentMode.fullDesc", Icon: ShieldCheck },
+  { value: "ask", labelKey: "agentMode.ask", descriptionKey: "agentMode.askDesc", Icon: ShieldAlert },
+  { value: "plan", labelKey: "agentMode.plan", descriptionKey: "agentMode.planDesc", Icon: BookOpen },
 ];
 
 /**
@@ -49,15 +51,15 @@ const AGENT_MODE_OPTIONS: Array<{
  * 其余键是历史会话的回显兜底（老 session 里可能持久化 off/low/xhigh/max），
  * 删掉会让这些状态在状态栏里显示成原始英文枚举值。
  */
-const THINKING_LABELS: Record<ThinkingLevel, string> = {
-  auto: "自动",
-  off: "关闭",
-  minimal: "极简",
-  low: "低质量",
-  medium: "均衡",
-  high: "高质量",
-  xhigh: "极高",
-  max: "最高",
+const THINKING_LABEL_KEYS: Record<ThinkingLevel, TranslationKey> = {
+  auto: "thinkingLevel.auto",
+  off: "thinkingLevel.off",
+  minimal: "thinkingLevel.minimal",
+  low: "thinkingLevel.low",
+  medium: "thinkingLevel.medium",
+  high: "thinkingLevel.high",
+  xhigh: "thinkingLevel.xhigh",
+  max: "thinkingLevel.max",
 };
 
 /**
@@ -125,6 +127,7 @@ function PlanToggle({
   compact?: boolean;
   onChange: (mode: AgentMode) => void;
 }) {
+  const { t } = useI18n();
   const active = mode === "plan";
   const previousMode = useRef<AgentMode>("full");
   useEffect(() => {
@@ -138,9 +141,7 @@ function PlanToggle({
       disabled={disabled}
       aria-pressed={active}
       title={
-        active
-          ? "计划模式：只读分析并先输出计划（点击关闭）"
-          : "计划模式：先输出修改计划，批准后再执行"
+        active ? t("statusBar.planOn") : t("statusBar.planOff")
       }
       className={`flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
         active
@@ -150,7 +151,7 @@ function PlanToggle({
     >
       <ListTodo size={13} strokeWidth={1.85} aria-hidden="true" className="shrink-0" />
       {/* 窄宽度只留图标，避免文字被压扁重叠 */}
-      {!compact && <span className="whitespace-nowrap">Plan 模式</span>}
+      {!compact && <span className="whitespace-nowrap">{t("statusBar.planMode")}</span>}
     </button>
   );
 }
@@ -177,6 +178,9 @@ function ThinkingMenu({
 
   const levels = getThinkingLevelsForModel(available) as ThinkingLevel[];
 
+  const { t } = useI18n();
+  const thinkingLabel = THINKING_LABEL_KEYS[level] ?? "thinkingLevel.auto";
+
   return (
     <div ref={ref} className="relative">
       <button
@@ -186,11 +190,11 @@ function ThinkingMenu({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`思考强度：${THINKING_LABELS[level] ?? level}`}
+        title={t("statusBar.thinkingTitle", { label: t(thinkingLabel) })}
         className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Gauge size={13} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-        {!compact && <span className="whitespace-nowrap">{THINKING_LABELS[level] ?? level}</span>}
+        {!compact && <span className="whitespace-nowrap">{t(thinkingLabel)}</span>}
         <ChevronDown
           size={11}
           strokeWidth={2}
@@ -228,7 +232,7 @@ function ThinkingMenu({
                 <span className="flex w-3 shrink-0 justify-center">
                   {item === level && <Check size={11} strokeWidth={2.4} className="text-accent" />}
                 </span>
-                {THINKING_LABELS[item]}
+                {t(THINKING_LABEL_KEYS[item] ?? "thinkingLevel.auto")}
               </button>
             ))}
           </div>,
@@ -258,6 +262,9 @@ function ModeMenu({
   const current = AGENT_MODE_OPTIONS.find((option) => option.value === mode) ?? AGENT_MODE_OPTIONS[0];
   const CurrentIcon = current.Icon;
 
+  const { t } = useI18n();
+  const currentLabel = t(current.labelKey);
+
   return (
     <div ref={ref} className="relative">
       <button
@@ -267,11 +274,11 @@ function ModeMenu({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`Agent 模式：${current.label}`}
+        title={t("statusBar.agentModeTitle", { label: currentLabel })}
         className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
       >
         <CurrentIcon size={13} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-        {!compact && <span className="whitespace-nowrap">{current.label}</span>}
+        {!compact && <span className="whitespace-nowrap">{currentLabel}</span>}
         <ChevronDown
           size={11}
           strokeWidth={2}
@@ -290,7 +297,7 @@ function ModeMenu({
             data-origin="bottom-left"
             style={{ position: "fixed", left: position.left, bottom: position.bottom, zIndex: 900 }}
           >
-            {AGENT_MODE_OPTIONS.map(({ value, label, description, Icon }) => (
+            {AGENT_MODE_OPTIONS.map(({ value, labelKey, descriptionKey, Icon }) => (
               <button
                 key={value}
                 type="button"
@@ -314,9 +321,9 @@ function ModeMenu({
                   )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[12px] font-medium">{label}</span>
+                  <span className="block text-[12px] font-medium">{t(labelKey)}</span>
                   <span className="mt-0.5 block text-[10.5px] leading-4 text-ink-faint">
-                    {description}
+                    {t(descriptionKey)}
                   </span>
                 </span>
               </button>
@@ -354,6 +361,7 @@ export function StatusBar({
   const projectName = projectPath ? projectNameFromCwd(projectPath) : "";
 
   const barRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     const el = barRef.current;
@@ -378,7 +386,7 @@ export function StatusBar({
             <span
               className={`flex shrink-0 items-center gap-1 rounded-md py-0.5 text-[10px] text-ink-faint ${compact ? "px-0.5" : "mr-1 px-1"}`}
               title={projectPath ?? undefined}
-              aria-label={`当前项目：${projectName}`}
+              aria-label={t("statusBar.project", { name: projectName })}
             >
               <Folder size={10} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
               <span className={`truncate ${compact ? "max-w-[72px]" : "max-w-[140px]"}`}>
@@ -417,8 +425,8 @@ export function StatusBar({
             type="button"
             onClick={onCompactRequest}
             disabled={!canCompact || compacting}
-            aria-label="压缩上下文"
-            title={compacting ? "正在压缩上下文…" : "压缩上下文（摘要旧对话，保留最近内容）"}
+            aria-label={t("statusBar.compact")}
+            title={compacting ? t("statusBar.compacting") : t("statusBar.compactHint")}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           >
             {compacting ? (
@@ -431,8 +439,8 @@ export function StatusBar({
             <button
               type="button"
               onClick={onGitDiff}
-              aria-label="查看 Git Diff"
-              title="查看 Git Diff"
+              aria-label={t("statusBar.gitDiff")}
+              title={t("statusBar.gitDiff")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
             >
               <GitCompare size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -441,7 +449,7 @@ export function StatusBar({
           <button
             type="button"
             onClick={onSoundToggle}
-            aria-label={soundEnabled ? "关闭提示音" : "开启提示音"}
+            aria-label={soundEnabled ? t("statusBar.soundOff") : t("statusBar.soundOn")}
             aria-pressed={!soundEnabled}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
           >

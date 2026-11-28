@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useEffect, useRef, useState } from "react";
 import { Bot, FileJson, Loader2, X } from "lucide-react";
 import type { FleetAgentProfile } from "@contract/domains/fleet";
@@ -34,6 +36,7 @@ export function FleetAgentModal({
   }) => void;
   onImport: (payload: unknown) => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [tools, setTools] = useState<string[]>(FLEET_TOOL_CHOICES.map((tool) => tool.id));
@@ -63,7 +66,11 @@ export function FleetAgentModal({
       onImport(JSON.parse(text) as unknown);
       setImportError(null);
     } catch (e) {
-      setImportError(e instanceof Error ? `解析失败：${e.message}` : "解析失败");
+      setImportError(
+        e instanceof Error
+          ? t("fleet.parseFailed", { error: e.message })
+          : t("fleet.parseFailedShort"),
+      );
     }
   };
 
@@ -74,18 +81,18 @@ export function FleetAgentModal({
       className="fixed inset-0 z-[900] flex items-center justify-center bg-[rgba(17,17,17,0.28)] px-4"
       role="dialog"
       aria-modal="true"
-      aria-label="新建舰队 Agent"
+      aria-label={t("fleet.newAgent")}
     >
       <div className="w-full max-w-[520px] overflow-hidden rounded-xl border border-[#E7E9EE] bg-white shadow-[0_18px_48px_rgba(17,17,17,0.16)]">
         <header className="flex items-center gap-2 border-b border-[#F0F1F4] px-4 py-3">
           <Bot size={14} strokeWidth={1.9} className="text-accent-strong" aria-hidden="true" />
           <h2 className="flex-1 text-[13px] font-medium text-ink">
-            {initial ? "编辑舰队 Agent" : "新建舰队 Agent"}
+            {initial ? t("fleet.editAgent") : t("fleet.newAgent")}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={t("common.close")}
             className="flex h-6 w-6 items-center justify-center rounded text-ink-faint transition-colors hover:bg-[#F3F4F7] hover:text-ink"
           >
             <X size={13} strokeWidth={2} aria-hidden="true" />
@@ -94,11 +101,11 @@ export function FleetAgentModal({
 
         <div className="max-h-[70vh] space-y-3 overflow-y-auto px-4 py-3">
           <label className="block">
-            <span className="text-[11px] font-medium text-ink-muted">名称</span>
+            <span className="text-[11px] font-medium text-ink-muted">{t("fleet.name")}</span>
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="例如：安全审计员"
+              placeholder={t("fleet.namePlaceholder")}
               maxLength={60}
               className="mt-1 w-full rounded-lg border border-[#E3E6EC] px-2.5 py-1.5 text-[12.5px] text-ink outline-none transition-colors focus:border-accent/50 focus:ring-2 focus:ring-accent/15"
             />
@@ -111,7 +118,7 @@ export function FleetAgentModal({
               onChange={(event) => setSystemPrompt(event.target.value)}
               rows={6}
               maxLength={4_000}
-              placeholder="这个 Agent 的角色、边界与输出要求（它看不到主对话，写全一点）。"
+              placeholder={t("fleet.promptPlaceholder")}
               className="mt-1 w-full resize-y rounded-lg border border-[#E3E6EC] px-2.5 py-2 font-mono text-[11.5px] leading-5 text-ink outline-none transition-colors focus:border-accent/50 focus:ring-2 focus:ring-accent/15"
             />
             <span className="mt-1 block text-right text-[10px] text-ink-faint">
@@ -120,7 +127,7 @@ export function FleetAgentModal({
           </label>
 
           <fieldset>
-            <legend className="text-[11px] font-medium text-ink-muted">工具权限</legend>
+            <legend className="text-[11px] font-medium text-ink-muted">{t("fleet.toolPolicy")}</legend>
             <div className="mt-1 grid grid-cols-2 gap-1.5">
               {FLEET_TOOL_CHOICES.map((tool) => (
                 <label
@@ -139,7 +146,7 @@ export function FleetAgentModal({
               ))}
             </div>
             <p className="mt-1 text-[10px] text-ink-faint">
-              舰队 Agent 只能申请只读工具（写文件/跑命令仍由主 Agent 执行）。
+              {t("fleet.readOnlyNote")}
             </p>
           </fieldset>
 
@@ -150,13 +157,13 @@ export function FleetAgentModal({
               onChange={(event) => setPersistent(event.target.checked)}
               className="h-3 w-3 accent-[#2563EB]"
             />
-            派驻到舰队（常驻待命，写入 JSON 后重启自动回显）
+            {t("fleet.deploy")}
           </label>
 
           <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#E3E6EC] bg-[#FAFBFD] px-2.5 py-2">
             <FileJson size={13} strokeWidth={1.8} className="shrink-0 text-ink-faint" aria-hidden="true" />
             <span className="flex-1 text-[11px] text-ink-faint">
-              也可以从现有 JSON 配置导入（单条 / 数组 / {"{profiles:[]}"}）
+              {t("fleet.importHint")}
             </span>
             <input
               ref={fileRef}
@@ -170,7 +177,7 @@ export function FleetAgentModal({
               onClick={() => fileRef.current?.click()}
               className="rounded-md border border-[#E3E6EC] bg-white px-2 py-1 text-[11px] text-ink transition-colors hover:bg-[#F5F7FA]"
             >
-              选择文件
+              {t("fleet.chooseFile")}
             </button>
           </div>
           {importError && <p className="text-[11px] text-[#B0443C]">{importError}</p>}
@@ -183,7 +190,7 @@ export function FleetAgentModal({
             onClick={onClose}
             className="rounded-md px-2.5 py-1.5 text-[11.5px] text-ink-muted transition-colors hover:bg-[#F3F4F7]"
           >
-            取消
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -200,7 +207,7 @@ export function FleetAgentModal({
             className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
-            {persistent ? "保存并派驻" : "仅保存配置"}
+            {persistent ? t("fleet.saveAndDeploy") : t("fleet.saveOnly")}
           </button>
         </footer>
       </div>

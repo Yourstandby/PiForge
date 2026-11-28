@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
 import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen, Plus, X } from "lucide-react";
 import { projectNameFromCwd } from "@/lib/project-name";
 import { ProjectTintDot } from "./ProjectTintDot";
@@ -29,11 +31,11 @@ export interface SessionTabItem {
 
 const STATUS_META: Record<
   Exclude<SessionTabStatus, "none">,
-  { className: string; label: string }
+  { className: string; labelKey: TranslationKey }
 > = {
-  running: { className: "bg-accent animate-pulse", label: "运行中" },
-  waiting: { className: "bg-warning", label: "等待你的操作" },
-  done: { className: "bg-success", label: "后台已完成，尚未查看" },
+  running: { className: "bg-accent animate-pulse", labelKey: "tabs.running" },
+  waiting: { className: "bg-warning", labelKey: "tabs.waiting" },
+  done: { className: "bg-success", labelKey: "tabs.doneUnseen" },
 };
 
 interface Props {
@@ -64,6 +66,7 @@ export function SessionTabBar({
   rightCollapsed = false,
   onExpandRight,
 }: Props) {
+  const { t } = useI18n();
   const [hovered, setHovered] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   // 溢出时在两端显示箭头（替代纯渐变提示），并让滚轮/触控板都能横向滚动
@@ -120,8 +123,8 @@ export function SessionTabBar({
         <button
           type="button"
           onClick={onExpandLeft}
-          aria-label="展开左侧边栏"
-          title="展开左侧边栏"
+          aria-label={t("shell.showSidebar")}
+          title={t("shell.showSidebar")}
           className={`mb-0.5 self-center ${ICON_BUTTON_CLASS}`}
         >
           <PanelLeftOpen size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -133,8 +136,8 @@ export function SessionTabBar({
         <button
           type="button"
           onClick={() => scrollByStep(-1)}
-          aria-label="向左滚动标签"
-          title="向左滚动标签"
+          aria-label={t("tabs.scrollLeft")}
+          title={t("tabs.scrollLeft")}
           className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[#9CA3AF] transition-colors hover:bg-[#E8EFFB] hover:text-[#2563EB]"
         >
           <ChevronLeft size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -145,7 +148,7 @@ export function SessionTabBar({
       <div
         ref={listRef}
         role="tablist"
-        aria-label="会话标签"
+        aria-label={t("tabs.list")}
         onScroll={syncEdges}
         className="scrollbar-none relative flex min-w-0 flex-1 flex-nowrap items-stretch gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth"
       >
@@ -198,8 +201,8 @@ export function SessionTabBar({
                     <span
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.className}`}
                       role="img"
-                      aria-label={statusMeta.label}
-                      title={statusMeta.label}
+                      aria-label={t(statusMeta.labelKey)}
+                      title={t(statusMeta.labelKey)}
                     />
                   ) : null
                 }
@@ -207,8 +210,8 @@ export function SessionTabBar({
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
               <button
                 type="button"
-                aria-label={`关闭 ${tab.title}`}
-                title="关闭"
+                aria-label={t("tabs.closeOne", { title: tab.title })}
+                title={t("common.close")}
                 onClick={(event) => {
                   event.stopPropagation();
                   onClose(tab.key);
@@ -230,8 +233,8 @@ export function SessionTabBar({
         <button
           type="button"
           onClick={() => scrollByStep(1)}
-          aria-label="向右滚动标签"
-          title="向右滚动标签"
+          aria-label={t("tabs.scrollRight")}
+          title={t("tabs.scrollRight")}
           className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[#9CA3AF] transition-colors hover:bg-[#E8EFFB] hover:text-[#2563EB]"
         >
           <ChevronRight size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -243,8 +246,8 @@ export function SessionTabBar({
         <button
           type="button"
           onClick={onExpandRight}
-          aria-label="展开右侧面板"
-          title="展开右侧面板"
+          aria-label={t("shell.showRightPanel")}
+          title={t("shell.showRightPanel")}
           className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
         >
           <PanelRightOpen size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -254,8 +257,8 @@ export function SessionTabBar({
       <button
         type="button"
         onClick={onNew}
-        title="新建会话标签"
-        aria-label="新建会话标签"
+        title={t("tabs.new")}
+        aria-label={t("tabs.new")}
         className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
       >
         <Plus size={14} strokeWidth={2} aria-hidden="true" />

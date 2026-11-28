@@ -1,5 +1,8 @@
 "use client";
 
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
@@ -44,20 +47,20 @@ type PanelTab =
  *  「插件」与「Agents」已迁移到左侧边栏底部工具栏，但仍然通过
  *  `piforge:panel-tab` 事件在此面板渲染（见 HIDDEN_TAB_LABELS）。 */
 const PANEL_TABS = [
-  { id: "files" as const, label: "文件", Icon: FileCode },
-  { id: "git" as const, label: "Git", Icon: GitBranch },
-  { id: "browser" as const, label: "浏览器", Icon: Globe },
-  { id: "processes" as const, label: "进程", Icon: Terminal },
-  { id: "terminal" as const, label: "终端", Icon: SquareTerminal },
-  { id: "monitor" as const, label: "系统监控", Icon: Radar },
-  { id: "fleet" as const, label: "舰队", Icon: Users },
-  { id: "orchestrator" as const, label: "编排", Icon: Network },
+  { id: "files" as const, labelKey: "tab.files" as const, Icon: FileCode },
+  { id: "git" as const, labelKey: "tab.git" as const, Icon: GitBranch },
+  { id: "browser" as const, labelKey: "tab.browser" as const, Icon: Globe },
+  { id: "processes" as const, labelKey: "tab.processes" as const, Icon: Terminal },
+  { id: "terminal" as const, labelKey: "tab.terminal" as const, Icon: SquareTerminal },
+  { id: "monitor" as const, labelKey: "tab.monitor" as const, Icon: Radar },
+  { id: "fleet" as const, labelKey: "tab.fleet" as const, Icon: Users },
+  { id: "orchestrator" as const, labelKey: "tab.orchestrator" as const, Icon: Network },
 ];
 
 /** 从侧边栏进入、但不在标签栏常驻的视图。 */
-const HIDDEN_TAB_LABELS: Partial<Record<PanelTab, { label: string; Icon: typeof Bot }>> = {
-  agents: { label: "Agents", Icon: Bot },
-  plugins: { label: "插件", Icon: Puzzle },
+const HIDDEN_TAB_LABELS: Partial<Record<PanelTab, { labelKey: TranslationKey; Icon: typeof Bot }>> = {
+  agents: { labelKey: "tab.agents", Icon: Bot },
+  plugins: { labelKey: "tab.plugins", Icon: Puzzle },
 };
 
 export function FilePanel({
@@ -99,6 +102,7 @@ export function FilePanel({
   /** 子 Agent 进入终态：交给 Workbench 弹右下角完成卡片。 */
   onAgentDone?: (event: AgentRailDoneEvent) => void;
 }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<PanelTab>("files");
   /** setTab 的最新值（事件回调里读，避免闭包里的旧 tab）。 */
   const tabRef = useRef<PanelTab>("files");
@@ -248,29 +252,29 @@ export function FilePanel({
     <aside className="flex h-full min-h-0 w-full shrink-0 border-l border-gray-200/60 bg-[#F5F5F7]">
       {/* ---- 垂直活动栏（Activity Bar）：固定 44px，永不随内容滚动 ---- */}
       <nav
-        aria-label="右侧面板"
+        aria-label={t("panel.label")}
         className="flex h-full w-11 shrink-0 flex-col items-center gap-0.5 border-r border-gray-200/60 bg-[#F5F5F7] py-1"
       >
         {/* 收起面板：固定在活动栏最顶端，样式/尺寸与其它图标一致 */}
         <button
           type="button"
           onClick={onCollapse}
-          aria-label="收起右侧面板"
-          title="收起右侧面板"
+          aria-label={t("panel.collapse")}
+          title={t("panel.collapse")}
           className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
         >
           <PanelRightClose size={13} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <div className="mb-0.5 w-7 border-t border-gray-200/70" aria-hidden="true" />
 
-        {PANEL_TABS.map(({ id, label, Icon }) => {
+        {PANEL_TABS.map(({ id, labelKey, Icon }) => {
           const selected = tab === id;
           return (
             <button
               key={id}
               type="button"
-              title={label}
-              aria-label={label}
+              title={t(labelKey)}
+              aria-label={t(labelKey)}
               aria-current={selected ? "page" : undefined}
               onClick={() => selectTab(id)}
               className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${
@@ -304,14 +308,14 @@ export function FilePanel({
         {/* 次要视图（插件 / Agents）：同样只占图标栏宽度，内容在右侧区域渲染 */}
         <div className="mt-1 w-7 border-t border-gray-200/70" aria-hidden="true" />
         {(["plugins", "agents"] as const).map((id) => {
-          const { label, Icon } = HIDDEN_TAB_LABELS[id]!;
+          const { labelKey, Icon } = HIDDEN_TAB_LABELS[id]!;
           const selected = tab === id;
           return (
             <button
               key={id}
               type="button"
-              title={label}
-              aria-label={label}
+              title={t(labelKey)}
+              aria-label={t(labelKey)}
               aria-current={selected ? "page" : undefined}
               onClick={() => selectTab(id)}
               className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${
@@ -339,30 +343,30 @@ export function FilePanel({
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-gray-200/60 px-2">
             <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-ink">
               <hiddenView.Icon size={13} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-accent-strong" />
-              <span className="truncate">{hiddenView.label}</span>
+              <span className="truncate">{t(hiddenView.labelKey)}</span>
             </div>
             <button
               type="button"
               onClick={() => setTab(lastPrimaryTabRef.current)}
-              title="返回上一个面板"
-              aria-label="返回上一个面板"
+              title={t("panel.back")}
+              aria-label={t("panel.back")}
               className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
             >
               <ChevronLeft size={12} strokeWidth={2} aria-hidden="true" />
-              返回
+              {t("panel.backShort")}
             </button>
           </div>
         )}
 
         {contentTooNarrow && (
           <div className="shrink-0 border-b border-gray-200/60 bg-white/70 px-2 py-1 text-[10.5px] leading-relaxed text-ink-faint">
-            内容区过窄，可拖动左边缘加宽，或
+            {t("panel.narrowHint")}
             <button
               type="button"
               onClick={onCollapse}
               className="ml-0.5 underline decoration-dotted underline-offset-2 hover:text-ink"
             >
-              收起面板
+              {t("panel.collapseAction")}
             </button>
           </div>
         )}
@@ -383,7 +387,7 @@ export function FilePanel({
                   onOpenDiff={handleOpenDiff}
                 />
               ) : (
-                <p className="px-3 py-2 text-[11px] text-ink-faint">暂无项目</p>
+                <p className="px-3 py-2 text-[11px] text-ink-faint">{t("panel.noProject")}</p>
               )}
             </div>
             {openFile ? (

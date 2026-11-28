@@ -2,6 +2,7 @@
 
 import { AlertTriangle, PlugZap, Square } from "lucide-react";
 import type { StreamHealth } from "@/hooks/agent-session/stream-health";
+import { useI18n } from "./I18nProvider";
 
 /**
  * 事件流健康提示 —— **只提示，不自动做决定**。
@@ -20,6 +21,7 @@ export function StreamHealthBanner({
   onReconnect: () => void;
   onAbort: () => void;
 }) {
+  const { t } = useI18n();
   if (health.kind === "ok") return null;
 
   const stalled = health.kind === "stalled";
@@ -27,17 +29,17 @@ export function StreamHealthBanner({
 
   const text =
     health.kind === "failed"
-      ? `与本地引擎的事件流已断开（已重连 ${health.attempts} 次），后台仍在继续重试。`
+      ? t("stream.disconnected", { attempts: health.attempts })
       : health.kind === "stalled"
-        ? `已经 ${idleSeconds} 秒没有收到任何增量，事件流可能卡住了。`
-        : `事件流重连中…（第 ${health.attempts} 次）`;
+        ? t("stream.stalled", { seconds: idleSeconds })
+        : t("stream.reconnecting", { attempts: health.attempts });
 
   const detail =
     health.kind === "failed"
-      ? "本轮已产出的内容不会丢：重连成功后会补齐，或点「停止」直接从磁盘重载。"
+      ? t("stream.disconnectedHint")
       : health.kind === "stalled"
-        ? "模型可能已经产出内容，只是没推到界面；点「停止」会先落盘再重载，能看到已有的部分。"
-        : "若长时间停在这里，可以点「立即重连」跳过等待。";
+        ? t("stream.stalledHint")
+        : t("stream.reconnectingHint");
 
   const tone = stalled
     ? { border: "border-[#F3D3A8]", background: "bg-[#FDF7EC]", text: "text-[#8A5A16]", icon: "text-[#C2831F]" }
@@ -61,16 +63,16 @@ export function StreamHealthBanner({
         className="flex shrink-0 items-center gap-1 rounded-md border border-current/25 px-2 py-0.5 text-[11px] font-medium hover:bg-white/60"
       >
         <PlugZap size={11} strokeWidth={2} aria-hidden="true" />
-        立即重连
+        {t("stream.reconnectNow")}
       </button>
       <button
         type="button"
         onClick={onAbort}
-        title="停止本轮并从磁盘重载已产出的内容"
+        title={t("stream.stopHint")}
         className="flex shrink-0 items-center gap-1 rounded-md border border-current/25 px-2 py-0.5 text-[11px] font-medium hover:bg-white/60"
       >
         <Square size={10} strokeWidth={2.5} aria-hidden="true" />
-        停止
+        {t("stream.stop")}
       </button>
     </div>
   );

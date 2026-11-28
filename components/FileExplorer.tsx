@@ -7,6 +7,7 @@ import { FILE_DRAG_MIME } from "@/lib/file-drag";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import { encodeFilePathForApi, getRelativeFilePath, joinFilePath } from "@/lib/file-paths";
 import { computeRevealChain } from "@/lib/file-reveal";
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 
 interface FileEntry {
@@ -149,6 +150,7 @@ function FileOpPrompt({
   onCancel: () => void;
   onSubmit: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div
       style={{
@@ -216,7 +218,7 @@ function FileOpPrompt({
               cursor: "pointer",
             }}
           >
-            取消
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -235,7 +237,7 @@ function FileOpPrompt({
               opacity: busy ? 0.6 : 1,
             }}
           >
-            {busy ? "处理中…" : "确定"}
+            {busy ? t("file.processing") : t("file.ok")}
           </button>
         </div>
       </div>
@@ -243,24 +245,27 @@ function FileOpPrompt({
   );
 }
 
-function changedMark(status: string): { label: string; color: string; title: string } {
+function changedMark(
+  status: string,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): { label: string; color: string; title: string } {
   const code = status.replace(/\s+/g, "");
   if (code === "??") {
-    return { label: "U", color: "var(--accent)", title: "未跟踪文件" };
+    return { label: "U", color: "var(--accent)", title: t("file.badge.untrackedFile") };
   }
   if (code.startsWith("A")) {
-    return { label: "A", color: "var(--success)", title: "新增文件" };
+    return { label: "A", color: "var(--success)", title: t("file.badge.newFile") };
   }
   if (code.startsWith("D")) {
-    return { label: "D", color: "var(--danger)", title: "已删除" };
+    return { label: "D", color: "var(--danger)", title: t("file.badge.deleted") };
   }
   if (code.startsWith("R")) {
-    return { label: "R", color: "#7C5BD6", title: "已重命名" };
+    return { label: "R", color: "#7C5BD6", title: t("file.badge.renamed") };
   }
   if (code.startsWith("U") || code === "AA" || code === "DD") {
-    return { label: "!", color: "var(--danger)", title: "冲突" };
+    return { label: "!", color: "var(--danger)", title: t("file.badge.conflict") };
   }
-  return { label: "M", color: "#B7791F", title: "已修改" };
+  return { label: "M", color: "#B7791F", title: t("file.badge.modified") };
 }
 
 async function fetchEntries(dirPath: string): Promise<FileNode[]> {
@@ -270,7 +275,7 @@ async function fetchEntries(dirPath: string): Promise<FileNode[]> {
     // Surface the real reason (e.g. path not allowed) instead of rendering an
     // empty tree that looks like "this folder has no files".
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `读取目录失败（HTTP ${res.status}）`);
+    throw new Error(body?.error ?? `HTTP ${res.status}`);
   }
   const data = await res.json() as { entries?: FileEntry[] };
   return (data.entries ?? []).map((e) => ({
@@ -327,7 +332,7 @@ function TreeNode({
   const dirDirty = node.isDir
     ? Object.keys(gitStatus).some((changed) => changed.startsWith(relativePath + "/"))
     : false;
-  const mark = directMark ? changedMark(directMark.status) : null;
+  const mark = directMark ? changedMark(directMark.status, t) : null;
   const isSelected = !!selectedPath && selectedPath === node.fullPath;
 
   const loadChildren = useCallback(async (force = false) => {
@@ -468,8 +473,8 @@ function TreeNode({
               e.stopPropagation();
               onOpenDiff?.(node.fullPath, node.name);
             }}
-            title={`${mark.title} · 点击查看 Git Diff`}
-            aria-label={`查看 ${node.name} 的 Git Diff`}
+            title={t("file.markDiffHint", { mark: mark.title })}
+            aria-label={t("file.markDiffLabel", { name: node.name })}
             style={{
               flexShrink: 0,
               display: "flex",
@@ -492,7 +497,7 @@ function TreeNode({
         )}
         {!mark && dirDirty && (
           <span
-            title="目录内有改动"
+            title={t("file.dirChanged")}
             style={{ flexShrink: 0, width: 6, height: 6, borderRadius: 999, background: "#B7791F", marginRight: 2 }}
           />
         )}
@@ -565,6 +570,7 @@ function TreeNode({
 
 export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMention, reveal }: Props) {
   const [roots, setRoots] = useState<FileNode[]>([]);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Agent Host 还没起来时（管道 ENOENT）自动重试，避免永远停在「等待引擎」。
@@ -596,7 +602,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       });
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;
       if (!res.ok) {
-        setOpError(payload?.error ?? `操作失败（HTTP ${res.status}）`);
+        setOpError(payload?.error ?? t("file.opFailed", { status: res.status }));
         setOpBusy(false);
         return false;
       }
@@ -770,7 +776,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       const exhausted = retryCountRef.current >= 15;
       return (
         <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>
-          <div>{exhausted ? "本地引擎仍未就绪，请重启应用。" : "正在等待本地引擎就绪…（自动重试中）"}</div>
+          <div>{exhausted ? t("file.engineDown") : t("file.waitingEngineRetry")}</div>
           <button
             type="button"
             onClick={() => {
@@ -788,7 +794,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
               cursor: "pointer",
             }}
           >
-            立即重试
+            {t("file.retryNow")}
           </button>
         </div>
       );
@@ -840,21 +846,21 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
           }}
           items={[
             {
-              label: "复制路径",
+              label: t("file.copyPath"),
               run: () => {
                 void navigator.clipboard?.writeText(menu.node.fullPath).catch(() => {});
                 setMenu(null);
               },
             },
             {
-              label: "复制",
+              label: t("file.copy"),
               run: () => {
                 setClipboard({ path: menu.node.fullPath, name: menu.node.name, mode: "copy" });
                 setMenu(null);
               },
             },
             {
-              label: "剪切",
+              label: t("file.cut"),
               run: () => {
                 setClipboard({ path: menu.node.fullPath, name: menu.node.name, mode: "move" });
                 setMenu(null);
@@ -863,7 +869,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
             ...(clipboard && menu.node.isDir && parentDirOf(clipboard.path) !== menu.node.fullPath
               ? [
                   {
-                    label: `粘贴「${clipboard.name}」`,
+                    label: t("file.paste", { name: clipboard.name }),
                     run: () => {
                       void runFileOp(clipboard.path, { op: clipboard.mode, to: menu.node.fullPath }).then((ok) => {
                         if (ok) setClipboard(null);
@@ -873,14 +879,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
                 ]
               : []),
             {
-              label: "在资源管理器中显示",
+              label: t("file.reveal"),
               run: () => {
                 revealInOs(menu.node.fullPath);
                 setMenu(null);
               },
             },
             {
-              label: "重命名",
+              label: t("file.rename"),
               run: () => {
                 setPrompt({ kind: "rename", target: menu.node.fullPath, value: menu.node.name });
                 setOpError(null);
@@ -889,14 +895,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
             ...(menu.node.isDir
               ? [
                   {
-                    label: "新建文件",
+                    label: t("file.newFile"),
                     run: () => {
                       setPrompt({ kind: "newfile", target: menu.node.fullPath, value: "" });
                       setOpError(null);
                     },
                   },
                   {
-                    label: "新建文件夹",
+                    label: t("file.newFolder"),
                     run: () => {
                       setPrompt({ kind: "newfolder", target: menu.node.fullPath, value: "" });
                       setOpError(null);
@@ -906,14 +912,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
               : []),
             pendingDelete === menu.node.fullPath
               ? {
-                  label: "确认删除（不可撤销）",
+                  label: t("file.confirmDelete"),
                   danger: true,
                   run: () => {
                     void runFileOp(menu.node.fullPath, { op: "delete" });
                   },
                 }
               : {
-                  label: "删除",
+                  label: t("file.delete"),
                   danger: true,
                   run: () => setPendingDelete(menu.node.fullPath),
                 },
@@ -922,7 +928,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       )}
       {prompt && (
         <FileOpPrompt
-          title={prompt.kind === "rename" ? "重命名" : prompt.kind === "newfile" ? "新建文件" : "新建文件夹"}
+          title={prompt.kind === "rename" ? t("file.rename") : prompt.kind === "newfile" ? t("file.newFile") : t("file.newFolder")}
           value={prompt.value}
           busy={opBusy}
           error={opError}
@@ -934,7 +940,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
           onSubmit={() => {
             const name = prompt.value.trim();
             if (!name) {
-              setOpError("名字不能为空");
+              setOpError(t("file.nameRequired"));
               return;
             }
             const body =

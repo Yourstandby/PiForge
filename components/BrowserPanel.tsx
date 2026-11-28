@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -48,6 +50,7 @@ export function BrowserPanel({
   /** Kept for FilePanel compatibility; Main captures screenshots directly. */
   onBeforeCapture?: () => Promise<(() => void) | undefined>;
 }) {
+  const { t } = useI18n();
   const api = useMemo(() => getElectronApi(), []);
   /**
    * SSR 时拿不到 preload 的 electron API（`api` 为 null），客户端首帧也可能在
@@ -155,14 +158,14 @@ export function BrowserPanel({
     setError(null);
     setAddress(url);
     if (!api?.browserNavigate) {
-      setError("内置浏览器仅在桌面端可用。");
+      setError(t("browser.desktopOnly"));
       return;
     }
     setLoading(true);
     try {
       const result = await api.browserNavigate(url);
       if (!result.ok) {
-        setError(result.error ?? "加载失败");
+        setError(result.error ?? t("browser.loadFailed"));
         return;
       }
       applyState(result.state ?? null);
@@ -171,15 +174,15 @@ export function BrowserPanel({
     } finally {
       setLoading(false);
     }
-  }, [api, applyState]);
+  }, [api, applyState, t]);
 
   const runAction = useCallback(async (action: "back" | "forward" | "reload" | "stop") => {
     if (!api?.browserAction) return;
     setError(null);
     const result = await api.browserAction(action);
-    if (!result.ok) setError(result.error ?? "浏览器操作失败");
+    if (!result.ok) setError(result.error ?? t("browser.actionFailed"));
     applyState(result.state ?? null);
-  }, [api, applyState]);
+  }, [api, applyState, t]);
 
   useEffect(() => {
     let stopped = false;
@@ -227,13 +230,13 @@ export function BrowserPanel({
         onSubmit={handleSubmit}
         className="flex h-9 shrink-0 items-center gap-1 border-b border-gray-200/60 bg-[#F5F5F7] px-1.5"
       >
-        <button type="button" onClick={() => void runAction("back")} disabled={!navState.back} title="后退" aria-label="后退" className={iconButton}>
+        <button type="button" onClick={() => void runAction("back")} disabled={!navState.back} title={t("browser.back")} aria-label={t("browser.back")} className={iconButton}>
           <ArrowLeft size={13} strokeWidth={2} />
         </button>
-        <button type="button" onClick={() => void runAction("forward")} disabled={!navState.forward} title="前进" aria-label="前进" className={iconButton}>
+        <button type="button" onClick={() => void runAction("forward")} disabled={!navState.forward} title={t("browser.forward")} aria-label={t("browser.forward")} className={iconButton}>
           <ArrowRight size={13} strokeWidth={2} />
         </button>
-        <button type="button" onClick={() => void runAction(loading ? "stop" : "reload")} disabled={!pageUrl} title={loading ? "停止" : "刷新"} aria-label={loading ? "停止" : "刷新"} className={iconButton}>
+        <button type="button" onClick={() => void runAction(loading ? "stop" : "reload")} disabled={!pageUrl} title={loading ? t("browser.stop") : t("browser.reload")} aria-label={loading ? t("browser.stop") : t("browser.reload")} className={iconButton}>
           {loading ? <Loader2 size={13} strokeWidth={2} className="animate-spin" /> : <RefreshCw size={12.5} strokeWidth={2} />}
         </button>
 
@@ -242,8 +245,8 @@ export function BrowserPanel({
           <input
             value={address}
             onChange={(event) => setAddress(event.target.value)}
-            placeholder="localhost:3000 或 https://…"
-            aria-label="地址栏"
+            placeholder={t("browser.addressPlaceholder")}
+            aria-label={t("browser.addressLabel")}
             spellCheck={false}
             disabled={!supported}
             suppressHydrationWarning
@@ -251,7 +254,7 @@ export function BrowserPanel({
           />
         </div>
 
-        <button type="button" onClick={openExternal(pageUrl)} disabled={!pageUrl} title="在系统浏览器打开" aria-label="在系统浏览器打开" className={iconButton}>
+        <button type="button" onClick={openExternal(pageUrl)} disabled={!pageUrl} title={t("browser.openExternal")} aria-label={t("browser.openExternal")} className={iconButton}>
           <SquareArrowOutUpRight size={12} strokeWidth={1.9} />
         </button>
       </form>
@@ -262,7 +265,7 @@ export function BrowserPanel({
             <button
               type="button"
               onClick={() => void navigate(previewUrl)}
-              title={`预览 ${previewUrl}`}
+              title={t("browser.previewUrl", { url: previewUrl })}
               className={`flex min-w-0 items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-[#ECECEF] ${follow ? "text-accent-strong" : "text-ink-muted"}`}
             >
               <CircleDot size={9} strokeWidth={2.4} aria-hidden="true" />
@@ -273,11 +276,13 @@ export function BrowserPanel({
           <button
             type="button"
             onClick={() => setFollow((value) => !value)}
-            title="自动打开 Agent 启动的本地服务"
+            title={t("browser.autoPreviewHint")}
             aria-pressed={follow}
             className={`ml-auto shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-[#ECECEF] ${follow ? "text-accent-strong" : "text-ink-faint"}`}
           >
-            自动预览 {follow ? "开" : "关"}
+            {t("browser.autoPreview", {
+              state: follow ? t("browser.on") : t("browser.off"),
+            })}
           </button>
         </div>
       )}
@@ -293,9 +298,9 @@ export function BrowserPanel({
         {!supported && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             <Globe size={22} strokeWidth={1.4} className="text-ink-faint" aria-hidden="true" />
-            <p className="text-[12px] text-ink-muted">内置浏览器仅在桌面端可用</p>
+            <p className="text-[12px] text-ink-muted">{t("browser.desktopOnly")}</p>
             <p className="text-[11px] leading-5 text-ink-faint">
-              浏览器由 Electron Main 持有；Next/Renderer 只负责这块占位区域。
+              {t("browser.mainHolds")}
             </p>
           </div>
         )}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 
@@ -40,6 +42,7 @@ function DoneCard({
   fading: boolean;
   onSelect: (item: DoneTaskItem) => void;
 }) {
+  const { t } = useI18n();
   const [entered, setEntered] = useState(false);
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => setEntered(true));
@@ -50,7 +53,7 @@ function DoneCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      title={`${item.title} · 点击前往`}
+      title={t("taskDone.openHint", { title: item.title })}
       className={[
         "group pointer-events-auto w-[252px] origin-bottom-right overflow-hidden rounded-xl border border-[#E3E6EB] bg-white px-3 py-2.5 text-left",
         "shadow-[0_10px_30px_-10px_rgba(15,23,42,0.22),0_1px_2px_rgba(15,23,42,0.06)] transition-all ease-out",
@@ -64,7 +67,7 @@ function DoneCard({
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E9F7EF] text-[#15803D]">
           <Check size={11} strokeWidth={3} aria-hidden="true" />
         </span>
-        <span className="text-[11px] font-semibold tracking-[0.01em] text-[#15803D]">任务完成</span>
+        <span className="text-[11px] font-semibold tracking-[0.01em] text-[#15803D]">{t("taskDone.title")}</span>
         <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-[#9AA1AC]">
           {formatTime(item.doneAt)}
         </span>
@@ -73,7 +76,7 @@ function DoneCard({
         {item.title}
       </div>
       <div className="mt-1 flex items-center gap-1 text-[11px] leading-4 text-[#8B93A1]">
-        <span className="min-w-0 flex-1 truncate">点击前往该会话</span>
+        <span className="min-w-0 flex-1 truncate">{t("taskDone.openSession")}</span>
         <ChevronRight
           size={11}
           strokeWidth={2.2}

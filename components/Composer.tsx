@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "./I18nProvider";
 import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
 import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
@@ -179,6 +180,7 @@ export function Composer({
   /** 立即发送：不等前面几条，流式中直接打断当前这一轮投递。 */
   onExpediteFollowUp?: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<AttachedImage[]>([]);
@@ -670,7 +672,7 @@ export function Composer({
     >
       {dragActive && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent/40 bg-white/85 text-[12px] font-medium text-accent-strong">
-          松开以添加图片、文件引用或路径
+          {t("composer.dropHint")}
         </div>
       )}
       <input
@@ -692,11 +694,11 @@ export function Composer({
             />
           )}
           {pendingImages.length > 0 && (
-            <div className="mb-1.5 flex gap-1.5" aria-live="polite" aria-label="图片处理中">
+            <div className="mb-1.5 flex gap-1.5" aria-live="polite" aria-label={t("composer.processingImages")}>
               {pendingImages.map((item) => (
                 <div
                   key={item.id}
-                  title={`${item.name} · 处理中`}
+                  title={t("composer.processing", { name: item.name })}
                   className="relative h-14 w-14 overflow-hidden rounded-md border border-black/[0.08] bg-[#F5F7FA]"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -716,7 +718,7 @@ export function Composer({
         </div>
       )}
       {queuedFollowUps.length > 0 && (
-        <div className="mb-1 flex flex-col gap-1 px-1" aria-label="待执行的后续消息">
+        <div className="mb-1 flex flex-col gap-1 px-1" aria-label={t("composer.followUps")}>
           {queuedFollowUps.map((item, index) => (
             <div
               key={item.id}
@@ -747,7 +749,9 @@ export function Composer({
                   aria-hidden="true"
                 />
               )}
-              <span className="shrink-0 text-ink-faint">队列 {index + 1}</span>
+              <span className="shrink-0 text-ink-faint">
+                {t("composer.queueIndex", { index: index + 1 })}
+              </span>
               {editingQueueId === item.id ? (
                 <input
                   autoFocus
@@ -762,7 +766,7 @@ export function Composer({
                       cancelQueueEdit();
                     }
                   }}
-                  aria-label={`编辑队列消息 ${index + 1}`}
+                  aria-label={t("composer.editQueued", { index: index + 1 })}
                   className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[11px] text-ink outline-none focus:border-accent"
                 />
               ) : (
@@ -770,7 +774,7 @@ export function Composer({
                   className={`min-w-0 flex-1 truncate ${
                     onEditFollowUp && !queueBusy ? "cursor-text" : ""
                   }`}
-                  title={onEditFollowUp ? "点击编辑这条排队消息" : item.message}
+                  title={onEditFollowUp ? t("composer.clickToEdit") : item.message}
                   onClick={() => {
                     if (onEditFollowUp) startQueueEdit(item.id, item.message);
                   }}
@@ -779,7 +783,10 @@ export function Composer({
                 </span>
               )}
               {(item.attachmentCount ?? 0) > 0 && (
-                <span className="shrink-0 text-ink-faint" title="这条消息带图片附件（编辑时不动它）">
+                <span
+                  className="shrink-0 text-ink-faint"
+                  title={t("composer.hasAttachment")}
+                >
                   📎 {item.attachmentCount}
                 </span>
               )}
@@ -788,20 +795,20 @@ export function Composer({
                   <button
                     type="button"
                     onClick={commitQueueEdit}
-                    aria-label={`保存队列消息 ${index + 1}`}
-                    title="保存（Enter）"
+                    aria-label={t("composer.saveQueued", { index: index + 1 })}
+                    title={t("composer.saveHint")}
                     className="rounded px-1 py-0.5 text-[11px] font-medium text-accent-strong hover:bg-[#ECECEF]"
                   >
-                    保存
+                    {t("settings.save")}
                   </button>
                   <button
                     type="button"
                     onClick={cancelQueueEdit}
-                    aria-label={`取消编辑队列消息 ${index + 1}`}
-                    title="取消（Esc）"
+                    aria-label={t("composer.cancelQueued", { index: index + 1 })}
+                    title={t("composer.cancelHint")}
                     className="rounded px-1 py-0.5 text-[11px] text-ink-faint hover:bg-[#ECECEF] hover:text-ink"
                   >
-                    取消
+                    {t("common.cancel")}
                   </button>
                 </span>
               ) : (
@@ -811,8 +818,8 @@ export function Composer({
                     type="button"
                     onClick={() => startQueueEdit(item.id, item.message)}
                     disabled={queueBusy}
-                    aria-label={`编辑队列消息 ${index + 1}`}
-                    title="编辑这条排队消息"
+                    aria-label={t("composer.editQueued", { index: index + 1 })}
+                    title={t("composer.clickToEdit")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink disabled:opacity-30"
                   >
                     <Pencil size={11} strokeWidth={2} />
@@ -823,8 +830,8 @@ export function Composer({
                     type="button"
                     onClick={() => onExpediteFollowUp(item.id)}
                     disabled={queueBusy}
-                    aria-label={`立即发送队列消息 ${index + 1}`}
-                    title="立即发送：打断当前这一轮，马上把这条发出去"
+                    aria-label={t("composer.sendQueuedNow", { index: index + 1 })}
+                    title={t("composer.sendQueuedNowHint")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-[#EAF6EF] hover:text-[#2F855A] disabled:opacity-30"
                   >
                     <Zap size={11} strokeWidth={2} />
@@ -835,8 +842,8 @@ export function Composer({
                     type="button"
                     onClick={() => moveQueueItem(item.id, 0)}
                     disabled={queueBusy}
-                    aria-label={`把队列消息 ${index + 1} 插到队首`}
-                    title="插到队首：排到所有排队消息之前"
+                    aria-label={t("composer.moveToFront", { index: index + 1 })}
+                    title={t("composer.moveToFrontHint")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink disabled:opacity-30"
                   >
                     <ArrowUpToLine size={11} strokeWidth={2} />
@@ -848,7 +855,7 @@ export function Composer({
                       type="button"
                       onClick={() => moveQueueItem(item.id, index - 1)}
                       disabled={queueBusy || index === 0}
-                      aria-label={`上移队列消息 ${index + 1}`}
+                      aria-label={t("composer.moveUp", { index: index + 1 })}
                       className="flex h-5 w-5 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink disabled:opacity-30"
                     >
                       <ChevronUp size={11} strokeWidth={2} />
@@ -857,7 +864,7 @@ export function Composer({
                       type="button"
                       onClick={() => moveQueueItem(item.id, index + 1)}
                       disabled={queueBusy || index === queuedFollowUps.length - 1}
-                      aria-label={`下移队列消息 ${index + 1}`}
+                      aria-label={t("composer.moveDown", { index: index + 1 })}
                       className="flex h-5 w-5 items-center justify-center rounded text-ink-faint hover:bg-[#ECECEF] hover:text-ink disabled:opacity-30"
                     >
                       <ChevronDown size={11} strokeWidth={2} />
@@ -871,8 +878,8 @@ export function Composer({
                   type="button"
                   onClick={() => onRemoveFollowUp(item.id)}
                   disabled={queueBusy}
-                  aria-label={`删除队列消息 ${index + 1}`}
-                  title="删除队列消息"
+                  aria-label={t("composer.deleteQueued", { index: index + 1 })}
+                  title={t("composer.deleteQueuedHint")}
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-[#FDF2F2] hover:text-[#DC2626] disabled:opacity-30"
                 >
                   <X size={11} strokeWidth={2} />
@@ -886,7 +893,7 @@ export function Composer({
         {slashMenuOpen && (
           <div
             role="listbox"
-            aria-label="斜杠命令"
+            aria-label={t("composer.slashCommands")}
             className="material-popover absolute bottom-full left-0 right-0 z-[400] mb-1.5 max-h-60 overflow-y-auto rounded-lg p-1"
           >
             {slashItems.map((item, index) => (
@@ -918,7 +925,7 @@ export function Composer({
         {mentionOpen && (
           <div
             role="listbox"
-            aria-label="文件引用建议"
+            aria-label={t("composer.fileSuggestions")}
             className="material-popover absolute bottom-full left-0 right-0 z-[400] mb-1.5 max-h-56 overflow-y-auto rounded-lg p-1"
           >
             {suggestions.map((suggestion, index) => (
@@ -1052,8 +1059,8 @@ export function Composer({
             void handleFiles(files);
           }}
           rows={1}
-          placeholder="问点什么，或者描述你想构建的东西…（@ 引用文件）"
-          aria-label="输入消息"
+          placeholder={t("composer.placeholder")}
+          aria-label={t("composer.inputLabel")}
           className="block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
         />
       </div>
@@ -1063,8 +1070,8 @@ export function Composer({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled}
-            aria-label="添加附件"
-            title="添加附件（图片或文件引用）"
+            aria-label={t("composer.addAttachment")}
+            title={t("composer.addAttachmentHint")}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Paperclip size={15} strokeWidth={1.5} />
@@ -1076,8 +1083,8 @@ export function Composer({
               focusCaretAtEnd();
             }}
             disabled={disabled}
-            aria-label="生成图片"
-            title="生成图片（/imagine 描述）"
+            aria-label={t("composer.imagine")}
+            title={t("composer.imagineHint")}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ImagePlus size={15} strokeWidth={1.5} />
@@ -1085,8 +1092,8 @@ export function Composer({
           {/* 快捷键提示：可伸缩 + 省略号，宽度不够时被截断而不是压住发送按钮 */}
           <span className="hidden min-w-0 flex-1 truncate text-[11px] text-ink-faint sm:block">
             {busy
-              ? "Enter 加入队列 · Ctrl + Enter 打断并发送"
-              : "Enter 发送 · Shift + Enter 换行 · @ 引用文件 · 拖拽添加"}
+              ? t("composer.shortcutQueue")
+              : t("composer.shortcut")}
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -1094,8 +1101,8 @@ export function Composer({
             <button
               type="button"
               onClick={() => submit("steer")}
-              aria-label="打断并发送"
-              title="打断当前回复并立即发送"
+              aria-label={t("composer.interruptSend")}
+              title={t("composer.interruptSendHint")}
               className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-white transition-colors duration-150 hover:bg-accent-strong"
             >
               <ArrowUp size={15} strokeWidth={2.5} />
@@ -1105,7 +1112,7 @@ export function Composer({
             <button
               type="button"
               onClick={onStop}
-              aria-label="停止生成"
+              aria-label={t("composer.stop")}
               className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-white transition-colors duration-150 hover:bg-accent-strong"
             >
               <Square size={10} strokeWidth={0} fill="currentColor" />
@@ -1115,7 +1122,7 @@ export function Composer({
               type="button"
               onClick={() => submit("send")}
               disabled={!canSend}
-              aria-label="发送"
+              aria-label={t("composer.send")}
               className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-white transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:bg-[#E9E9E5] disabled:text-ink-faint"
             >
               <ArrowUp size={15} strokeWidth={2.5} />

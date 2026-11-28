@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Eraser, SquareTerminal } from "lucide-react";
 import { parseAnsi, type AnsiSpan } from "@/lib/ansi";
@@ -75,6 +77,7 @@ const AnsiText = memo(function AnsiText({ text }: { text: string }) {
 });
 
 const BlockView = memo(function BlockView({ block }: { block: DisplayBlock }) {
+  const { t } = useI18n();
   const { text, clipped } = tailLines(block.text, MAX_RENDER_LINES);
   const prompt = block.kind === "shell" ? "$" : "▸";
   return (
@@ -94,10 +97,10 @@ const BlockView = memo(function BlockView({ block }: { block: DisplayBlock }) {
         <pre className="mt-1 max-h-[420px] overflow-auto whitespace-pre-wrap break-all pl-[18px] font-mono text-[11.5px] leading-[1.55] text-[#1f2937]">
           {clipped && (
             <span className="block pb-1 text-[10.5px] italic text-ink-faint">
-              … 仅显示最后 {MAX_RENDER_LINES} 行
+              {t("terminal.tailClipped", { count: MAX_RENDER_LINES })}
             </span>
           )}
-          {text ? <AnsiText text={text} /> : <span className="text-ink-faint">运行中…</span>}
+          {text ? <AnsiText text={text} /> : <span className="text-ink-faint">{t("terminal.running")}</span>}
         </pre>
       )}
     </div>
@@ -135,6 +138,7 @@ function toDisplayBlocks(
 }
 
 export function TerminalPanel() {
+  const { t } = useI18n();
   const [shells, setShells] = useState<TerminalBlock[]>([]);
   const [processes, setProcesses] = useState<ManagedProcessSummary[]>([]);
   const [stick, setStick] = useState(false);
@@ -230,17 +234,19 @@ export function TerminalPanel() {
       <div className="flex h-7 shrink-0 items-center gap-1 border-b border-gray-200/60 bg-[#F5F5F7] px-2 text-[10.5px] text-ink-faint">
         <SquareTerminal size={11} strokeWidth={1.9} aria-hidden="true" />
         <span className="truncate">
-          {blocks.length === 0 ? "等待命令输出" : `${blocks.length} 段输出`}
+          {blocks.length === 0
+            ? t("terminal.waitingOutput")
+            : t("terminal.blockCount", { count: blocks.length })}
         </span>
         <button
           type="button"
           onClick={() => void clearLog()}
           disabled={blocks.length === 0}
-          title="清空终端日志"
+          title={t("terminal.clearTitle")}
           className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
         >
           <Eraser size={10} strokeWidth={1.9} aria-hidden="true" />
-          清空
+          {t("terminal.clear")}
         </button>
       </div>
 
@@ -250,15 +256,15 @@ export function TerminalPanel() {
           onScroll={handleScroll}
           role="log"
           aria-live="polite"
-          aria-label="终端输出"
+          aria-label={t("terminal.outputLabel")}
           className="h-full overflow-y-auto bg-white"
         >
           {blocks.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
               <SquareTerminal size={20} strokeWidth={1.4} className="text-ink-faint" aria-hidden="true" />
-              <p className="text-[11.5px] text-ink-muted">暂无输出</p>
+              <p className="text-[11.5px] text-ink-muted">{t("terminal.noOutput")}</p>
               <p className="max-w-[240px] text-[10.5px] leading-5 text-ink-faint">
-                Agent 运行的 bash 命令与 run_bg 后台进程会在这里实时输出（支持 ANSI 颜色）。
+                {t("terminal.emptyHint")}
               </p>
             </div>
           ) : (
@@ -281,7 +287,7 @@ export function TerminalPanel() {
             }`}
           >
             <ArrowDown size={11} strokeWidth={2} aria-hidden="true" />
-            {pending ? "新输出" : "底部"}
+            {pending ? t("terminal.newOutput") : t("terminal.bottom")}
           </button>
         )}
       </div>

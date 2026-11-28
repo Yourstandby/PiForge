@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useState } from "react";
 import { ArrowUpCircle } from "lucide-react";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
@@ -11,6 +13,7 @@ import type { UpstreamVersionStatus } from "@/lib/upstream-version";
  * - 点击：强制重新检测
  */
 export function UpstreamVersionBadge({ compact }: { compact?: boolean }) {
+  const { t } = useI18n();
   const [status, setStatus] = useState<UpstreamVersionStatus | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -40,8 +43,16 @@ export function UpstreamVersionBadge({ compact }: { compact?: boolean }) {
 
   const hasUpdate = status.hasUpdate && status.latest;
   const title = hasUpdate
-    ? `pi 核心 ${status.local} → ${status.latest} 可切换（打开设置选版本，升级/降级都行）`
-    : `pi 核心 ${status.local}${status.latest ? "（已是最新，也可回退旧版本）" : "（无法连接 registry）"} · 点击选择版本`;
+    ? t("upstream.switchable", {
+        local: status.local,
+        latest: status.latest ?? "",
+      })
+    : t("upstream.currentOnly", {
+        local: status.local ?? "",
+        note: status.latest
+          ? t("upstream.noteLatest")
+          : t("upstream.noteOffline"),
+      });
 
   return (
     <button
