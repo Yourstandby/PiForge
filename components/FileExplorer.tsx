@@ -7,6 +7,7 @@ import { FILE_DRAG_MIME } from "@/lib/file-drag";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import { encodeFilePathForApi, getRelativeFilePath, joinFilePath } from "@/lib/file-paths";
 import { computeRevealChain } from "@/lib/file-reveal";
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 
 interface FileEntry {
@@ -243,24 +244,27 @@ function FileOpPrompt({
   );
 }
 
-function changedMark(status: string): { label: string; color: string; title: string } {
+function changedMark(
+  status: string,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): { label: string; color: string; title: string } {
   const code = status.replace(/\s+/g, "");
   if (code === "??") {
-    return { label: "U", color: "var(--accent)", title: "未跟踪文件" };
+    return { label: "U", color: "var(--accent)", title: t("file.badge.untrackedFile") };
   }
   if (code.startsWith("A")) {
-    return { label: "A", color: "var(--success)", title: "新增文件" };
+    return { label: "A", color: "var(--success)", title: t("file.badge.newFile") };
   }
   if (code.startsWith("D")) {
-    return { label: "D", color: "var(--danger)", title: "已删除" };
+    return { label: "D", color: "var(--danger)", title: t("file.badge.deleted") };
   }
   if (code.startsWith("R")) {
-    return { label: "R", color: "#7C5BD6", title: "已重命名" };
+    return { label: "R", color: "#7C5BD6", title: t("file.badge.renamed") };
   }
   if (code.startsWith("U") || code === "AA" || code === "DD") {
-    return { label: "!", color: "var(--danger)", title: "冲突" };
+    return { label: "!", color: "var(--danger)", title: t("file.badge.conflict") };
   }
-  return { label: "M", color: "#B7791F", title: "已修改" };
+  return { label: "M", color: "#B7791F", title: t("file.badge.modified") };
 }
 
 async function fetchEntries(dirPath: string): Promise<FileNode[]> {
@@ -327,7 +331,7 @@ function TreeNode({
   const dirDirty = node.isDir
     ? Object.keys(gitStatus).some((changed) => changed.startsWith(relativePath + "/"))
     : false;
-  const mark = directMark ? changedMark(directMark.status) : null;
+  const mark = directMark ? changedMark(directMark.status, t) : null;
   const isSelected = !!selectedPath && selectedPath === node.fullPath;
 
   const loadChildren = useCallback(async (force = false) => {

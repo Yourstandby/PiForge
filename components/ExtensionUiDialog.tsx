@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import React, { useEffect, useState } from "react";
 import type { ExtensionUiRequestEvent } from "@/hooks/agent-session/agent-events-manager";
 
@@ -16,6 +18,7 @@ interface Props {
 }
 
 export function ExtensionUiDialog({ request, onRespond }: Props) {
+  const { t } = useI18n();
   const [text, setText] = useState("");
 
   useEffect(() => {
@@ -142,7 +145,7 @@ export function ExtensionUiDialog({ request, onRespond }: Props) {
               fontSize: 12,
             }}
           >
-            取消
+            {t("common.cancel")}
           </button>
           {request.method === "confirm" && (
             <>
@@ -159,7 +162,7 @@ export function ExtensionUiDialog({ request, onRespond }: Props) {
                   fontSize: 12,
                 }}
               >
-                拒绝
+                {t("dialog.deny")}
               </button>
               <button
                 type="button"
@@ -175,7 +178,7 @@ export function ExtensionUiDialog({ request, onRespond }: Props) {
                   fontWeight: 600,
                 }}
               >
-                允许
+                {t("dialog.allow")}
               </button>
             </>
           )}
@@ -194,7 +197,7 @@ export function ExtensionUiDialog({ request, onRespond }: Props) {
                 fontWeight: 600,
               }}
             >
-              确定
+              {t("dialog.ok")}
             </button>
           )}
         </div>

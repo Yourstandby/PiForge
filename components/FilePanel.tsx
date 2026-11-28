@@ -1,5 +1,6 @@
 "use client";
 
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -46,20 +47,20 @@ type PanelTab =
  *  「插件」与「Agents」已迁移到左侧边栏底部工具栏，但仍然通过
  *  `piforge:panel-tab` 事件在此面板渲染（见 HIDDEN_TAB_LABELS）。 */
 const PANEL_TABS = [
-  { id: "files" as const, label: "文件", Icon: FileCode },
-  { id: "git" as const, label: "Git", Icon: GitBranch },
-  { id: "browser" as const, label: "浏览器", Icon: Globe },
-  { id: "processes" as const, label: "进程", Icon: Terminal },
-  { id: "terminal" as const, label: "终端", Icon: SquareTerminal },
-  { id: "monitor" as const, label: "系统监控", Icon: Radar },
-  { id: "fleet" as const, label: "舰队", Icon: Users },
-  { id: "orchestrator" as const, label: "编排", Icon: Network },
+  { id: "files" as const, labelKey: "tab.files" as const, Icon: FileCode },
+  { id: "git" as const, labelKey: "tab.git" as const, Icon: GitBranch },
+  { id: "browser" as const, labelKey: "tab.browser" as const, Icon: Globe },
+  { id: "processes" as const, labelKey: "tab.processes" as const, Icon: Terminal },
+  { id: "terminal" as const, labelKey: "tab.terminal" as const, Icon: SquareTerminal },
+  { id: "monitor" as const, labelKey: "tab.monitor" as const, Icon: Radar },
+  { id: "fleet" as const, labelKey: "tab.fleet" as const, Icon: Users },
+  { id: "orchestrator" as const, labelKey: "tab.orchestrator" as const, Icon: Network },
 ];
 
 /** 从侧边栏进入、但不在标签栏常驻的视图。 */
-const HIDDEN_TAB_LABELS: Partial<Record<PanelTab, { label: string; Icon: typeof Bot }>> = {
-  agents: { label: "Agents", Icon: Bot },
-  plugins: { label: "插件", Icon: Puzzle },
+const HIDDEN_TAB_LABELS: Partial<Record<PanelTab, { labelKey: TranslationKey; Icon: typeof Bot }>> = {
+  agents: { labelKey: "tab.agents", Icon: Bot },
+  plugins: { labelKey: "tab.plugins", Icon: Puzzle },
 };
 
 export function FilePanel({
@@ -266,14 +267,14 @@ export function FilePanel({
         </button>
         <div className="mb-0.5 w-7 border-t border-gray-200/70" aria-hidden="true" />
 
-        {PANEL_TABS.map(({ id, label, Icon }) => {
+        {PANEL_TABS.map(({ id, labelKey, Icon }) => {
           const selected = tab === id;
           return (
             <button
               key={id}
               type="button"
-              title={label}
-              aria-label={label}
+              title={t(labelKey)}
+              aria-label={t(labelKey)}
               aria-current={selected ? "page" : undefined}
               onClick={() => selectTab(id)}
               className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${
@@ -307,14 +308,14 @@ export function FilePanel({
         {/* 次要视图（插件 / Agents）：同样只占图标栏宽度，内容在右侧区域渲染 */}
         <div className="mt-1 w-7 border-t border-gray-200/70" aria-hidden="true" />
         {(["plugins", "agents"] as const).map((id) => {
-          const { label, Icon } = HIDDEN_TAB_LABELS[id]!;
+          const { labelKey, Icon } = HIDDEN_TAB_LABELS[id]!;
           const selected = tab === id;
           return (
             <button
               key={id}
               type="button"
-              title={label}
-              aria-label={label}
+              title={t(labelKey)}
+              aria-label={t(labelKey)}
               aria-current={selected ? "page" : undefined}
               onClick={() => selectTab(id)}
               className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${
@@ -342,7 +343,7 @@ export function FilePanel({
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-gray-200/60 px-2">
             <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-ink">
               <hiddenView.Icon size={13} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-accent-strong" />
-              <span className="truncate">{hiddenView.label}</span>
+              <span className="truncate">{t(hiddenView.labelKey)}</span>
             </div>
             <button
               type="button"

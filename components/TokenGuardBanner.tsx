@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { AlertTriangle, Coins, X } from "lucide-react";
 import type { TokenGuardHint, TokenGuardKind } from "../lib/token-guard";
 
@@ -22,6 +24,7 @@ export function TokenGuardBanner({
   onDismiss: (kind: TokenGuardKind) => void;
   onNewSession?: () => void;
 }) {
+  const { t } = useI18n();
   if (hints.length === 0) return null;
   const hint = hints[0];
 
@@ -51,14 +54,14 @@ export function TokenGuardBanner({
           onClick={onNewSession}
           className="shrink-0 rounded-md border border-current/25 px-2 py-0.5 text-[11px] font-medium hover:bg-white/60"
         >
-          开新会话
+          {t("tokenGuard.newSession")}
         </button>
       )}
       <button
         type="button"
         onClick={() => onDismiss(hint.kind)}
-        aria-label="关闭提示"
-        title="关闭（本会话内不再提示）"
+        aria-label={t("tokenGuard.dismiss")}
+        title={t("tokenGuard.dismissHint")}
         className="shrink-0 rounded-md p-0.5 opacity-60 hover:bg-white/60 hover:opacity-100"
       >
         <X size={12} strokeWidth={2} aria-hidden="true" />

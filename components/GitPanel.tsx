@@ -15,6 +15,7 @@ import {
 import { diffStats, parseUnifiedDiff, type DiffLine } from "@/lib/diff-lines";
 import { DiffRow } from "./DiffRows";
 import { visibleErrorMessage } from "@/lib/ui-error";
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 
 /**
@@ -43,17 +44,20 @@ interface StatusBody {
 type Toast = { tone: "ok" | "error"; text: string } | null;
 
 /** Same letters the file explorer shows, but colour-coded for this list. */
-function statusBadge(file: GitStatusFile): { label: string; color: string; title: string } {
+function statusBadge(
+  file: GitStatusFile,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): { label: string; color: string; title: string } {
   const code = file.status.replace(/\s+/g, "");
-  if (code === "??") return { label: "U", color: "#16A34A", title: "未追踪" };
-  if (code.startsWith("D")) return { label: "D", color: "var(--danger)", title: "已删除" };
-  if (code.startsWith("A")) return { label: "A", color: "#16A34A", title: "新增" };
-  if (code.startsWith("R")) return { label: "R", color: "#7C5BD6", title: "重命名" };
-  if (code.startsWith("M")) return { label: "M", color: "var(--accent)", title: "已修改" };
+  if (code === "??") return { label: "U", color: "#16A34A", title: t("git.badge.untracked") };
+  if (code.startsWith("D")) return { label: "D", color: "var(--danger)", title: t("git.badge.deleted") };
+  if (code.startsWith("A")) return { label: "A", color: "#16A34A", title: t("git.badge.added") };
+  if (code.startsWith("R")) return { label: "R", color: "#7C5BD6", title: t("git.badge.renamed") };
+  if (code.startsWith("M")) return { label: "M", color: "var(--accent)", title: t("git.badge.modified") };
   if (code.startsWith("U") || code.startsWith("AA") || code.startsWith("DD")) {
-    return { label: "!", color: "var(--danger)", title: "冲突" };
+    return { label: "!", color: "var(--danger)", title: t("git.badge.conflict") };
   }
-  return { label: code.slice(0, 1) || "M", color: "#B7791F", title: "改动" };
+  return { label: code.slice(0, 1) || "M", color: "#B7791F", title: t("git.badge.changed") };
 }
 
 interface DirGroup {
@@ -233,7 +237,7 @@ export function GitPanel({
   const stats = useMemo(() => diffStats(parsed), [parsed]);
   const view = useMemo(() => windowDiff(parsed), [parsed]);
   const selectedFile = selected ? files.find((file) => file.path === selected) ?? null : null;
-  const selectedBadge = selectedFile ? statusBadge(selectedFile) : null;
+  const selectedBadge = selectedFile ? statusBadge(selectedFile, t) : null;
 
   const commit = useCallback(async () => {
     if (!cwd || committing) return;
@@ -374,7 +378,7 @@ export function GitPanel({
                     {group.dir || "./"}
                   </p>
                   {group.files.map((file) => {
-                    const badge = statusBadge(file);
+                    const badge = statusBadge(file, t);
                     return (
                       <button
                         key={file.path}
