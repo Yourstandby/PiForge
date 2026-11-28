@@ -1,0 +1,51 @@
+# verify 基线（P-verify 落地前后）
+
+平台：Windows 11 x64 · Node v24.20 · PiForge 0.12.3
+
+## 落地前（命令分散在 package.json / ci.yml / README / CONTRIBUTING，抄了三份）
+
+| 命令 | 耗时 | 备注 |
+|---|---|---|
+| `npx tsc --noEmit` | 5s | **在 pi 宿主里裸跑直接 exit 134**：宿主给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，tsc 撞 190MB 堆上限。CI 不设 → 「本地红、线上绿」 |
+| `npx eslint .` | 50s（冷）/ 20–24s（热） | |
+| `node --test`（lib + agent-host + scripts + package 子集） | 43s | |
+| `node --test`（全量） | 54s | 162 个 test 文件，1759 pass |
+| `npm run check:sdk-imports` | <1s | |
+
+## 落地后实测
+
+| 档位 | 耗时 | 明细 |
+|---|---|---|
+| `--changed`（改 `scripts/**`） | **7.7s** | lint-changed 2.8s · typecheck 4.1s · sdk-imports 0.4s · test-changed 0.4s |
+| `--fast` | **24.5s** | lint 20.3s · typecheck 3.9s · sdk-imports 0.3s |
+| `--full` | test 步 54.2s（1759 pass / 1 fail） | 见下方「已知 flake」 |
+| `verify-build-isolation --build` | 50s（两次顺序静态构建） | 两个 tag 的 `out-iso-a/`、`out-iso-b/` 都完整，互不覆盖 |
+
+对比结论：日常改动自查从「跑三条命令、两条还可能 OOM」变成一条 `--changed` 7.7 秒。
+
+## 真并行构建的实测边界（重要）
+
+产物目录隔离（`PIFORGE_BUILD_TAG`）解决的是「互相清目录」，**不解决 Next 自己的全局构建锁**：
+同一项目目录里两个 `next build` 同时跑会直接报
+
+```
+⨯ Another next build process is already running.
+```
+
+（与 `distDir` 是否不同无关，实测两个不同 tag 也一样。）所以：
+
+- 同一个 checkout 里：可以**顺序**跑不同 tag 的构建，产物互不覆盖；不能并发。
+- 要真并行构建：必须各自独立的 checkout（orchestrator worktree worker）。
+
+`node scripts/verify-build-isolation.mjs --build` 因此改成顺序跑两个 tag，并断言后一次构建
+没有清掉前一次的产物 —— 这正是并行会话互相踩的那个故障。
+
+## 已知 flake（与本次改动无关）
+
+`electron/process-tree.test.ts` 的 `killProcessTree terminates a child process and its descendants`
+在全量并发跑（162 文件）时偶发超时失败；单独跑 2/2 通过。判定为 Windows 上的负载敏感 flake，
+未在本次处理范围。
+
+## 堆上限（三层防线，另一条并行会话补齐）
+
+`.npmrc` 的 `node-options` → 入口 `ensureHeapFloor()` 自愈 → 子进程统一 `nodeChildEnv()`，由 `npm run check:node-env` 守（作为 `verify` 每档位第一步）。见 `docs/parallel-agents.md` §5 与 `CONTRIBUTING.md`。

@@ -69,3 +69,27 @@ docs: refresh README for v0.1.0
 ## License
 
 By contributing you agree to release your code under the project's **MIT License**. See [`LICENSE`](./LICENSE).
+
+## 验证（唯一入口）
+
+```bash
+npm run verify -- --fast         # 保存前：lint + tsc + SDK 边界
+npm run verify -- --changed      # 默认：只跑改动相关
+npm run verify -- --full         # 提交后 / 合并前：全量测试 + agent-host 构建 + 冒烟
+npm run verify -- --precommit    # 并行会话：越界检查 + 快速验证
+```
+
+CI 跑的是同一份定义（`node scripts/verify.mjs --ci`），命令集中在
+`scripts/lib/verify-steps.mjs`。并行会话的路径所有权约定见 `docs/parallel-agents.md`。
+
+### 堆上限（别自己剥 NODE_OPTIONS）
+
+有些宿主（含本项目使用的 pi）会给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，
+于是 `tsc` / `next build` / 全量 `node --test` 直接 `FATAL ERROR: Reached heap limit`
+（exit 134），而 CI 不设这个变量 —— 表现为"本地红、线上绿"。约定：
+
+- 重活走 `npm run *`：仓库根 `.npmrc` 的 `node-options` 已替换成 6144MB，全档位生效；
+- 新脚本 spawn node 子进程用 `scripts/lib/node-env.mjs` 的 `nodeChildEnv()`；
+  重型入口调 `ensureHeapFloor()`（被小堆拉起来时自带大堆重开一次）；
+- 覆盖默认值用 `PIFORGE_HEAP_MB`（或 `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`）；
+- `npm run check:node-env`（`verify` 每档位第一步）会拦回退。

@@ -1,0 +1,66 @@
+# 并行会话与子 agent 的派活契约
+
+这个仓库经常同时有多个 pi 会话 / worktree worker 在改。没有契约时，最常见的损失不是写得慢，
+而是**互相覆盖**和**越界改动混进别人的提交**。
+
+## 1. 派活前先声明路径所有权
+
+每个子 agent / 并行会话的第一件事是写下自己拥有的路径，二选一：
+
+```bash
+# A. 环境变量（临时、最快）
+AGENT_SCOPE="lib/, agent-host/agent-host.ts" npm run verify -- --precommit
+
+# B. 落到文件（worktree / 长期任务）
+mkdir -p .pi && cat > .pi/agent-scope.json <<'JSON'
+{ "owner": "agent-3", "paths": ["lib/", "contract/protocol.ts"], "maxLines": 400 }
+JSON
+```
+
+规则：
+
+- **任意两个并发声明的 paths 不许相交**。相交就是切错了，先合并任务或改切分。
+- 声明之外的文件一律视为越界，`node scripts/check-diff-scope.mjs` 会指名。
+- 发现声明内的文件已被别人改过（`git diff` 里出现你没写的改动）→ 停下来上报，不许覆盖。
+
+## 2. 永远不许改的路径（`check-diff-scope` 硬红线）
+
+`release/`、`out*/`、`.next*`、`agent-host/dist*`、`agent-host/bundle*`、`electron/dist/`、
+`node_modules/`、`package-lock.json`、`*.lock`、`.github/`。
+
+需要动这些（加 CI 步骤、加依赖）→ 单开一次主会话自己做，不要夹在并行任务里。
+
+## 3. 验收命令必须自跑并贴回
+
+```bash
+npm run verify -- --changed      # 默认：只跑改动相关（秒级）
+npm run verify -- --fast         # lint + tsc + SDK 边界
+npm run verify -- --full         # 全量测试 + agent-host 构建 + 冒烟
+npm run verify -- --precommit    # 越界检查 + 快速验证
+```
+
+提交时把 `--changed`（或更强档位）的真实输出贴进报告。没有输出的「我改好了」不算交付。
+
+## 4. 提交要求
+
+- 一个可独立回滚的 commit，信息写清「改了什么、为什么」，不夹带无关格式改动。
+- diff ≤ 400 行为预算（`maxLines`），> 800 行 `check-diff-scope` 直接失败 —— 这不是一次可 review 的提交，先拆。
+- 提交前跑 `npm run verify -- --precommit`。
+
+## 5. 并行构建（同一个 checkout 里同时构建）
+
+默认产物目录共享，两个会话同时构建会互相清目录。要并行构建就各自带 tag：
+
+```bash
+PIFORGE_BUILD_TAG=alice npm run build:static     # → out-alice/ + .next-static-alice/
+PIFORGE_BUILD_TAG=bob   npm run build:static     # → out-bob/   + .next-static-bob/
+```
+
+`agent-host` 同理：`agent-host/dist-alice/` + `agent-host/bundle-alice/`。
+不设 tag 时路径与历史完全一致，打包链路（`pack` / `dist`）不受影响。
+`node scripts/verify-build-isolation.mjs --build` 会真跑两次并发构建来验证。
+
+## 6. review 侧
+
+- 机器先否掉越界、超预算、无验证输出的提交，人只看剩下的判断类问题。
+- 每个提交都要能让 review 者用一条命令复现结论：`npm run verify -- --changed`。

@@ -123,3 +123,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+## 并行会话与子 agent（2026 新增）
+
+- 唯一验证入口：`npm run verify -- --changed`（默认，秒级）/ `--fast` / `--full` / `--precommit`。
+- 派活契约与路径所有权见 `docs/parallel-agents.md`；越界会被 `node scripts/check-diff-scope.mjs` 指名拦下。
+- 并行构建要带 tag：`PIFORGE_BUILD_TAG=<名字> npm run build:static` → `out-<名字>/`，互不覆盖。
+- **不要**再往 ci.yml 里写第二条 lint/tsc/test 命令 —— 改 `scripts/lib/verify-steps.mjs`。
+- **堆上限**：宿主（pi）给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，裸跑重活会 `FATAL ERROR: Reached heap limit`（exit 134），CI 不设 → "本地红、线上绿"。所以：重活一律走 `npm run *`（`.npmrc` 的 `node-options` 已给 6144MB），别在会话里裸跑 `npx tsc`；新脚本 spawn node 子进程必须用 `scripts/lib/node-env.mjs` 的 `nodeChildEnv()`，防线由 `npm run check:node-env` 守着。
