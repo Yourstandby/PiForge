@@ -1452,6 +1452,15 @@ export const en = {
   "dialog.deny": "Deny",
   "dialog.allow": "Allow",
   "dialog.ok": "OK",
+  "file.readFailed": "Could not read the directory (HTTP {status})",
+  "file.markDiffHint": "{mark} · click to view the Git diff",
+  "file.markDiffLabel": "View the Git diff of {name}",
+  "file.dirChanged": "This directory has changes",
+  "plugin.noPanelPrefix": "No plugin has injected a panel yet. Enabled plugins can show read-only content here through",
+  "plugin.noPanelSuffix": " to display read-only content here.",
+  "plugin.emptyPanel": "(empty panel)",
+  "runningTools.title": "Running: {names}",
+
 
 
 
@@ -2931,6 +2940,15 @@ export const zhCN: Record<TranslationKey, string> = {
   "dialog.deny": "拒绝",
   "dialog.allow": "允许",
   "dialog.ok": "确定",
+  "file.readFailed": "读取目录失败（HTTP {status}）",
+  "file.markDiffHint": "{mark} · 点击查看 Git Diff",
+  "file.markDiffLabel": "查看 {name} 的 Git Diff",
+  "file.dirChanged": "目录内有改动",
+  "plugin.noPanelPrefix": "没有插件注入面板。启用的插件可通过",
+  "plugin.noPanelSuffix": " 在此显示只读内容。",
+  "plugin.emptyPanel": "(空面板)",
+  "runningTools.title": "正在执行：{names}",
+
 
 
 

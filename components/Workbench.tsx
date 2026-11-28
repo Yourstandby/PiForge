@@ -26,6 +26,7 @@ import { PluginsConfig } from "./PluginsConfig";
 import { ApplyCodeModal } from "./ApplyCodeModal";
 import { DevEnvironmentConfig } from "./DevEnvironmentConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
 import { SceneConfig } from "./SceneConfig";
@@ -100,13 +101,16 @@ interface ChatTab {
 
 let tabSeq = 0;
 
-function tabTitle(session: SessionInfo | null): string {
-  if (!session) return "新会话";
+function tabTitle(
+  session: SessionInfo | null,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): string {
+  if (!session) return t("workbench.newSessionTitle");
   const name = session.name?.trim();
   if (name) return name;
   const first = session.firstMessage?.replace(/\s+/g, " ").trim();
   if (first) return first.length > 48 ? `${first.slice(0, 47)}…` : first;
-  return "未命名会话";
+  return t("workbench.untitledSession");
 }
 
 function draftKeyFor(session: SessionInfo | null, newSessionCwd: string | null): string {
@@ -122,11 +126,15 @@ function readStoredDraft(draftKey: string): string {
   }
 }
 
-function makeTab(session: SessionInfo | null, newSessionCwd: string | null): ChatTab {
+function makeTab(
+  session: SessionInfo | null,
+  newSessionCwd: string | null,
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+): ChatTab {
   tabSeq += 1;
   return {
     key: `tab-${tabSeq}`,
-    title: tabTitle(session),
+    title: tabTitle(session, t),
     session,
     newSessionCwd,
     draftKey: draftKeyFor(session, newSessionCwd),
@@ -481,7 +489,7 @@ export function Workbench() {
 
       if (next.length === 0) {
         // Closing the last tab lands on a fresh session tab, like a browser.
-        const fresh = makeTab(null, cwd);
+        const fresh = makeTab(null, cwd, t);
         commitTabs([fresh]);
         setDrafts((drafts) => ({ ...drafts, [fresh.key]: readStoredDraft(fresh.draftKey) }));
         activateTab(fresh.key);
@@ -574,7 +582,7 @@ ${fenced}`
       (params.get("session") ? null : parseCwdParam(window.localStorage.getItem(LAST_CWD_KEY)));
     if (eagerCwd && tabsRef.current.length === 0) {
       setCwd(eagerCwd);
-      openTab(makeTab(null, eagerCwd));
+      openTab(makeTab(null, eagerCwd, t));
     }
     const initialize = async (sorted: SessionInfo[]) => {
       // Strict-mode double mount / hot reload must not open duplicate tabs.
@@ -585,19 +593,19 @@ ${fenced}`
         // Electron opens `/?cwd=<project>` for a new project window: start a
         // blank session in that folder, not the newest on-disk session.
         setCwd(view.cwd);
-        openTab(makeTab(null, view.cwd));
+        openTab(makeTab(null, view.cwd, t));
         return;
       }
       if (view.kind === "session") {
         setCwd(view.session.cwd);
-        openTab(makeTab(view.session, null));
+        openTab(makeTab(view.session, null, t));
         return;
       }
       // Nothing selected: the hero composer is a brand-new session in the
       // most recent project, so the first message can be sent immediately.
       setCwd((current) => current ?? view.cwd);
       if (view.cwd) {
-        openTab(makeTab(null, view.cwd));
+        openTab(makeTab(null, view.cwd, t));
         return;
       }
       // No project at all: ask the server for a default so the first prompt
@@ -611,7 +619,7 @@ ${fenced}`
       }
       if (cancelled) return;
       if (fallback) setCwd(fallback);
-      openTab(makeTab(null, fallback));
+      openTab(makeTab(null, fallback, t));
     };
 
     void loadSessions().then((sorted) => {
@@ -637,7 +645,7 @@ ${fenced}`
       }
       // 不再包 startTransition：侧栏点击是用户最直接的输入，被流式更新打断时
       // 表现为「点了没反应」。开关标签的同步成本可控（pane 本来就要挂载）。
-      openTab(makeTab(session, null));
+      openTab(makeTab(session, null, t));
       if (session.cwd) setCwd(session.cwd);
     },
     [activateTab, openTab],
@@ -659,7 +667,7 @@ ${fenced}`
     // A brand-new session tab can live without a project; the server picks
     // the default cwd when the first message is sent.
     if (target) setCwd(target);
-    openTab(makeTab(null, target ?? null));
+    openTab(makeTab(null, target ?? null, t));
   }, [activeCwd, openTab]);
 
   /**
@@ -720,7 +728,7 @@ ${fenced}`
       commitTabs(
         tabsRef.current.map((item) =>
           item.key === key
-            ? { ...item, session: created, newSessionCwd: null, title: tabTitle(created), draftKey: nextDraftKey }
+            ? { ...item, session: created, newSessionCwd: null, title: tabTitle(created, t), draftKey: nextDraftKey }
             : item,
         ),
       );
@@ -753,7 +761,7 @@ ${fenced}`
     commitTabs(
       tabsRef.current.map((tab) => {
         const fresh = tab.session ? byId.get(tab.session.id) : null;
-        return fresh ? { ...tab, title: tabTitle(fresh) } : tab;
+        return fresh ? { ...tab, title: tabTitle(fresh, t) } : tab;
       }),
     );
   }, [commitTabs, loadSessions]);

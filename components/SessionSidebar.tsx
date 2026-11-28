@@ -351,7 +351,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         {/* 刷新失败只提示、不清空已有项目；带一键重试 */}
         {error && (
           <div className="sidebar-empty text-danger" role="status">
-            <ErrorNotice message={error} fallback="正在等待本地引擎就绪…" />
+            <ErrorNotice message={error} fallback={t("settings.dev.waitingEngine")} />
             <button
               type="button"
               onClick={() => {
@@ -360,7 +360,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               }}
               className="mt-1 rounded-md border border-border px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
             >
-              重试
+              {t("chat.retry")}
             </button>
           </div>
         )}

@@ -150,6 +150,7 @@ function FileOpPrompt({
   onCancel: () => void;
   onSubmit: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div
       style={{
@@ -217,7 +218,7 @@ function FileOpPrompt({
               cursor: "pointer",
             }}
           >
-            取消
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -236,7 +237,7 @@ function FileOpPrompt({
               opacity: busy ? 0.6 : 1,
             }}
           >
-            {busy ? "处理中…" : "确定"}
+            {busy ? t("file.processing") : t("file.ok")}
           </button>
         </div>
       </div>
@@ -274,7 +275,7 @@ async function fetchEntries(dirPath: string): Promise<FileNode[]> {
     // Surface the real reason (e.g. path not allowed) instead of rendering an
     // empty tree that looks like "this folder has no files".
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `读取目录失败（HTTP ${res.status}）`);
+    throw new Error(body?.error ?? `HTTP ${res.status}`);
   }
   const data = await res.json() as { entries?: FileEntry[] };
   return (data.entries ?? []).map((e) => ({
@@ -472,8 +473,8 @@ function TreeNode({
               e.stopPropagation();
               onOpenDiff?.(node.fullPath, node.name);
             }}
-            title={`${mark.title} · 点击查看 Git Diff`}
-            aria-label={`查看 ${node.name} 的 Git Diff`}
+            title={t("file.markDiffHint", { mark: mark.title })}
+            aria-label={t("file.markDiffLabel", { name: node.name })}
             style={{
               flexShrink: 0,
               display: "flex",
@@ -496,7 +497,7 @@ function TreeNode({
         )}
         {!mark && dirDirty && (
           <span
-            title="目录内有改动"
+            title={t("file.dirChanged")}
             style={{ flexShrink: 0, width: 6, height: 6, borderRadius: 999, background: "#B7791F", marginRight: 2 }}
           />
         )}
