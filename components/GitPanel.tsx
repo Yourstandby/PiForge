@@ -15,6 +15,7 @@ import {
 import { diffStats, parseUnifiedDiff, type DiffLine } from "@/lib/diff-lines";
 import { DiffRow } from "./DiffRows";
 import { visibleErrorMessage } from "@/lib/ui-error";
+import { useI18n } from "./I18nProvider";
 
 /**
  * Git tab: working-tree status, per-file diff and a commit box.
@@ -104,6 +105,7 @@ export function GitPanel({
 }) {
   const [files, setFiles] = useState<GitStatusFile[]>([]);
   const [branch, setBranch] = useState<string | null>(null);
+  const { t } = useI18n();
   const [notGitRepo, setNotGitRepo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +135,7 @@ export function GitPanel({
     if (!cwd) {
       setFiles([]);
       setBranch(null);
-      setError("缺少项目路径");
+      setError(t("git.missingCwd"));
       return;
     }
     setLoading(true);
@@ -236,7 +238,7 @@ export function GitPanel({
   const commit = useCallback(async () => {
     if (!cwd || committing) return;
     if (!message.trim()) {
-      showToast({ tone: "error", text: "请填写提交信息" });
+      showToast({ tone: "error", text: t("git.messageRequired") });
       return;
     }
     setCommitting(true);
@@ -249,12 +251,12 @@ export function GitPanel({
       const body = (await res.json()) as { hash?: string | null; error?: string; output?: string };
       if (!res.ok) {
         const detail = (body.output ?? "").split("\n").filter(Boolean).slice(-2).join(" ");
-        showToast({ tone: "error", text: body.error ?? (detail || "提交失败") });
+        showToast({ tone: "error", text: body.error ?? (detail || t("git.commitFailed")) });
         return;
       }
       setMessage("");
       setSelected(null);
-      showToast({ tone: "ok", text: body.hash ? `已提交 ${body.hash}` : "已提交" });
+      showToast({ tone: "ok", text: body.hash ? t("git.committed", { hash: body.hash }) : t("git.committedShort") });
       await loadStatus();
     } catch (e) {
       showToast({ tone: "error", text: e instanceof Error ? e.message : String(e) });
@@ -271,14 +273,14 @@ export function GitPanel({
       <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-gray-200/60 bg-[#F5F5F7] px-2 text-[10.5px] text-ink-faint">
         <GitBranch size={11} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
         <span className="truncate font-mono" title={branch ?? undefined}>
-          {branch ?? (notGitRepo ? "非 Git 仓库" : "—")}
+          {branch ?? (notGitRepo ? t("git.notRepo") : "—")}
         </span>
-        <span className="shrink-0">· {files.length} 个改动</span>
+        <span className="shrink-0">· {t("git.changes", { count: files.length })}</span>
         <button
           type="button"
           onClick={() => void loadStatus()}
-          title="刷新 Git 状态"
-          aria-label="刷新 Git 状态"
+          title={t("git.refresh")}
+          aria-label={t("git.refresh")}
           className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
           {loading ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} strokeWidth={2} />}
@@ -294,10 +296,10 @@ export function GitPanel({
                 type="button"
                 onClick={() => setSelected(null)}
                 className="flex h-5 items-center gap-0.5 rounded px-1 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
-                title="返回改动列表"
+                title={t("git.backToList")}
               >
                 <ArrowLeft size={11} strokeWidth={2} aria-hidden="true" />
-                列表
+                {t("git.list")}
               </button>
               <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink" title={selected}>
                 {selectedBadge && (
@@ -317,12 +319,12 @@ export function GitPanel({
             <div className="min-h-0 flex-1 overflow-auto bg-white">
               {diffLoading ? (
                 <p className="flex items-center gap-1.5 px-3 py-2 text-[11px] text-ink-faint">
-                  <Loader2 size={11} className="animate-spin" aria-hidden="true" /> 读取 Diff…
+                  <Loader2 size={11} className="animate-spin" aria-hidden="true" /> {t("git.readingDiff")}
                 </p>
               ) : diffError ? (
                 <p className="px-3 py-2 text-[11px] text-danger">{diffError}</p>
               ) : parsed.length === 0 ? (
-                <p className="px-3 py-2 text-[11px] text-ink-faint">该文件没有可显示的文本差异（可能是二进制或仅模式变更）。</p>
+                <p className="px-3 py-2 text-[11px] text-ink-faint">{t("git.noTextDiff")}</p>
               ) : (
                 <div className="py-0.5">
                   {view.rows.slice(0, DIFF_HEAD_LIMIT).map((row, index) => (
@@ -330,7 +332,7 @@ export function GitPanel({
                   ))}
                   {view.skipped > 0 && (
                     <p className="my-1 bg-[#F7F8FA] px-2 py-1 text-center text-[10.5px] text-ink-faint">
-                      … 省略中间 {view.skipped} 行（可用文件面板查看完整内容）…
+                      {t("git.skippedLines", { count: view.skipped })}
                     </p>
                   )}
                   {view.rows.slice(DIFF_HEAD_LIMIT).map((row, index) => (
@@ -344,23 +346,23 @@ export function GitPanel({
           <div className="h-full overflow-y-auto">
             {loading && files.length === 0 ? (
               <p className="flex items-center gap-1.5 px-3 py-2 text-[11px] text-ink-faint">
-                <Loader2 size={11} className="animate-spin" aria-hidden="true" /> 读取 Git 状态…
+                <Loader2 size={11} className="animate-spin" aria-hidden="true" /> {t("git.readingStatus")}
               </p>
             ) : error && visibleErrorMessage(error) ? (
               <p className="px-3 py-2 text-[11px] text-danger">{visibleErrorMessage(error)}</p>
             ) : error ? (
-              <p className="px-3 py-2 text-[11px] text-ink-faint">正在等待本地引擎就绪…</p>
+              <p className="px-3 py-2 text-[11px] text-ink-faint">{t("settings.dev.waitingEngine")}</p>
             ) : notGitRepo ? (
               <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
                 <GitBranch size={20} strokeWidth={1.4} className="text-ink-faint" aria-hidden="true" />
-                <p className="text-[11.5px] text-ink-muted">当前项目不是 Git 仓库</p>
-                <p className="text-[10.5px] text-ink-faint">git init 之后这里会显示改动。</p>
+                <p className="text-[11.5px] text-ink-muted">{t("git.notRepoTitle")}</p>
+                <p className="text-[10.5px] text-ink-faint">{t("git.notRepoHint")}</p>
               </div>
             ) : files.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
                 <Check size={20} strokeWidth={1.6} className="text-[#16A34A]" aria-hidden="true" />
-                <p className="text-[11.5px] text-ink-muted">工作区干净</p>
-                <p className="text-[10.5px] text-ink-faint">没有未提交的改动。</p>
+                <p className="text-[11.5px] text-ink-muted">{t("git.clean")}</p>
+                <p className="text-[10.5px] text-ink-faint">{t("git.cleanHint")}</p>
               </div>
             ) : (
               groups.map((group) => (
@@ -420,8 +422,8 @@ export function GitPanel({
               }
             }}
             rows={2}
-            placeholder="提交信息（⌘/Ctrl+Enter 提交）"
-            aria-label="提交信息"
+            placeholder={t("git.messagePlaceholder")}
+            aria-label={t("git.messageLabel")}
             disabled={!cwd || committing}
             className="min-h-[46px] min-w-0 flex-1 resize-none rounded-md border border-[#E7E9EE] bg-white px-1.5 py-1 text-[11.5px] leading-5 text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-accent/50 disabled:opacity-60"
           />
@@ -429,7 +431,7 @@ export function GitPanel({
             type="button"
             onClick={() => void commit()}
             disabled={!canCommit}
-            title={files.length === 0 ? "没有可提交的改动" : "git add -A && git commit"}
+            title={files.length === 0 ? t("git.nothingToCommit") : "git add -A && git commit"}
             className="flex h-[46px] w-[54px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-md bg-accent text-[10.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {committing ? (
@@ -437,12 +439,12 @@ export function GitPanel({
             ) : (
               <GitCommitHorizontal size={13} strokeWidth={2} aria-hidden="true" />
             )}
-            提交
+            {t("git.commit")}
           </button>
         </div>
         <p className="mt-1 flex items-center gap-1 text-[10px] text-ink-faint">
           <FilePlus2 size={9} strokeWidth={2} aria-hidden="true" />
-          提交会自动暂存全部改动（git add -A）
+          {t("git.commitHint")}
         </p>
 
         {toast && (

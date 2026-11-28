@@ -565,6 +565,7 @@ function TreeNode({
 
 export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMention, reveal }: Props) {
   const [roots, setRoots] = useState<FileNode[]>([]);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Agent Host 还没起来时（管道 ENOENT）自动重试，避免永远停在「等待引擎」。
@@ -770,7 +771,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       const exhausted = retryCountRef.current >= 15;
       return (
         <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>
-          <div>{exhausted ? "本地引擎仍未就绪，请重启应用。" : "正在等待本地引擎就绪…（自动重试中）"}</div>
+          <div>{exhausted ? t("file.engineDown") : t("file.waitingEngineRetry")}</div>
           <button
             type="button"
             onClick={() => {
@@ -788,7 +789,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
               cursor: "pointer",
             }}
           >
-            立即重试
+            {t("file.retryNow")}
           </button>
         </div>
       );
@@ -840,21 +841,21 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
           }}
           items={[
             {
-              label: "复制路径",
+              label: t("file.copyPath"),
               run: () => {
                 void navigator.clipboard?.writeText(menu.node.fullPath).catch(() => {});
                 setMenu(null);
               },
             },
             {
-              label: "复制",
+              label: t("file.copy"),
               run: () => {
                 setClipboard({ path: menu.node.fullPath, name: menu.node.name, mode: "copy" });
                 setMenu(null);
               },
             },
             {
-              label: "剪切",
+              label: t("file.cut"),
               run: () => {
                 setClipboard({ path: menu.node.fullPath, name: menu.node.name, mode: "move" });
                 setMenu(null);
@@ -863,7 +864,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
             ...(clipboard && menu.node.isDir && parentDirOf(clipboard.path) !== menu.node.fullPath
               ? [
                   {
-                    label: `粘贴「${clipboard.name}」`,
+                    label: t("file.paste", { name: clipboard.name }),
                     run: () => {
                       void runFileOp(clipboard.path, { op: clipboard.mode, to: menu.node.fullPath }).then((ok) => {
                         if (ok) setClipboard(null);
@@ -873,14 +874,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
                 ]
               : []),
             {
-              label: "在资源管理器中显示",
+              label: t("file.reveal"),
               run: () => {
                 revealInOs(menu.node.fullPath);
                 setMenu(null);
               },
             },
             {
-              label: "重命名",
+              label: t("file.rename"),
               run: () => {
                 setPrompt({ kind: "rename", target: menu.node.fullPath, value: menu.node.name });
                 setOpError(null);
@@ -889,14 +890,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
             ...(menu.node.isDir
               ? [
                   {
-                    label: "新建文件",
+                    label: t("file.newFile"),
                     run: () => {
                       setPrompt({ kind: "newfile", target: menu.node.fullPath, value: "" });
                       setOpError(null);
                     },
                   },
                   {
-                    label: "新建文件夹",
+                    label: t("file.newFolder"),
                     run: () => {
                       setPrompt({ kind: "newfolder", target: menu.node.fullPath, value: "" });
                       setOpError(null);
@@ -906,14 +907,14 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
               : []),
             pendingDelete === menu.node.fullPath
               ? {
-                  label: "确认删除（不可撤销）",
+                  label: t("file.confirmDelete"),
                   danger: true,
                   run: () => {
                     void runFileOp(menu.node.fullPath, { op: "delete" });
                   },
                 }
               : {
-                  label: "删除",
+                  label: t("file.delete"),
                   danger: true,
                   run: () => setPendingDelete(menu.node.fullPath),
                 },
@@ -922,7 +923,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       )}
       {prompt && (
         <FileOpPrompt
-          title={prompt.kind === "rename" ? "重命名" : prompt.kind === "newfile" ? "新建文件" : "新建文件夹"}
+          title={prompt.kind === "rename" ? t("file.rename") : prompt.kind === "newfile" ? t("file.newFile") : t("file.newFolder")}
           value={prompt.value}
           busy={opBusy}
           error={opError}
@@ -934,7 +935,7 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
           onSubmit={() => {
             const name = prompt.value.trim();
             if (!name) {
-              setOpError("名字不能为空");
+              setOpError(t("file.nameRequired"));
               return;
             }
             const body =
