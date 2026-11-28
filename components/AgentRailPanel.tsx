@@ -1,5 +1,8 @@
 "use client";
 
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "./I18nProvider";
+
 /**
  * 右栏「Agents」：把子 Agent / 舰队 Agent 按 **项目 → 会话** 分组。
  *
@@ -57,15 +60,15 @@ interface Props {
   onAgentDone?: (event: AgentRailDoneEvent) => void;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  running: "运行中",
-  starting: "启动中",
-  stopping: "停止中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-  stopped: "已停止",
-  crashed: "崩溃",
+const STATUS_LABEL_KEY: Record<string, TranslationKey> = {
+  running: "rail.status.running",
+  starting: "rail.status.starting",
+  stopping: "rail.status.stopping",
+  completed: "rail.status.completed",
+  failed: "rail.status.failed",
+  cancelled: "rail.status.cancelled",
+  stopped: "rail.status.stopped",
+  crashed: "rail.status.crashed",
 };
 
 function formatDuration(ms: number): string {
@@ -79,6 +82,7 @@ function formatDuration(ms: number): string {
 function toRailInput(
   view: SubagentView | HerdrAgentView,
   kind: "subagent" | "fleet",
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
 ): RailAgentInput {
   const status = typeof (view as HerdrAgentView).activity === "string" &&
     kind === "fleet" &&
@@ -111,13 +115,14 @@ const AgentRow = memo(function AgentRow({
   now: number;
   onOpenSession: (sessionId: string) => void;
 }) {
+  const { t } = useI18n();
   const end = agent.running ? now : agent.startedAt + agent.durationMs;
   const duration = formatDuration(end - agent.startedAt);
   return (
     <button
       type="button"
       onClick={() => onOpenSession(agent.parentSessionId)}
-      title={`${agent.name} · ${STATUS_LABEL[agent.status] ?? agent.status}${agent.error ? ` · ${agent.error}` : ""}`}
+      title={`${agent.name} · ${STATUS_LABEL_KEY[agent.status] ? t(STATUS_LABEL_KEY[agent.status]) : agent.status}${agent.error ? ` · ${agent.error}` : ""}`}
       className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] text-[#374151] transition-colors hover:bg-[#E8EFFB]"
     >
       {agent.running ? (
@@ -130,10 +135,10 @@ const AgentRow = memo(function AgentRow({
       <span className="min-w-0 flex-1 truncate">{agent.name}</span>
       {agent.unverified && (
         <span
-          title="没有测试/构建证据：结果未验证"
+          title={t("rail.unverifiedHint")}
           className="shrink-0 rounded border border-[#FDE68A] bg-[#FFFBEB] px-1 text-[10px] leading-4 text-[#B45309]"
         >
-          未验证
+          {t("agents.unverified")}
         </span>
       )}
       <span className="shrink-0 tabular-nums text-[11px] text-[#9CA3AF]">{duration}</span>
@@ -150,8 +155,12 @@ const GroupCard = memo(function GroupCard({
   now: number;
   onOpenSession: (sessionId: string) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(group.scope === "session");
-  const badges = [group.running > 0 ? `${group.running} 运行` : null, group.failed > 0 ? `${group.failed} 失败` : null]
+  const badges = [
+    group.running > 0 ? t("rail.badgeRunning", { count: group.running }) : null,
+    group.failed > 0 ? t("rail.badgeFailed", { count: group.failed }) : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -161,7 +170,7 @@ const GroupCard = memo(function GroupCard({
         type="button"
         onClick={() => setOpen((value) => !value)}
         className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left"
-        title={`${group.cwd || "未知项目"} · ${group.sessionTitle}`}
+        title={`${group.cwd || t("rail.unknownProject")} · ${group.sessionTitle}`}
       >
         <ChevronRight
           size={11}
@@ -197,6 +206,7 @@ export function AgentRailPanel({
   onOpenSession,
   onAgentDone,
 }: Props) {
+  const { t } = useI18n();
   const [subagents, setSubagents] = useState<SubagentView[]>([]);
   const [fleet, setFleet] = useState<HerdrAgentView[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -250,7 +260,7 @@ export function AgentRailPanel({
         /* malformed frame: ignore */
       }
     };
-    source.onerror = () => setError("实时通道断开，正在重连…");
+    source.onerror = () => setError(t("rail.channelLost"));
     return () => source.close();
   }, [noteTerminal]);
 
@@ -277,8 +287,8 @@ export function AgentRailPanel({
    */
   const hasRunningAgent = useMemo(() => {
     const agents = [
-      ...subagents.map((view) => toRailInput(view, "subagent")),
-      ...fleet.map((view) => toRailInput(view, "fleet")),
+      ...subagents.map((view) => toRailInput(view, "subagent", t)),
+      ...fleet.map((view) => toRailInput(view, "fleet", t)),
     ];
     return agents.some((agent) => isRunningStatus(agent.status));
   }, [subagents, fleet]);
@@ -301,8 +311,8 @@ export function AgentRailPanel({
 
   const { groups, hiddenGroups, running, unverified } = useMemo(() => {
     const agents = [
-      ...subagents.map((view) => toRailInput(view, "subagent")),
-      ...fleet.map((view) => toRailInput(view, "fleet")),
+      ...subagents.map((view) => toRailInput(view, "subagent", t)),
+      ...fleet.map((view) => toRailInput(view, "fleet", t)),
     ];
     return groupAgentsForRail(agents, {
       activeCwd,
@@ -312,8 +322,8 @@ export function AgentRailPanel({
   }, [subagents, fleet, activeCwd, activeSessionId, sessionTitleById]);
 
   const summary = [
-    running > 0 ? `${running} 运行中` : null,
-    unverified > 0 ? `${unverified} 未验证` : null,
+    running > 0 ? t("rail.badgeRunning", { count: running }) : null,
+    unverified > 0 ? t("rail.badgeUnverified", { count: unverified }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -322,22 +332,22 @@ export function AgentRailPanel({
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-[#6B7280]">
         <span className="font-medium text-[#374151]">Agents</span>
-        <span className="text-[#9CA3AF]">{summary || "本会话暂无子 Agent"}</span>
+        <span className="text-[#9CA3AF]">{summary || t("rail.empty")}</span>
         {error && <span className="ml-auto truncate text-[#B45309]">{error}</span>}
       </div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 pb-2">
         {groups.length === 0 && (
           <p className="px-1 py-3 text-[11px] leading-5 text-[#9CA3AF]">
-            让 Agent 派生一个子任务（`spawn_agent` / `herdr_spawn`），这里会按
-            <span className="text-[#6B7280]"> 项目 › 会话 </span>
-            分组显示进度；完成后会弹右下角卡片，点一下直接切到那个对话。
+            {t("rail.spawnIntro")}
+            <span className="text-[#6B7280]">{t("rail.spawnGroups")}</span>
+            {t("rail.spawnIntroTail")}
           </p>
         )}
         {groups.map((group) => (
           <GroupCard key={group.key} group={group} now={now} onOpenSession={onOpenSession} />
         ))}
         {hiddenGroups > 0 && (
-          <p className="px-1 text-[10px] text-[#9CA3AF]">另有 {hiddenGroups} 个更早的会话分组已折叠</p>
+          <p className="px-1 text-[10px] text-[#9CA3AF]">{t("rail.hiddenGroups", { count: hiddenGroups })}</p>
         )}
       </div>
     </div>

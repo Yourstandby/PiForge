@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 /**
  * 右栏「舰队 / 编排」面板的手动派生入口。
  *
@@ -40,6 +42,7 @@ function deriveName(task: string): string {
 }
 
 export function AgentSpawnTrigger({ label, placeholder, submitLabel, hint, disabledReason, onSubmit }: Props) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [task, setTask] = useState("");
@@ -54,7 +57,7 @@ export function AgentSpawnTrigger({ label, placeholder, submitLabel, hint, disab
   const submit = async () => {
     const trimmedTask = task.trim();
     if (!trimmedTask) {
-      setError("先写清任务，派生的 Agent 看不到当前对话。");
+      setError(t("agentSpawn.taskRequired"));
       return;
     }
     setBusy(true);
@@ -93,17 +96,17 @@ export function AgentSpawnTrigger({ label, placeholder, submitLabel, hint, disab
         <input
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="名称（可留空）"
+          placeholder={t("agentSpawn.namePlaceholder")}
           maxLength={60}
           className="h-6 min-w-0 flex-1 rounded border border-[#E7E9EE] px-1.5 text-[11px] text-ink outline-none focus:border-accent"
-          aria-label="Agent 名称"
+          aria-label={t("agentSpawn.nameLabel")}
         />
         <button
           type="button"
           onClick={close}
           disabled={busy}
-          title="取消"
-          aria-label="取消派生"
+          title={t("common.cancel")}
+          aria-label={t("agentSpawn.cancelSpawn")}
           className="flex h-5 w-5 items-center justify-center rounded text-ink-faint hover:bg-[#F1F3F7]"
         >
           <X size={11} aria-hidden="true" />
@@ -115,7 +118,7 @@ export function AgentSpawnTrigger({ label, placeholder, submitLabel, hint, disab
         placeholder={placeholder}
         rows={4}
         className="w-full resize-y rounded border border-[#E7E9EE] px-1.5 py-1 text-[11px] leading-4 text-ink outline-none focus:border-accent"
-        aria-label="Agent 任务"
+        aria-label={t("agentSpawn.taskLabel")}
       />
       {hint && <p className="mt-1 text-[10px] leading-4 text-ink-faint">{hint}</p>}
       {error && <p className="mt-1 text-[10px] leading-4 text-danger" data-testid="agent-spawn-error">{error}</p>}

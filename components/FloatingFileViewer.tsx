@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import ReactMarkdown from "react-markdown";
@@ -78,6 +80,7 @@ function PlainCode({
   wrap: boolean;
   targetLine?: number;
 }) {
+  const { t } = useI18n();
   const truncated = lines.length > PLAIN_MAX_LINES;
   const visible = truncated ? lines.slice(0, PLAIN_MAX_LINES) : lines;
   return (
@@ -114,7 +117,7 @@ function PlainCode({
       })}
       {truncated && (
         <p className="px-3 py-2 text-[11px] text-ink-faint">
-          文件过大，仅显示前 {PLAIN_MAX_LINES} 行（共 {lines.length} 行）。
+          {t("viewer.tooLarge", { shown: PLAIN_MAX_LINES, total: lines.length })}
         </p>
       )}
     </div>
@@ -136,6 +139,7 @@ export function FloatingFileViewer({
   onRevealInTree?: (filePath: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [data, setData] = useState<FileData | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -279,7 +283,7 @@ export function FloatingFileViewer({
         <span className="shrink-0 text-[10px] text-ink-faint">· {language}</span>
         {!target.diff && data && (
           <>
-            <span className="shrink-0 text-[10px] text-ink-faint">· {lines.length} 行</span>
+            <span className="shrink-0 text-[10px] text-ink-faint">· {t("viewer.lines", { count: lines.length })}</span>
             <span className="shrink-0 text-[10px] text-ink-faint">· {formatSize(data.size)}</span>
           </>
         )}
@@ -288,8 +292,8 @@ export function FloatingFileViewer({
           <button
             type="button"
             onClick={() => onRevealInTree(target.filePath)}
-            title="在文件树中定位"
-            aria-label="在文件树中定位"
+            title={t("viewer.reveal")}
+            aria-label={t("viewer.reveal")}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink"
           >
             <FolderTree size={12} strokeWidth={1.9} aria-hidden="true" />
@@ -300,11 +304,11 @@ export function FloatingFileViewer({
             type="button"
             onClick={startEditing}
             disabled={!data || loading}
-            title="编辑文件"
+            title={t("viewer.edit")}
             className="flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-40"
           >
             <Pencil size={11} strokeWidth={1.9} aria-hidden="true" />
-            编辑
+            {t("viewer.editShort")}
           </button>
         )}
         {isPreviewable && !editing && !target.diff && (
@@ -312,7 +316,7 @@ export function FloatingFileViewer({
             type="button"
             onClick={() => setPreview((value) => !value)}
             disabled={loading}
-            title={preview ? "切换到源码" : "预览文件"}
+            title={preview ? t("viewer.toSource") : t("viewer.previewFile")}
             aria-pressed={preview}
             className={`flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] transition-colors disabled:opacity-40 ${
               preview
@@ -325,7 +329,7 @@ export function FloatingFileViewer({
             ) : (
               <Eye size={11} strokeWidth={1.9} aria-hidden="true" />
             )}
-            {preview ? "源码" : "预览"}
+            {preview ? t("viewer.source") : t("viewer.preview")}
           </button>
         )}
         {(isTextEditable || target.diff) && !editing && (
@@ -333,7 +337,7 @@ export function FloatingFileViewer({
             type="button"
             onClick={() => setWrap((value) => !value)}
             aria-pressed={wrap}
-            title={wrap ? "关闭自动换行" : "开启自动换行"}
+            title={wrap ? t("viewer.disableWrap") : t("viewer.enableWrap")}
             className={`flex h-6 w-6 items-center justify-center rounded transition-colors ${
               wrap ? "bg-[#E8EFFB] text-accent-strong" : "text-ink-faint hover:bg-[#ECECEF] hover:text-ink"
             }`}
@@ -350,7 +354,7 @@ export function FloatingFileViewer({
               className="flex h-6 items-center gap-1 rounded bg-accent px-2 text-[10.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {saving ? <Loader2 size={10} className="animate-spin" /> : <Save size={10} strokeWidth={2} />}
-              保存
+              {t("settings.save")}
             </button>
             <button
               type="button"
@@ -358,15 +362,15 @@ export function FloatingFileViewer({
               disabled={saving}
               className="flex h-6 items-center rounded border border-gray-200 bg-[#F5F5F7] px-2 text-[10.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
             >
-              取消
+              {t("common.cancel")}
             </button>
           </>
         )}
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭文件预览"
-          title="关闭"
+          aria-label={t("viewer.closePreview")}
+          title={t("common.close")}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink"
         >
           <X size={13} strokeWidth={2} aria-hidden="true" />
@@ -376,15 +380,17 @@ export function FloatingFileViewer({
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto bg-[#FBFCFE]">
         {loading ? (
           <p className="flex items-center gap-1.5 px-3 py-2 text-[11px] text-ink-faint">
-            <Loader2 size={11} className="animate-spin" aria-hidden="true" /> 读取文件…
+            <Loader2 size={11} className="animate-spin" aria-hidden="true" /> {t("viewer.reading")}
           </p>
         ) : error ? (
           <div className="px-3 py-2">
             <ErrorNotice message={error} className="block text-[11px] text-danger" />
             {outsideProject && (
               <p className="mt-1.5 text-[11px] leading-relaxed text-ink-faint">
-                这个路径不在当前项目 <span className="font-mono break-all">{cwd}</span> 内 ——
-                链接多半来自另一个项目的对话。切到那个项目的会话再点，或先把项目切过去。
+                {t("viewer.outsideProject")}
+                <span className="font-mono break-all">{cwd}</span>
+                {t("viewer.outsideProjectTail")}
+                {t("viewer.outsideProjectHint")}
               </p>
             )}
           </div>
@@ -411,7 +417,7 @@ export function FloatingFileViewer({
         ) : kind === "unsupported" ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-[12px] text-ink-muted">
-              暂不支持预览此格式，请下载或使用本地软件打开
+              {t("viewer.unsupported")}
             </p>
             <p className="font-mono text-[11px] uppercase text-ink-faint">
               {fileExtension(fileName) || "unknown"}
@@ -439,7 +445,7 @@ export function FloatingFileViewer({
             </div>
           ) : (
             <p className="px-3 py-2 text-[11px] text-ink-faint">
-              图片为二进制文件，切换到预览查看。
+              {t("viewer.binaryImage")}
             </p>
           )
         ) : kind === "html" && preview && data ? (
