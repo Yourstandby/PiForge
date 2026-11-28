@@ -3,3 +3,5 @@ timestamp,profile,ok,total_ms,steps
 2026-11-28T13:30:16.851Z,changed,0,16364,node-env=312|lint-changed=5468|typecheck=7293|sdk-imports=497|test-changed=2794
 2026-11-28T13:30:40.383Z,changed,0,16263,node-env=337|lint-changed=5024|typecheck=7615|sdk-imports=417|test-changed=2870
 2026-11-28T13:31:19.220Z,changed,1,16296,node-env=349|lint-changed=5445|typecheck=7303|sdk-imports=432|test-changed=2767
+2026-11-28T13:37:41.504Z,full,1,186335,node-env=196|lint=32304|typecheck=5165|sdk-imports=333|test=148337
+2026-11-28T13:41:02.681Z,full,0,175728,node-env=266|lint=37586|typecheck=8753|sdk-imports=421|test=128702

@@ -88,9 +88,11 @@ setInterval(() => {}, 1000);`,
     const killErr = killProcessTree(parent);
     assert.equal(killErr, null, `killProcessTree reported an error: ${killErr?.message}`);
     await waitForExit(parent);
-    // Poll for up to ~1s instead of a fixed 500ms sleep — taskkill /F /T's
-    // teardown is async and can exceed 500ms on slow Windows CI.
-    const deadline = Date.now() + 1000;
+    // Poll for up to 5s instead of a fixed sleep — taskkill /F /T's teardown is async
+    // and, when the whole suite runs with 16-way concurrency on Windows, the tree can
+    // take seconds to disappear. 1s here was the source of an intermittent failure
+    // (1759-test run red, isolated run green); 5s still fails fast on a real leak.
+    const deadline = Date.now() + 5000;
     while (Date.now() < deadline && (isProcessRunning(parent.pid!) || isProcessRunning(childPid))) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

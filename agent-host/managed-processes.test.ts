@@ -35,7 +35,10 @@ function setupEnv() {
       resetProcessInstanceStateForTest();
       if (previous === undefined) delete process.env[AGENT_DIR_ENV];
       else process.env[AGENT_DIR_ENV] = previous;
-      rmSync(dir, { recursive: true, force: true });
+      // Windows：刚被 kill 的子进程/日志句柄可能在几毫秒内还持有目录锁，
+      // 单次 rmSync 会 EPERM（全量并发跑时必现，隔离跑不复现）。maxRetries 是 node 官方的
+      // Windows 语义兜底，比 sleep 更准。
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     },
   };
 }

@@ -159,7 +159,13 @@ export function dirtyGroups(files) {
   return [...new Set(files.map(groupOf))].sort();
 }
 
-export function shouldRunStep(step, groups) {
+/**
+ * `gate` 只在「按改动选步骤」的档位（changed / precommit）里为 true。
+ * full / ci / ci-full / prod 是**闸门**档位：0 个改动文件也必须真跑 agent-host 构建和冒烟，
+ * 否则「全量绿」只是假绿（第一版就踩了这个：--full 在干净工作区把 agent-host 跳过了）。
+ */
+export function shouldRunStep(step, groups, { gate = true } = {}) {
+  if (!gate) return true;
   if (step.skipWhenClean && groups.length === 0) return false;
   if (step.groups.includes("*")) return true;
   return step.groups.some((group) => groups.includes(group));
@@ -278,8 +284,9 @@ export function stepCommand(step, ctx) {
   if (step.requiresEnv && !ctx.env?.[step.requiresEnv]) {
     return { skip: `没有 ${step.requiresEnv}（CI 未配 secret 时属正常）` };
   }
-  // 并发度上限：全量 1759 个用例在 Windows 上按 CPU 数并发会偶发超时，
-  // 默认压到 4，可用 PIFORGE_TEST_CONCURRENCY 覆盖。
+  // 并发度默认跟随 node（= CPU 数）；PIFORGE_TEST_CONCURRENCY 可压低用于排查 flake。
+  // 早先默认压到 4 是为了躲 electron/process-tree 的偶发超时，但那让全量测试从 54s 变成 148s
+  // —— 已经在用例里把轮询窗口从 1s 提到 5s 治本，这里不再牺牲速度。
   const concurrency = Number(ctx.testConcurrency) > 0 ? [`--test-concurrency=${Number(ctx.testConcurrency)}`] : [];
   switch (step.kind) {
     case "eslint":
@@ -308,7 +315,8 @@ export function stepCommand(step, ctx) {
       // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，宿主给的 192MB 会让大测试
       // 直接 heap OOM；这里连执行器一起抬高。
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      return { argv: [[heap, ...concurrency, ...args]], file: ctx.node };
+      // 输出被捕获时 node 默认用 tap 报告器：1759 个用例会写出几千行，既慢又难读。spec 只多一行/文件。
+      return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...args]], file: ctx.node };
     }
     case "test-changed": {
       const [bin, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
@@ -321,7 +329,7 @@ export function stepCommand(step, ctx) {
       });
       if (picked.length === 0) return { skip: "改动没有关联 test（要全量请用 --full）" };
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      return { argv: [[heap, ...concurrency, ...flags, ...picked]], file: ctx.node };
+      return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...flags, ...picked]], file: ctx.node };
     }
     case "script":
       return { argv: [[step.file]], file: ctx.node };

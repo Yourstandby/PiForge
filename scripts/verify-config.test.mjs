@@ -21,6 +21,13 @@ test("verify 档位与脚本一一对应，ci-full 覆盖 token 护栏", () => {
   assert.match(pkg.scripts["verify:ci"], /--ci$/);
   assert.match(pkg.scripts["verify:ci-full"], /--ci-full$/);
   assert.match(pkg.scripts["setup:hooks"], /install-hooks\.mjs$/);
+  // 闸门档位必须含 agent-host 构建与冒烟：干净工作区也要真跑，不能靠 groups 门控跳过。
+  for (const gate of ["full", "ci", "ci-full", "prod"]) {
+    const gateSteps = resolveProfile(gate).map((step) => step.id);
+    assert.ok(!gateSteps.includes("agent-host-if-dirty"), `${gate} 不该用按需构建`);
+  }
+  assert.ok(resolveProfile("full").some((step) => step.id === "agent-host"));
+  assert.ok(resolveProfile("full").some((step) => step.id === "smoke-agent-host"));
 });
 
 test("CI 里只允许一处 lint/tsc/test：其它都要走 verify", () => {

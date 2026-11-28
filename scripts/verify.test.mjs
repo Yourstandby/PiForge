@@ -52,6 +52,13 @@ test("shouldRunStep：通配步骤总是跑，agent-host 只在相关目录改�
   assert.equal(shouldRunStep({ ...agentHost, skipWhenClean: true }, []), false);
 });
 
+test("闸门档位不按改动门控：0 个改动也要跑 agent-host（否则「全量绿」是假绿）", () => {
+  const agentHost = { groups: ["agent-host", "contract"] };
+  assert.equal(shouldRunStep(agentHost, [], { gate: true }), false);
+  assert.equal(shouldRunStep(agentHost, [], { gate: false }), true);
+  assert.equal(shouldRunStep({ ...agentHost, skipWhenClean: true }, [], { gate: false }), true);
+});
+
 test("pickTestsForFiles 第一档：同名同目录 test", () => {
   const exists = new Set(["lib/ansi.test.ts", "agent-host/host.test.ts"]);
   assert.deepEqual(
@@ -128,7 +135,7 @@ test("stepCommand：tsc 显式给大堆，test-changed 把 glob 换成具体文�
 
   // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，执行器也要抬堆（见 node-env.mjs）
   const full = stepCommand({ kind: "test" }, { ...base });
-  assert.deepEqual(full.argv, [[`--max-old-space-size=${DEFAULT_HEAP_MB}`, "--test", "--test-force-exit", "lib/**/*.test.ts"]]);
+  assert.deepEqual(full.argv, [[`--max-old-space-size=${DEFAULT_HEAP_MB}`, "--test-reporter=spec", "--test", "--test-force-exit", "lib/**/*.test.ts"]]);
 
   const changed = stepCommand({ kind: "test-changed" }, { ...base, changed: ["lib/nothing.ts"] });
   assert.match(changed.skip, /没有关联 test/);

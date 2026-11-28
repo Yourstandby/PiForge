@@ -214,7 +214,7 @@ function main() {
     env: withoutFloorMarker(nodeChildEnv({ ...process.env, PIFORGE_VERIFY: "1" }, { heapMb })),
     heapMb,
     timeoutMs: Number(process.env.PIFORGE_VERIFY_TIMEOUT_MS ?? 15 * 60 * 1000),
-    testConcurrency: Number(process.env.PIFORGE_TEST_CONCURRENCY ?? 4),
+    testConcurrency: Number(process.env.PIFORGE_TEST_CONCURRENCY ?? 0),
     verbose: flags.has("verbose"),
     listTests,
     grepImporters,
@@ -229,9 +229,12 @@ function main() {
       (withAgentHost ? "" : " · 无 agent-host"),
   );
 
+  // 只有「按改动选步骤」的档位才用 groups 门控；闸门档位（full/ci/ci-full/prod）一律全跑。
+  const gateOnGroups = profileName === "changed" || profileName === "precommit";
+
   const results = [];
   for (const step of steps) {
-    if (!shouldRunStep(step, groups)) {
+    if (!shouldRunStep(step, groups, { gate: gateOnGroups })) {
       progress(`- ${step.id.padEnd(18)} skipped  (改动不涉及 ${step.groups.join("/")})`);
       results.push({ id: step.id, ok: true, skipped: true, ms: 0 });
       continue;
