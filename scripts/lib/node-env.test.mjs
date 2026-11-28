@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { ALLOW_RAW_ENV, ENTRY_SCRIPTS, checkNodeEnv } from "../check-node-env.mjs";
 import {
   DEFAULT_HEAP_MB,
   HEAP_FLOOR_MARKER,
@@ -96,4 +99,76 @@ test("check-node-env 守卫在当前仓库上是绿的（.npmrc / 入口自愈 /
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /三层防线 OK/);
+});
+
+/**
+ * 只会绿、不会红的守卫等于没有：用临时夹具证明三层各自被破坏时它真的会红，
+ * 且"包过 env / 白名单"这两种合法情形不会误报。
+ */
+function makeFixture({ npmrc = "node-options=--max-old-space-size=6144\n", entryBody = "ensureHeapFloor();\n", entries = ENTRY_SCRIPTS, scripts = {} } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "piforge-node-env-"));
+  if (npmrc !== null) writeFileSync(path.join(root, ".npmrc"), npmrc);
+  const files = { ...Object.fromEntries(entries.map((rel) => [rel, entryBody])), ...scripts };
+  for (const [rel, body] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, body);
+  }
+  return root;
+}
+
+function withFixture(options, assertions) {
+  const root = makeFixture(options);
+  try {
+    assertions(checkNodeEnv(root), root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("守卫：健康的夹具零问题", () => {
+  withFixture({}, (problems) => assert.deepEqual(problems, []));
+});
+
+test("守卫：第 1 层（.npmrc）被破坏会红", () => {
+  withFixture({ npmrc: null }, (problems) => assert.match(problems.join("\n"), /\.npmrc 不存在/));
+  withFixture({ npmrc: "# 空\n" }, (problems) => assert.match(problems.join("\n"), /缺 node-options=/));
+  withFixture({ npmrc: "node-options=--enable-source-maps\n" }, (problems) =>
+    assert.match(problems.join("\n"), /没给 --max-old-space-size/),
+  );
+  withFixture({ npmrc: "node-options=--max-old-space-size=2048\n" }, (problems) =>
+    assert.match(problems.join("\n"), /2048MB < 4096MB/),
+  );
+});
+
+test("守卫：第 2 层（入口自愈）被破坏会红", () => {
+  withFixture({ entryBody: "// 忘了 ensureHeapFloor\n" }, (problems) => {
+    assert.equal(problems.length, ENTRY_SCRIPTS.length);
+    assert.match(problems[0], /没调 ensureHeapFloor\(\)/);
+  });
+  withFixture({ entries: ENTRY_SCRIPTS.filter((rel) => !rel.endsWith("dev.mjs")) }, (problems) => {
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /入口脚本不存在：scripts\/dev\.mjs/);
+  });
+});
+
+test("守卫：第 3 层（子进程裸继承 env）被破坏会红，包过则不误报", () => {
+  const raw = 'import { spawn } from "node:child_process";\nspawn(process.execPath, ["x.mjs"], { env: { ...process.env } });\n';
+  withFixture({ scripts: { "scripts/new-tool.mjs": raw } }, (problems) => {
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /scripts\/new-tool\.mjs:2 spawn 时裸继承 process\.env/);
+  });
+
+  const wrapped =
+    'import { spawn } from "node:child_process";\nimport { nodeChildEnv } from "./lib/node-env.mjs";\n' +
+    'spawn(process.execPath, ["x.mjs"], { env: nodeChildEnv({ ...process.env }) });\n';
+  withFixture({ scripts: { "scripts/new-tool.mjs": wrapped } }, (problems) => assert.deepEqual(problems, []));
+
+  const allowed = ALLOW_RAW_ENV.keys().next().value;
+  withFixture({ scripts: { [allowed]: raw } }, (problems) => assert.deepEqual(problems, []));
+
+  // 白名单不能烂掉：里面的文件必须真实存在
+  for (const rel of ALLOW_RAW_ENV.keys()) {
+    assert.ok(existsSync(path.join(repoRoot, rel)), `白名单指向不存在的文件：${rel}`);
+  }
 });
