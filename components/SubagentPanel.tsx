@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
@@ -66,6 +68,7 @@ function SubagentCard({
   onStop: (id: string) => void;
   now: number;
 }) {
+  const { t } = useI18n();
   const running = agent.status === "running";
   const [open, setOpen] = useState(running);
   const duration = running ? Math.max(0, now - agent.startedAt) : agent.durationMs;
@@ -102,7 +105,7 @@ function SubagentCard({
             title={verificationTitle}
             className="shrink-0 rounded-full border border-[#F0E0C2] bg-[#FFF9EE] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6B1F]"
           >
-            未验证
+            {t("agents.unverified")}
           </span>
         )}
         <span className="shrink-0 tabular-nums text-[10px] text-ink-faint">{formatDuration(duration)}</span>
@@ -110,8 +113,8 @@ function SubagentCard({
           <button
             type="button"
             onClick={() => onStop(agent.id)}
-            title="停止子 Agent"
-            aria-label={`停止 ${agent.name}`}
+            title={t("agents.stopTitle")}
+            aria-label={t("agents.stop", { name: agent.name })}
             className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-faint transition-colors hover:bg-[#FDF6F5] hover:text-[#B0443C]"
           >
             <Square size={8} strokeWidth={0} fill="currentColor" />
@@ -125,7 +128,7 @@ function SubagentCard({
 
       {tools && (
         <p className="mt-1 truncate font-mono text-[10px] text-ink-muted" title={tools}>
-          {running ? "正在调用" : "已调用"} · {tools}
+          {running ? t("agents.calling") : t("agents.called")} · {tools}
         </p>
       )}
 
@@ -138,7 +141,9 @@ function SubagentCard({
           className={`mt-1 text-[10px] ${unverified ? "text-[#9A6B1F]" : "text-[#2F7A55]"}`}
           title={verificationTitle}
         >
-          {agent.verification.verified ? "已验证：找到测试/构建证据" : `未验证：${agent.verification.reason}`}
+          {agent.verification.verified
+            ? t("agents.verified")
+            : t("agents.unverifiedReason", { reason: agent.verification.reason })}
         </p>
       )}
 
@@ -154,11 +159,16 @@ function SubagentCard({
           className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
         />
-        {open ? "收起输出" : `查看输出${agent.output ? `（${agent.output.split("\n").length} 行）` : ""}`}
+        {open
+          ? t("agents.collapseOutput")
+          : t("agents.expandOutput") +
+            (agent?.output
+              ? t("agents.outputLines", { count: agent?.output?.split("\n").length ?? 0 })
+              : "")}
       </button>
       {open && (
         <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-[#F7F8FA] px-2 py-1.5 font-mono text-[10px] leading-4 text-ink-soft">
-          {agent.output || (running ? "子 Agent 正在思考…" : "（无输出）")}
+          {agent.output || (running ? t("agents.thinking") : t("agents.noOutput"))}
         </pre>
       )}
     </div>
@@ -185,6 +195,7 @@ function FleetCard({
   onEdit: (profile: FleetAgentProfile) => void;
   onSend: (agentId: string, message: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const agent = row.agent;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -222,7 +233,7 @@ function FleetCard({
           aria-hidden="true"
         />
         <span className="shrink-0 rounded border border-[#D9E5FB] bg-[#F1F6FF] px-1 py-px text-[9px] font-medium text-accent-strong">
-          舰队
+          {t("agents.fleet")}
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink" title={row.profile.systemPrompt}>
           {row.profile.name}
@@ -244,8 +255,8 @@ function FleetCard({
       </div>
 
       {idleMs !== null && (
-        <p className="mt-1 text-[10px] text-[#8A6A2F]" title="空闲 5 分钟会被自动休眠">
-          已空闲 {formatDuration(idleMs)} · 超 5 分钟自动休眠
+        <p className="mt-1 text-[10px] text-[#8A6A2F]" title={t("agents.idleHint")}>
+          {t("agents.idle", { duration: formatDuration(idleMs) })}
         </p>
       )}
 
@@ -255,11 +266,11 @@ function FleetCard({
 
       <div className="mt-1 flex items-center gap-1.5 text-[10px] text-ink-faint">
         <span className="truncate font-mono">
-          {row.profile.tools.length > 0 ? row.profile.tools.join(" · ") : "只读工具"}
+          {row.profile.tools.length > 0 ? row.profile.tools.join(" · ") : t("agents.readOnlyTools")}
         </span>
         {agent && (
           <span className={`ml-auto shrink-0 ${exhausted ? "text-[#B0443C]" : ""}`}>
-            {turns}/3 轮
+            {t("agents.turnsOfThree", { turns })}
           </span>
         )}
       </div>
@@ -277,18 +288,18 @@ function FleetCard({
             className="flex items-center gap-1 rounded-md border border-[#D9E5FB] bg-white px-1.5 py-0.5 text-[10.5px] text-accent-strong transition-colors hover:bg-[#F1F6FF] disabled:opacity-40"
           >
             <Zap size={10} strokeWidth={2} aria-hidden="true" />
-            {agent ? "重新唤醒" : "唤醒"}
+            {agent ? t("agents.rewake") : t("agents.wake")}
           </button>
         ) : (
           <button
             type="button"
             disabled={busy}
             onClick={() => onSleep(agent!.id)}
-            title="停止这个舰队 Agent（配置保留，可再唤醒）"
+            title={t("agents.sleepStopHint")}
             className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-ink-faint transition-colors hover:bg-[#FDF6F5] hover:text-[#B0443C] disabled:opacity-40"
           >
             <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden="true" />
-            休眠
+            {t("agents.sleep")}
           </button>
         )}
         <button
@@ -296,13 +307,17 @@ function FleetCard({
           onClick={() => onEdit(row.profile)}
           className="rounded-md px-1.5 py-0.5 text-[10.5px] text-ink-faint transition-colors hover:bg-[#F1F3F7] hover:text-ink"
         >
-          编辑
+          {t("agents.edit")}
         </button>
         <button
           type="button"
           disabled={busy}
           onClick={() => onDelete(row)}
-          title={row.persisted === false ? "停止并移除这个舰队 Agent" : "删除常驻配置"}
+          title={
+            row.persisted === false
+              ? t("agents.removeHint")
+              : t("agents.deleteConfigHint")
+          }
           className="ml-auto flex h-4 w-4 items-center justify-center rounded text-ink-faint transition-colors hover:bg-[#FDF6F5] hover:text-[#B0443C] disabled:opacity-40"
         >
           <Trash2 size={10} strokeWidth={1.9} aria-hidden="true" />
@@ -323,14 +338,18 @@ function FleetCard({
               }}
               rows={2}
               disabled={exhausted}
-              placeholder={exhausted ? "已达 3 轮上限，请新建一个舰队 Agent" : "给这个舰队 Agent 下达指令…"}
+              placeholder={
+                exhausted
+                  ? t("agents.turnLimitPlaceholder")
+                  : t("agents.instructionPlaceholder")
+              }
               className="min-h-[38px] w-full resize-y rounded-md border border-[#E3E6EC] px-1.5 py-1 text-[11px] leading-4 text-ink outline-none transition-colors focus:border-accent/50 focus:ring-2 focus:ring-accent/15 disabled:bg-[#F7F8FA] disabled:text-ink-faint"
             />
             <button
               type="button"
               disabled={sending || exhausted || !draft.trim()}
               onClick={() => void submit()}
-              aria-label="发送"
+              aria-label={t("composer.send")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
             >
               {sending ? (
@@ -355,11 +374,16 @@ function FleetCard({
           className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
         />
-        {open ? "收起输出" : `查看输出${agent?.output ? `（${agent.output.split("\n").length} 行）` : ""}`}
+        {open
+          ? t("agents.collapseOutput")
+          : t("agents.expandOutput") +
+            (agent?.output
+              ? t("agents.outputLines", { count: agent?.output?.split("\n").length ?? 0 })
+              : "")}
       </button>
       {open && (
         <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-[#F7F8FA] px-2 py-1.5 font-mono text-[10px] leading-4 text-ink-soft">
-          {agent?.output || (live ? "舰队 Agent 待命中…" : "（无输出）")}
+          {agent?.output || (live ? t("agents.fleetWaiting") : t("agents.noOutput"))}
         </pre>
       )}
     </div>
@@ -386,6 +410,7 @@ export function SubagentPanel({
   sessionId?: string | null;
   cwd?: string | null;
 } = {}) {
+  const { t } = useI18n();
   const [agents, setAgents] = useState<SubagentView[]>([]);
   const [fleetAgents, setFleetAgents] = useState<HerdrAgentView[]>([]);
   const [profiles, setProfiles] = useState<FleetAgentProfile[]>([]);
@@ -645,7 +670,7 @@ export function SubagentPanel({
       if (row.persisted !== false) {
         const result = (await postFleet({ action: "delete", id: profile.id })) as { ok?: boolean };
         // Host 在找不到配置时返回 ok:false（不是 error），以前这里直接吞掉，点了像没反应。
-        if (result.ok === false) throw new Error(`没有找到配置「${profile.name}」，已尝试停止运行时 Agent`);
+        if (result.ok === false) throw new Error(t("agents.profileMissing", { name: profile.name }));
       }
       await loadFleet();
     } catch (e) {
@@ -672,7 +697,7 @@ export function SubagentPanel({
       <ErrorNotice
         message={error}
         className="block px-3 py-2 text-[11px] text-danger"
-        fallback={<span className="block px-3 py-2 text-[11px] text-ink-faint">正在等待本地引擎就绪…</span>}
+        fallback={<span className="block px-3 py-2 text-[11px] text-ink-faint">{t("settings.dev.waitingEngine")}</span>}
       />
     );
   }
@@ -682,7 +707,7 @@ export function SubagentPanel({
       <div className="mx-1.5 mb-1.5 flex items-center gap-1.5">
         <span className="text-[10px] uppercase tracking-[0.08em] text-ink-faint">Agents</span>
         {!live && agents.length > 0 && (
-          <span className="text-[10px] text-ink-faint">· 实时推送已断开</span>
+          <span className="text-[10px] text-ink-faint">{t("agents.pushDisconnected")}</span>
         )}
         <button
           type="button"
@@ -694,7 +719,7 @@ export function SubagentPanel({
           className="ml-auto flex items-center gap-1 rounded-md border border-[#D9E5FB] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-accent-strong transition-colors hover:bg-[#F1F6FF]"
         >
           <Plus size={11} strokeWidth={2.2} aria-hidden="true" />
-          新建 / 加载 Agent
+          {t("agents.newOrLoad")}
         </button>
       </div>
 
@@ -705,9 +730,12 @@ export function SubagentPanel({
       {fleetRows.length > 0 && (
         <section className="mb-1">
           <h3 className="mx-1.5 mb-1 flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] text-ink-faint">
-            舰队 Agent · 常驻
+            {t("agents.fleetResident")}
             <span className="rounded bg-[#F1F6FF] px-1 text-[9px] text-accent-strong">
-              {fleetRows.filter((row) => row.dormant).length} 待唤醒 / {fleetRows.length} 常驻
+              {t("agents.dormantAndResident", {
+                dormant: fleetRows.filter((row) => row.dormant).length,
+                total: fleetRows.length,
+              })}
             </span>
           </h3>
           {fleetRows.map((row) => (
@@ -733,7 +761,7 @@ export function SubagentPanel({
       {liveSubagents.length > 0 && (
         <section className="mb-1">
           <h3 className="mx-1.5 mb-1 text-[10px] uppercase tracking-[0.08em] text-ink-faint">
-            临时子 Agent · 运行中
+            {t("agents.tempRunning")}
           </h3>
           {liveSubagents.map((agent) => (
             <SubagentCard key={agent.id} agent={agent} onStop={handleStop} now={now} />
@@ -744,7 +772,7 @@ export function SubagentPanel({
       {finishedSubagents.length > 0 && (
         <section className="mb-1">
           <h3 className="mx-1.5 mb-1 text-[10px] uppercase tracking-[0.08em] text-ink-faint">
-            临时子 Agent · 已完成
+            {t("agents.tempDone")}
           </h3>
           {finishedSubagents.map((agent) => (
             <SubagentCard key={agent.id} agent={agent} onStop={handleStop} now={now} />
@@ -756,23 +784,22 @@ export function SubagentPanel({
         <div className="px-3 py-3 text-[11px] text-ink-faint">
           <p className="flex items-center gap-1">
             <Bot size={12} strokeWidth={1.75} aria-hidden="true" />
-            还没有 Agent
+            {t("agents.empty")}
           </p>
           <p className="mt-1 leading-5">
-            临时子 Agent 由主 Agent 用{" "}
-            <code className="font-mono text-[10.5px]">spawn_agent</code> 派生（用完即销毁）；
-            舰队 Agent 用右上角「新建 / 加载 Agent」手动派驻，常驻待命、可反复下发消息。
+            {t("agents.spawnIntro")}
+            <code className="font-mono text-[10.5px]">spawn_agent</code>
+            {t("agents.spawnIntroTail")}
           </p>
           <p className="mt-1 leading-5 text-[10.5px]">
-            省钱阀门：每个 Agent 最多 3 轮对话，回给主 Agent 的只有摘要，单轮上下文超 10k
-            tokens 会自动熔断。
+            {t("agents.costNote")}
           </p>
         </div>
       )}
 
       {stopping && (
         <p className="flex items-center gap-1 px-3 py-1 text-[10px] text-ink-faint">
-          <Loader2 size={10} className="animate-spin" aria-hidden="true" /> 正在停止…
+          <Loader2 size={10} className="animate-spin" aria-hidden="true" /> {t("agents.stopping")}
         </p>
       )}
 

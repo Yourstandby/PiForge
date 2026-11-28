@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
@@ -99,6 +101,7 @@ export function FilePanel({
   /** 子 Agent 进入终态：交给 Workbench 弹右下角完成卡片。 */
   onAgentDone?: (event: AgentRailDoneEvent) => void;
 }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<PanelTab>("files");
   /** setTab 的最新值（事件回调里读，避免闭包里的旧 tab）。 */
   const tabRef = useRef<PanelTab>("files");
@@ -248,15 +251,15 @@ export function FilePanel({
     <aside className="flex h-full min-h-0 w-full shrink-0 border-l border-gray-200/60 bg-[#F5F5F7]">
       {/* ---- 垂直活动栏（Activity Bar）：固定 44px，永不随内容滚动 ---- */}
       <nav
-        aria-label="右侧面板"
+        aria-label={t("panel.label")}
         className="flex h-full w-11 shrink-0 flex-col items-center gap-0.5 border-r border-gray-200/60 bg-[#F5F5F7] py-1"
       >
         {/* 收起面板：固定在活动栏最顶端，样式/尺寸与其它图标一致 */}
         <button
           type="button"
           onClick={onCollapse}
-          aria-label="收起右侧面板"
-          title="收起右侧面板"
+          aria-label={t("panel.collapse")}
+          title={t("panel.collapse")}
           className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
         >
           <PanelRightClose size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -344,25 +347,25 @@ export function FilePanel({
             <button
               type="button"
               onClick={() => setTab(lastPrimaryTabRef.current)}
-              title="返回上一个面板"
-              aria-label="返回上一个面板"
+              title={t("panel.back")}
+              aria-label={t("panel.back")}
               className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
             >
               <ChevronLeft size={12} strokeWidth={2} aria-hidden="true" />
-              返回
+              {t("panel.backShort")}
             </button>
           </div>
         )}
 
         {contentTooNarrow && (
           <div className="shrink-0 border-b border-gray-200/60 bg-white/70 px-2 py-1 text-[10.5px] leading-relaxed text-ink-faint">
-            内容区过窄，可拖动左边缘加宽，或
+            {t("panel.narrowHint")}
             <button
               type="button"
               onClick={onCollapse}
               className="ml-0.5 underline decoration-dotted underline-offset-2 hover:text-ink"
             >
-              收起面板
+              {t("panel.collapseAction")}
             </button>
           </div>
         )}
@@ -383,7 +386,7 @@ export function FilePanel({
                   onOpenDiff={handleOpenDiff}
                 />
               ) : (
-                <p className="px-3 py-2 text-[11px] text-ink-faint">暂无项目</p>
+                <p className="px-3 py-2 text-[11px] text-ink-faint">{t("panel.noProject")}</p>
               )}
             </div>
             {openFile ? (
