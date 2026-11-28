@@ -31,6 +31,8 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_DIR = path.join(repoRoot, "tmp", "verify");
 const TAIL_LINES = 25;
+/** 进度行默认走 stdout；`--json` 时整体改走 stderr，保证 stdout 只有 JSON。 */
+let progress = (...args) => console.log(...args);
 const PROFILE_FLAGS = ["changed", "fast", "full", "precommit", "ci", "ci-full", "prod"];
 const TREND_FILE = path.join(repoRoot, "docs", "measurements", "verify-trend.csv");
 const KEEP_LOGS = 20;
@@ -102,7 +104,7 @@ function tail(text, lines = TAIL_LINES) {
 function runStep(step, ctx) {
   const command = stepCommand(step, ctx);
   if (command.skip) {
-    console.log(`- ${step.id.padEnd(18)} skipped  (${command.skip})`);
+    progress(`- ${step.id.padEnd(18)} skipped  (${command.skip})`);
     return { id: step.id, ok: true, skipped: true, ms: 0 };
   }
 
@@ -131,12 +133,12 @@ function finish({ step, ok, ms, transcript, status }) {
   pruneLogs();
   const seconds = (ms / 1000).toFixed(1);
   if (ok) {
-    console.log(`✓ ${step.id.padEnd(18)} ${seconds}s`);
+    progress(`✓ ${step.id.padEnd(18)} ${seconds}s`);
     return { id: step.id, ok: true, ms, logPath };
   }
-  console.log(`✗ ${step.id.padEnd(18)} ${seconds}s   ← exit ${status}`);
-  console.log(tail(text).replace(/^/gm, "    "));
-  console.log(`    完整日志：${path.relative(repoRoot, logPath)}`);
+  progress(`✗ ${step.id.padEnd(18)} ${seconds}s   ← exit ${status}`);
+  progress(tail(text).replace(/^/gm, "    "));
+  progress(`    完整日志：${path.relative(repoRoot, logPath)}`);
   return { id: step.id, ok: false, ms, logPath, status };
 }
 
@@ -220,6 +222,7 @@ function main() {
 
   // --json 模式下 stdout 必须是纯 JSON，人类可读的头行走 stderr。
   const say = flags.has("json") ? console.error : console.log;
+  if (flags.has("json")) progress = (...args) => console.error(...args);
   say(
     `verify: ${profileName} · ${changed.length} 个改动文件` +
       (groups.length > 0 ? ` · 涉及 ${groups.join(", ")}` : "") +
@@ -229,7 +232,7 @@ function main() {
   const results = [];
   for (const step of steps) {
     if (!shouldRunStep(step, groups)) {
-      console.log(`- ${step.id.padEnd(18)} skipped  (改动不涉及 ${step.groups.join("/")})`);
+      progress(`- ${step.id.padEnd(18)} skipped  (改动不涉及 ${step.groups.join("/")})`);
       results.push({ id: step.id, ok: true, skipped: true, ms: 0 });
       continue;
     }
