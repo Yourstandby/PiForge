@@ -51,9 +51,9 @@ test("Composer 拦截同一段话的重复提交", () => {
 
 test("首 token 之前不报「本轮产出 0」", () => {
   const surface = read("components/ChatSurface.tsx");
-  assert.ok(surface.includes("等待首个 token"), "要有等待首 token 的文案");
+  assert.ok(surface.includes('t("chat.waitingFirstTokenShort")'), "要有等待首 token 的文案");
   assert.ok(
-    /chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0[\s\S]{0,200}等待首个 token/.test(
+    /chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0[\s\S]{0,200}chat\.waitingFirstTokenShort/.test(
       surface,
     ),
     "等待文案只能出现在「跑着但还没产出」的分支",
