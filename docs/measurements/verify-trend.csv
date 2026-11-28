@@ -6,3 +6,5 @@ timestamp,profile,ok,total_ms,steps
 2026-11-28T13:37:41.504Z,full,1,186335,node-env=196|lint=32304|typecheck=5165|sdk-imports=333|test=148337
 2026-11-28T13:41:02.681Z,full,0,175728,node-env=266|lint=37586|typecheck=8753|sdk-imports=421|test=128702
 2026-11-28T13:45:59.109Z,full,1,221012,node-env=263|lint=38003|typecheck=7239|sdk-imports=431|test=133173|agent-host=10611|smoke-agent-host=31292
+2026-11-28T13:52:32.035Z,ci-full,0,204451,node-env=336|lint=37783|typecheck=7897|sdk-imports=503|test=157932
+2026-11-28T13:57:04.196Z,ci-full,0,227468,node-env=324|lint=44156|typecheck=8935|sdk-imports=590|test=129347|test-processes=15209|agent-host=10280|bundle-agent-host=3953|smoke-extension-ui-bundled=4864|smoke-prefix-budget=9810

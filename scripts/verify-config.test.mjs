@@ -27,6 +27,10 @@ test("verify 档位与脚本一一对应，ci-full 覆盖 token 护栏", () => {
     assert.ok(!gateSteps.includes("agent-host-if-dirty"), `${gate} 不该用按需构建`);
   }
   assert.ok(resolveProfile("full").some((step) => step.id === "agent-host"));
+  // 会真起子进程的用例必须串行跑，各闸门档位都要包含这一步。
+  for (const gate of ["full", "ci", "ci-full", "prod"]) {
+    assert.ok(resolveProfile(gate).some((step) => step.id === "test-processes"), `${gate} 缺少串行进程用例步骤`);
+  }
   assert.ok(resolveProfile("full").some((step) => step.id === "smoke-agent-host"));
 });
 

@@ -12,6 +12,7 @@
  *     宁可少跑，也不假装跑全了 —— 拿不准就 `--full`。
  */
 import { existsSync as fsExists } from "node:fs";
+import { minimatch } from "minimatch";
 import path from "node:path";
 
 /** 每一步：title / kind / groups / kind 相关字段。 */
@@ -28,6 +29,7 @@ export const STEPS = {
     groups: ["*"],
   },
   test: { title: "node --test (全量)", kind: "test", groups: ["*"] },
+  "test-processes": { title: "node --test (进程类, 串行)", kind: "test-serial", groups: ["*"] },
   "test-changed": { title: "node --test (改动相关)", kind: "test-changed", groups: ["*"] },
   "agent-host": {
     title: "agent-host 构建",
@@ -84,7 +86,7 @@ export const PROFILES = {
     desc: "保存前：lint + tsc + SDK 边界",
   },
   full: {
-    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "agent-host", "smoke-agent-host"],
+    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "test-processes", "agent-host", "smoke-agent-host"],
     desc: "提交前 / 合并前：全量测试 + agent-host 构建 + 冒烟",
   },
   precommit: {
@@ -92,7 +94,7 @@ export const PROFILES = {
     desc: "并行会话提交前：越界检查 + 快速验证",
   },
   ci: {
-    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test"],
+    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "test-processes"],
     desc: "与 CI 一致的确定性档",
   },
   "ci-full": {
@@ -102,6 +104,7 @@ export const PROFILES = {
       "typecheck",
       "sdk-imports",
       "test",
+      "test-processes",
       "agent-host",
       "bundle-agent-host",
       "smoke-extension-ui-bundled",
@@ -112,7 +115,7 @@ export const PROFILES = {
     desc: "CI token-guards：agent-host 打包 + token 护栏 + 真实会话（无 secret 自动跳过）",
   },
   prod: {
-    steps: ["node-env", "lint", "typecheck", "test", "agent-host", "build-static"],
+    steps: ["node-env", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static"],
     desc: "本地出包前：全量验证 + 静态构建自检",
   },
 };
@@ -170,6 +173,13 @@ export function shouldRunStep(step, groups, { gate = true } = {}) {
   if (step.groups.includes("*")) return true;
   return step.groups.some((group) => groups.includes(group));
 }
+
+/**
+ * 会真起子进程、按真实时钟等待的用例：必须**串行**跑。
+ * 实测：16 路并发时它们自己 30s 的用例超时会先爆，随后残留的进程树让下一个用例
+ * 的临时目录清理 EPERM（连环假红）。单独串行跑只花十几秒。
+ */
+export const SERIAL_TEST_FILES = ["agent-host/managed-processes.test.ts"];
 
 const SOURCE_EXT = /\.(ts|tsx|mjs|cjs|js)$/;
 const TEST_FILE = /\.test\.(ts|tsx|mjs|cjs|js)$/;
@@ -312,11 +322,28 @@ export function stepCommand(step, ctx) {
     }
     case "test": {
       const [, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
-      // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，宿主给的 192MB 会让大测试
-      // 直接 heap OOM；这里连执行器一起抬高。
+      const flags = args.filter((arg) => arg.startsWith("--"));
+      const globs = args.filter((arg) => !arg.startsWith("--"));
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      // 输出被捕获时 node 默认用 tap 报告器：1759 个用例会写出几千行，既慢又难读。spec 只多一行/文件。
-      return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...args]], file: ctx.node };
+      // 裸 glob 交给 node 时无法排除个别文件，所以这里按 globs 求交后**显式列文件**：
+      // 进程类用例被摘出去串行跑（见 SERIAL_TEST_FILES）。拿不到文件清单时退回 glob。
+      const files = ctx.listTests && globs.length > 0
+        ? ctx.listTests()
+            .filter((file) => globs.some((glob) => minimatch(file, glob, { dot: true })))
+            .filter((file) => !SERIAL_TEST_FILES.includes(file))
+        : [];
+      if (files.length === 0) {
+        return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...args]], file: ctx.node };
+      }
+      return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...flags, ...files]], file: ctx.node };
+    }
+    case "test-serial": {
+      const [, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
+      const flags = args.filter((arg) => arg.startsWith("--"));
+      const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
+      const files = SERIAL_TEST_FILES.filter((file) => (ctx.listTests ? ctx.listTests().includes(file) : true));
+      if (files.length === 0) return { skip: "没有进程类用例" };
+      return { argv: [[heap, "--test-reporter=spec", "--test-concurrency=1", ...flags, ...files]], file: ctx.node };
     }
     case "test-changed": {
       const [bin, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
@@ -329,7 +356,9 @@ export function stepCommand(step, ctx) {
       });
       if (picked.length === 0) return { skip: "改动没有关联 test（要全量请用 --full）" };
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      return { argv: [[heap, "--test-reporter=spec", ...concurrency, ...flags, ...picked]], file: ctx.node };
+      // 命中了会真起进程的用例就串行跑，避免它自己超时后拖累后面用例的清理。
+      const pickedConcurrency = picked.some((file) => SERIAL_TEST_FILES.includes(file)) ? ["--test-concurrency=1"] : concurrency;
+      return { argv: [[heap, "--test-reporter=spec", ...pickedConcurrency, ...flags, ...picked]], file: ctx.node };
     }
     case "script":
       return { argv: [[step.file]], file: ctx.node };
