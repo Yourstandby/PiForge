@@ -258,7 +258,8 @@ function main() {
 // 自己也可能被宿主塞进小堆：不够就带大堆重开一次（随后只跑重开后的那一份）。
 const floor = ensureHeapFloor();
 if (floor.restarted) {
-  console.log(`verify: 堆上限 ${floor.limitMb}MB 不足，已用 ${floor.floorMb}MB 重开（PIFORGE_HEAP_MB 可覆盖）`);
+  // 走 stderr：--json / --list 的 stdout 必须是纯 JSON，否则下游解析必炸（实测踩过）。
+  console.error(`verify: 堆上限 ${floor.limitMb}MB 不足，已用 ${floor.floorMb}MB 重开（PIFORGE_HEAP_MB 可覆盖）`);
   process.exit(floor.status ?? 1);
 }
 
