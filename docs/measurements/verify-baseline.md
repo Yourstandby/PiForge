@@ -66,3 +66,36 @@
 顺带修掉一个 env 泄漏：`PIFORGE_HEAP_FLOOR` 标记原本会传给所有步骤子进程，让 `node-env.test.mjs`
 的「无标记」断言假红。现在 verify 在 spawn 边界剥掉它（堆已由 NODE_OPTIONS 给足）。
 
+
+## 第三轮：闸门档位与 flake 治本（同日）
+
+### 修掉一个设计 bug：`--full` 在干净工作区是假绿
+
+第一版 `--full` 沿用了 `--changed` 的「按改动分组门控」，于是工作区干净时
+`agent-host` 和 `smoke-agent-host` 被直接 skip —— 「全量绿」其实没验 agent-host。
+
+现在只有 `changed` / `precommit` 两个档位按改动门控；`full` / `ci` / `ci-full` / `prod`
+是闸门档位，0 个改动也真跑。`verify-config.test.mjs` 断言 `full` 必须含 `agent-host` + `smoke-agent-host`，
+且闸门档位不许用「按需构建」步骤。
+
+### 两个 flake 治本（不是绕过）
+
+| 用例 | 症状 | 修法 |
+|---|---|---|
+| `electron/process-tree.test.ts` | 全量并发时偶发失败，隔离跑必过 | 轮询窗口 1s → 5s（真泄漏仍快速失败）。因此不需要再压低测试并发度 |
+| `agent-host/managed-processes.test.ts` | `EPERM` 删除临时目录（Windows 句柄未释放） | `rmSync(..., maxRetries: 20, retryDelay: 100)`，node 官方的 Windows 语义 |
+
+并发度因此回到 node 默认（= CPU 数），`PIFORGE_TEST_CONCURRENCY` 只在排查时压低。
+
+### 最终实测（Windows 11 / 16 核）
+
+| 档位 | 耗时 | 步骤 |
+|---|---|---|
+| `--changed` | **7.7s**（干净时）/ 16–28s（改 scripts 时） | node-env · lint-changed · typecheck · sdk-imports · test-changed |
+| `--fast` | **24.5s** | node-env · lint · typecheck · sdk-imports |
+| `--full` | **221s** | 7 步全跑，含 test 114s、agent-host 11s、smoke-agent-host 31s |
+| `--ci-fast`（CI 主 job） | = `--ci` | 与 `--full` 前四步一致 |
+
+> 测试报告器固定 `--test-reporter=spec`：输出被捕获时 node 默认是 `tap`，1759 个用例会写出几千行。
+> 通过管道（CI / 托管进程）跑比直连终端略慢（133s vs 114s），属输出捕获开销。
+
