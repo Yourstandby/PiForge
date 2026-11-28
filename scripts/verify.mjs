@@ -19,12 +19,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { ensureHeapFloor, heapMbFromEnv, nodeChildEnv } from "./lib/node-env.mjs";
 import {
-  DEFAULT_HEAP_MB,
   PROFILES,
   dirtyGroups,
   resolveProfile,
-  sanitizeNodeOptions,
   shouldRunStep,
   stepCommand,
 } from "./lib/verify-steps.mjs";
@@ -140,14 +139,15 @@ function main() {
   const groups = dirtyGroups(changed);
   const withAgentHost = existsSync(path.join(repoRoot, "agent-host", "tsconfig.json"));
 
+  const heapMb = Number(process.env.PIFORGE_VERIFY_HEAP_MB ?? heapMbFromEnv(process.env));
   const ctx = {
     repoRoot,
     node: process.execPath,
     pkg: JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")),
     changed,
     groups,
-    env: sanitizeNodeOptions({ ...process.env, PIFORGE_VERIFY: "1" }),
-    heapMb: Number(process.env.PIFORGE_VERIFY_HEAP_MB ?? DEFAULT_HEAP_MB),
+    env: nodeChildEnv({ ...process.env, PIFORGE_VERIFY: "1" }, { heapMb }),
+    heapMb,
     timeoutMs: Number(process.env.PIFORGE_VERIFY_TIMEOUT_MS ?? 15 * 60 * 1000),
   };
 
@@ -184,6 +184,13 @@ function main() {
     }
   }
   return failed.length === 0 ? 0 : 1;
+}
+
+// 自己也可能被宿主塞进小堆：不够就带大堆重开一次（随后只跑重开后的那一份）。
+const floor = ensureHeapFloor();
+if (floor.restarted) {
+  console.log(`verify: 堆上限 ${floor.limitMb}MB 不足，已用 ${floor.floorMb}MB 重开（PIFORGE_HEAP_MB 可覆盖）`);
+  process.exit(floor.status ?? 1);
 }
 
 try {

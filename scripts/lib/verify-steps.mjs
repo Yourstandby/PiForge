@@ -16,6 +16,8 @@ import path from "node:path";
 
 /** 每一步：title / kind / groups / kind 相关字段。 */
 export const STEPS = {
+  // 堆上限防线（.npmrc / 入口自愈 / 子进程 env）—— 秒级，放第一位：它坏了后面全是假红。
+  "node-env": { title: "node 堆上限防线", kind: "npm-script", script: "check:node-env", groups: ["*"] },
   lint: { title: "eslint .", kind: "eslint", groups: ["*"] },
   "lint-changed": { title: "eslint (改动文件)", kind: "eslint-changed", groups: ["*"] },
   typecheck: { title: "tsc --noEmit", kind: "tsc", groups: ["*"] },
@@ -58,27 +60,27 @@ export const STEPS = {
 /** 档位：id → 步骤顺序 + 一句话说明。 */
 export const PROFILES = {
   changed: {
-    steps: ["lint-changed", "typecheck", "sdk-imports", "test-changed", "agent-host-if-dirty"],
+    steps: ["node-env", "lint-changed", "typecheck", "sdk-imports", "test-changed", "agent-host-if-dirty"],
     desc: "默认：只跑改动相关（几秒到几十秒）",
   },
   fast: {
-    steps: ["lint", "typecheck", "sdk-imports"],
+    steps: ["node-env", "lint", "typecheck", "sdk-imports"],
     desc: "保存前：lint + tsc + SDK 边界",
   },
   full: {
-    steps: ["lint", "typecheck", "sdk-imports", "test", "agent-host", "smoke-agent-host"],
+    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "agent-host", "smoke-agent-host"],
     desc: "提交前 / 合并前：全量测试 + agent-host 构建 + 冒烟",
   },
   precommit: {
-    steps: ["scope", "lint-changed", "typecheck", "test-changed"],
+    steps: ["node-env", "scope", "lint-changed", "typecheck", "test-changed"],
     desc: "并行会话提交前：越界检查 + 快速验证",
   },
   ci: {
-    steps: ["lint", "typecheck", "sdk-imports", "test"],
+    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test"],
     desc: "与 CI 一致的确定性档",
   },
   prod: {
-    steps: ["lint", "typecheck", "test", "agent-host", "build-static"],
+    steps: ["node-env", "lint", "typecheck", "test", "agent-host", "build-static"],
     desc: "本地出包前：全量验证 + 静态构建自检",
   },
 };
@@ -208,26 +210,12 @@ export function resolveNpmScript(pkg, name, seen = new Set()) {
 }
 
 /**
- * 宿主进程可能给子进程设了很小的堆上限（pi 宿主就是
- * `NODE_OPTIONS=--max-old-space-size=192`），tsc 会直接 FATAL ERROR。
- * 这里剥掉内存类 flag，其余原样保留。
+ * 堆上限相关的实现在 `scripts/lib/node-env.mjs`（唯一真相，含三层防线的说明）。
+ * 这里保留 re-export，是为了不动既有调用点；新代码请直接 import node-env。
  */
-const HEAP_FLAG = /^--(max-old-space-size|max-semi-space-size|max-heap-size)=/;
+import { DEFAULT_HEAP_MB } from "./node-env.mjs";
 
-export const DEFAULT_HEAP_MB = 6144;
-
-export function sanitizeNodeOptions(env = {}) {
-  const next = { ...env };
-  const raw = next.NODE_OPTIONS;
-  if (!raw) return next;
-  const kept = String(raw)
-    .split(/\s+/)
-    .filter(Boolean)
-    .filter((flag) => !HEAP_FLAG.test(flag));
-  if (kept.length > 0) next.NODE_OPTIONS = kept.join(" ");
-  else delete next.NODE_OPTIONS;
-  return next;
-}
+export { DEFAULT_HEAP_MB, nodeChildEnv, sanitizeNodeOptions } from "./node-env.mjs";
 
 export function stepCommand(step, ctx) {
   switch (step.kind) {
@@ -243,11 +231,20 @@ export function stepCommand(step, ctx) {
         argv: [[`--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`, "node_modules/typescript/bin/tsc", "--noEmit"]],
         file: ctx.node,
       };
-    case "npm-script":
-      return { argv: resolveNpmScript(ctx.pkg, step.script), file: ctx.node, nodePrefix: true };
+    case "npm-script": {
+      // package.json 里的命令以 `node ...` 开头，argv[0] 必须剥掉：执行器本身就是 node，
+      // 否则 `spawnSync(node, ["node", "scripts/x.mjs"])` 会去找名为 "node" 的模块。
+      const chain = resolveNpmScript(ctx.pkg, step.script).map((argv) => {
+        if (argv[0] !== "node") throw new Error(`npm script ${step.script} 的分段不是 node 命令：${argv.join(" ")}`);
+        return argv.slice(1);
+      });
+      return { argv: chain, file: ctx.node };
+    }
     case "test": {
       const [, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
-      return { argv: [args], file: ctx.node };
+      // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，宿主给的 192MB 会让大测试
+      // 直接 heap OOM；这里连执行器一起抬高。
+      return { argv: [[`--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`, ...args]], file: ctx.node };
     }
     case "test-changed": {
       const [bin, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
@@ -255,7 +252,8 @@ export function stepCommand(step, ctx) {
       const flags = args.filter((arg) => arg.startsWith("--"));
       const picked = pickTestsForFiles(ctx.changed, (rel) => existsSyncSafe(ctx.repoRoot, rel));
       if (picked.length === 0) return { skip: "改动没有同名 test（要全量请用 --full）" };
-      return { argv: [[...flags, ...picked]], file: ctx.node };
+      const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
+      return { argv: [[heap, ...flags, ...picked]], file: ctx.node };
     }
     case "script":
       return { argv: [[step.file]], file: ctx.node };

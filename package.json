@@ -39,6 +39,7 @@
     "verify:ci": "node scripts/verify.mjs --ci",
     "verify:precommit": "node scripts/verify.mjs --precommit",
     "verify:scope": "node scripts/check-diff-scope.mjs",
+    "check:node-env": "node scripts/check-node-env.mjs",
     "verify:build-isolation": "node scripts/verify-build-isolation.mjs",
     "lint": "eslint .",
     "measure:prefix": "node scripts/measure-prefix.mjs",

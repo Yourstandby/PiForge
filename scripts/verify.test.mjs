@@ -17,7 +17,7 @@ import {
 
 test("resolveProfile 展开成步骤对象并保持顺序", () => {
   const ids = resolveProfile("fast").map((step) => step.id);
-  assert.deepEqual(ids, ["lint", "typecheck", "sdk-imports"]);
+  assert.deepEqual(ids, ["node-env", "lint", "typecheck", "sdk-imports"]);
   assert.ok(resolveProfile("full").every((step) => typeof step.title === "string"));
 });
 
@@ -108,12 +108,23 @@ test("stepCommand：tsc 显式给大堆，test-changed 把 glob 换成具体文�
   assert.deepEqual(tsc.argv, [[`--max-old-space-size=${DEFAULT_HEAP_MB}`, "node_modules/typescript/bin/tsc", "--noEmit"]]);
   assert.equal(tsc.file, node);
 
+  // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，执行器也要抬堆（见 node-env.mjs）
   const full = stepCommand({ kind: "test" }, { ...base });
-  assert.deepEqual(full.argv, [["--test", "--test-force-exit", "lib/**/*.test.ts"]]);
+  assert.deepEqual(full.argv, [[`--max-old-space-size=${DEFAULT_HEAP_MB}`, "--test", "--test-force-exit", "lib/**/*.test.ts"]]);
 
   const changed = stepCommand({ kind: "test-changed" }, { ...base, changed: ["lib/nothing.ts"] });
   assert.match(changed.skip, /没有同名 test/);
 
   const eslintChanged = stepCommand({ kind: "eslint-changed" }, { ...base, changed: ["lib/nothing.ts"] });
   assert.match(eslintChanged.skip, /没有改动的/);
+});
+
+test("stepCommand：npm-script 剥掉 argv[0] 的 node（否则 node 去找名为 node 的模块）", () => {
+  const pkg = { scripts: { "check:sdk-imports": "node scripts/check-sdk-imports.mjs" } };
+  const command = stepCommand({ kind: "npm-script", script: "check:sdk-imports" }, { repoRoot: "/repo", node: "/usr/bin/node", pkg, changed: [], env: {} });
+  assert.deepEqual(command.argv, [["scripts/check-sdk-imports.mjs"]]);
+  assert.equal(command.file, "/usr/bin/node");
+
+  const odd = { scripts: { weird: "tsc --noEmit" } };
+  assert.throws(() => stepCommand({ kind: "npm-script", script: "weird" }, { repoRoot: "/repo", node: "/usr/bin/node", pkg: odd, changed: [], env: {} }), /不是 node 命令/);
 });

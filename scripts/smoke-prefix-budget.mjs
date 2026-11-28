@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { nodeChildEnv } from "./lib/node-env.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(repoRoot, "agent-host", "dist", "agent-host", "index.js");
@@ -116,7 +117,7 @@ function run(args, env = {}, key) {
     const child = spawn(process.execPath, [script, ...fullArgs], {
       cwd: repoRoot,
       stdio: "inherit",
-      env: { ...process.env, ...env },
+      env: nodeChildEnv({ ...process.env, ...env }),
     });
     let timedOut = false;
     const timer = setTimeout(() => {

@@ -11,12 +11,14 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { buildDirs } from "./lib/build-dirs.mjs";
-import { DEFAULT_HEAP_MB, sanitizeNodeOptions } from "./lib/verify-steps.mjs";
+import { ensureHeapFloor, heapMbFromEnv, nodeChildEnv } from "./lib/node-env.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dirs = buildDirs(repoRoot);
-const env = sanitizeNodeOptions({ ...process.env });
-const heapMb = Number(process.env.PIFORGE_BUILD_HEAP_MB ?? DEFAULT_HEAP_MB);
+const heapMb = Number(process.env.PIFORGE_BUILD_HEAP_MB ?? heapMbFromEnv(process.env));
+const floor = ensureHeapFloor({ floorMb: heapMb });
+if (floor.restarted) process.exit(floor.status ?? 1);
+const env = nodeChildEnv(process.env, { heapMb });
 const relDist = path.relative(repoRoot, dirs.agentHostDist).split(path.sep).join("/");
 
 const steps = [

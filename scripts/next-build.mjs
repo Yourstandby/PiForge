@@ -24,6 +24,7 @@ import { cpSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { buildDirs } from "./lib/build-dirs.mjs";
+import { ensureHeapFloor, heapMbFromEnv, nodeChildEnv } from "./lib/node-env.mjs";
 import { checkStaticExport } from "./lib/static-export-check.mjs";
 
 const standalone = process.argv.includes("--standalone");
@@ -38,7 +39,11 @@ if (!existsSync(nextBin)) {
   process.exit(1);
 }
 
-const env = { ...process.env };
+// 宿主（pi）会给子进程设 NODE_OPTIONS=--max-old-space-size=192，next build 的类型检查
+// 会直接 FATAL heap OOM。统一走 node-env：剥掉内存类 flag 再抬高（PIFORGE_BUILD_HEAP_MB 可覆盖）。
+const floor = ensureHeapFloor({ floorMb: Number(process.env.PIFORGE_BUILD_HEAP_MB ?? heapMbFromEnv(process.env)) });
+if (floor.restarted) process.exit(floor.status ?? 1);
+const env = nodeChildEnv(process.env, { heapMb: Number(process.env.PIFORGE_BUILD_HEAP_MB ?? heapMbFromEnv(process.env)) });
 if (standalone) {
   env.PIFORGE_NEXT_STANDALONE = "1";
 } else {

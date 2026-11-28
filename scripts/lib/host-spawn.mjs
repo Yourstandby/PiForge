@@ -17,6 +17,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { nodeChildEnv } from "./node-env.mjs";
 
 /** 仓库根（本文件位于 scripts/lib/）。 */
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -38,7 +39,9 @@ export const hostEntry = process.env.PIFORGE_HOST_ENTRY
  * @param {boolean} [options.windowsHide] 缺省 true（别弹控制台窗口）
  */
 export function hostChildEnv(env = {}) {
-  return { ...process.env, PIFORGE_HOST_STDIN_CONTROL: "0", ...env };
+  // 堆上限跟着 node-env 走：宿主注入的 192MB 会把 host 一起带进 heap OOM。
+  // 调用方传进来的 env 仍然最后覆盖（显式要小堆的度量脚本不受影响）。
+  return nodeChildEnv({ ...process.env, PIFORGE_HOST_STDIN_CONTROL: "0", ...env });
 }
 
 export function spawnNodeHost({
