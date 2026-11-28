@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -54,4 +54,27 @@ test("pre-commit 钩子存在且跑 verify --precommit", () => {
   const hook = read(".githooks/pre-commit");
   assert.match(hook, /verify\.mjs --precommit/);
   assert.ok(existsSync(path.join(repoRoot, "scripts", "install-hooks.mjs")));
+});
+
+/**
+ * AGENTS.md 会被注入系统提示（measure-prefix 用 cwd=repoRoot 的 DefaultResourceLoader 加载它），
+ * 所以它的体积直接进 token 预算：每 1KB 中文约 +175 tok。
+ * 这条守卫的作用是让「往里塞细节」在提交时就被拦住，而不是三个月后发现 prefix 又超了。
+ */
+const AGENTS_MAX_BYTES = 11 * 1024;
+
+test("AGENTS.md 体积有上限（它进系统提示，直接吃 token 预算）", () => {
+  const bytes = statSync(path.join(repoRoot, "AGENTS.md")).size;
+  assert.ok(
+    bytes <= AGENTS_MAX_BYTES,
+    `AGENTS.md ${bytes}B > 上限 ${AGENTS_MAX_BYTES}B：细节请放 docs/parallel-agents.md 或 CONTRIBUTING.md，` +
+      "本文件只留指针（它会被注入系统提示，每 1KB 中文约 +175 tok）",
+  );
+});
+
+test("AGENTS.md 指向的详细文档真实存在", () => {
+  const agents = read("AGENTS.md");
+  assert.match(agents, /docs\/parallel-agents\.md/);
+  const detail = read("docs/parallel-agents.md");
+  assert.ok(detail.length > 1500, "docs/parallel-agents.md 太短，细节像是丢了");
 });

@@ -94,7 +94,6 @@
 | `--changed` | **7.7s**（干净时）/ 16–28s（改 scripts 时） | node-env · lint-changed · typecheck · sdk-imports · test-changed |
 | `--fast` | **24.5s** | node-env · lint · typecheck · sdk-imports |
 | `--full` | **221s** | 7 步全跑，含 test 114s、agent-host 11s、smoke-agent-host 31s |
-| `--ci-fast`（CI 主 job） | = `--ci` | 与 `--full` 前四步一致 |
 
 > 测试报告器固定 `--test-reporter=spec`：输出被捕获时 node 默认是 `tap`，1759 个用例会写出几千行。
 > 通过管道（CI / 托管进程）跑比直连终端略慢（133s vs 114s），属输出捕获开销。
@@ -118,4 +117,19 @@ ratchet 早就被踩过去了，只是没人在这台机器上跑过这条护栏
 
 - 想真正降下来：减工具 schema / 系统提示体积，目标 −730 tok；
 - 或有意刷新 `bench/prefix-baseline.json`（`--update-baseline`）并在提交信息里写明为什么接受这次增长。
+
+
+## AGENTS.md 体积守卫（已落地）
+
+`AGENTS.md` 会被注入系统提示（`measure-prefix` 以 `cwd=repoRoot` 的 `DefaultResourceLoader` 加载），
+所以它的体积直接进 token 预算：实测每 1KB 中文约 **+175 tok**。
+
+- 断言：`scripts/verify-config.test.mjs` 要求 `AGENTS.md` ≤ **11KB**（当前 10781B，余量 483B），
+  并断言它指向的 `docs/parallel-agents.md` 真实存在且内容没被掏空。
+- 触发：新增 `agents-budget` 步骤（groups = config），`--changed` / `--precommit` 在
+  `AGENTS.md` / `CLAUDE.md` / `CONTRIBUTING.md` / `README.md` / `package.json` 等配置类文件改动时自动跑（0.4s）。
+- 已证明会红：把 AGENTS.md 临时撑到 12831B → `✗ agents-budget  exit 1`，
+  报错直接告诉你「细节放 docs/parallel-agents.md」；恢复后绿。
+
+这条守卫的意义：下次有人往 AGENTS.md 塞细节，提交时就被拦住，而不是三个月后发现 prefix 预算又超了。
 
