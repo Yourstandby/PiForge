@@ -1,0 +1,5 @@
+#!/bin/sh
+# 并行会话的提交前闸门：越界检查 + 快速验证。装一次即可：npm run setup:hooks
+# 明确知道自己在干什么时跳过：git commit --no-verify
+set -e
+node scripts/verify.mjs --precommit --no-record

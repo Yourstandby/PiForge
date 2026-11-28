@@ -49,3 +49,20 @@
 ## 堆上限（三层防线，另一条并行会话补齐）
 
 `.npmrc` 的 `node-options` → 入口 `ensureHeapFloor()` 自愈 → 子进程统一 `nodeChildEnv()`，由 `npm run check:node-env` 守（作为 `verify` 每档位第一步）。见 `docs/parallel-agents.md` §5 与 `CONTRIBUTING.md`。
+
+## 第二轮补强（同一天）
+
+| 项 | 做法 | 证据 |
+|---|---|---|
+| `--changed` 假绿 | 测试选择三档降级（同名 → 同目录 → 反向引用 grep） | `verify.test.mjs` 三档各一条；实测改 `scripts/**` 从「0 个 test」变成 16 个 |
+| 提交靠自觉 | `.githooks/pre-commit` + `npm run setup:hooks`（`core.hooksPath`） | `verify-config.test.mjs` 断言钩子存在且跑 `--precommit` |
+| CI 仍有手写命令 | `token-guards` 的五步合并为 `verify --ci-full`（无 secret 自动跳过真实会话） | `verify-config.test.mjs` 断言 ci.yml 里不再有裸 `npm run lint` / `npx tsc` / `npm test` |
+| 无防回退 | 新增 `scripts/verify-config.test.mjs`（5 条断言锁档位、脚本、CI、钩子） | 37 个相关单测全绿 |
+| 日志无界 | `tmp/verify` 只留最近 20 份 | `pruneLogs()` |
+| 长步骤静默 | `--verbose` 流式输出 | test 步不再看起来像卡死 |
+| 全量并发 flake | `--test-concurrency` 默认 4（`PIFORGE_TEST_CONCURRENCY` 覆盖） | `electron/process-tree` 的偶发超时压力来源 |
+| 耗时回归没人看 | 每次运行追加 `verify-trend.csv`（`--no-record` 关闭） | 见该文件 |
+
+顺带修掉一个 env 泄漏：`PIFORGE_HEAP_FLOOR` 标记原本会传给所有步骤子进程，让 `node-env.test.mjs`
+的「无标记」断言假红。现在 verify 在 spawn 边界剥掉它（堆已由 NODE_OPTIONS 给足）。
+

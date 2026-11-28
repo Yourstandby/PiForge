@@ -93,3 +93,6 @@ CI 跑的是同一份定义（`node scripts/verify.mjs --ci`），命令集中�
   重型入口调 `ensureHeapFloor()`（被小堆拉起来时自带大堆重开一次）；
 - 覆盖默认值用 `PIFORGE_HEAP_MB`（或 `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`）；
 - `npm run check:node-env`（`verify` 每档位第一步）会拦回退。
+
+提交闸门：`npm run setup:hooks` 装一次 pre-commit（自动跑 `verify --precommit`）。
+长步骤要看进度用 `npm run verify -- --full --verbose`；耗时趋势见 `docs/measurements/verify-trend.csv`。

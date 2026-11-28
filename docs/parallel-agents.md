@@ -64,3 +64,24 @@ PIFORGE_BUILD_TAG=bob   npm run build:static     # → out-bob/   + .next-static
 
 - 机器先否掉越界、超预算、无验证输出的提交，人只看剩下的判断类问题。
 - 每个提交都要能让 review 者用一条命令复现结论：`npm run verify -- --changed`。
+
+## 7. 提交闸门（钩子）
+
+```bash
+npm run setup:hooks    # 每个 clone 一次：git config core.hooksPath .githooks
+```
+
+之后每次 `git commit` 自动跑 `node scripts/verify.mjs --precommit --no-record`：
+越界检查 + lint(改动) + tsc + 测试(改动相关)。确需跳过用 `git commit --no-verify`。
+
+## 8. 验证的其它开关
+
+| 开关 | 用途 |
+|---|---|
+| `--verbose` | 长步骤（test 50s+）实时流式输出，不再静默 |
+| `--json` | 机器可读结果（每步 id/耗时/日志路径），给 CI 注释用 |
+| `--no-record` | 不写 `docs/measurements/verify-trend.csv` |
+| `PIFORGE_TEST_CONCURRENCY` | 测试并发度，默认 4（Windows 上更高的并发会让 process-tree 这类用例偶发超时） |
+
+`--changed` 的测试选择分三档降级：同名同目录 test → 同目录全部 test → 反向引用（git grep）命中的 test。
+宁可多跑几个，也不出现「绿了但没测」。
