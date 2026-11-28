@@ -99,3 +99,23 @@
 > 测试报告器固定 `--test-reporter=spec`：输出被捕获时 node 默认是 `tap`，1759 个用例会写出几千行。
 > 通过管道（CI / 托管进程）跑比直连终端略慢（133s vs 114s），属输出捕获开销。
 
+
+## `--ci-full` 验证结果与一个既有红叉
+
+11 步里 **10 步绿**（node-env · lint · typecheck · sdk-imports · test 129s · test-processes 15s ·
+agent-host 10s · bundle-agent-host 4s · smoke-extension-ui-bundled 5s · measure-increment 通过）。
+
+`smoke-prefix-budget` 红：`codemode:only` 前缀 **9407 tok > 上限 8678 tok**（baseline 记的是 7889）。
+
+### 这不是本次改动引入的
+
+`AGENTS.md` 会被注入系统提示（`measure-prefix` 用 `cwd: repoRoot` + `DefaultResourceLoader`），
+实测每 1KB 中文约 +175 tok。据此反推：**本次改动前**的前缀约 9287 tok，已经超上限 8678 ——
+ratchet 早就被踩过去了，只是没人在这台机器上跑过这条护栏。
+本次往 AGENTS.md 加的内容约占 120–175 tok，已把细节移到 `docs/parallel-agents.md` 收窄（9407）。
+
+### 怎么处理（待决策，不建议偷偷刷 baseline）
+
+- 想真正降下来：减工具 schema / 系统提示体积，目标 −730 tok；
+- 或有意刷新 `bench/prefix-baseline.json`（`--update-baseline`）并在提交信息里写明为什么接受这次增长。
+
