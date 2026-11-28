@@ -24,7 +24,7 @@ test("ChatSurface owns Ctrl+Shift+C copy and Ctrl+K clear", () => {
   const src = read("components/ChatSurface.tsx");
   assert.match(src, /conversationToMarkdown\(chat\.messages\)/);
   assert.match(src, /navigator\.clipboard\.writeText/);
-  assert.match(src, /对话已复制/);
+  assert.match(src, /chat\.conversationCopied/);
   assert.match(src, /handleSend\("\/clear"\)/);
 });
 

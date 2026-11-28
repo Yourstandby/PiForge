@@ -46,7 +46,10 @@ test("tool rows keep only the red tint + icon, no banner or diagnostics popup", 
 test("the right rail owns the monitor panel and its tab badge", () => {
   const src = read("components/FilePanel.tsx");
   // 图标：Radar（雷达扫描）比 Activity（心电图）更贴合「持续扫描监控」。
-  assert.match(src, /\{ id: "monitor" as const, label: "系统监控", Icon: Radar \}/);
+  assert.match(
+    src,
+    /\{ id: "monitor" as const, labelKey: "tab\.monitor"( as const)?, Icon: Radar \}/,
+  );
   assert.match(src, /<WatchdogPanel sessionId=\{sessionId \?\? null\} \/>/);
   assert.match(src, /<WatchdogTabBadge sessionId=\{sessionId \?\? null\} \/>/);
 });
