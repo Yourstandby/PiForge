@@ -117,6 +117,7 @@ npm install
 
 npm run dev            # browser mode: http://localhost:30141
 npm run dev:electron   # Electron window
+npm run setup:hooks    # one-time: pre-commit gate (verify --precommit)
 ```
 
 > `dev:electron` loads the static export in `out/`. If `out/` is older than `app/ components/ lib/ hooks/ public/`, a pre-flight guard fails loudly and tells you to run `npm run build:static` first — otherwise you would keep debugging against a stale UI.
@@ -130,7 +131,8 @@ Common scripts:
 | `npm run build:static` | Next static export into `out/` |
 | `npm run build:agent-host` / `build:electron` | Build the host / main process |
 | `npm run dist` | Full build (static export + host + Electron + installers + smoke) |
-| `npm run lint` / `npm test` | Lint / unit tests |
+| `npm run verify` | Single verification entry (`--changed` by default, `--full` as the merge gate) |
+| `npm run setup:hooks` | Install the pre-commit gate (`verify --precommit`) |
 | `npm run smoke:agent-host` | Host startup and RPC smoke test |
 | `npm run measure:prefix` | Prefix cache hit-rate measurement |
 

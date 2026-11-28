@@ -70,29 +70,41 @@ docs: refresh README for v0.1.0
 
 By contributing you agree to release your code under the project's **MIT License**. See [`LICENSE`](./LICENSE).
 
-## 验证（唯一入口）
+## Verifying a change
+
+One entry point. Every command below runs the same step definitions (`scripts/lib/verify-steps.mjs`),
+so CI and your machine can not drift apart:
 
 ```bash
-npm run verify -- --fast         # 保存前：lint + tsc + SDK 边界
-npm run verify -- --changed      # 默认：只跑改动相关
-npm run verify -- --full         # 提交后 / 合并前：全量测试 + agent-host 构建 + 冒烟
-npm run verify -- --precommit    # 并行会话：越界检查 + 快速验证
+npm run verify -- --fast         # before saving: lint + tsc + SDK boundary
+npm run verify -- --changed      # default: only what your diff touches
+npm run verify -- --full         # before merging: full tests + agent-host build + smoke
+npm run verify -- --precommit    # parallel sessions: scope check + quick verify
 ```
 
-CI 跑的是同一份定义（`node scripts/verify.mjs --ci`），命令集中在
-`scripts/lib/verify-steps.mjs`。并行会话的路径所有权约定见 `docs/parallel-agents.md`。
+`--json` prints machine-readable results (all progress goes to stderr, so `| jq .` works);
+`--verbose` streams long steps instead of waiting silently.
+Per-run timings are appended to `docs/measurements/verify-trend.csv`.
 
-### 堆上限（别自己剥 NODE_OPTIONS）
+### Commit gate (one-time per clone)
 
-有些宿主（含本项目使用的 pi）会给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，
-于是 `tsc` / `next build` / 全量 `node --test` 直接 `FATAL ERROR: Reached heap limit`
-（exit 134），而 CI 不设这个变量 —— 表现为"本地红、线上绿"。约定：
+```bash
+npm run setup:hooks    # git config core.hooksPath .githooks
+```
 
-- 重活走 `npm run *`：仓库根 `.npmrc` 的 `node-options` 已替换成 6144MB，全档位生效；
-- 新脚本 spawn node 子进程用 `scripts/lib/node-env.mjs` 的 `nodeChildEnv()`；
-  重型入口调 `ensureHeapFloor()`（被小堆拉起来时自带大堆重开一次）；
-- 覆盖默认值用 `PIFORGE_HEAP_MB`（或 `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`）；
-- `npm run check:node-env`（`verify` 每档位第一步）会拦回退。
+After that every `git commit` runs `verify --precommit`: scope check + lint + tsc + affected tests.
+Use `git commit --no-verify` only when you know why.
 
-提交闸门：`npm run setup:hooks` 装一次 pre-commit（自动跑 `verify --precommit`）。
-长步骤要看进度用 `npm run verify -- --full --verbose`；耗时趋势见 `docs/measurements/verify-trend.csv`。
+Parallel sessions and sub-agents must declare path ownership first — see
+`docs/parallel-agents.md` (ownership, deny list, 400/800 line budget, `PIFORGE_BUILD_TAG`).
+
+### Node heap floor (do not strip NODE_OPTIONS)
+
+Some hosts (including pi, which PiForge drives) set `NODE_OPTIONS=--max-old-space-size=192`
+for child processes, so a bare `tsc` / `next build` / full `node --test` dies with
+`FATAL ERROR: Reached heap limit` (exit 134) while CI stays green. Conventions:
+
+- run heavy work through `npm run *`; the repo `.npmrc` already sets 6144MB;
+- new scripts that spawn node must use `nodeChildEnv()` from `scripts/lib/node-env.mjs`;
+- override with `PIFORGE_HEAP_MB` (or `PIFORGE_VERIFY_HEAP_MB` / `PIFORGE_BUILD_HEAP_MB`);
+- `npm run check:node-env` (first step of every verify profile) guards the floor.
