@@ -52,14 +52,32 @@ test("shouldRunStep：通配步骤总是跑，agent-host 只在相关目录改�
   assert.equal(shouldRunStep({ ...agentHost, skipWhenClean: true }, []), false);
 });
 
-test("pickTestsForFiles 只认同名同目录，不猜 import 图", () => {
+test("pickTestsForFiles 第一档：同名同目录 test", () => {
   const exists = new Set(["lib/ansi.test.ts", "agent-host/host.test.ts"]);
   assert.deepEqual(
-    pickTestsForFiles(["lib/ansi.ts", "lib/other.ts", "agent-host/host.ts", "docs/x.md"], (rel) => exists.has(rel)),
+    pickTestsForFiles(["lib/ansi.ts", "lib/other.ts", "agent-host/host.ts", "docs/x.md"], { exists: (rel) => exists.has(rel) }),
     ["agent-host/host.test.ts", "lib/ansi.test.ts"],
   );
   assert.deepEqual(pickTestsForFiles(["lib/new.test.ts"], () => false), ["lib/new.test.ts"]);
   assert.deepEqual(pickTestsForFiles(["package.json"], () => true), []);
+});
+
+test("pickTestsForFiles 第二档：没有同名 test 时跑同目录全部 test（不然会假绿）", () => {
+  const listTests = () => ["lib/foo.test.ts", "lib/bar.test.ts", "scripts/x.test.mjs", "lib/sub/deep.test.ts"];
+  assert.deepEqual(pickTestsForFiles(["lib/foo.ts"], { exists: () => false, listTests }), ["lib/bar.test.ts", "lib/foo.test.ts"]);
+});
+
+test("pickTestsForFiles 第三档：同目录也没有 test 时按反向引用找", () => {
+  const listTests = () => ["app/api/x.test.ts"];
+  assert.deepEqual(
+    pickTestsForFiles(["middleware.ts"], { exists: () => false, listTests, grepImporters: (stem) => (stem === "middleware" ? ["middleware.test.ts"] : []) }),
+    ["middleware.test.ts"],
+  );
+  // 目录里确实有 test 时不再往第三档降（避免把全仓库 test 拉进来）
+  assert.deepEqual(
+    pickTestsForFiles(["lib/a.ts"], { exists: () => false, listTests: () => ["lib/a.test.ts"], grepImporters: () => ["elsewhere.test.ts"] }),
+    ["lib/a.test.ts"],
+  );
 });
 
 test("parseScriptArgs 处理引号、方括号 glob 和跨平台路径", () => {
@@ -113,7 +131,7 @@ test("stepCommand：tsc 显式给大堆，test-changed 把 glob 换成具体文�
   assert.deepEqual(full.argv, [[`--max-old-space-size=${DEFAULT_HEAP_MB}`, "--test", "--test-force-exit", "lib/**/*.test.ts"]]);
 
   const changed = stepCommand({ kind: "test-changed" }, { ...base, changed: ["lib/nothing.ts"] });
-  assert.match(changed.skip, /没有同名 test/);
+  assert.match(changed.skip, /没有关联 test/);
 
   const eslintChanged = stepCommand({ kind: "eslint-changed" }, { ...base, changed: ["lib/nothing.ts"] });
   assert.match(eslintChanged.skip, /没有改动的/);

@@ -15,11 +15,11 @@
  *   - 退出码：0 全绿，1 有失败。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ensureHeapFloor, heapMbFromEnv, nodeChildEnv } from "./lib/node-env.mjs";
+import { HEAP_FLOOR_MARKER, ensureHeapFloor, heapMbFromEnv, nodeChildEnv } from "./lib/node-env.mjs";
 import {
   PROFILES,
   dirtyGroups,
@@ -31,7 +31,9 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_DIR = path.join(repoRoot, "tmp", "verify");
 const TAIL_LINES = 25;
-const PROFILE_FLAGS = ["changed", "fast", "full", "precommit", "ci", "prod"];
+const PROFILE_FLAGS = ["changed", "fast", "full", "precommit", "ci", "ci-full", "prod"];
+const TREND_FILE = path.join(repoRoot, "docs", "measurements", "verify-trend.csv");
+const KEEP_LOGS = 20;
 
 function parseFlags(argv) {
   const flags = new Set();
@@ -40,6 +42,29 @@ function parseFlags(argv) {
     flags.add(arg.slice(2));
   }
   return flags;
+}
+
+/** 仓库里所有 test 文件（走 git 索引，天然排除 node_modules / 构建产物）。 */
+function listTests() {
+  try {
+    return git(["ls-files", "*.test.ts", "*.test.tsx", "*.test.mjs", "*.test.cjs", "*.test.js"])
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** 反向引用：哪些 test 文件提到了这个 stem（同目录没有 test 时的第三档）。 */
+function grepImporters(stem) {
+  if (!stem || stem.length < 3) return [];
+  const result = spawnSync("git", ["grep", "-l", "-F", stem, "--", "*.test.ts", "*.test.tsx", "*.test.mjs"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) return [];
+  return (result.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 40);
 }
 
 function git(args) {
@@ -84,9 +109,11 @@ function runStep(step, ctx) {
   const started = Date.now();
   const transcript = [];
   for (const args of command.argv) {
+    const common = { cwd: repoRoot, env: ctx.env, timeout: ctx.timeoutMs, maxBuffer: 64 * 1024 * 1024 };
+    // --verbose：长步骤（test 54s）不再静默，直接流到终端；日志仍然落盘。
     const child = command.file === ctx.node
-      ? spawnSync(ctx.node, args, { cwd: repoRoot, env: ctx.env, encoding: "utf8", timeout: ctx.timeoutMs, maxBuffer: 64 * 1024 * 1024 })
-      : spawnSync(command.file, args, { cwd: repoRoot, env: ctx.env, encoding: "utf8", timeout: ctx.timeoutMs, maxBuffer: 64 * 1024 * 1024, shell: true });
+      ? spawnSync(ctx.node, args, ctx.verbose ? { ...common, stdio: "inherit" } : { ...common, encoding: "utf8" })
+      : spawnSync(command.file, args, ctx.verbose ? { ...common, stdio: "inherit", shell: true } : { ...common, encoding: "utf8", shell: true });
     transcript.push(`$ ${command.file} ${args.join(" ")}`, child.stdout ?? "", child.stderr ?? "");
     if (child.error) transcript.push(String(child.error));
     if (child.status !== 0) {
@@ -101,6 +128,7 @@ function finish({ step, ok, ms, transcript, status }) {
   mkdirSync(LOG_DIR, { recursive: true });
   const logPath = path.join(LOG_DIR, `${step.id}.log`);
   writeFileSync(logPath, text, "utf8");
+  pruneLogs();
   const seconds = (ms / 1000).toFixed(1);
   if (ok) {
     console.log(`✓ ${step.id.padEnd(18)} ${seconds}s`);
@@ -110,6 +138,39 @@ function finish({ step, ok, ms, transcript, status }) {
   console.log(tail(text).replace(/^/gm, "    "));
   console.log(`    完整日志：${path.relative(repoRoot, logPath)}`);
   return { id: step.id, ok: false, ms, logPath, status };
+}
+
+/** 只保留最近 KEEP_LOGS 份日志，别让 tmp/verify 无界增长。 */
+function pruneLogs() {
+  try {
+    const files = readdirSync(LOG_DIR).filter((name) => name.endsWith(".log"));
+    if (files.length <= KEEP_LOGS) return;
+    files.map((name) => ({ name, at: statSync(path.join(LOG_DIR, name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+      .slice(KEEP_LOGS)
+      .forEach((row) => unlinkSync(path.join(LOG_DIR, row.name)));
+  } catch {
+    // 日志清理失败不该影响验证结论
+  }
+}
+
+/** 耗时趋势：每次运行追加一行，回归时能看出哪一步变慢了。 */
+function recordTrend({ profileName, results, totalMs, ok }) {
+  try {
+    mkdirSync(path.dirname(TREND_FILE), { recursive: true });
+    if (!existsSync(TREND_FILE)) writeFileSync(TREND_FILE, "timestamp,profile,ok,total_ms,steps\n", "utf8");
+    const steps = results.filter((row) => !row.skipped).map((row) => `${row.id}=${row.ms}`).join("|");
+    const row = [new Date().toISOString(), profileName, ok ? 1 : 0, totalMs, steps].join(",");
+    appendFileSync(TREND_FILE, `${row}\n`, "utf8");
+  } catch {
+    // 记录失败不影响验证结论
+  }
+}
+
+function withoutFloorMarker(env) {
+  const next = { ...env };
+  delete next[HEAP_FLOOR_MARKER];
+  return next;
 }
 
 function main() {
@@ -146,9 +207,15 @@ function main() {
     pkg: JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")),
     changed,
     groups,
-    env: nodeChildEnv({ ...process.env, PIFORGE_VERIFY: "1" }, { heapMb }),
+    // 步骤子进程一律不带防重入标记：`node-env.test.mjs` 这类用例会断言「没有标记时的行为」，
+    // 标记泄漏进去会让它们假红（实测踩过一次）。堆已经由 NODE_OPTIONS 给足，不需要重开。
+    env: withoutFloorMarker(nodeChildEnv({ ...process.env, PIFORGE_VERIFY: "1" }, { heapMb })),
     heapMb,
     timeoutMs: Number(process.env.PIFORGE_VERIFY_TIMEOUT_MS ?? 15 * 60 * 1000),
+    testConcurrency: Number(process.env.PIFORGE_TEST_CONCURRENCY ?? 4),
+    verbose: flags.has("verbose"),
+    listTests,
+    grepImporters,
   };
 
   console.log(
@@ -173,6 +240,8 @@ function main() {
   const failed = results.filter((row) => !row.ok);
   const totalMs = ran.reduce((sum, row) => sum + row.ms, 0);
   const summary = `${ran.length - failed.length} passed · ${failed.length} failed · ${(totalMs / 1000).toFixed(1)}s`;
+
+  if (!flags.has("no-record")) recordTrend({ profileName, results, totalMs, ok: failed.length === 0 });
 
   if (flags.has("json")) {
     console.log(JSON.stringify({ profile: profileName, ok: failed.length === 0, changed, summary, steps: results }, null, 2));

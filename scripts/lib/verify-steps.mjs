@@ -48,6 +48,22 @@ export const STEPS = {
     script: "smoke:agent-host",
     groups: ["agent-host"],
   },
+  "bundle-agent-host": { title: "agent-host 打包", kind: "npm-script", script: "bundle:agent-host", groups: ["agent-host"] },
+  "smoke-extension-ui-bundled": {
+    title: "扩展 UI 桥 (bundle)",
+    kind: "npm-script",
+    script: "smoke:extension-ui-bundled",
+    groups: ["agent-host", "lib", "contract"],
+  },
+  "smoke-prefix-budget": { title: "前缀/缓存/token 护栏", kind: "npm-script", script: "smoke:prefix-budget", groups: ["*"] },
+  "measure-increment": { title: "工具结果去重 A/B", kind: "npm-script", script: "measure:increment", groups: ["*"] },
+  "measure-long-session": {
+    title: "真实 30 轮会话",
+    kind: "npm-script",
+    script: "measure:long-session",
+    groups: ["*"],
+    requiresEnv: "DEEPSEEK_API_KEY",
+  },
   scope: { title: "越界检查", kind: "script", file: "scripts/check-diff-scope.mjs", groups: ["*"] },
   "build-static": {
     title: "静态构建自检",
@@ -78,6 +94,22 @@ export const PROFILES = {
   ci: {
     steps: ["node-env", "lint", "typecheck", "sdk-imports", "test"],
     desc: "与 CI 一致的确定性档",
+  },
+  "ci-full": {
+    steps: [
+      "node-env",
+      "lint",
+      "typecheck",
+      "sdk-imports",
+      "test",
+      "agent-host",
+      "bundle-agent-host",
+      "smoke-extension-ui-bundled",
+      "smoke-prefix-budget",
+      "measure-increment",
+      "measure-long-session",
+    ],
+    desc: "CI token-guards：agent-host 打包 + token 护栏 + 真实会话（无 secret 自动跳过）",
   },
   prod: {
     steps: ["node-env", "lint", "typecheck", "test", "agent-host", "build-static"],
@@ -137,11 +169,21 @@ const SOURCE_EXT = /\.(ts|tsx|mjs|cjs|js)$/;
 const TEST_FILE = /\.test\.(ts|tsx|mjs|cjs|js)$/;
 
 /**
- * 改动文件 → 应该跑哪些测试。只做「同名同目录」，刻意不做 import 图。
- * `exists` 注入是为了纯函数可测（默认 false 时不匹配任何派生 test）。
+ * 改动文件 → 应该跑哪些测试。三档逐级降级（宁可多跑几个，也不要「绿了但没测」）：
+ *   1. 同名同目录 test（lib/foo.ts → lib/foo.test.ts）：最准；
+ *   2. 同目录全部 test：覆盖「改了被多处引用的模块但没有同名 test」；
+ *   3. 反向引用：grepImporters(stem) 命中的 test（跨目录引用）。
+ * 依赖全部注入，纯函数可测。
  */
-export function pickTestsForFiles(files, exists = () => false) {
+export function pickTestsForFiles(files, options = {}) {
+  const deps = typeof options === "function" ? { exists: options } : options;
+  const { exists = () => false, listTests = () => [], grepImporters = () => [], maxPicked = 200 } = deps;
   const picked = new Set();
+  let allTests = null;
+  const everyTest = () => {
+    if (allTests === null) allTests = listTests().map((rel) => String(rel).replace(/\\/g, "/"));
+    return allTests;
+  };
   for (const file of files) {
     const normalized = String(file).replace(/\\/g, "/");
     if (!SOURCE_EXT.test(normalized)) continue;
@@ -149,10 +191,24 @@ export function pickTestsForFiles(files, exists = () => false) {
       picked.add(normalized);
       continue;
     }
-    const candidate = normalized.replace(SOURCE_EXT, (_, ext) => `.test.${ext}`);
-    if (exists(candidate)) picked.add(candidate);
+    const sibling = normalized.replace(SOURCE_EXT, (_, ext) => `.test.${ext}`);
+    if (exists(sibling)) {
+      picked.add(sibling);
+      continue;
+    }
+    const slash = normalized.lastIndexOf("/");
+    const dir = slash === -1 ? "" : normalized.slice(0, slash + 1);
+    const stem = normalized.slice(slash + 1).replace(SOURCE_EXT, "");
+    if (dir) {
+      const sameDir = everyTest().filter((test) => test.startsWith(dir) && !test.slice(dir.length).includes("/"));
+      if (sameDir.length > 0) {
+        sameDir.forEach((test) => picked.add(test));
+        continue;
+      }
+    }
+    for (const importer of grepImporters(stem)) picked.add(String(importer).replace(/\\/g, "/"));
   }
-  return [...picked].sort();
+  return [...picked].sort().slice(0, maxPicked);
 }
 
 /** 引号感知的 argv 切分（`package.json` 里的命令都是一行 shell 风格）。 */
@@ -218,6 +274,13 @@ import { DEFAULT_HEAP_MB } from "./node-env.mjs";
 export { DEFAULT_HEAP_MB, nodeChildEnv, sanitizeNodeOptions } from "./node-env.mjs";
 
 export function stepCommand(step, ctx) {
+  // 需要凭据的步骤（真实模型会话）在没配 secret 的环境里跳过，而不是假红。
+  if (step.requiresEnv && !ctx.env?.[step.requiresEnv]) {
+    return { skip: `没有 ${step.requiresEnv}（CI 未配 secret 时属正常）` };
+  }
+  // 并发度上限：全量 1759 个用例在 Windows 上按 CPU 数并发会偶发超时，
+  // 默认压到 4，可用 PIFORGE_TEST_CONCURRENCY 覆盖。
+  const concurrency = Number(ctx.testConcurrency) > 0 ? [`--test-concurrency=${Number(ctx.testConcurrency)}`] : [];
   switch (step.kind) {
     case "eslint":
       return { argv: [["node_modules/eslint/bin/eslint.js", "."]], file: ctx.node };
@@ -244,16 +307,21 @@ export function stepCommand(step, ctx) {
       const [, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
       // node --test 的每个测试文件子进程都继承 NODE_OPTIONS，宿主给的 192MB 会让大测试
       // 直接 heap OOM；这里连执行器一起抬高。
-      return { argv: [[`--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`, ...args]], file: ctx.node };
+      const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
+      return { argv: [[heap, ...concurrency, ...args]], file: ctx.node };
     }
     case "test-changed": {
       const [bin, ...args] = parseScriptArgs(ctx.pkg.scripts.test);
       if (bin !== "node") throw new Error(`unexpected test runner: ${bin}`);
       const flags = args.filter((arg) => arg.startsWith("--"));
-      const picked = pickTestsForFiles(ctx.changed, (rel) => existsSyncSafe(ctx.repoRoot, rel));
-      if (picked.length === 0) return { skip: "改动没有同名 test（要全量请用 --full）" };
+      const picked = pickTestsForFiles(ctx.changed, {
+        exists: (rel) => existsSyncSafe(ctx.repoRoot, rel),
+        listTests: ctx.listTests,
+        grepImporters: ctx.grepImporters,
+      });
+      if (picked.length === 0) return { skip: "改动没有关联 test（要全量请用 --full）" };
       const heap = `--max-old-space-size=${ctx.heapMb ?? DEFAULT_HEAP_MB}`;
-      return { argv: [[heap, ...flags, ...picked]], file: ctx.node };
+      return { argv: [[heap, ...concurrency, ...flags, ...picked]], file: ctx.node };
     }
     case "script":
       return { argv: [[step.file]], file: ctx.node };
