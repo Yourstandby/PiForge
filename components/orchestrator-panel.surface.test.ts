@@ -18,7 +18,7 @@ const read = (file: string) => readFileSync(join(root, file), "utf8");
 test("面板把授予 bash 的 worker 标出来", () => {
   const src = read("components/OrchestratorPanel.tsx");
   assert.match(src, /task\.allowBash/, "必须渲染 allowBash 状态");
-  assert.match(src, /不是沙箱/, "徽章要说明这是风险而不是能力");
+  assert.match(src, /orch\.bashGranted/, "徽章要说明这是风险而不是能力");
 });
 
 test("干完的 worker 有合回入口，合回后显示提交", () => {

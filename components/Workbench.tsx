@@ -677,19 +677,19 @@ ${fenced}`
       try {
         dir = await api.selectDirectory();
       } catch {
-        setProjectError("无法打开文件夹选择器");
+        setProjectError(t("workbench.pickFolderFailed"));
         return;
       }
     } else {
       try {
         const res = await fetch("/api/select-directory", { method: "POST" });
         if (!res.ok) {
-          setProjectError("无法打开文件夹选择器");
+          setProjectError(t("workbench.pickFolderFailed"));
           return;
         }
         dir = ((await res.json()) as { path?: string | null }).path ?? null;
       } catch {
-        setProjectError("无法打开文件夹选择器");
+        setProjectError(t("workbench.pickFolderFailed"));
         return;
       }
     }
@@ -968,13 +968,13 @@ ${fenced}`
     agentDoneTargets.current.set(key, event.parentSessionId);
     const entry = getSessionTitleEntry(event.parentSessionId);
     const project = projectNameOf(event.cwd || entry?.cwd);
-    const sessionLabel = entry?.title?.trim() || "会话";
+    const sessionLabel = entry?.title?.trim() || t("workbench.session");
     const title = `${project} › ${sessionLabel} · ${event.name}`;
     const summary = event.unverified
-      ? "已完成（无测试证据：未验证）"
+      ? t("workbench.doneUnverified")
       : event.status === "failed" || event.status === "crashed"
-        ? "执行失败，点开看原因"
-        : "已完成，点开切换到该对话";
+        ? t("workbench.failedHint")
+        : t("workbench.doneHint");
     setAgentDone((current) => {
       const rest = current.filter((item) => item.key !== key);
       return [...rest, { key, title, doneAt: Date.now(), summary }].slice(-6);
@@ -1142,8 +1142,8 @@ ${fenced}`
                   setMenuOpen(false);
                   openPanelTab("plugins");
                 }}
-                title="插件"
-                aria-label="插件"
+                title={t("workbench.plugins")}
+                aria-label={t("workbench.plugins")}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900"
               >
                 <Puzzle size={16} strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
@@ -1163,8 +1163,8 @@ ${fenced}`
               <button
                 type="button"
                 onClick={() => setMenuOpen((open) => !open)}
-                title="设置"
-                aria-label="设置"
+                title={t("workbench.settings")}
+                aria-label={t("workbench.settings")}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
@@ -1174,8 +1174,8 @@ ${fenced}`
               <button
                 type="button"
                 onClick={() => setHelpOpen(true)}
-                title="帮助：PiForge 功能总览"
-                aria-label="帮助"
+                title={t("workbench.helpTitle")}
+                aria-label={t("workbench.help")}
                 aria-haspopup="dialog"
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
               >
@@ -1326,8 +1326,8 @@ ${fenced}`
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="调整右侧面板宽度"
-              title="拖动调整右侧面板宽度"
+              aria-label={t("workbench.resizePanel")}
+              title={t("workbench.resizePanelHint")}
               onPointerDown={startRightPanelResize}
               onPointerMove={moveRightPanelResize}
               onPointerUp={endRightPanelResize}

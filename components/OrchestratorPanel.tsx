@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "./I18nProvider";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GitBranch, GitMerge, Loader2, Network, Square } from "lucide-react";
 import type { OrchestratorTaskView } from "@contract/domains/orchestrator";
@@ -58,6 +60,7 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
   onStop: (id: string) => void;
   onMerge: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const { task } = node;
   const [expanded, setExpanded] = useState(true);
   return (
@@ -65,7 +68,7 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
       <div className="rounded-lg border border-[#E7E9EE] bg-white px-2.5 py-2">
         <div className="flex items-center gap-1.5">
           {node.children.length > 0 ? (
-            <button type="button" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? "折叠" : "展开"} className="flex h-4 w-4 items-center justify-center rounded text-[10px] text-ink-faint hover:bg-[#F1F3F7]">
+            <button type="button" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? t("orch.collapse") : t("orch.expand")} className="flex h-4 w-4 items-center justify-center rounded text-[10px] text-ink-faint hover:bg-[#F1F3F7]">
               {expanded ? "▾" : "▸"}
             </button>
           ) : (
@@ -74,13 +77,13 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: STATUS_COLOR[task.status] ?? "var(--text-dim)" }} />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink" title={task.task}>{task.name}</span>
           {task.verification.verified ? (
-            <span title={task.verification.reason} className="rounded-full border border-[#CBE6D5] bg-[#F2FBF5] px-1.5 py-0.5 text-[9.5px] font-medium text-[#2F7A55]">已验证</span>
+            <span title={task.verification.reason} className="rounded-full border border-[#CBE6D5] bg-[#F2FBF5] px-1.5 py-0.5 text-[9.5px] font-medium text-[#2F7A55]">{t("herdr.verified")}</span>
           ) : (
-            <span title={task.verification.reason} className="rounded-full border border-[#F0E0C2] bg-[#FFF9EE] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6B1F]">未验证</span>
+            <span title={task.verification.reason} className="rounded-full border border-[#F0E0C2] bg-[#FFF9EE] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6B1F]">{t("agents.unverified")}</span>
           )}
           <span className="shrink-0 text-[10px] tabular-nums text-ink-faint">{duration(task)}</span>
           {!["stopped", "crashed", "exited"].includes(task.status) && (
-            <button type="button" onClick={() => onStop(task.id)} disabled={stopping === task.id} title="停止 Worker" aria-label={`停止 ${task.name}`} className="flex h-4 w-4 items-center justify-center rounded text-ink-faint hover:bg-[#FDF6F5] hover:text-[#B0443C]">
+            <button type="button" onClick={() => onStop(task.id)} disabled={stopping === task.id} title={t("orch.stopTitle")} aria-label={t("agents.stop", { name: task.name })} className="flex h-4 w-4 items-center justify-center rounded text-ink-faint hover:bg-[#FDF6F5] hover:text-[#B0443C]">
               {stopping === task.id ? <Loader2 size={9} className="animate-spin" /> : <Square size={8} strokeWidth={0} fill="currentColor" />}
             </button>
           )}
@@ -90,7 +93,7 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
           {task.branchName && <span className="inline-flex items-center gap-0.5 truncate"><GitBranch size={9} />{task.branchName}</span>}
           {task.allowBash && (
             <span
-              title="该 worker 被授予 bash：worktree 只是工作目录，不是沙箱，命令可以写到仓库外"
+              title={t("orch.bashGranted")}
               className="rounded-full border border-[#F0D2CC] bg-[#FDF6F5] px-1 py-0.5 text-[9px] font-medium text-[#B0443C]"
             >
               bash
@@ -98,25 +101,30 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
           )}
           {task.mergedAt ? (
             <span
-              title={task.mergedCommit ? `已合回主干，提交 ${task.mergedCommit}` : "已合回主干"}
+              title={
+                task.mergedCommit
+                  ? t("orch.mergedWith", { hash: task.mergedCommit })
+                  : t("orch.merged")
+              }
               className="rounded-full border border-[#CBE6D5] bg-[#F2FBF5] px-1 py-0.5 text-[9px] font-medium text-[#2F7A55]"
             >
-              已合回{task.mergedCommit ? ` ${task.mergedCommit}` : ""}
+              {t("orch.mergedShort")}
+              {task.mergedCommit ? ` ${task.mergedCommit}` : ""}
             </span>
           ) : canMerge(task) ? (
             <button
               type="button"
               onClick={() => onMerge(task.id)}
               disabled={merging === task.id}
-              title="把该 worker 的分支 git merge --no-ff 合回当前 checkout；工作区脏或冲突会被拒绝并回报原因"
-              aria-label={`合回 ${task.name}`}
+              title={t("orch.mergeHint")}
+              aria-label={t("orch.mergeLabel", { name: task.name })}
               className="inline-flex items-center gap-0.5 rounded-full border border-[#D9DEE8] bg-white px-1.5 py-0.5 text-[9px] font-medium text-ink-muted hover:bg-[#F5F7FB] disabled:opacity-60"
             >
               {merging === task.id ? <Loader2 size={8} className="animate-spin" /> : <GitMerge size={8} />}
-              合回
+              {t("orch.mergeAction")}
             </button>
           ) : null}
-          {task.filesChanged.length > 0 && <span>{task.filesChanged.length} 个变更</span>}
+          {task.filesChanged.length > 0 && <span>{t("orch.filesChanged", { count: task.filesChanged.length })}</span>}
           {task.workerPid && <span>pid {task.workerPid}</span>}
         </div>
         <p className="mt-1 truncate pl-5 font-mono text-[9.5px] text-ink-muted" title={task.cwd}>{task.cwd}</p>
@@ -142,6 +150,7 @@ function Node({ node, depth, stopping, merging, onStop, onMerge }: {
  * 「手动派生」入口（否则只能等主 Agent 调 orchestrator_spawn）。
  */
 export function OrchestratorPanel({ cwd = null }: { cwd?: string | null }) {
+  const { t } = useI18n();
   const [tasks, setTasks] = useState<OrchestratorTaskView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
@@ -226,21 +235,23 @@ export function OrchestratorPanel({ cwd = null }: { cwd?: string | null }) {
         <ErrorNotice
           message={error}
           className="block px-1.5 text-[11px] text-danger"
-          fallback={<span className="block px-1.5 py-1 text-[11px] text-ink-faint">正在等待本地引擎就绪…</span>}
+          fallback={<span className="block px-1.5 py-1 text-[11px] text-ink-faint">{t("settings.dev.waitingEngine")}</span>}
         />
       )}
       <AgentSpawnTrigger
-        label="新建 Worker"
-        placeholder="给 worker 一份自包含的简报：路径、验收标准、必须跑的验证。它在独立 worktree 里干活，看不到当前对话。"
-        submitLabel="派生"
-        hint="与 orchestrator_spawn 同一条通道：独立 Git worktree + 独立进程，最多同时 4 个，改完以分支形式返回。"
-        disabledReason={cwd ? null : "先在左侧选中一个项目，worker 需要一个 Git 仓库"}
+        label={t("orch.newWorker")}
+        placeholder={t("orch.taskPlaceholder")}
+        submitLabel={t("herdr.submit")}
+        hint={t("orch.hint")}
+        disabledReason={cwd ? null : t("orch.noCwd")}
         onSubmit={spawn}
       />
       {tasks.length === 0 ? (
         <p className="px-1.5 py-2 text-[11px] leading-5 text-ink-faint">
           <Network size={12} className="mr-1 inline" aria-hidden="true" />
-          暂无 Worker。用上方「新建 Worker」手动派生，或等主 Agent 调 <code className="font-mono text-[10.5px]">orchestrator_spawn</code> 在独立 Git worktree + 独立进程中并行执行任务。
+          {t("orch.emptyPrefix")}
+          <code className="font-mono text-[10.5px]">orchestrator_spawn</code>
+          {t("orch.emptySuffix")}
         </p>
       ) : roots.map((root) => (
         <Node key={root.task.id} node={root} depth={0} stopping={stopping} merging={merging} onStop={(id) => void stop(id)} onMerge={(id) => void merge(id)} />
