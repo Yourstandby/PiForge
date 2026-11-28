@@ -19,6 +19,16 @@ try {
 const WANTS_STATIC_EXPORT = process.env.PIFORGE_NEXT_STANDALONE !== "1";
 
 /**
+ * 并行构建隔离：设了 `PIFORGE_BUILD_TAG` 就给产物目录加后缀（`out-a/`、`.next-static-a/`），
+ * 多个会话 / worktree worker 可以同时 `npm run build:static` 而不互相清目录。
+ * 未设时行为与之前完全一致（打包链路零影响）；开发服务器永远用未加后缀的 `.next`。
+ *
+ * 规则必须与 `scripts/lib/build-dirs.mjs` 一致，`build-dirs.test.mjs` 会断言这段没漂移。
+ */
+const BUILD_TAG = (process.env.PIFORGE_BUILD_TAG ?? "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
+const BUILD_SUFFIX = BUILD_TAG ? `-${BUILD_TAG}` : "";
+
+/**
  * 生产构建才切换 `output` / `distDir` / `pageExtensions`。
  *
  * 开发服务器（`next dev`）必须保留默认 `pageExtensions`：否则 `app/api/**\/route.ts`
@@ -37,7 +47,7 @@ export default function config(phase: string): NextConfig {
     output: staticExport ? "export" : "standalone",
     // 两套构建产物互不覆盖：静态导出用 `.next-static`（产物在 `out/`），
     // 回退用的 standalone 留在 `.next`（`npm run dev` 也用它）。
-    distDir: staticExport ? ".next-static" : ".next",
+    distDir: staticExport ? `.next-static${BUILD_SUFFIX}` : isDevServer ? ".next" : `.next${BUILD_SUFFIX}`,
     ...(staticExport ? { pageExtensions: ["tsx"] } : {}),
     // The dev-only floating "N" ball never ships in a build; hide it in dev too.
     devIndicators: false,

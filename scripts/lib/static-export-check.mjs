@@ -9,9 +9,13 @@
  * 这里把判定抽成纯函数，两处复用：
  *   1. `scripts/next-build.mjs`（构建结束时自检，失败即中断）；
  *   2. `scripts/smoke-static-freshness.mjs`（CI 独立护栏，可在打包前单独跑）。
+ *
+ * 目录来自 `scripts/lib/build-dirs.mjs`，所以 `PIFORGE_BUILD_TAG` 隔离的并行构建
+ * 也走同一套判定（未设 tag 时路径与历史完全一致）。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { buildDirs } from "./build-dirs.mjs";
 
 /**
  * 新鲜度阈值：只在**显式要求**时检查（`maxAgeMs` 为 null 时跳过）。
@@ -25,15 +29,17 @@ const DEFAULT_MAX_AGE_MS = null;
 /**
  * @returns {{ ok: boolean, problems: string[], details: Record<string, unknown> }}
  */
-export function checkStaticExport({ repoRoot, maxAgeMs = DEFAULT_MAX_AGE_MS, now = Date.now() }) {
-  const outDir = path.join(repoRoot, "out");
-  const distDir = path.join(repoRoot, ".next-static");
+export function checkStaticExport({ repoRoot, maxAgeMs = DEFAULT_MAX_AGE_MS, now = Date.now(), env = process.env }) {
+  const dirs = buildDirs(repoRoot, env);
+  const outDir = dirs.out;
+  const distDir = dirs.nextStatic;
+  const outLabel = path.relative(repoRoot, outDir).split(path.sep).join("/");
   const problems = [];
   const details = { outDir, exportDir: distDir, ageSeconds: null, chunkCount: null };
 
   const outIndex = path.join(outDir, "index.html");
   if (!existsSync(outIndex)) {
-    problems.push("out/index.html 不存在（还没跑 npm run build:static？）");
+    problems.push(`${outLabel}/index.html 不存在（还没跑 npm run build:static？）`);
     return { ok: false, problems, details };
   }
 
@@ -41,7 +47,7 @@ export function checkStaticExport({ repoRoot, maxAgeMs = DEFAULT_MAX_AGE_MS, now
   details.ageSeconds = Math.round(ageMs / 1000);
   details.maxAgeSeconds = maxAgeMs === null ? null : Math.round(maxAgeMs / 1000);
   if (maxAgeMs !== null && ageMs > maxAgeMs) {
-    problems.push(`out/index.html 太旧（${Math.round(ageMs / 1000)}s > ${Math.round(maxAgeMs / 1000)}s），可能没重新导出`);
+    problems.push(`${outLabel}/index.html 太旧（${Math.round(ageMs / 1000)}s > ${Math.round(maxAgeMs / 1000)}s），可能没重新导出`);
   }
 
   // 导出目录（Next 16 会写到 distDir 里）与 out/ 的 chunk 名单必须完全一致：
@@ -50,15 +56,15 @@ export function checkStaticExport({ repoRoot, maxAgeMs = DEFAULT_MAX_AGE_MS, now
   const outChunks = path.join(outDir, "_next", "static", "chunks");
   if (existsSync(sourceChunks)) {
     if (!existsSync(outChunks)) {
-      problems.push("out/_next/static/chunks 不存在（导出产物没同步到 out/）");
+      problems.push(`${outLabel}/_next/static/chunks 不存在（导出产物没同步到 ${outLabel}/）`);
     } else {
       const expected = readdirSync(sourceChunks).sort();
       const actual = readdirSync(outChunks).sort();
       details.chunkCount = actual.length;
       const missing = expected.filter((name) => !actual.includes(name));
       const extra = actual.filter((name) => !expected.includes(name));
-      if (missing.length > 0) problems.push(`out/ 缺少 ${missing.length} 个新 chunk（例如 ${missing[0]}）`);
-      if (extra.length > 0) problems.push(`out/ 残留 ${extra.length} 个旧 chunk（例如 ${extra[0]}）`);
+      if (missing.length > 0) problems.push(`${outLabel}/ 缺少 ${missing.length} 个新 chunk（例如 ${missing[0]}）`);
+      if (extra.length > 0) problems.push(`${outLabel}/ 残留 ${extra.length} 个旧 chunk（例如 ${extra[0]}）`);
     }
   }
 

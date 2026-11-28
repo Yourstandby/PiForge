@@ -23,10 +23,14 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { buildDirs } from "./lib/build-dirs.mjs";
 import { checkStaticExport } from "./lib/static-export-check.mjs";
 
 const standalone = process.argv.includes("--standalone");
 const repoRoot = process.cwd();
+const dirs = buildDirs(repoRoot);
+const relOut = path.relative(repoRoot, dirs.out).split(path.sep).join("/");
+const relDist = path.relative(repoRoot, dirs.nextStatic).split(path.sep).join("/");
 
 const nextBin = path.join(repoRoot, "node_modules", "next", "dist", "bin", "next");
 if (!existsSync(nextBin)) {
@@ -58,11 +62,11 @@ if (!standalone) {
    * 校验"chunk 名单一致 + index.html 新鲜 + 入口脚本存在"，与 CI 的
    * `npm run smoke:static-fresh` 用**同一份**判定逻辑。
    */
-  const distDir = path.join(repoRoot, ".next-static");
-  const outDir = path.join(repoRoot, "out");
+  const distDir = dirs.nextStatic;
+  const outDir = dirs.out;
   const exportDir = existsSync(path.join(distDir, "index.html")) ? distDir : outDir;
   if (!existsSync(path.join(exportDir, "index.html"))) {
-    console.error("next-build: static export produced no index.html (checked .next-static/ and out/)");
+    console.error(`next-build: static export produced no index.html (checked ${relDist}/ and ${relOut}/)`);
     process.exit(1);
   }
   if (exportDir !== outDir) {
@@ -76,12 +80,12 @@ if (!standalone) {
     process.exit(1);
   }
   console.log(
-    `next-build: static export ready → out/ (${check.details.chunkCount ?? "?"} chunks, ` +
+    `next-build: static export ready → ${relOut}/ (${check.details.chunkCount ?? "?"} chunks, ` +
       `index.html ${check.details.ageSeconds}s old)`,
   );
 } else {
-  if (!existsSync(path.join(repoRoot, ".next", "standalone", "server.js"))) {
-    console.error("next-build: standalone build missing .next/standalone/server.js");
+  if (!existsSync(path.join(dirs.nextStandalone, "standalone", "server.js"))) {
+    console.error(`next-build: standalone build missing ${path.relative(repoRoot, dirs.nextStandalone)}/standalone/server.js`);
     process.exit(1);
   }
   console.log("next-build: standalone build ready → .next/standalone");
