@@ -95,3 +95,6 @@ tmp/
 
 # 会话检查点（manifest 是本机状态；对应的 refs/piforge/checkpoints/* 也不会推送）
 /.piforge/
+
+# fast-anything: scan profiles, port crates and recorded calls (local only)
+.fast/
