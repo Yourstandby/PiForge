@@ -42,3 +42,10 @@
 - `node scripts/smoke-packaged-static.mjs`：**在本机 OOM**（`Reached heap limit` 225 MB），
   对**改动前**的 `release/win-unpacked` 用同一脚本同样 OOM —— 是既有环境问题，
   不是本次裁剪引入的。发版前仍需在干净环境跑一次 `npm run dist`（它包含三个 smoke）。
+
+## 相关：`pi.gif` 的源头也删了
+
+`public/pi.gif`（16 MB）曾经是 `out/pi.gif` 与 `static/pi.gif` 的来源。实测代码与
+所有 `.md` 里**没有任何一处引用它**（README 的演示图不是引仓库内文件），所以它已从
+仓库删除：`out/` 不再产出这 16 MB，构建也少拷一次。
+`electron-builder.yml` 里的 `!pi.gif` 仍然保留 —— 它是防御，不是唯一手段。
