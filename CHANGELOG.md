@@ -4,6 +4,30 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## v0.12.4 — fully bilingual UI, workers without a shell, self-healing streams
+
+Theme: **the edges were still lying.** A Chinese string could survive a switch to English; an orchestrator worker inherited a shell nobody granted it; a stream that died silently kept `isStreaming` true forever and every later message was rejected until the app restarted. All three are closed, and finishing work can now leave a checkpoint or a single-file bundle behind.
+
+### What changed
+
+- **Full UI dictionary coverage** (`lib/i18n/dictionaries.ts` + every surface): chat transcript, composer, tabs, status bar, engine menu, plan card, all settings panels, dev environment / skill toggles, Git panel, file tree, terminal, fleet, file viewer, orchestrator, extension dialogs, help panel, sidebar tabs, badges and hints. Surface tests now assert dictionary keys instead of Chinese copy.
+- **Host-side bilingual text** (`agent-host/watchdog-text.ts`): watchdog conclusion lines, suspected blockers, notifications and intervention receipts follow the request `locale` (default `zh-CN`, so old clients and existing assertions are unaffected).
+- **Orchestrator workers lose the shell by default**: `read` / `write` / `edit` / `grep` / `find` / `ls` only; `bash` requires an explicit `allowBash` from the spawner. `orchestrator_merge_back` and the host `orchestrator.merge` channel merge isolated work back (`--no-ff`, auto `merge --abort` on conflict, only finished workers, `mergedAt` / `mergedCommit` recorded, failures mapped to `WORKTREE_DIRTY` / `MERGE_CONFLICT` / `NOT_GIT_REPOSITORY` / `INVALID_BRANCH` / `E_BACKPRESSURE`).
+- **Zombie stream self-heal** (`agent-host/rpc-manager.ts`): no pending `agent_end` plus 90s of silence means abort, wait up to 5s for `isStreaming` to fall, then send anyway; `SESSION_STUCK` if the abort does not take.
+- **"End and resend"** (`hooks/agent-session/session-busy.ts`): busy / stuck rejections are translated into a next step instead of the raw English error, and the retry button force-stops the stream (poll up to 6s) before resending.
+- **3s late-event window**: after an abort or a self-heal, incremental events from the abandoned round (`message_update`, `tool_execution_*`) are dropped so they cannot splice into the new bubble or flip a tool card back to "running"; lifecycle events still flow.
+- **Checkpoints / bundles / ledger**: `npm run checkpoint` (temporary `GIT_INDEX_FILE` + `commit-tree`, refs under `refs/piforge/checkpoints/*`, user index untouched), `npm run session:bundle` (single JSON container, manifest with workspace / environment / reproduction command / ledger, per-item sha256, mandatory redaction), `npm run grants` (authorization ledger). Git hooks injecting `GIT_DIR` / `GIT_INDEX_FILE` into child processes no longer redirect git at the wrong repository.
+- **One verification entry** `npm run verify` (`--fast` / `--full` / `--changed` / `--precommit` / `--ci` / `--ci-full`): step definitions live once in `scripts/lib/verify-steps.mjs` and CI references the same file; `--changed` degrades in three tiers; runs are appended to `docs/measurements/verify-trend.csv`.
+- **Heap ceiling, three layers**: repo `.npmrc` `node-options=6144`, a single `scripts/lib/node-env.mjs`, and `npm run check:node-env` — the pi host's `NODE_OPTIONS=--max-old-space-size=192` can no longer turn "red locally, green in CI" into a mystery.
+- **Parallel-session gates**: `PIFORGE_BUILD_TAG` build isolation, `npm run verify:scope` scope/budget check, opt-in `npm run setup:hooks` pre-commit hook, and a size guard plus `agents-budget` step keeping `AGENTS.md` at 8506 prefix tokens (was 9407).
+- **Docs default to English** (`README` / `CONTRIBUTING` / `CHANGELOG` / every release note) with Chinese kept as `*.zh-CN.md`, and a `docs/releases/README.md` index in both languages. Bare URLs no longer swallow emphasis delimiters when rendered.
+
+### Did default behavior change
+
+- Yes: orchestrator workers no longer have `bash` unless the spawner passes `allowBash`; a wedged stream self-heals instead of requiring an app restart; switching the UI to English now switches everything.
+- Yes, for contributors: `npm run verify` is the entry CI also uses, and the pre-commit gate only exists after `npm run setup:hooks`.
+- No: the event-stream protocol, host resume semantics, model defaults and existing settings are unchanged.
+
 ## v0.12.3 — event stream stuck at "waiting for the first token" (only a refresh showed content)
 
 Theme: **the host's delivery watermark counted "delivered to a subscription nobody consumes any more" as delivered; the next round then resumed after that entry, so the segment the browser never received was lost for good. The UI sat at "waiting for the first token", and one refresh (reloading the transcript from disk) brought everything back.**
