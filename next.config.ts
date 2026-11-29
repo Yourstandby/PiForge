@@ -60,8 +60,12 @@ export default function config(phase: string): NextConfig {
     outputFileTracingExcludes: {
       '*': [
         'release/**/*',
+        'release-sizecheck/**/*',
         '.git/**/*',
         'dist/**/*',
+        // 本地临时目录（gitignore）：里面有 CDP/profile 的 LOCK 文件时，
+        // Turbopack 的 tracing 会直接失败，整个 next build 挂掉。
+        'tmp/**/*',
         '**/*.test.ts',
         '**/*.test.tsx',
         '**/*.test.mjs',

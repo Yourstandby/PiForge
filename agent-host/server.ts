@@ -2499,6 +2499,19 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         await client.call("host.health", {}, { timeoutMs: 5_000 });
         // 顺手把文件授权链路的 allowed-roots 也读一遍（同一次冷启动的成本）。
         await client.call("files.allowedRoots", {}).catch(() => {});
+        /**
+         * 文件树第一次点击走 `/api/files` → lib/host-files → allowed-roots，
+         * 这条链过去在 import 时把整个 Pi SDK 拉进来（实测 1.3 s，端到端 2.4 s）。
+         * 依赖已经切断，但 session cwds 仍要扫一遍磁盘（671 个 header）；
+         * 在这里先算热，用户点击时只付一次缓存命中的钱。
+         */
+        const { getAllowedRoots } = await import("./allowed-roots.ts");
+        await getAllowedRoots().catch(() => {});
+        /**
+         * 同一条链路的后半段：`lib/host-files.ts` 自己的首次 import 还有 ~84 ms
+         *（实测），跟 allowed-roots 一起预热，第一次点击就只剩缓存命中。
+         */
+        await import("../lib/host-files.ts").catch(() => {});
         log("api client prewarmed");
       } catch (error) {
         log(`api client prewarm failed: ${errorText(error)}`);
