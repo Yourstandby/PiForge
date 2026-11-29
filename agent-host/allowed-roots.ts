@@ -9,7 +9,12 @@
 import { readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { SessionManager, getAgentDir } from "./sdk-adapter.ts";
+// NOTE: 这里刻意不 import `./sdk-adapter.ts`：那个模块顶层 `export * from
+// "@earendil-works/pi-coding-agent"`，第一次 import 要 ~1.3 s。文件树第一次展开
+// 就走这条链（/api/files → lib/host-files → allowed-roots），过去用户为此等 2.4 s。
+// 现在只需要「会话目录里的 cwd 集合」，用 session-cwds 直接读 header。
+import { getAgentDir } from "./agent-dir.ts";
+import { listSessionCwds } from "./session-cwds.ts";
 import { readDesktopSettings } from "../lib/desktop-settings.ts";
 import { validateAgentCwd, validateWritablePath } from "../lib/path-policy.ts";
 import { isWindowsAbsolutePath } from "../lib/path-text.ts";
@@ -23,7 +28,13 @@ export class AccessDeniedError extends Error {
   }
 }
 
-const ALLOWED_ROOTS_TTL_MS = 5_000;
+/**
+ * 30 s，而不是 5 s：roots 的失效有**显式**通道（会话启动时 `addAllowedRoot`、
+ * 切项目时 `setActiveScope` 都会把缓存清掉），TTL 只是"磁盘被外部改动"的兜底。
+ * 5 s 的代价是实测可见的：应用起来 20 s 后再点第一个文件夹，缓存早过期，
+ * 于是重新扫 671 个 session header + 串行 realpath，第一次点击 194 ms。
+ */
+const ALLOWED_ROOTS_TTL_MS = 30_000;
 /** 项目隔离开关的缓存：改设置后几秒内生效，省掉每个请求一次读盘。 */
 const ISOLATION_TTL_MS = 2_000;
 
@@ -100,13 +111,10 @@ export async function getAllowedRoots(): Promise<Set<string>> {
 async function computeAllowedRoots(): Promise<Set<string>> {
   const rawRoots = new Set<string>();
   try {
-    const sessions = await SessionManager.listAll();
-    for (const session of sessions) {
+    for (const cwd of await listSessionCwds()) {
       // Reject dangerous legacy/tampered headers; allow home so an existing
       // session rooted there stays browsable.
-      if (session.cwd && !validateAgentCwd(session.cwd, { allowHome: true })) {
-        rawRoots.add(session.cwd);
-      }
+      if (!validateAgentCwd(cwd, { allowHome: true })) rawRoots.add(cwd);
     }
   } catch {
     // Unreadable session store: fall back to explicit roots only.
@@ -128,8 +136,8 @@ async function computeAllowedRoots(): Promise<Set<string>> {
   // `/private/var/...` are the same location, and a target's realpath would
   // otherwise never match the raw root. This is the root-cause fix for the
   // cross-platform AccessDeniedError; no path-prefix bypass is needed.
-  const roots = new Set<string>();
-  for (const root of rawRoots) roots.add(await canonicalRoot(root));
+  // realpath 是 I/O：串行等 30 个 root 就是上百毫秒，正好是"第一次展开"剩下的那段。
+  const roots = new Set(await Promise.all([...rawRoots].map(canonicalRoot)));
 
   cachedRoots = { roots, expiresAt: Date.now() + ALLOWED_ROOTS_TTL_MS };
   return roots;

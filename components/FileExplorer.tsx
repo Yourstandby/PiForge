@@ -268,7 +268,50 @@ function changedMark(
   return { label: "M", color: "#B7791F", title: t("file.badge.modified") };
 }
 
+/**
+ * 已读过的目录列表：展开/收起/再次展开、以及「预热预取」都从这里命中。
+ * 后端一次 list 只要 2–28 ms，但**第一次**要唤醒整条授权链（见
+ * docs/optimizations/file-tree-first-expand.md），所以既要缓存也要预取。
+ */
+const DIR_CACHE_TTL_MS = 5_000;
+const dirCache = new Map<string, { at: number; entries: FileNode[] }>();
+
+function invalidateDirCache(prefix?: string): void {
+  if (!prefix) {
+    dirCache.clear();
+    return;
+  }
+  for (const key of [...dirCache.keys()]) {
+    if (key === prefix || key.startsWith(`${prefix}/`) || key.startsWith(`${prefix}\\`)) {
+      dirCache.delete(key);
+    }
+  }
+}
+
+/**
+ * 空闲时把一级子目录的列表读进缓存：用户点开时直接渲染，网络往返归零。
+ * 逐个串行 + requestIdleCallback，避免和第一批首屏请求抢带宽。
+ */
+function prefetchDirLists(dirPaths: readonly string[]): void {
+  const queue = dirPaths.filter((dir) => !dirCache.has(dir));
+  const step = () => {
+    const dir = queue.shift();
+    if (!dir) return;
+    void fetchEntries(dir)
+      .catch(() => {})
+      .finally(() => {
+        const idle = (globalThis as { requestIdleCallback?: (cb: () => void) => number })
+          .requestIdleCallback;
+        if (idle) idle(step);
+        else setTimeout(step, 0);
+      });
+  };
+  step();
+}
+
 async function fetchEntries(dirPath: string): Promise<FileNode[]> {
+  const cached = dirCache.get(dirPath);
+  if (cached && Date.now() - cached.at < DIR_CACHE_TTL_MS) return cached.entries;
   const encoded = encodeFilePathForApi(dirPath);
   const res = await fetch(`/api/files/${encoded}?type=list`);
   if (!res.ok) {
@@ -278,7 +321,7 @@ async function fetchEntries(dirPath: string): Promise<FileNode[]> {
     throw new Error(body?.error ?? `HTTP ${res.status}`);
   }
   const data = await res.json() as { entries?: FileEntry[] };
-  return (data.entries ?? []).map((e) => ({
+  const entries = (data.entries ?? []).map((e) => ({
     name: e.name,
     fullPath: joinFilePath(dirPath, e.name),
     isDir: e.isDir,
@@ -286,6 +329,8 @@ async function fetchEntries(dirPath: string): Promise<FileNode[]> {
     children: e.isDir ? [] : undefined,
     loaded: !e.isDir,
   }));
+  dirCache.set(dirPath, { at: Date.now(), entries });
+  return entries;
 }
 
 function TreeNode({
@@ -339,6 +384,7 @@ function TreeNode({
     if (loaded && !force) return;
     setLoading(true);
     try {
+      if (force) invalidateDirCache(node.fullPath);
       const entries = await fetchEntries(node.fullPath);
       setChildren(entries);
       setLoaded(true);
@@ -538,6 +584,20 @@ function TreeNode({
       </div>
       {node.isDir && open && (
         <div>
+          {!loaded && children.length === 0 && (
+            <div
+              style={{
+                paddingLeft: 8 + (depth + 1) * 14,
+                fontSize: 11,
+                color: "var(--text-dim)",
+                height: 22,
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
+              …
+            </div>
+          )}
           {children.map((child) => (
             <TreeNode
               key={child.fullPath}
@@ -743,6 +803,8 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
       .then((entries) => {
         setRoots(entries);
         retryCountRef.current = 0;
+        // 首屏渲染完再把一级子目录读进缓存：第一次点击通常已经命中。
+        prefetchDirLists(entries.filter((entry) => entry.isDir).map((entry) => entry.fullPath));
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
