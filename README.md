@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.6.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.2 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.12.4 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -44,9 +44,10 @@ The main agent writes code; sub-agents only read and research, each with an isol
 | **Projects you control** | Projects are grouped by CWD automatically; rename or hide them from the sidebar. Only local preferences change — no session is deleted, no directory is touched |
 | **Two kinds of branching** | Physical fork (a separate session file) and in-session rewind, with a branch navigator to compare different attempts |
 | **Session export** | Export any session to HTML or Markdown for archiving and sharing |
+| **Checkpoints and bundles** | `npm run checkpoint` pins the workspace (tracked + untracked) to `refs/piforge/checkpoints/*` without touching your index; `npm run session:bundle` writes one JSON file — transcript, patch, environment, reproduce commands, secrets redacted, per-item sha256 — and `npm run grants` prints what that session was allowed to do |
 | **Right-hand workspace** | File tree / viewer, built-in browser with per-domain permissions, terminal, Git panel (worktrees, branch clones), fleet, orchestrator, plugins, MCP resources |
 | **Native shell** | Lives in the system tray, asks before closing (minimize to tray or quit, choice remembered), checks for updates |
-| **Appearance and language** | Light / dark / Glacier themes, Chinese / English UI (follow-system supported) |
+| **Appearance and language** | Light / dark / Glacier themes, Chinese / English UI (follow-system supported). Every visible string — chat, panels, settings, watchdog, badges, host-side conclusions — goes through one dictionary, so switching language leaves nothing behind (v0.12.4) |
 
 ### Context and cost
 
@@ -68,8 +69,8 @@ The main agent writes code; sub-agents only read and research, each with an isol
 
 - **Sub-agents**: `spawn_agent` creates read-only researchers with their own context; results are tagged with whether test/build evidence exists, so unverified output is never presented as verified.
 - **Persistent fleet**: `herdr_*` tools manage long-lived agents, each with its own session and state.
-- **Orchestration**: parallel workers run in isolated Git worktrees and report back with their changed files.
-- **Observability**: badges for running tools, tool-call statistics, and stream health hints (reconnect and handshake failures are reported separately).
+- **Orchestration**: parallel workers run in isolated Git worktrees and report back with their changed files. A worker gets **no shell unless the spawner passes `allowBash`** (a worktree is a working directory, not a sandbox), and `orchestrator_merge_back` / the host `orchestrator.merge` channel brings finished work home: `--no-ff`, automatic `merge --abort` on conflict, finished workers only.
+- **Observability**: badges for running tools, tool-call statistics, and stream health hints (reconnect and handshake failures are reported separately). A stream that dies silently (no pending `agent_end`, 90 s without progress) is aborted and the message retried instead of blocking every later prompt; incremental events from an abandoned round are dropped for 3 s so they cannot splice into the new bubble.
 
 ### Extension ecosystem
 
@@ -80,17 +81,17 @@ The main agent writes code; sub-agents only read and research, each with an isol
 
 ---
 
-## Latest release v0.12.2
+## Latest release v0.12.4
 
-Theme: **running no longer looks stuck, queued messages are editable, plans no longer rot.**
+Theme: **the edges stopped lying — nothing stays Chinese after a switch to English, a worker has no shell it was not granted, and a stream that died silently unsticks itself.**
 
-- Conversations are no longer blanked out while tools run; when there truly is no history you get a "reload" button, with automatic retries backing off from 1.5s to 6s.
-- Queued messages can be **edited** (attachments and position preserved), **⚡ sent immediately**, or **⏫ moved to the front of the queue**.
-- A plan that stops halfway no longer disappears: unfinished plans keep their card with "continue" and "drop the rest" exits; completed steps lose their strikethrough and fold into a single line.
-- The `mcp_servers` section is latched byte-for-byte by signature, so connecting to an MCP server no longer breaks the prefix cache.
-- The fleet and orchestrator panels gain a manual `AgentSpawnTrigger` entry, so you need not wait for the main agent to call a tool.
+- **The UI is really bilingual**: every surface (chat transcript, composer, tabs, status bar, settings, Git panel, file tree, terminal, fleet, orchestrator, extension dialogs, watchdog) is dictionary-driven, and the host side produces its watchdog text per request `locale`.
+- **Orchestrator workers lose the shell by default**; merge-back is built in (`orchestrator_merge_back`), with the panel showing bash grants and merge state.
+- **Zombie streams self-heal**: 90 s of silence with no pending `agent_end` triggers abort → resend; a rejected "still running" message can be ended and resent, and late events from the abandoned round are dropped.
+- **Checkpoints, single-file bundles, authorization ledger**: pin the workspace to `refs/piforge/checkpoints/*`, export one redacted JSON bundle, print the grants.
+- **One verification entry** `npm run verify`, a heap floor that ends "red locally, green in CI", parallel-session build isolation and an opt-in pre-commit gate.
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.2.md](./docs/releases/v0.12.2.md)
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.4.md](./docs/releases/v0.12.4.md)
 
 ---
 
@@ -100,9 +101,9 @@ Download the installer for your platform from [Releases](https://github.com/Your
 
 | Platform | Artifact | First run |
 |---|---|---|
-| Windows | `PiForge-Setup-x.y.z.exe` / `PiForge.zip` | If SmartScreen blocks it, choose "More info → Run anyway" |
-| macOS | `.dmg` (Universal, Intel + Apple Silicon) | Right-click → Open, or `xattr -dr com.apple.quarantine /Applications/PiForge.app` |
-| Linux | `.AppImage` / `.deb` | Run the AppImage directly; the deb is unsigned, so use `sudo dpkg -i` |
+| Windows | `PiForge-Setup-x.y.z.exe` (installer) / `PiForge-x.y.z-win-x64.zip` (portable) | If SmartScreen blocks it, choose "More info → Run anyway" |
+| macOS | `PiForge-x.y.z-mac-universal.dmg` / `.zip` (Universal, Intel + Apple Silicon) | Right-click → Open, or `xattr -dr com.apple.quarantine /Applications/PiForge.app` |
+| Linux | `PiForge-x.y.z-linux-amd64.deb` | The deb is unsigned and needs `sudo dpkg -i`; auto-update goes through `latest-linux.yml` |
 
 > The installers are not code-signed yet, so the OS will block them — this is expected. Use the steps above to trust them manually.
 
@@ -169,10 +170,12 @@ Common scripts:
 ## Quality and verification
 
 ```bash
-npm run lint     # eslint, zero errors is the baseline
-npx tsc --noEmit # type check
-npm test         # node:test: lib / agent-host / electron / hooks / components / scripts
+npm run verify          # one entry; --changed by default, --precommit before a commit
+npm run verify --full   # merge gate: heap-guarded lint + typecheck + full test suite + host smoke + prefix guards
+npm run verify --ci     # exactly what CI runs (same step definitions, same file)
 ```
+
+`scripts/lib/verify-steps.mjs` is the only place steps are defined, so local and CI cannot drift; each run appends to `docs/measurements/verify-trend.csv`. Because the pi host hands child processes `NODE_OPTIONS=--max-old-space-size=192`, a heap floor is held in three layers (repo `.npmrc`, `scripts/lib/node-env.mjs`, `npm run check:node-env`), so `tsc` / `next build` / `node --test` no longer die locally while staying green in CI. `npm run lint`, `npx tsc --noEmit` and `npm test` still work on their own.
 
 The repository also ships smoke scripts that need no human watching: `smoke:static-fresh`, `smoke:packaged-static`, `smoke:packaged-layout`, `smoke:agent-isolation`, `smoke:extension-ui`, `smoke:host-reconnect`. Startup time, process memory and incremental tokens each have measurement scripts, and the history is kept in `docs/measurements/`.
 
