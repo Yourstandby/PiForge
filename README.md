@@ -12,9 +12,9 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.6.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.4 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.12.5 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -77,21 +77,21 @@ The main agent writes code; sub-agents only read and research, each with an isol
 - **MCP**: two config levels — global `~/.pi/agent/mcp.json` and per-project `<cwd>/.pi/mcp.json` — with visual add/remove and resource browsing.
 - **Skills / Extensions / Plugins**: one UI for enabling, diagnostics and installation.
 - **Models and providers**: switch models at any time, auxiliary models for small chores, automatic routing, custom OpenAI-compatible providers.
-- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.6.0, and versions can be inspected and switched from the UI.
+- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.7.0, and versions can be inspected and switched from the UI.
 
 ---
 
-## Latest release v0.12.4
+## Latest release v0.12.5
 
-Theme: **the edges stopped lying — nothing stays Chinese after a switch to English, a worker has no shell it was not granted, and a stream that died silently unsticks itself.**
+Theme: **Pi core moves 1.6.0 → 1.7.0, and the one breaking change it brings — a single "cache miss notices" switch becoming four separate notices — is followed through the settings UI.**
 
-- **The UI is really bilingual**: every surface (chat transcript, composer, tabs, status bar, settings, Git panel, file tree, terminal, fleet, orchestrator, extension dialogs, watchdog) is dictionary-driven, and the host side produces its watchdog text per request `locale`.
-- **Orchestrator workers lose the shell by default**; merge-back is built in (`orchestrator_merge_back`), with the panel showing bash grants and merge state.
-- **Zombie streams self-heal**: 90 s of silence with no pending `agent_end` triggers abort → resend; a rejected "still running" message can be ended and resent, and late events from the abandoned round are dropped.
-- **Checkpoints, single-file bundles, authorization ledger**: pin the workspace to `refs/piforge/checkpoints/*`, export one redacted JSON bundle, print the grants.
-- **One verification entry** `npm run verify`, a heap floor that ends "red locally, green in CI", parallel-session build isolation and an opt-in pre-commit gate.
+- **Pi core 1.7.0** (`pi-ai` / `pi-coding-agent` / `pi-mcp`, pinned together), still reached through the single `sdk-adapter.ts` seam.
+- **Settings → Display now has four notice switches** (cache misses / cache warming / compaction costs / reasoning drops); a client still sending the old single field is migrated to all four, exactly as upstream does.
+- **Windows: bash children no longer outlive the app** — closing the console or a terminal tab handles `SIGHUP` and waits for `taskkill`, and `Ctrl+Break` shuts down cleanly. The bash tool also finds Git for Windows outside Program Files instead of using the WSL launcher.
+- **Fewer stalls, more automatic retries**: incomplete lines are no longer rescanned per chunk (messages with images, multi-MB MCP events), MCP servers echoing string request IDs stop timing out, and more transient provider failures are retried.
+- **`models.json` typos surface as diagnostics**, huge sessions (~120k entries since the last compaction) load again, and the bash tool says why truncated output could not be saved.
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.4.md](./docs/releases/v0.12.4.md)
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.5.md](./docs/releases/v0.12.5.md)
 
 ---
 

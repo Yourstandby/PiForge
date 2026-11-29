@@ -117,12 +117,42 @@ interface CacheWarmingStatusView {
   prewarm?: { sent: boolean; reason: string };
 }
 
+type NoticeKey = "cacheMisses" | "cacheWarming" | "compactionCosts" | "reasoningDrops";
+type NoticeSettings = Record<NoticeKey, boolean>;
+
+const DEFAULT_NOTICES: NoticeSettings = {
+  cacheMisses: false,
+  cacheWarming: false,
+  compactionCosts: false,
+  reasoningDrops: false,
+};
+
+/** pi 1.6.1 起 Notices 是四条独立开关（设置里能分开控制），不再是单一 showCacheMissNotices。 */
+const NOTICE_ROWS: ReadonlyArray<{ key: NoticeKey; labelKey: TranslationKey; hintKey: TranslationKey }> = [
+  { key: "cacheMisses", labelKey: "settings.display.cacheMiss", hintKey: "settings.display.cacheMissHint" },
+  {
+    key: "cacheWarming",
+    labelKey: "settings.display.noticeCacheWarming",
+    hintKey: "settings.display.noticeCacheWarmingHint",
+  },
+  {
+    key: "compactionCosts",
+    labelKey: "settings.display.noticeCompactionCosts",
+    hintKey: "settings.display.noticeCompactionCostsHint",
+  },
+  {
+    key: "reasoningDrops",
+    labelKey: "settings.display.noticeReasoningDrops",
+    hintKey: "settings.display.noticeReasoningDropsHint",
+  },
+];
+
 export interface SettingsSnapshot {
   defaultThinkingLevel: string;
   steeringMode: string;
   followUpMode: string;
   hideThinkingBlock: boolean;
-  showCacheMissNotices: boolean;
+  notices: NoticeSettings;
   compactionEnabled: boolean;
   retryEnabled: boolean;
   cacheWarming: string;
@@ -667,15 +697,18 @@ export function GeneralSettingsModal({
               onChange={(next) => void update({ hideThinkingBlock: next })}
             />
           </Row>
-          <Row
-            label={t("settings.display.cacheMiss")}
-            hint={t("settings.display.cacheMissHint")}
-          >
-            <Toggle
-              checked={settings?.showCacheMissNotices ?? false}
-              onChange={(next) => void update({ showCacheMissNotices: next })}
-            />
-          </Row>
+          {NOTICE_ROWS.map(({ key, labelKey, hintKey }) => (
+            <Row key={key} label={t(labelKey)} hint={t(hintKey)}>
+              <Toggle
+                checked={settings?.notices?.[key] ?? DEFAULT_NOTICES[key]}
+                onChange={(next) =>
+                  void update({
+                    notices: { ...(settings?.notices ?? DEFAULT_NOTICES), [key]: next },
+                  })
+                }
+              />
+            </Row>
+          ))}
           <Row
             label={t("settings.display.images")}
             hint={t("settings.display.imagesHint")}

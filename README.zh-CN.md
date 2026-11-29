@@ -12,9 +12,9 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.6.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.4 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.12.5 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -83,21 +83,21 @@ PiForge 把这一整套搬进一个原生窗口：
 - **MCP**：全局 `~/.pi/agent/mcp.json` 与项目 `<cwd>/.pi/mcp.json` 两级配置，可视化增删与资源浏览。
 - **Skills / Extensions / Plugins**：统一 UI 管理启用、诊断与安装。
 - **模型与供应商**：多模型随时切换、辅助模型（小模型干杂活）、自动路由、自定义 OpenAI 兼容 provider。
-- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.6.0，界面内可查询与切换版本。
+- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.7.0，界面内可查询与切换版本。
 
 ---
 
-## 最新版本 v0.12.4
+## 最新版本 v0.12.5
 
-主题：**边缘处不再骗人 —— 切英文后不留中文，worker 没有没人授予的 shell，静默断掉的流自己解开。**
+主题：**Pi 核心 1.6.0 → 1.7.0，并接住它带来的那处破坏性变更 —— 单一「缓存未命中提示」开关拆成四条独立通知。**
 
-- **界面真正双语**：对话转录、输入框、标签栏、状态栏、设置、Git 面板、文件树、终端、舰队、编排、扩展弹窗、看门狗全部词典化，Host 侧按请求 `locale` 出看门狗文案。
-- **编排 worker 默认没有 shell**；内置 `orchestrator_merge_back` 合回通道，面板显示 bash 授权与合回状态。
-- **僵尸流自愈**：静默 90 秒且无待收尾 `agent_end` 即 abort → 重发；被「还在跑」挡回的消息可「结束并重发」，被放弃那一轮的迟到事件丢弃。
-- **检查点 / 单文件 bundle / 授权账本**：把工作区钉到 `refs/piforge/checkpoints/*`，导出一个脱敏 JSON，打印授权账本。
-- **唯一验证入口** `npm run verify`、治住「本地红线上绿」的堆上限三层防线、并行会话构建隔离与自愿开启的 pre-commit 闸门。
+- **Pi 核心 1.7.0**（`pi-ai` / `pi-coding-agent` / `pi-mcp` 同版本锁定），仍只经 `sdk-adapter.ts` 一个接缝使用。
+- **设置 → 显示变成四个通知开关**（缓存未命中 / 缓存预热 / 压缩开销 / 推理丢弃）；仍在发旧单字段的客户端会按上游规则迁移到四条。
+- **Windows：bash 子进程不再活过应用** —— 关掉控制台或终端标签时按 `SIGHUP` 收尾并等 `taskkill`，`Ctrl+Break` 正常退出；bash 工具也能找到装在 Program Files 之外的 Git for Windows，不再误用 WSL 启动器。
+- **更少卡顿、更多自动重试**：不再每 chunk 重扫未完成行（带图片的消息、多 MB 的 MCP 事件），回报字符串 request id 的 MCP 服务器不再超时，更多临时失败会自动重试。
+- **`models.json` 写错会以 diagnostics 报出**，约 12 万条以上历史的会话恢复可加载，bash 截断输出会说明为何存不下来。
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.4.md](./docs/releases/v0.12.4.md)
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.5.md](./docs/releases/v0.12.5.md)
 
 ---
 
