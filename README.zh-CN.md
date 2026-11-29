@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.6.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.2 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.12.4 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -45,9 +45,10 @@ PiForge 把这一整套搬进一个原生窗口：
 | **项目归你管** | 项目按 CWD 自动归组，可重命名、可从侧栏移除 —— 只写本地偏好，不删会话、不碰目录 |
 | **双轨分支** | 物理 Fork（独立会话文件）与会话内回退两条路径，配合分支导航器对比不同试错结果 |
 | **会话导出** | 任意会话导出为 HTML 或 Markdown，便于归档与分享 |
+| **检查点与 bundle** | `npm run checkpoint` 把工作区（含未跟踪文件）钉到 `refs/piforge/checkpoints/*`，不碰你的 index；`npm run session:bundle` 产出一个 JSON 文件 —— 转录、补丁、环境、复现命令，出口脱敏且逐项 sha256；`npm run grants` 打印那次会话被允许做什么 |
 | **右侧工作区** | 文件树 / 查看器、内置浏览器（含域名权限）、终端、Git 面板（worktree、branch clone）、舰队、编排、插件、MCP 资源 |
 | **原生外壳** | 系统托盘常驻、关闭窗口先问（最小化到托盘 / 退出，可记住选择）、自动更新检查 |
-| **外观与语言** | 浅色 / 深色 / Glacier 三套主题，中文 / English 界面（可跟随系统） |
+| **外观与语言** | 浅色 / 深色 / Glacier 三套主题，中文 / English 界面（可跟随系统）；界面上每一处可见文案 —— 对话、面板、设置、看门狗、徽章、Host 侧结论条 —— 都走同一份词典，切语言后不留中文（v0.12.4） |
 
 ### 上下文与成本
 
@@ -74,8 +75,8 @@ PiForge 把这一整套搬进一个原生窗口：
 - **子 Agent**：`spawn_agent` 拉出独立上下文的只读调研者；结果带「有无测试/构建证据」标记，
   未验证的结果不会被当成已验证。
 - **常驻舰队**：`herdr_*` 工具管理多个长期 Agent，各自会话、各自状态。
-- **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。
-- **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。
+- **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。worker **默认没有 shell**，要跑命令必须由 spawn 方显式传 `allowBash`（worktree 只是工作目录，不是沙箱）；`orchestrator_merge_back` / host 的 `orchestrator.merge` 通道把隔离成果合回主干（`--no-ff`、冲突自动回滚、只允许已结束的 worker）。
+- **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。静默断掉的流（无待收尾 `agent_end` 且 90 秒无进展）会被 abort 并重发，不再堵死后续每条消息；被放弃那一轮的增量事件在 3 秒内丢弃，不会拼进新气泡。
 
 ### 扩展生态
 
@@ -86,18 +87,17 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ---
 
-## 最新版本 v0.12.2
+## 最新版本 v0.12.4
 
-主题：**运行中不再看着像卡死，排队消息想改就改，计划不烂尾。**
+主题：**边缘处不再骗人 —— 切英文后不留中文，worker 没有没人授予的 shell，静默断掉的流自己解开。**
 
-- 跑工具时不再把对话历史抹成空白；真没历史时给「重新加载」并按 1.5s→6s 退避自动补取。
-- 排队消息可**编辑**（保留附件与位置）、可**⚡ 立即发送**、可**⏫ 插到队首**。
-- 计划停在半路不再消失：未完成就留着卡片，给「继续执行 / 放弃剩余」两个出口；
-  完成态去掉删除线，已完成步折叠成一行。
-- `mcp_servers` 段字节按签名锁存，MCP 连上后不再打破前缀缓存。
-- 舰队 / 编排面板补 `AgentSpawnTrigger` 手动派生入口，不必等主 Agent 调工具。
+- **界面真正双语**：对话转录、输入框、标签栏、状态栏、设置、Git 面板、文件树、终端、舰队、编排、扩展弹窗、看门狗全部词典化，Host 侧按请求 `locale` 出看门狗文案。
+- **编排 worker 默认没有 shell**；内置 `orchestrator_merge_back` 合回通道，面板显示 bash 授权与合回状态。
+- **僵尸流自愈**：静默 90 秒且无待收尾 `agent_end` 即 abort → 重发；被「还在跑」挡回的消息可「结束并重发」，被放弃那一轮的迟到事件丢弃。
+- **检查点 / 单文件 bundle / 授权账本**：把工作区钉到 `refs/piforge/checkpoints/*`，导出一个脱敏 JSON，打印授权账本。
+- **唯一验证入口** `npm run verify`、治住「本地红线上绿」的堆上限三层防线、并行会话构建隔离与自愿开启的 pre-commit 闸门。
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.2.md](./docs/releases/v0.12.2.md)
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.4.md](./docs/releases/v0.12.4.md)
 
 ---
 
@@ -107,9 +107,9 @@ PiForge 把这一整套搬进一个原生窗口：
 
 | 平台 | 产物 | 首次运行 |
 |---|---|---|
-| Windows | `PiForge-Setup-x.y.z.exe` / `PiForge.zip` | SmartScreen 拦截时选「更多信息 → 仍要运行」 |
-| macOS | `.dmg`（Universal，Intel + Apple Silicon） | 右键 →「打开」，或 `xattr -dr com.apple.quarantine /Applications/PiForge.app` |
-| Linux | `.AppImage` / `.deb` | AppImage 直接运行；deb 未签名，需 `sudo dpkg -i` |
+| Windows | `PiForge-Setup-x.y.z.exe`（安装包）/ `PiForge-x.y.z-win-x64.zip`（免安装） | SmartScreen 拦截时选「更多信息 → 仍要运行」 |
+| macOS | `PiForge-x.y.z-mac-universal.dmg` / `.zip`（Universal，Intel + Apple Silicon） | 右键 →「打开」，或 `xattr -dr com.apple.quarantine /Applications/PiForge.app` |
+| Linux | `PiForge-x.y.z-linux-amd64.deb` | deb 未签名，需 `sudo dpkg -i`；自动更新走 `latest-linux.yml` |
 
 > 安装包尚未做代码签名，系统会拦截，属预期行为；请用上面的方式手动信任。
 
@@ -124,6 +124,7 @@ npm install
 
 npm run dev            # 浏览器模式：http://localhost:30141
 npm run dev:electron   # Electron 窗口
+npm run setup:hooks    # 一次性：装 pre-commit 闸门（verify --precommit）
 ```
 
 > `dev:electron` 加载的是 `out/` 下的静态导出。若 `out/` 落后于 `app/ components/ lib/ hooks/ public/`，
@@ -138,7 +139,11 @@ npm run dev:electron   # Electron 窗口
 | `npm run build:static` | Next 静态导出到 `out/` |
 | `npm run build:agent-host` / `build:electron` | 编译 Host / 主进程 |
 | `npm run dist` | 完整打包（静态导出 + Host + Electron + 安装包 + 冒烟） |
-| `npm run lint` / `npm test` | 静态检查 / 单元测试 |
+| `npm run verify` | 唯一验证入口（默认 `--changed`，`--full` 为合并闸门） |
+| `npm run setup:hooks` | 装 pre-commit 闸门（`verify --precommit`） |
+| `npm run checkpoint` | 把工作区（含未跟踪文件）钉到 `refs/piforge/checkpoints/*`，可用 `git worktree` 从检查点派生分支 |
+| `npm run session:bundle` | 单文件会话 bundle：转录 + 补丁 + 环境 + 复现命令（密文脱敏） |
+| `npm run grants -- <bundle>` | 打印那次会话被允许做什么（路径、域名、凭据、桌面） |
 | `npm run smoke:agent-host` | Host 启动与 RPC 冒烟 |
 | `npm run measure:prefix` | 前缀缓存命中率度量 |
 
@@ -174,10 +179,16 @@ npm run dev:electron   # Electron 窗口
 ## 质量与验证
 
 ```bash
-npm run lint     # eslint，0 error 为基线
-npx tsc --noEmit # 类型检查
-npm test         # node:test：lib / agent-host / electron / hooks / components / scripts
+npm run verify          # 唯一入口；默认按改动（--changed），提交前用 --precommit
+npm run verify --full   # 合并闸门：带堆上限的 lint + 类型检查 + 全量测试 + Host 冒烟 + 前缀护栏
+npm run verify --ci     # 与 CI 完全一致（同一份步骤定义、同一个文件）
 ```
+
+步骤定义只在 `scripts/lib/verify-steps.mjs` 一处，本地与 CI 不会再漂移；每次运行追加到
+`docs/measurements/verify-trend.csv`。由于 pi 宿主给子进程设 `NODE_OPTIONS=--max-old-space-size=192`，
+堆上限走三层防线（仓库 `.npmrc`、`scripts/lib/node-env.mjs`、`npm run check:node-env`），
+`tsc` / `next build` / `node --test` 不再「本地红、线上绿」。`npm run lint`、`npx tsc --noEmit`、
+`npm test` 仍可单独使用。
 
 仓库里还有一组不靠人工盯的冒烟脚本：`smoke:static-fresh`、`smoke:packaged-static`、
 `smoke:packaged-layout`、`smoke:agent-isolation`、`smoke:extension-ui`、`smoke:host-reconnect`；
