@@ -49,6 +49,7 @@
     "check:node-env": "node scripts/check-node-env.mjs",
     "verify:build-isolation": "node scripts/verify-build-isolation.mjs",
     "lint": "eslint .",
+    "measure:hotpaths": "node scripts/perf-hotpaths.mjs",
     "measure:prefix": "node scripts/measure-prefix.mjs",
     "measure:startup": "node scripts/measure-startup.mjs",
     "measure:processes": "node scripts/measure-app-processes.mjs",

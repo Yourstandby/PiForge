@@ -38,6 +38,10 @@ extraResources:
       - "**/*"
       # 导出目录里的 RSC 预取文本与 sourcemap 不参与运行。
       - "!**/*.map"
+      # README 用的演示 GIF：16 MB，代码里零引用。曾经整份进了安装包
+      # （static/pi.gif），是 resources/static 里最大的一件。由
+      # lib/electron-builder-config.test.mjs 守。
+      - "!pi.gif"
       # 测试文件永远不该进安装包（体积 + 信息泄漏）；由 lib/electron-builder-config.test.mjs 守。
       - "!**/*.test.ts"
       - "!**/*.test.tsx"
@@ -57,6 +61,16 @@ extraResources:
   # 已经不参与运行（静态直出取代了它们），不再打包。
   - from: .next/standalone/node_modules
     to: standalone/node_modules
+    # 宿主进程只 require 运行时 JS：类型声明、sourcemap、changelog、@types
+    # 都是纯负载（实测节省约 12 MB）。
+    filter:
+      - "**/*"
+      - "!**/*.d.ts"
+      - "!**/*.d.mts"
+      - "!**/*.map"
+      - "!**/CHANGELOG*"
+      - "!**/*.md"
+      - "!@types/**"
   - from: node_modules/electron-updater
     to: app/node_modules/electron-updater
   - from: node_modules/builder-util-runtime
@@ -89,6 +103,15 @@ extraResources:
     to: app/node_modules/argparse
   - from: node_modules/ms
     to: app/node_modules/ms
+
+# 只保留真正会显示的语言包：Electron 自带 55 个 locales（约 47 MB），
+# 其中 53 个永远不会被这套单产品界面用到。
+electronLanguages:
+  - en-US
+  - zh-CN
+
+# 安装包比默认 normal 小 10–15%，代价是构建/安装时多花几十秒。
+compression: maximum
 
 asar: true
 

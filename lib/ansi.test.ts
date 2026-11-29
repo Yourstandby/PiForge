@@ -40,3 +40,30 @@ test("OSC sequences and CR overwrites are removed", () => {
   assert.equal(normalizeTerminalText("progress 10%\rprogress 100%"), "progress 100%");
   assert.equal(normalizeTerminalText("a\r\nb"), "a\nb");
 });
+
+test("an incomplete CSI keeps only the text before it", () => {
+  assert.deepEqual(parseAnsi("a\u001b[b"), [{ text: "a" }]);
+  assert.equal(stripAnsi("a\u001b[1"), "a\u001b[1");
+});
+
+test("SGR params with an absurd number keep Number() semantics", () => {
+  const spans = parseAnsi("\u001b[99999999999999999999mX");
+  assert.deepEqual(spans, [{ text: "X" }]);
+});
+
+test("intermediates cancel the SGR interpretation", () => {
+  assert.deepEqual(parseAnsi("\u001b[1 mX"), [{ text: "X" }]);
+});
+
+test("a 4 MB coloured log stays linear", () => {
+  const line = "\u001b[33mwarn\u001b[0m \u001b[1mbuild\u001b[22m ok 12ms\n";
+  const log = line.repeat(Math.ceil((4 * 1024 * 1024) / line.length));
+  const started = performance.now();
+  const spans = parseAnsi(log);
+  const took = performance.now() - started;
+  assert.ok(spans.length > 10000, `spans: ${spans.length}`);
+  // 250 ms was the regex version on the same machine; keep a wide guard so the
+  // test is not flaky on slower CI runners.
+  assert.ok(took < 2000, `parseAnsi took ${took.toFixed(0)} ms`);
+});
+

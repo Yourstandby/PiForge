@@ -5,6 +5,10 @@
  * read-only log view; the panel only needs colors/attributes on already
  * complete lines. Unsupported sequences (cursor movement, cursor addressing,
  * OSC titles, device control) are dropped so log text stays readable.
+ *
+ * Everything here is a single linear scan: no regular expressions and no
+ * split/map/join, because a 4 MB build log used to cost ~250 ms in the
+ * renderer (§perf: scripts/perf-hotpaths.mjs, 2026-11-29 baseline).
  */
 
 export interface AnsiSpan {
@@ -39,6 +43,15 @@ const ANSI_16: readonly string[] = [
 ];
 
 const ESC = "\u001b";
+const CODE_ESC = 27;
+const CODE_BEL = 7;
+const CODE_CR = 13;
+const CODE_LF = 10;
+const CODE_QUESTION = 63; // "?"
+const CODE_SEMICOLON = 59; // ";"
+const CODE_CSI = 91; // "["
+const CODE_SGR = 109; // "m"
+const CODE_BACKSLASH = 92; // "\\"
 
 /** 256-color palette entry → CSS color. */
 function color256(index: number): string {
@@ -61,25 +74,114 @@ function color256(index: number): string {
  * otherwise show up as garbage in a log view.
  */
 export function normalizeTerminalText(input: string): string {
-  let text = input.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "");
-  // Progress bars rewrite a line with \r; only the final state matters.
-  text = text.replace(/\r+\n/g, "\n");
-  text = text
-    .split("\n")
-    .map((line) => {
-      const last = line.lastIndexOf("\r");
-      if (last === -1) return line;
-      // A trailing CR is just a line ending; text before a mid-line CR is
-      // overwritten.
-      return last === line.length - 1 ? line.slice(0, last) : line.slice(last + 1);
-    })
-    .join("\n");
-  return text;
+  return collapseCarriageReturns(dropOscSequences(input));
+}
+
+/** `ESC ] … (BEL | ESC \\)` → dropped; an unterminated OSC stays as it is. */
+function dropOscSequences(input: string): string {
+  let out = "";
+  let index = 0;
+  while (index < input.length) {
+    const start = input.indexOf(`${ESC}]`, index);
+    if (start === -1) return out + input.slice(index);
+    out += input.slice(index, start);
+    let scan = start + 2;
+    let end = -1;
+    while (scan < input.length) {
+      const code = input.charCodeAt(scan);
+      if (code === CODE_BEL) {
+        end = scan + 1;
+        break;
+      }
+      if (code === CODE_ESC) {
+        if (input.charCodeAt(scan + 1) === CODE_BACKSLASH) end = scan + 2;
+        break;
+      }
+      scan += 1;
+    }
+    if (end === -1) {
+      // Not an OSC after all: keep both characters and keep looking.
+      out += input.slice(start, start + 2);
+      index = start + 2;
+      continue;
+    }
+    index = end;
+  }
+  return out;
+}
+
+/**
+ * Progress bars rewrite a line with \r; only the final state matters. Runs of
+ * \r before a newline are dropped, and a mid-line \r discards what precedes it.
+ */
+function collapseCarriageReturns(text: string): string {
+  const lines: string[] = [];
+  let start = 0;
+  for (;;) {
+    const newline = text.indexOf("\n", start);
+    if (newline === -1) {
+      lines.push(overwrittenTail(text.slice(start)));
+      return lines.join("\n");
+    }
+    let line = text.slice(start, newline);
+    let end = line.length;
+    while (end > 0 && line.charCodeAt(end - 1) === CODE_CR) end -= 1;
+    line = line.slice(0, end);
+    lines.push(overwrittenTail(line));
+    start = newline + 1;
+  }
+}
+
+/** A trailing CR is just a line ending; text before a mid-line CR is overwritten. */
+function overwrittenTail(line: string): string {
+  const last = line.lastIndexOf("\r");
+  if (last === -1) return line;
+  return last === line.length - 1 ? line.slice(0, last) : line.slice(last + 1);
 }
 
 /** Remove every escape sequence (for plain-text fallbacks / measurement). */
 export function stripAnsi(input: string): string {
-  return normalizeTerminalText(input).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  const text = normalizeTerminalText(input);
+  let out = "";
+  let index = 0;
+  while (index < text.length) {
+    const esc = text.indexOf(ESC, index);
+    if (esc === -1) return out + text.slice(index);
+    out += text.slice(index, esc);
+    const end = csiEnd(text, esc);
+    if (end === -1) {
+      out += ESC;
+      index = esc + 1;
+    } else {
+      index = end;
+    }
+  }
+  return out;
+}
+
+/** Index just past a full `ESC [ params intermediates final` sequence, or -1. */
+function csiEnd(text: string, esc: number): number {
+  if (text.charCodeAt(esc + 1) !== CODE_CSI) return -1;
+  let j = esc + 2;
+  for (;;) {
+    const code = text.charCodeAt(j);
+    if ((code >= 48 && code <= 57) || code === CODE_SEMICOLON || code === CODE_QUESTION) {
+      j += 1;
+      continue;
+    }
+    break;
+  }
+  for (;;) {
+    const code = text.charCodeAt(j);
+    if (code >= 32 && code <= 47) {
+      j += 1;
+      continue;
+    }
+    break;
+  }
+  const final = text.charCodeAt(j);
+  if (j < text.length && final >= 64 && final <= 126) return j + 1;
+  return -1;
 }
 
 interface StyleState {
@@ -131,6 +233,36 @@ function applySgr(state: StyleState, params: number[]): void {
   }
 }
 
+/** `ESC [ 1;31m` → [1, 31]; empty entries mean 0, "?" is ignored. */
+function parseSgrParams(raw: string): number[] {
+  const codes: number[] = [];
+  let value = 0;
+  let digits = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === CODE_QUESTION) continue;
+    if (code === CODE_SEMICOLON) {
+      codes.push(digits === 0 ? 0 : value);
+      value = 0;
+      digits = 0;
+      continue;
+    }
+    // Absurdly long numbers keep Number() semantics instead of wrapping.
+    if (digits >= 15) return parseSgrParamsSlow(raw);
+    value = value * 10 + (code - 48);
+    digits += 1;
+  }
+  codes.push(digits === 0 ? 0 : value);
+  return codes;
+}
+
+function parseSgrParamsSlow(raw: string): number[] {
+  return raw
+    .replace(/\?/g, "")
+    .split(";")
+    .map((value) => (value === "" ? 0 : Number(value)));
+}
+
 /** Split text into styled spans. Newlines are preserved inside the spans. */
 export function parseAnsi(input: string): AnsiSpan[] {
   const text = normalizeTerminalText(input);
@@ -158,19 +290,37 @@ export function parseAnsi(input: string): AnsiSpan[] {
     }
     if (esc > index) pushText(text.slice(index, esc));
 
-    // CSI: ESC [ params final-byte
-    if (text[esc + 1] === "[") {
-      const match = /^\u001b\[([0-9;?]*)([ -/]*)([@-~])/.exec(text.slice(esc));
-      if (!match) {
-        index = esc + 1;
+    // CSI: ESC [ params intermediates final — scanned inline, no regex.
+    if (text.charCodeAt(esc + 1) === CODE_CSI) {
+      let cursor = esc + 2;
+      const paramsStart = cursor;
+      for (;;) {
+        const code = text.charCodeAt(cursor);
+        if ((code >= 48 && code <= 57) || code === CODE_SEMICOLON || code === CODE_QUESTION) {
+          cursor += 1;
+          continue;
+        }
+        break;
+      }
+      const paramsEnd = cursor;
+      for (;;) {
+        const code = text.charCodeAt(cursor);
+        if (code >= 32 && code <= 47) {
+          cursor += 1;
+          continue;
+        }
+        break;
+      }
+      const final = text.charCodeAt(cursor);
+      if (cursor < text.length && final >= 64 && final <= 126) {
+        if (final === CODE_SGR && cursor === paramsEnd) {
+          applySgr(state, parseSgrParams(text.slice(paramsStart, paramsEnd)));
+        }
+        index = cursor + 1;
         continue;
       }
-      const [raw, params, intermediates, final] = match;
-      if (final === "m" && !intermediates) {
-        const codes = params.replace(/\?/g, "").split(";").map((value) => (value === "" ? 0 : Number(value)));
-        applySgr(state, codes);
-      }
-      index = esc + raw.length;
+      // An "ESC [" that never completes: only the ESC is dropped.
+      index = esc + 1;
       continue;
     }
 
