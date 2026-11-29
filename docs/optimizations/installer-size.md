@@ -12,7 +12,8 @@
 | `resources/static` | 24 M | **8.2 M** | −16 M | `!pi.gif`（README 演示图，代码零引用） |
 | `locales` | 47 M / 55 个 | **1.1 M / 2 个** | −46 M | `electronLanguages: [en-US, zh-CN]` |
 | `resources/app.asar` | 2.3 M | 2.3 M | 0 | 未动 |
-| 安装包（NSIS） | 163.2 M（v0.12.x） | 未重测 | — | `compression: maximum` 只影响这一层，需 `npm run dist` 后确认 |
+| **`PiForge-0.12.5-win-x64.zip`** | 213.3 M（v0.9.2，含 P1-4 之前的 Next standalone） | **119.5 M** | — | 同一份 `electron-builder --win` 产物，实体文件 `119,537,664 B` |
+| 安装包（NSIS `.exe`） | 163.2 M（v0.12.x 文档口径） | 未测出 | — | 本机这次 NSIS 目标没有跑完（`compression: maximum` + 网络），发版时由 `npm run dist` 产出 |
 
 ## 为什么 `node_modules` 能省 82 MB 而不是估算的 12 MB
 
@@ -39,6 +40,9 @@
 
 - `node scripts/smoke-packaged-layout.mjs --exe release-sizecheck/win-unpacked/PiForge.exe`：**PASS**
   （index.html 引用的 18 个根绝对资源全部在 `resources/static` 里 —— 说明删 `pi.gif` 没伤到首屏）
+- `npx electron-builder --win` 产出的 zip：**119,537,664 B**（未压缩目录 457 M）。
+  改动前的同口径 zip 本机没有留档；v0.9.2 的 zip 是 213,263,185 B（但那版还带 Next standalone，
+  两版之间还夹着 P1-4 静态直出，不能直接相减归因于本轮）。
 - `node scripts/smoke-packaged-static.mjs`：**在本机 OOM**（`Reached heap limit` 225 MB），
   对**改动前**的 `release/win-unpacked` 用同一脚本同样 OOM —— 是既有环境问题，
   不是本次裁剪引入的。发版前仍需在干净环境跑一次 `npm run dist`（它包含三个 smoke）。
