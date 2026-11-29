@@ -38,6 +38,13 @@ import {
   type InterventionDelivery,
   type InterventionGuardResult,
 } from "./intervention.ts";
+import {
+  DEFAULT_WATCHDOG_LOCALE,
+  normalizeWatchdogLocale,
+  watchdogText,
+  type WatchdogLocale,
+  type WatchdogTextId,
+} from "./watchdog-text.ts";
 
 export interface WatchdogConfig {
   enabled: boolean;
@@ -101,6 +108,21 @@ export const WATCHDOG_STALL_MS_MAX = 600_000;
 let config: WatchdogConfig = resolveWatchdogConfig();
 /** 可注入时钟：单测里推进时间不必真的等 90 秒。 */
 let clock: () => number = Date.now;
+/**
+ * UI 语言：Host 生成的**给人看**的句子（结论 / 疑似阻塞点 / 通知 / 介入回执）按它出句。
+ *
+ * 由 RPC 层在每次 `watchdog.status` / `agent.intervene` 前用请求参数刷新；
+ * 默认 zh-CN = 改动前的 Host 行为（不传 locale 的老客户端拿到的仍是原来的中文）。
+ * 这里只影响措辞，不影响任何判定阈值与计时。
+ */
+let locale: WatchdogLocale = DEFAULT_WATCHDOG_LOCALE;
+
+/** 归一化并记住 UI 语言；非法值忽略，返回当前生效值（便于日志 / 单测）。 */
+export function setWatchdogLocale(next: unknown): WatchdogLocale {
+  const normalized = normalizeWatchdogLocale(next);
+  if (normalized) locale = normalized;
+  return locale;
+}
 let tracker = new ProgressTracker(clock);
 let timer: ReturnType<typeof setInterval> | null = null;
 let noticeSeq = 0;
@@ -151,15 +173,15 @@ function pushNotice(
     Math.max(0, Math.round((now - task.lastActivityAt) / 1000)),
     ProgressTracker.toolIdleSeconds(task, now),
   );
-  const blocker = describeSuspectedBlocker(task, now);
+  const blocker = describeSuspectedBlocker(task, now, locale);
   const message =
     kind === "stalled"
       ? repeat === 0
-        ? `任务已 ${idleSeconds} 秒无有效进展，已记录异步诊断通知（主流程未阻塞）`
-        : `任务仍无进展（第 ${repeat} 次退避提醒，已 ${idleSeconds} 秒）`
+        ? watchdogText(locale, "notice.stalled.first", { idle: idleSeconds })
+        : watchdogText(locale, "notice.stalled.repeat", { repeat, idle: idleSeconds })
       : kind === "recovered"
-        ? `任务已恢复输出（停滞 ${idleSeconds} 秒后重新有进展）`
-        : `任务连续 ${idleSeconds} 秒无进展，已标记失败（仅界面标记，未干预模型）`;
+        ? watchdogText(locale, "notice.recovered", { idle: idleSeconds })
+        : watchdogText(locale, "notice.failed", { idle: idleSeconds });
   const notice: StatusNotice = {
     type: kind,
     task_id: task.taskId,
@@ -298,20 +320,22 @@ export function deriveVerdict(
   const idleSeconds = Math.max(0, Math.round((now - task.lastActivityAt) / 1000));
   const stallSeconds = Math.round(cfg.stallMs / 1000);
 
+  const lastSuccess = task.lastSuccessAction ?? watchdogText(locale, "verdict.none");
+
   if (task.status === "completed") {
     return {
       decision: "done",
-      headline: "任务已收尾",
-      evidence: [`最后成功动作：${task.lastSuccessAction ?? "无"}`],
+      headline: watchdogText(locale, "verdict.completed"),
+      evidence: [watchdogText(locale, "verdict.lastSuccess", { action: lastSuccess })],
     };
   }
   if (task.status === "failed") {
     return {
       decision: "intervene",
-      headline: `已判失败：${idleSeconds} 秒无有效进展`,
+      headline: watchdogText(locale, "verdict.failed", { idle: idleSeconds }),
       evidence: [
-        `阈值 ${stallSeconds}s，退避提醒已用尽`,
-        `最后成功动作：${task.lastSuccessAction ?? "无"}`,
+        watchdogText(locale, "verdict.backoffExhausted", { stall: stallSeconds }),
+        watchdogText(locale, "verdict.lastSuccess", { action: lastSuccess }),
       ],
     };
   }
@@ -324,53 +348,84 @@ export function deriveVerdict(
     if (idleSeconds * 1000 <= cfg.stallMs) {
       return {
         decision: "wait",
-        headline: `等模型输出，已 ${idleSeconds}s / 阈值 ${stallSeconds}s`,
+        headline: watchdogText(locale, "verdict.waitModel", {
+          idle: idleSeconds,
+          stall: stallSeconds,
+        }),
         evidence: [],
       };
     }
     return {
       decision: "intervene",
-      headline: `模型侧 ${idleSeconds}s 没出 token（阈值 ${stallSeconds}s）`,
-      evidence: ["任务无进展，且没有工具在跑", `最后成功动作：${task.lastSuccessAction ?? "无"}`],
+      headline: watchdogText(locale, "verdict.modelSilent", {
+        idle: idleSeconds,
+        stall: stallSeconds,
+      }),
+      evidence: [
+        watchdogText(locale, "verdict.noProgressNoTool"),
+        watchdogText(locale, "verdict.lastSuccess", { action: lastSuccess }),
+      ],
     };
   }
 
   const silentMs = Math.max(0, now - pending.lastOutputAt);
   const silentSeconds = Math.round(silentMs / 1000);
   const baseline = toolDurationBaseline(pending.name);
-  const evidence: string[] = [`${pending.name} 无输出 ${silentSeconds}s（阈值 ${stallSeconds}s）`];
+  const tool = pending.name;
+  const evidence: string[] = [
+    watchdogText(locale, "verdict.toolSilent", {
+      tool,
+      silent: silentSeconds,
+      stall: stallSeconds,
+    }),
+  ];
   if (baseline) {
-    evidence.push(`历史中位 ${Math.round(baseline.medianMs / 1000)}s（${baseline.samples} 次）`);
+    evidence.push(
+      watchdogText(locale, "verdict.baseline", {
+        median: Math.round(baseline.medianMs / 1000),
+        samples: baseline.samples,
+      }),
+    );
   }
-  if (task.duplicateAttempts > 0) evidence.push(`已出现 ${task.duplicateAttempts} 次重复调用`);
+  if (task.duplicateAttempts > 0) {
+    evidence.push(watchdogText(locale, "verdict.duplicates", { count: task.duplicateAttempts }));
+  }
 
   if (pending.hasOutput && silentMs < cfg.stallMs) {
-    return { decision: "wait", headline: `${pending.name} 仍在输出，先别介入`, evidence };
+    return {
+      decision: "wait",
+      headline: watchdogText(locale, "verdict.stillOutputting", { tool }),
+      evidence,
+    };
   }
   if (task.duplicateAttempts > 0 && silentMs * 2 >= cfg.stallMs) {
     return {
       decision: "intervene",
-      headline: `重复调用 ${pending.name}，建议强制跳过`,
+      headline: watchdogText(locale, "verdict.repeatSkip", { tool }),
       evidence,
     };
   }
   if (baseline && silentMs < Math.max(cfg.stallMs, baseline.medianMs * 2)) {
     return {
       decision: "wait",
-      headline: `${pending.name} 已 ${silentSeconds}s，仍在历史正常区间`,
+      headline: watchdogText(locale, "verdict.withinBaseline", { tool, silent: silentSeconds }),
       evidence,
     };
   }
   if (silentMs > cfg.stallMs) {
     return {
       decision: "intervene",
-      headline: `${pending.name} ${silentSeconds}s 无输出，建议先极简询问`,
+      headline: watchdogText(locale, "verdict.overThreshold", { tool, silent: silentSeconds }),
       evidence,
     };
   }
   return {
     decision: "wait",
-    headline: `${pending.name} 已 ${silentSeconds}s，还能再等 ${Math.max(0, stallSeconds - silentSeconds)}s`,
+    headline: watchdogText(locale, "verdict.stillWaiting", {
+      tool,
+      silent: silentSeconds,
+      left: Math.max(0, stallSeconds - silentSeconds),
+    }),
     evidence,
   };
 }
@@ -410,7 +465,7 @@ function toView(task: TaskProgress, now: number): WatchdogTaskView {
     duplicateAttempts: task.duplicateAttempts,
     lastSuccessAction: task.lastSuccessAction,
     lastError: task.lastError,
-    suspectedBlocker: describeSuspectedBlocker(task, now),
+    suspectedBlocker: describeSuspectedBlocker(task, now, locale),
     pendingTool: task.pendingTool,
     noticeCount: task.noticeCount,
     interventionCount: task.interventions,
@@ -479,11 +534,25 @@ export function interventionMessage(
 }
 
 /** 介入审计文案：三种动作各自说清楚注入了什么，便于排查 Token 花在哪。 */
-const INTERVENTION_NOTICE: Record<InterventionAction, string> = {
-  skip: "人工介入（强制跳过）：已注入跳过指令，看门狗计时已重置",
-  ask_brief: "人工介入（极简询问）：已注入单句追问（禁止新增工具），看门狗计时已重置",
-  ask: "人工介入（深度诊断）：已注入诊断追问（允许查状态），看门狗计时已重置",
+const INTERVENTION_NOTICE: Record<InterventionAction, WatchdogTextId> = {
+  skip: "audit.skip",
+  ask_brief: "audit.ask_brief",
+  ask: "audit.ask",
 };
+
+/**
+ * 守卫拒绝原因的本地化文案：`checkIntervention` 只回 reason code + 中文兜底，
+ * 措辞在这里按当前语言重新出句（Host 是唯一出句方，UI 不做二次翻译）。
+ */
+function guardDetailText(reason: string | undefined, sessionId: string): string | undefined {
+  if (reason === "no_active_task") return watchdogText(locale, "guard.noActiveTask");
+  if (reason === "too_many") {
+    const count = tracker.taskOf(sessionId)?.interventions ?? 0;
+    return watchdogText(locale, "guard.tooMany", { count });
+  }
+  if (reason === "duplicate") return watchdogText(locale, "guard.duplicate");
+  return undefined;
+}
 
 /**
  * 介入后强制重置看门狗：状态回 running、退避/扫描计数清零、
@@ -501,7 +570,7 @@ export function resetWatchdogAfterIntervention(
   const task = tracker.markIntervened(sessionId, actionType, now);
   if (!task) return null;
   pushNotice("recovered", task, now, 0, {
-    message: INTERVENTION_NOTICE[actionType],
+    message: watchdogText(locale, INTERVENTION_NOTICE[actionType]),
   });
   return toView(task, now);
 }
@@ -549,13 +618,13 @@ export function stopWatchdogForTest(): void {
 export function taskStatusLabel(status: WatchdogTaskStatus): string {
   switch (status) {
     case "running":
-      return "执行中";
+      return watchdogText(locale, "status.running");
     case "stalled":
-      return "无进展";
+      return watchdogText(locale, "status.stalled");
     case "failed":
-      return "已失败";
+      return watchdogText(locale, "status.failed");
     default:
-      return "已完成";
+      return watchdogText(locale, "status.completed");
   }
 }
 
@@ -610,7 +679,7 @@ export function acceptIntervention(input: {
       message: "",
       task: null,
       rejected: "no_active_task",
-      detail: "看门狗已关闭（PIFORGE_WATCHDOG=0），介入功能不可用。",
+      detail: watchdogText(locale, "intervene.disabled"),
     };
   }
 
@@ -623,7 +692,9 @@ export function acceptIntervention(input: {
       message: "",
       task: getSessionTaskView(sessionId, at),
       ...(guard.reason ? { rejected: guard.reason } : {}),
-      ...(guard.detail ? { detail: guard.detail } : {}),
+      ...(guard.detail
+        ? { detail: guardDetailText(guard.reason, sessionId) ?? guard.detail }
+        : {}),
     };
   }
 
@@ -638,9 +709,9 @@ export function acceptIntervention(input: {
     delivered: "queue",
     message,
     task,
-    detail:
-      actionType === "skip"
-        ? "已受理跳过指令（工具执行到一半时会先打断再投递）"
-        : "已受理询问，本轮工具结束后立刻生效",
+    detail: watchdogText(
+      locale,
+      actionType === "skip" ? "intervene.accepted.skip" : "intervene.accepted.ask",
+    ),
   };
 }

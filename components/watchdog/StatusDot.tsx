@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { useI18n } from "@/components/I18nProvider";
 import { useWatchdogTask } from "@/hooks/useWatchdogStatus";
+import type { WatchdogText } from "@/lib/watchdog-view";
 
 export type StatusPointerTone = "stalled" | "failed" | "running";
 
@@ -61,11 +63,11 @@ export function StatusPointer({
 }
 
 /** 停滞/失败时的一句话提示：不用点进去就知道卡了多久。 */
-export function stallTooltip(task: { idleSeconds: number; status: string }): string {
+export function stallTooltip(task: { idleSeconds: number; status: string }, t: WatchdogText): string {
   if (task.status === "failed") {
-    return `系统检测到该任务已失败（停滞 ${task.idleSeconds} 秒）`;
+    return t("watchdog.dot.failedTooltip", { seconds: task.idleSeconds });
   }
-  return `系统检测到该任务已停滞 ${task.idleSeconds} 秒`;
+  return t("watchdog.dot.stalledTooltip", { seconds: task.idleSeconds });
 }
 
 /**
@@ -87,12 +89,13 @@ export function WatchdogDot({
   sessionId: string | null | undefined;
   className?: string;
 }) {
+  const { t } = useI18n();
   const task = useWatchdogTask(sessionId ?? null);
   if (!task || (task.status !== "stalled" && task.status !== "failed")) return null;
   return (
     <StatusPointer
       tone={task.status === "stalled" ? "stalled" : "failed"}
-      text={stallTooltip(task)}
+      text={stallTooltip(task, t)}
       className={className}
     />
   );

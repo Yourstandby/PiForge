@@ -82,7 +82,7 @@ function SessionItem({
   const title = sessionTitle(session);
   const menuOpen = menuPos !== null;
   /** 看门狗状态灯（只读）：卡死 = 红色呼吸，运行中 = 蓝色静态，空闲/已完成不显示。 */
-  const statusDot = useSessionStatusDot(session.id);
+  const statusDot = useSessionStatusDot(session.id, t);
 
   useEffect(() => {
     if (renaming) { inputRef.current?.focus(); inputRef.current?.select(); }

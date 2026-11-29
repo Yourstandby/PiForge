@@ -186,6 +186,7 @@ import {
   acceptIntervention,
   getTaskStatus,
   getWatchdogSnapshot,
+  setWatchdogLocale,
   setWatchdogStallMs,
   stopWatchdogTimer,
 } from "./watchdog.ts";
@@ -1239,6 +1240,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "actionType must be 'skip' | 'ask' | 'ask_brief'");
           return;
         }
+        // 介入回执 / 拒绝原因由 Host 出句，语言跟随后台请求（缺省 zh-CN）。
+        setWatchdogLocale(params.locale);
         const session = getRpcSession(sessionId);
         if (!session?.isAlive()) {
           fail(state, frame.id, "SESSION_NOT_FOUND", "Session not running");
@@ -1619,6 +1622,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
       case "watchdog.status": {
         // 只读快照：纯程序层观测结果，不进 prompt、不触发任何模型调用。
+        // `locale` 只决定 Host 造的那几句人话用什么语言，不影响任何判定。
+        setWatchdogLocale(params.locale);
         result(state, frame.id, getWatchdogSnapshot());
         return;
       }

@@ -28,6 +28,7 @@ import type {
   WatchdogAwaiting,
   WatchdogVerdictDecision,
 } from "@/contract/domains/watchdog";
+import { useI18n } from "@/components/I18nProvider";
 import { WatchdogDot } from "./StatusDot";
 import {
   formatIdleSeconds,
@@ -35,6 +36,7 @@ import {
   panelLight,
   stallMsOf,
   toolSummary,
+  type WatchdogText,
 } from "@/lib/watchdog-view";
 
 /**
@@ -66,6 +68,7 @@ interface PanelLogEntry {
 const ACTIVE = new Set(["running", "stalled"]);
 
 export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
+  const { t } = useI18n();
   const state = useWatchdogStore();
   const task = useWatchdogTask(sessionId);
   const notice = useWatchdogNotice(sessionId, task?.taskId ?? null);
@@ -136,13 +139,16 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
       const res = await configureStallMs(next);
       setSavingStall(false);
       if (res.ok) {
-        pushLog("ok", `停滞阈值已切到 ${Math.round(next / 1000)} 秒`);
+        pushLog("ok", t("watchdog.log.stallChanged", { seconds: Math.round(next / 1000) }));
         return;
       }
       setStallDraft(previous);
-      pushLog("error", `阈值切换失败：${res.error ?? "未知错误"}`);
+      pushLog(
+        "error",
+        t("watchdog.log.stallChangeFailed", { error: res.error ?? t("watchdog.unknownError") }),
+      );
     },
-    [pushLog, stallDraft],
+    [pushLog, stallDraft, t],
   );
 
   /** 心跳（活着的迹象）：工具启动 / 流式输出都会刷。 */
@@ -150,7 +156,7 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
   /** 无进展（有效进展计时）：并发工具全部沉默时它才会增长。 */
   const idleSeconds = task ? Math.max(0, task.idleSeconds, Math.round((now - task.lastActivityAt) / 1000)) : 0;
   const tools = task?.tools ?? [];
-  const toolLabel = toolSummary(task);
+  const toolLabel = toolSummary(task, t);
   const stalled = task?.status === "stalled" || task?.status === "failed";
   const ratio = task ? Math.min(1, (idleSeconds * 1000) / stallMs) : 0;
 
@@ -161,19 +167,19 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
       pushLog(
         "info",
         actionType === "skip"
-          ? "正在发送跳过指令…"
+          ? t("watchdog.log.sendingSkip")
           : actionType === "ask_brief"
-            ? "正在发送极简询问（禁工具、限一句）…"
-            : "正在发送深度诊断（可能触发工具调用）…",
+            ? t("watchdog.log.sendingBrief")
+            : t("watchdog.log.sendingAsk"),
       );
       try {
         const outcome = await requestIntervention(sessionId, actionType);
         if (outcome.ok) {
           sentAtActivity.current = outcome.task?.lastActivityAt ?? Date.now();
           setAwaitingRecovery(true);
-          pushLog("ok", outcome.detail ?? "指令已发送，看门狗计时已重置");
+          pushLog("ok", outcome.detail ?? t("watchdog.log.sent"));
         } else {
-          pushLog("error", outcome.detail ?? "介入被拒绝");
+          pushLog("error", outcome.detail ?? t("watchdog.log.rejected"));
         }
       } catch (error) {
         pushLog("error", error instanceof Error ? error.message : String(error));
@@ -181,10 +187,10 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
         setPending(null);
       }
     },
-    [pending, pushLog, sessionId],
+    [pending, pushLog, sessionId, t],
   );
 
-  const light = useMemo(() => panelLight(sessionId, task), [sessionId, task]);
+  const light = useMemo(() => panelLight(sessionId, task, t), [sessionId, task, t]);
 
   // 不再要求 `stalled`：任务还在跑也要能人工介入，否则得先等 25s 判卡顿。
   const disabled = pending !== null || awaitingRecovery || !task;
@@ -193,8 +199,8 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       <header className="flex items-center gap-2 border-b border-[#EDF1F7] px-3 py-2">
         <Radar size={14} strokeWidth={2} className="shrink-0 text-accent-strong" aria-hidden="true" />
-        <span className="text-[12.5px] font-medium text-ink">系统监控</span>
-        <span className="ml-auto text-[10px] text-ink-faint">本地状态 · 不产生模型调用</span>
+        <span className="text-[12.5px] font-medium text-ink">{t("watchdog.title")}</span>
+        <span className="ml-auto text-[10px] text-ink-faint">{t("watchdog.headerHint")}</span>
       </header>
 
       {/* ---- 结论条：不点按钮就能拿到「该不该介入」 ----
@@ -211,8 +217,8 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
             <div className="min-w-0">
               <p className="text-[11.5px] font-medium leading-snug text-ink">{task.verdict.headline}</p>
               <p className="mt-0.5 text-[10px] text-ink-faint">
-                {awaitingLabel(task.awaiting)}
-                {verdictHint(task.verdict.decision)}
+                {awaitingLabel(task.awaiting, t)}
+                {verdictHint(task.verdict.decision, t)}
               </p>
             </div>
           </div>
@@ -236,7 +242,7 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
           <span className="text-[12px] text-ink">{light.label}</span>
           {task && (
             <span className="ml-auto font-mono text-[10px] tabular-nums text-ink-faint">
-              {Math.round(ratio * 100)}% 阈值
+              {t("watchdog.thresholdPercent", { percent: Math.round(ratio * 100) })}
             </span>
           )}
         </div>
@@ -244,47 +250,70 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
         {/* 阈值下拉框：运行期调 Host 的 stallMs，不重启、不重建定时器。 */}
         <div className="mt-2 flex items-center gap-1.5">
           <label htmlFor="watchdog-stall-ms" className="shrink-0 text-[10.5px] text-ink-faint">
-            停滞阈值
+            {t("watchdog.stallThreshold")}
           </label>
           <select
             id="watchdog-stall-ms"
-            aria-label="停滞阈值"
+            aria-label={t("watchdog.stallThreshold")}
             value={stallDraft}
             disabled={!state.enabled || savingStall}
             onChange={(event) => void changeStallMs(Number(event.target.value))}
             className="ml-auto rounded-md border border-[#E2E8F2] bg-white px-1.5 py-0.5 text-[11px] text-ink outline-none transition-colors hover:border-[#CBD5E6] focus:border-[#93B4F0] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {!(STALL_MS_PRESETS as readonly number[]).includes(stallDraft) && (
-              <option value={stallDraft}>{Math.round(stallDraft / 1000)} 秒（当前）</option>
+              <option value={stallDraft}>
+                {t("watchdog.stallOptionCurrent", { seconds: Math.round(stallDraft / 1000) })}
+              </option>
             )}
             {STALL_MS_PRESETS.map((preset) => (
               <option key={preset} value={preset}>
-                {Math.round(preset / 1000)} 秒
+                {t("watchdog.stallOption", { seconds: Math.round(preset / 1000) })}
               </option>
             ))}
           </select>
-          {savingStall && <span className="text-[10px] text-ink-faint">切换中…</span>}
+          {savingStall && (
+            <span className="text-[10px] text-ink-faint">{t("watchdog.switching")}</span>
+          )}
         </div>
 
         {task && (
           <dl className="mt-2 space-y-1 text-[11px]">
             {toolLabel && (
               <Row
-                label="并发"
-                value={`${toolLabel}${task.toolIdleSeconds > 0 ? ` · 最久 ${task.toolIdleSeconds}s 无输出` : ""}`}
+                label={t("watchdog.rowConcurrency")}
+                value={`${toolLabel}${
+                  task.toolIdleSeconds > 0
+                    ? t("watchdog.concurrentLongest", { seconds: task.toolIdleSeconds })
+                    : ""
+                }`}
                 tone={tools.some((tool) => tool.overThreshold) ? "danger" : "default"}
               />
             )}
-            <Row label="最后活动" value={`${formatIdleSeconds(liveSeconds)}`} mono />
             <Row
-              label="连续无进展"
-              value={`${idleSeconds} 秒 / ${Math.round(stallMs / 1000)} 秒`}
+              label={t("watchdog.rowLastActivity")}
+              value={formatIdleSeconds(liveSeconds, t)}
+              mono
+            />
+            <Row
+              label={t("watchdog.rowIdle")}
+              value={t("watchdog.idleValue", {
+                idle: idleSeconds,
+                stall: Math.round(stallMs / 1000),
+              })}
               mono
               tone={stalled ? "danger" : ratio >= 0.7 ? "warn" : "default"}
             />
-            <Row label="已完成步骤" value={`${task.completedSteps} 步`} />
-            <Row label="最后成功动作" value={task.lastSuccessAction ?? "—"} />
-            {tools.length === 0 && task.pendingTool && <Row label="执行中的工具" value={task.pendingTool} />}
+            <Row
+              label={t("watchdog.rowCompletedSteps")}
+              value={t("watchdog.stepsValue", { count: task.completedSteps })}
+            />
+            <Row
+              label={t("watchdog.rowLastSuccess")}
+              value={task.lastSuccessAction ?? "—"}
+            />
+            {tools.length === 0 && task.pendingTool && (
+              <Row label={t("watchdog.rowPendingTool")} value={task.pendingTool} />
+            )}
           </dl>
         )}
 
@@ -309,9 +338,11 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
                   className={`shrink-0 font-mono tabular-nums ${
                     tool.overThreshold ? "text-[#B0443C]" : "text-ink-faint"
                   }`}
-                  title={tool.hasOutput ? "距上次输出" : "尚无任何输出"}
+                  title={t(
+                    tool.hasOutput ? "watchdog.toolIdleSinceOutput" : "watchdog.toolIdleNoOutputYet",
+                  )}
                 >
-                  {tool.idleSeconds}s 无输出
+                  {t("watchdog.toolIdleValue", { seconds: tool.idleSeconds })}
                 </span>
               </li>
             ))}
@@ -329,11 +360,11 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
             aria-hidden="true"
           />
           <span className={`text-[11.5px] font-medium ${stalled ? "text-[#B0443C]" : "text-ink-muted"}`}>
-            诊断与介入
+            {t("watchdog.diagnostics")}
           </span>
           {stalled && (
             <span className="rounded-full border border-[#F0D5D2] bg-white px-1.5 py-0.5 text-[9.5px] font-medium text-[#B0443C]">
-              红灯
+              {t("watchdog.redLight")}
             </span>
           )}
         </div>
@@ -341,57 +372,61 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
         {stalled && task ? (
           <div className="mt-1.5 space-y-1 text-[11px] text-[#8C3B36]">
             <p>
-              <span className="text-ink-faint">最后成功动作：</span>
-              {task.lastSuccessAction ?? "无"}
+              <span className="text-ink-faint">{t("watchdog.lastSuccessInline")}</span>
+              {task.lastSuccessAction ?? t("watchdog.none")}
             </p>
             <p className="break-words">
-              <span className="text-ink-faint">疑似阻塞点：</span>
+              <span className="text-ink-faint">{t("watchdog.blockerInline")}</span>
               {task.suspectedBlocker}
             </p>
             <p className="text-[10.5px] text-ink-faint">
-              尝试 {task.attempts} 次 · 失败 {task.failedAttempts} 次 · 重复 {task.duplicateAttempts} 次
+              {t("watchdog.attemptsLine", {
+                attempts: task.attempts,
+                failed: task.failedAttempts,
+                duplicates: task.duplicateAttempts,
+              })}
             </p>
           </div>
         ) : (
           <p className="mt-1 text-[11px] leading-relaxed text-ink-faint">
-            {task
-              ? "任务有进展时这里保持静默；长时间无进展会亮红灯，介入按钮随时可用。"
-              : "选择一个会话后即可查看它的执行心跳。"}
+            {task ? t("watchdog.idleExplanation") : t("watchdog.selectSessionHint")}
           </p>
         )}
 
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <InterventionButton
             icon={<SkipForward size={12} strokeWidth={2} aria-hidden="true" />}
-            label={pending === "skip" ? "发送中…" : "强制跳过 (Skip)"}
+            label={
+              pending === "skip" ? t("watchdog.sending") : t("watchdog.actionSkip")
+            }
             onClick={() => void send("skip")}
             disabled={disabled}
             tone="primary"
           />
           <InterventionButton
             icon={<MessageCircleQuestion size={12} strokeWidth={2} aria-hidden="true" />}
-            label={pending === "ask_brief" ? "发送中…" : "极简询问"}
+            label={
+              pending === "ask_brief" ? t("watchdog.sending") : t("watchdog.actionAskBrief")
+            }
             onClick={() => void send("ask_brief")}
             disabled={disabled}
             tone="ghost"
-            hint="禁止模型跑工具核实，只回一句话（20 字内），几乎不消耗 Token"
+            hint={t("watchdog.askBriefHint")}
           />
           <InterventionButton
             icon={<ScanSearch size={12} strokeWidth={2} aria-hidden="true" />}
-            label={pending === "ask" ? "发送中…" : "深度诊断"}
+            label={pending === "ask" ? t("watchdog.sending") : t("watchdog.actionAsk")}
             onClick={() => void send("ask")}
             disabled={disabled || task?.verdict?.decision !== "intervene"}
             tone="ghost"
-            hint="允许模型重新查状态，回复更长、消耗更多 Token；只有结论是「该介入」时才需要"
+            hint={t("watchdog.askHint")}
           />
           {awaitingRecovery && (
-            <span className="text-[10px] text-ink-faint">等待模型恢复输出…</span>
+            <span className="text-[10px] text-ink-faint">{t("watchdog.awaitingRecovery")}</span>
           )}
         </div>
         {!stalled && (
-          <p className="mt-1 text-[10px] text-ink-faint">
-            任务进行中也可随时介入（同任务 3s 冷却、最多 5 次）。
-          </p>
+          <p className="mt-1 text-[10px] text-ink-faint">{t("watchdog.cooldownHint")}</p>
         )}
 
         {notice && (
@@ -408,7 +443,7 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
                 aria-hidden="true"
                 className={jsonOpen ? "rotate-180 transition-transform" : "transition-transform"}
               />
-              诊断详情（StatusNotice JSON）
+              {t("watchdog.noticeJson")}
             </button>
             {jsonOpen && (
               <pre className="mt-1 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[#F7F9FC] p-2 font-mono text-[10px] leading-4 text-ink-muted">
@@ -421,9 +456,11 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
 
       {/* ---- 本地操作日志 ---- */}
       <section className="min-h-0 flex-1 px-3 py-2">
-        <p className="text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">本地操作日志</p>
+        <p className="text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">
+          {t("watchdog.localLog")}
+        </p>
         {logs.length === 0 ? (
-          <p className="mt-1 text-[11px] text-ink-faint">暂无操作。</p>
+          <p className="mt-1 text-[11px] text-ink-faint">{t("watchdog.noLogs")}</p>
         ) : (
           <ul className="mt-1 space-y-1">
             {logs.map((entry) => (
@@ -521,18 +558,18 @@ function verdictIcon(decision: WatchdogVerdictDecision) {
 }
 
 /** 「在等谁」——把笼统的「卡住」拆成三件不同的事。 */
-function awaitingLabel(awaiting: WatchdogAwaiting): string {
-  if (awaiting === "tool") return "在等工具执行";
-  if (awaiting === "user") return "在等你确认";
-  return "在等模型出 token";
+function awaitingLabel(awaiting: WatchdogAwaiting, t: WatchdogText): string {
+  if (awaiting === "tool") return t("watchdog.awaitingTool");
+  if (awaiting === "user") return t("watchdog.awaitingUser");
+  return t("watchdog.awaitingModel");
 }
 
 /** 结论后面跟的一句「那我现在干什么」。 */
-function verdictHint(decision: WatchdogVerdictDecision): string {
-  if (decision === "intervene") return " · 先试「极简询问」，还不动再「强制跳过」";
-  if (decision === "you") return " · 需要你点一下确认，模型不会自己继续";
+function verdictHint(decision: WatchdogVerdictDecision, t: WatchdogText): string {
+  if (decision === "intervene") return t("watchdog.verdictHint.intervene");
+  if (decision === "you") return t("watchdog.verdictHint.you");
   if (decision === "done") return "";
-  return " · 现在不用管";
+  return t("watchdog.verdictHint.wait");
 }
 
 function lightToneClass(tone: "running" | "stalled" | "failed" | "idle"): string {

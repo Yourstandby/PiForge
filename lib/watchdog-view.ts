@@ -10,6 +10,15 @@ import type {
   WatchdogSnapshot,
   WatchdogTaskView,
 } from "../contract/domains/watchdog";
+import type { TranslationKey, TranslationValues } from "./i18n/dictionaries.ts";
+
+/**
+ * 传入的翻译器（`useI18n().t`）。
+ *
+ * 本文件是**纯函数层**，所以不 import React / 词典运行时代码，只收一个函数：
+ * 同一个函数在面板、左栏状态灯、标签栏都复用，文案只在词典里维护一份。
+ */
+export type WatchdogText = (key: TranslationKey, values?: TranslationValues) => string;
 
 export type StallLevel = "none" | "warn" | "stalled";
 
@@ -137,41 +146,41 @@ export function describeStall(
 }
 
 /** "最后活动: 2秒前" 里的相对时间（0 秒也给人话，不显示 "-1秒前"）。 */
-export function formatIdleSeconds(seconds: number): string {
+export function formatIdleSeconds(seconds: number, t: WatchdogText): string {
   const value = Math.max(0, Math.round(seconds));
-  if (value < 1) return "刚刚";
-  if (value < 60) return `${value} 秒前`;
+  if (value < 1) return t("watchdog.idle.justNow");
+  if (value < 60) return t("watchdog.idle.seconds", { seconds: value });
   const minutes = Math.floor(value / 60);
-  if (minutes < 60) return `${minutes} 分 ${value % 60} 秒前`;
+  if (minutes < 60) return t("watchdog.idle.minutes", { minutes, seconds: value % 60 });
   const hours = Math.floor(minutes / 60);
-  return `${hours} 小时 ${minutes % 60} 分前`;
+  return t("watchdog.idle.hours", { hours, minutes: minutes % 60 });
 }
 
 /** 左侧会话列表的状态灯：只有活跃任务才给灯，避免满屏圆点。 */
 export function sessionStatusDot(
   task: WatchdogTaskView | null,
+  t: WatchdogText,
 ): { tone: "running" | "stalled" | "failed"; label: string; tooltip: string } | null {
   if (!task) return null;
   if (task.status === "stalled") {
     return {
       tone: "stalled",
-      label: `已 ${task.idleSeconds} 秒无有效进展`,
-      tooltip: `系统检测到该任务已停滞 ${task.idleSeconds} 秒`,
+      label: t("watchdog.dot.stalled", { seconds: task.idleSeconds }),
+      tooltip: t("watchdog.dot.stalledTooltip", { seconds: task.idleSeconds }),
     };
   }
   if (task.status === "failed") {
     return {
       tone: "failed",
-      label: "看门狗已标记失败（仅界面标记）",
-      tooltip: `系统检测到该任务已失败（停滞 ${task.idleSeconds} 秒）`,
+      label: t("watchdog.dot.failed"),
+      tooltip: t("watchdog.dot.failedTooltip", { seconds: task.idleSeconds }),
     };
   }
   if (task.status === "running") {
-    return {
-      tone: "running",
-      label: `执行中 · 最后活动 ${formatIdleSeconds(task.idleSeconds)}`,
-      tooltip: `执行中 · 最后活动 ${formatIdleSeconds(task.idleSeconds)}`,
-    };
+    const label = t("watchdog.dot.running", {
+      idle: formatIdleSeconds(task.idleSeconds, t),
+    });
+    return { tone: "running", label, tooltip: label };
   }
   return null;
 }
@@ -183,11 +192,14 @@ export function stallMsOf(snapshot: WatchdogSnapshot | null | undefined): number
 }
 
 /** 并发工具的一行文案：「6 个工具执行中」/「bash 执行中」。 */
-export function toolSummary(task: WatchdogTaskView | null | undefined): string | null {
+export function toolSummary(
+  task: WatchdogTaskView | null | undefined,
+  t: WatchdogText,
+): string | null {
   if (!task) return null;
   const count = task.activeToolCount ?? 0;
   if (count <= 0) return null;
-  return `${count} 个工具执行中`;
+  return t("watchdog.toolsRunning", { count });
 }
 
 /** 心跳条上的活动秒数：优先用「活的迹象」，避免并发启动后被误读成 0 秒前。 */
@@ -208,11 +220,12 @@ export type PanelLightTone = "idle" | "running" | "stalled" | "failed";
 export function panelLight(
   sessionId: string | null | undefined,
   task: WatchdogTaskView | null,
+  t: WatchdogText,
 ): { tone: PanelLightTone; label: string } {
-  if (!sessionId) return { tone: "idle", label: "未选择会话" };
-  if (!task) return { tone: "idle", label: "本会话暂无任务" };
-  if (task.status === "failed") return { tone: "failed", label: "已标记失败" };
-  if (task.status === "stalled") return { tone: "stalled", label: "无有效进展" };
-  if (task.status === "completed") return { tone: "idle", label: "任务已结束" };
-  return { tone: "running", label: "系统运行正常" };
+  if (!sessionId) return { tone: "idle", label: t("watchdog.light.noSession") };
+  if (!task) return { tone: "idle", label: t("watchdog.light.noTask") };
+  if (task.status === "failed") return { tone: "failed", label: t("watchdog.light.failed") };
+  if (task.status === "stalled") return { tone: "stalled", label: t("watchdog.light.stalled") };
+  if (task.status === "completed") return { tone: "idle", label: t("watchdog.light.completed") };
+  return { tone: "running", label: t("watchdog.light.running") };
 }

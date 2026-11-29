@@ -5,6 +5,51 @@
 迁移条目按「改了什么 / 默认行为变没变 / 开关怎么用」组织。详细数据见 `docs/measurements/`
 （三个口径：记录型 provider、真实 deepseek 会话、重复场景 A/B，三者不要混读）。
 
+## v0.12.4 — 界面真正双语、worker 默认没有 shell、卡死的流自己解开
+
+主题：**边缘处还在骗人。** 切英文后仍会冒出中文；编排 worker 拿到了没人授予的 shell；静默断掉的流把
+`isStreaming` 永久停在 true，之后每条消息都被拒收，只能重启应用。三处一起堵上，并且干完一轮可以留下
+检查点或单文件 bundle。
+
+### 改了什么
+
+- **界面词典全覆盖**（`lib/i18n/dictionaries.ts` + 各表面）：聊天转录、输入框、标签栏、状态栏、引擎菜单、
+  计划卡片、全部设置面板、开发环境 / 技能开关、Git 面板、文件树、终端、舰队、文件查看层、编排、
+  扩展弹窗、帮助面板、侧栏 tab、徽章与提示。表面测试改为断言词典键，不再断言中文文案。
+- **Host 侧双语文案**（`agent-host/watchdog-text.ts`）：看门狗结论条、疑似阻塞点、通知、介入回执按请求
+  `locale` 出句，缺省 `zh-CN`，老客户端与既有断言不受影响。
+- **编排 worker 默认不给 shell**：只给 `read` / `write` / `edit` / `grep` / `find` / `ls`，
+  `bash` 必须由 spawn 方显式传 `allowBash`。新增 `orchestrator_merge_back` 工具与 host `orchestrator.merge`
+  通道把隔离成果合回主干（`--no-ff`、冲突自动 `merge --abort`、只允许已结束的 worker、
+  记录 `mergedAt` / `mergedCommit`，失败原因映射成 `WORKTREE_DIRTY` / `MERGE_CONFLICT` /
+  `NOT_GIT_REPOSITORY` / `INVALID_BRANCH` / `E_BACKPRESSURE`）。
+- **僵尸流自愈**（`agent-host/rpc-manager.ts`）：无待收尾 `agent_end` 且静默 90s 即 abort，
+  等最多 5s 让 `isStreaming` 复位后照发；abort 无效则抛 `SESSION_STUCK`。
+- **「结束并重发」**（`hooks/agent-session/session-busy.ts`）：忙 / 卡死提示翻成说清下一步的中文，
+  重试按钮先强制停流（轮询最多 6s）再重发。
+- **3s 迟到事件窗口**：abort 或自愈后丢弃被放弃那一轮的增量事件（`message_update` / `tool_execution_*`），
+  不再把半句话拼进新气泡、让工具卡片重新变「执行中」；生命周期事件照旧投递。
+- **检查点 / bundle / 账本**：`npm run checkpoint`（临时 `GIT_INDEX_FILE` + `commit-tree`，
+  只挂 `refs/piforge/checkpoints/*`，不碰用户 index）、`npm run session:bundle`（单文件 JSON 容器，
+  manifest 带工作区 / 环境 / 复现命令 / 账本，逐项 sha256，出口强制脱敏）、`npm run grants`（授权账本）。
+  git 钩子注入的 `GIT_DIR` / `GIT_INDEX_FILE` 不再把 git 操作导向错误仓库。
+- **唯一验证入口** `npm run verify`（`--fast` / `--full` / `--changed` / `--precommit` / `--ci` /
+  `--ci-full`）：步骤定义只在 `scripts/lib/verify-steps.mjs` 一处，CI 引用同一文件；`--changed` 三档降级；
+  每次运行追加 `docs/measurements/verify-trend.csv`。
+- **堆上限三层防线**：仓库 `.npmrc` 的 `node-options=6144`、单一实现的 `scripts/lib/node-env.mjs`、
+  `npm run check:node-env` —— pi 宿主的 `NODE_OPTIONS=--max-old-space-size=192` 不会再制造「本地红、线上绿」。
+- **并行会话闸门**：`PIFORGE_BUILD_TAG` 产物隔离、`npm run verify:scope` 越界 / 超预算检查、
+  自愿开启的 `npm run setup:hooks` pre-commit 钩子，以及把 `AGENTS.md` 压在 8506 tok（原 9407）的
+  体积守卫与 `agents-budget` 步骤。
+- **文档默认英文**（`README` / `CONTRIBUTING` / `CHANGELOG` / 全部发布说明），中文另存 `*.zh-CN.md`，
+  `docs/releases/README.md` 双语索引。顺带修掉渲染时裸 URL 吞掉强调定界符的问题。
+
+### 默认行为变没变
+
+- 变了：编排 worker 不带 `allowBash` 就没有 `bash`；卡死的流自愈，不再需要重启应用；切英文就是全英文。
+- 对开发者变了：`npm run verify` 是与 CI 同一份定义的入口，pre-commit 闸门要 `npm run setup:hooks` 才装上。
+- 没变：事件流协议、host 续发语义、模型默认值与既有设置。
+
 ## v0.12.3 — 事件流卡在「等待首个 token」（刷新才看得见）
 
 主题：**host 的投递水位会把「投给一个已经没人消费的订阅」也算成已送达；下一轮续发

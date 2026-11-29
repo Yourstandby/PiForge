@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { StatusNotice, WatchdogTaskView } from "../contract/domains/watchdog.ts";
+import { translate } from "./i18n/index.ts";
+import type { TranslationKey, TranslationValues } from "./i18n/dictionaries.ts";
+
+/** 测试用的中文翻译器：视图层只收函数，真实文案来自词典。 */
+const zh = (key: TranslationKey, values?: TranslationValues) => translate("zh-CN", key, values);
 import {
   describeStall,
   formatIdleSeconds,
@@ -129,19 +134,19 @@ test("stuckToolCallIds 只包含超阈值的工具，别的行不被连坐", () 
 });
 
 test("sessionStatusDot only lights up for active tasks", () => {
-  assert.equal(sessionStatusDot(null), null);
-  assert.equal(sessionStatusDot(task({ status: "completed" })), null);
-  assert.equal(sessionStatusDot(task())?.tone, "running");
-  assert.equal(sessionStatusDot(task({ status: "stalled" }))?.tone, "stalled");
-  assert.equal(sessionStatusDot(task({ status: "failed" }))?.tone, "failed");
+  assert.equal(sessionStatusDot(null, zh), null);
+  assert.equal(sessionStatusDot(task({ status: "completed" }), zh), null);
+  assert.equal(sessionStatusDot(task(), zh)?.tone, "running");
+  assert.equal(sessionStatusDot(task({ status: "stalled" }), zh)?.tone, "stalled");
+  assert.equal(sessionStatusDot(task({ status: "failed" }), zh)?.tone, "failed");
 });
 
 test("stalled dot carries an actionable tooltip with the idle seconds", () => {
-  const dot = sessionStatusDot(task({ status: "stalled", idleSeconds: 62 }));
+  const dot = sessionStatusDot(task({ status: "stalled", idleSeconds: 62 }), zh);
   assert.equal(dot?.tooltip, "系统检测到该任务已停滞 62 秒");
-  const failed = sessionStatusDot(task({ status: "failed", idleSeconds: 120 }));
+  const failed = sessionStatusDot(task({ status: "failed", idleSeconds: 120 }), zh);
   assert.equal(failed?.tooltip, "系统检测到该任务已失败（停滞 120 秒）");
-  assert.match(sessionStatusDot(task({ status: "running", idleSeconds: 4 }))?.tooltip ?? "", /执行中/);
+  assert.match(sessionStatusDot(task({ status: "running", idleSeconds: 4 }), zh)?.tooltip ?? "", /执行中/);
 });
 
 test("latestNoticeForSession returns the newest notice for that session/task", () => {
@@ -157,34 +162,34 @@ test("latestNoticeForSession returns the newest notice for that session/task", (
 });
 
 test("formatIdleSeconds never shows negative time", () => {
-  assert.equal(formatIdleSeconds(-3), "刚刚");
-  assert.equal(formatIdleSeconds(0), "刚刚");
-  assert.equal(formatIdleSeconds(2), "2 秒前");
-  assert.equal(formatIdleSeconds(95), "1 分 35 秒前");
+  assert.equal(formatIdleSeconds(-3, zh), "刚刚");
+  assert.equal(formatIdleSeconds(0, zh), "刚刚");
+  assert.equal(formatIdleSeconds(2, zh), "2 秒前");
+  assert.equal(formatIdleSeconds(95, zh), "1 分 35 秒前");
 });
 
 test("panel light turns from red back to green once the intervention resets the task", () => {
   // 介入前的红灯
-  assert.deepEqual(panelLight("s", task({ status: "stalled", idleSeconds: 95 })), {
+  assert.deepEqual(panelLight("s", task({ status: "stalled", idleSeconds: 95 }), zh), {
     tone: "stalled",
     label: "无有效进展",
   });
   // Host 重置后（resetWatchdogAfterIntervention 返回 running + 新 lastActivityAt）
-  assert.deepEqual(panelLight("s", task({ status: "running", lastActivityAt: 200_000 })), {
+  assert.deepEqual(panelLight("s", task({ status: "running", lastActivityAt: 200_000 }), zh), {
     tone: "running",
     label: "系统运行正常",
   });
-  assert.equal(panelLight(null, task()).tone, "idle");
-  assert.equal(panelLight("s", null).tone, "idle");
-  assert.equal(panelLight("s", task({ status: "failed" })).tone, "failed");
-  assert.equal(panelLight("s", task({ status: "completed" })).tone, "idle");
+  assert.equal(panelLight(null, task(), zh).tone, "idle");
+  assert.equal(panelLight("s", null, zh).tone, "idle");
+  assert.equal(panelLight("s", task({ status: "failed" }), zh).tone, "failed");
+  assert.equal(panelLight("s", task({ status: "completed" }), zh).tone, "idle");
 });
 
 test("tool summary aggregates concurrent tools and heartbeat uses liveness", () => {
-  assert.equal(toolSummary(null), null);
-  assert.equal(toolSummary(task({ activeToolCount: 0 })), null);
-  assert.equal(toolSummary(task({ activeToolCount: 1 })), "1 个工具执行中");
-  assert.equal(toolSummary(task({ activeToolCount: 6 })), "6 个工具执行中");
+  assert.equal(toolSummary(null, zh), null);
+  assert.equal(toolSummary(task({ activeToolCount: 0 }), zh), null);
+  assert.equal(toolSummary(task({ activeToolCount: 1 }), zh), "1 个工具执行中");
+  assert.equal(toolSummary(task({ activeToolCount: 6 }), zh), "6 个工具执行中");
 
   const view = task({ lastActivityAt: 10_000, lastLivenessAt: 40_000, activeToolCount: 6 });
   assert.equal(livenessSeconds(view, 42_000), 2, "心跳按 liveness 算（工具启动/输出都算）");
@@ -198,15 +203,15 @@ test("multi-session: A stalled while B runs — each surface reads only its own 
   const tasks = [stalledA, runningB];
 
   // 左栏：A 红（stalled），B 蓝（running），各自独立。
-  assert.equal(sessionStatusDot(pickSessionTask(tasks, "A"))?.tone, "stalled");
-  assert.equal(sessionStatusDot(pickSessionTask(tasks, "B"))?.tone, "running");
-  assert.equal(sessionStatusDot(null), null);
+  assert.equal(sessionStatusDot(pickSessionTask(tasks, "A"), zh)?.tone, "stalled");
+  assert.equal(sessionStatusDot(pickSessionTask(tasks, "B"), zh)?.tone, "running");
+  assert.equal(sessionStatusDot(null, zh), null);
 
   // 右侧面板：停在 B 时显示 B 正常，切回 A 才变红（面板只读当前会话）。
-  assert.equal(panelLight("B", pickSessionTask(tasks, "B")).tone, "running");
-  assert.equal(panelLight("B", pickSessionTask(tasks, "B")).label, "系统运行正常");
-  assert.equal(panelLight("A", pickSessionTask(tasks, "A")).tone, "stalled");
-  assert.equal(panelLight("A", pickSessionTask(tasks, "A")).label, "无有效进展");
+  assert.equal(panelLight("B", pickSessionTask(tasks, "B"), zh).tone, "running");
+  assert.equal(panelLight("B", pickSessionTask(tasks, "B"), zh).label, "系统运行正常");
+  assert.equal(panelLight("A", pickSessionTask(tasks, "A"), zh).tone, "stalled");
+  assert.equal(panelLight("A", pickSessionTask(tasks, "A"), zh).label, "无有效进展");
 
   // B 的数据不会被 A 的卡死污染。
   const viewB = pickSessionTask(tasks, "B")!;
