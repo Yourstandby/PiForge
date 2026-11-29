@@ -8,12 +8,17 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as 
 const MODES = ["all", "one-at-a-time"] as const;
 const CACHE_WARMING_MODES = ["off", "warm"] as const;
 
+/** pi 1.6.1 把单一 showCacheMissNotices 拆成四条独立通知（Notices 分组）。 */
+const NOTICE_KEYS = ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"] as const;
+type NoticeKey = (typeof NOTICE_KEYS)[number];
+type NoticeSettingsSnapshot = Record<NoticeKey, boolean>;
+
 interface SettingsSnapshot {
   defaultThinkingLevel: string;
   steeringMode: string;
   followUpMode: string;
   hideThinkingBlock: boolean;
-  showCacheMissNotices: boolean;
+  notices: NoticeSettingsSnapshot;
   compactionEnabled: boolean;
   retryEnabled: boolean;
   cacheWarming: string;
@@ -32,7 +37,7 @@ function snapshot(manager: SettingsManager): SettingsSnapshot {
     steeringMode: String(settings.steeringMode ?? "one-at-a-time"),
     followUpMode: String(settings.followUpMode ?? "one-at-a-time"),
     hideThinkingBlock: settings.hideThinkingBlock === true,
-    showCacheMissNotices: settings.showCacheMissNotices === true,
+    notices: manager.getNotices(),
     compactionEnabled: settings.compaction?.enabled !== false,
     retryEnabled: settings.retry?.enabled !== false,
     // 真实生效的模式（未显式设置时是 pi 的默认值），不要再把 undefined 显示成 off。
@@ -56,7 +61,10 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   const requestId = getRequestId(req);
   try {
-    const body = (await req.json()) as Partial<SettingsSnapshot>;
+    const body = (await req.json()) as Partial<SettingsSnapshot> & {
+      /** 老客户端仍在发的单开关：按上游迁移规则展开成四条通知。 */
+      showCacheMissNotices?: boolean;
+    };
     const manager = SettingsManager.create(process.cwd(), getAgentDir());
 
     if (body.defaultThinkingLevel !== undefined) {
@@ -80,8 +88,14 @@ export async function PUT(req: Request) {
     if (body.hideThinkingBlock !== undefined) {
       manager.setHideThinkingBlock(body.hideThinkingBlock === true);
     }
+    if (body.notices !== undefined) {
+      for (const key of NOTICE_KEYS) {
+        const value = body.notices[key];
+        if (value !== undefined) manager.setNotice(key, value === true);
+      }
+    }
     if (body.showCacheMissNotices !== undefined) {
-      manager.setShowCacheMissNotices(body.showCacheMissNotices === true);
+      for (const key of NOTICE_KEYS) manager.setNotice(key, body.showCacheMissNotices === true);
     }
     if (body.compactionEnabled !== undefined) {
       manager.setCompactionEnabled(body.compactionEnabled === true);

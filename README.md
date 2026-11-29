@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.6.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
 
 v0.12.4 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
@@ -77,7 +77,7 @@ The main agent writes code; sub-agents only read and research, each with an isol
 - **MCP**: two config levels — global `~/.pi/agent/mcp.json` and per-project `<cwd>/.pi/mcp.json` — with visual add/remove and resource browsing.
 - **Skills / Extensions / Plugins**: one UI for enabling, diagnostics and installation.
 - **Models and providers**: switch models at any time, auxiliary models for small chores, automatic routing, custom OpenAI-compatible providers.
-- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.6.0, and versions can be inspected and switched from the UI.
+- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.7.0, and versions can be inspected and switched from the UI.
 
 ---
 
