@@ -6,6 +6,7 @@ Every PiForge release has a note here in two languages: the English file is the 
 
 | Version | Released | English | 简体中文 |
 | --- | --- | --- | --- |
+| v0.12.5 | 2026-11-29 | [v0.12.5.md](./v0.12.5.md) | [中文](./v0.12.5.zh-CN.md) |
 | v0.12.4 | 2026-11-29 | [v0.12.4.md](./v0.12.4.md) | [中文](./v0.12.4.zh-CN.md) |
 | v0.12.3 | 2026-11-25 | [v0.12.3.md](./v0.12.3.md) | [中文](./v0.12.3.zh-CN.md) |
 | v0.12.2 | 2026-11-24 | [v0.12.2.md](./v0.12.2.md) | [中文](./v0.12.2.zh-CN.md) |

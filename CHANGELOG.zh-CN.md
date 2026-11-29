@@ -5,6 +5,47 @@
 迁移条目按「改了什么 / 默认行为变没变 / 开关怎么用」组织。详细数据见 `docs/measurements/`
 （三个口径：记录型 provider、真实 deepseek 会话、重复场景 A/B，三者不要混读）。
 
+## v0.12.5 — Pi 核心升到 1.7.0，接住它拆开的通知开关
+
+主题：**上游三包 1.6.0 → 1.7.0（越过我们没发过的 1.6.1），带来一处破坏性变更：单一
+`showCacheMissNotices` 设置拆成四条独立通知。PiForge 四条都渲染，老客户端发单个字段时按上游规则展开成四条。**
+
+### 改了什么
+
+- **`pi-ai` / `pi-coding-agent` / `pi-mcp` 精确锁定 1.7.0**，仍只经 `sdk-adapter.ts` 使用上游，
+  代码上唯一改动是下面的设置迁移。
+- **`app/api/settings`**：快照改为返回 `notices`（`cacheMisses` / `cacheWarming` / `compactionCosts` /
+  `reasoningDrops`，默认值由 `SettingsManager.getNotices()` 补齐），PUT 逐键走 `setNotice()`；
+  仍在发已删除的 `showCacheMissNotices` 布尔值的请求会被展开成四条，与上游迁移旧设置文件的规则一致。
+- **`GeneralSettingsModal`**：单个缓存未命中开关换成四条通知开关，词典新增 6 个键（中英）。
+- **README**：Pi 核心徽章与「Pi 核心可换」一行改为 1.7.0。
+
+### 随版本带上来的上游行为
+
+- Windows：关掉控制台窗口或终端标签时按 `SIGHUP` 收尾并等 `taskkill` 结束，bash 子进程不再活过应用；
+  `Ctrl+Break` 也能正常退出。
+- Windows：bash 工具改问 `PATH` 上的 `git.exe` 要 shell，Git for Windows 装在 Program Files 之外时
+  不再误用 `System32\bash.exe`（WSL 启动器）。
+- RPC 模式、会话加载与 llama.cpp 模型事件不再每 chunk 重扫未完成行（平方级 → 线性），
+  回报字符串 request id 的 MCP 服务器不再超时。
+- 更多临时失败自动重试（Cloudflare 525、网关暂不可用、Anthropic 流式 `api_error`、OpenRouter 空响应、
+  速率增长过快）；错误码只是**包含** `request_too_large` 的错误不再误触发压缩重试。
+- `models.json` 写错改以 diagnostics 警告上报，不再只剩「Model not found」；上次压缩后积到约 12 万条
+  以上条目的会话恢复可加载。
+- bash 工具新增 `fullOutputError` / `full_output_error` 说明截断输出为何存不下来，
+  末尾是超长行的输出不再塌成 `(no output)`。
+- provider 目录：下线模型移除，Mistral 默认 `mistral-medium-latest`，Cloudflare Workers AI 默认 `glm-5.3`，
+  `ant-ling` 默认 `Ling-3.1-flash`，`qwen4-max-preview` 变 `qwen4-max`。
+- GitHub Copilot 切换思考等级不再打破受支持 Claude 5.x / GPT-6 模型的提示缓存；
+  codemode 新增图片生成与决策模型。
+
+### 默认行为变没变
+
+- 变了：设置 → 显示从单个通知开关变成四个；已有 `showCacheMissNotices` 值会迁移到四条，
+  四条默认仍然关闭。
+- 变了：pi 不再上报安装遥测（设置项、`PI_TELEMETRY` 与端点在 upstream 已删除）。PiForge 从未调用。
+- 没变：1.6.0 带来的默认模型、find 路径规则与思考等级上限。
+
 ## v0.12.4 — 界面真正双语、worker 默认没有 shell、卡死的流自己解开
 
 主题：**边缘处还在骗人。** 切英文后仍会冒出中文；编排 worker 拿到了没人授予的 shell；静默断掉的流把

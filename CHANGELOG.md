@@ -4,6 +4,34 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## v0.12.5 — Pi core 1.7.0, and the notices it split apart
+
+Theme: **the three upstream packages move 1.6.0 → 1.7.0 (over 1.6.1, which we never shipped) and one breaking change comes with them: the single `showCacheMissNotices` setting became four separate notices. PiForge renders all four, and an old client's single field still migrates to all four.**
+
+### What changed
+
+- **`pi-ai` / `pi-coding-agent` / `pi-mcp` pinned to exactly 1.7.0.** `sdk-adapter.ts` remains the only seam, so the only code change was the settings migration below.
+- **`app/api/settings`**: the snapshot now returns `notices` (`cacheMisses` / `cacheWarming` / `compactionCosts` / `reasoningDrops`, defaults filled in by `SettingsManager.getNotices()`), and PUT writes one key at a time with `setNotice()`. A request still carrying the removed `showCacheMissNotices` boolean is expanded to all four, mirroring upstream's own settings migration.
+- **`GeneralSettingsModal`**: one cache-miss switch became four notice switches, with six new dictionary keys in both languages.
+- **README**: the Pi core badge and the "swappable Pi core" line say 1.7.0.
+
+### Upstream behavior carried in by the bump
+
+- Windows: closing the console window or a terminal tab now handles `SIGHUP` and waits for `taskkill`, so bash children no longer survive the app; `Ctrl+Break` shuts down cleanly.
+- Windows: the bash tool asks `git.exe` on `PATH` for its shell instead of falling back to `System32\bash.exe` (the WSL launcher) when Git for Windows sits outside Program Files.
+- RPC mode, session loading and llama.cpp model events stop rescanning incomplete lines per chunk (quadratic → linear), and MCP servers that echo string request IDs no longer time out.
+- More transient failures are retried (Cloudflare 525, gateway unavailable, Anthropic `api_error` mid-stream, OpenRouter empty responses, rate-increase throttling); errors whose code merely contains `request_too_large` no longer trigger a bogus compact-and-retry.
+- Invalid `models.json` arrives as a diagnostics warning instead of "Model not found"; sessions with ~120k entries since the last compaction load again.
+- The bash tool reports `fullOutputError` / `full_output_error` when truncated output cannot be saved, and output ending in a very long line no longer collapses to `(no output)`.
+- Provider catalogue: retired models removed, Mistral default → `mistral-medium-latest`, Cloudflare Workers AI default → `glm-5.3`, `ant-ling` default → `Ling-3.1-flash`, `qwen4-max-preview` → `qwen4-max`.
+- GitHub Copilot keeps the prompt cache across thinking-level changes on supported Claude 5.x / GPT-6 models; codemode gains image generation and decision models.
+
+### Did default behavior change
+
+- Yes: Settings → Display shows four notice switches instead of one; an existing `showCacheMissNotices` value is migrated to all four. All four default to off, as before.
+- Yes: pi no longer reports install telemetry (setting, `PI_TELEMETRY` and the endpoint are gone upstream). PiForge never called it.
+- No: default models, the find-path rule and the thinking-level ceiling from 1.6.0 are unchanged.
+
 ## v0.12.4 — fully bilingual UI, workers without a shell, self-healing streams
 
 Theme: **the edges were still lying.** A Chinese string could survive a switch to English; an orchestrator worker inherited a shell nobody granted it; a stream that died silently kept `isStreaming` true forever and every later message was rejected until the app restarted. All three are closed, and finishing work can now leave a checkpoint or a single-file bundle behind.
