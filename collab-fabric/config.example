@@ -1,0 +1,53 @@
+# config.example — 两台机器共用一份；按 section 区分角色
+# 环境变量 FABRIC_<KEY> 可覆盖任意项，例如 FABRIC_PEER=192.168.1.20:7788
+
+[common]
+# 网络模式，只影响 bind/peer 的默认值，不改变任何代码路径
+#   local = 同一台机器两个进程（A/B 都绑 127.0.0.1）
+#   lan   = 同一局域网（绑 0.0.0.0，peer 填对方内网 IP）
+#   wan   = 跨网 / Tailscale（绑 0.0.0.0，peer 填 100.x.x.x:端口）
+mode = local
+
+# 共享上下文名
+ctx = collab-session-001
+
+# 共享 RAM 区域大小（MB）
+arena_mb = 8
+
+# 订阅等待时长（ms）：hub 上是 Condvar 超时，客户端上是服务端阻塞等待上限
+# 0 = 关闭订阅，退化为 poll_ms 轮询
+sub_ms = 10
+
+# 轮询兜底间隔（ms）：仅在 sub_ms=0 或订阅失败时使用
+poll_ms = 100
+
+# 派活超时（s）：超过仍未 done → state=failed err=TIMEOUT
+# file_aggregate 量级是毫秒，30 足够；若 B 侧要走 LLM，改 300
+deadline_s = 30
+
+# 心跳间隔（ms）与离线判定（s）
+hb_ms = 1000
+offline_s = 60
+
+# 任务类型（短标识，写进 task_state）
+task_type = file_aggregate
+
+# 输入数据文件（A 读它并写进共享 RAM）
+input_file = input.txt
+
+# A 取回结果后落盘的文件
+result_dump = result.txt
+
+[agent_a]
+node = A
+peer_node = B
+bind = 127.0.0.1:7788
+peer = 127.0.0.1:7799
+is_hub = 1
+
+[agent_b]
+node = B
+peer_node = A
+bind = 127.0.0.1:7799
+peer = 127.0.0.1:7788
+is_hub = 0
