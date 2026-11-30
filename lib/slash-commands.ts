@@ -27,6 +27,8 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
   { id: "skills", label: "/skills", insertText: "/skills ", description: "查看或调用可用 skills", kind: "command" },
   { id: "statusline", label: "/statusline", insertText: "/statusline", description: "切换底部状态栏（窗口 + 会话 + git）", kind: "command" },
   { id: "imagine", label: "/imagine", insertText: "/imagine ", description: "用生图模型生成图片（需在设置中配置生图模型）", kind: "insert" },
+  // bg-task 扩展注册的命令（设置里关掉「后台任务」后它才不存在）。
+  { id: "task", label: "/task", insertText: "/task ", description: "后台任务：/task run <cmd> | /task list | /task cancel <id>", kind: "insert" },
 ];
 
 export function getSlashTriggerQuery(value: string, caretIndex: number): string | null {

@@ -23,6 +23,7 @@ import { BrowserPanel } from "./BrowserPanel";
 import { FloatingFileViewer, type FloatingFileTarget } from "./FloatingFileViewer";
 import { GitPanel } from "./GitPanel";
 import { ProcessPanel } from "./ProcessPanel";
+import { BgTaskPanel } from "./BgTaskPanel";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentRailPanel, type AgentRailDoneEvent } from "./AgentRailPanel";
 import { HerdrPanel } from "./HerdrPanel";
@@ -421,6 +422,12 @@ export function FilePanel({
 
         {tab === "processes" && (
           <div className="h-full overflow-y-auto py-1">
+            {/* 后台任务（bg_task）在上：agent 派的活比长驻进程更常看。 */}
+            <BgTaskPanel
+              cwd={cwd}
+              active={tab === "processes"}
+              {...(onOpenFile ? { onOpenFile } : {})}
+            />
             <ProcessPanel />
           </div>
         )}
