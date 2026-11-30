@@ -99,3 +99,4 @@ tmp/
 # fast-anything: scan profiles, port crates and recorded calls (local only)
 .fast/
 /release-sizecheck/
+.pi-tasks/

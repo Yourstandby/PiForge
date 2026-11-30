@@ -11,7 +11,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "selftest": "node selftest.ts"
+    "selftest": "node selftest.ts",
+    "loadtest": "node loadtest.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.7.0"
