@@ -128,6 +128,13 @@ export class BgRunner {
 	private runningRw = 0;
 	private readonly maxRo: number;
 	private readonly tasksDir: string;
+	/**
+	 * 任务 id 的实例前缀。同一个 `.pi-tasks/` 会被多个 runner 共用（主会话 +
+	 * subagent 会话 + 另一个 pi 进程，tasksDir 都是 `<cwd>/.pi-tasks`），而 seq 是
+	 * 每个实例各自从 1 数起——只用 seq 会撞 id，后写的 meta/log 直接覆盖前面的。
+	 * 前缀 = pid + 3 位随机（base36），保证跨进程、跨实例都不重。
+	 */
+	private readonly idPrefix: string;
 	private readonly onEvent: (ev: TaskEvent) => void;
 	private readonly children = new Map<string, ChildProcess>();
 	/** 已收尾的任务 id：防止 cancel/超时后迟到的 exit 事件二次改写状态 */
@@ -137,6 +144,7 @@ export class BgRunner {
 		this.tasksDir = opts.tasksDir;
 		this.maxRo = Math.max(1, opts.maxRo ?? 4);
 		this.onEvent = opts.onEvent;
+		this.idPrefix = `${process.pid.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 		fs.mkdirSync(this.tasksDir, { recursive: true });
 	}
 
@@ -149,7 +157,7 @@ export class BgRunner {
 	}
 
 	submit(spec: TaskSpec): TaskRecord {
-		const id = String(++this.seq);
+		const id = `${this.idPrefix}-${++this.seq}`;
 		const rec: TaskRecord = {
 			id,
 			spec,
