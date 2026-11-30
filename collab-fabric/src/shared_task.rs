@@ -13,7 +13,7 @@ use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // ============================================================
 // 0. 时间 / 日志
@@ -1141,6 +1141,154 @@ impl Fabric {
 }
 
 // ============================================================
+// 10.5 一键检索匹配（UDP 广播发现，纯 std）
+// ============================================================
+//
+// 免配置互联：
+//   · 本机/局域网 —— peer = auto，双方用 UDP 广播 + loopback 互探，按节点名匹配
+//   · 跨网/Tailscale —— peer = "b-machine:7788"（MagicDNS 主机名即可，零代码）
+//
+// 探测端口按节点名散列：disc_port = base + fnv(node) % span
+// 这样同机两个进程各占一个端口，不需要 SO_REUSEADDR（std 也没有）。
+pub mod disc {
+    use super::fnv1a64;
+    use std::io;
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+    use std::time::{Duration, Instant};
+
+    pub fn port_for(node: &str, base: u16, span: u16) -> u16 {
+        let span = span.max(1);
+        base + (fnv1a64(node) % span as u64) as u16
+    }
+
+    /// 应答线程：收到 SBF1|<ctx>|<want_node> 且 want == 本节点名时，回 SBF2|<node>|<tcp_port>
+    pub fn responder(node: String, tcp_port: u16, base: u16, span: u16) -> io::Result<()> {
+        let port = port_for(&node, base, span);
+        let sock = UdpSocket::bind(("0.0.0.0", port))?;
+        let _ = sock.set_broadcast(true);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            loop {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, from)) => {
+                        let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+                        if let Some(rest) = msg.strip_prefix("SBF1|") {
+                            let mut it = rest.split('|');
+                            let _ctx = it.next().unwrap_or("");
+                            let want = it.next().unwrap_or("");
+                            if want == node {
+                                let resp = format!("SBF2|{}|{}", node, tcp_port);
+                                let _ = sock.send_to(resp.as_bytes(), from);
+                                super::log("disc", &format!("answered {} -> {}", from, resp));
+                            }
+                        }
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// 探测：广播 + loopback 两条路都试，命中后返回 "<来源IP>:<对端 tcp 端口>"
+    pub fn discover(
+        ctx: &str,
+        peer_node: &str,
+        base: u16,
+        span: u16,
+        timeout_ms: u64,
+    ) -> Option<String> {
+        let port = port_for(peer_node, base, span);
+        let sock = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+        let _ = sock.set_broadcast(true);
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
+        let probe = format!("SBF1|{}|{}", ctx, peer_node);
+        let targets = [
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::BROADCAST, port)),
+        ];
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let mut buf = [0u8; 256];
+        while Instant::now() < deadline {
+            for t in targets.iter() {
+                let _ = sock.send_to(probe.as_bytes(), t);
+            }
+            for _ in 0..2 {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, from)) => {
+                        let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+                        if let Some(rest) = msg.strip_prefix("SBF2|") {
+                            let mut it = rest.split('|');
+                            let node = it.next().unwrap_or("");
+                            let tcp_port = it.next().unwrap_or("").parse::<u16>().ok();
+                            if node == peer_node {
+                                if let Some(tp) = tcp_port {
+                                    return Some(format!("{}:{}", from.ip(), tp));
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        None
+    }
+}
+
+/// 启动本节点的发现应答线程
+pub fn start_responder(cfg: &NodeCfg, tag: &str) {
+    if !cfg.disc {
+        return;
+    }
+    let port = cfg
+        .bind
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(0);
+    match disc::responder(cfg.node.clone(), port, cfg.disc_port_base, cfg.disc_span) {
+        Ok(_) => log(
+            tag,
+            &format!(
+                "disc listen port={} (node={})",
+                disc::port_for(&cfg.node, cfg.disc_port_base, cfg.disc_span),
+                cfg.node
+            ),
+        ),
+        Err(e) => log(tag, &format!("disc bind failed: {} (忽略，回退配置值)", e)),
+    }
+}
+
+/// peer = auto 时，用广播把对端地址解析出来；否则原样返回
+pub fn resolve_peer(cfg: &mut NodeCfg, tag: &str, wait_ms: u64) -> bool {
+    if cfg.peer != "auto" {
+        return true;
+    }
+    if !cfg.disc {
+        log(tag, "peer=auto 但 disc=0，无法发现");
+        return false;
+    }
+    let t0 = Instant::now();
+    loop {
+        if let Some(p) = disc::discover(
+            &cfg.ctx,
+            &cfg.peer_node,
+            cfg.disc_port_base,
+            cfg.disc_span,
+            cfg.disc_ms.min(wait_ms.max(1)),
+        ) {
+            log(tag, &format!("discovered peer_node={} at {}", cfg.peer_node, p));
+            cfg.peer = p;
+            return true;
+        }
+        if t0.elapsed().as_millis() as u64 >= wait_ms {
+            return false;
+        }
+    }
+}
+
+// ============================================================
 // 11. 配置（config.example + env 覆盖）
 // ============================================================
 
@@ -1163,6 +1311,10 @@ pub struct NodeCfg {
     pub task_type: String,
     pub result_dump: String,
     pub linger_ms: u64,
+    pub disc: bool,
+    pub disc_port_base: u16,
+    pub disc_span: u16,
+    pub disc_ms: u64,
 }
 
 pub const HB_MARK: u8 = 0xB7;
@@ -1200,7 +1352,7 @@ impl NodeCfg {
         for k in [
             "mode", "ctx", "node", "peer_node", "bind", "peer", "arena_mb", "is_hub", "sub_ms",
             "poll_ms", "deadline_s", "hb_ms", "offline_s", "input_file", "task_type", "result_dump",
-            "linger_ms",
+            "linger_ms", "disc", "disc_port_base", "disc_span", "disc_ms",
         ] {
             if let Ok(v) = std::env::var(format!("FABRIC_{}", k.to_uppercase())) {
                 m.insert(k.to_string(), v);
@@ -1234,6 +1386,13 @@ impl NodeCfg {
             task_type: get("task_type", "file_aggregate"),
             result_dump: get("result_dump", "result.txt"),
             linger_ms: getn("linger_ms", 1000),
+            disc: m
+                .get("disc")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(true),
+            disc_port_base: getn("disc_port_base", 7800) as u16,
+            disc_span: getn("disc_span", 100) as u16,
+            disc_ms: getn("disc_ms", 1200),
         })
     }
 }

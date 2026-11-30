@@ -19,7 +19,7 @@ fn main() {
         .unwrap_or_else(|| "config.example".to_string());
     let no_result = args.iter().any(|a| a == "--no-result");
 
-    let cfg = match NodeCfg::load(&cfg_path, "agent_a") {
+    let mut cfg = match NodeCfg::load(&cfg_path, "agent_a") {
         Ok(c) => c,
         Err(e) => {
             eprintln!("agent_a: config error: {}", e);
@@ -27,6 +27,14 @@ fn main() {
         }
     };
     log("A", &format!("mode={} ctx={} node={} bind={} peer={}", cfg.mode, cfg.ctx, cfg.node, cfg.bind, cfg.peer));
+
+    // 一键检索匹配：先开应答，再按节点名探测对端（peer=auto 时）
+    start_responder(&cfg, "A");
+    if !resolve_peer(&mut cfg, "A", 8000) {
+        log("A", "peer discovery failed（检查 peer=auto / disc=1 / 防火墙）");
+        std::process::exit(10);
+    }
+    log("A", &format!("peer addr={}", cfg.peer));
 
     let node = match Node::start(cfg.clone()) {
         Ok(n) => n,
@@ -101,9 +109,7 @@ fn main() {
     let mut warn_offline = false;
     let mut last_state = ST_PENDING;
 
-    let mut events = 0u64;
     loop {
-        events += 1;
         // 订阅路径：服务端阻塞等待（事件驱动）；sub_ms=0 时降级为 poll_ms 纯轮询
         let ev = if cfg.sub_ms == 0 {
             std::thread::sleep(Duration::from_millis(cfg.poll_ms));

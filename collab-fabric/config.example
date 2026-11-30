@@ -32,22 +32,31 @@ offline_s = 60
 # 任务类型（短标识，写进 task_state）
 task_type = file_aggregate
 
+# 一键检索匹配（UDP 广播，同机/局域网有效）
+#   disc = 1 且 peer = auto → 按 peer_node 名字自动发现对端，不用填 IP
+#   跨网（Tailscale）广播不通：改填 MagicDNS 主机名，例如 peer = b-machine:7788
+disc = 1
+disc_port_base = 7800
+disc_span = 100
+disc_ms = 1200
+
 # 输入数据文件（A 读它并写进共享 RAM）
 input_file = input.txt
 
 # A 取回结果后落盘的文件
 result_dump = result.txt
 
+# peer = auto 时忽略下面的 peer 地址（由发现结果覆盖）
 [agent_a]
 node = A
 peer_node = B
 bind = 127.0.0.1:7788
-peer = 127.0.0.1:7799
+peer = auto
 is_hub = 1
 
 [agent_b]
 node = B
 peer_node = A
 bind = 127.0.0.1:7799
-peer = 127.0.0.1:7788
+peer = auto
 is_hub = 0

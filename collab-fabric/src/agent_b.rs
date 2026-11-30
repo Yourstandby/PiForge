@@ -41,7 +41,7 @@ fn main() {
         .find(|a| !a.starts_with("--"))
         .unwrap_or_else(|| "config.example".to_string());
     let no_claim = std::env::args().any(|a| a == "--no-claim");
-    let cfg = match NodeCfg::load(&cfg_path, "agent_b") {
+    let mut cfg = match NodeCfg::load(&cfg_path, "agent_b") {
         Ok(c) => c,
         Err(e) => {
             eprintln!("agent_b: config error: {}", e);
@@ -49,6 +49,13 @@ fn main() {
         }
     };
     log("B", &format!("mode={} ctx={} node={} bind={} peer={}", cfg.mode, cfg.ctx, cfg.node, cfg.bind, cfg.peer));
+
+    start_responder(&cfg, "B");
+    if !resolve_peer(&mut cfg, "B", 12000) {
+        log("B", "peer discovery failed（检查 peer=auto / disc=1 / 防火墙）");
+        std::process::exit(10);
+    }
+    log("B", &format!("peer addr={}", cfg.peer));
 
     let node = match Node::start(cfg.clone()) {
         Ok(n) => n,
