@@ -270,7 +270,17 @@ export interface AgentHostMethods {
   };
   "agent.keepAlive": {
     params: { sessionId: string };
-    result: { ok: true };
+    /**
+     * streamSeq / lastDeliveredSeq / running 是订阅体检用的：客户端拿它们和
+     * 「自己真正收到的最后一条」对比，就能发现订阅已被 host 摘掉（或水位虚高）
+     * 并就地重建。老 host 不回这几个字段时按"无法判断"处理。
+     */
+    result: {
+      ok: true;
+      streamSeq?: number;
+      lastDeliveredSeq?: number;
+      running?: boolean;
+    };
   };
   "agent.destroy": {
     params: { sessionId: string };

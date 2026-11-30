@@ -45,6 +45,7 @@ import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
 import { isCodemodeMaxWorkers, isCodemodeMode } from "../lib/desktop-settings.ts";
 import { applyCodemodeWorkerPool, formatCodemodeWorkerPoolLine } from "./codemode-worker-pool.ts";
 import {
+  getSessionStreamState,
   subscribeSessionStream,
   type SessionSubscription,
   type StreamEvent,
@@ -429,7 +430,15 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       topic: "agent.event",
       payload: { sessionId: subscription.sessionId, event },
     });
-    if (!ok) removeAgentSubscription(subscription.id);
+    if (ok) return;
+    // 投递失败（对端管道半死 / 背压超限）：先摘订阅，再抛错。
+    //
+    // 抛错是关键：session-events 的 deliverTo 只有在 deliver 抛错时才不会推进
+    // lastDeliveredSeq。原先这里静默返回，host 会把「写进死 socket」算成已送达，
+    // 水位虚高 —— 之后的订阅从那个水位续发，浏览器永远等不到首个 token，只有
+    // 刷新（从磁盘重载 transcript）才看得见内容。
+    removeAgentSubscription(subscription.id);
+    throw new Error("agent event delivery failed");
   }
 
   function failLtm(
@@ -1317,8 +1326,18 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
           return;
         }
-        getRpcSession(sessionId)?.keepAlive();
-        result(state, frame.id, { ok: true });
+        const session = getRpcSession(sessionId);
+        session?.keepAlive();
+        // 顺带回传流的两条水位：客户端拿它和自己「真正收到的最后一条」对比，
+        // 就能发现订阅其实已被 host 摘掉（或水位虚高）并就地重建。心跳是本机
+        // IPC，多两个数字不增加成本。
+        const stream = getSessionStreamState(sessionId);
+        result(state, frame.id, {
+          ok: true,
+          streamSeq: stream?.seq ?? 0,
+          lastDeliveredSeq: stream?.lastDeliveredSeq ?? 0,
+          running: Boolean(session?.inner.isStreaming),
+        });
         return;
       }
       case "agent.destroy": {

@@ -84,7 +84,11 @@ function deliverTo(
       stream.lastDeliveredAt = Date.now();
     }
   } catch {
-    // A dead subscriber must not take the stream down.
+    // A dead subscriber must not take the stream down — and it must not move
+    // the watermark either: `deliver` throwing means those bytes never left
+    // this process. The counter above only runs after a successful call, so
+    // throwing (instead of silently returning false) is what keeps a dead
+    // socket from poisoning `lastDeliveredSeq`.
     stream.listeners.delete(id);
   }
 }
@@ -136,6 +140,25 @@ export function hasSessionStream(sessionId: string): boolean {
 export function getSessionStreamSeq(sessionId: string): number | null {
   const stream = streams.get(sessionId);
   return stream ? stream.seq : null;
+}
+
+/**
+ * 流的两条水位，供 keepAlive 体检用。
+ *
+ * - `seq`：host 已经产生的最后一条事件序号（与有没有人订阅无关）。
+ * - `lastDeliveredSeq`：host 认为已经交给某个订阅的最后一条。
+ *
+ * 浏览器的 "我真正收到的最后一条" 与这两个值一比，就能判断 is 是
+ * "host 没产出" / "产出了但投递链路断了" / "投递水位虚高"。
+ */
+export interface SessionStreamState {
+  seq: number;
+  lastDeliveredSeq: number;
+}
+
+export function getSessionStreamState(sessionId: string): SessionStreamState | null {
+  const stream = streams.get(sessionId);
+  return stream ? { seq: stream.seq, lastDeliveredSeq: stream.lastDeliveredSeq } : null;
 }
 
 /**

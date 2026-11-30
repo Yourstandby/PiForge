@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   attachSessionStream,
   getSessionStreamSeq,
+  getSessionStreamState,
   resetSessionStreamsForTest,
   subscribeSessionStream,
   type StreamEvent,
@@ -124,4 +125,34 @@ test("attach is idempotent and destroy removes the stream", () => {
   fake.destroy();
   assert.equal(getSessionStreamSeq("s1"), null);
   assert.equal(subscribeSessionStream("s1", undefined, () => {}), null);
+});
+
+test("投递失败（死 socket）不推进水位，新订阅仍能补回那一条", () => {
+  const fake = createSource();
+  attachSessionStream(fake.source);
+  fake.emit({ type: "one" });
+  fake.emit({ type: "two" });
+
+  const seen: number[] = [];
+  const dead = subscribeSessionStream("s1", undefined, (event, seq) => {
+    if (event.type === "two") throw new Error("dead socket");
+    seen.push(seq);
+  });
+  assert.ok(dead);
+  dead.activate();
+  assert.deepEqual(seen, [1], "one 送达，two 抛错");
+  // 水位停在 1：否则下一轮订阅从 2 之后续发，「two」被永久跳过 ——
+  // 界面表现就是永远等首个 token，只有刷新才看得见内容。
+  assert.deepEqual(getSessionStreamState("s1"), { seq: 2, lastDeliveredSeq: 1 });
+
+  const resumed: number[] = [];
+  const next = subscribeSessionStream("s1", undefined, (_event, seq) => resumed.push(seq));
+  assert.ok(next);
+  next.activate();
+  assert.deepEqual(resumed, [2], "只补回真正没送达的那条");
+  next.unsubscribe();
+});
+
+test("getSessionStreamState 对未挂载的会话返回 null", () => {
+  assert.equal(getSessionStreamState("nope"), null);
 });
