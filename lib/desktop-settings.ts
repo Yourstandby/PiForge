@@ -127,6 +127,11 @@ export interface DesktopSettings {
    * 关：三者一起关掉（不声明工具才真省 token）。改动从新会话起生效。
    */
   planProgressEnabled?: boolean;
+  /**
+   * 后台任务工具（默认开）：bg_task 派活、bg_status 查状态、/task 命令。
+   * 关掉时整个扩展不注册（工具 schema + 提示词一起消失）。改动从新会话起生效。
+   */
+  bgTaskEnabled?: boolean;
   /** 当前生效的场景档案（默认 normal）。 */
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
@@ -248,6 +253,10 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.planProgressEnabled === "boolean") {
     result.planProgressEnabled = obj.planProgressEnabled;
   }
+  // 默认开：不写就是 undefined，读取侧按 true 处理。
+  if (typeof obj.bgTaskEnabled === "boolean") {
+    result.bgTaskEnabled = obj.bgTaskEnabled;
+  }
   if (isSceneName(obj.activeScene)) result.activeScene = obj.activeScene;
   const sceneProfiles = mergeSceneProfiles(obj.sceneProfiles);
   if (sceneProfiles) result.sceneProfiles = sceneProfiles;
@@ -317,6 +326,7 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
     "contextFilesEnabled",
     "handoffEnabled",
     "planProgressEnabled",
+    "bgTaskEnabled",
   ] as const) {
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       return `${key} must be a boolean`;
