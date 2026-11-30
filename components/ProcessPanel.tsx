@@ -55,6 +55,7 @@ const EXIT_REASON_LABEL_KEYS: Record<ManagedProcessExitReason, TranslationKey> =
   natural: "process.exitReason.natural",
   stopped: "process.exitReason.stopped",
   crashed: "process.exitReason.crashed",
+  killed: "process.exitReason.killed",
   "cleanup-failed": "process.exitReason.cleanupFailed",
 };
 

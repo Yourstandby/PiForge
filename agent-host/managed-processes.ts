@@ -59,6 +59,12 @@ interface ManagedProcessEntry {
   logsBaseIndex: number;
   /** Total lines ever observed. */
   logLineCount: number;
+  /**
+   * Did anything ever reach stderr? Windows `taskkill /F` kills with code 1 and
+   * no signal, so "no output at all" is the only evidence separating an
+   * external kill from a crash (see `statusAfterExit`).
+   */
+  sawErrorOutput: boolean;
   child: ChildProcess | null;
 }
 
@@ -293,7 +299,9 @@ function spawnChild(entry: ManagedProcessEntry): void {
   });
   child.stderr?.on("data", (data: Buffer | string) => {
     if (!isCurrent()) return;
-    pushLog(entry, data.toString());
+    const text = data.toString();
+    if (text.trim().length > 0) entry.sawErrorOutput = true;
+    pushLog(entry, text);
   });
   child.on("error", (error) => {
     if (!isCurrent()) return;
@@ -317,7 +325,10 @@ function spawnChild(entry: ManagedProcessEntry): void {
       transition(entry, "stopped");
       entry.exitReason = "stopped";
     } else if (!isTerminalStatus(entry.status)) {
-      const next = statusAfterExit(entry.status, code, signal);
+      const next = statusAfterExit(entry.status, code, signal, {
+        platform: process.platform,
+        errorOutput: entry.sawErrorOutput,
+      });
       transition(entry, next.status);
       entry.exitReason = next.exitReason;
     }
@@ -371,6 +382,7 @@ export function startManagedProcess(
     logs: [],
     logsBaseIndex: 0,
     logLineCount: 0,
+    sawErrorOutput: false,
     child: null,
   };
 
