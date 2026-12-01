@@ -50,6 +50,8 @@ export interface FabricRemoteRunner {
     tools: readonly string[];
     input: Buffer | null;
     signal: AbortSignal;
+    /** 真实里程碑：跑的过程中调它，宿主按 2 秒节流再推给发起方。 */
+    onProgress: (text: string) => void;
   }): Promise<{
     summary: string;
     files?: string[];
@@ -378,6 +380,13 @@ export class FabricDispatcher {
       );
       return;
     }
+    if (frame.type === "task_progress") {
+      this.advance(taskId, {
+        progress: typeof frame.text === "string" ? frame.text.slice(0, 200) : "",
+        progressAt: this.now(),
+      });
+      return;
+    }
     if (frame.type === "task_failed") {
       this.outbound.update(
         taskId,
@@ -507,6 +516,19 @@ export class FabricDispatcher {
     void (async () => {
       try {
         const input = inputRef ? this.artifacts.read(inputRef) : null;
+        let lastProgressAt = 0;
+        let lastProgressText = "";
+        const onProgress = (text: string) => {
+          const value = text.trim().slice(0, 200);
+          if (!value || value === lastProgressText) return;
+          const now = this.now();
+          // 节流 2 秒：进度是控制帧，不是日志流；两条之间太密只会挤占心跳。
+          if (lastProgressAt !== 0 && now - lastProgressAt < FABRIC_PROGRESS_THROTTLE_MS) return;
+          lastProgressAt = now;
+          lastProgressText = value;
+          this.inbound.update(taskId, { progress: value, progressAt: now }, now);
+          this.options.notify?.(record.peerId, { type: "task_progress", taskId, text: value });
+        };
         const result = await runner.run({
           taskId,
           prompt,
@@ -515,6 +537,7 @@ export class FabricDispatcher {
           tools,
           input,
           signal: controller.signal,
+          onProgress,
         });
         const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
         const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
@@ -633,6 +656,9 @@ export class FabricDispatcher {
     };
   }
 }
+
+/** 进度推送节流窗口：2 秒一条够看了，再密就是把控制帧当日志刷。 */
+export const FABRIC_PROGRESS_THROTTLE_MS = 2_000;
 
 export class FabricDispatchError extends Error {
   code: string;

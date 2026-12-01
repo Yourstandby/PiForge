@@ -62,6 +62,7 @@ test("git 仓库：在 worktree 里跑，diff 含改动，清理后目录消失"
       tools: [],
       input: null,
       signal: new AbortController().signal,
+      onProgress: () => undefined,
     });
     const diff = result.diff?.toString("utf8") ?? "";
     assert.match(diff, /a\.txt/);

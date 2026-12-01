@@ -44,6 +44,7 @@ test("没有工作区提供者就拒绝执行：绝不在用户当前目录跑�
           tools: [],
           input: null,
           signal: new AbortController().signal,
+          onProgress: () => undefined,
         }),
       /E_UNSUPPORTED/,
     );
@@ -71,6 +72,7 @@ test("工具集只来自档位：对端申请什么都不加", async () => {
       tools: ["bash", "edit"],
       input: null,
       signal: new AbortController().signal,
+      onProgress: () => undefined,
     });
     assert.deepEqual(seen[0].tools, ["find", "grep", "ls", "read"]);
     assert.ok(seen[0].cwd.includes("bbbbbbbbbbbbbbbb"));

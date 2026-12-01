@@ -40,6 +40,8 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     diffRef: null,
     workspaceHint: "",
     summary: "",
+    progress: "",
+    progressAt: null,
     files: [],
     exitCode: null,
     error: null,

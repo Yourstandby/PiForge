@@ -85,6 +85,7 @@ export function createSubagentRunner(
         throw new Error("E_UNSUPPORTED: no workspace provider (remote task would run in the local cwd)");
       }
       const workspace = await prepare({ taskId: input.taskId, hint: input.workspaceHint });
+      input.onProgress("已在隔离工作区就绪");
       try {
         const task = [
           input.prompt,
@@ -94,6 +95,7 @@ export function createSubagentRunner(
           "结束时用不超过 8 行说明：做了什么、改了哪些文件、有没有风险。",
         ].join("\n");
         const spawn = options.spawn ?? defaultSpawn();
+        input.onProgress("子会话开始执行");
         const result = await spawn({
           name: `fabric-${input.taskId.slice(0, 8)}`,
           task,
@@ -104,6 +106,7 @@ export function createSubagentRunner(
         if (!result.ok) {
           throw new Error(result.error || "remote session failed");
         }
+        input.onProgress("正在收集改动与结论");
         // 先取 diff 再清理工作区（cleanup 会删掉 worktree）。
         const diff = workspace.diff ? await workspace.diff().catch(() => null) : null;
         return {

@@ -48,6 +48,9 @@ export interface FabricTaskRowView {
   /** 已经超过 deadline 但还没对账：面板要显示「等对账」而不是「失败」。 */
   overdue: boolean;
   summary: string;
+  /** running 期间的最近进度（终态后保留最后一次）。 */
+  progress: string;
+  progressLabel: string;
   files: string[];
   updatedAt: number;
   updatedLabel: string;
@@ -141,6 +144,11 @@ export function buildTaskRows(tasks: readonly TaskRecord[], now = Date.now()): F
         remainingMs,
         overdue: !terminal && now > task.deadlineAt,
         summary: task.summary,
+        progress: task.progress,
+        progressLabel:
+          task.progress && !terminal && task.progressAt !== null
+            ? `${task.progress} · ${formatRelative(task.progressAt, now)}`
+            : task.progress,
         files: [...task.files],
         updatedAt: task.updatedAt,
         updatedLabel: formatRelative(task.updatedAt, now),

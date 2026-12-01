@@ -150,6 +150,9 @@ export interface TaskRecord {
   diffRef: ArtifactRef | null;
   workspaceHint: string;
   summary: string;
+  /** 最近一次进度说明（running 期间有用；终态后保留最后一次）。 */
+  progress: string;
+  progressAt: number | null;
   files: string[];
   exitCode: number | null;
   error: string | null;
@@ -241,6 +244,8 @@ function validate(record: unknown): TaskRecord {
     diffRef: isArtifactRef(record.diffRef) ? (record.diffRef as ArtifactRef) : null,
     workspaceHint: typeof record.workspaceHint === "string" ? record.workspaceHint : "",
     summary: typeof record.summary === "string" ? record.summary.slice(0, 2_000) : "",
+    progress: typeof record.progress === "string" ? record.progress.slice(0, 200) : "",
+    progressAt: typeof record.progressAt === "number" ? record.progressAt : null,
     files: Array.isArray(record.files)
       ? record.files.filter((item): item is string => typeof item === "string").slice(0, 200)
       : [],
@@ -290,6 +295,8 @@ export class TaskLedger {
       diffRef: null,
       workspaceHint: input.workspaceHint ?? "",
       summary: "",
+      progress: "",
+      progressAt: null,
       files: [],
       exitCode: null,
       error: null,

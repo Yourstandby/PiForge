@@ -32,6 +32,8 @@ interface TaskRow {
   remainingMs: number | null;
   overdue: boolean;
   summary: string;
+  progress: string;
+  progressLabel: string;
   files: string[];
   updatedLabel: string;
 }
@@ -396,6 +398,11 @@ export function FabricPanel() {
               <span className="ml-auto text-ink-faint">{task.updatedLabel}</span>
             </div>
             {task.summary && <p className="mt-0.5 text-ink">{task.summary}</p>}
+            {task.progress && (
+              <p className="mt-0.5 text-ink-muted">
+                {t("fabric.progress")}: {task.progressLabel}
+              </p>
+            )}
             {task.files.length > 0 && (
               <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>
             )}
