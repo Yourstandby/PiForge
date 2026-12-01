@@ -239,13 +239,22 @@ export class FabricService {
 
   snapshot(): {
     nodeId: string;
+    /** 本机公钥：配对时对方要抄的就是它（公钥本来就不是秘密）。 */
+    publicKey: string;
+    displayName: string;
     port: number;
     peers: FabricPeer[];
     loads: ReturnType<FabricDispatcher["snapshot"]>["loads"];
     tasks: ReturnType<FabricDispatcher["snapshot"]>["tasks"];
   } {
     const snap = this.dispatcher.snapshot();
-    return { nodeId: this.identity.nodeId, port: this.port, ...snap };
+    return {
+      nodeId: this.identity.nodeId,
+      publicKey: this.identity.publicKey,
+      displayName: this.displayName(),
+      port: this.port,
+      ...snap,
+    };
   }
 
   async dispatch(input: SubmitInput): Promise<Awaited<ReturnType<FabricDispatcher["submit"]>>> {

@@ -38,6 +38,8 @@ interface TaskRow {
 
 interface FabricPayload {
   nodeId: string;
+  publicKey: string;
+  displayName: string;
   port: number;
   peers: PeerRow[];
   tasks: TaskRow[];
@@ -50,6 +52,7 @@ export function FabricPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [pair, setPair] = useState({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" });
 
   const load = useCallback(async () => {
     try {
@@ -133,6 +136,83 @@ export function FabricPanel() {
       {data && data.peers.length === 0 && (
         <p className="text-ink-muted">{t("fabric.empty")}</p>
       )}
+
+      <details className="rounded border border-gray-200 px-2 py-1.5" open={(data?.peers.length ?? 0) === 0}>
+        <summary className="cursor-pointer font-medium text-ink">{t("fabric.pair")}</summary>
+        <p className="mt-1 text-ink-muted">{t("fabric.pairHint")}</p>
+        {data && (
+          <p className="mt-1 break-all text-ink-faint">
+            {t("fabric.self")}: {data.displayName} · #{data.nodeId} · {t("fabric.port")} {data.port}
+          </p>
+        )}
+        {data?.publicKey && (
+          <textarea
+            readOnly
+            value={data.publicKey}
+            rows={2}
+            aria-label={t("fabric.pairPublicKey")}
+            className="mt-1 w-full resize-none rounded border border-gray-200 bg-[#F5F5F7] px-1.5 py-1 font-mono text-[10px]"
+          />
+        )}
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          <input
+            value={pair.name}
+            onChange={(event) => setPair({ ...pair, name: event.target.value })}
+            placeholder={t("fabric.pairName")}
+            className="rounded border border-gray-200 px-1.5 py-1"
+          />
+          <input
+            value={pair.address}
+            onChange={(event) => setPair({ ...pair, address: event.target.value })}
+            placeholder={t("fabric.pairAddress")}
+            className="rounded border border-gray-200 px-1.5 py-1"
+          />
+          <input
+            value={pair.nodeId}
+            onChange={(event) => setPair({ ...pair, nodeId: event.target.value })}
+            placeholder={t("fabric.pairNodeId")}
+            className="col-span-2 rounded border border-gray-200 px-1.5 py-1"
+          />
+          <textarea
+            value={pair.publicKey}
+            onChange={(event) => setPair({ ...pair, publicKey: event.target.value })}
+            placeholder={t("fabric.pairPublicKey")}
+            rows={2}
+            className="col-span-2 resize-none rounded border border-gray-200 px-1.5 py-1 font-mono text-[10px]"
+          />
+          <input
+            value={pair.port}
+            onChange={(event) => setPair({ ...pair, port: event.target.value })}
+            placeholder={t("fabric.port")}
+            className="rounded border border-gray-200 px-1.5 py-1"
+          />
+          <input
+            value={pair.sas}
+            onChange={(event) => setPair({ ...pair, sas: event.target.value })}
+            placeholder={t("fabric.pairSas")}
+            className="rounded border border-gray-200 px-1.5 py-1"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void act("fabric.pair", {
+              nodeId: pair.nodeId,
+              publicKey: pair.publicKey,
+              name: pair.name || pair.address,
+              address: pair.address,
+              port: Number(pair.port),
+              // 新配对默认只读：要给 bash 必须重新配对一次，不能悄悄继承。
+              grants: "read-only",
+              ...(pair.sas ? { sas: pair.sas } : {}),
+            }).then(() => setPair({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" }));
+          }}
+          disabled={busy !== null || !pair.nodeId || !pair.publicKey || !pair.address}
+          className="mt-1 rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
+        >
+          {busy === "fabric.pair" ? t("fabric.pairing") : t("fabric.pairConfirm")}
+        </button>
+      </details>
 
       {data?.peers.map((peer) => (
         <div key={peer.nodeId} className="rounded border border-gray-200 bg-white/60 px-2 py-1.5">

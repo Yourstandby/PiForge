@@ -33,6 +33,8 @@ export async function GET(req: Request) {
 async function fabricSnapshot() {
   const raw = (await getAgentHostClient().call("fabric.snapshot", {})) as {
     nodeId?: string;
+    publicKey?: string;
+    displayName?: string;
     port?: number;
     peers?: never[];
     loads?: never[];
@@ -42,6 +44,8 @@ async function fabricSnapshot() {
   const tasks = buildTaskRows(raw.tasks ?? []);
   return {
     nodeId: raw.nodeId ?? "",
+    publicKey: raw.publicKey ?? "",
+    displayName: raw.displayName ?? "",
     port: raw.port ?? 0,
     peers,
     tasks,
@@ -105,6 +109,20 @@ export async function POST(req: Request) {
       }
       case "fabric.sweep": {
         const result = await client.call("fabric.sweep", {});
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.pair": {
+        // 配对：另一端把自己的 nodeId / 公钥 / 地址显示在同一个面板里，这边抄过来 +
+        // 核对两端相同的 6 位对照码。确认前不写任何持久化状态。
+        const result = await client.call("fabric.pair", {
+          nodeId: String(body.nodeId ?? "").trim(),
+          publicKey: String(body.publicKey ?? "").trim(),
+          name: String(body.name ?? "").trim(),
+          address: String(body.address ?? "").trim(),
+          port: Number(body.port ?? 0),
+          grants: String(body.grants ?? "read-only"),
+          ...(typeof body.sas === "string" ? { sas: body.sas.trim() } : {}),
+        });
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
       }
       case "fabric.unpair": {

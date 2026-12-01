@@ -175,3 +175,57 @@ test("不带 ?fabric=1 时响应形状一个字都不变（老客户端不受影
   }
 });
 
+
+test("POST /api/fleet action=fabric.pair 映射到 host 方法，且默认只读档位", async () => {
+  const client = stubClient(() => ({ peer: { nodeId: "0123456789abcdef" }, sas: "123456" }));
+  try {
+    const response = await POST(
+      new Request("http://localhost/api/fleet", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost" },
+        body: JSON.stringify({
+          action: "fabric.pair",
+          nodeId: "0123456789abcdef",
+          publicKey: "AAA=",
+          name: "机-B",
+          address: "192.168.1.20",
+          port: 7788,
+          sas: "123456",
+        }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    const call = client.calls.find((entry) => entry.method === "fabric.pair");
+    assert.ok(call, "应该调用 fabric.pair");
+    assert.equal(call.params.nodeId, "0123456789abcdef");
+    assert.equal(call.params.port, 7788);
+    assert.equal(call.params.sas, "123456");
+    assert.equal(call.params.grants, "read-only");
+  } finally {
+    client.restore();
+  }
+});
+
+test("GET fabric 视图带出本机身份（对方要抄的 nodeId 与公钥）", async () => {
+  const client = stubClient((method) => {
+    if (method === "fleet.list") return { profiles: [], agents: [] };
+    return {
+      nodeId: "0123456789abcdef",
+      publicKey: "PUBLIC_KEY_BASE64",
+      displayName: "PC-1-012345",
+      port: 7788,
+      peers: [],
+      loads: [],
+      tasks: [],
+    };
+  });
+  try {
+    const response = await GET(new Request("http://localhost/api/fleet?fabric=1"));
+    const body = (await response.json()) as { fabric: Record<string, unknown> };
+    assert.equal(body.fabric.publicKey, "PUBLIC_KEY_BASE64");
+    assert.equal(body.fabric.displayName, "PC-1-012345");
+  } finally {
+    client.restore();
+  }
+});
+
