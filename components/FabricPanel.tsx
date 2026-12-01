@@ -154,6 +154,8 @@ export function FabricPanel() {
   const [manual, setManual] = useState({ address: "", port: "7788" });
   const [targetInput, setTargetInput] = useState("");
   const [pin, setPin] = useState<string | null>(null);
+  /** 取消配对要按两次：这是面板里唯一不可撤销的动作（撤销 = 重新配对）。 */
+  const [armedUnpair, setArmedUnpair] = useState<string | null>(null);
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<{
@@ -305,7 +307,7 @@ export function FabricPanel() {
           className="flex items-center gap-1.5 rounded-full border border-gray-200 px-1.5 py-0.5 hover:bg-[#ECECEF]"
         >
           {data ? <AvatarBubble nodeId={data.nodeId} size={22} /> : <Radar size={16} />}
-          <span className="text-ink">#{data ? data.nodeId.slice(0, 4) : "----"}</span>
+          <span className="text-ink">#{data ? data.nodeId.slice(0, 6) : "------"}</span>
           <Radar size={13} className="text-accent" />
         </button>
         {summary && (
@@ -521,7 +523,7 @@ export function FabricPanel() {
                 <div key={outgoing.nodeId} className="flex items-center gap-2 py-0.5">
                   <AvatarBubble nodeId={outgoing.nodeId} size={20} />
                   <span className="text-ink">
-                    {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 4))}
+                    {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 6))}
                   </span>
                 </div>
               ))}
@@ -542,7 +544,7 @@ export function FabricPanel() {
             <AvatarBubble nodeId={incoming.nodeId} size={80} />
             <AvatarBubble nodeId={data.nodeId} size={80} />
             <span className="font-medium text-ink">
-              {t("fabric.pairIncoming").replace("{name}", `#${incoming.nodeId.slice(0, 4)}`)}
+              {t("fabric.pairIncoming").replace("{name}", `#${incoming.nodeId.slice(0, 6)}`)}
             </span>
             <span className="text-ink-faint">{t("fabric.avatarCheckHint")}</span>
           </div>
@@ -597,7 +599,7 @@ export function FabricPanel() {
         <div key={outgoing.nodeId} className="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-white/50 px-2 py-1.5">
           <AvatarBubble nodeId={outgoing.nodeId} size={24} />
           <span className="font-medium text-ink">
-            {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 4))}
+            {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 6))}
           </span>
           <span className="text-ink-muted">
             {outgoing.address}
@@ -617,7 +619,6 @@ export function FabricPanel() {
             )}
             <span className="font-medium">{peer.name}</span>
             <span className="text-ink-faint">#{peer.shortId}</span>
-            <span className="text-ink-muted">{peer.endpoint}</span>
             {peer.queueDepth !== null && peer.queueDepth > 0 && (
               <span className="text-[#9A6B1F]">{t("fabric.busy").replace("{n}", String(peer.queueDepth))}</span>
             )}
@@ -631,24 +632,38 @@ export function FabricPanel() {
               }`}
             >
               {pin === peer.nodeId ? <Pin size={12} /> : <PinOff size={12} />}
-              {pin === peer.nodeId ? t("fabric.unpin") : t("fabric.pin")}
             </button>
             <button
               type="button"
-              onClick={() => void act("fabric.unpair", { nodeId: peer.nodeId })}
+              // 第一次只「武装」按钮，第二次才真断：误点一下就得重新配对，代价太大。
+              onClick={() => {
+                if (armedUnpair === peer.nodeId) {
+                  setArmedUnpair(null);
+                  void act("fabric.unpair", { nodeId: peer.nodeId });
+                  return;
+                }
+                setArmedUnpair(peer.nodeId);
+              }}
               disabled={busy !== null}
-              title={t("fabric.unpairHint")}
-              className="flex items-center gap-1 rounded px-1 text-ink-faint hover:text-[#B0443C] disabled:opacity-50"
+              title={armedUnpair === peer.nodeId ? t("fabric.confirmUnpair") : t("fabric.unpairHint")}
+              aria-label={t("fabric.unpair")}
+              className={`flex items-center gap-1 rounded px-1 disabled:opacity-50 ${
+                armedUnpair === peer.nodeId ? "bg-[#B0443C] text-white" : "text-ink-faint hover:text-[#B0443C]"
+              }`}
             >
               <Trash2 size={12} />
-              {t("fabric.unpair")}
+              {armedUnpair === peer.nodeId ? t("fabric.confirmUnpair") : null}
             </button>
           </div>
           <div className="mt-0.5 flex flex-wrap gap-x-3 text-ink-muted">
+            <span className={peer.online ? "text-[#2F7A55]" : "text-ink-faint"}>
+              {peer.online ? t("fabric.online") : t("fabric.offline")}
+            </span>
+            <span title={peer.endpoint}>{peer.endpoint}</span>
             <span>{peer.grantsLabel}</span>
             {peer.labels.length > 0 && <span>{t("fabric.labels")}: {peer.labels.join(", ")}</span>}
             {peer.appVersion && <span>v{peer.appVersion}</span>}
-            <span>{t("fabric.lastSeen")}: {peer.lastSeen}</span>
+            {!peer.online && <span>{t("fabric.lastSeen")}: {peer.lastSeen}</span>}
           </div>
         </div>
       ))}
