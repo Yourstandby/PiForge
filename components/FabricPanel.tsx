@@ -613,9 +613,9 @@ export function FabricPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <AvatarBubble nodeId={peer.nodeId} size={24} />
             {peer.online ? (
-              <Wifi size={13} className="text-[#2F7A55]" aria-label={t("fabric.online")} />
+              <Wifi size={13} className="text-[#2F7A55]" aria-hidden="true" />
             ) : (
-              <WifiOff size={13} className="text-[#9CA3AF]" aria-label={t("fabric.offline")} />
+              <WifiOff size={13} className="text-[#9CA3AF]" aria-hidden="true" />
             )}
             <span className="font-medium">{peer.name}</span>
             <span className="text-ink-faint">#{peer.shortId}</span>
