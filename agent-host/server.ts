@@ -179,10 +179,10 @@ import {
 } from "./custom-providers.ts";
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
-import { FabricService } from "./fabric/fabric-service.ts";
+import { FabricService } from "../packages/fabric/src/fabric-service.ts";
 import { setFabricDispatch } from "./desktop-fabric-extension.ts";
-import { createSubagentRunner } from "./fabric/fabric-runner.ts";
-import { createGitWorktreeProvider } from "./fabric/fabric-worktree.ts";
+import { createSubagentRunner } from "../packages/fabric/src/fabric-runner.ts";
+import { createGitWorktreeProvider } from "../packages/fabric/src/fabric-worktree.ts";
 import {
   initPlugins,
   listPlugins,

@@ -9,7 +9,7 @@ import {
   FABRIC_GRANTS,
   type FabricGrant,
   type FabricPeer,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 import { isTerminalState, type TaskRecord } from "./dispatch.ts";
 import type { PeerLoad } from "./dispatcher.ts";
 

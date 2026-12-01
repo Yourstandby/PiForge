@@ -40,7 +40,7 @@
   },
   "scripts": {
     "dev": "npm run build:agent-host && node scripts/dev.mjs",
-    "fabric": "node agent-host/fabric/daemon.ts",
+    "fabric": "node packages/fabric/src/daemon.ts",
   "fabric:e2e": "node scripts/fabric-e2e.mjs",
   "build": "npm run build:static",
     "build:static": "node scripts/next-build.mjs",

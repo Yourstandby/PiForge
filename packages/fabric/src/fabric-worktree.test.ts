@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
+  cleanGitEnv,
   createGitWorktreeProvider,
   describeWorkspace,
   ensureRepoForUrl,
@@ -16,12 +17,12 @@ import { createSubagentRunner } from "./fabric-runner.ts";
 
 function initRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "pi-fabric-repo-"));
-  execFileSync("git", ["init", "-q", repo], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "config", "user.email", "t@example.com"], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "config", "user.name", "t"], { windowsHide: true });
+  execFileSync("git", ["init", "-q", repo], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "config", "user.email", "t@example.com"], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "config", "user.name", "t"], { windowsHide: true, env: cleanGitEnv() });
   writeFileSync(join(repo, "a.txt"), "one\n", "utf8");
-  execFileSync("git", ["-C", repo, "add", "-A"], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "commit", "-qm", "init"], { windowsHide: true });
+  execFileSync("git", ["-C", repo, "add", "-A"], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "commit", "-qm", "init"], { windowsHide: true, env: cleanGitEnv() });
   return repo;
 }
 
@@ -90,8 +91,8 @@ test("describeWorkspace：有 origin 用远端 URL，没有就退回仓库根路
   try {
     const described = await describeWorkspace(repo);
     assert.equal(described.toLowerCase().endsWith(basename(repo).toLowerCase()), true);
-    execFileSync("git", ["init", "-q", "--bare", bare], { windowsHide: true });
-    execFileSync("git", ["-C", repo, "remote", "add", "origin", bare], { windowsHide: true });
+    execFileSync("git", ["init", "-q", "--bare", bare], { windowsHide: true, env: cleanGitEnv() });
+    execFileSync("git", ["-C", repo, "remote", "add", "origin", bare], { windowsHide: true, env: cleanGitEnv() });
     assert.equal(await describeWorkspace(repo), bare);
     assert.equal(isGitUrl("git@github.com:a/b.git"), true);
     assert.equal(isGitUrl("https://example.com/a/b.git"), true);

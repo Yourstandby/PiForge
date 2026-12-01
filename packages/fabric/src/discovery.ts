@@ -10,7 +10,7 @@ import {
   FABRIC_CTX_MAX_CHARS,
   FABRIC_PROTOCOL_VERSION,
   checkProtocolVersion,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 
 export const DISC_PORT_BASE = 7_800;
 export const DISC_SPAN = 100;

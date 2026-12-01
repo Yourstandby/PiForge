@@ -17,7 +17,7 @@ import {
   progressNote,
   type FabricGrant,
   type FabricProgressNote,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 import type { FabricRemoteRunner } from "./dispatcher.ts";
 
 export interface FabricSpawnInput {
@@ -134,7 +134,7 @@ export function createSubagentRunner(
 /** 默认执行器：动态 import，避免 fabric 模块把 Pi SDK 拖进任何冷启动路径。 */
 function defaultSpawn() {
   return async (input: FabricSpawnInput): Promise<FabricSpawnResult> => {
-    const { spawnSubagent } = await import("../subagents.ts");
+    const { spawnSubagent } = await import("../../../agent-host/subagents.ts");
     const result = await spawnSubagent({
       name: input.name,
       task: input.task,

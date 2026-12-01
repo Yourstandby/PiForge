@@ -9,8 +9,8 @@ import { Type } from "typebox";
 import { registerDomainAction } from "./domain-tools.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { FABRIC_DISPATCH_TOOL_NAME } from "./aux-tool-names.ts";
-import type { SubmitInput, SubmitResult } from "./fabric/dispatcher.ts";
-import { describeWorkspace } from "./fabric/fabric-worktree.ts";
+import type { SubmitInput, SubmitResult } from "../packages/fabric/src/dispatcher.ts";
+import { describeWorkspace } from "../packages/fabric/src/fabric-worktree.ts";
 
 export { FABRIC_DISPATCH_TOOL_NAME };
 

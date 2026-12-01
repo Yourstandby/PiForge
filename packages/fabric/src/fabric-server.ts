@@ -5,7 +5,7 @@
  * 不会走到任何方法分发。
  */
 import { createServer, type Server } from "node:net";
-import { FABRIC_DEFAULT_PORT } from "../../contract/domains/fabric.ts";
+import { FABRIC_DEFAULT_PORT } from "../../../contract/domains/fabric.ts";
 import {
   acceptFabricLink,
   type FabricCaller,

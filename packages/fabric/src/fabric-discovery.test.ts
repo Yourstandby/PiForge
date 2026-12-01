@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
-import { FABRIC_PROTOCOL_VERSION } from "../../contract/domains/fabric.ts";
+import { FABRIC_PROTOCOL_VERSION } from "../../../contract/domains/fabric.ts";
 import { broadcastAddresses, scanLan, startAnnouncer, startResponder } from "./discovery.ts";
 
 /** 用裸 UDP 打一发探测包：用来验证「协议不合时对方不回应答」这条边界。 */

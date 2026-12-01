@@ -18,6 +18,6 @@
     "incremental": true,
     "tsBuildInfoFile": "./dist/.tsbuildinfo"
   },
-  "include": ["../contract/**/*.ts", "./**/*.ts"],
+  "include": ["../contract/**/*.ts", "../packages/fabric/src/**/*.ts", "./**/*.ts"],
   "exclude": ["./dist", "../contract/**/*.test.ts", "./**/*.test.ts"]
 }

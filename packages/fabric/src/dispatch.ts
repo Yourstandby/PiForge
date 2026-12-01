@@ -11,7 +11,7 @@ import {
   FABRIC_DEADLINE_MS,
   type FabricDeadlineClass,
   type FabricGrant,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 import { type ArtifactRef, isArtifactRef } from "./artifacts.ts";
 
 /** 预计时长低于这个值就留在本地：跨机往返 + 排队比本地跑还贵。 */

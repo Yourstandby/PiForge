@@ -4,7 +4,7 @@
  * 走完 配对 -> 授权 -> 派活 -> 对端在 worktree 里跑 --exec -> 取回 patch 的全链路。
  *
  * 为什么不用单测代替：fabric 的单测都是注入内存链路的，证明不了「真的能跨进程派活」。
- * 这条脚本是包对外唯一的承诺，也是阶段 b「agent-host/fabric 删除」的验收判据之一。
+ * 这条脚本是包对外唯一的承诺：代码已经在 packages/fabric/src，PiForge 只是它的一个消费者。
  *
  * 用法：node scripts/fabric-e2e.mjs [--keep]（--keep 保留临时目录便于排查）
  */
@@ -38,7 +38,7 @@ function run(command, args, options = {}) {
 }
 
 function cli(agentDir, args) {
-  const out = run(process.execPath, ["agent-host/fabric/daemon.ts", ...args, "--agent-dir", agentDir]);
+  const out = run(process.execPath, ["packages/fabric/src/daemon.ts", ...args, "--agent-dir", agentDir]);
   const start = out.indexOf("{");
   if (start < 0) throw new Error(`CLI 没有输出 JSON: ${args.join(" ")} -> ${out}`);
   return JSON.parse(out.slice(start));
@@ -88,7 +88,7 @@ function toolText(reply) {
 }
 
 function startDaemon(name, agentDir, args) {
-  const child = spawn(process.execPath, ["agent-host/fabric/daemon.ts", "up", "--name", name, "--agent-dir", agentDir, ...args], {
+  const child = spawn(process.execPath, ["packages/fabric/src/daemon.ts", "up", "--name", name, "--agent-dir", agentDir, ...args], {
     cwd: repoRoot,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],

@@ -15,7 +15,7 @@ import {
   type FabricFeature,
   type FabricGrant,
   type FabricPeer,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 
 /** 与 MAX_FLEET_PROFILES / herdr 的 MAX_FLEET 对齐：多机规模在 12 台以内。 */
 export const MAX_PEERS = 12;

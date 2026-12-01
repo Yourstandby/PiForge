@@ -15,8 +15,8 @@ import {
   FABRIC_PROTOCOL_VERSION,
   checkProtocolVersion,
   type FabricFeature,
-} from "../../contract/domains/fabric.ts";
-import { negotiateCapabilities } from "../../contract/protocol.ts";
+} from "../../../contract/domains/fabric.ts";
+import { negotiateCapabilities } from "../../../contract/protocol.ts";
 import {
   challengeMac,
   deriveSessionKeys,

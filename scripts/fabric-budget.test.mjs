@@ -18,7 +18,7 @@ import { PROFILES, STEPS, resolveProfile } from "./lib/verify-steps.mjs";
  *     它自己有一个更小的上限，防止入口被当成垃圾桶乱塞逻辑。
  */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const FABRIC_DIR = path.join(repoRoot, "agent-host", "fabric");
+const FABRIC_DIR = path.join(repoRoot, "packages", "fabric", "src");
 const CONTRACT_FILE = path.join(repoRoot, "contract", "domains", "fabric.ts");
 const RUNTIME_BUDGET_BYTES = 200_000;
 const TOTAL_BUDGET_BYTES = 420_000;

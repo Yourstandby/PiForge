@@ -5,15 +5,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyPatchToRepo, filesInPatch } from "./fabric-apply.ts";
+import { cleanGitEnv } from "./fabric-worktree.ts";
 
 function initRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "pi-fabric-apply-repo-"));
-  execFileSync("git", ["init", "-q", repo], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "config", "user.email", "t@example.com"], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "config", "user.name", "t"], { windowsHide: true });
+  execFileSync("git", ["init", "-q", repo], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "config", "user.email", "t@example.com"], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "config", "user.name", "t"], { windowsHide: true, env: cleanGitEnv() });
   writeFileSync(join(repo, "a.txt"), "one\n", "utf8");
-  execFileSync("git", ["-C", repo, "add", "-A"], { windowsHide: true });
-  execFileSync("git", ["-C", repo, "commit", "-qm", "init"], { windowsHide: true });
+  execFileSync("git", ["-C", repo, "add", "-A"], { windowsHide: true, env: cleanGitEnv() });
+  execFileSync("git", ["-C", repo, "commit", "-qm", "init"], { windowsHide: true, env: cleanGitEnv() });
   return repo;
 }
 
@@ -49,10 +50,20 @@ test("确认后真的落地：文件内容变化，但不是自动提交", async
     const status = execFileSync("git", ["-C", repo, "status", "--porcelain"], {
       encoding: "utf8",
       windowsHide: true,
+      env: cleanGitEnv(),
     });
     // 有改动但没提交：合不合、怎么提交由人决定
     assert.match(status, /a\.txt/);
-    assert.equal(execFileSync("git", ["-C", repo, "log", "--oneline"], { encoding: "utf8", windowsHide: true }).trim().split("\n").length, 1);
+    assert.equal(
+      execFileSync("git", ["-C", repo, "log", "--oneline"], {
+        encoding: "utf8",
+        windowsHide: true,
+        env: cleanGitEnv(),
+      })
+        .trim()
+        .split("\n").length,
+      1,
+    );
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

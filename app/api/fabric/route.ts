@@ -3,7 +3,7 @@ import { getRequestId, jsonError } from "../../../lib/api-error.ts";
 import { validateRequestOrigin } from "../../../lib/auth-policy.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
-import { buildPeerRows, buildTaskRows, summarize } from "../../../agent-host/fabric/fabric-view.ts";
+import { buildPeerRows, buildTaskRows, summarize } from "../../../packages/fabric/src/fabric-view.ts";
 
 export const dynamic = "force-dynamic";
 

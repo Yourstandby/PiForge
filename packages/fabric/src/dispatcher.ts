@@ -14,7 +14,7 @@ import {
   type FabricFeature,
   type FabricGrant,
   type FabricPeer,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 import {
   ArtifactStore,
   isArtifactRef,

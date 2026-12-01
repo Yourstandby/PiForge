@@ -9,7 +9,7 @@ import {
   FABRIC_FEATURES,
   type FabricGrant,
   type FabricPeer,
-} from "../../contract/domains/fabric.ts";
+} from "../../../contract/domains/fabric.ts";
 import {
   ArtifactStore,
   ARTIFACT_REFERENCED_TTL_MS,

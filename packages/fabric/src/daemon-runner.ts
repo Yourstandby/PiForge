@@ -13,7 +13,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { progressNote } from "../../contract/domains/fabric.ts";
+import { progressNote } from "../../../contract/domains/fabric.ts";
 import type { FabricRemoteRunner } from "./dispatcher.ts";
 
 export interface ShellRunnerOptions {

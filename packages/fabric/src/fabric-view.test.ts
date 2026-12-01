@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPeerRows, buildTaskRows, formatRelative, summarize } from "./fabric-view.ts";
-import type { FabricPeer } from "../../contract/domains/fabric.ts";
+import type { FabricPeer } from "../../../contract/domains/fabric.ts";
 import type { TaskRecord } from "./dispatch.ts";
 
 const NOW = 1_700_000_000_000;

@@ -6,7 +6,7 @@ import {
   avatarEquals,
   avatarForNodeId,
   shortNodeId,
-} from "../../contract/fabric-avatar.ts";
+} from "../../../contract/fabric-avatar.ts";
 
 test("同一 nodeId 永远画出同一张脸，不同 nodeId 画不同的脸", () => {
   const a = avatarForNodeId("0123456789abcdef");
