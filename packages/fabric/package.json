@@ -10,17 +10,22 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "default": "./src/index.ts"
+      "default": "./dist/index.js"
     },
     "./daemon": {
       "types": "./src/daemon.ts",
-      "default": "./src/daemon.ts"
+      "default": "./dist/daemon.js"
     }
   },
   "files": [
+    "dist",
     "src",
     "README.md"
   ],
+  "scripts": {
+    "build": "node ../../scripts/build-fabric-packages.mjs",
+    "prepack": "node ../../scripts/build-fabric-packages.mjs"
+  },
   "publishConfig": {
     "access": "public"
   }

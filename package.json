@@ -42,6 +42,7 @@
     "dev": "npm run build:agent-host && node scripts/dev.mjs",
     "fabric": "node packages/fabric/src/daemon.ts",
   "fabric:e2e": "node scripts/fabric-e2e.mjs",
+  "fabric:build": "node scripts/build-fabric-packages.mjs",
   "build": "npm run build:static",
     "build:static": "node scripts/next-build.mjs",
     "build:standalone": "node scripts/next-build.mjs --standalone && node scripts/ensure-standalone-next-runtimes.mjs && node scripts/ensure-standalone-pi-runtime.mjs && npm run build:agent-host && node scripts/ensure-standalone-agent-host.mjs && node scripts/ensure-standalone-macos-universal-runtimes.mjs && node scripts/dereference-standalone-symlinks.mjs && node scripts/smoke-standalone-server.mjs",

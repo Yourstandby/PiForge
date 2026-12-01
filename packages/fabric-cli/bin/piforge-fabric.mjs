@@ -5,6 +5,12 @@
  * 阶段 b 过渡期：包还没编译，直接跑仓库里的 daemon 源码（Node 24 原生剖类型）。
  * 搬迁完成后这里换成 `import("@piforge/fabric/daemon")`，bin 本身不用再改。
  */
-const entry = new URL("../../fabric/src/daemon.ts", import.meta.url);
-const { main } = await import(entry.href);
+let main;
+try {
+  // 发布态：走包的 dist（node >= 20 直接吃 ESM）。
+  ({ main } = await import("@piforge/fabric/daemon"));
+} catch {
+  // monorepo 态：包还没 build，直接跑 TS 源码（Node 24 原生剖类型）。
+  ({ main } = await import("../../fabric/src/daemon.ts"));
+}
 await main(process.argv.slice(2));

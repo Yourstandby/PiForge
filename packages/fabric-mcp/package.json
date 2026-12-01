@@ -8,14 +8,21 @@
     "node": ">=20"
   },
   "bin": {
-    "piforge-fabric-mcp": "./src/index.ts"
+    "piforge-fabric-mcp": "./dist/index.js"
   },
   "files": [
+    "dist",
     "src",
     "README.md"
   ],
+  "scripts": {
+    "build": "node ../../scripts/build-fabric-packages.mjs",
+    "prepack": "node ../../scripts/build-fabric-packages.mjs"
+  },
+  "dependencies": {
+    "@piforge/fabric": "^0.1.0"
+  },
   "publishConfig": {
     "access": "public"
-  },
-  "private": true
+  }
 }

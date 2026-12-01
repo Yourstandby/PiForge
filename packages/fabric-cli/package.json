@@ -17,5 +17,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "private": true
+  "dependencies": {
+    "@piforge/fabric": "^0.1.0"
+  }
 }
