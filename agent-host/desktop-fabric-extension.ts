@@ -98,7 +98,7 @@ export function createDesktopFabricFactory(): ExtensionFactory {
       ],
       parameters: DispatchRemoteParams,
       defaultActive: false,
-      async execute(_toolCallId, params) {
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         if (!dispatchFn) {
           return {
             content: [{ type: "text" as const, text: "跨机派活未启用（本机没有启动 Fabric）。本地完成这件事。" }],
@@ -119,7 +119,15 @@ export function createDesktopFabricFactory(): ExtensionFactory {
         // 按预计时长自动选期限档：用统一值必然在「短任务等太久」和「长任务被误杀」之间二选一。
         const deadlineClass = estimatedMs >= 900_000 ? "long" : estimatedMs >= 120_000 ? "build" : "quick";
         try {
-          const result = await dispatchFn({ prompt: task, labels, estimatedMs, deadlineClass });
+          // workspaceHint 只是「对端去哪找仓库」的线索：对端有同路径仓库才有 diff，
+          // 没有就退回普通目录跑（任务照样完成，只是不带改动）。
+          const result = await dispatchFn({
+            prompt: task,
+            labels,
+            estimatedMs,
+            deadlineClass,
+            workspaceHint: ctx?.cwd ?? "",
+          });
           if (result.ok === false) {
             return {
               content: [{ type: "text" as const, text: explain(result) }],

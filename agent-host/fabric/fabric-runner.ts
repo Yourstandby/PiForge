@@ -31,6 +31,8 @@ export interface FabricSpawnResult {
 
 export interface FabricWorkspace {
   cwd: string;
+  /** 收集改动（worktree 才有）：回传成 diff 产物，发起方据此决定合不合。 */
+  diff?: () => Promise<Buffer | null>;
   cleanup?: () => Promise<void>;
 }
 
@@ -102,11 +104,14 @@ export function createSubagentRunner(
         if (!result.ok) {
           throw new Error(result.error || "remote session failed");
         }
+        // 先取 diff 再清理工作区（cleanup 会删掉 worktree）。
+        const diff = workspace.diff ? await workspace.diff().catch(() => null) : null;
         return {
           summary: clampSummary(result.text, limit),
           files: extractFiles(result.text),
           exitCode: 0,
           result: Buffer.from(result.text, "utf8"),
+          diff,
         };
       } finally {
         await workspace.cleanup?.().catch(() => undefined);

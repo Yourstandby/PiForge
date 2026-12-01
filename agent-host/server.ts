@@ -181,7 +181,8 @@ import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
 import { FabricService } from "./fabric/fabric-service.ts";
 import { setFabricDispatch } from "./desktop-fabric-extension.ts";
-import { createScratchWorkspaceProvider, createSubagentRunner } from "./fabric/fabric-runner.ts";
+import { createSubagentRunner } from "./fabric/fabric-runner.ts";
+import { createGitWorktreeProvider } from "./fabric/fabric-worktree.ts";
 import {
   initPlugins,
   listPlugins,
@@ -349,8 +350,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       labels: fabricLabels,
       log,
       runner: createSubagentRunner(agentDir, {
-        // 远程任务在独立工作区里跑，绝不用本机当前工作区。
-        prepareWorkspace: createScratchWorkspaceProvider(agentDir),
+        // 远程任务在独立 git worktree 里跑（拿得到 diff），找不到仓库就退回普通目录；
+        // 无论如何都不碰本机当前工作区。
+        prepareWorkspace: createGitWorktreeProvider(agentDir, { log }),
         log,
       }),
     });

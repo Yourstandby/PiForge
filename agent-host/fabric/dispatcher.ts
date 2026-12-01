@@ -15,6 +15,7 @@ import {
 } from "../../contract/domains/fabric.ts";
 import {
   ArtifactStore,
+  isArtifactRef,
   type ArtifactRef,
 } from "./artifacts.ts";
 import {
@@ -49,7 +50,14 @@ export interface FabricRemoteRunner {
     tools: readonly string[];
     input: Buffer | null;
     signal: AbortSignal;
-  }): Promise<{ summary: string; files?: string[]; exitCode?: number; result?: Buffer }>;
+  }): Promise<{
+    summary: string;
+    files?: string[];
+    exitCode?: number;
+    result?: Buffer;
+    /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
+    diff?: Buffer | null;
+  }>;
 }
 
 export interface FabricDispatcherOptions {
@@ -359,6 +367,7 @@ export class FabricDispatcher {
         taskId,
         {
           state: "done",
+          diffRef: isArtifactRef(frame.diffRef) ? (frame.diffRef as ArtifactRef) : null,
           summary: typeof frame.summary === "string" ? frame.summary : "",
           exitCode: typeof frame.exitCode === "number" ? frame.exitCode : null,
           files: Array.isArray(frame.files)
@@ -430,6 +439,7 @@ export class FabricDispatcher {
           exitCode: record.exitCode,
           error: record.error,
           resultRef: record.resultRef,
+          diffRef: record.diffRef,
         };
       }
       case "task.cancel": {
@@ -507,6 +517,7 @@ export class FabricDispatcher {
           signal: controller.signal,
         });
         const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
+        const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
         this.inbound.update(
           taskId,
           {
@@ -515,6 +526,7 @@ export class FabricDispatcher {
             files: result.files ?? [],
             exitCode: result.exitCode ?? 0,
             resultRef,
+            diffRef,
           },
           this.now(),
         );
@@ -525,6 +537,7 @@ export class FabricDispatcher {
           files: result.files ?? [],
           exitCode: result.exitCode ?? 0,
           resultRef,
+          diffRef,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
