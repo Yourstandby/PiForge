@@ -12,6 +12,9 @@ export interface AuxToolAvailability {
   decision: boolean;
 }
 
+/** 后台任务工具名：与 `pi-extensions/bg-task` 的注册名保持一致。 */
+export const BG_TASK_TOOL_NAMES: readonly string[] = ["bg_task", "bg_status"];
+
 export function isMcpTool(name: string): boolean {
   return name.startsWith("mcp__") || ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"].includes(name);
 }
@@ -44,6 +47,13 @@ export function desktopRuntimeTools(mode: AgentMode, preset: ToolPreset, codemod
     if (!registered.some((tool) => tool.name === domain)) continue;
     if (onDemand.includes(domain) && !active.includes(domain)) continue;
     names.push(domain);
+  }
+  // 后台任务：注册即声明。声明是 codemode 可调用表（loadout.callable）的唯一来源，
+  // 不声明就永远调不到 —— codemodeMode "only" 下这两个工具会被 hiddenDeclarations
+  // 藏起来，只能经 `tools.bg_task` 调用，正好是"仅脚本可选"。
+  // 设置项 bgTaskEnabled 关掉时扩展根本不注册，这里自然拿不到名字。
+  for (const name of BG_TASK_TOOL_NAMES) {
+    if (registered.some((tool) => tool.name === name)) names.push(name);
   }
   // Oversized tool outputs are persisted; the agent reads them back by page.
   if (registered.some((tool) => tool.name === TOOL_HISTORY_TOOL_NAME)) names.push(TOOL_HISTORY_TOOL_NAME);
