@@ -315,6 +315,18 @@ export function FabricPanel() {
     });
   }, []);
 
+  /**
+   * 机器状态的文案与配色只在这里定义。
+   *
+   * 面板卡片和浮层摘要渲染的是同一份 peers，字段顺序也固定为
+   * 「头像 → 名称 → #短id → 状态 → 地址 → 档位 → 标签 → 版本 → 上次在线」，
+   * 各写一套的结果就是过两个月两处对不上。
+   */
+  const peerStatus = (peer: PeerRow): { label: string; tone: string } => ({
+    label: peer.online ? t("fabric.online") : t("fabric.offline"),
+    tone: peer.online ? "text-[#2F7A55]" : "text-ink-faint",
+  });
+
   const summary = data?.summary;
 
   return (
@@ -424,8 +436,9 @@ export function FabricPanel() {
                     <AvatarBubble nodeId={peer.nodeId} size={16} />
                     <span className="text-ink">{peer.name}</span>
                     <span className="text-ink-faint">#{peer.shortId}</span>
-                    <span className={`ml-auto ${peer.online ? "text-[#2F7A55]" : "text-ink-faint"}`}>
-                      {peer.online ? t("fabric.online") : t("fabric.offline")}
+                    <span className={peerStatus(peer).tone}>{peerStatus(peer).label}</span>
+                    <span className="ml-auto truncate" title={peer.endpoint}>
+                      {peer.endpoint}
                     </span>
                   </li>
                 ))}
@@ -493,6 +506,7 @@ export function FabricPanel() {
           )}
           {/* 跨网段/跨网：广播出不了路由器，这里填一次对方地址，扫描时单播点名。 */}
           <div className="mt-1 border-t border-gray-100 pt-1">
+            <p className="mb-1 text-ink-muted">{t("fabric.discoveryTargetsHint")}</p>
             <div className="flex flex-wrap items-center gap-1">
               <input
                 value={targetInput}
@@ -691,9 +705,7 @@ export function FabricPanel() {
             </button>
           </div>
           <div className="mt-0.5 flex flex-wrap gap-x-3 text-ink-muted">
-            <span className={peer.online ? "text-[#2F7A55]" : "text-ink-faint"}>
-              {peer.online ? t("fabric.online") : t("fabric.offline")}
-            </span>
+            <span className={peerStatus(peer).tone}>{peerStatus(peer).label}</span>
             <span title={peer.endpoint}>{peer.endpoint}</span>
             <span>{peer.grantsLabel}</span>
             {peer.labels.length > 0 && <span>{t("fabric.labels")}: {peer.labels.join(", ")}</span>}
