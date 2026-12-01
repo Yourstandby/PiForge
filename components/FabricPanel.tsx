@@ -165,9 +165,12 @@ export function FabricPanel() {
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/fabric", { cache: "no-store" });
-      const json = (await res.json()) as { fabric?: FabricPayload };
-      if (!res.ok || !json.fabric) throw new Error(t("fabric.loadFailed"));
-      setData(json.fabric);
+      // GET /api/fabric 直接返回快照本身（不是 { fabric } 信封），见 app/api/fabric/route.ts。
+      const json = (await res.json()) as FabricPayload;
+      if (!res.ok || typeof json.nodeId !== "string" || !Array.isArray(json.peers)) {
+        throw new Error(t("fabric.loadFailed"));
+      }
+      setData(json);
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -319,9 +322,11 @@ export function FabricPanel() {
           >
             <input
               type="checkbox"
-              checked={data?.discoverable ?? true}
+              // 快照没拿到时不猜：绝不能显示「已开」。默认勾上会让用户以为开着，
+              // 一次点击反而把真正的开关推成关闭（SBF3 不再应答）。
+              checked={data?.discoverable === true}
               onChange={(event) => void act("fabric.setDiscoverable", { enabled: event.target.checked })}
-              disabled={busy !== null}
+              disabled={busy !== null || !data}
             />
             {t("fabric.discoverable")}
           </label>
