@@ -157,6 +157,8 @@ export function FabricPanel() {
   /** 取消配对要按两次：这是面板里唯一不可撤销的动作（撤销 = 重新配对）。 */
   const [armedUnpair, setArmedUnpair] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  /** 「手动填地址」默认收起；扫不到时就替用户展开。 */
+  const [manualOpen, setManualOpen] = useState(false);
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<{
@@ -293,6 +295,13 @@ export function FabricPanel() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
+  /** 扫了 8 秒还没结果才露出手动填地址：这是兜底，不是主路径。 */
+  const showManual = open && nearby.length === 0 && scanElapsed >= SCAN_GIVE_UP_MS;
+
+  useEffect(() => {
+    if (showManual) setManualOpen(true);
+  }, [showManual]);
+
   const togglePin = useCallback((nodeId: string) => {
     setPin((current) => {
       const next = current === nodeId ? null : nodeId;
@@ -307,7 +316,6 @@ export function FabricPanel() {
   }, []);
 
   const summary = data?.summary;
-  const showManual = open && nearby.length === 0 && scanElapsed >= SCAN_GIVE_UP_MS;
 
   return (
     <div className="relative flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-[12px]">
@@ -372,7 +380,7 @@ export function FabricPanel() {
       {open && (
         <>
           <div
-            className="fixed inset-0 z-40 bg-black/20"
+            className="fixed inset-0 z-40 bg-black/30"
             onClick={() => setOpen(false)}
             aria-hidden="true"
           />
@@ -383,11 +391,12 @@ export function FabricPanel() {
             aria-modal="true"
             aria-label={t("fabric.connect")}
             tabIndex={-1}
-            className="fixed right-3 top-14 z-50 flex max-h-[70vh] w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-[12px] shadow-xl outline-none"
+            className="fixed left-1/2 top-[12%] z-50 flex max-h-[76vh] w-[24rem] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-col gap-2 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-[12px] shadow-xl outline-none"
           >
           <div className="flex items-center gap-2">
             <span className="font-medium text-ink">{t("fabric.nearby")}</span>
-            <span className="text-ink-faint">
+            <span className="flex items-center gap-1 text-ink-faint">
+              {scanning && <Loader2 size={12} className="animate-spin" />}
               {scanning
                 ? t("fabric.scanning")
                 : t("fabric.nearbyCount").replace("{n}", String(nearby.length))}
@@ -408,18 +417,14 @@ export function FabricPanel() {
             {(data?.peers ?? []).length === 0 ? (
               <p className="text-ink-muted">{t("fabric.emptyHint")}</p>
             ) : (
-              <ul className="mt-1 flex flex-col gap-1">
+              // 这里只做摘要：管理（钉住 / 取消配对 / 派活）都在右侧面板，两处都带按钮只会互相打架。
+              <ul className="mt-1 flex flex-col gap-0.5">
                 {data?.peers.map((peer) => (
-                  <li key={peer.nodeId} className="flex items-center gap-2 rounded border border-gray-200 px-2 py-1">
-                    <AvatarBubble nodeId={peer.nodeId} size={24} />
-                    {peer.online ? (
-                      <Wifi size={13} className="text-[#2F7A55]" aria-label={t("fabric.online")} />
-                    ) : (
-                      <WifiOff size={13} className="text-[#9CA3AF]" aria-label={t("fabric.offline")} />
-                    )}
-                    <span className={peer.online ? "text-ink" : "text-ink-faint"}>{peer.name}</span>
+                  <li key={peer.nodeId} className="flex items-center gap-1.5 text-ink-muted">
+                    <AvatarBubble nodeId={peer.nodeId} size={16} />
+                    <span className="text-ink">{peer.name}</span>
                     <span className="text-ink-faint">#{peer.shortId}</span>
-                    <span className="ml-auto text-ink-faint">
+                    <span className={`ml-auto ${peer.online ? "text-[#2F7A55]" : "text-ink-faint"}`}>
                       {peer.online ? t("fabric.online") : t("fabric.offline")}
                     </span>
                   </li>
@@ -455,7 +460,7 @@ export function FabricPanel() {
             <p className="mt-1 text-ink-muted">{showManual ? t("fabric.scanEmpty") : t("fabric.scanning")}</p>
           )}
           {showManual && (
-            <details className="mt-1">
+            <details className="mt-1" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer text-ink-faint">{t("fabric.manualFallback")}</summary>
               <div className="mt-1 flex flex-wrap items-center gap-1">
                 <input
@@ -552,7 +557,18 @@ export function FabricPanel() {
         </>
       )}
 
-      {data && data.peers.length === 0 && !open && <p className="text-ink-muted">{t("fabric.empty")}</p>}
+      {data && data.peers.length === 0 && !open && (
+        <div className="rounded border border-dashed border-gray-200 px-2 py-3 text-center">
+          <p className="text-ink-muted">{t("fabric.empty")}</p>
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="mt-1.5 rounded bg-accent px-2.5 py-1 text-white hover:opacity-90"
+          >
+            {t("fabric.connect")}
+          </button>
+        </div>
+      )}
 
       {data?.inboundRequests.map((incoming) => (
         <div
@@ -682,7 +698,7 @@ export function FabricPanel() {
             <span>{peer.grantsLabel}</span>
             {peer.labels.length > 0 && <span>{t("fabric.labels")}: {peer.labels.join(", ")}</span>}
             {peer.appVersion && <span>v{peer.appVersion}</span>}
-            {!peer.online && <span>{t("fabric.lastSeen")}: {peer.lastSeen}</span>}
+            {!peer.online && <span>{`${t("fabric.lastSeen")}: ${peer.lastSeen}`}</span>}
           </div>
         </div>
       ))}
@@ -864,7 +880,9 @@ export function FabricPanel() {
       {data && (
         <footer className="mt-auto flex items-center gap-1 text-ink-faint">
           <AvatarBubble nodeId={data.nodeId} size={14} />
-          {t("fabric.self")}: {data.displayName} · #{data.nodeId.slice(0, 4)} · {t("fabric.port")} {data.port}
+          <span>
+            {`${t("fabric.self")}: ${data.displayName} · #${data.nodeId.slice(0, 6)} · ${t("fabric.portWithValue").replace("{port}", String(data.port))}`}
+          </span>
         </footer>
       )}
     </div>
