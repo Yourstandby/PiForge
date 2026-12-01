@@ -180,6 +180,8 @@ import {
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
 import { FabricService } from "./fabric/fabric-service.ts";
+import { DISC_ANNOUNCE_PORT } from "./fabric/discovery.ts";
+import { allowInboundPorts } from "./fabric/firewall.ts";
 import { setFabricDispatch } from "./desktop-fabric-extension.ts";
 import { createSubagentRunner } from "./fabric/fabric-runner.ts";
 import { createGitWorktreeProvider } from "./fabric/fabric-worktree.ts";
@@ -370,6 +372,18 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const fabric = getFabric();
     const started = await fabric.start();
     log(`fabric listening on ${started.port} (disc=${started.discPort ?? "off"}, node=${fabric.nodeId})`);
+    // 入站放行：Windows 默认拦入站，而「发现」和「配对」都是出站动作，都能成功；
+    // 只有配对之后的反向常驻连接要靠入站权限——被拦就是「配对成功、然后一直离线」。
+    void allowInboundPorts({
+      tcpPorts: [started.port],
+      udpPorts: [DISC_ANNOUNCE_PORT, ...(started.discPort ? [started.discPort] : [])],
+      log,
+      markerPath: path.join(getAgentDir(), "fabric", "firewall-elevated.json"),
+    }).then((result) => {
+      if (result.status === "needs-admin" || result.status === "failed") {
+        log(`fabric inbound allow ${result.status}: ${result.reason ?? ""} (${result.rules.join(", ")})`);
+      }
+    });
     void fabric
       .reconcile()
       .then((report) => {

@@ -12,12 +12,15 @@ import { PROFILES, STEPS, resolveProfile } from "./lib/verify-steps.mjs";
  *   - 跨机 Fabric **不新增任何可执行产物**：没有第二个二进制、没有新依赖，
  *     全部随 agent-host 打包。所以这里量的是**源码字节 + 依赖白名单**，
  *     比量 release 包更早、更稳定，不依赖一次真实打包。
- *   - 预算留足余量：运行时源码 ≤ 200KB（实测约 90KB），含测试 ≤ 420KB。
+ *   - 预算留足余量：运行时源码 ≤ 215KB（v0.12.5 起约 205KB，其中 firewall.ts 是
+ *     Windows 入站放行，属系统集成而非协议面），含测试 ≤ 420KB。
  */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABRIC_DIR = path.join(repoRoot, "agent-host", "fabric");
 const CONTRACT_FILE = path.join(repoRoot, "contract", "domains", "fabric.ts");
-const RUNTIME_BUDGET_BYTES = 200_000;
+// 2026-02 提到 215KB：新增 firewall.ts（Windows 入站放行）约 12KB，
+// 再往下压只能砍注释——这条预算的目的是「别悄悄涨」，不是「削足适履」。
+const RUNTIME_BUDGET_BYTES = 215_000;
 const TOTAL_BUDGET_BYTES = 420_000;
 
 function fabricFiles() {
