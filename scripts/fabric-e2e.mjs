@@ -44,6 +44,49 @@ function cli(agentDir, args) {
   return JSON.parse(out.slice(start));
 }
 
+/** 起一个 MCP 客户端：一口气把请求发进去，收集应答后关掉。 */
+function mcp(agentDir, requests) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["packages/fabric-mcp/src/index.ts", "--agent-dir", agentDir], {
+      cwd: repoRoot,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const replies = new Map();
+    let buffer = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`MCP 超时，已收 ${replies.size}/${requests.length}`));
+    }, 30_000);
+    child.stdout.on("data", (chunk) => {
+      buffer += String(chunk);
+      for (let index = buffer.indexOf("\n"); index >= 0; index = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          replies.set(parsed.id, parsed);
+        } catch {
+          // MCP 协议里出现非 JSON 行就是错误，但这里只关心自己的请求。
+        }
+        if (replies.size === requests.length) {
+          clearTimeout(timer);
+          child.kill();
+          resolve(replies);
+        }
+      }
+    });
+    child.stdin.write(`${requests.map((request) => JSON.stringify(request)).join("\n")}\n`);
+  });
+}
+
+function toolText(reply) {
+  const text = reply?.result?.content?.[0]?.text;
+  if (typeof text !== "string") throw new Error(`MCP 应答没有 text: ${JSON.stringify(reply)}`);
+  return text;
+}
+
 function startDaemon(name, agentDir, args) {
   const child = spawn(process.execPath, ["agent-host/fabric/daemon.ts", "up", "--name", name, "--agent-dir", agentDir, ...args], {
     cwd: repoRoot,
@@ -118,6 +161,18 @@ async function main() {
   if (!diff || typeof diff.text !== "string" || !diff.text.includes("changed.txt")) {
     throw new Error(`patch 没回来: ${JSON.stringify(diff)}`);
   }
+
+  log("MCP 适配层：任何支持 MCP 的 agent 端都能走到同一条链路");
+  const mcpReplies = await mcp(dirA, [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "fabric_status", arguments: { taskId } } },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "fabric_fetch", arguments: { taskId } } },
+  ]);
+  if (mcpReplies.get(1)?.result?.serverInfo?.name !== "piforge-fabric") {
+    throw new Error(`MCP initialize 不对: ${JSON.stringify(mcpReplies.get(1))}`);
+  }
+  if (!toolText(mcpReplies.get(2)).includes("done")) throw new Error("MCP fabric_status 没拿到 done");
+  if (!toolText(mcpReplies.get(3)).includes("changed.txt")) throw new Error("MCP fabric_fetch 没拿到 patch");
 
   log("审计与急停");
   const audit = cli(dirB, ["audit", "--tail", "1"]);
