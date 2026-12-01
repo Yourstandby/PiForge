@@ -5,6 +5,7 @@ import { useI18n } from "./I18nProvider";
 import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
 import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
+import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { FILE_DRAG_MIME } from "@/lib/file-drag";
@@ -1097,6 +1098,8 @@ export function Composer({
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {/* 派给另一台机器：选机是自动的，但「外发到别的机器」必须是人点的这一下。 */}
+          <DispatchRemoteButton text={value} disabled={disabled} />
           {busy && canSend && onSteer && (
             <button
               type="button"

@@ -1,13 +1,18 @@
 "use client";
 
 /**
- * 跨机机器面板（Fabric）：谁已配对、连没连上、在跑什么。
+ * 跨机机器面板（Fabric）：连线视图。
+ *
+ * 交互只有三步：点自己的头像 -> 看到局域网里的机器 -> 点其中一台。
+ * 面板里没有任何文本输入：地址/端口/公钥/SAS 全部消失，鉴权靠「两端头像必须是同一张图」。
+ * 手动填地址只在「扫了 8 秒什么都没扫到」时折出来，是兜底而不是主路径。
  *
  * 所有业务判断（在线阈值、档位措辞、剩余时间）都在服务端的 fabric-view 里算好，
  * 这里只负责画 —— 组件自己再算一遍，就会和调度看到不一样的状态。
  */
-import { useCallback, useEffect, useState } from "react";
-import { Loader2, RefreshCw, Send, Trash2, Wifi, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Pin, PinOff, RefreshCw, Radar, Trash2, Wifi, WifiOff, X } from "lucide-react";
+import { avatarForNodeId } from "../contract/fabric-avatar";
 import { useI18n } from "./I18nProvider";
 import type { TranslationKey } from "../lib/i18n/dictionaries";
 
@@ -46,7 +51,6 @@ function progressText(
 ): string {
   const key = PROGRESS_KEYS[task.progressCode];
   if (!key) return task.progress;
-  // 工具带参数时优先用「工具 + 摘要」那条更具体的文案。
   const detailed =
     task.progressCode === "tool_running" && task.progressParams?.detail
       ? "fabric.progress.tool_running_detail"
@@ -79,6 +83,14 @@ interface PairRequestRow {
   sas: string;
 }
 
+interface NearbyRow {
+  nodeId: string;
+  shortId: string;
+  tcpPort: number;
+  appVersion: string;
+  address: string;
+}
+
 interface FabricPayload {
   inboundRequests: PairRequestRow[];
   outboundRequests: PairRequestRow[];
@@ -87,9 +99,46 @@ interface FabricPayload {
   publicKey: string;
   displayName: string;
   port: number;
+  discoverable: boolean;
   peers: PeerRow[];
   tasks: TaskRow[];
   summary: { online: number; peers: number; running: number; needsAttention: number };
+}
+
+/** 扫多久还没结果就露出「手动填地址」：4 轮（2 秒一轮）足够把 UDP 丢包排除掉。 */
+const SCAN_GIVE_UP_MS = 8_000;
+const SCAN_INTERVAL_MS = 2_000;
+const PIN_STORAGE_KEY = "piforge.fabric.pin";
+
+/**
+ * 头像：nodeId 派生的确定性图形，圆内 5×5 点阵。
+ * 分量大小两个尺寸都画同一份 cells —— 两端比图就是比指纹。
+ */
+function AvatarBubble({ nodeId, size = 24 }: { nodeId: string; size?: number }) {
+  const avatar = avatarForNodeId(nodeId);
+  const color = `hsl(${avatar.hue} 58% 42%)`;
+  return (
+    <span
+      className="inline-flex shrink-0 overflow-hidden rounded-full ring-1 ring-black/10"
+      style={{ width: size, height: size, backgroundColor: `hsl(${avatar.hue} 60% 95%)` }}
+      aria-hidden="true"
+    >
+      <svg width={size} height={size} viewBox="0 0 5 5">
+        {avatar.cells.map((on, index) =>
+          on ? (
+            <rect
+              key={index}
+              x={index % 5}
+              y={Math.floor(index / 5)}
+              width={1}
+              height={1}
+              fill={color}
+            />
+          ) : null,
+        )}
+      </svg>
+    </span>
+  );
 }
 
 export function FabricPanel() {
@@ -97,9 +146,12 @@ export function FabricPanel() {
   const [data, setData] = useState<FabricPayload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [pair, setPair] = useState({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" });
-  const [request, setRequest] = useState({ address: "", port: "7788", name: "", grants: "workspace-rw" });
+  const [open, setOpen] = useState(false);
+  const [nearby, setNearby] = useState<NearbyRow[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanElapsed, setScanElapsed] = useState(0);
+  const [manual, setManual] = useState({ address: "", port: "7788" });
+  const [pin, setPin] = useState<string | null>(null);
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<{
@@ -108,6 +160,7 @@ export function FabricPanel() {
     message: string;
     files: string[];
   } | null>(null);
+  const scanStartedAt = useRef<number>(0);
 
   const load = useCallback(async () => {
     try {
@@ -140,6 +193,15 @@ export function FabricPanel() {
     };
   }, [load]);
 
+  useEffect(() => {
+    // 「钉住」是人对机器的判断，机器看不到，所以存在本地、跨会话记住。
+    try {
+      setPin(window.localStorage.getItem(PIN_STORAGE_KEY));
+    } catch {
+      setPin(null);
+    }
+  }, []);
+
   const act = useCallback(
     async (action: string, body: Record<string, unknown> = {}) => {
       setBusy(action);
@@ -155,8 +217,10 @@ export function FabricPanel() {
           throw new Error(typeof detail.error === "string" ? detail.error : `${action} failed`);
         }
         await load();
+        return true;
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught));
+        return false;
       } finally {
         setBusy(null);
       }
@@ -164,11 +228,71 @@ export function FabricPanel() {
     [load],
   );
 
+  /** 扫一圈：开浮层时立刻扫，之后每 2 秒一轮；关掉浮层就停（不常驻广播）。 */
+  const scan = useCallback(async () => {
+    setScanning(true);
+    try {
+      const res = await fetch("/api/fabric", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "fabric.scan", force: true }),
+      });
+      if (!res.ok) return;
+      const payload = (await res.json()) as { devices?: NearbyRow[] };
+      const paired = new Set((data?.peers ?? []).map((peer) => peer.nodeId));
+      setNearby((payload.devices ?? []).filter((device) => !paired.has(device.nodeId)));
+    } catch {
+      // 扫描失败不弹错：UI 上有「扫不到」的兜底文案，比一个红条更有用。
+    } finally {
+      setScanning(false);
+    }
+  }, [data?.peers]);
+
+  useEffect(() => {
+    if (!open) return;
+    scanStartedAt.current = Date.now();
+    setScanElapsed(0);
+    void scan();
+    const scanTimer = setInterval(() => void scan(), SCAN_INTERVAL_MS);
+    const clock = setInterval(() => setScanElapsed(Date.now() - scanStartedAt.current), 1_000);
+    return () => {
+      clearInterval(scanTimer);
+      clearInterval(clock);
+      setNearby([]);
+      setScanning(false);
+    };
+  }, [open, scan]);
+
+  const togglePin = useCallback((nodeId: string) => {
+    setPin((current) => {
+      const next = current === nodeId ? null : nodeId;
+      try {
+        if (next) window.localStorage.setItem(PIN_STORAGE_KEY, next);
+        else window.localStorage.removeItem(PIN_STORAGE_KEY);
+      } catch {
+        // 存不下就只在本会话里钉住，不影响派活。
+      }
+      return next;
+    });
+  }, []);
+
   const summary = data?.summary;
+  const showManual = open && nearby.length === 0 && scanElapsed >= SCAN_GIVE_UP_MS;
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-[12px]">
+    <div className="relative flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-[12px]">
       <header className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-ink">{t("fabric.title")}</span>
+        <button
+          type="button"
+          onClick={() => setOpen((current) => !current)}
+          aria-label={t("fabric.connect")}
+          title={t("fabric.connect")}
+          className="flex items-center gap-1.5 rounded-full border border-gray-200 px-1.5 py-0.5 hover:bg-[#ECECEF]"
+        >
+          {data ? <AvatarBubble nodeId={data.nodeId} size={22} /> : <Radar size={16} />}
+          <span className="text-ink">#{data ? data.nodeId.slice(0, 4) : "----"}</span>
+          <Radar size={13} className="text-accent" />
+        </button>
         {summary && (
           <span className="text-ink-muted">
             {t("fabric.summary")
@@ -179,6 +303,18 @@ export function FabricPanel() {
           </span>
         )}
         <span className="ml-auto flex items-center gap-1">
+          <label
+            className="flex items-center gap-1 text-ink-muted"
+            title={t("fabric.discoverableHint")}
+          >
+            <input
+              type="checkbox"
+              checked={data?.discoverable ?? true}
+              onChange={(event) => void act("fabric.setDiscoverable", { enabled: event.target.checked })}
+              disabled={busy !== null}
+            />
+            {t("fabric.discoverable")}
+          </label>
           <button
             type="button"
             onClick={() => void act("fabric.reconcile")}
@@ -201,9 +337,85 @@ export function FabricPanel() {
 
       {error && <div className="rounded border border-[#B0443C]/40 bg-[#B0443C]/5 px-2 py-1 text-[#B0443C]">{error}</div>}
 
-      {data && data.peers.length === 0 && (
-        <p className="text-ink-muted">{t("fabric.empty")}</p>
+      {open && (
+        <div className="rounded border border-gray-200 bg-[#FAFAFB] p-2 shadow-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-ink">{t("fabric.nearby")}</span>
+            <span className="text-ink-faint">
+              {scanning ? t("fabric.scanning") : `${nearby.length}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="ml-auto flex items-center gap-1 text-ink-faint hover:text-ink"
+              aria-label={t("fabric.close")}
+            >
+              <X size={12} />
+              {t("fabric.close")}
+            </button>
+          </div>
+          {nearby.length > 0 ? (
+            <ul className="mt-1 flex flex-col gap-1">
+              {nearby.map((device) => (
+                <li key={device.nodeId}>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void act("fabric.pairNearby", { nodeId: device.nodeId })}
+                    className="flex w-full items-center gap-2 rounded border border-gray-200 bg-white px-2 py-1 text-left hover:bg-[#ECECEF] disabled:opacity-50"
+                  >
+                    <AvatarBubble nodeId={device.nodeId} size={24} />
+                    <span className="text-ink-faint">#{device.shortId}</span>
+                    <span className="text-ink-muted">
+                      {device.address}:{device.tcpPort}
+                    </span>
+                    {device.appVersion && <span className="text-ink-faint">v{device.appVersion}</span>}
+                    <span className="ml-auto text-accent">
+                      {busy === "fabric.pairNearby" ? t("fabric.pairing") : t("fabric.pairRequest")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-ink-muted">{showManual ? t("fabric.scanEmpty") : t("fabric.scanning")}</p>
+          )}
+          {showManual && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-ink-faint">{t("fabric.manualFallback")}</summary>
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                <input
+                  value={manual.address}
+                  onChange={(event) => setManual({ ...manual, address: event.target.value })}
+                  placeholder={t("fabric.pairAddress")}
+                  className="min-w-[9rem] flex-1 rounded border border-gray-200 px-1.5 py-1"
+                />
+                <input
+                  value={manual.port}
+                  onChange={(event) => setManual({ ...manual, port: event.target.value })}
+                  placeholder={t("fabric.port")}
+                  className="w-16 rounded border border-gray-200 px-1.5 py-1"
+                />
+                <button
+                  type="button"
+                  disabled={busy !== null || !manual.address}
+                  onClick={() =>
+                    void act("fabric.requestPair", {
+                      address: manual.address,
+                      port: Number(manual.port),
+                    })
+                  }
+                  className="rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
+                >
+                  {busy === "fabric.requestPair" ? t("fabric.pairing") : t("fabric.pairRequest")}
+                </button>
+              </div>
+            </details>
+          )}
+        </div>
       )}
+
+      {data && data.peers.length === 0 && !open && <p className="text-ink-muted">{t("fabric.empty")}</p>}
 
       {data?.inboundRequests.map((incoming) => (
         <div
@@ -211,38 +423,41 @@ export function FabricPanel() {
           className="rounded border border-[#2F7A55]/40 bg-[#2F7A55]/5 px-2 py-1.5"
         >
           <div className="flex flex-wrap items-center gap-2">
+            <AvatarBubble nodeId={incoming.nodeId} size={80} />
+            <AvatarBubble nodeId={data.nodeId} size={80} />
             <span className="font-medium text-ink">
-              {t("fabric.pairIncoming").replace("{name}", incoming.name)}
+              {t("fabric.pairIncoming").replace("{name}", `#${incoming.nodeId.slice(0, 4)}`)}
             </span>
-            <span className="font-mono text-[13px] text-[#2F7A55]">
-              {t("fabric.pairSasValue").replace("{sas}", incoming.sas)}
-            </span>
-            <span className="text-ink-muted">{incoming.address}</span>
+            <span className="text-ink-faint">{t("fabric.avatarCheckHint")}</span>
           </div>
-          <div className="mt-1 flex items-center gap-1">
-            <select
-              value={request.grants}
-              onChange={(event) => setRequest({ ...request, grants: event.target.value })}
-              className="rounded border border-gray-200 px-1 py-0.5"
-            >
-              <option value="read-only">{t("fabric.grantReadOnly")}</option>
-              <option value="workspace-rw">{t("fabric.grantReadWrite")}</option>
-              <option value="workspace-rw+bash">{t("fabric.grantBash")}</option>
-            </select>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() =>
                 void act("fabric.confirmPair", {
                   nodeId: incoming.nodeId,
                   accept: true,
-                  grants: request.grants,
-                  name: incoming.name,
+                  grants: "read-only",
                 })
               }
               disabled={busy !== null}
               className="rounded bg-[#2F7A55] px-2 py-0.5 text-white disabled:opacity-50"
             >
-              {t("fabric.pairAllow")}
+              {t("fabric.allowReadOnly")}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void act("fabric.confirmPair", {
+                  nodeId: incoming.nodeId,
+                  accept: true,
+                  grants: "workspace-rw",
+                })
+              }
+              disabled={busy !== null}
+              className="rounded border border-[#2F7A55]/50 px-2 py-0.5 text-[#2F7A55] disabled:opacity-50"
+            >
+              {t("fabric.allowWrite")}
             </button>
             <button
               type="button"
@@ -252,7 +467,6 @@ export function FabricPanel() {
             >
               {t("fabric.pairDeny")}
             </button>
-            <span className="text-ink-faint">{t("fabric.pairCheckSas")}</span>
           </div>
         </div>
       ))}
@@ -264,137 +478,22 @@ export function FabricPanel() {
       ))}
 
       {data?.outboundRequests.map((outgoing) => (
-        <div key={outgoing.nodeId} className="rounded border border-gray-200 bg-white/50 px-2 py-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-ink">
-              {t("fabric.pairWaiting").replace("{name}", outgoing.name)}
-            </span>
-            <span className="font-mono text-[13px] text-ink">{outgoing.sas}</span>
-            <span className="text-ink-muted">
-              {outgoing.address}
-              {outgoing.port ? `:${outgoing.port}` : ""}
-            </span>
-            <button
-              type="button"
-              onClick={() => void load()}
-              disabled={busy !== null}
-              className="ml-auto rounded border border-gray-200 px-2 py-0.5 disabled:opacity-50"
-            >
-              {t("fabric.pairCheck")}
-            </button>
-          </div>
+        <div key={outgoing.nodeId} className="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-white/50 px-2 py-1.5">
+          <AvatarBubble nodeId={outgoing.nodeId} size={24} />
+          <span className="font-medium text-ink">
+            {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 4))}
+          </span>
+          <span className="text-ink-muted">
+            {outgoing.address}
+            {outgoing.port ? `:${outgoing.port}` : ""}
+          </span>
         </div>
       ))}
 
-      <details className="rounded border border-gray-200 px-2 py-1.5" open={(data?.peers.length ?? 0) === 0}>
-        <summary className="cursor-pointer font-medium text-ink">{t("fabric.pair")}</summary>
-        <p className="mt-1 text-ink-muted">{t("fabric.pairHint")}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-1">
-          <input
-            value={request.address}
-            onChange={(event) => setRequest({ ...request, address: event.target.value })}
-            placeholder={t("fabric.pairAddress")}
-            className="min-w-[9rem] flex-1 rounded border border-gray-200 px-1.5 py-1"
-          />
-          <input
-            value={request.port}
-            onChange={(event) => setRequest({ ...request, port: event.target.value })}
-            placeholder={t("fabric.port")}
-            className="w-16 rounded border border-gray-200 px-1.5 py-1"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              void act("fabric.requestPair", {
-                address: request.address,
-                port: Number(request.port),
-                name: request.name || undefined,
-              });
-            }}
-            disabled={busy !== null || !request.address}
-            className="rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
-          >
-            {busy === "fabric.requestPair" ? t("fabric.pairing") : t("fabric.pairRequest")}
-          </button>
-        </div>
-        <p className="mt-1 text-ink-faint">{t("fabric.pairManual")}</p>
-        {data && (
-          <p className="mt-1 break-all text-ink-faint">
-            {t("fabric.self")}: {data.displayName} · #{data.nodeId} · {t("fabric.port")} {data.port}
-          </p>
-        )}
-        {data?.publicKey && (
-          <textarea
-            readOnly
-            value={data.publicKey}
-            rows={2}
-            aria-label={t("fabric.pairPublicKey")}
-            className="mt-1 w-full resize-none rounded border border-gray-200 bg-[#F5F5F7] px-1.5 py-1 font-mono text-[10px]"
-          />
-        )}
-        <div className="mt-1 grid grid-cols-2 gap-1">
-          <input
-            value={pair.name}
-            onChange={(event) => setPair({ ...pair, name: event.target.value })}
-            placeholder={t("fabric.pairName")}
-            className="rounded border border-gray-200 px-1.5 py-1"
-          />
-          <input
-            value={pair.address}
-            onChange={(event) => setPair({ ...pair, address: event.target.value })}
-            placeholder={t("fabric.pairAddress")}
-            className="rounded border border-gray-200 px-1.5 py-1"
-          />
-          <input
-            value={pair.nodeId}
-            onChange={(event) => setPair({ ...pair, nodeId: event.target.value })}
-            placeholder={t("fabric.pairNodeId")}
-            className="col-span-2 rounded border border-gray-200 px-1.5 py-1"
-          />
-          <textarea
-            value={pair.publicKey}
-            onChange={(event) => setPair({ ...pair, publicKey: event.target.value })}
-            placeholder={t("fabric.pairPublicKey")}
-            rows={2}
-            className="col-span-2 resize-none rounded border border-gray-200 px-1.5 py-1 font-mono text-[10px]"
-          />
-          <input
-            value={pair.port}
-            onChange={(event) => setPair({ ...pair, port: event.target.value })}
-            placeholder={t("fabric.port")}
-            className="rounded border border-gray-200 px-1.5 py-1"
-          />
-          <input
-            value={pair.sas}
-            onChange={(event) => setPair({ ...pair, sas: event.target.value })}
-            placeholder={t("fabric.pairSas")}
-            className="rounded border border-gray-200 px-1.5 py-1"
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            void act("fabric.pair", {
-              nodeId: pair.nodeId,
-              publicKey: pair.publicKey,
-              name: pair.name || pair.address,
-              address: pair.address,
-              port: Number(pair.port),
-              // 新配对默认只读：要给 bash 必须重新配对一次，不能悄悄继承。
-              grants: "read-only",
-              ...(pair.sas ? { sas: pair.sas } : {}),
-            }).then(() => setPair({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" }));
-          }}
-          disabled={busy !== null || !pair.nodeId || !pair.publicKey || !pair.address}
-          className="mt-1 rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
-        >
-          {busy === "fabric.pair" ? t("fabric.pairing") : t("fabric.pairConfirm")}
-        </button>
-      </details>
-
       {data?.peers.map((peer) => (
         <div key={peer.nodeId} className="rounded border border-gray-200 bg-white/60 px-2 py-1.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <AvatarBubble nodeId={peer.nodeId} size={24} />
             {peer.online ? (
               <Wifi size={13} className="text-[#2F7A55]" aria-label={t("fabric.online")} />
             ) : (
@@ -408,10 +507,22 @@ export function FabricPanel() {
             )}
             <button
               type="button"
+              onClick={() => togglePin(peer.nodeId)}
+              title={t("fabric.pinHint")}
+              aria-label={pin === peer.nodeId ? t("fabric.unpin") : t("fabric.pin")}
+              className={`ml-auto flex items-center gap-1 rounded px-1 ${
+                pin === peer.nodeId ? "text-accent" : "text-ink-faint hover:text-ink"
+              }`}
+            >
+              {pin === peer.nodeId ? <Pin size={12} /> : <PinOff size={12} />}
+              {pin === peer.nodeId ? t("fabric.unpin") : t("fabric.pin")}
+            </button>
+            <button
+              type="button"
               onClick={() => void act("fabric.unpair", { nodeId: peer.nodeId })}
               disabled={busy !== null}
               title={t("fabric.unpairHint")}
-              className="ml-auto flex items-center gap-1 rounded px-1 text-ink-faint hover:text-[#B0443C] disabled:opacity-50"
+              className="flex items-center gap-1 rounded px-1 text-ink-faint hover:text-[#B0443C] disabled:opacity-50"
             >
               <Trash2 size={12} />
               {t("fabric.unpair")}
@@ -449,9 +560,7 @@ export function FabricPanel() {
                 {t("fabric.progress")}: {progressText(t, task)}
               </p>
             )}
-            {task.files.length > 0 && (
-              <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>
-            )}
+            {task.files.length > 0 && <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>}
             <div className="mt-0.5">
               <button
                 type="button"
@@ -465,10 +574,7 @@ export function FabricPanel() {
                   })
                     .then(async (response) => {
                       if (!response.ok) throw new Error(t("fabric.diffNone"));
-                      const payload = (await response.json()) as {
-                        text?: string;
-                        truncated?: boolean;
-                      };
+                      const payload = (await response.json()) as { text?: string; truncated?: boolean };
                       setDiff({
                         taskId: task.taskId,
                         text: payload.text ?? "",
@@ -605,41 +711,10 @@ export function FabricPanel() {
         ))}
       </section>
 
-      <section className="mt-auto flex flex-col gap-1">
-        <span className="font-medium text-ink">{t("fabric.dispatch")}</span>
-        <textarea
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-          placeholder={t("fabric.dispatchPlaceholder")}
-          rows={3}
-          className="w-full resize-none rounded border border-gray-200 px-2 py-1"
-        />
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const text = prompt.trim();
-              if (!text) return;
-              void act("fabric.dispatch", {
-                prompt: text,
-                // 默认按「构建类」估 5 分钟：低于 60s 的任务宿主会直接判本地更快而拒绝派发。
-                estimatedMs: 300_000,
-                deadlineClass: "build",
-              }).then(() => setPrompt(""));
-            }}
-            disabled={busy !== null || !prompt.trim()}
-            className="flex items-center gap-1 rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
-          >
-            {busy === "fabric.dispatch" ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
-            {t("fabric.dispatch")}
-          </button>
-          <span className="text-ink-faint">{t("fabric.dispatchHint")}</span>
-        </div>
-      </section>
-
       {data && (
-        <footer className="text-ink-faint">
-          {t("fabric.self")}: #{data.nodeId.slice(0, 6)} · {t("fabric.port")} {data.port}
+        <footer className="mt-auto flex items-center gap-1 text-ink-faint">
+          <AvatarBubble nodeId={data.nodeId} size={14} />
+          {t("fabric.self")}: {data.displayName} · #{data.nodeId.slice(0, 4)} · {t("fabric.port")} {data.port}
         </footer>
       )}
     </div>
