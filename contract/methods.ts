@@ -521,6 +521,7 @@ export interface AgentHostMethods {
     };
   };
   "fabric.setDiscoverable": { params: { enabled: boolean }; result: { discoverable: boolean } };
+  "fabric.setDiscoveryTargets": { params: { targets: unknown }; result: { targets: string[] } };
   "fabric.pairNearby": {
     params: { nodeId: string; name?: string };
     result: Record<string, unknown>;
@@ -779,6 +780,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.discover",
   "fabric.scan",
   "fabric.setDiscoverable",
+  "fabric.setDiscoveryTargets",
   "fabric.pairNearby",
   "fabric.dispatch",
   "fabric.pending",

@@ -100,6 +100,7 @@ interface FabricPayload {
   displayName: string;
   port: number;
   discoverable: boolean;
+  discoveryTargets: string[];
   peers: PeerRow[];
   tasks: TaskRow[];
   summary: { online: number; peers: number; running: number; needsAttention: number };
@@ -151,6 +152,7 @@ export function FabricPanel() {
   const [scanning, setScanning] = useState(false);
   const [scanElapsed, setScanElapsed] = useState(0);
   const [manual, setManual] = useState({ address: "", port: "7788" });
+  const [targetInput, setTargetInput] = useState("");
   const [pin, setPin] = useState<string | null>(null);
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -463,6 +465,55 @@ export function FabricPanel() {
               </div>
             </details>
           )}
+          {/* 跨网段/跨网：广播出不了路由器，这里填一次对方地址，扫描时单播点名。 */}
+          <div className="mt-1 border-t border-gray-100 pt-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <input
+                value={targetInput}
+                onChange={(event) => setTargetInput(event.target.value)}
+                placeholder={t("fabric.discoveryTargetPlaceholder")}
+                title={t("fabric.discoveryTargetsHint")}
+                className="min-w-[9rem] flex-1 rounded border border-gray-200 px-1.5 py-1"
+              />
+              <button
+                type="button"
+                disabled={busy !== null || !targetInput.trim()}
+                onClick={async () => {
+                  const next = [...(data?.discoveryTargets ?? []), targetInput.trim()];
+                  if (await act("fabric.setDiscoveryTargets", { targets: next })) setTargetInput("");
+                }}
+                className="rounded border border-gray-200 px-2 py-1 hover:bg-[#ECECEF] disabled:opacity-50"
+              >
+                {t("fabric.discoveryTargetAdd")}
+              </button>
+            </div>
+            {(data?.discoveryTargets.length ?? 0) > 0 && (
+              <ul className="mt-1 flex flex-wrap gap-1">
+                {(data?.discoveryTargets ?? []).map((target) => (
+                  <li
+                    key={target}
+                    className="flex items-center gap-1 rounded-full border border-gray-200 px-1.5 py-0.5 text-ink-muted"
+                  >
+                    <span>{target}</span>
+                    <button
+                      type="button"
+                      aria-label={`${t("fabric.discoveryTargetRemove")} ${target}`}
+                      title={t("fabric.discoveryTargetRemove")}
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void act("fabric.setDiscoveryTargets", {
+                          targets: (data?.discoveryTargets ?? []).filter((item) => item !== target),
+                        })
+                      }
+                      className="text-ink-faint hover:text-[#B0443C] disabled:opacity-50"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           {/* 等对方点允许的状态必须在浮层里可见：遮罩挡住了下面那排请求卡。 */}
           {(data?.outboundRequests.length ?? 0) > 0 && (
             <div className="mt-1 border-t border-gray-100 pt-1">

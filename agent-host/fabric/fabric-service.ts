@@ -21,6 +21,7 @@ import {
   scanLan,
   startAnnouncer,
   startResponder,
+  sanitizeDiscoveryTargets,
   type Announcer,
   type DiscoveryResponder,
   type NearbyDevice,
@@ -37,6 +38,8 @@ import {
   type FabricIdentity,
 } from "./pairing.ts";
 import { deletePeer, getPeer, listPeers, savePeer } from "./peer-store.ts";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 /** 终态任务记录留一天：够事后追查，又不至于把 tasks 目录堆成垃圾场。 */
 export const FABRIC_TASK_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -92,6 +95,39 @@ export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
  */
 export const FABRIC_SCAN_CACHE_MS = 5_000;
 
+/** 跨网发现目标落盘在 agentDir：填一次，重启后继续单播点名。 */
+const DISCOVERY_TARGETS_FILE = "discovery-targets.json";
+
+function discoveryTargetsPath(agentDir: string): string {
+  return join(agentDir, "fabric", DISCOVERY_TARGETS_FILE);
+}
+
+function loadDiscoveryTargets(agentDir: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(discoveryTargetsPath(agentDir), "utf8")) as { targets?: unknown };
+    return sanitizeDiscoveryTargets(parsed.targets);
+  } catch {
+    return [];
+  }
+}
+
+function saveDiscoveryTargets(agentDir: string, targets: string[]): void {
+  const path = discoveryTargetsPath(agentDir);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const temp = `${path}.tmp`;
+    writeFileSync(temp, JSON.stringify({ schema: 1, targets }), "utf8");
+    try {
+      chmodSync(temp, 0o600);
+    } catch {
+      // 某些文件系统不给改权限位：内容才是重点。
+    }
+    renameSync(temp, path);
+  } catch {
+    // 存不下不该让面板炸掉：本次会话仍按内存里的清单扫描。
+  }
+}
+
 export interface PairInput {
   nodeId: string;
   publicKey: string;
@@ -129,10 +165,13 @@ export class FabricService {
   /** 默认开：自家两台机器要能被零输入发现；公司/公共网可以在面板里关掉。 */
   private discoverable = true;
   private lastScan: { at: number; devices: NearbyDevice[] } | null = null;
+  /** 跨网发现目标：广播被路由器挡住时，靠这份清单单播点名。 */
+  private discoveryTargets: string[] = [];
 
   constructor(options: FabricServiceOptions) {
     this.options = options;
     this.identity = loadOrCreateIdentity(options.agentDir, this.now());
+    this.discoveryTargets = loadDiscoveryTargets(options.agentDir);
     this.artifacts = new ArtifactStore(options.agentDir);
     this.outbound = new TaskLedger(options.agentDir, "outbound");
     this.inbound = new TaskLedger(options.agentDir, "inbound");
@@ -529,6 +568,29 @@ export class FabricService {
    * 「允许局域网发现」开关：关掉只是不应答匿名扫描（SBF3），
    * 已配对的点名探测（SBF1）照常工作——否则关开关会把已经连着的机器一起弄丢。
    */
+  /** 已配对机器也当单播目标：换网段后不用重新填地址，配对过的照旧扫得到。 */
+  private pairedAddresses(): string[] {
+    try {
+      return listPeers(this.options.agentDir).map((peer) => peer.address);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 跨网发现目标：返回清洗后的最终清单（去重、限量、非法项直接丢）。 */
+  setDiscoveryTargets(raw: unknown): string[] {
+    this.discoveryTargets = sanitizeDiscoveryTargets(raw);
+    saveDiscoveryTargets(this.options.agentDir, this.discoveryTargets);
+    // 清单变了，缓存里那句「没有设备」立刻作废，下一轮扫描就带上新目标。
+    this.lastScan = null;
+    this.options.log?.(`fabric discovery targets = [${this.discoveryTargets.join(", ")}]`);
+    return this.discoveryTargets;
+  }
+
+  getDiscoveryTargets(): string[] {
+    return [...this.discoveryTargets];
+  }
+
   setDiscoverable(enabled: boolean): boolean {
     this.discoverable = enabled;
     this.options.log?.(`fabric announce ${enabled ? "enabled" : "disabled"}`);
@@ -544,7 +606,11 @@ export class FabricService {
     if (!force && this.lastScan && this.now() - this.lastScan.at < FABRIC_SCAN_CACHE_MS) {
       return this.lastScan.devices;
     }
-    const devices = await scanLan({ log: this.options.log });
+    const devices = await scanLan({
+      log: this.options.log,
+      // 广播 + 用户填的目标 + 已配对机器的地址：跨网段时只有后两条能通。
+      unicastTargets: [...this.discoveryTargets, ...this.pairedAddresses()],
+    });
     // 把自己滤掉：同一台机器上的另一个实例也该出现，但本进程自己不该出现在列表里。
     const others = devices.filter((device) => device.nodeId !== this.identity.nodeId);
     this.lastScan = { at: this.now(), devices: others };
@@ -579,6 +645,8 @@ export class FabricService {
     port: number;
     /** 本机是否在应答局域网扫描。 */
     discoverable: boolean;
+    /** 跨网单播点名目标（host 或 host:port）。 */
+    discoveryTargets: string[];
     peers: FabricPeer[];
     loads: ReturnType<FabricDispatcher["snapshot"]>["loads"];
     tasks: ReturnType<FabricDispatcher["snapshot"]>["tasks"];
@@ -590,6 +658,7 @@ export class FabricService {
       displayName: this.displayName(),
       port: this.port,
       discoverable: this.discoverable,
+      discoveryTargets: this.discoveryTargets,
       ...snap,
     };
   }

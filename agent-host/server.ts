@@ -1029,6 +1029,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         result(state, frame.id, { discoverable: getFabric().setDiscoverable(params.enabled === true) });
         return;
       }
+      case "fabric.setDiscoveryTargets": {
+        // 跨网发现目标：字段可能是数组也可能是逗号/换行串，清洗在服务里做一次。
+        result(state, frame.id, { targets: getFabric().setDiscoveryTargets(params.targets) });
+        return;
+      }
       case "fabric.pairNearby": {
         const nodeId = readString(params, "nodeId");
         if (!nodeId) {

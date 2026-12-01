@@ -34,6 +34,7 @@ async function fabricSnapshot() {
     displayName?: string;
     port?: number;
     discoverable?: boolean;
+    discoveryTargets?: string[];
     peers?: never[];
     loads?: never[];
     tasks?: never[];
@@ -62,6 +63,7 @@ async function fabricSnapshot() {
     displayName: raw.displayName ?? "",
     port: raw.port ?? 0,
     discoverable: raw.discoverable === true,
+    discoveryTargets: Array.isArray(raw.discoveryTargets) ? raw.discoveryTargets : [],
     peers,
     tasks,
     summary: summarize(peers, tasks),
@@ -159,6 +161,10 @@ export async function POST(req: Request) {
       }
       case "fabric.setDiscoverable": {
         const result = await client.call("fabric.setDiscoverable", { enabled: body.enabled === true });
+        return ok(result);
+      }
+      case "fabric.setDiscoveryTargets": {
+        const result = await client.call("fabric.setDiscoveryTargets", { targets: body.targets ?? [] });
         return ok(result);
       }
       case "fabric.pairNearby": {
