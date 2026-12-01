@@ -156,6 +156,7 @@ export function FabricPanel() {
   const [pin, setPin] = useState<string | null>(null);
   /** 取消配对要按两次：这是面板里唯一不可撤销的动作（撤销 = 重新配对）。 */
   const [armedUnpair, setArmedUnpair] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<{
@@ -280,6 +281,18 @@ export function FabricPanel() {
     };
   }, [open, scan]);
 
+  // 弹窗开着时：Esc 能关，焦点要收进来。遮罩挡住了后面的面板，但键盘焦点还留在
+  // 触发按钮上，Tab 会一个个跑到遮罩底下那些看不见的控件里去。
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    dialogRef.current?.focus();
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   const togglePin = useCallback((nodeId: string) => {
     setPin((current) => {
       const next = current === nodeId ? null : nodeId;
@@ -364,14 +377,20 @@ export function FabricPanel() {
             aria-hidden="true"
           />
           <div
+            ref={dialogRef}
             role="dialog"
+            // aria-modal 缺了它，这个 div 在无障碍树里被暴露成 window，读屏不会当对话框播报
+            aria-modal="true"
             aria-label={t("fabric.connect")}
-            className="fixed right-3 top-14 z-50 flex max-h-[70vh] w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-[12px] shadow-xl"
+            tabIndex={-1}
+            className="fixed right-3 top-14 z-50 flex max-h-[70vh] w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-[12px] shadow-xl outline-none"
           >
           <div className="flex items-center gap-2">
             <span className="font-medium text-ink">{t("fabric.nearby")}</span>
             <span className="text-ink-faint">
-              {scanning ? t("fabric.scanning") : `${nearby.length}`}
+              {scanning
+                ? t("fabric.scanning")
+                : t("fabric.nearbyCount").replace("{n}", String(nearby.length))}
             </span>
             <button
               type="button"
@@ -627,7 +646,7 @@ export function FabricPanel() {
               onClick={() => togglePin(peer.nodeId)}
               title={t("fabric.pinHint")}
               aria-label={pin === peer.nodeId ? t("fabric.unpin") : t("fabric.pin")}
-              className={`ml-auto flex items-center gap-1 rounded px-1 ${
+              className={`ml-auto flex h-6 w-6 items-center justify-center rounded ${
                 pin === peer.nodeId ? "text-accent" : "text-ink-faint hover:text-ink"
               }`}
             >
@@ -647,7 +666,7 @@ export function FabricPanel() {
               disabled={busy !== null}
               title={armedUnpair === peer.nodeId ? t("fabric.confirmUnpair") : t("fabric.unpairHint")}
               aria-label={t("fabric.unpair")}
-              className={`flex items-center gap-1 rounded px-1 disabled:opacity-50 ${
+              className={`flex h-6 items-center justify-center gap-1 rounded px-1 disabled:opacity-50 ${
                 armedUnpair === peer.nodeId ? "bg-[#B0443C] text-white" : "text-ink-faint hover:text-[#B0443C]"
               }`}
             >
