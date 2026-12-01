@@ -1,6 +1,6 @@
 {
   "name": "@yourstandby/fabric-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for @yourstandby/fabric: any MCP-capable agent gets cross-machine dispatch in one line.",
   "license": "MIT",
   "type": "module",
@@ -20,7 +20,7 @@
     "prepack": "node ../../scripts/build-fabric-packages.mjs"
   },
   "dependencies": {
-    "@yourstandby/fabric": "^0.1.0"
+    "@yourstandby/fabric": "^0.1.1"
   },
   "publishConfig": {
     "access": "public"

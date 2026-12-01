@@ -1,6 +1,6 @@
 {
   "name": "@yourstandby/fabric-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CLI for @yourstandby/fabric: up / peers / scan / pair / allow / dispatch / status / diff / diagnose / audit / panic.",
   "license": "MIT",
   "type": "module",
@@ -18,6 +18,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@yourstandby/fabric": "^0.1.0"
+    "@yourstandby/fabric": "^0.1.1"
   }
 }

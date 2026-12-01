@@ -1,6 +1,6 @@
 {
   "name": "@yourstandby/fabric",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "LAN agent fabric: pair two machines, dispatch a task, get a patch back.",
   "license": "MIT",
   "type": "module",
