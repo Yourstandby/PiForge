@@ -349,6 +349,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       appVersion: process.env.npm_package_version ?? "",
       labels: fabricLabels,
       log,
+      // 有机器敲门要配对：推一条 fleet.changed，面板的 SSE 收到就立刻弹出确认框。
+      onPairRequestNotice: (request) => {
+        const payload: HostEventPayloads["fleet.changed"] = { agents: listHerdrAgents() };
+        wsServer.publish("fleet.changed", payload);
+        log(`fabric pair request from ${request.name} (${request.nodeId}) sas=${request.sas}`);
+      },
       runner: createSubagentRunner(agentDir, {
         // 远程任务在独立 git worktree 里跑（拿得到 diff），找不到仓库就退回普通目录；
         // 无论如何都不碰本机当前工作区。

@@ -125,3 +125,36 @@ async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+test("有人敲门时立刻通知本机 UI（不等面板轮询）", async () => {
+  const a = tempDir();
+  const b = tempDir();
+  const notices: { nodeId: string; name: string; sas: string }[] = [];
+  const svcA = new FabricService({ agentDir: a.dir, host: "127.0.0.1", port: 0, ctx: `pn-a-${process.pid}` });
+  const svcB = new FabricService({
+    agentDir: b.dir,
+    host: "127.0.0.1",
+    port: 0,
+    ctx: `pn-b-${process.pid}`,
+    onPairRequestNotice: (request) =>
+      notices.push({ nodeId: request.nodeId, name: request.name, sas: request.sas }),
+  });
+  try {
+    await svcA.start();
+    await svcB.start();
+    const requested = await svcA.requestPairing({ address: "127.0.0.1", port: svcB.port, name: "机-A" });
+    assert.equal(requested.ok, true);
+    if (!requested.ok) return;
+    // 同步通知：请求到达那一刻就该回调，不需要等下一次 /api/fleet 轮询
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].nodeId, svcA.nodeId);
+    assert.equal(notices[0].name, "机-A");
+    assert.equal(notices[0].sas, requested.sas);
+  } finally {
+    await svcA.stop();
+    await svcB.stop();
+    a.cleanup();
+    b.cleanup();
+  }
+});
+

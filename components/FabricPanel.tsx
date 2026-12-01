@@ -81,8 +81,21 @@ export function FabricPanel() {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 4_000);
+    // 兜底轮询：SSE 断了也不至于看不到对端状态。
+    const timer = setInterval(() => void load(), 15_000);
     return () => clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    // 有人敲门要配对时后端会推 fleet.changed：收到就立刻刷新，不等轮询。
+    if (typeof EventSource === "undefined") return;
+    const source = new EventSource("/api/fleet/events");
+    const refresh = () => void load();
+    source.addEventListener("message", refresh);
+    return () => {
+      source.removeEventListener("message", refresh);
+      source.close();
+    };
   }, [load]);
 
   const act = useCallback(

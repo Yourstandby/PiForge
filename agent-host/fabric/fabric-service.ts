@@ -42,6 +42,8 @@ export interface FabricServiceOptions {
   ctx?: string;
   log?: (message: string) => void;
   now?: () => number;
+  /** 有配对请求进来时通知本机 UI：面板从「4 秒轮询」变成「有人敲门立刻弹出来」。 */
+  onPairRequestNotice?: (request: InboundPairRequest) => void;
 }
 
 /** 未配对对端发来的配对请求（等本机用户点允许）。 */
@@ -284,6 +286,8 @@ export class FabricService {
       at: this.now(),
     });
     this.options.log?.(`fabric pair request from ${info.nodeId} at ${info.address} (sas=${session.sas})`);
+    const stored = this.inboundRequests.get(info.nodeId);
+    if (stored) this.options.onPairRequestNotice?.(stored);
     return { pending: true, sas: session.sas, publicKey: this.identity.publicKey };
   }
 
