@@ -73,7 +73,7 @@ export function FabricPanel() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/fleet?fabric=1", { cache: "no-store" });
+      const res = await fetch("/api/fabric", { cache: "no-store" });
       const json = (await res.json()) as { fabric?: FabricPayload };
       if (!res.ok || !json.fabric) throw new Error(t("fabric.loadFailed"));
       setData(json.fabric);
@@ -107,7 +107,7 @@ export function FabricPanel() {
       setBusy(action);
       setError(null);
       try {
-        const res = await fetch("/api/fleet", {
+        const res = await fetch("/api/fabric", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ action, ...body }),
@@ -420,7 +420,7 @@ export function FabricPanel() {
                 onClick={() => {
                   setDiffError(null);
                   setBusy(`diff:${task.taskId}`);
-                  void fetch("/api/fleet", {
+                  void fetch("/api/fabric", {
                     method: "POST",
                     headers: { "content-type": "application/json" },
                     body: JSON.stringify({ action: "fabric.diff", taskId: task.taskId }),
@@ -477,7 +477,7 @@ export function FabricPanel() {
                     onClick={() => {
                       setBusy(`apply:${task.taskId}`);
                       setApplyState(null);
-                      void fetch("/api/fleet", {
+                      void fetch("/api/fabric", {
                         method: "POST",
                         headers: { "content-type": "application/json" },
                         body: JSON.stringify({
@@ -517,7 +517,7 @@ export function FabricPanel() {
                       onClick={() => {
                         // 只有用户第二次点击才真正写仓库：这改的是本机文件。
                         setBusy(`apply:${task.taskId}`);
-                        void fetch("/api/fleet", {
+                        void fetch("/api/fabric", {
                           method: "POST",
                           headers: { "content-type": "application/json" },
                           body: JSON.stringify({
