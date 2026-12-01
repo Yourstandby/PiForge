@@ -249,6 +249,16 @@ export function FabricPanel() {
   }, [data?.peers]);
 
   useEffect(() => {
+    // 浮层是模态的：Esc 与点遮罩都要能关，否则「关即停扫描」就没法验证。
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
     scanStartedAt.current = Date.now();
     setScanElapsed(0);
@@ -338,7 +348,17 @@ export function FabricPanel() {
       {error && <div className="rounded border border-[#B0443C]/40 bg-[#B0443C]/5 px-2 py-1 text-[#B0443C]">{error}</div>}
 
       {open && (
-        <div className="rounded border border-gray-200 bg-[#FAFAFB] p-2 shadow-sm">
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/20"
+            onClick={() => setOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            role="dialog"
+            aria-label={t("fabric.connect")}
+            className="fixed right-3 top-14 z-50 flex max-h-[70vh] w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-[12px] shadow-xl"
+          >
           <div className="flex items-center gap-2">
             <span className="font-medium text-ink">{t("fabric.nearby")}</span>
             <span className="text-ink-faint">
@@ -354,6 +374,32 @@ export function FabricPanel() {
               {t("fabric.close")}
             </button>
           </div>
+          {/* 两段式：已配对的永远在上面（离线也占位，灰掉且不可点），附近设备在下面。 */}
+          <div className="mt-1 border-t border-gray-100 pt-1">
+            <span className="font-medium text-ink">{t("fabric.title")}</span>
+            {(data?.peers ?? []).length === 0 ? (
+              <p className="text-ink-muted">{t("fabric.emptyHint")}</p>
+            ) : (
+              <ul className="mt-1 flex flex-col gap-1">
+                {data?.peers.map((peer) => (
+                  <li key={peer.nodeId} className="flex items-center gap-2 rounded border border-gray-200 px-2 py-1">
+                    <AvatarBubble nodeId={peer.nodeId} size={24} />
+                    {peer.online ? (
+                      <Wifi size={13} className="text-[#2F7A55]" aria-label={t("fabric.online")} />
+                    ) : (
+                      <WifiOff size={13} className="text-[#9CA3AF]" aria-label={t("fabric.offline")} />
+                    )}
+                    <span className={peer.online ? "text-ink" : "text-ink-faint"}>{peer.name}</span>
+                    <span className="text-ink-faint">#{peer.shortId}</span>
+                    <span className="ml-auto text-ink-faint">
+                      {peer.online ? t("fabric.online") : t("fabric.offline")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           {nearby.length > 0 ? (
             <ul className="mt-1 flex flex-col gap-1">
               {nearby.map((device) => (
@@ -412,7 +458,21 @@ export function FabricPanel() {
               </div>
             </details>
           )}
-        </div>
+          {/* 等对方点允许的状态必须在浮层里可见：遮罩挡住了下面那排请求卡。 */}
+          {(data?.outboundRequests.length ?? 0) > 0 && (
+            <div className="mt-1 border-t border-gray-100 pt-1">
+              {data?.outboundRequests.map((outgoing) => (
+                <div key={outgoing.nodeId} className="flex items-center gap-2 py-0.5">
+                  <AvatarBubble nodeId={outgoing.nodeId} size={20} />
+                  <span className="text-ink">
+                    {t("fabric.waitingApproval").replace("{shortId}", outgoing.nodeId.slice(0, 4))}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          </div>
+        </>
       )}
 
       {data && data.peers.length === 0 && !open && <p className="text-ink-muted">{t("fabric.empty")}</p>}
