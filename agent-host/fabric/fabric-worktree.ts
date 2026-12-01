@@ -8,8 +8,9 @@
  * 找不到仓库时退回普通空目录（任务照样能跑，只是没有 diff），绝不阻断。
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { FabricWorkspace } from "./fabric-runner.ts";
 
@@ -58,6 +59,75 @@ async function git(gitBin: string, args: string[], timeoutMs: number): Promise<s
   return String(stdout);
 }
 
+
+/**
+ * 仓库远端 URL 的识别与本地缓存克隆。
+ *
+ * 为什么需要它：跨机派活时 A 把自己本机的仓库路径当 hint 带过去，B 上根本没有那个路径
+ * （同构路径假设只在两台机器目录结构完全一样时成立）。改成「传远端 URL，B 按 URL 找
+ * 本地缓存克隆，没有就克隆一份」，这条路在任何两台机器上都成立。
+ */
+const GIT_URL_RE = /^(?:https?:\/\/|git@|ssh:\/\/|git:\/\/)/i;
+
+export function isGitUrl(value: string): boolean {
+  return GIT_URL_RE.test(value.trim());
+}
+
+/** 缓存目录：<agentDir>/fabric/repos/<url 哈希>，与产物库同级，跨版本不丢。 */
+export function repoCachePath(agentDir: string, url: string): string {
+  const hash = createHash("sha1").update(url.trim()).digest("hex").slice(0, 16);
+  return join(agentDir, "fabric", "repos", hash);
+}
+
+/**
+ * 把「本机 cwd」翻译成对端能理解的仓库标识：
+ * 有 origin 就用远端 URL（最通用），没有就退回本地路径（同机/同构路径仍可用）。
+ */
+export async function describeWorkspace(
+  cwd: string,
+  options: GitWorktreeProviderOptions = {},
+): Promise<string> {
+  if (!cwd) return "";
+  const gitBin = options.git ?? "git";
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  const root = await resolveRepoRoot(cwd, options);
+  if (!root) return cwd;
+  try {
+    const url = (
+      await git(gitBin, ["-C", root, "remote", "get-url", "origin"], timeoutMs)
+    ).trim();
+    return url || root;
+  } catch {
+    return root;
+  }
+}
+
+/** 有缓存就用缓存；否则浅克隆一份（--bare 只为出 worktree，不要工作区）。 */
+export async function ensureRepoForUrl(
+  agentDir: string,
+  url: string,
+  options: GitWorktreeProviderOptions = {},
+): Promise<string | null> {
+  const gitBin = options.git ?? "git";
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const cacheDir = repoCachePath(agentDir, url);
+  if (existsSync(join(cacheDir, "HEAD"))) return cacheDir;
+  mkdirSync(dirname(cacheDir), { recursive: true });
+  try {
+    await git(
+      gitBin,
+      ["clone", "--bare", "--filter=blob:none", url, cacheDir],
+      timeoutMs,
+    );
+    return cacheDir;
+  } catch (error) {
+    options.log?.(
+      `fabric repo clone failed for ${url}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
 /** 从 hint（仓库路径 / 子目录）解析出仓库根；不是 git 仓库返回 null。 */
 export async function resolveRepoRoot(
   hint: string,
@@ -101,7 +171,9 @@ export function createGitWorktreeProvider(
 
   return async (input: { taskId: string; hint: string }): Promise<FabricWorkspace> => {
     const cwd = join(baseDir, input.taskId);
-    const repo = await resolveRepoRoot(input.hint, options);
+    // hint 可能是本机路径，也可能是仓库远端 URL（跨机的正常情况）。
+    const local = await resolveRepoRoot(input.hint, options);
+    const repo = local ?? (isGitUrl(input.hint) ? await ensureRepoForUrl(agentDir, input.hint, options) : null);
     if (!repo) {
       mkdirSync(cwd, { recursive: true });
       options.log?.(`fabric worktree: ${input.hint || "(no hint)"} 不是 git 仓库，退回普通目录`);

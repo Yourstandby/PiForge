@@ -10,6 +10,7 @@ import { registerDomainAction } from "./domain-tools.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { FABRIC_DISPATCH_TOOL_NAME } from "./aux-tool-names.ts";
 import type { SubmitInput, SubmitResult } from "./fabric/dispatcher.ts";
+import { describeWorkspace } from "./fabric/fabric-worktree.ts";
 
 export { FABRIC_DISPATCH_TOOL_NAME };
 
@@ -119,14 +120,17 @@ export function createDesktopFabricFactory(): ExtensionFactory {
         // 按预计时长自动选期限档：用统一值必然在「短任务等太久」和「长任务被误杀」之间二选一。
         const deadlineClass = estimatedMs >= 900_000 ? "long" : estimatedMs >= 120_000 ? "build" : "quick";
         try {
-          // workspaceHint 只是「对端去哪找仓库」的线索：对端有同路径仓库才有 diff，
-          // 没有就退回普通目录跑（任务照样完成，只是不带改动）。
+          // workspaceHint 用「仓库远端 URL」而不是本机路径：对端按 URL 找缓存克隆，
+          // 没有就克隆一份。只有仓库没有 origin 时才退回本地路径（同构路径假设）。
+          const workspaceHint = ctx?.cwd
+            ? await describeWorkspace(ctx.cwd).catch(() => ctx.cwd ?? "")
+            : "";
           const result = await dispatchFn({
             prompt: task,
             labels,
             estimatedMs,
             deadlineClass,
-            workspaceHint: ctx?.cwd ?? "",
+            workspaceHint,
           });
           if (result.ok === false) {
             return {
