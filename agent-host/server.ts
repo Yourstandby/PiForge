@@ -180,6 +180,7 @@ import {
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
 import { FabricService } from "./fabric/fabric-service.ts";
+import { setFabricDispatch } from "./desktop-fabric-extension.ts";
 import { createScratchWorkspaceProvider, createSubagentRunner } from "./fabric/fabric-runner.ts";
 import {
   initPlugins,
@@ -340,6 +341,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   function getFabric(): FabricService {
     if (fabricService) return fabricService;
     const agentDir = getAgentDir();
+    // Agent 侧派活工具接到这台机器的 Fabric 上（工具本身不带任何依赖）。
+    setFabricDispatch((input) => getFabric().dispatch(input));
     fabricService = new FabricService({
       agentDir,
       appVersion: process.env.npm_package_version ?? "",

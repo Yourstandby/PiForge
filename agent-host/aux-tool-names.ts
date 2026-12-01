@@ -2,5 +2,7 @@
 export const GENERATE_IMAGE_TOOL_NAME = "generate_image";
 export const CLASSIFY_DECISION_TOOL_NAME = "classify_decision";
 export const SPAWN_AGENT_TOOL_NAME = "spawn_agent";
+/** 跨机派活（另一台已配对的 PiForge 干活）。 */
+export const FABRIC_DISPATCH_TOOL_NAME = "dispatch_remote";
 /** 主 Agent 收编（停止/休眠）舰队 Agent：没有它就没人管得住常驻子 Agent。 */
 export const HERDR_STOP_TOOL_NAME = "herdr_stop";
