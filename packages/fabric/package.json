@@ -1,5 +1,5 @@
 {
-  "name": "@piforge/fabric",
+  "name": "@yourstandby/fabric",
   "version": "0.1.0",
   "description": "LAN agent fabric: pair two machines, dispatch a task, get a patch back.",
   "license": "MIT",

@@ -1,5 +1,5 @@
 /**
- * @piforge/fabric 的公开入口。
+ * @yourstandby/fabric 的公开入口。
  *
  * 这里只做「一个入口、一套导出」：外部（PiForge / CLI / MCP）都从本文件取类型与实现，
  * 不直接摸内部文件路径。内部模块之间的 import 仍用相对路径，方便后续继续拆分。

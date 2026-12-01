@@ -1,6 +1,6 @@
-# 发布 @piforge/fabric 0.1.0
+# 发布 @yourstandby/fabric 0.1.0
 
-发布动作**只能由包的所有者本人执行**（要 npm 账号、2FA、`@piforge` scope 权限）。
+发布动作**只能由包的所有者本人执行**（要 npm 账号、2FA、`@yourstandby` scope 权限）。
 下面是把它跑通的最小顺序，以及每一步失败时先看哪里。
 
 ## 0. 发之前必须绿的
@@ -36,7 +36,7 @@ npm publish --dry-run   # 看 total files / unpacked size 是否符合预期
 npm view agent-fabric   # E404 = 没人占
 ```
 
-如果 `agent-fabric` 仍空闲，建议发一个只做 re-export 的空壳包（`export * from "@piforge/fabric"`），
+如果 `agent-fabric` 仍空闲，建议发一个只做 re-export 的空壳包（`export * from "@yourstandby/fabric"`），
 防止别人用近名包冒充你的 daemon。**这一步是可选但便宜**（5 分钟），不做就有被别人抢注的风险。
 
 ## 3. 公开版的默认值（硬约束，改之前先吵）
@@ -49,8 +49,8 @@ npm view agent-fabric   # E404 = 没人占
 ## 4. 出问题怎么退
 
 ```bash
-npm unpublish @piforge/fabric@0.1.0   # 24 小时内有效
-npm deprecate "@piforge/fabric@0.1.0" "reason"
+npm unpublish @yourstandby/fabric@0.1.0   # 24 小时内有效
+npm deprecate "@yourstandby/fabric@0.1.0" "reason"
 ```
 
 协议带版本（`FABRIC_PROTOCOL_VERSION=1`）：破坏性改动就 +1 并同时抬 `FABRIC_PROTOCOL_MIN`，

@@ -1,11 +1,11 @@
-# @piforge/fabric
+# @yourstandby/fabric
 
 跨机派活的局域网 fabric：两台机器配对后，A 把任务派给 B，B 在隔离 worktree 里跑自己的 agent CLI，把 patch 回传给 A。
 
 ## 三句话上手
 
 ```bash
-npm i -g @piforge/fabric-cli
+npm i -g @yourstandby/fabric-cli
 piforge-fabric up --name PC-B --repo ~/work/demo --exec "pi -p {prompt}"   # 被派方
 piforge-fabric dispatch --to auto --prompt "把 README 的标题改成 Demo"        # 派活方
 ```

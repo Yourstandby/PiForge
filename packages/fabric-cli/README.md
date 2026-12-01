@@ -1,4 +1,4 @@
-# @piforge/fabric-cli
+# @yourstandby/fabric-cli
 
 ```
 piforge-fabric up        --name PC-A [--repo <仓库>] --exec "pi -p {prompt}" [--discoverable] [--labels gpu,build]

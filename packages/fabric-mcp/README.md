@@ -1,11 +1,11 @@
-# @piforge/fabric-mcp
+# @yourstandby/fabric-mcp
 
 MCP（stdio）服务器：让任何支持 MCP 的 agent 端一行配置就获得跨机派活能力。
 
 ```json
 {
   "mcpServers": {
-    "piforge-fabric": { "command": "npx", "args": ["-y", "@piforge/fabric-mcp"] }
+    "piforge-fabric": { "command": "npx", "args": ["-y", "@yourstandby/fabric-mcp"] }
   }
 }
 ```
