@@ -10,7 +10,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { connect as netConnect, type Socket } from "node:net";
-import { FABRIC_FEATURES, type FabricFeature } from "../../contract/domains/fabric.ts";
+import {
+  FABRIC_FEATURES,
+  FABRIC_PROTOCOL_VERSION,
+  checkProtocolVersion,
+  type FabricFeature,
+} from "../../contract/domains/fabric.ts";
 import { negotiateCapabilities } from "../../contract/protocol.ts";
 import {
   challengeMac,
@@ -404,6 +409,13 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       core.channel.close();
       throw new FabricTransportError("E_PROTOCOL", "nodeId does not match public key");
     }
+    // 先看协议版本，再看配对：版本不合时「没配对」是误导性的结论。
+    const protocol = checkProtocolVersion(hello.protocolVersion);
+    if (!protocol.ok) {
+      core.channel.write({ type: "hello_error", code: "E_PROTOCOL_VERSION", message: protocol.reason });
+      core.channel.close();
+      throw new FabricTransportError("E_PROTOCOL_VERSION", protocol.reason);
+    }
     const paired = options.isPaired(remoteNodeId);
     if (!paired && !options.onPairRequest) {
       core.channel.write({ type: "hello_error", code: "E_PEER_UNKNOWN", message: "peer is not paired" });
@@ -420,6 +432,7 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       publicKey: options.identity.publicKey,
       nonce: serverNonce.toString("base64"),
       mac: challengeMac(keys.bToA, clientNonce, options.identity.nodeId),
+      protocolVersion: FABRIC_PROTOCOL_VERSION,
       appVersion: options.appVersion ?? "",
       features: FABRIC_FEATURES,
     });
@@ -482,6 +495,7 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
       nodeId: options.identity.nodeId,
       publicKey: options.identity.publicKey,
       nonce: clientNonce.toString("base64"),
+      protocolVersion: FABRIC_PROTOCOL_VERSION,
       appVersion: options.appVersion ?? "",
       features: FABRIC_FEATURES,
     });
@@ -503,6 +517,10 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
     }
     if (options.peer.nodeId && serverNodeId !== options.peer.nodeId) {
       throw new FabricTransportError("E_PEER_MISMATCH", "server identity does not match the paired peer");
+    }
+    const protocol = checkProtocolVersion(reply.protocolVersion);
+    if (!protocol.ok) {
+      throw new FabricTransportError("E_PROTOCOL_VERSION", protocol.reason);
     }
     const serverNonce = nonceOf(reply);
     const secret = deriveSharedSecret(options.identity, serverPublicKey);

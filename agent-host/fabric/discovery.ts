@@ -6,7 +6,11 @@
  */
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
-import { FABRIC_CTX_MAX_CHARS } from "../../contract/domains/fabric.ts";
+import {
+  FABRIC_CTX_MAX_CHARS,
+  FABRIC_PROTOCOL_VERSION,
+  checkProtocolVersion,
+} from "../../contract/domains/fabric.ts";
 
 export const DISC_PORT_BASE = 7_800;
 export const DISC_SPAN = 100;
@@ -60,10 +64,16 @@ export async function startResponder(options: ResponderOptions): Promise<Discove
     if (packet.length > MAX_PACKET_BYTES) return;
     const text = packet.toString("utf8");
     const parts = text.split("|");
-    if (parts.length !== 3 || parts[0] !== "SBF1") return;
+    if (parts.length !== 4 || parts[0] !== "SBF1") return;
     if (parts[1] !== ctx) return;
     if (parts[2] !== options.nodeName) return;
-    const reply = `SBF2|${options.nodeName}|${options.tcpPort}`;
+    const protocol = checkProtocolVersion(parts[3]);
+    if (!protocol.ok) {
+      // 版本不合也要留下痕迹：否则「扫不到」只能靠猜。
+      options.log?.(`disc probe from ${from.address} rejected: ${protocol.reason}`);
+      return;
+    }
+    const reply = `SBF2|${options.nodeName}|${options.tcpPort}|${FABRIC_PROTOCOL_VERSION}`;
     socket.send(Buffer.from(reply, "utf8"), from.port, from.address, () => {
       options.log?.(`disc answered ${from.address} -> ${reply}`);
     });
@@ -107,7 +117,7 @@ export async function discoverPeer(options: DiscoverOptions): Promise<string | n
       resolve();
     });
   });
-  const probe = Buffer.from(`SBF1|${ctx}|${options.wantNode}`, "utf8");
+  const probe = Buffer.from(`SBF1|${ctx}|${options.wantNode}|${FABRIC_PROTOCOL_VERSION}`, "utf8");
   return new Promise<string | null>((resolve) => {
     let settled = false;
     const finish = (value: string | null) => {
@@ -126,8 +136,13 @@ export async function discoverPeer(options: DiscoverOptions): Promise<string | n
     socket.on("message", (packet, from) => {
       if (packet.length > MAX_PACKET_BYTES) return;
       const parts = packet.toString("utf8").split("|");
-      if (parts.length !== 3 || parts[0] !== "SBF2") return;
+      if (parts.length !== 4 || parts[0] !== "SBF2") return;
       if (parts[1] !== options.wantNode) return;
+      const protocol = checkProtocolVersion(parts[3]);
+      if (!protocol.ok) {
+        options.log?.(`disc reply from ${from.address} rejected: ${protocol.reason}`);
+        return;
+      }
       const tcpPort = Number.parseInt(parts[2], 10);
       if (!Number.isInteger(tcpPort) || tcpPort < 1 || tcpPort > 65535) return;
       options.log?.(`disc discovered ${parts[1]} at ${from.address}:${tcpPort}`);
@@ -160,6 +175,8 @@ export interface NearbyDevice {
   tcpPort: number;
   appVersion: string;
   address: string;
+  /** 对端声明的线上协议版本；不一致时 scanLan 不会把它当成可配对目标。 */
+  protocolVersion: number;
 }
 
 export interface AnnouncerOptions {
@@ -209,9 +226,14 @@ export async function startAnnouncer(options: AnnouncerOptions): Promise<Announc
   socket.on("message", (packet, from) => {
     if (packet.length > MAX_PACKET_BYTES) return;
     const parts = packet.toString("utf8").split("|");
-    if (parts.length !== 2 || parts[0] !== ANNOUNCE_PROBE) return;
+    if (parts.length !== 3 || parts[0] !== ANNOUNCE_PROBE) return;
     if (options.enabled && !options.enabled()) return;
-    const reply = `${ANNOUNCE_REPLY}|${options.nodeId}|${options.tcpPort}|${version}`;
+    const protocol = checkProtocolVersion(parts[2]);
+    if (!protocol.ok) {
+      options.log?.(`fabric announce ignored ${from.address}: ${protocol.reason}`);
+      return;
+    }
+    const reply = `${ANNOUNCE_REPLY}|${options.nodeId}|${options.tcpPort}|${FABRIC_PROTOCOL_VERSION}|${version}`;
     socket.send(Buffer.from(reply, "utf8"), from.port, from.address, (error) => {
       if (error) options.log?.(`fabric announce reply failed: ${error.message}`);
     });
@@ -273,22 +295,28 @@ export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevic
   socket.on("message", (packet, from) => {
     if (packet.length > MAX_PACKET_BYTES) return;
     const parts = packet.toString("utf8").split("|");
-    if (parts.length < 3 || parts[0] !== ANNOUNCE_REPLY) return;
+    if (parts.length < 4 || parts[0] !== ANNOUNCE_REPLY) return;
     const nodeId = parts[1] ?? "";
     if (!/^[0-9a-f]{8,64}$/i.test(nodeId)) return;
     const tcpPort = Number.parseInt(parts[2] ?? "", 10);
     if (!Number.isInteger(tcpPort) || tcpPort < 1 || tcpPort > 65535) return;
+    const protocol = checkProtocolVersion(parts[3]);
+    if (!protocol.ok) {
+      options.log?.(`fabric scan ignored ${from.address}: ${protocol.reason}`);
+      return;
+    }
     found.set(nodeId, {
       nodeId,
       shortId: nodeId.slice(0, 4),
       tcpPort,
-      appVersion: parts[3] ?? "",
+      appVersion: parts[4] ?? "",
+      protocolVersion: protocol.version,
       address: from.address,
     });
   });
   socket.on("error", (error) => options.log?.(`fabric scan socket error: ${error.message}`));
   const targets = broadcastAddresses();
-  const probe = Buffer.from(`${ANNOUNCE_PROBE}|${Date.now().toString(36)}`, "utf8");
+  const probe = Buffer.from(`${ANNOUNCE_PROBE}|${Date.now().toString(36)}|${FABRIC_PROTOCOL_VERSION}`, "utf8");
   const sendAll = () => {
     for (const target of targets) socket.send(probe, port, target, () => {});
   };

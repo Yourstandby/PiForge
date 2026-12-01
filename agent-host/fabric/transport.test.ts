@@ -13,6 +13,7 @@ import {
   FabricTransportError,
   dialFabricLink,
 } from "./transport.ts";
+import { connect as netConnect } from "node:net";
 import { createIdentity, type FabricIdentity } from "./pairing.ts";
 import { startFabricListener } from "./fabric-server.ts";
 
@@ -191,6 +192,50 @@ test("发现：探测端口按节点名散列，应答后拿到 host:port", asyn
   } finally {
     await responder.close();
   }
+});
+
+test("握手带协议版本：对端版本超出区间时明确拒绝并说清原因", async () => {
+  const client = createIdentity();
+  // 端口固定 0（临时端口）：本机跑着 PiForge 时 7788 会被占，测试不该跟它抢。
+  const listener = await startFabricListener({
+    identity: createIdentity(),
+    isPaired: () => true,
+    onCall: async () => ({}),
+    port: 0,
+  });
+  const frames: Record<string, unknown>[] = [];
+  const socket = netConnect(listener.port, "127.0.0.1");
+  socket.setEncoding("utf8");
+  let buffer = "";
+  socket.on("data", (chunk: string) => {
+    buffer += chunk;
+    for (let index = buffer.indexOf("\n"); index >= 0; index = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>);
+    }
+  });
+  try {
+    await new Promise<void>((resolve) => socket.on("connect", () => resolve()));
+    socket.write(
+      `${JSON.stringify({
+        type: "hello",
+        nodeId: client.nodeId,
+        publicKey: client.publicKey,
+        nonce: Buffer.alloc(32, 1).toString("base64"),
+        protocolVersion: 99,
+        appVersion: "9.9.9",
+        features: [],
+      })}\n`,
+    );
+    await waitFor(() => frames.some((frame) => frame.type === "hello_error"), 2_000);
+  } finally {
+    socket.destroy();
+    await listener.close();
+  }
+  const error = frames.find((frame) => frame.type === "hello_error");
+  assert.equal(error?.code, "E_PROTOCOL_VERSION");
+  assert.match(String(error?.message), /v99/);
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {

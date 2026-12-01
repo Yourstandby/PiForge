@@ -10,6 +10,36 @@ export const FABRIC_CTX_MAX_CHARS = 64;
 /** 默认 TCP 端口（同一份配置两台机器都用它，由 is_hub 决定谁是监听方）。 */
 export const FABRIC_DEFAULT_PORT = 7788;
 
+/**
+ * 线上协议版本：帧语义或发现包格式发生**破坏性**变化时 +1，握手与 SBF 回包都带它。
+ *
+ * 为什么必须有：没有版本号时，「扫不到对端」分不清是防火墙、用户关掉了广播，
+ * 还是双方协议对不上——这一条只能靠日志猜。带上版本号，拒绝时就能直接说人话。
+ */
+export const FABRIC_PROTOCOL_VERSION = 1;
+/** 本机能接受的对端版本区间（闭区间）。破坏性升级时同时抬高 MIN。 */
+export const FABRIC_PROTOCOL_MIN = 1;
+export const FABRIC_PROTOCOL_MAX = 1;
+
+export type ProtocolCheck =
+  | { ok: true; version: number }
+  | { ok: false; reason: string };
+
+/** 校验对端声明的协议版本；不合法一律给出能直接进日志/界面的原因。 */
+export function checkProtocolVersion(raw: unknown): ProtocolCheck {
+  const version = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isInteger(version) || version <= 0) {
+    return { ok: false, reason: `对端没有声明协议版本（本机支持 v${FABRIC_PROTOCOL_MIN}~v${FABRIC_PROTOCOL_MAX}）` };
+  }
+  if (version < FABRIC_PROTOCOL_MIN) {
+    return { ok: false, reason: `对端协议 v${version} 太旧，本机最低支持 v${FABRIC_PROTOCOL_MIN}，请升级对端` };
+  }
+  if (version > FABRIC_PROTOCOL_MAX) {
+    return { ok: false, reason: `对端协议 v${version} 比本机新，本机最高支持 v${FABRIC_PROTOCOL_MAX}，请升级本机` };
+  }
+  return { ok: true, version };
+}
+
 /** hello 里声明的能力；两端取交集决定可用方法（主版本相等即可连）。 */
 export const FABRIC_FEATURES = [
   "fabric.pair.v1",
