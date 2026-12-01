@@ -8,6 +8,7 @@ import { createServer, type Server } from "node:net";
 import { FABRIC_DEFAULT_PORT } from "../../contract/domains/fabric.ts";
 import {
   acceptFabricLink,
+  type FabricCaller,
   type FabricLink,
 } from "./transport.ts";
 import type { FabricIdentity } from "./pairing.ts";
@@ -15,7 +16,7 @@ import type { FabricIdentity } from "./pairing.ts";
 export interface FabricListenerOptions {
   identity: FabricIdentity;
   isPaired: (nodeId: string) => boolean;
-  onCall: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  onCall: (method: string, params: Record<string, unknown>, caller: FabricCaller) => Promise<unknown>;
   host?: string;
   port?: number;
   appVersion?: string;

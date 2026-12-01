@@ -293,19 +293,29 @@ class LinkCore {
   }
 }
 
+export interface FabricCaller {
+  /** 握手阶段认证出来的对端 nodeId——方法分发必须用它，不能信 params 里的自报身份。 */
+  nodeId: string;
+}
+
 export interface AcceptLinkOptions {
   socket: Socket;
   identity: FabricIdentity;
   /** 只有已配对的 nodeId 才应答；未知对端一律 hello_error 并断开。 */
   isPaired: (nodeId: string) => boolean;
-  onCall: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  onCall: (method: string, params: Record<string, unknown>, caller: FabricCaller) => Promise<unknown>;
   appVersion?: string;
   log?: (message: string) => void;
 }
 
 /** 服务端：接受入站连接并完成握手。 */
 export async function acceptFabricLink(options: AcceptLinkOptions): Promise<FabricLink> {
-  const core = new LinkCore(options.socket, options.onCall, options.log);
+  const caller: FabricCaller = { nodeId: "" };
+  const core = new LinkCore(
+    options.socket,
+    (method, params) => options.onCall(method, params, caller),
+    options.log,
+  );
   try {
     const hello = await core.next((frame) => frame.type === "hello", FABRIC_HELLO_TIMEOUT_MS, "hello");
     const remoteNodeId = typeof hello.nodeId === "string" ? hello.nodeId : "";
@@ -340,6 +350,7 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       core.channel.close();
       throw new FabricTransportError("E_UNAUTHORIZED", "bad challenge response");
     }
+    caller.nodeId = remoteNodeId;
     core.nodeId = remoteNodeId;
     core.features = negotiateCapabilities(featuresOf(hello), FABRIC_FEATURES) as FabricFeature[];
     core.appVersion = typeof hello.appVersion === "string" ? hello.appVersion : "";

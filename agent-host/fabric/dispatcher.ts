@@ -225,6 +225,15 @@ export class FabricDispatcher {
     const link = await this.linkFor(peer);
     if (!link) return { ok: false, code: "E_PEER_OFFLINE", reason: `${peer.name} 连不上` };
     try {
+      // 先完整推送输入再开工（Q7 选 A）：失败语义唯一确定，「B 上没开始就丢弃」。
+      if (inputRef && input.input) {
+        await link.call("artifact.put", {
+          sha256: inputRef.sha256,
+          len: inputRef.len,
+          kind: inputRef.kind,
+          data: input.input.toString("base64"),
+        });
+      }
       await link.call("task.submit", {
         taskId,
         prompt: input.prompt,
@@ -263,7 +272,8 @@ export class FabricDispatcher {
         const status = (await link.call("task.status", { taskId: record.taskId })) as Record<string, unknown>;
         const state = typeof status.state === "string" ? status.state : "";
         if (state === "done") {
-          const resultRef = this.collectResult(record, status);
+          // 先拉字节（结果是给人看的东西），拉不到就保留引用待按需再取。
+          const resultRef = await this.pullResult(link, record, status);
           this.outbound.update(
             record.taskId,
             {
@@ -294,17 +304,28 @@ export class FabricDispatcher {
     return { lost, done };
   }
 
-  private collectResult(record: TaskRecord, status: Record<string, unknown>): ArtifactRef | null {
+  private async pullResult(
+    link: FabricLink,
+    record: TaskRecord,
+    status: Record<string, unknown>,
+  ): Promise<ArtifactRef | null> {
     const ref = status.resultRef;
     if (!ref || typeof ref !== "object") return null;
     const candidate = ref as ArtifactRef;
     if (typeof candidate.sha256 !== "string") return null;
+    if (this.artifacts.has(candidate.sha256)) return candidate;
     try {
-      const data = this.artifacts.read(candidate);
-      void data;
-      return candidate;
+      const pulled = (await link.call("artifact.get", {
+        sha256: candidate.sha256,
+        len: candidate.len,
+        kind: candidate.kind,
+      })) as Record<string, unknown>;
+      if (typeof pulled.data !== "string") return candidate;
+      const stored = this.artifacts.put(Buffer.from(pulled.data, "base64"), candidate.kind ?? "result");
+      return stored.sha256 === candidate.sha256 ? stored : candidate;
     } catch {
-      // 对端没有把字节推过来：保留引用，需要时再拉（pull-on-demand）。
+      // 拉不到就保留引用：下次对账或人工按需再取，不把已完成的任务判死。
+      void record;
       return candidate;
     }
   }
@@ -353,6 +374,27 @@ export class FabricDispatcher {
           labels: this.labels?.() ?? [],
           features: this.options.identity.nodeId ? ["fabric.task.v1"] : [],
         };
+      case "artifact.put": {
+        const data = typeof params.data === "string" ? Buffer.from(params.data, "base64") : null;
+        if (!data) throw new FabricDispatchError("E_INVALID_PARAMS", "artifact data is required");
+        const stored = this.artifacts.put(data, (params.kind as ArtifactRef["kind"]) ?? "input");
+        if (typeof params.sha256 === "string" && params.sha256 !== stored.sha256) {
+          throw new FabricDispatchError("E_ARTIFACT_CORRUPT", "pushed artifact does not match its sha256");
+        }
+        return { stored: true, sha256: stored.sha256, len: stored.len };
+      }
+      case "artifact.get": {
+        const sha256 = typeof params.sha256 === "string" ? params.sha256 : "";
+        if (!/^[0-9a-f]{64}$/.test(sha256)) {
+          throw new FabricDispatchError("E_INVALID_PARAMS", "bad sha256");
+        }
+        const data = this.artifacts.read({
+          sha256,
+          len: typeof params.len === "number" ? params.len : 0,
+          kind: (params.kind as ArtifactRef["kind"]) ?? "result",
+        });
+        return { sha256, len: data.length, data: data.toString("base64") };
+      }
       case "task.submit":
         return this.acceptTask(params, caller);
       case "task.status": {
