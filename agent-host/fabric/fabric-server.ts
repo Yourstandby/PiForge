@@ -10,6 +10,7 @@ import {
   acceptFabricLink,
   type FabricCaller,
   type FabricLink,
+  type PairRequestInfo,
 } from "./transport.ts";
 import type { FabricIdentity } from "./pairing.ts";
 
@@ -21,6 +22,8 @@ export interface FabricListenerOptions {
   port?: number;
   appVersion?: string;
   log?: (message: string) => void;
+  /** 未配对对端的配对请求入口；给了它才允许受限会话（只收 pair.request）。 */
+  onPairRequest?: (info: PairRequestInfo) => Promise<unknown>;
   /** 连接建立/关闭时通知上层（用于维护「在线机器」列表与负载）。 */
   onLink?: (link: FabricLink) => void;
   onLinkClosed?: (nodeId: string) => void;
@@ -43,6 +46,7 @@ export async function startFabricListener(options: FabricListenerOptions): Promi
       socket,
       identity: options.identity,
       isPaired: options.isPaired,
+      onPairRequest: options.onPairRequest,
       onCall: options.onCall,
       appVersion: options.appVersion,
       log: options.log,

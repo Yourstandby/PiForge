@@ -5,6 +5,7 @@
  * 不必知道内部有几种模块——这样接线只有一处，回归面积最小。
  */
 import {
+  FABRIC_DEFAULT_PORT,
   FABRIC_FEATURES,
   type FabricGrant,
   type FabricPeer,
@@ -16,6 +17,7 @@ import {
 import { FabricDispatcher, sanitizeLabels, type FabricRemoteRunner, type SubmitInput } from "./dispatcher.ts";
 import { TaskLedger, isTerminalState } from "./dispatch.ts";
 import { discoverPeer, startResponder, type DiscoveryResponder } from "./discovery.ts";
+import { dialFabricLink, requestPairing as requestPairingTransport } from "./transport.ts";
 import { startFabricListener, type FabricListener } from "./fabric-server.ts";
 import {
   PairingGuard,
@@ -41,6 +43,32 @@ export interface FabricServiceOptions {
   log?: (message: string) => void;
   now?: () => number;
 }
+
+/** 未配对对端发来的配对请求（等本机用户点允许）。 */
+export interface InboundPairRequest {
+  nodeId: string;
+  publicKey: string;
+  name: string;
+  address: string;
+  port: number;
+  /** 两端显示同一个 6 位对照码，用户核对一致再点允许。 */
+  sas: string;
+  at: number;
+}
+
+/** 本机发起、等对方点允许的配对请求。 */
+export interface OutboundPairRequest {
+  nodeId: string;
+  publicKey: string;
+  name: string;
+  address: string;
+  port: number;
+  sas: string;
+  at: number;
+}
+
+/** 配对请求的保鲜期：过期就丢，避免面板里躺着一周前的请求。 */
+export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
 
 export interface PairInput {
   nodeId: string;
@@ -68,6 +96,10 @@ export class FabricService {
   private listener: FabricListener | null = null;
   private responder: DiscoveryResponder | null = null;
   private pendingPair: PairingSession | null = null;
+  /** 入站配对请求：等本机用户点「允许」。 */
+  private readonly inboundRequests = new Map<string, InboundPairRequest>();
+  /** 出站配对请求：等对端用户点「允许」，之后本机自动补上 peer 记录。 */
+  private readonly outboundRequests = new Map<string, OutboundPairRequest>();
   private started = false;
 
   constructor(options: FabricServiceOptions) {
@@ -117,6 +149,7 @@ export class FabricService {
         appVersion: this.options.appVersion,
         log: this.options.log,
         isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
+        onPairRequest: (info) => this.acceptPairRequest(info),
         onCall: (method, params, caller) => {
           // 档位来自配对记录，不来自对端自报：自报的一律不可信。
           const peer = getPeer(this.options.agentDir, caller.nodeId);
@@ -218,6 +251,168 @@ export class FabricService {
   /** 当前待确认的配对：UI 拿 sas 显示给用户比对。 */
   pendingSas(): string | null {
     return this.pendingPair?.sas ?? null;
+  }
+
+  /**
+   * 未配对对端敲门的处理：算出 SAS、排队等用户点允许，并回「收到了」。
+   * 注意这里不写任何 peer 记录——只有用户的点击会写。
+   */
+  private async acceptPairRequest(info: {
+    nodeId: string;
+    publicKey: string;
+    name: string;
+    address: string;
+    port: number;
+    claimedPort: number;
+  }): Promise<{ pending: boolean; sas: string; publicKey: string }> {
+    this.prunePairRequests();
+    const session = new PairingSession(this.identity, info.nodeId, info.publicKey, this.now(), {
+      windowMs: FABRIC_PAIR_REQUEST_TTL_MS,
+    });
+    this.inboundRequests.set(info.nodeId, {
+      nodeId: info.nodeId,
+      publicKey: info.publicKey,
+      name: info.name || info.nodeId.slice(0, 6),
+      address: info.address,
+      port: info.claimedPort || info.port,
+      sas: session.sas,
+      at: this.now(),
+    });
+    this.options.log?.(`fabric pair request from ${info.nodeId} at ${info.address} (sas=${session.sas})`);
+    return { pending: true, sas: session.sas, publicKey: this.identity.publicKey };
+  }
+
+  /** 面板轮询用：两边待确认的请求，都带 6 位对照码。 */
+  pendingRequests(): { inbound: InboundPairRequest[]; outbound: OutboundPairRequest[] } {
+    this.prunePairRequests();
+    return {
+      inbound: [...this.inboundRequests.values()],
+      outbound: [...this.outboundRequests.values()],
+    };
+  }
+
+  private prunePairRequests(now = this.now()): void {
+    for (const [nodeId, request] of this.inboundRequests) {
+      if (now - request.at > FABRIC_PAIR_REQUEST_TTL_MS) this.inboundRequests.delete(nodeId);
+    }
+    for (const [nodeId, request] of this.outboundRequests) {
+      if (now - request.at > FABRIC_PAIR_REQUEST_TTL_MS) this.outboundRequests.delete(nodeId);
+    }
+  }
+
+  /**
+   * 本机发起配对（「让对方点一下确认」的一半）：
+   * 连过去只调 pair.request，然后等对方在它自己的面板上点允许。
+   */
+  async requestPairing(input: {
+    address: string;
+    port: number;
+    name?: string;
+  }): Promise<{ ok: true; nodeId: string; sas: string } | { ok: false; code: string; reason: string }> {
+    try {
+      const reply = await requestPairingTransport({
+        identity: this.identity,
+        address: input.address,
+        port: input.port,
+        name: input.name ?? this.displayName(),
+        listenPort: this.port,
+        log: this.options.log,
+      });
+      const session = new PairingSession(this.identity, reply.nodeId, reply.publicKey, this.now(), {
+        windowMs: FABRIC_PAIR_REQUEST_TTL_MS,
+      });
+      this.outboundRequests.set(reply.nodeId, {
+        nodeId: reply.nodeId,
+        publicKey: reply.publicKey,
+        name: input.name ?? input.address,
+        address: input.address,
+        port: input.port,
+        sas: session.sas,
+        at: this.now(),
+      });
+      this.options.log?.(`fabric pair request sent to ${reply.nodeId} (sas=${session.sas})`);
+      return { ok: true, nodeId: reply.nodeId, sas: session.sas };
+    } catch (error) {
+      return {
+        ok: false,
+        code: error instanceof Error && "code" in error ? String((error as { code: unknown }).code) : "E_PEER_OFFLINE",
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * 本机用户点「允许 / 拒绝」（另一半）。
+   * 允许才会写 peer 记录——档位就是这一刻定的，之后不再悄悄提升。
+   */
+  confirmPairRequest(
+    nodeId: string,
+    accept: boolean,
+    grants: FabricGrant = "workspace-rw",
+    name?: string,
+  ): { ok: boolean; peer?: FabricPeer; code?: string } {
+    const request = this.inboundRequests.get(nodeId);
+    if (!request) return { ok: false, code: "E_PAIR_UNKNOWN" };
+    this.inboundRequests.delete(nodeId);
+    if (!accept) {
+      this.options.log?.(`fabric pair request from ${nodeId} rejected`);
+      return { ok: true };
+    }
+    const peer = savePeer(this.options.agentDir, {
+      nodeId: request.nodeId,
+      name: name?.trim() || request.name,
+      address: request.address,
+      // 记的是对端握手时的源端口：同机双实例、临时端口场景下猜 7788 会连错。
+      port: request.port || FABRIC_DEFAULT_PORT,
+      grants,
+      features: [...FABRIC_FEATURES],
+      appVersion: this.options.appVersion ?? "",
+      lastSeenAt: this.now(),
+    });
+    this.dispatcher.keepAlive();
+    return { ok: true, peer };
+  }
+
+  /**
+   * 出站请求的收尾：对端点允许后会开始接受正常握手，这里探一次成功就落盘。
+   * 用「探一次」而不是等推送，是因为未配对连接上没有可信的事件通道。
+   */
+  async resolveOutboundPairings(): Promise<string[]> {
+    this.prunePairRequests();
+    const resolved: string[] = [];
+    for (const [nodeId, request] of this.outboundRequests) {
+      // 「能握手」不等于「已被允许」：未配对连接本来就允许握手（只放行 pair.request）。
+      // 所以必须再调一个仅配对后可用的方法，用它来区分「已接受」和「还挂着」。
+      const link = await dialFabricLink({
+        identity: this.identity,
+        peer: { nodeId, address: request.address, port: request.port },
+        timeoutMs: 1_500,
+        log: this.options.log,
+      }).catch(() => null);
+      if (!link) continue;
+      try {
+        await link.call("peer.status", {});
+      } catch {
+        link.close();
+        continue;
+      }
+      link.close();
+      // 本机记录的是「本机给对方的档位」：默认只读，提升要重新配对一次。
+      savePeer(this.options.agentDir, {
+        nodeId,
+        name: request.name,
+        address: request.address,
+        port: request.port,
+        grants: "read-only",
+        features: [...FABRIC_FEATURES],
+        appVersion: this.options.appVersion ?? "",
+        lastSeenAt: this.now(),
+      });
+      this.outboundRequests.delete(nodeId);
+      resolved.push(nodeId);
+      this.dispatcher.keepAlive();
+    }
+    return resolved;
   }
 
   unpair(nodeId: string): boolean {

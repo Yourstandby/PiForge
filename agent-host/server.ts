@@ -1037,6 +1037,59 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
+      case "fabric.pending": {
+        result(state, frame.id, getFabric().pendingRequests());
+        return;
+      }
+      case "fabric.requestPair": {
+        const address = readString(params, "address");
+        if (!address) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "address is required");
+          return;
+        }
+        const port = params.port;
+        if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "port must be an integer in 1..65535");
+          return;
+        }
+        void getFabric()
+          .requestPairing({
+            address,
+            port,
+            name: typeof params.name === "string" ? params.name : undefined,
+          })
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.confirmPair": {
+        const nodeId = readString(params, "nodeId");
+        if (!nodeId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "nodeId is required");
+          return;
+        }
+        const grants = params.grants;
+        const grantsOk =
+          grants === undefined ||
+          grants === "read-only" ||
+          grants === "workspace-rw" ||
+          grants === "workspace-rw+bash";
+        if (!grantsOk) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "grants must be read-only | workspace-rw | workspace-rw+bash");
+          return;
+        }
+        result(
+          state,
+          frame.id,
+          getFabric().confirmPairRequest(
+            nodeId,
+            params.accept !== false,
+            grants === undefined ? "workspace-rw" : grants,
+            typeof params.name === "string" ? params.name : undefined,
+          ),
+        );
+        return;
+      }
       case "fabric.reconcile": {
         void getFabric()
           .reconcile()

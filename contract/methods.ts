@@ -524,6 +524,15 @@ export interface AgentHostMethods {
     };
     result: Record<string, unknown>;
   };
+  "fabric.pending": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.requestPair": {
+    params: { address: string; port: number; name?: string };
+    result: Record<string, unknown>;
+  };
+  "fabric.confirmPair": {
+    params: { nodeId: string; accept: boolean; grants?: string; name?: string };
+    result: Record<string, unknown>;
+  };
   "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
   "fleet.message": {
@@ -751,6 +760,9 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.unpair",
   "fabric.discover",
   "fabric.dispatch",
+  "fabric.pending",
+  "fabric.requestPair",
+  "fabric.confirmPair",
   "fabric.reconcile",
   "fabric.sweep",
   "sessions.locate",

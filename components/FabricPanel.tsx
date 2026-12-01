@@ -36,7 +36,17 @@ interface TaskRow {
   updatedLabel: string;
 }
 
+interface PairRequestRow {
+  nodeId: string;
+  name: string;
+  address: string;
+  port?: number;
+  sas: string;
+}
+
 interface FabricPayload {
+  inboundRequests: PairRequestRow[];
+  outboundRequests: PairRequestRow[];
   nodeId: string;
   publicKey: string;
   displayName: string;
@@ -53,6 +63,7 @@ export function FabricPanel() {
   const [error, setError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [pair, setPair] = useState({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" });
+  const [request, setRequest] = useState({ address: "", port: "7788", name: "", grants: "workspace-rw" });
 
   const load = useCallback(async () => {
     try {
@@ -137,9 +148,113 @@ export function FabricPanel() {
         <p className="text-ink-muted">{t("fabric.empty")}</p>
       )}
 
+      {data?.inboundRequests.map((incoming) => (
+        <div
+          key={incoming.nodeId}
+          className="rounded border border-[#2F7A55]/40 bg-[#2F7A55]/5 px-2 py-1.5"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-ink">
+              {t("fabric.pairIncoming").replace("{name}", incoming.name)}
+            </span>
+            <span className="font-mono text-[13px] text-[#2F7A55]">
+              {t("fabric.pairSasValue").replace("{sas}", incoming.sas)}
+            </span>
+            <span className="text-ink-muted">{incoming.address}</span>
+          </div>
+          <div className="mt-1 flex items-center gap-1">
+            <select
+              value={request.grants}
+              onChange={(event) => setRequest({ ...request, grants: event.target.value })}
+              className="rounded border border-gray-200 px-1 py-0.5"
+            >
+              <option value="read-only">{t("fabric.grantReadOnly")}</option>
+              <option value="workspace-rw">{t("fabric.grantReadWrite")}</option>
+              <option value="workspace-rw+bash">{t("fabric.grantBash")}</option>
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                void act("fabric.confirmPair", {
+                  nodeId: incoming.nodeId,
+                  accept: true,
+                  grants: request.grants,
+                  name: incoming.name,
+                })
+              }
+              disabled={busy !== null}
+              className="rounded bg-[#2F7A55] px-2 py-0.5 text-white disabled:opacity-50"
+            >
+              {t("fabric.pairAllow")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void act("fabric.confirmPair", { nodeId: incoming.nodeId, accept: false })}
+              disabled={busy !== null}
+              className="rounded border border-gray-200 px-2 py-0.5 disabled:opacity-50"
+            >
+              {t("fabric.pairDeny")}
+            </button>
+            <span className="text-ink-faint">{t("fabric.pairCheckSas")}</span>
+          </div>
+        </div>
+      ))}
+
+      {data?.outboundRequests.map((outgoing) => (
+        <div key={outgoing.nodeId} className="rounded border border-gray-200 bg-white/50 px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-ink">
+              {t("fabric.pairWaiting").replace("{name}", outgoing.name)}
+            </span>
+            <span className="font-mono text-[13px] text-ink">{outgoing.sas}</span>
+            <span className="text-ink-muted">
+              {outgoing.address}
+              {outgoing.port ? `:${outgoing.port}` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={busy !== null}
+              className="ml-auto rounded border border-gray-200 px-2 py-0.5 disabled:opacity-50"
+            >
+              {t("fabric.pairCheck")}
+            </button>
+          </div>
+        </div>
+      ))}
+
       <details className="rounded border border-gray-200 px-2 py-1.5" open={(data?.peers.length ?? 0) === 0}>
         <summary className="cursor-pointer font-medium text-ink">{t("fabric.pair")}</summary>
         <p className="mt-1 text-ink-muted">{t("fabric.pairHint")}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <input
+            value={request.address}
+            onChange={(event) => setRequest({ ...request, address: event.target.value })}
+            placeholder={t("fabric.pairAddress")}
+            className="min-w-[9rem] flex-1 rounded border border-gray-200 px-1.5 py-1"
+          />
+          <input
+            value={request.port}
+            onChange={(event) => setRequest({ ...request, port: event.target.value })}
+            placeholder={t("fabric.port")}
+            className="w-16 rounded border border-gray-200 px-1.5 py-1"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              void act("fabric.requestPair", {
+                address: request.address,
+                port: Number(request.port),
+                name: request.name || undefined,
+              });
+            }}
+            disabled={busy !== null || !request.address}
+            className="rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
+          >
+            {busy === "fabric.requestPair" ? t("fabric.pairing") : t("fabric.pairRequest")}
+          </button>
+        </div>
+        <p className="mt-1 text-ink-faint">{t("fabric.pairManual")}</p>
         {data && (
           <p className="mt-1 break-all text-ink-faint">
             {t("fabric.self")}: {data.displayName} · #{data.nodeId} · {t("fabric.port")} {data.port}

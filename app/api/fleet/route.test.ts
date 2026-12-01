@@ -113,6 +113,8 @@ test("POST /api/fleet rejects unknown actions", async () => {
 test("GET /api/fleet?fabric=1 带上跨机机器视图，且在线/超时判定在服务端完成", async () => {
   const client = stubClient((method) => {
     if (method === "fleet.list") return { profiles: [], agents: [] };
+    if (method === "fabric.pending") return { inbound: [], outbound: [] };
+    if (method === "fabric.reconcile") return { lost: [], done: [] };
     if (method === "fabric.snapshot") {
       return {
         nodeId: "0123456789abcdef",
@@ -209,6 +211,8 @@ test("POST /api/fleet action=fabric.pair 映射到 host 方法，且默认只读
 test("GET fabric 视图带出本机身份（对方要抄的 nodeId 与公钥）", async () => {
   const client = stubClient((method) => {
     if (method === "fleet.list") return { profiles: [], agents: [] };
+    if (method === "fabric.pending") return { inbound: [], outbound: [] };
+    if (method === "fabric.reconcile") return { lost: [], done: [] };
     return {
       nodeId: "0123456789abcdef",
       publicKey: "PUBLIC_KEY_BASE64",

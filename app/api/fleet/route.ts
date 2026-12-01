@@ -40,9 +40,21 @@ async function fabricSnapshot() {
     loads?: never[];
     tasks?: never[];
   };
+  const pending = (await getAgentHostClient().call("fabric.pending", {})) as {
+    inbound?: unknown[];
+    outbound?: unknown[];
+  };
+  // 出站请求每次探一次对端是否已允许：未配对连接上没有可信的事件通道，只能主动探。
+  await getAgentHostClient()
+    .call("fabric.reconcile", {})
+    .catch(() => null);
+  const inboundRequests = Array.isArray(pending.inbound) ? pending.inbound : [];
+  const outboundRequests = Array.isArray(pending.outbound) ? pending.outbound : [];
   const peers = buildPeerRows(raw.peers ?? [], raw.loads ?? []);
   const tasks = buildTaskRows(raw.tasks ?? []);
   return {
+    inboundRequests,
+    outboundRequests,
     nodeId: raw.nodeId ?? "",
     publicKey: raw.publicKey ?? "",
     displayName: raw.displayName ?? "",
@@ -122,6 +134,23 @@ export async function POST(req: Request) {
           port: Number(body.port ?? 0),
           grants: String(body.grants ?? "read-only"),
           ...(typeof body.sas === "string" ? { sas: body.sas.trim() } : {}),
+        });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.requestPair": {
+        const result = await client.call("fabric.requestPair", {
+          address: String(body.address ?? "").trim(),
+          port: Number(body.port ?? 0),
+          ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
+        });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.confirmPair": {
+        const result = await client.call("fabric.confirmPair", {
+          nodeId: String(body.nodeId ?? "").trim(),
+          accept: body.accept !== false,
+          ...(typeof body.grants === "string" ? { grants: body.grants } : {}),
+          ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
         });
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
       }

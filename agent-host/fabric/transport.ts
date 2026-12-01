@@ -296,6 +296,27 @@ class LinkCore {
 export interface FabricCaller {
   /** 握手阶段认证出来的对端 nodeId——方法分发必须用它，不能信 params 里的自报身份。 */
   nodeId: string;
+  /** 已配对的对端公钥（握手时拿到，可用于配对时落盘）。 */
+  publicKey: string;
+  /** 未配对的通知请求：这种连接只允许 pair.request 一个方法。 */
+  restricted: boolean;
+  /** 对端 TCP 地址与端口（配对时要记下来，之后主动连回去）。 */
+  address: string;
+  port: number;
+}
+
+/** 未配对连接上唯一被允许的方法：对方发起的配对请求。 */
+export const FABRIC_PAIR_METHOD = "pair.request";
+
+export interface PairRequestInfo {
+  nodeId: string;
+  publicKey: string;
+  name: string;
+  address: string;
+  /** 对端握手时的源端口（临时端口，通常不是监听端口）。 */
+  port: number;
+  /** 对端自报的监听端口：源端口不能用来回连。 */
+  claimedPort: number;
 }
 
 export interface AcceptLinkOptions {
@@ -303,6 +324,11 @@ export interface AcceptLinkOptions {
   identity: FabricIdentity;
   /** 只有已配对的 nodeId 才应答；未知对端一律 hello_error 并断开。 */
   isPaired: (nodeId: string) => boolean;
+  /**
+   * 未配对对端的配对请求入口。给了它就允许「受限会话」——只接受 pair.request，
+   * 其余方法一律 E_UNAUTHORIZED；不给就与以前一样在握手阶段直接拒绝。
+   */
+  onPairRequest?: (info: PairRequestInfo) => Promise<unknown>;
   onCall: (method: string, params: Record<string, unknown>, caller: FabricCaller) => Promise<unknown>;
   appVersion?: string;
   log?: (message: string) => void;
@@ -310,10 +336,35 @@ export interface AcceptLinkOptions {
 
 /** 服务端：接受入站连接并完成握手。 */
 export async function acceptFabricLink(options: AcceptLinkOptions): Promise<FabricLink> {
-  const caller: FabricCaller = { nodeId: "" };
+  const caller: FabricCaller = {
+    nodeId: "",
+    publicKey: "",
+    restricted: false,
+    address: options.socket.remoteAddress ?? "",
+    port: options.socket.remotePort ?? 0,
+  };
   const core = new LinkCore(
     options.socket,
-    (method, params) => options.onCall(method, params, caller),
+    (method, params) => {
+      if (caller.restricted) {
+        if (method !== FABRIC_PAIR_METHOD) {
+          throw new FabricTransportError("E_UNAUTHORIZED", "only pair.request is allowed before pairing");
+        }
+        if (!options.onPairRequest) {
+          throw new FabricTransportError("E_UNAUTHORIZED", "pairing requests are disabled");
+        }
+        return options.onPairRequest({
+          nodeId: caller.nodeId,
+          publicKey: caller.publicKey,
+          name: typeof params.name === "string" ? params.name.slice(0, 60) : "",
+          address: caller.address,
+          port: caller.port,
+          claimedPort:
+            typeof params.port === "number" && Number.isInteger(params.port) ? params.port : 0,
+        });
+      }
+      return options.onCall(method, params, caller);
+    },
     options.log,
   );
   try {
@@ -325,7 +376,8 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       core.channel.close();
       throw new FabricTransportError("E_PROTOCOL", "nodeId does not match public key");
     }
-    if (!options.isPaired(remoteNodeId)) {
+    const paired = options.isPaired(remoteNodeId);
+    if (!paired && !options.onPairRequest) {
       core.channel.write({ type: "hello_error", code: "E_PEER_UNKNOWN", message: "peer is not paired" });
       core.channel.close();
       throw new FabricTransportError("E_PEER_UNKNOWN", "peer is not paired");
@@ -351,6 +403,8 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       throw new FabricTransportError("E_UNAUTHORIZED", "bad challenge response");
     }
     caller.nodeId = remoteNodeId;
+    caller.publicKey = remotePublicKey;
+    caller.restricted = !paired;
     core.nodeId = remoteNodeId;
     core.features = negotiateCapabilities(featuresOf(hello), FABRIC_FEATURES) as FabricFeature[];
     core.appVersion = typeof hello.appVersion === "string" ? hello.appVersion : "";
@@ -364,7 +418,8 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
 
 export interface DialLinkOptions {
   identity: FabricIdentity;
-  peer: { nodeId: string; address: string; port: number };
+  /** nodeId 可选：配对时还不知道对方是谁，拿到就信、拿到就记。 */
+  peer: { nodeId?: string; address: string; port: number };
   appVersion?: string;
   timeoutMs?: number;
   log?: (message: string) => void;
@@ -415,7 +470,10 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
     }
     const serverNodeId = typeof reply.nodeId === "string" ? reply.nodeId : "";
     const serverPublicKey = typeof reply.publicKey === "string" ? reply.publicKey : "";
-    if (serverNodeId !== options.peer.nodeId || nodeIdOf(serverPublicKey) !== serverNodeId) {
+    if (nodeIdOf(serverPublicKey) !== serverNodeId) {
+      throw new FabricTransportError("E_PEER_MISMATCH", "server public key does not match its nodeId");
+    }
+    if (options.peer.nodeId && serverNodeId !== options.peer.nodeId) {
       throw new FabricTransportError("E_PEER_MISMATCH", "server identity does not match the paired peer");
     }
     const serverNonce = nonceOf(reply);
@@ -434,6 +492,41 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
   } catch (error) {
     core.channel.close();
     throw error;
+  }
+}
+
+/**
+ * 配对请求（未配对连接）：握手成功后只调 pair.request 一个方法，然后就断开。
+ * 返回握手时拿到的对端身份 + 是否已被接受（对端用户点了允许才会成立）。
+ */
+export async function requestPairing(options: {
+  identity: FabricIdentity;
+  address: string;
+  port: number;
+  name: string;
+  /** 本机监听端口：对端拿它回连（源端口是临时的，回连会失败）。 */
+  listenPort: number;
+  timeoutMs?: number;
+  log?: (message: string) => void;
+}): Promise<{ nodeId: string; publicKey: string; accepted: boolean }> {
+  const link = await dialFabricLink({
+    identity: options.identity,
+    peer: { address: options.address, port: options.port },
+    timeoutMs: options.timeoutMs,
+    log: options.log,
+  });
+  try {
+    const reply = (await link.call(FABRIC_PAIR_METHOD, {
+      name: options.name,
+      port: options.listenPort,
+    })) as Record<string, unknown>;
+    return {
+      nodeId: link.nodeId,
+      publicKey: reply.publicKey && typeof reply.publicKey === "string" ? reply.publicKey : "",
+      accepted: reply.pending === true,
+    };
+  } finally {
+    link.close();
   }
 }
 
