@@ -18,6 +18,7 @@ import { FabricDispatcher, sanitizeLabels, type FabricRemoteRunner, type SubmitI
 import { TaskLedger, isTerminalState } from "./dispatch.ts";
 import { discoverPeer, startResponder, type DiscoveryResponder } from "./discovery.ts";
 import { dialFabricLink, requestPairing as requestPairingTransport } from "./transport.ts";
+import { applyPatchToRepo, type ApplyPatchResult } from "./fabric-apply.ts";
 import { startFabricListener, type FabricListener } from "./fabric-server.ts";
 import {
   PairingGuard,
@@ -567,6 +568,44 @@ export class FabricService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * 把某个任务的远端改动应用到本机仓库。默认只做 dry-run —— 写别人仓库这件事，
+   * 必须由用户点第二次确认，不能因为「反正能干净应用」就自动落。
+   */
+  async applyDiff(input: {
+    taskId: string;
+    repo?: string;
+    dryRun?: boolean;
+  }): Promise<ApplyPatchResult> {
+    const record = this.outbound.get(input.taskId);
+    if (!record) {
+      return { ok: false, code: "E_TASK_UNKNOWN", message: "没有这个任务" };
+    }
+    if (!record.diffRef) {
+      return { ok: false, code: "E_PATCH_EMPTY", message: "这个任务没有改动可应用" };
+    }
+    const repo = input.repo?.trim() || record.workspaceHint;
+    if (!repo) {
+      return { ok: false, code: "E_NOT_A_REPO", message: "不知道该应用到哪个仓库（任务没有记录工作区）" };
+    }
+    let patch: Buffer;
+    try {
+      patch = this.artifacts.read(record.diffRef);
+    } catch {
+      return { ok: false, code: "E_PATCH_EMPTY", message: "diff 产物已被清理，无法应用" };
+    }
+    const result = await applyPatchToRepo({
+      repo,
+      patch,
+      dryRun: input.dryRun !== false,
+      log: this.options.log,
+    });
+    this.options.log?.(
+      `fabric apply ${input.taskId} -> ${repo}: ${result.ok ? "ok" : result.code}`,
+    );
+    return result;
   }
 
   isTerminal(taskId: string): boolean {

@@ -1108,6 +1108,22 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
+      case "fabric.applyDiff": {
+        const taskId = readString(params, "taskId");
+        if (!taskId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "taskId is required");
+          return;
+        }
+        void getFabric()
+          .applyDiff({
+            taskId,
+            ...(typeof params.repo === "string" ? { repo: params.repo } : {}),
+            ...(typeof params.dryRun === "boolean" ? { dryRun: params.dryRun } : {}),
+          })
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
       case "fabric.reconcile": {
         void getFabric()
           .reconcile()

@@ -43,7 +43,7 @@ const GIT_ENV_KEYS = [
   "GIT_PREFIX",
 ] as const;
 
-function cleanGitEnv(): NodeJS.ProcessEnv {
+export function cleanGitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of GIT_ENV_KEYS) delete env[key];
   return env;

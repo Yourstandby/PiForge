@@ -535,6 +535,10 @@ export interface AgentHostMethods {
   };
   "fabric.diff": { params: { taskId: string }; result: Record<string, unknown> };
   "fabric.resolvePair": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.applyDiff": {
+    params: { taskId: string; repo?: string; dryRun?: boolean };
+    result: Record<string, unknown>;
+  };
   "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
   "fleet.message": {
@@ -767,6 +771,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.confirmPair",
   "fabric.diff",
   "fabric.resolvePair",
+  "fabric.applyDiff",
   "fabric.reconcile",
   "fabric.sweep",
   "sessions.locate",

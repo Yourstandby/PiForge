@@ -69,6 +69,7 @@ export function FabricPanel() {
   const [request, setRequest] = useState({ address: "", port: "7788", name: "", grants: "workspace-rw" });
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
+  const [applyState, setApplyState] = useState<{ taskId: string; ready: boolean; message: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -468,6 +469,84 @@ export function FabricPanel() {
                   >
                     {t("fabric.diffClose")}
                   </button>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setBusy(`apply:${task.taskId}`);
+                      setApplyState(null);
+                      void fetch("/api/fleet", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                          action: "fabric.applyDiff",
+                          taskId: task.taskId,
+                          dryRun: true,
+                        }),
+                      })
+                        .then(async (response) => {
+                          const payload = (await response.json()) as {
+                            ok?: boolean;
+                            message?: string;
+                          };
+                          setApplyState({
+                            taskId: task.taskId,
+                            ready: payload.ok === true,
+                            message: payload.message ?? "",
+                          });
+                        })
+                        .catch((caught: unknown) => {
+                          setApplyState({
+                            taskId: task.taskId,
+                            ready: false,
+                            message: caught instanceof Error ? caught.message : String(caught),
+                          });
+                        })
+                        .finally(() => setBusy(null));
+                    }}
+                    className="rounded border border-gray-200 px-1.5 py-0.5 text-ink-muted hover:bg-[#ECECEF] disabled:opacity-50"
+                  >
+                    {busy === `apply:${task.taskId}` ? t("fabric.applyChecking") : t("fabric.applyCheck")}
+                  </button>
+                  {applyState?.taskId === task.taskId && applyState.ready && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        // 只有用户第二次点击才真正写仓库：这改的是本机文件。
+                        setBusy(`apply:${task.taskId}`);
+                        void fetch("/api/fleet", {
+                          method: "POST",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({
+                            action: "fabric.applyDiff",
+                            taskId: task.taskId,
+                            dryRun: false,
+                          }),
+                        })
+                          .then(async (response) => {
+                            const payload = (await response.json()) as {
+                              ok?: boolean;
+                              message?: string;
+                            };
+                            setApplyState({
+                              taskId: task.taskId,
+                              ready: false,
+                              message: payload.message ?? "",
+                            });
+                          })
+                          .finally(() => setBusy(null));
+                      }}
+                      className="rounded bg-accent px-1.5 py-0.5 text-white disabled:opacity-50"
+                    >
+                      {t("fabric.applyConfirm")}
+                    </button>
+                  )}
+                  {applyState?.taskId === task.taskId && applyState.message && (
+                    <span className="text-ink-muted">{applyState.message}</span>
+                  )}
                 </div>
                 <pre className="mt-1 max-h-64 overflow-auto rounded bg-[#F5F5F7] p-2 text-[11px] leading-4">
                   {diff.text}

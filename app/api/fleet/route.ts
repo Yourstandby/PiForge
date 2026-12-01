@@ -128,6 +128,14 @@ export async function POST(req: Request) {
         const result = await client.call("fabric.reconcile", {});
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
       }
+      case "fabric.applyDiff": {
+        const result = await client.call("fabric.applyDiff", {
+          taskId: String(body.taskId ?? ""),
+          ...(typeof body.repo === "string" && body.repo.trim() ? { repo: body.repo.trim() } : {}),
+          ...(typeof body.dryRun === "boolean" ? { dryRun: body.dryRun } : {}),
+        });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
       case "fabric.diff": {
         const result = await client.call("fabric.diff", { taskId: String(body.taskId ?? "") });
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
