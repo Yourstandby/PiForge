@@ -498,6 +498,34 @@ export interface AgentHostMethods {
     params: { id: string; cwd?: string; parentSessionId?: string };
     result: { agent: HerdrAgentView };
   };
+  // ---- 跨机 Fabric：配对设备、派活、对账、清理 ----
+  "fabric.snapshot": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.pair": {
+    params: {
+      nodeId: string;
+      publicKey: string;
+      name: string;
+      address: string;
+      port: number;
+      grants: string;
+      sas?: string;
+    };
+    result: Record<string, unknown>;
+  };
+  "fabric.unpair": { params: { nodeId: string }; result: { removed: boolean } };
+  "fabric.discover": { params: { wantNode: string }; result: { address: string | null } };
+  "fabric.dispatch": {
+    params: {
+      prompt: string;
+      estimatedMs: number;
+      deadlineClass: string;
+      labels?: string[];
+      workspaceHint?: string;
+    };
+    result: Record<string, unknown>;
+  };
+  "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
   "fleet.message": {
     params: { id: string; message: string };
     result: { ok: boolean; agent: HerdrAgentView; text: string };
@@ -718,6 +746,13 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fleet.import",
   "fleet.wake",
   "fleet.message",
+  "fabric.snapshot",
+  "fabric.pair",
+  "fabric.unpair",
+  "fabric.discover",
+  "fabric.dispatch",
+  "fabric.reconcile",
+  "fabric.sweep",
   "sessions.locate",
   "sessions.state",
   "sessions.rename",

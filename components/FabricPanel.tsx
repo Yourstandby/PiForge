@@ -1,0 +1,237 @@
+"use client";
+
+/**
+ * 跨机机器面板（Fabric）：谁已配对、连没连上、在跑什么。
+ *
+ * 所有业务判断（在线阈值、档位措辞、剩余时间）都在服务端的 fabric-view 里算好，
+ * 这里只负责画 —— 组件自己再算一遍，就会和调度看到不一样的状态。
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, RefreshCw, Send, Trash2, Wifi, WifiOff } from "lucide-react";
+import { useI18n } from "./I18nProvider";
+
+interface PeerRow {
+  nodeId: string;
+  shortId: string;
+  name: string;
+  endpoint: string;
+  grantsLabel: string;
+  labels: string[];
+  appVersion: string;
+  online: boolean;
+  queueDepth: number | null;
+  lastSeen: string;
+}
+
+interface TaskRow {
+  taskId: string;
+  shortPeerId: string;
+  state: string;
+  stateLabel: string;
+  deadlineLabel: string;
+  remainingMs: number | null;
+  overdue: boolean;
+  summary: string;
+  files: string[];
+  updatedLabel: string;
+}
+
+interface FabricPayload {
+  nodeId: string;
+  port: number;
+  peers: PeerRow[];
+  tasks: TaskRow[];
+  summary: { online: number; peers: number; running: number; needsAttention: number };
+}
+
+export function FabricPanel() {
+  const { t } = useI18n();
+  const [data, setData] = useState<FabricPayload | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/fleet?fabric=1", { cache: "no-store" });
+      const json = (await res.json()) as { fabric?: FabricPayload };
+      if (!res.ok || !json.fabric) throw new Error(t("fabric.loadFailed"));
+      setData(json.fabric);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 4_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const act = useCallback(
+    async (action: string, body: Record<string, unknown> = {}) => {
+      setBusy(action);
+      setError(null);
+      try {
+        const res = await fetch("/api/fleet", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action, ...body }),
+        });
+        if (!res.ok) {
+          const detail = (await res.json().catch(() => ({}))) as { error?: unknown };
+          throw new Error(typeof detail.error === "string" ? detail.error : `${action} failed`);
+        }
+        await load();
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : String(caught));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [load],
+  );
+
+  const summary = data?.summary;
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-[12px]">
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-ink">{t("fabric.title")}</span>
+        {summary && (
+          <span className="text-ink-muted">
+            {t("fabric.summary")
+              .replace("{online}", String(summary.online))
+              .replace("{peers}", String(summary.peers))
+              .replace("{running}", String(summary.running))
+              .replace("{attention}", String(summary.needsAttention))}
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void act("fabric.reconcile")}
+            disabled={busy !== null}
+            className="flex items-center gap-1 rounded border border-gray-200 px-2 py-1 hover:bg-[#ECECEF] disabled:opacity-50"
+          >
+            {busy === "fabric.reconcile" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+            {t("fabric.reconcile")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void act("fabric.sweep")}
+            disabled={busy !== null}
+            className="flex items-center gap-1 rounded border border-gray-200 px-2 py-1 hover:bg-[#ECECEF] disabled:opacity-50"
+          >
+            {t("fabric.sweep")}
+          </button>
+        </span>
+      </header>
+
+      {error && <div className="rounded border border-[#B0443C]/40 bg-[#B0443C]/5 px-2 py-1 text-[#B0443C]">{error}</div>}
+
+      {data && data.peers.length === 0 && (
+        <p className="text-ink-muted">{t("fabric.empty")}</p>
+      )}
+
+      {data?.peers.map((peer) => (
+        <div key={peer.nodeId} className="rounded border border-gray-200 bg-white/60 px-2 py-1.5">
+          <div className="flex items-center gap-2">
+            {peer.online ? (
+              <Wifi size={13} className="text-[#2F7A55]" aria-label={t("fabric.online")} />
+            ) : (
+              <WifiOff size={13} className="text-[#9CA3AF]" aria-label={t("fabric.offline")} />
+            )}
+            <span className="font-medium">{peer.name}</span>
+            <span className="text-ink-faint">#{peer.shortId}</span>
+            <span className="text-ink-muted">{peer.endpoint}</span>
+            {peer.queueDepth !== null && peer.queueDepth > 0 && (
+              <span className="text-[#9A6B1F]">{t("fabric.busy").replace("{n}", String(peer.queueDepth))}</span>
+            )}
+            <button
+              type="button"
+              onClick={() => void act("fabric.unpair", { nodeId: peer.nodeId })}
+              disabled={busy !== null}
+              title={t("fabric.unpairHint")}
+              className="ml-auto flex items-center gap-1 rounded px-1 text-ink-faint hover:text-[#B0443C] disabled:opacity-50"
+            >
+              <Trash2 size={12} />
+              {t("fabric.unpair")}
+            </button>
+          </div>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 text-ink-muted">
+            <span>{peer.grantsLabel}</span>
+            {peer.labels.length > 0 && <span>{t("fabric.labels")}: {peer.labels.join(", ")}</span>}
+            {peer.appVersion && <span>v{peer.appVersion}</span>}
+            <span>{t("fabric.lastSeen")}: {peer.lastSeen}</span>
+          </div>
+        </div>
+      ))}
+
+      <section className="flex flex-col gap-1">
+        <span className="font-medium text-ink">{t("fabric.tasks")}</span>
+        {data && data.tasks.length === 0 && <p className="text-ink-muted">{t("fabric.noTasks")}</p>}
+        {data?.tasks.map((task) => (
+          <div
+            key={task.taskId}
+            className="rounded border border-gray-200 px-2 py-1"
+            style={{ borderColor: task.overdue ? "#9A6B1F" : undefined }}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{task.stateLabel}</span>
+              <span className="text-ink-faint">#{task.taskId.slice(0, 8)}</span>
+              <span className="text-ink-muted">{t("fabric.peer")}: #{task.shortPeerId}</span>
+              <span className="text-ink-muted">{task.deadlineLabel}</span>
+              {task.overdue && <span className="text-[#9A6B1F]">{t("fabric.overdue")}</span>}
+              <span className="ml-auto text-ink-faint">{task.updatedLabel}</span>
+            </div>
+            {task.summary && <p className="mt-0.5 text-ink">{task.summary}</p>}
+            {task.files.length > 0 && (
+              <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>
+            )}
+          </div>
+        ))}
+      </section>
+
+      <section className="mt-auto flex flex-col gap-1">
+        <span className="font-medium text-ink">{t("fabric.dispatch")}</span>
+        <textarea
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          placeholder={t("fabric.dispatchPlaceholder")}
+          rows={3}
+          className="w-full resize-none rounded border border-gray-200 px-2 py-1"
+        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const text = prompt.trim();
+              if (!text) return;
+              void act("fabric.dispatch", {
+                prompt: text,
+                // 默认按「构建类」估 5 分钟：低于 60s 的任务宿主会直接判本地更快而拒绝派发。
+                estimatedMs: 300_000,
+                deadlineClass: "build",
+              }).then(() => setPrompt(""));
+            }}
+            disabled={busy !== null || !prompt.trim()}
+            className="flex items-center gap-1 rounded bg-accent px-2 py-1 text-white disabled:opacity-50"
+          >
+            {busy === "fabric.dispatch" ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+            {t("fabric.dispatch")}
+          </button>
+          <span className="text-ink-faint">{t("fabric.dispatchHint")}</span>
+        </div>
+      </section>
+
+      {data && (
+        <footer className="text-ink-faint">
+          {t("fabric.self")}: #{data.nodeId.slice(0, 6)} · {t("fabric.port")} {data.port}
+        </footer>
+      )}
+    </div>
+  );
+}
+
+export default FabricPanel;

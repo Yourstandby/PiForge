@@ -109,3 +109,69 @@ test("POST /api/fleet rejects unknown actions", async () => {
     stub.restore();
   }
 });
+
+test("GET /api/fleet?fabric=1 带上跨机机器视图，且在线/超时判定在服务端完成", async () => {
+  const client = stubClient((method) => {
+    if (method === "fleet.list") return { profiles: [], agents: [] };
+    if (method === "fabric.snapshot") {
+      return {
+        nodeId: "0123456789abcdef",
+        port: 7788,
+        peers: [
+          {
+            nodeId: "fedcba9876543210",
+            name: "机-B",
+            address: "192.168.1.20",
+            port: 7788,
+            grants: "workspace-rw+bash",
+            features: ["fabric.task.v1"],
+            appVersion: "0.12.5",
+            pairedAt: Date.now(),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            lastSeenAt: Date.now(),
+          },
+        ],
+        // 心跳 1s：在线
+        loads: [{ nodeId: "fedcba9876543210", online: true, queueDepth: 0, hbAgeMs: 1_000, labels: ["build"] }],
+        tasks: [],
+      };
+    }
+    throw new Error(`unexpected method ${method}`);
+  });
+  try {
+    const response = await GET(new Request("http://localhost/api/fleet?fabric=1"));
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { fabric?: Record<string, never> };
+    assert.ok(body.fabric);
+    const peers = body.fabric.peers as unknown as {
+      online: boolean;
+      grantsLabel: string;
+      endpoint: string;
+      labels: string[];
+    }[];
+    assert.equal(peers.length, 1);
+    assert.equal(peers[0].online, true);
+    assert.equal(peers[0].grantsLabel, "可读写 + 执行命令");
+    assert.equal(peers[0].endpoint, "192.168.1.20:7788");
+    assert.deepEqual(peers[0].labels, ["build"]);
+    const summary = body.fabric.summary as unknown as { online: number; peers: number };
+    assert.deepEqual(summary, { online: 1, peers: 1, running: 0, needsAttention: 0 });
+    assert.equal(client.calls.some((call) => call.method === "fabric.snapshot"), true);
+  } finally {
+    client.restore();
+  }
+});
+
+test("不带 ?fabric=1 时响应形状一个字都不变（老客户端不受影响）", async () => {
+  const client = stubClient(() => ({ profiles: [], agents: [] }));
+  try {
+    const response = await GET(new Request("http://localhost/api/fleet"));
+    const body = (await response.json()) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(body).sort(), ["agents", "profiles"]);
+    assert.equal(client.calls.some((call) => call.method === "fabric.snapshot"), false);
+  } finally {
+    client.restore();
+  }
+});
+

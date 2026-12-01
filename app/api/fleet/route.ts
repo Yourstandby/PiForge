@@ -3,17 +3,50 @@ import { getRequestId, jsonError } from "../../../lib/api-error.ts";
 import { validateRequestOrigin } from "../../../lib/auth-policy.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
+import { buildPeerRows, buildTaskRows, summarize } from "../../../agent-host/fabric/fabric-view.ts";
 
 export const dynamic = "force-dynamic";
 
 /** GET /api/fleet — 常驻舰队配置 + 当前存活的舰队 Agent。 */
 export async function GET(req: Request) {
   try {
+    // ?fabric=1 才带上跨机机器列表：老客户端拿到的形状一个字节都不变。
+    const wantsFabric = new URL(req.url).searchParams.get("fabric") === "1";
     const snapshot = await getAgentHostClient().call("fleet.list", {});
-    return NextResponse.json(snapshot, { headers: { "x-request-id": getRequestId(req) } });
+    if (!wantsFabric) {
+      return NextResponse.json(snapshot, { headers: { "x-request-id": getRequestId(req) } });
+    }
+    const fabric = await fabricSnapshot();
+    return NextResponse.json(
+      { ...(snapshot as Record<string, unknown>), fabric },
+      { headers: { "x-request-id": getRequestId(req) } },
+    );
   } catch (error) {
     return jsonAgentHostError(req, error, { route: "/api/fleet", method: "GET" });
   }
+}
+
+/**
+ * 面板需要的一切都在这里算好：在线判定、档位措辞、剩余时间都不交给组件，
+ * 否则同一个状态会在面板和调度里显示成两种样子。
+ */
+async function fabricSnapshot() {
+  const raw = (await getAgentHostClient().call("fabric.snapshot", {})) as {
+    nodeId?: string;
+    port?: number;
+    peers?: never[];
+    loads?: never[];
+    tasks?: never[];
+  };
+  const peers = buildPeerRows(raw.peers ?? [], raw.loads ?? []);
+  const tasks = buildTaskRows(raw.tasks ?? []);
+  return {
+    nodeId: raw.nodeId ?? "",
+    port: raw.port ?? 0,
+    peers,
+    tasks,
+    summary: summarize(peers, tasks),
+  };
 }
 
 /**
@@ -63,6 +96,29 @@ export async function POST(req: Request) {
       }
       case "stop": {
         const result = await client.call("herdr.stop", { id: String(body.id ?? "") });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      // ---- 跨机 Fabric：与 /api/fleet 同一入口，避免为一个面板新增一条独立路由 ----
+      case "fabric.reconcile": {
+        const result = await client.call("fabric.reconcile", {});
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.sweep": {
+        const result = await client.call("fabric.sweep", {});
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.unpair": {
+        const result = await client.call("fabric.unpair", { nodeId: String(body.nodeId ?? "") });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
+      case "fabric.dispatch": {
+        const result = await client.call("fabric.dispatch", {
+          prompt: String(body.prompt ?? ""),
+          estimatedMs: Number(body.estimatedMs ?? 0),
+          deadlineClass: String(body.deadlineClass ?? "build"),
+          labels: Array.isArray(body.labels) ? body.labels : [],
+          workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : "",
+        });
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
       }
       default:

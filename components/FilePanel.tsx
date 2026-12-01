@@ -14,6 +14,7 @@ import {
   PanelRightClose,
   Puzzle,
   Radar,
+  Server,
   SquareTerminal,
   Terminal,
   Users,
@@ -27,6 +28,7 @@ import { BgTaskPanel } from "./BgTaskPanel";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentRailPanel, type AgentRailDoneEvent } from "./AgentRailPanel";
 import { HerdrPanel } from "./HerdrPanel";
+import { FabricPanel } from "./FabricPanel";
 import { PluginPanel } from "./PluginPanel";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { WatchdogPanel, WatchdogTabBadge } from "./watchdog/WatchdogPanel";
@@ -41,6 +43,7 @@ type PanelTab =
   | "monitor"
   | "agents"
   | "fleet"
+  | "fabric"
   | "orchestrator"
   | "plugins";
 
@@ -55,6 +58,7 @@ const PANEL_TABS = [
   { id: "terminal" as const, labelKey: "tab.terminal" as const, Icon: SquareTerminal },
   { id: "monitor" as const, labelKey: "tab.monitor" as const, Icon: Radar },
   { id: "fleet" as const, labelKey: "tab.fleet" as const, Icon: Users },
+  { id: "fabric" as const, labelKey: "tab.fabric" as const, Icon: Server },
   { id: "orchestrator" as const, labelKey: "tab.orchestrator" as const, Icon: Network },
 ];
 
@@ -446,6 +450,12 @@ export function FilePanel({
         {tab === "fleet" && (
           <div className="h-full overflow-y-auto py-1">
             <HerdrPanel cwd={cwd} />
+          </div>
+        )}
+
+        {tab === "fabric" && (
+          <div className="h-full min-h-0">
+            <FabricPanel />
           </div>
         )}
 
