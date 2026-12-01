@@ -91,7 +91,7 @@ export function createSubagentRunner(
           "远程派活说明：上面的任务来自另一台已配对机器，请在当前隔离工作区内完成；",
           "结束时用不超过 8 行说明：做了什么、改了哪些文件、有没有风险。",
         ].join("\n");
-        const spawn = options.spawn ?? defaultSpawn(agentDir);
+        const spawn = options.spawn ?? defaultSpawn();
         const result = await spawn({
           name: `fabric-${input.taskId.slice(0, 8)}`,
           task,
@@ -116,7 +116,7 @@ export function createSubagentRunner(
 }
 
 /** 默认执行器：动态 import，避免 fabric 模块把 Pi SDK 拖进任何冷启动路径。 */
-function defaultSpawn(_agentDir: string) {
+function defaultSpawn() {
   return async (input: FabricSpawnInput): Promise<FabricSpawnResult> => {
     const { spawnSubagent } = await import("../subagents.ts");
     const result = await spawnSubagent({

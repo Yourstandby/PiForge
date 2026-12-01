@@ -109,23 +109,36 @@ export class FabricService {
   async start(): Promise<{ port: number; discPort: number | null }> {
     if (this.started) return { port: this.port, discPort: this.responder?.port ?? null };
     this.started = true;
-    this.listener = await startFabricListener({
-      identity: this.identity,
-      host: this.options.host ?? "0.0.0.0",
-      port: this.options.port,
-      appVersion: this.options.appVersion,
-      log: this.options.log,
-      isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
-      onCall: (method, params, caller) => {
-        // 档位来自配对记录，不来自对端自报：自报的一律不可信。
-        const peer = getPeer(this.options.agentDir, caller.nodeId);
-        if (!peer) throw new Error("E_PEER_UNKNOWN");
-        return this.dispatcher.handleInbound(method, params, {
-          nodeId: caller.nodeId,
-          grants: peer.grants,
-        });
-      },
-    });
+    const listen = (port?: number) =>
+      startFabricListener({
+        identity: this.identity,
+        host: this.options.host ?? "0.0.0.0",
+        port,
+        appVersion: this.options.appVersion,
+        log: this.options.log,
+        isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
+        onCall: (method, params, caller) => {
+          // 档位来自配对记录，不来自对端自报：自报的一律不可信。
+          const peer = getPeer(this.options.agentDir, caller.nodeId);
+          if (!peer) throw new Error("E_PEER_UNKNOWN");
+          return this.dispatcher.handleInbound(method, params, {
+            nodeId: caller.nodeId,
+            grants: peer.grants,
+          });
+        },
+      });
+    try {
+      this.listener = await listen(this.options.port);
+    } catch (error) {
+      // 端口被占（同机多实例 / 别的程序）不该让整台机器的 Fabric 起不来：
+      // 退到系统分配的临时端口——跨网场景本来就由人填地址。
+      this.options.log?.(
+        `fabric listen on ${this.options.port ?? "default"} failed, falling back to ephemeral: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      this.listener = await listen(0);
+    }
     try {
       this.responder = await startResponder({
         nodeName: this.displayName(),

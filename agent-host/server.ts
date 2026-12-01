@@ -179,6 +179,8 @@ import {
 } from "./custom-providers.ts";
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
+import { FabricService } from "./fabric/fabric-service.ts";
+import { createScratchWorkspaceProvider, createSubagentRunner } from "./fabric/fabric-runner.ts";
 import {
   initPlugins,
   listPlugins,
@@ -316,10 +318,57 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   const lastBroadcastAt = new Map<GlobalTopic, number>();
   let server: Server | null = null;
   let closing: Promise<void> | null = null;
+  /** 跨机 Fabric（配对 / 派活 / 产物）。懒创建：没人用就不产生身份文件与监听。 */
+  let fabricService: FabricService | null = null;
   let connections = 0;
   let handshaked = 0;
   let requests = 0;
   let listenersDetached = false;
+  /**
+   * Fabric 的能力标签：来自环境变量（例如 PIFORGE_FABRIC_LABELS=gpu,build）。
+   * 标签只在宿主内存与握手应答里，永不进 prompt —— 这是省 token 的关键。
+   */
+  function fabricLabels(): string[] {
+    const raw = process.env.PIFORGE_FABRIC_LABELS ?? "";
+    return raw
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+
+  function getFabric(): FabricService {
+    if (fabricService) return fabricService;
+    const agentDir = getAgentDir();
+    fabricService = new FabricService({
+      agentDir,
+      appVersion: process.env.npm_package_version ?? "",
+      labels: fabricLabels,
+      log,
+      runner: createSubagentRunner(agentDir, {
+        // 远程任务在独立工作区里跑，绝不用本机当前工作区。
+        prepareWorkspace: createScratchWorkspaceProvider(agentDir),
+        log,
+      }),
+    });
+    return fabricService;
+  }
+
+  /** 起监听 + 发现 + 断线对账；失败只记日志（端口被占、无网卡都不该让 Host 起不来）。 */
+  async function startFabric(): Promise<void> {
+    const fabric = getFabric();
+    const started = await fabric.start();
+    log(`fabric listening on ${started.port} (disc=${started.discPort ?? "off"}, node=${fabric.nodeId})`);
+    void fabric
+      .reconcile()
+      .then((report) => {
+        if (report.done.length > 0 || report.lost.length > 0) {
+          log(`fabric reconcile: done=${report.done.length} lost=${report.lost.length}`);
+        }
+      })
+      .catch((error: unknown) => log(`fabric reconcile failed: ${errorText(error)}`));
+  }
+
   const wsServer: HostWebSocketServer = createHostWebSocketServer({
     token: options.token,
     log,
@@ -890,6 +939,113 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
       case "host.transport": {
         result(state, frame.id, wsServer.info());
+        return;
+      }
+      case "fabric.snapshot": {
+        const fabric = getFabric();
+        result(state, frame.id, { ...fabric.snapshot(), rows: fabric.peerRows() });
+        return;
+      }
+      case "fabric.pair": {
+        const nodeId = readString(params, "nodeId");
+        const publicKey = readString(params, "publicKey");
+        const name = readString(params, "name");
+        const address = readString(params, "address");
+        if (!nodeId || !publicKey || !name || !address) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "nodeId, publicKey, name and address are required");
+          return;
+        }
+        const port = params.port;
+        if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "port must be an integer in 1..65535");
+          return;
+        }
+        const grants = params.grants;
+        if (
+          grants !== "read-only" &&
+          grants !== "workspace-rw" &&
+          grants !== "workspace-rw+bash"
+        ) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "grants must be read-only | workspace-rw | workspace-rw+bash");
+          return;
+        }
+        const outcome = getFabric().pair({
+          nodeId,
+          publicKey,
+          name,
+          address,
+          port,
+          grants,
+          sas: typeof params.sas === "string" ? params.sas : undefined,
+        });
+        if (outcome.ok === false) {
+          fail(state, frame.id, "E_INVALID_PARAMS", `${outcome.code}: ${outcome.reason}`);
+          return;
+        }
+        result(state, frame.id, { peer: outcome.peer, sas: outcome.sas });
+        return;
+      }
+      case "fabric.unpair": {
+        const nodeId = readString(params, "nodeId");
+        if (!nodeId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "nodeId is required");
+          return;
+        }
+        result(state, frame.id, { removed: getFabric().unpair(nodeId) });
+        return;
+      }
+      case "fabric.discover": {
+        const wantNode = readString(params, "wantNode");
+        if (!wantNode) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "wantNode is required");
+          return;
+        }
+        void getFabric()
+          .discover(wantNode)
+          .then((found) => result(state, frame.id, { address: found }))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.dispatch": {
+        const prompt = readString(params, "prompt");
+        if (!prompt) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "prompt is required");
+          return;
+        }
+        const estimatedMs = params.estimatedMs;
+        if (typeof estimatedMs !== "number" || !Number.isFinite(estimatedMs) || estimatedMs < 0) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "estimatedMs must be a non-negative number");
+          return;
+        }
+        const deadlineClass = params.deadlineClass;
+        if (deadlineClass !== "quick" && deadlineClass !== "build" && deadlineClass !== "long") {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deadlineClass must be quick | build | long");
+          return;
+        }
+        const labels = Array.isArray(params.labels)
+          ? params.labels.filter((item): item is string => typeof item === "string")
+          : [];
+        void getFabric()
+          .dispatch({
+            prompt,
+            estimatedMs,
+            deadlineClass,
+            labels,
+            workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
+          })
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.reconcile": {
+        void getFabric()
+          .reconcile()
+          .then((report) => result(state, frame.id, report))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.sweep": {
+        result(state, frame.id, getFabric().sweep());
         return;
       }
       case "plugins.list": {
@@ -2367,6 +2523,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       } catch (error) {
         log(`failed to close websocket bus: ${errorText(error)}`);
       }
+      try {
+        await fabricService?.stop();
+      } catch (error) {
+        log(`failed to stop fabric: ${errorText(error)}`);
+      }
+      fabricService = null;
 
       for (const subscriptionId of [...agentSubscriptions.keys()]) {
         removeAgentSubscription(subscriptionId);
@@ -2496,6 +2658,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       throw error;
     }
     hostPhase("ws.bus");
+
+    // 跨机 Fabric：只在后台起，不阻断 Host 就绪（端口被占 / 无网卡都要能继续跑）。
+    void startFabric().catch((error: unknown) => log(`fabric failed to start: ${errorText(error)}`));
 
     try {
       await initPlugins({
