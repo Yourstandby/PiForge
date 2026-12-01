@@ -4,6 +4,17 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## Unreleased
+
+### What changed
+
+- **`smoke-packaged-layout` now verifies `resources/app.asar` itself, not just the directory layout.** It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms `package.json` parses and its `main` really exists in the archive.
+- New module `scripts/lib/packaged-asar-integrity.mjs` (plus `node --test` coverage, 11 cases) and a `PASS` line that prints how many files were verified.
+
+### Why
+
+A package built on 2026-12-01 shipped with a corrupt `app.asar`: 66 of 68 entries failed their recorded SHA256 while every length matched, because the data region had shifted by 22204 bytes. Electron therefore read a garbage `package.json` and exited **before `main.js` ran a single line** — double-clicking did nothing, no window, not one byte in `logs/main.log`, and nothing in the Windows event log. The layout smoke test was fully green, so the bad package looked fine to CI. Wiping `release/win-unpacked` and repacking fixed it; the likely trigger is an interrupted or overlapping `electron-builder` run writing into the same `release/win-unpacked`.
+
 ## v0.12.5 — Pi core 1.7.0, and the notices it split apart
 
 Theme: **the three upstream packages move 1.6.0 → 1.7.0 (over 1.6.1, which we never shipped) and one breaking change comes with them: the single `showCacheMissNotices` setting became four separate notices. PiForge renders all four, and an old client's single field still migrates to all four.**
