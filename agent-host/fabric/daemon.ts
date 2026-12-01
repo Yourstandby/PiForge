@@ -12,14 +12,15 @@
  *     CLI 和 MCP 不能各自发明一套「怎么跟 daemon 说话」。
  */
 import { createHash } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { connect as netConnect, createServer, type Server, type Socket } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { createShellRunner, DEFAULT_TASK_TIMEOUT_MS } from "./daemon-runner.ts";
+import { broadcastAddresses, DISC_ANNOUNCE_PORT, scanLan } from "./discovery.ts";
 import { FabricService } from "./fabric-service.ts";
-import type { FabricGrant } from "../../contract/domains/fabric.ts";
+import { FABRIC_DEFAULT_PORT, FABRIC_PROTOCOL_VERSION, type FabricGrant } from "../../contract/domains/fabric.ts";
 
 export const DEFAULT_AGENT_DIR = path.join(homedir(), ".piforge");
 
@@ -104,7 +105,83 @@ async function settlePairing(service: FabricService): Promise<void> {
   }
 }
 
-function makeHandlers(service: FabricService, state: { startedAt: number }) {
+async function tcpProbe(address: string, port: number, timeoutMs = 1_200): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const socket = netConnect({ host: address, port });
+    const finish = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/**
+ * 一条命令回答「为什么扫不到 / 为什么派不出活」：
+ * 本机身份与开关、网卡广播地址、SBF3 回包、已配对机器的 TCP 可达性，外加结论提示。
+ * 这三类失败（开关关了 / 防火墙 / 不在同一广播域）在外部看起来都是「没机器」。
+ */
+async function diagnose(service: FabricService): Promise<Record<string, unknown>> {
+  const snapshot = service.snapshot();
+  const startedAt = Date.now();
+  const devices = await scanLan({ timeoutMs: 1_200 }).catch(() => []);
+  const peers = await Promise.all(
+    (snapshot.peers ?? []).map(async (peer) => ({
+      nodeId: peer.nodeId,
+      name: peer.name,
+      address: peer.address,
+      port: peer.port ?? FABRIC_DEFAULT_PORT,
+      reachable: await tcpProbe(peer.address, peer.port ?? FABRIC_DEFAULT_PORT),
+    })),
+  );
+  const hints: string[] = [];
+  if (!snapshot.discoverable) {
+    hints.push("本机没开局域网发现：对端扫不到本机（已配对的点名探测不受影响，加 --discoverable 或 on 打开）。");
+  }
+  if (devices.length === 0) {
+    hints.push(
+      `局域网扫描（UDP ${DISC_ANNOUNCE_PORT}）没有回包：确认对端开了发现、同一网段、防火墙放行 UDP ${DISC_ANNOUNCE_PORT}。`,
+    );
+  }
+  for (const peer of peers) {
+    if (!peer.reachable) {
+      hints.push(`已配对机器 ${peer.name}（${peer.address}:${peer.port}）TCP 不可达：对端 daemon 没在跑，或防火墙拦了 TCP。`);
+    }
+  }
+  return {
+    protocolVersion: FABRIC_PROTOCOL_VERSION,
+    self: {
+      nodeId: snapshot.nodeId,
+      name: snapshot.displayName,
+      port: snapshot.port,
+      discoverable: snapshot.discoverable,
+    },
+    broadcast: broadcastAddresses(),
+    scan: devices,
+    peers,
+    hints,
+    ms: Date.now() - startedAt,
+  };
+}
+
+function auditTail(agentDir: string, tail: number) {
+  const file = path.join(agentDir, "fabric", "audit", "tasks.jsonl");
+  if (!existsSync(file)) return { file, total: 0, entries: [] as unknown[] };
+  const lines = readFileSync(file, "utf8").split("\n").filter((line) => line.trim().length > 0);
+  const entries = lines.slice(-Math.max(1, tail)).flatMap((line) => {
+    try {
+      return [JSON.parse(line) as unknown];
+    } catch {
+      return [];
+    }
+  });
+  return { file, total: lines.length, entries };
+}
+
+function makeHandlers(service: FabricService, state: { startedAt: number; agentDir: string }) {
   return {
     "fabric.snapshot": async () => {
       await settlePairing(service);
@@ -165,6 +242,10 @@ function makeHandlers(service: FabricService, state: { startedAt: number }) {
       });
     },
     "fabric.status": async (params: Record<string, unknown> | undefined) => {
+      // 先对账再报状态：任务完成是靠对端推送 + 本机对账两条路，推送可能没赶上
+      // （连接断过 / 一次性拨号），不对账就会永远停在 accepted。
+      await settlePairing(service);
+      await service.reconcile().catch(() => undefined);
       const snapshot = service.snapshot();
       const taskId = typeof params?.taskId === "string" ? params.taskId : "";
       return taskId ? { task: snapshot.tasks.find((task) => task.taskId === taskId) ?? null } : { tasks: snapshot.tasks };
@@ -172,8 +253,14 @@ function makeHandlers(service: FabricService, state: { startedAt: number }) {
     "fabric.diff": async (params: Record<string, unknown> | undefined) => {
       const taskId = typeof params?.taskId === "string" ? params.taskId : "";
       if (!taskId) throw Object.assign(new Error("taskId is required"), { code: "E_INVALID_PARAMS" });
-      return service.diffFor(taskId);
+      // 先对账（拿到 diffRef）再拉一次字节：patch 是对端产物，本机默认没有。
+      await service.reconcile().catch(() => undefined);
+      return service.fetchDiff(taskId);
     },
+    "fabric.panic": async () => service.panic(),
+    "fabric.audit": async (params: Record<string, unknown> | undefined) =>
+      auditTail(state.agentDir, Number(params?.tail ?? 20)),
+    "fabric.diagnose": async () => diagnose(service),
     "fabric.setDiscoverable": async (params: Record<string, unknown> | undefined) => ({
       discoverable: service.setDiscoverable(params?.enabled === true),
     }),
@@ -293,7 +380,7 @@ async function runUp(flags: ParsedArgs["flags"]): Promise<void> {
   const started = await service.start();
   // 默认不广播：能被局域网扫到必须是显式意图（--discoverable）。
   service.setDiscoverable(flags.discoverable === true);
-  const handlers = makeHandlers(service, { startedAt: Date.now() });
+  const handlers = makeHandlers(service, { startedAt: Date.now(), agentDir });
   const socketPath = controlSocketPath(agentDir);
   const server = await serveControl(handlers, socketPath);
   console.log(
@@ -336,6 +423,9 @@ const HELP = `piforge-fabric — 跨机派活（阶段 c，无宿主依赖）
   status        [taskId]                                    任务列表或单条详情
   diff          <taskId>                                    看对端回传的 patch
   on | off      开关「允许局域网发现」（应答 SBF3）
+  diagnose      为什么扫不到 / 派不出活：网卡广播、SBF3 回包、peer TCP 可达性
+  audit         [--tail 20] 远程任务的执行审计（每条任务一行 jsonl）
+  panic         急停：停发现、断全部连接、把每台机器档位降回 read-only
 `;
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -407,6 +497,15 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     case "diff":
       print(await call("fabric.diff", { taskId: positional[0] ?? "" }));
+      return;
+    case "diagnose":
+      print(await call("fabric.diagnose"));
+      return;
+    case "audit":
+      print(await call("fabric.audit", { tail: num(flags, "tail", 20) }));
+      return;
+    case "panic":
+      print(await call("fabric.panic"));
       return;
     case "on":
       print(await call("fabric.setDiscoverable", { enabled: true }));

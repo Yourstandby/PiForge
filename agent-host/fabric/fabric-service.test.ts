@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FabricService } from "./fabric-service.ts";
+import { getPeer } from "./peer-store.ts";
 
 function tempDir(): { dir: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "pi-fabric-service-"));
@@ -20,6 +21,76 @@ function pairWith(target: FabricService, peer: FabricService, name: string) {
     grants: "workspace-rw+bash",
   });
 }
+
+test("对端回传的 patch 要能拉回来：fetchDiff 先本地后对端，且落库后 diffFor 可读", async () => {
+  const a = tempDir();
+  const b = tempDir();
+  const patch = Buffer.from("diff --git a/changed.txt b/changed.txt\n+hello\n", "utf8");
+  const svcA = new FabricService({ agentDir: a.dir, host: "127.0.0.1", port: 0, ctx: `diff-${process.pid}-a` });
+  const svcB = new FabricService({
+    agentDir: b.dir,
+    host: "127.0.0.1",
+    port: 0,
+    ctx: `diff-${process.pid}-b`,
+    runner: {
+      async run() {
+        return {
+          summary: "改好了 changed.txt",
+          files: ["changed.txt"],
+          exitCode: 0,
+          result: Buffer.from("ok"),
+          diff: patch,
+        };
+      },
+    },
+  });
+  await svcA.start();
+  await svcB.start();
+  try {
+    pairWith(svcB, svcA, "A");
+    pairWith(svcA, svcB, "B");
+    const submitted = await svcA.dispatch({ prompt: "改一下 changed.txt", estimatedMs: 120_000, deadlineClass: "build" });
+    assert.equal(submitted.ok, true);
+    if (!submitted.ok) return;
+    const taskId = submitted.taskId;
+    // 对端跑完 -> 本机对账拿回 done（推送可能还没到，reconcile 是权威路径）。
+    await waitFor(() => svcB.inbound.get(taskId)?.state === "done", 5_000);
+    await svcA.reconcile();
+    // 关键点：patch 是对端产物，本机原先没有；不拉一次就只有 null。
+    const diff = await svcA.fetchDiff(taskId);
+    assert.ok(diff, "应该能取到对端回传的 patch");
+    assert.match(diff?.text ?? "", /changed\.txt/);
+  } finally {
+    await svcA.stop();
+    await svcB.stop();
+    a.cleanup();
+    b.cleanup();
+  }
+});
+
+test("急停：停发现、断全部连接、每台机器档位降回 read-only", async () => {
+  const a = tempDir();
+  const b = tempDir();
+  const svcA = new FabricService({ agentDir: a.dir, host: "127.0.0.1", port: 0, ctx: `panic-${process.pid}-a` });
+  const svcB = new FabricService({ agentDir: b.dir, host: "127.0.0.1", port: 0, ctx: `panic-${process.pid}-b` });
+  await svcA.start();
+  await svcB.start();
+  try {
+    pairWith(svcB, svcA, "A");
+    assert.equal(getPeer(b.dir, svcA.nodeId)?.grants, "workspace-rw+bash");
+    svcB.setDiscoverable(true);
+    const result = svcB.panic();
+    assert.equal(result.peers, 1);
+    // 降档必须落盘：只在内存里改，下一次重启就等于什么都没发生。
+    assert.equal(getPeer(b.dir, svcA.nodeId)?.grants, "read-only");
+    assert.equal(svcB.isDiscoverable(), false);
+  } finally {
+    await svcA.stop();
+    await svcB.stop();
+    a.cleanup();
+    b.cleanup();
+  }
+});
 
 test("两台机器：配对 -> 自动发现空闲机器 -> 派活 -> 结果回流", async () => {
   const a = tempDir();

@@ -526,6 +526,41 @@ export class FabricService {
   }
 
   /**
+   * 取对端任务的 patch：本机没有就去对端拉一次再落库。
+   *
+   * diffFor() 只读本机 ArtifactStore，而 patch 是在**对端**生成的产物，
+   * 帧里只有引用。少了这一步拉取，「对端明明改了」在本机看起来就是空 diff。
+   */
+  async fetchDiff(taskId: string): Promise<ReturnType<FabricService["diffFor"]>> {
+    const local = this.diffFor(taskId);
+    if (local) return local;
+    const record = this.outbound.get(taskId);
+    if (!record?.diffRef) return null;
+    await this.dispatcher.fetchArtifact(record.peerId, record.diffRef);
+    return this.diffFor(taskId);
+  }
+
+  /**
+   * 急停：不再应答发现、断开全部连接、把每台已配对机器的档位降回 read-only。
+   *
+   * 这是「远程机器能在本机跑 bash」这条授权的唯一逃生门，必须一条命令生效：
+   * 只关 discoverable 不够（已配对连接还在），只断连接也不够（下次派活会自己重连）。
+   */
+  panic(): { peers: number; revoked: number } {
+    this.discoverable = false;
+    const peers = listPeers(this.options.agentDir);
+    for (const peer of peers) {
+      savePeer(this.options.agentDir, { ...peer, grants: "read-only" });
+    }
+    this.dispatcher.close();
+    this.inboundRequests.clear();
+    this.options.log?.(
+      `fabric panic: 已断开全部连接，${peers.length} 台机器的档位降回 read-only`,
+    );
+    return { peers: peers.length, revoked: peers.length };
+  }
+
+  /**
    * 「允许局域网发现」开关：关掉只是不应答匿名扫描（SBF3），
    * 已配对的点名探测（SBF1）照常工作——否则关开关会把已经连着的机器一起弄丢。
    */

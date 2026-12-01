@@ -4,6 +4,7 @@
  * 所有对外副作用都从这里过，好处是「谁派的活、改了什么、跑没跑完」只有一处可查，
  * 也让单测可以注入假链路，不必真的起两台机器。
  */
+import { createHash } from "node:crypto";
 import {
   FABRIC_DEADLINE_MS,
   FABRIC_TOOLS_BY_GRANT,
@@ -330,11 +331,15 @@ export class FabricDispatcher {
         if (state === "done") {
           // 先拉字节（结果是给人看的东西），拉不到就保留引用待按需再取。
           const resultRef = await this.pullResult(link, record, status);
+          // patch 同样是「只带引用」的产物：不在这里拉一次，发起方永远 diffFor()===null，
+          // 看起来就像对端什么也没改。
+          const diffRef = await this.pullArtifact(link, status.diffRef);
           this.outbound.update(
             record.taskId,
             {
               state: "done",
               resultRef,
+              ...(diffRef ? { diffRef } : {}),
               summary: typeof status.summary === "string" ? status.summary : "",
               files: Array.isArray(status.files)
                 ? status.files.filter((item): item is string => typeof item === "string")
@@ -369,12 +374,18 @@ export class FabricDispatcher {
     this.outbound.update(taskId, patch, this.now());
   }
 
-  private async pullResult(
+  private pullResult(
     link: FabricLink,
     record: TaskRecord,
     status: Record<string, unknown>,
   ): Promise<ArtifactRef | null> {
-    const ref = status.resultRef;
+    void record;
+    return this.pullArtifact(link, status.resultRef);
+  }
+
+  /** 按引用把产物拉到本机；拉不到就保留引用（下次对账/按需再取，不把已完成的任务判死）。 */
+  private async pullArtifact(link: FabricLink, raw: unknown): Promise<ArtifactRef | null> {
+    const ref = raw;
     if (!ref || typeof ref !== "object") return null;
     const candidate = ref as ArtifactRef;
     if (typeof candidate.sha256 !== "string") return null;
@@ -389,8 +400,6 @@ export class FabricDispatcher {
       const stored = this.artifacts.put(Buffer.from(pulled.data, "base64"), candidate.kind ?? "result");
       return stored.sha256 === candidate.sha256 ? stored : candidate;
     } catch {
-      // 拉不到就保留引用：下次对账或人工按需再取，不把已完成的任务判死。
-      void record;
       return candidate;
     }
   }
@@ -401,11 +410,14 @@ export class FabricDispatcher {
     const record = this.outbound.get(taskId);
     if (!record) return;
     if (frame.type === "task_done") {
+      // 推送里只有引用：先把 patch 拉到本机，再落台账，否则 UI/CLI 看到的是空 diff。
+      const link = this.links.get(record.peerId);
+      const diffRef = link ? await this.pullArtifact(link, frame.diffRef) : isArtifactRef(frame.diffRef) ? frame.diffRef : null;
       this.outbound.update(
         taskId,
         {
           state: "done",
-          diffRef: isArtifactRef(frame.diffRef) ? (frame.diffRef as ArtifactRef) : null,
+          diffRef,
           summary: typeof frame.summary === "string" ? frame.summary : "",
           exitCode: typeof frame.exitCode === "number" ? frame.exitCode : null,
           files: Array.isArray(frame.files)
@@ -681,6 +693,43 @@ export class FabricDispatcher {
    * 配对状态变化时必须重建：配对前建立的连接是「受限会话」（只放行 pair.request），
    * 它会一直连着，不重建就永远派不出活——这个 bug 只有真的跑一遍才看得出来。
    */
+  /**
+   * 按引用去对端拉一个产物。
+   *
+   * 为什么需要它：帧里只带 {sha256,len,kind} 引用（大帧会把心跳挤掉、逼对端误判离线），
+   * 而 ArtifactStore 是本机的——所以「对端任务回传的 patch」必须显式拉一次才落地。
+   * 少了这一步，发起方那边永远 diffFor()===null，看起来像对端没产出改动。
+   */
+  async fetchArtifact(nodeId: string, ref: ArtifactRef): Promise<Buffer | null> {
+    const peer = listPeers(this.options.agentDir).find((item) => item.nodeId === nodeId);
+    if (!peer) return null;
+    const link = await this.linkFor(peer);
+    if (!link) return null;
+    try {
+      const reply = (await link.call("artifact.get", {
+        sha256: ref.sha256,
+        len: ref.len,
+        kind: ref.kind,
+      })) as Record<string, unknown>;
+      if (typeof reply?.data !== "string") return null;
+      const data = Buffer.from(reply.data, "base64");
+      if (data.length === 0) return null;
+      // 引用自称的 sha256 必须与内容对得上，否则等于接受对端塞来的任意字节。
+      const digest = createHash("sha256").update(data).digest("hex");
+      if (digest !== ref.sha256) {
+        this.options.log?.(`fabric artifact rejected: sha256 mismatch (${ref.sha256.slice(0, 12)})`);
+        return null;
+      }
+      this.artifacts.put(data, ref.kind);
+      return data;
+    } catch (error) {
+      this.options.log?.(
+        `fabric artifact.get failed (${nodeId}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
   resetConnection(nodeId: string): void {
     const connection = this.connections.get(nodeId);
     if (connection) {
