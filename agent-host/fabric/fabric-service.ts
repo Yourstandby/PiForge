@@ -211,6 +211,31 @@ export class FabricService {
   private refreshing = false;
 
   /**
+   * 已配对 nodeId 的内存集合。
+   *
+   * 入站链路的「是否已配对」要按每次调用现判（见 acceptFabricLink），而每次调用都去
+   * 读一遍 peers.json 太贵，就在内存里留一份，配对 / 取消配对时同步更新。
+   */
+  private pairedIds: Set<string> | null = null;
+
+  private isPairedNode(nodeId: string): boolean {
+    if (!this.pairedIds) {
+      this.pairedIds = new Set(listPeers(this.options.agentDir).map((peer) => peer.nodeId));
+    }
+    return this.pairedIds.has(nodeId);
+  }
+
+  private markPaired(nodeId: string): void {
+    this.pairedIds ??= new Set();
+    this.pairedIds.add(nodeId);
+  }
+
+  private markUnpaired(nodeId: string): void {
+    this.pairedIds ??= new Set();
+    this.pairedIds.delete(nodeId);
+  }
+
+  /**
    * 启动：监听 + 应答发现。任何一个失败都不阻断另一个（跨网用不到广播，
    * 端口占用也不该死掉整个 Host）——只记日志。
    */
@@ -224,7 +249,7 @@ export class FabricService {
         port,
         appVersion: this.options.appVersion,
         log: this.options.log,
-        isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
+        isPaired: (nodeId) => this.isPairedNode(nodeId),
         onPairRequest: (info) => this.acceptPairRequest(info),
         onRestrictedCall: async (method, _params, caller) => {
           if (method !== "peer.status") {
@@ -358,6 +383,7 @@ export class FabricService {
       appVersion: this.options.appVersion ?? "",
       lastSeenAt: this.now(),
     });
+    this.markPaired(peer.nodeId);
     this.pendingPair = null;
     // 配对前可能已有一条受限连接（只放行 pair.request），必须重建才派得出活。
     this.dispatcher.resetConnection(peer.nodeId);
@@ -506,6 +532,7 @@ export class FabricService {
       appVersion: this.options.appVersion ?? "",
       lastSeenAt: this.now(),
     });
+    this.markPaired(peer.nodeId);
     this.dispatcher.resetConnection(peer.nodeId);
     return { ok: true, peer };
   }
@@ -558,7 +585,10 @@ export class FabricService {
       });
       this.outboundRequests.delete(nodeId);
       resolved.push(nodeId);
-      this.dispatcher.keepAlive();
+      this.markPaired(nodeId);
+      // 必须重建而不是沿用：本侧先拨的那条连接是在对方还没落盘时建的，
+      // 它被对端当成「未配对」的受限会话，只有重连才拿得到正常会话。
+      this.dispatcher.resetConnection(nodeId);
     }
     return { resolved, denied };
   }
@@ -566,7 +596,10 @@ export class FabricService {
   unpair(nodeId: string): boolean {
     const removed = deletePeer(this.options.agentDir, nodeId);
     // 取消配对立刻断开常驻连接（这是唯一会主动断开的路径）。
-    if (removed) this.dispatcher.keepAlive();
+    if (removed) {
+      this.markUnpaired(nodeId);
+      this.dispatcher.keepAlive();
+    }
     return removed;
   }
 

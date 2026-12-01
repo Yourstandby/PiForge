@@ -373,6 +373,10 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
   const core = new LinkCore(
     options.socket,
     (method, params) => {
+      // 「是否已配对」必须每次调用现判，不能在握手时定死：
+      // 常驻连接是双方都可能抢先拨出去的，先拨的那一端握手时对方还没落盘，
+      // 定死就会把这条连接永久锁成受限会话——表现是配对成功后对方一直显示离线。
+      caller.restricted = caller.nodeId === "" || !options.isPaired(caller.nodeId);
       if (caller.restricted) {
         if (method === "peer.status" && options.onRestrictedCall) {
           return options.onRestrictedCall(method, params, caller);
