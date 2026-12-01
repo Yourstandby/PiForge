@@ -1,0 +1,143 @@
+/**
+ * B 侧执行器适配：把 Fabric 的远程任务接到一次性子会话（spawnSubagent）上。
+ *
+ * 为什么用子会话而不是唤醒常驻舰队 Agent：
+ *   远程任务天然是一次性的（跑完回传结论 + diff 就结束），子会话用完即回收，
+ *   并且它的 SessionManager 是 inMemory（不落盘、不与本地会话混在一起）。
+ *
+ * 权限两条硬约束在这里落地：
+ *   1. 工具集只来自档位表（FABRIC_TOOLS_BY_GRANT），对端无法申请额外工具；
+ *   2. 工作目录必须由 prepareWorkspace 提供（独立 worktree），绝不直接用本机
+ *      用户当前工作区 —— 否则远端任务会搅乱本机正在改的文件。
+ */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { FABRIC_TOOLS_BY_GRANT, type FabricGrant } from "../../contract/domains/fabric.ts";
+import type { FabricRemoteRunner } from "./dispatcher.ts";
+
+export interface FabricSpawnInput {
+  name: string;
+  task: string;
+  cwd: string;
+  tools: string[];
+  signal: AbortSignal;
+}
+
+export interface FabricSpawnResult {
+  ok: boolean;
+  text: string;
+  error?: string;
+}
+
+export interface FabricWorkspace {
+  cwd: string;
+  cleanup?: () => Promise<void>;
+}
+
+export interface FabricRunnerOptions {
+  /** 默认实现走 spawnSubagent；测试注入假实现。 */
+  spawn?: (input: FabricSpawnInput) => Promise<FabricSpawnResult>;
+  /**
+   * 为远程任务准备隔离工作目录（独立 worktree）。不给就拒绝执行——
+   * 「在别人正在改的目录里跑远程任务」是这套机制里最贵的错误。
+   */
+  prepareWorkspace?: (input: { taskId: string; hint: string }) => Promise<FabricWorkspace>;
+  /** 回传摘要的字符上限：进 A 的上下文，必须短。 */
+  summaryChars?: number;
+  log?: (message: string) => void;
+}
+
+/** 摘要截断：远程结论是要进对方上下文的，默认 800 字符 ≈ 200 token 上下。 */
+export const FABRIC_SUMMARY_CHARS = 800;
+
+export function clampSummary(text: string, limit = FABRIC_SUMMARY_CHARS): string {
+  const normalized = text.replace(/\r\n/g, "\n").trim();
+  if (normalized.length <= limit) return normalized;
+  return `${normalized.slice(0, limit - 1)}…`;
+}
+
+/** 从子会话输出里提取「改了哪些文件」：只认相对路径，避免泄露本机绝对路径。 */
+export function extractFiles(text: string, limit = 50): string[] {
+  const files = new Set<string>();
+  // 只切 ASCII 路径字符：中文标点（，：）自动成为分隔符，不会把前后文粘进来。
+  const token = /[A-Za-z0-9_.@\-]+(?:\/[A-Za-z0-9_.@\-]+)+\.[A-Za-z0-9]{1,8}/g;
+  for (const match of text.matchAll(token)) {
+    const candidate = match[0].replace(/^\.\//, "");
+    if (candidate.startsWith("/") || candidate.includes("..")) continue;
+    files.add(candidate);
+    if (files.size >= limit) break;
+  }
+  return [...files];
+}
+
+export function createSubagentRunner(
+  agentDir: string,
+  options: FabricRunnerOptions = {},
+): FabricRemoteRunner {
+  const limit = options.summaryChars ?? FABRIC_SUMMARY_CHARS;
+  return {
+    async run(input) {
+      const tools = [...FABRIC_TOOLS_BY_GRANT[input.grant]];
+      const prepare = options.prepareWorkspace;
+      if (!prepare) {
+        throw new Error("E_UNSUPPORTED: no workspace provider (remote task would run in the local cwd)");
+      }
+      const workspace = await prepare({ taskId: input.taskId, hint: input.workspaceHint });
+      try {
+        const task = [
+          input.prompt,
+          "",
+          "---",
+          "远程派活说明：上面的任务来自另一台已配对机器，请在当前隔离工作区内完成；",
+          "结束时用不超过 8 行说明：做了什么、改了哪些文件、有没有风险。",
+        ].join("\n");
+        const spawn = options.spawn ?? defaultSpawn(agentDir);
+        const result = await spawn({
+          name: `fabric-${input.taskId.slice(0, 8)}`,
+          task,
+          cwd: workspace.cwd,
+          tools,
+          signal: input.signal,
+        });
+        if (!result.ok) {
+          throw new Error(result.error || "remote session failed");
+        }
+        return {
+          summary: clampSummary(result.text, limit),
+          files: extractFiles(result.text),
+          exitCode: 0,
+          result: Buffer.from(result.text, "utf8"),
+        };
+      } finally {
+        await workspace.cleanup?.().catch(() => undefined);
+      }
+    },
+  };
+}
+
+/** 默认执行器：动态 import，避免 fabric 模块把 Pi SDK 拖进任何冷启动路径。 */
+function defaultSpawn(_agentDir: string) {
+  return async (input: FabricSpawnInput): Promise<FabricSpawnResult> => {
+    const { spawnSubagent } = await import("../subagents.ts");
+    const result = await spawnSubagent({
+      name: input.name,
+      task: input.task,
+      cwd: input.cwd,
+      parentSessionId: `fabric-${input.name}`,
+      tools: input.tools,
+      signal: input.signal,
+    });
+    return { ok: result.ok, text: result.text, error: result.error };
+  };
+}
+
+/** 兜底工作区：<agentDir>/fabric/worktrees/<taskId>，只保证“不在用户工作区里”。 */
+export function createScratchWorkspaceProvider(agentDir: string) {
+  return async (input: { taskId: string; hint: string }): Promise<FabricWorkspace> => {
+    const cwd = join(agentDir, "fabric", "worktrees", input.taskId);
+    mkdirSync(cwd, { recursive: true });
+    return { cwd };
+  };
+}
+
+export type { FabricGrant };
