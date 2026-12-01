@@ -27,6 +27,14 @@
     "next.config.ts",
     "package.json"
   ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "provenance": false
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "npm run build:agent-host && node scripts/dev.mjs",
     "build": "npm run build:static",

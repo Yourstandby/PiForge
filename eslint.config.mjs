@@ -20,6 +20,8 @@ const eslintConfig = [
       "out/**",
       "coverage/**",
       "tmp/**",
+      // fast-anything 的录制产物（.gitignore 里已有），CJS/MJS 混写会撞 no-require-imports。
+      ".fast/**",
     ],
   },
   ...coreWebVitals,

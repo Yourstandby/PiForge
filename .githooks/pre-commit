@@ -2,4 +2,12 @@
 # 并行会话的提交前闸门：越界检查 + 快速验证。装一次即可：npm run setup:hooks
 # 明确知道自己在干什么时跳过：git commit --no-verify
 set -e
+
+# 凭据防线：本仓库的 .npmrc 受版本控制（只放 node-options），
+# 任何 npm 登录凭据都必须留在 ~/.npmrc，不能进这里。
+if grep -qE '_(authToken|auth|password)[[:space:]]*=' .npmrc; then
+  echo "pre-commit: .npmrc 里出现 npm 凭据，拒绝提交（请改到 ~/.npmrc）" >&2
+  exit 1
+fi
+
 node scripts/verify.mjs --precommit --no-record
