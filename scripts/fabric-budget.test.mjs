@@ -13,12 +13,17 @@ import { PROFILES, STEPS, resolveProfile } from "./lib/verify-steps.mjs";
  *     全部随 agent-host 打包。所以这里量的是**源码字节 + 依赖白名单**，
  *     比量 release 包更早、更稳定，不依赖一次真实打包。
  *   - 预算留足余量：运行时源码 ≤ 200KB（实测约 90KB），含测试 ≤ 420KB。
+ *   - **进程入口单列**：`daemon*.ts` 是 `--fabric-only` 独立进程的入口，不进 Electron 的
+ *     启动路径，混进「运行时源码」会稀释这个闸门原本要防的事（Fabric 拖慢冷启动）。
+ *     它自己有一个更小的上限，防止入口被当成垃圾桶乱塞逻辑。
  */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABRIC_DIR = path.join(repoRoot, "agent-host", "fabric");
 const CONTRACT_FILE = path.join(repoRoot, "contract", "domains", "fabric.ts");
 const RUNTIME_BUDGET_BYTES = 200_000;
 const TOTAL_BUDGET_BYTES = 420_000;
+/** 独立进程入口（daemon / daemon-runner）的合计上限。 */
+const ENTRY_BUDGET_BYTES = 45_000;
 
 function fabricFiles() {
   const files = readdirSync(FABRIC_DIR)
@@ -29,17 +34,24 @@ function fabricFiles() {
 }
 
 const isTest = (file) => file.endsWith(".test.ts");
+/** 进程入口：不随 agent-host 打包、不进 Electron 冷启动路径。 */
+const isEntry = (file) => /[\\/]daemon(-runner)?\.ts$/.test(file);
 
 test("Fabric 源码体积在预算内（<> 1MB：运行时 <=200KB，含测试 <=420KB）", () => {
   let runtime = 0;
+  let entry = 0;
   let total = 0;
   for (const file of fabricFiles()) {
     const size = statSync(file).size;
     total += size;
-    if (!isTest(file)) runtime += size;
+    if (isTest(file)) continue;
+    if (isEntry(file)) entry += size;
+    else runtime += size;
   }
   assert.ok(runtime > 0, "fabric 模块不见了？");
   assert.ok(runtime <= RUNTIME_BUDGET_BYTES, `fabric 运行时源码 ${runtime}B 超出 ${RUNTIME_BUDGET_BYTES}B 预算`);
+  assert.ok(entry > 0, "进程入口不见了？");
+  assert.ok(entry <= ENTRY_BUDGET_BYTES, `fabric 进程入口 ${entry}B 超出 ${ENTRY_BUDGET_BYTES}B 预算`);
   assert.ok(total <= TOTAL_BUDGET_BYTES, `fabric 源码（含测试）${total}B 超出 ${TOTAL_BUDGET_BYTES}B 预算`);
 });
 
