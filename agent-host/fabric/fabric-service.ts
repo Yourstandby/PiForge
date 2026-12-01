@@ -16,14 +16,24 @@ import {
 } from "./artifacts.ts";
 import { FabricDispatcher, sanitizeLabels, type FabricRemoteRunner, type SubmitInput } from "./dispatcher.ts";
 import { TaskLedger, isTerminalState } from "./dispatch.ts";
-import { discoverPeer, startResponder, type DiscoveryResponder } from "./discovery.ts";
+import {
+  discoverPeer,
+  scanLan,
+  startAnnouncer,
+  startResponder,
+  type Announcer,
+  type DiscoveryResponder,
+  type NearbyDevice,
+} from "./discovery.ts";
 import { dialFabricLink, requestPairing as requestPairingTransport } from "./transport.ts";
 import { applyPatchToRepo, type ApplyPatchResult } from "./fabric-apply.ts";
 import { startFabricListener, type FabricListener } from "./fabric-server.ts";
 import {
+  PAIRING_WINDOW_MS,
   PairingGuard,
   PairingSession,
   loadOrCreateIdentity,
+  nodeIdOf,
   type FabricIdentity,
 } from "./pairing.ts";
 import { deletePeer, getPeer, listPeers, savePeer } from "./peer-store.ts";
@@ -76,6 +86,12 @@ export const FABRIC_DIFF_PREVIEW_BYTES = 256 * 1024;
 /** 配对请求的保鲜期：过期就丢，避免面板里躺着一周前的请求。 */
 export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
 
+/**
+ * 扫描结果缓存：面板 2 秒扫一次，而「点某台配对」必须用同一份结果里的地址。
+ * 缓存也顺带挡住「前端自己编一个地址让宿主去连」——地址只能来自本机广播。
+ */
+export const FABRIC_SCAN_CACHE_MS = 5_000;
+
 export interface PairInput {
   nodeId: string;
   publicKey: string;
@@ -109,6 +125,10 @@ export class FabricService {
   /** 被明确拒绝过的对端（带时间）：发起方下一次探测就能立刻知道，不用等 TTL。 */
   private readonly deniedRequests = new Map<string, number>();
   private started = false;
+  private announcer: Announcer | null = null;
+  /** 默认开：自家两台机器要能被零输入发现；公司/公共网可以在面板里关掉。 */
+  private discoverable = true;
+  private lastScan: { at: number; devices: NearbyDevice[] } | null = null;
 
   constructor(options: FabricServiceOptions) {
     this.options = options;
@@ -209,6 +229,20 @@ export class FabricService {
         `fabric discovery disabled: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    try {
+      this.announcer = await startAnnouncer({
+        nodeId: this.identity.nodeId,
+        tcpPort: this.listener.port,
+        ...(this.options.appVersion ? { appVersion: this.options.appVersion } : {}),
+        enabled: () => this.discoverable,
+        log: this.options.log,
+      });
+    } catch (error) {
+      // 7799 被占用不该让 Fabric 起不来：退化成「只能手动填地址」，日志写清楚。
+      this.options.log?.(
+        `fabric announce disabled: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     // 已配对机器各开一条常驻连接：配对即连，不手动取消就一直连着。
     const keep = this.dispatcher.keepAlive();
     if (keep.started.length > 0) {
@@ -220,6 +254,8 @@ export class FabricService {
   async stop(): Promise<void> {
     this.started = false;
     this.dispatcher.close();
+    await this.announcer?.close();
+    this.announcer = null;
     await this.responder?.close();
     this.responder = null;
     await this.listener?.close();
@@ -243,7 +279,7 @@ export class FabricService {
     let session: PairingSession;
     try {
       session = new PairingSession(this.identity, input.nodeId, input.publicKey, this.now(), {
-        windowMs: 60_000,
+        windowMs: PAIRING_WINDOW_MS,
       });
     } catch (error) {
       return { ok: false, code: "E_INVALID_PARAMS", reason: error instanceof Error ? error.message : "bad key" };
@@ -383,11 +419,20 @@ export class FabricService {
   confirmPairRequest(
     nodeId: string,
     accept: boolean,
-    grants: FabricGrant = "workspace-rw",
+    // 一键连默认只读：要给写权限必须重新配对一次，不能顺着「方便」悄悄升级。
+    grants: FabricGrant = "read-only",
     name?: string,
   ): { ok: boolean; peer?: FabricPeer; code?: string } {
     const request = this.inboundRequests.get(nodeId);
     if (!request) return { ok: false, code: "E_PAIR_UNKNOWN" };
+    // 头像与短 ID 都从 nodeId 派生，而 nodeId 必须与公钥对得上——这里再校一次，
+    // 免得中间人拿别人的公钥配一个自己编的 nodeId，让两端「比头像」比了个假的。
+    if (nodeIdOf(request.publicKey) !== request.nodeId) {
+      this.inboundRequests.delete(nodeId);
+      this.guard.recordFailure(nodeId, this.now());
+      this.options.log?.(`fabric pair rejected: nodeId does not match public key (${nodeId})`);
+      return { ok: false, code: "E_PAIR_SAS_MISMATCH" };
+    }
     this.inboundRequests.delete(nodeId);
     if (!accept) {
       // 记下拒绝：发起方下一次探测（peer.status）会收到 denied，立刻停等并提示用户。
@@ -480,12 +525,60 @@ export class FabricService {
     });
   }
 
+  /**
+   * 「允许局域网发现」开关：关掉只是不应答匿名扫描（SBF3），
+   * 已配对的点名探测（SBF1）照常工作——否则关开关会把已经连着的机器一起弄丢。
+   */
+  setDiscoverable(enabled: boolean): boolean {
+    this.discoverable = enabled;
+    this.options.log?.(`fabric announce ${enabled ? "enabled" : "disabled"}`);
+    return this.discoverable;
+  }
+
+  isDiscoverable(): boolean {
+    return this.discoverable;
+  }
+
+  /** 扫一圈局域网；结果缓存几秒，配对时复用同一份（地址只能来自本机广播）。 */
+  async nearby(force = false): Promise<NearbyDevice[]> {
+    if (!force && this.lastScan && this.now() - this.lastScan.at < FABRIC_SCAN_CACHE_MS) {
+      return this.lastScan.devices;
+    }
+    const devices = await scanLan({ log: this.options.log });
+    // 把自己滤掉：同一台机器上的另一个实例也该出现，但本进程自己不该出现在列表里。
+    const others = devices.filter((device) => device.nodeId !== this.identity.nodeId);
+    this.lastScan = { at: this.now(), devices: others };
+    return others;
+  }
+
+  /**
+   * 从扫描列表里挑一台配对：地址/端口取自本机扫描结果，不接受 UI 传进来的地址
+   * （UI 传来的地址等于让前端决定连到哪台机器）。
+   */
+  async requestPairNearby(
+    nodeId: string,
+    name?: string,
+  ): Promise<{ ok: true; nodeId: string; sas: string } | { ok: false; code: string; reason: string }> {
+    const devices = await this.nearby();
+    const device = devices.find((item) => item.nodeId === nodeId);
+    if (!device) {
+      return { ok: false, code: "E_PEER_OFFLINE", reason: "扫描列表里没有这台机器，可能刚断线" };
+    }
+    return this.requestPairing({
+      address: device.address,
+      port: device.tcpPort,
+      ...(name ? { name } : {}),
+    });
+  }
+
   snapshot(): {
     nodeId: string;
     /** 本机公钥：配对时对方要抄的就是它（公钥本来就不是秘密）。 */
     publicKey: string;
     displayName: string;
     port: number;
+    /** 本机是否在应答局域网扫描。 */
+    discoverable: boolean;
     peers: FabricPeer[];
     loads: ReturnType<FabricDispatcher["snapshot"]>["loads"];
     tasks: ReturnType<FabricDispatcher["snapshot"]>["tasks"];
@@ -496,6 +589,7 @@ export class FabricService {
       publicKey: this.identity.publicKey,
       displayName: this.displayName(),
       port: this.port,
+      discoverable: this.discoverable,
       ...snap,
     };
   }

@@ -514,6 +514,17 @@ export interface AgentHostMethods {
   };
   "fabric.unpair": { params: { nodeId: string }; result: { removed: boolean } };
   "fabric.discover": { params: { wantNode: string }; result: { address: string | null } };
+  "fabric.scan": {
+    params: { force?: boolean };
+    result: {
+      devices: Array<{ nodeId: string; shortId: string; tcpPort: number; appVersion: string; address: string }>;
+    };
+  };
+  "fabric.setDiscoverable": { params: { enabled: boolean }; result: { discoverable: boolean } };
+  "fabric.pairNearby": {
+    params: { nodeId: string; name?: string };
+    result: Record<string, unknown>;
+  };
   "fabric.dispatch": {
     params: {
       prompt: string;
@@ -521,6 +532,7 @@ export interface AgentHostMethods {
       deadlineClass: string;
       labels?: string[];
       workspaceHint?: string;
+      pin?: string;
     };
     result: Record<string, unknown>;
   };
@@ -765,6 +777,9 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.pair",
   "fabric.unpair",
   "fabric.discover",
+  "fabric.scan",
+  "fabric.setDiscoverable",
+  "fabric.pairNearby",
   "fabric.dispatch",
   "fabric.pending",
   "fabric.requestPair",

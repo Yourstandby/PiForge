@@ -19,7 +19,12 @@ export const REMOTE_MIN_ESTIMATE_MS = 60_000;
 /** 心跳超过这个年龄就当离线（HEARTBEAT_TIMEOUT_MS 60s 太慢，局域网不需要等那么久）。 */
 export const PEER_ONLINE_HB_MS = 5_000;
 /** 队列深度上限：有活在跑就不接新活，避免「派过去排队」变成隐性超时。 */
-export const PEER_MAX_QUEUE = 0;
+/**
+ * 一台机器同时接几个远端任务。
+ * 0 太紧：它手上有一个 5 分钟的活，你就完全派不进去，而「钉住某台」后排队等它才是本意。
+ * 2 是上限：再多就会把它自己的交互会话拖垮。
+ */
+export const PEER_MAX_QUEUE = 2;
 
 const GRANT_RANK: Record<FabricGrant, number> = {
   "read-only": 0,
@@ -35,6 +40,10 @@ export interface PeerCandidate {
   queueDepth: number;
   labels: readonly string[];
   grants: FabricGrant;
+  /** 对端自报的 CPU 负载 0–1；没上报就是 null（按中性值打分，不假装空闲）。 */
+  cpuLoad?: number | null;
+  /** 同类任务在这台机器上的历史中位耗时；null 表示还没跑过。 */
+  historyP50Ms?: number | null;
 }
 
 export interface DispatchNeed {
@@ -42,6 +51,8 @@ export interface DispatchNeed {
   estimatedMs: number;
   /** 任务要求的最低档位；缺省 read-only。 */
   grant?: FabricGrant;
+  /** 人钉住的机器：跳过打分直接给它，它忙也排队。 */
+  pin?: string | null;
 }
 
 export type DispatchRejection =
@@ -57,9 +68,11 @@ export type DispatchDecision =
   | { ok: false; code: DispatchRejection; reason: string; considered: number };
 
 /**
- * 四条规则全满足才派：
- *   1. 在线且心跳新鲜；2. 队列空；3. 能力标签齐全；4. 预计时长够长。
- * 多个候选时按「队列浅 → 心跳新 → 名字」排序，保证同一输入永远派到同一台（可复现）。
+ * 硬门槛全满足才派：
+ *   1. 在线且心跳新鲜；2. 能力标签齐全；3. 权限档位够；4. 队列没超过 PEER_MAX_QUEUE；
+ *   5. 预计时长够长（短活本地更快）。
+ * 过了门槛再打分（队列 / CPU / 心跳 / 历史耗时），命中钉住的那台则直接给它。
+ * 同分按名字排序，保证同一输入永远派到同一台。
  */
 export function choosePeer(
   candidates: readonly PeerCandidate[],
@@ -104,23 +117,61 @@ export function choosePeer(
       considered,
     };
   }
+  // 人钉住的机器优先：机器只看得到队列和负载，看不到「这活只有那台有数据」。
+  const pinned = need.pin ? allowed.find((peer) => peer.nodeId === need.pin) : undefined;
+  if (pinned) {
+    return {
+      ok: true,
+      peerId: pinned.nodeId,
+      reason: `按你钉住的选择派给 ${pinned.name}（队列 ${pinned.queueDepth}）`,
+      considered,
+    };
+  }
   const idle = allowed.filter((peer) => peer.queueDepth <= PEER_MAX_QUEUE);
   if (idle.length === 0) {
     return { ok: false, code: "E_PEER_BUSY", reason: "拥有该能力的机器都在忙", considered };
   }
-  const [best] = idle.slice().sort((a, b) => {
-    if (a.queueDepth !== b.queueDepth) return a.queueDepth - b.queueDepth;
-    if ((a.hbAgeMs ?? Infinity) !== (b.hbAgeMs ?? Infinity)) {
-      return (a.hbAgeMs ?? Infinity) - (b.hbAgeMs ?? Infinity);
-    }
-    return a.name.localeCompare(b.name);
-  });
+  const ranked = idle
+    .map((peer) => ({ peer, score: scorePeer(peer) }))
+    .sort((a, b) => (a.score !== b.score ? a.score - b.score : a.peer.name.localeCompare(b.peer.name)));
+  const best = ranked[0];
+  if (!best) {
+    return { ok: false, code: "E_PEER_BUSY", reason: "拥有该能力的机器都在忙", considered };
+  }
   return {
     ok: true,
-    peerId: best.nodeId,
-    reason: `selected ${best.name} (queue=${best.queueDepth}, hb=${best.hbAgeMs}ms)`,
+    peerId: best.peer.nodeId,
+    reason: describeChoice(best.peer, best.score),
     considered,
   };
+}
+
+/**
+ * 打分（越小越好）：队列最贵，其次 CPU，再是心跳新鲜度，最后才是历史耗时。
+ * 权重写成整数常量，保证「同一份心跳快照永远算出同一个结果」——可复现优先于最优。
+ */
+export function scorePeer(peer: PeerCandidate): number {
+  const cpu =
+    typeof peer.cpuLoad === "number" && peer.cpuLoad >= 0 && peer.cpuLoad <= 1 ? peer.cpuLoad : 0.5;
+  const hb = Math.min(peer.hbAgeMs ?? PEER_ONLINE_HB_MS, PEER_ONLINE_HB_MS);
+  // 历史耗时折算成分钟：没跑过按 10 分钟算，避免「没历史」被当成最快。
+  const history =
+    typeof peer.historyP50Ms === "number" && peer.historyP50Ms > 0
+      ? Math.min(peer.historyP50Ms, 3_600_000) / 60_000
+      : 10;
+  return peer.queueDepth * 100 + cpu * 50 + (hb / PEER_ONLINE_HB_MS) * 10 + history;
+}
+
+/** 派给谁、凭什么——这句会原样显示在任务卡片上，必须是人话。 */
+export function describeChoice(peer: PeerCandidate, score: number): string {
+  const parts = [
+    `队列 ${peer.queueDepth}`,
+    `负载 ${Math.round((peer.cpuLoad ?? 0.5) * 100)}%`,
+  ];
+  if (typeof peer.historyP50Ms === "number" && peer.historyP50Ms > 0) {
+    parts.push(`同类活历史中位 ${Math.round(peer.historyP50Ms / 60_000)} 分钟`);
+  }
+  return `派给 ${peer.name}：${parts.join("，")}（分 ${Math.round(score)}）`;
 }
 
 export type TaskState =

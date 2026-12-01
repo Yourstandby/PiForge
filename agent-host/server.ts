@@ -1017,6 +1017,33 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
+      case "fabric.scan": {
+        // 局域网扫描：force=true 跳过后端 5 秒缓存（面板手点刷新时用）。
+        void getFabric()
+          .nearby(params.force === true)
+          .then((devices) => result(state, frame.id, { devices }))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.setDiscoverable": {
+        result(state, frame.id, { discoverable: getFabric().setDiscoverable(params.enabled === true) });
+        return;
+      }
+      case "fabric.pairNearby": {
+        const nodeId = readString(params, "nodeId");
+        if (!nodeId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "nodeId is required");
+          return;
+        }
+        void getFabric()
+          .requestPairNearby(nodeId, readString(params, "name") || undefined)
+          .then((outcome) => {
+            if (outcome.ok) result(state, frame.id, { nodeId: outcome.nodeId, sas: outcome.sas });
+            else fail(state, frame.id, outcome.code as HostErrorCode, outcome.reason);
+          })
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
       case "fabric.dispatch": {
         const prompt = readString(params, "prompt");
         if (!prompt) {
@@ -1043,6 +1070,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             deadlineClass,
             labels,
             workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
+            // 钉住的机器：人给的选择优先于打分，忙也排队。
+            pin: readString(params, "pin") || null,
           })
           .then((outcome) => result(state, frame.id, outcome))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));

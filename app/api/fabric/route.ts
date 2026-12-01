@@ -33,6 +33,7 @@ async function fabricSnapshot() {
     publicKey?: string;
     displayName?: string;
     port?: number;
+    discoverable?: boolean;
     peers?: never[];
     loads?: never[];
     tasks?: never[];
@@ -60,6 +61,7 @@ async function fabricSnapshot() {
     publicKey: raw.publicKey ?? "",
     displayName: raw.displayName ?? "",
     port: raw.port ?? 0,
+    discoverable: raw.discoverable === true,
     peers,
     tasks,
     summary: summarize(peers, tasks),
@@ -118,12 +120,15 @@ export async function POST(req: Request) {
         return ok(result);
       }
       case "fabric.dispatch": {
+        // pin：人钉住的那台机器，跳过打分直接给它（忙也排队）。
+
         const result = await client.call("fabric.dispatch", {
           prompt: String(body.prompt ?? ""),
           estimatedMs: Number(body.estimatedMs ?? 0),
           deadlineClass: String(body.deadlineClass ?? "build"),
           labels: Array.isArray(body.labels) ? body.labels : [],
           workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : "",
+          ...(typeof body.pin === "string" && body.pin ? { pin: body.pin } : {}),
         });
         return ok(result);
       }
@@ -147,6 +152,21 @@ export async function POST(req: Request) {
       }
       case "fabric.sweep": {
         return ok(await client.call("fabric.sweep", {}));
+      }
+      case "fabric.scan": {
+        const result = await client.call("fabric.scan", { force: body.force === true });
+        return ok(result);
+      }
+      case "fabric.setDiscoverable": {
+        const result = await client.call("fabric.setDiscoverable", { enabled: body.enabled === true });
+        return ok(result);
+      }
+      case "fabric.pairNearby": {
+        const result = await client.call("fabric.pairNearby", {
+          nodeId: String(body.nodeId ?? "").trim(),
+          ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
+        });
+        return ok(result);
       }
       case "fabric.discover": {
         const result = await client.call("fabric.discover", { wantNode: String(body.wantNode ?? "") });

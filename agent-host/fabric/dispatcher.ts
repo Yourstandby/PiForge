@@ -31,6 +31,8 @@ import {
 import { FabricPeerConnection, type FabricConnState, type FabricLink } from "./transport.ts";
 import { type FabricIdentity } from "./pairing.ts";
 import { listPeers, peersStorePath, touchPeer } from "./peer-store.ts";
+import { FabricHistory, historyKey } from "./history.ts";
+import { cpuLoad, memAvailableMb } from "./host-load.ts";
 
 /** 对端上报的运行时状态：不落盘，进 prompt 更是禁区。 */
 export interface PeerLoad {
@@ -39,6 +41,9 @@ export interface PeerLoad {
   queueDepth: number;
   hbAgeMs: number | null;
   labels: string[];
+  /** 对端自报的 CPU 负载 0–1；null = 对端报不出来（Windows 的 loadavg 恒为 0）。 */
+  cpuLoad?: number | null;
+  memAvailableMb?: number | null;
 }
 
 /** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
@@ -86,6 +91,8 @@ export interface SubmitInput {
   estimatedMs: number;
   deadlineClass: FabricDeadlineClass;
   grant?: FabricGrant;
+  /** 人钉住的那台机器：跳过打分直接给它，忙也排队。 */
+  pin?: string | null;
   workspaceHint?: string;
   input?: Buffer | null;
 }
@@ -116,6 +123,25 @@ export class FabricDispatcher {
   /** 常驻连接：配对即连，不手动取消就一直连着（指数退避，永不放弃）。 */
   private readonly connections = new Map<string, FabricPeerConnection>();
   private readonly inflight = new Map<string, AbortController>();
+
+  private historyStore: FabricHistory | null = null;
+  /** taskId -> 历史标签键：任务落终态时才知道耗时，靠这张表把两边对上。 */
+  private readonly historyKeyByTask = new Map<string, string>();
+
+  private history(): FabricHistory {
+    this.historyStore ??= new FabricHistory(this.options.agentDir);
+    return this.historyStore;
+  }
+
+  /** 任务终态时写一条历史；没有标签键就不记（测试注入的假任务没有标签）。 */
+  private recordOutcome(taskId: string, ok: boolean): void {
+    const key = this.historyKeyByTask.get(taskId);
+    this.historyKeyByTask.delete(taskId);
+    if (!key) return;
+    const startedAt = this.outbound.get(taskId)?.startedAt ?? null;
+    const duration = startedAt === null ? 0 : Math.max(0, this.now() - startedAt);
+    this.history().record(key, duration, ok, this.now());
+  }
 
   constructor(options: FabricDispatcherOptions) {
     this.options = options;
@@ -179,6 +205,8 @@ export class FabricDispatcher {
           queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
           hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
           labels: sanitizeLabels(raw.labels),
+          cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
+          memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
         };
         this.loads.set(peer.nodeId, load);
         result.push(load);
@@ -201,6 +229,8 @@ export class FabricDispatcher {
         queueDepth: load.queueDepth,
         labels: load.labels,
         grants: peer?.grants ?? "read-only",
+        cpuLoad: load.cpuLoad ?? null,
+        historyP50Ms: this.history().p50(load.labels),
       };
     });
   }
@@ -217,10 +247,12 @@ export class FabricDispatcher {
     }
     const peers = listPeers(this.options.agentDir);
     const loads = await this.refreshLoads(peers);
+    const needLabels = sanitizeLabels(input.labels ?? []);
     const decision = choosePeer(this.candidates(loads, peers), {
-      labels: sanitizeLabels(input.labels ?? []),
+      labels: needLabels,
       estimatedMs: input.estimatedMs,
       grant: input.grant,
+      pin: input.pin ?? null,
     });
     if (decision.ok === false) {
       return { ok: false, code: decision.code, reason: decision.reason };
@@ -233,6 +265,7 @@ export class FabricDispatcher {
       deadlineClass: input.deadlineClass,
       inputSha256: inputRef?.sha256 ?? null,
     });
+    this.historyKeyByTask.set(taskId, historyKey(needLabels));
     const record = this.outbound.create({
       taskId,
       peerId: peer.nodeId,
@@ -310,6 +343,7 @@ export class FabricDispatcher {
             },
             this.now(),
           );
+          this.recordOutcome(record.taskId, true);
           done.push(record.taskId);
         } else if (state === "failed") {
           this.outbound.update(
@@ -317,6 +351,7 @@ export class FabricDispatcher {
             { state: "failed", error: typeof status.error === "string" ? status.error : "remote failure" },
             this.now(),
           );
+          this.recordOutcome(record.taskId, false);
         } else if (state === "running" && record.state !== "running") {
           this.outbound.update(record.taskId, { state: "running" }, this.now());
         }
@@ -379,6 +414,7 @@ export class FabricDispatcher {
         },
         this.now(),
       );
+      this.recordOutcome(taskId, true);
       return;
     }
     if (frame.type === "task_progress") {
@@ -399,6 +435,7 @@ export class FabricDispatcher {
         { state: "failed", error: typeof frame.error === "string" ? frame.error : "remote failure" },
         this.now(),
       );
+      this.recordOutcome(taskId, false);
     }
   }
 
@@ -418,6 +455,9 @@ export class FabricDispatcher {
           queueDepth: this.inflight.size,
           hbAgeMs: 0,
           labels: this.labels?.() ?? [],
+          // 真实负载：选机打分用。报不出来就是 null，调用方会按中性值处理。
+          cpuLoad: cpuLoad(),
+          memAvailableMb: memAvailableMb(),
           features: this.options.identity.nodeId ? ["fabric.task.v1"] : [],
         };
       case "artifact.put": {
