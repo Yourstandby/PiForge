@@ -86,6 +86,8 @@ export class ArtifactStore {
   private readonly root: string;
   private readonly maxBytes: number;
   private readonly maxObjects: number;
+  /** LRU 逻辑时钟（毫秒），保证连续触碰拿到严格递增的 mtime。 */
+  private clock = 0;
 
   constructor(agentDir: string, options: ArtifactStoreOptions = {}) {
     this.root = options.root ?? artifactsRoot(agentDir);
@@ -105,9 +107,10 @@ export class ArtifactStore {
       const temp = file + ".tmp";
       writeFileSync(temp, data);
       renameSync(temp, file);
-    } else {
-      this.touch(sha256);
     }
+    // 新对象同样算“刚用过”，统一盖单调时间戳：Windows 的系统时钟粒度约 15.6ms，
+    // 同一拍里连续写入的三个对象 mtime 会完全相等，LRU 淘汰就会删到别人。
+    this.touch(sha256);
     this.enforceQuota();
     return { sha256, len: data.length, kind };
   }
@@ -195,10 +198,21 @@ export class ArtifactStore {
     return join(this.root, sha256.slice(0, 2), sha256);
   }
 
+  /**
+   * 单调递增的毫秒时间戳：同一毫秒（Windows 上甚至是同一 15.6ms 时钟拍）里的连续
+   * 操作也必须分得出先后，否则 mtime 打平后 LRU 淘汰顺序退化成 readdir 顺序。
+   * 只能按整毫秒推进——stat().mtimeMs 是 double，毫秒以下在今天的时间戳量级上根本存不下。
+   */
+  private nextStamp(): number {
+    const now = Date.now();
+    this.clock = now > this.clock ? now : this.clock + 1;
+    return this.clock;
+  }
+
   private touch(sha256: string): void {
+    const at = new Date(this.nextStamp());
     try {
-      const now = new Date();
-      utimesSync(this.pathFor(sha256), now, now);
+      utimesSync(this.pathFor(sha256), at, at);
     } catch {
       // 触碰失败只影响 LRU 精度，不影响正确性。
     }
