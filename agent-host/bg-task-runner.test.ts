@@ -73,3 +73,12 @@ test("two runners sharing one .pi-tasks directory never collide on ids", async (
     rmSync(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
+
+test("Windows 上命令前垫 chcp 65001：cmd 的 GBK 输出不会再被读成 U+FFFD", async () => {
+	const { shellCommandFor, WIN_UTF8_PREFIX } = await import("../pi-extensions/bg-task/runner.ts");
+	assert.ok(WIN_UTF8_PREFIX.startsWith("chcp 65001"));
+	// 必须用 && 串起来：切代码页只对之后再启动的进程生效
+	assert.equal(shellCommandFor("npm test", "win32"), "chcp 65001>nul && npm test");
+	assert.equal(shellCommandFor("npm test", "darwin"), "npm test");
+	assert.equal(shellCommandFor("npm test", "linux"), "npm test");
+});
