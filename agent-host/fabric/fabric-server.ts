@@ -34,6 +34,8 @@ export interface FabricListener {
   host: string;
   close(): Promise<void>;
   peers(): string[];
+  /** 把事件推给某台机器的入站连接；没连上就返回 false（调用方按「等对账」处理）。 */
+  publish(nodeId: string, frame: Record<string, unknown>): boolean;
 }
 
 export async function startFabricListener(options: FabricListenerOptions): Promise<FabricListener> {
@@ -75,6 +77,13 @@ export async function startFabricListener(options: FabricListenerOptions): Promi
     port: actualPort,
     host,
     peers: () => [...links.keys()],
+    publish(nodeId, frame) {
+      const link = links.get(nodeId);
+      if (!link || !link.connected) return false;
+      // 帧类型与事件类型必须分两层：展开会把 type 覆盖成 task_done，接收端就不再认它是事件。
+      link.send({ type: "event", event: frame });
+      return true;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const link of links.values()) link.close();

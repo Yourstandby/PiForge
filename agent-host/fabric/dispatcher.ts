@@ -21,6 +21,7 @@ import {
   REMOTE_MIN_ESTIMATE_MS,
   TaskLedger,
   choosePeer,
+  isTerminalState,
   taskIdFor,
   type PeerCandidate,
   type TaskRecord,
@@ -64,6 +65,8 @@ export interface FabricDispatcherOptions {
   log?: (message: string) => void;
   /** 本端应用版本，给对端 UI 显示用。 */
   appVersion?: string;
+  /** 任务结束时通知发起方（有常驻连接就推事件，没连上就靠它自己来对账）。 */
+  notify?: (nodeId: string, frame: Record<string, unknown>) => boolean;
 }
 
 export interface SubmitInput {
@@ -250,14 +253,15 @@ export class FabricDispatcher {
         workspaceHint: input.workspaceHint ?? "",
         inputRef,
       });
-      this.outbound.update(taskId, { state: "accepted" }, this.now());
+      // 对端可能在我们收到应答之前就跑完并推了 task_done（本地任务只有几十毫秒），
+      // 所以这里只能「往前推」：已经是终态就不要再改，否则会把 done 覆盖成 accepted。
+      this.advance(taskId, { state: "accepted" });
       return { ok: true, taskId, peerId: peer.nodeId, reason: decision.reason };
     } catch (error) {
-      this.outbound.update(
-        taskId,
-        { state: "failed", error: error instanceof Error ? error.message : String(error) },
-        this.now(),
-      );
+      this.advance(taskId, {
+        state: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
       return { ok: false, code: "E_DISPATCH_FAILED", reason: "投递失败（任务已记账，可重试同一 taskId）" };
     }
   }
@@ -312,6 +316,13 @@ export class FabricDispatcher {
     return { lost, done };
   }
 
+  /** 只允许把任务往前推：终态不可回退，也不会被迟到的 accepted/failed 覆盖。 */
+  private advance(taskId: string, patch: Partial<TaskRecord> & { state?: TaskRecord["state"] }): void {
+    const current = this.outbound.get(taskId);
+    if (!current || isTerminalState(current.state)) return;
+    this.outbound.update(taskId, patch, this.now());
+  }
+
   private async pullResult(
     link: FabricLink,
     record: TaskRecord,
@@ -350,6 +361,9 @@ export class FabricDispatcher {
           state: "done",
           summary: typeof frame.summary === "string" ? frame.summary : "",
           exitCode: typeof frame.exitCode === "number" ? frame.exitCode : null,
+          files: Array.isArray(frame.files)
+            ? frame.files.filter((item): item is string => typeof item === "string")
+            : [],
         },
         this.now(),
       );
@@ -504,15 +518,25 @@ export class FabricDispatcher {
           },
           this.now(),
         );
+        this.options.notify?.(record.peerId, {
+          type: "task_done",
+          taskId,
+          summary: result.summary,
+          files: result.files ?? [],
+          exitCode: result.exitCode ?? 0,
+          resultRef,
+        });
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         this.inbound.update(
           taskId,
           {
             state: controller.signal.aborted ? "cancelled" : "failed",
-            error: error instanceof Error ? error.message : String(error),
+            error: message,
           },
           this.now(),
         );
+        this.options.notify?.(record.peerId, { type: "task_failed", taskId, error: message });
       } finally {
         this.inflight.delete(taskId);
       }
@@ -543,11 +567,31 @@ export class FabricDispatcher {
         appVersion: this.options.appVersion,
         log: this.options.log,
       });
+      // 对端推来的完成事件直接落台账：不用等下一次面板轮询。
+      connection.onEvent((frame) => {
+        void this.applyEvent(frame);
+      });
       connection.start();
       this.connections.set(peer.nodeId, connection);
       started.push(peer.nodeId);
     }
     return { started, stopped };
+  }
+
+  /**
+   * 强制重建某台机器的连接。
+   *
+   * 配对状态变化时必须重建：配对前建立的连接是「受限会话」（只放行 pair.request），
+   * 它会一直连着，不重建就永远派不出活——这个 bug 只有真的跑一遍才看得出来。
+   */
+  resetConnection(nodeId: string): void {
+    const connection = this.connections.get(nodeId);
+    if (connection) {
+      connection.stop();
+      this.connections.delete(nodeId);
+      this.links.delete(nodeId);
+    }
+    this.keepAlive();
   }
 
   /** 每台机器的连接状态，给面板与排障用。 */

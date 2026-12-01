@@ -50,6 +50,8 @@ function fakeLink(
       return state.connected;
     },
     call: (method, params = {}) => handler(method, params),
+    send: () => undefined,
+    onEvent: () => () => undefined,
     close: () => {
       state.connected = false;
     },

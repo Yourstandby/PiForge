@@ -118,6 +118,8 @@ export class FabricService {
       appVersion: options.appVersion,
       log: options.log,
       now: options.now,
+      // 任务结束时主动推给发起方；没连上就返回 false（对方下次对账再收尾）。
+      notify: (nodeId, frame) => this.listener?.publish(nodeId, frame) ?? false,
     });
     if (options.labels) this.dispatcher.labels = options.labels;
   }
@@ -243,8 +245,8 @@ export class FabricService {
       lastSeenAt: this.now(),
     });
     this.pendingPair = null;
-    // 刚配上的机器立刻建立常驻连接，不必等第一次派活。
-    this.dispatcher.keepAlive();
+    // 配对前可能已有一条受限连接（只放行 pair.request），必须重建才派得出活。
+    this.dispatcher.resetConnection(peer.nodeId);
     return { ok: true, peer, sas: session.sas };
   }
 
@@ -369,7 +371,7 @@ export class FabricService {
       appVersion: this.options.appVersion ?? "",
       lastSeenAt: this.now(),
     });
-    this.dispatcher.keepAlive();
+    this.dispatcher.resetConnection(peer.nodeId);
     return { ok: true, peer };
   }
 

@@ -43,6 +43,10 @@ export interface FabricLink {
   readonly appVersion: string;
   readonly connected: boolean;
   call(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  /** 主动推一个帧（服务端把任务完成事件推给发起方时用）。 */
+  send(frame: Record<string, unknown>): void;
+  /** 接收对端推来的事件帧（task_done / task_failed），返回取消订阅。 */
+  onEvent(handler: (frame: Record<string, unknown>) => void): () => void;
   close(): void;
 }
 
@@ -147,6 +151,7 @@ class LinkCore {
   private waiters: ((frame: Frame) => void)[] = [];
   private closeHandlers: ((reason: string) => void)[] = [];
   private seq = 0;
+  private readonly eventHandlers = new Set<(frame: Record<string, unknown>) => void>();
   closed = false;
   nodeId = "";
   features: FabricFeature[] = [];
@@ -221,6 +226,12 @@ class LinkCore {
       this.channel.write({ type: "pong", nonce: frame.nonce });
       return;
     }
+    if (frame.type === "event") {
+      // 事件帧不参与握手等待队列：它是任务级通知，跟握手无关。
+      const payload = isFrame(frame.event) ? frame.event : frame;
+      for (const handler of this.eventHandlers) handler(payload);
+      return;
+    }
     const waiter = this.waiters.shift();
     if (waiter) {
       waiter(frame);
@@ -288,6 +299,11 @@ class LinkCore {
         return !self.closed;
       },
       call: (method, params = {}) => self.call(method, params, FABRIC_CALL_TIMEOUT_MS),
+      send: (frame) => self.channel.write(frame),
+      onEvent: (handler) => {
+        self.eventHandlers.add(handler);
+        return () => self.eventHandlers.delete(handler);
+      },
       close: () => self.channel.close(),
     };
   }
@@ -554,6 +570,8 @@ export class FabricPeerConnection {
   private attempts = 0;
   private generation = 0;
   private readonly listeners = new Set<(state: FabricConnState) => void>();
+  private readonly eventListeners = new Set<(frame: Record<string, unknown>) => void>();
+  private unsubscribeEvents: (() => void) | null = null;
 
   private readonly options: FabricPeerConnectionOptions;
 
@@ -564,6 +582,12 @@ export class FabricPeerConnection {
   onStateChange(listener: (state: FabricConnState) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** 订阅对端推来的事件：重连之后自动重新订阅（否则第一次断线就永久收不到通知）。 */
+  onEvent(listener: (frame: Record<string, unknown>) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
   }
 
   private setState(state: FabricConnState): void {
@@ -617,6 +641,10 @@ export class FabricPeerConnection {
       this.link = link;
       this.attempts = 0;
       this.setState("online");
+      this.unsubscribeEvents?.();
+      this.unsubscribeEvents = link.onEvent((frame) => {
+        for (const listener of this.eventListeners) listener(frame);
+      });
       this.options.log?.(`fabric link up: ${this.options.peer.nodeId}`);
       // 链路断开时不立刻抛弃，交给退避重连决定节奏。
       const check = setInterval(() => {
