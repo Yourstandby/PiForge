@@ -25,8 +25,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname, join } from "node:path";
 
 export const NODE_ID_LEN = 16;
-/** 配对窗口：超时即作废，防止窗口一直开着等人误点。 */
-export const PAIRING_WINDOW_MS = 60_000;
+/**
+ * 配对窗口：超时即作废，避免窗口一直开着等人误点。
+ * 10 分钟是因为「点一下就发请求」是异步投递——对端人可能正在开会，
+ * 60 秒的窗口意味着你得守在屏幕前反复点，那就退回了手抄流程。
+ */
+export const PAIRING_WINDOW_MS = 600_000;
 /** 同一对端连续 3 次 SAS 不符就锁 5 分钟，防爆破 6 位码（100 万种，3 次/5 分钟足够）。 */
 export const PAIRING_MAX_FAILURES = 3;
 export const PAIRING_LOCKOUT_MS = 5 * 60_000;
