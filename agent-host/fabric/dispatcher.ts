@@ -44,6 +44,17 @@ export interface PeerLoad {
   /** 对端自报的 CPU 负载 0–1；null = 对端报不出来（Windows 的 loadavg 恒为 0）。 */
   cpuLoad?: number | null;
   memAvailableMb?: number | null;
+  /** 这条数据是什么时候测的：视图层靠它判断快照已经过期，别拿旧值当在线。 */
+  at?: number;
+}
+
+/** 探测超时：peer.status 是个空手道往返，超过 4 秒就是链路死了，不必等 30 秒。 */
+export const FABRIC_STATUS_TIMEOUT_MS = 4_000;
+
+export interface RefreshLoadsOptions {
+  /** false = 只读常驻连接、不新建（定时探测用）；默认允许现拨一条。 */
+  dial?: boolean;
+  timeoutMs?: number;
 }
 
 /** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
@@ -155,7 +166,10 @@ export class FabricDispatcher {
   }
 
   /** 已配对的机器从这里进；连接失败只记日志，不抛（断线是常态，不是异常）。 */
-  private async linkFor(peer: FabricPeer): Promise<FabricLink | null> {
+  private async linkFor(
+    peer: FabricPeer,
+    options: { dial?: boolean } = {},
+  ): Promise<FabricLink | null> {
     // 常驻连接优先：它自己负责重连，这里不要另开一条（否则两台机器之间会堆连接）。
     const persistent = this.connections.get(peer.nodeId)?.current();
     if (persistent?.connected) {
@@ -164,6 +178,9 @@ export class FabricDispatcher {
     }
     const existing = this.links.get(peer.nodeId);
     if (existing?.connected) return existing;
+    // 定时探测不现拨：断线期间由 FabricPeerConnection 自己退避重连，
+    // 每轮探测再各拨一次只会把对端刷成一堆半开连接。
+    if (options.dial === false) return null;
     try {
       const connect =
         this.options.connect ??
@@ -189,33 +206,59 @@ export class FabricDispatcher {
   }
 
   /** 刷新每台机器「在不在 / 忙不忙 / 会什么」——这些信息只在宿主内存里。 */
-  async refreshLoads(peers = listPeers(this.options.agentDir)): Promise<PeerLoad[]> {
-    const result: PeerLoad[] = [];
-    for (const peer of peers) {
-      const link = await this.linkFor(peer);
-      if (!link) {
-        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
-        continue;
-      }
-      try {
-        const raw = (await link.call("peer.status", {})) as Record<string, unknown>;
-        const load: PeerLoad = {
-          nodeId: peer.nodeId,
-          online: raw.online !== false,
-          queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
-          hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
-          labels: sanitizeLabels(raw.labels),
-          cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
-          memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
-        };
-        this.loads.set(peer.nodeId, load);
-        result.push(load);
-        touchPeer(this.options.agentDir, peer.nodeId, this.now());
-      } catch {
-        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
-      }
+  async refreshLoads(
+    peers = listPeers(this.options.agentDir),
+    options: RefreshLoadsOptions = {},
+  ): Promise<PeerLoad[]> {
+    // 并行探测：串行时一台掉线机器（每次握手超时 5 秒）能把整轮刷新拖到几十秒。
+    return Promise.all(peers.map((peer) => this.probePeer(peer, options)));
+  }
+
+  /**
+   * 探一台机器。
+   *
+   * 失败也要写回一条 offline：以前失败只是跳过，快照里上一次的 online 就一直留着，
+   * 面板于是永远显示「在线」——掉线看不出来是最难查的那种假状态。
+   */
+  private async probePeer(peer: FabricPeer, options: RefreshLoadsOptions): Promise<PeerLoad> {
+    const timeoutMs = options.timeoutMs ?? FABRIC_STATUS_TIMEOUT_MS;
+    const link = await this.linkFor(peer, { dial: options.dial !== false });
+    if (!link) return this.markOffline(peer.nodeId);
+    try {
+      const raw = (await link.call("peer.status", {}, timeoutMs)) as Record<string, unknown>;
+      const load: PeerLoad = {
+        nodeId: peer.nodeId,
+        online: raw.online !== false,
+        queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
+        hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
+        labels: sanitizeLabels(raw.labels),
+        cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
+        memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
+        at: this.now(),
+      };
+      this.loads.set(peer.nodeId, load);
+      touchPeer(this.options.agentDir, peer.nodeId, this.now());
+      return load;
+    } catch {
+      // 探测失败多半是链路已经死了（对端休眠 / 换网 / 进程重启）：
+      // 关掉这条连接，常驻连接的 500ms 巡检就会看到断开并重新退避重连。
+      link.close();
+      this.links.delete(peer.nodeId);
+      return this.markOffline(peer.nodeId);
     }
-    return result;
+  }
+
+  private markOffline(nodeId: string): PeerLoad {
+    const load: PeerLoad = {
+      nodeId,
+      online: false,
+      queueDepth: 9,
+      hbAgeMs: null,
+      labels: [],
+      at: this.now(),
+    };
+    this.loads.set(nodeId, load);
+    return load;
   }
 
   candidates(loads: readonly PeerLoad[], peers = listPeers(this.options.agentDir)): PeerCandidate[] {
@@ -710,11 +753,24 @@ export class FabricDispatcher {
 
   /** 供 UI 展示：已配对机器 + 当前推断的负载。 */
   snapshot(): { peers: FabricPeer[]; loads: PeerLoad[]; tasks: TaskRecord[] } {
-    return {
-      peers: listPeers(this.options.agentDir),
-      loads: [...this.loads.values()],
-      tasks: this.outbound.list(),
-    };
+    const peers = listPeers(this.options.agentDir);
+    const loads = [...this.loads.values()];
+    // 常驻连接已经 online、但这一轮 peer.status 还没落地时先按链路状态给个在线：
+    // 否则刚从「配对成功」走到「第一次探测」之间，面板会显示几秒离线。
+    const seen = new Set(loads.map((load) => load.nodeId));
+    for (const peer of peers) {
+      if (seen.has(peer.nodeId)) continue;
+      if (this.connections.get(peer.nodeId)?.state !== "online") continue;
+      loads.push({
+        nodeId: peer.nodeId,
+        online: true,
+        queueDepth: 0,
+        hbAgeMs: 0,
+        labels: [],
+        at: this.now(),
+      });
+    }
+    return { peers, loads, tasks: this.outbound.list() };
   }
 }
 

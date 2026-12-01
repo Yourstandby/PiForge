@@ -42,7 +42,8 @@ export interface FabricLink {
   readonly features: FabricFeature[];
   readonly appVersion: string;
   readonly connected: boolean;
-  call(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  /** timeoutMs 缺省用 FABRIC_CALL_TIMEOUT_MS；探测类调用要显式给短的。 */
+  call(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
   /** 主动推一个帧（服务端把任务完成事件推给发起方时用）。 */
   send(frame: Record<string, unknown>): void;
   /** 接收对端推来的事件帧（task_done / task_failed），返回取消订阅。 */
@@ -298,7 +299,8 @@ class LinkCore {
       get connected() {
         return !self.closed;
       },
-      call: (method, params = {}) => self.call(method, params, FABRIC_CALL_TIMEOUT_MS),
+      call: (method, params = {}, timeoutMs) =>
+        self.call(method, params, timeoutMs ?? FABRIC_CALL_TIMEOUT_MS),
       send: (frame) => self.channel.write(frame),
       onEvent: (handler) => {
         self.eventHandlers.add(handler);

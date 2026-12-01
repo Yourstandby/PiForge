@@ -89,6 +89,9 @@ export const FABRIC_DIFF_PREVIEW_BYTES = 256 * 1024;
 /** 配对请求的保鲜期：过期就丢，避免面板里躺着一周前的请求。 */
 export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
 
+/** 在线探测间隔：面板 2 秒轮询一次，这里同频就够，再密就是拿控制帧刷对端日志。 */
+export const FABRIC_LOAD_REFRESH_MS = 2_000;
+
 /**
  * 扫描结果缓存：面板 2 秒扫一次，而「点某台配对」必须用同一份结果里的地址。
  * 缓存也顺带挡住「前端自己编一个地址让宿主去连」——地址只能来自本机广播。
@@ -203,6 +206,10 @@ export class FabricService {
     return this.listener?.port ?? 0;
   }
 
+  /** 在线探测的定时器，以及防重入闸（上一轮没跑完就跳过，不排队）。 */
+  private refresher: NodeJS.Timeout | null = null;
+  private refreshing = false;
+
   /**
    * 启动：监听 + 应答发现。任何一个失败都不阻断另一个（跨网用不到广播，
    * 端口占用也不该死掉整个 Host）——只记日志。
@@ -287,11 +294,20 @@ export class FabricService {
     if (keep.started.length > 0) {
       this.options.log?.(`fabric keep-alive started for ${keep.started.length} peer(s)`);
     }
+    // 在线探测循环：少了它，「在线」只在派活时才算一次，刚配对成功的机器
+    // 会在面板上一直显示离线（「上次在线：4 小时前」），看起来就像配对失败。
+    this.refresher = setInterval(() => void this.refreshLoads(), FABRIC_LOAD_REFRESH_MS);
+    this.refresher.unref?.();
+    void this.refreshLoads();
     return { port: this.listener.port, discPort: this.responder?.port ?? null };
   }
 
   async stop(): Promise<void> {
     this.started = false;
+    if (this.refresher) {
+      clearInterval(this.refresher);
+      this.refresher = null;
+    }
     this.dispatcher.close();
     await this.announcer?.close();
     this.announcer = null;
@@ -635,6 +651,26 @@ export class FabricService {
       port: device.tcpPort,
       ...(name ? { name } : {}),
     });
+  }
+
+  /**
+   * 探一次所有已配对机器的在线状态。
+   *
+   * 只读常驻连接、不现拨：断线期间由 FabricPeerConnection 自己退避重连，
+   * 探测再各拨一次只会把对端刷成一堆半开连接。
+   */
+  private async refreshLoads(): Promise<void> {
+    if (this.refreshing || !this.started) return;
+    this.refreshing = true;
+    try {
+      await this.dispatcher.refreshLoads(undefined, { dial: false });
+    } catch (error) {
+      this.options.log?.(
+        `fabric status refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      this.refreshing = false;
+    }
   }
 
   snapshot(): {

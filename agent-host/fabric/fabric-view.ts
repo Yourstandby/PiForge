@@ -16,6 +16,14 @@ import type { PeerLoad } from "./dispatcher.ts";
 /** 心跳超过这个年龄就显示「离线」：与选机规则 PEER_ONLINE_HB_MS 保持一致。 */
 export const PEER_STALE_MS = 5_000;
 
+/**
+ * 负载快照本身的有效期。
+ *
+ * 宿主每 2 秒探测一次，正常远小于这个数；超过就当快照已经停了（宿主卡住 / 休眠），
+ * 一律显示离线——宁可少显示一台在线，也别把一个小时前的 online 当真。
+ */
+export const PEER_LOAD_STALE_MS = 15_000;
+
 export interface FabricPeerRowView {
   nodeId: string;
   /** 显示用短 id：前 6 位，够区分又不会把面板撑破。 */
@@ -108,8 +116,13 @@ export function buildPeerRows(
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((peer) => {
       const load = byId.get(peer.nodeId);
+      // at 是“什么时候测的”（探测侧打的戳），没带戳的老快照按当前时刻算，行为不变。
+      const measuredAt = typeof load?.at === "number" ? load.at : now;
       const fresh =
-        load?.online === true && load.hbAgeMs !== null && load.hbAgeMs <= PEER_STALE_MS;
+        load?.online === true &&
+        load.hbAgeMs !== null &&
+        load.hbAgeMs <= PEER_STALE_MS &&
+        now - measuredAt <= PEER_LOAD_STALE_MS;
       const grants = sanitizeGrantForView(peer.grants);
       return {
         nodeId: peer.nodeId,
