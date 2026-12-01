@@ -68,3 +68,61 @@ test("websocket calls are dispatched to the host handler", async () => {
     await bus.close();
   }
 });
+
+test("主版本相同、次版本与能力不同仍能连上，能力取交集", async () => {
+  const bus = createHostWebSocketServer({
+    token: "t",
+    capabilities: ["fabric.pair.v1", "fabric.task.v1"],
+    appVersion: "0.12.5",
+  });
+  await bus.start();
+  try {
+    const socket = await connect(bus.info().wsUrl!);
+    socket.send(
+      JSON.stringify({
+        type: "hello",
+        token: "t",
+        protocolVersion: 1.4,
+        features: ["fabric.task.v1", "future.x"],
+        appVersion: "0.13.0",
+      }),
+    );
+    const hello = await nextMessage(socket);
+    assert.equal(hello.type, "hello_ok");
+    assert.equal(hello.protocolVersion, 1);
+    assert.deepEqual(hello.features, ["fabric.task.v1"]);
+    assert.equal(hello.appVersion, "0.12.5");
+    socket.close();
+  } finally {
+    await bus.close();
+  }
+});
+
+test("老客户端不发 features（或压根不发 protocolVersion）照旧能连", async () => {
+  const bus = createHostWebSocketServer({ token: "t", capabilities: ["fabric.pair.v1"] });
+  await bus.start();
+  try {
+    const socket = await connect(bus.info().wsUrl!);
+    socket.send(JSON.stringify({ type: "hello", token: "t" }));
+    const hello = await nextMessage(socket);
+    assert.equal(hello.type, "hello_ok");
+    assert.deepEqual(hello.features, []);
+    socket.close();
+  } finally {
+    await bus.close();
+  }
+});
+
+test("主版本不同才拒绝连接", async () => {
+  const bus = createHostWebSocketServer({ token: "t" });
+  await bus.start();
+  try {
+    const socket = await connect(bus.info().wsUrl!);
+    socket.send(JSON.stringify({ type: "hello", token: "t", protocolVersion: 2 }));
+    const [code] = (await once(socket, "close")) as [number];
+    assert.equal(code, 1008);
+  } finally {
+    await bus.close();
+  }
+});
+

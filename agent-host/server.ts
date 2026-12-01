@@ -9,6 +9,8 @@ import {
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
   hostError,
+  negotiateCapabilities,
+  protocolMajorsCompatible,
   type ClientFrame,
   type HostErrorCode,
   type HostFrame,
@@ -176,6 +178,7 @@ import {
   syncCustomProvidersToModels,
 } from "./custom-providers.ts";
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
+import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
 import {
   initPlugins,
   listPlugins,
@@ -229,6 +232,8 @@ interface ConnectionState {
   heartbeatTimer: NodeJS.Timeout | null;
   lastPongAt: number;
   pingNonce: number;
+  /** 协商出的能力集（对端未声明则为空集）。 */
+  features: FabricFeature[];
 }
 
 interface Subscription {
@@ -318,6 +323,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   const wsServer: HostWebSocketServer = createHostWebSocketServer({
     token: options.token,
     log,
+    capabilities: FABRIC_FEATURES,
     onCall: async (request) => {
       // Privileged operations requested by plugins go through this narrow
       // Host RPC surface. A plugin never gets fs/child_process itself.
@@ -655,7 +661,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   }
 
   function handleHello(state: ConnectionState, frame: Extract<ClientFrame, { kind: "hello" }>): void {
-    if (frame.protocolVersion !== PROTOCOL_VERSION) {
+    // 主版本相等即可连：严格相等意味着「任何一端升级都断联」，跨机场景不可接受。
+    if (!protocolMajorsCompatible(frame.protocolVersion)) {
       fail(state, null, "E_PROTOCOL", `Protocol mismatch: host=${PROTOCOL_VERSION} client=${frame.protocolVersion}`, true);
       return;
     }
@@ -665,6 +672,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     }
     state.handshaken = true;
     handshaked += 1;
+    state.features = negotiateCapabilities(frame.features, FABRIC_FEATURES) as FabricFeature[];
     if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
     state.handshakeTimer = null;
     writeFrame(state, {
@@ -672,6 +680,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       protocolVersion: PROTOCOL_VERSION,
       hostPid: process.pid,
       startedAt,
+      features: state.features,
     });
     startHeartbeat(state);
     log(`client connected (pid=${frame.client.pid}, role=${frame.client.role})`);
@@ -2258,6 +2267,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       heartbeatTimer: null,
       lastPongAt: Date.now(),
       pingNonce: 0,
+      features: [],
     };
     sockets.add(state);
 
