@@ -84,7 +84,8 @@ test("fabric-budget 已挂进 verify 档位：默认档与闸门档都要跑到"
     const ids = resolveProfile(profile).map((step) => step.id);
     assert.ok(ids.includes("fabric-budget"), `档位 ${profile} 缺少 fabric-budget（否则体积会悄悄涨回去）`);
   }
-  // groups 必须覆盖 agent-host 与 contract：改这两处的代码才会触发它。
-  assert.deepEqual(STEPS["fabric-budget"].groups.sort(), ["agent-host", "contract"]);
+  // groups 必须覆盖 fabric（源码所在地）以及 agent-host / contract（消费与契约）：
+  // 只改其中一处都会让体积或依赖悄悄涨回去。
+  assert.deepEqual(STEPS["fabric-budget"].groups.sort(), ["agent-host", "contract", "fabric"]);
   assert.ok(PROFILES.changed.steps.includes("fabric-budget"));
 });

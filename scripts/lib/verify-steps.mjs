@@ -70,13 +70,13 @@ export const STEPS = {
   // 配置类守卫：AGENTS.md 体积（它进系统提示 = 吃 token 预算）、档位/CI/钩子的防回退断言。
   "agents-budget": { title: "配置守卫 (AGENTS.md 体积)", kind: "script", file: "scripts/verify-config.test.mjs", groups: ["config"] },
   // 跨机 Fabric 的体积与依赖守卫：不新增二进制、不加第三方依赖、源码不超过预算。
-  "fabric-budget": { title: "Fabric 体积/依赖守卫", kind: "script", file: "scripts/fabric-budget.test.mjs", groups: ["agent-host", "contract"] },
+  "fabric-budget": { title: "Fabric 体积/依赖守卫", kind: "script", file: "scripts/fabric-budget.test.mjs", groups: ["fabric", "agent-host", "contract"] },
   /**
    * 双实例端到端：真起两个 daemon、真配对、真派活、真取回 patch。
    * 只在 --full / 发布档位跑：它会绑 UDP/TCP 并起子进程，放进 precommit 是自找抖动；
    * 但它是「Fabric 能跨机工作」唯一的对外承诺，发布前必须过。
    */
-  "fabric-e2e": { title: "Fabric 双实例派活", kind: "npm-script", script: "fabric:e2e", groups: ["agent-host", "contract"] },
+  "fabric-e2e": { title: "Fabric 双实例派活", kind: "npm-script", script: "fabric:e2e", groups: ["fabric"] },
   "build-static": {
     title: "静态构建自检",
     kind: "script",
@@ -149,6 +149,9 @@ export function resolveProfile(name) {
  * 顺序敏感：先匹配到的赢。
  */
 const GROUP_PATTERNS = [
+  // fabric 已经搬进 packages/fabric：改它才算「改 fabric」，与 agent-host 分开，
+  // 这样 piforge 那边的 UI/agent 提交不会把双实例 e2e 拖起来。
+  [/^packages\/fabric/, "fabric"],
   [/^agent-host\//, "agent-host"],
   [/^contract\//, "contract"],
   [/^app\//, "app"],
