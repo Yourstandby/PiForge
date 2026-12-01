@@ -140,7 +140,9 @@ test("进度：runner 上报的真实里程碑按 2 秒节流，并落进两端�
     runner: {
       async run(input) {
         // 连续 5 次上报：只有第一条能过（2 秒窗口内其余全被节流）
-        for (let index = 0; index < 5; index += 1) input.onProgress(`阶段 ${index}`);
+        for (let index = 0; index < 5; index += 1) {
+          input.onProgress({ code: "workspace_ready", text: `阶段 ${index}` });
+        }
         return { summary: "done", files: [], exitCode: 0 };
       },
     },
@@ -201,11 +203,67 @@ test("进程内 runner 的里程碑按顺序推进到「正在收集改动与结
       tools: [],
       input: null,
       signal: new AbortController().signal,
-      onProgress: (text) => seen.push(text),
+      onProgress: (note) => seen.push(note.text),
     });
     assert.deepEqual(seen, ["已在隔离工作区就绪", "子会话开始执行", "正在收集改动与结论"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("进度带结构化 code/params：接收方按自己语言渲染，兜底文案仍在", async () => {
+  const a = tempDir();
+  const b = tempDir();
+  const svcA = new FabricService({ agentDir: a.dir, host: "127.0.0.1", port: 0, ctx: `pc-a-${process.pid}` });
+  const svcB = new FabricService({
+    agentDir: b.dir,
+    host: "127.0.0.1",
+    port: 0,
+    ctx: `pc-b-${process.pid}`,
+    runner: {
+      async run(input) {
+        input.onProgress({ code: "tool_running", params: { tool: "bash", detail: "npm test" }, text: "正在 bash：npm test" });
+        return { summary: "done", files: [], exitCode: 0 };
+      },
+    },
+  });
+  try {
+    await svcA.start();
+    await svcB.start();
+    for (const [from, to, name] of [
+      [svcA, svcB, "机-B"],
+      [svcB, svcA, "机-A"],
+    ] as const) {
+      from.pair({
+        nodeId: to.nodeId,
+        publicKey: to.identity.publicKey,
+        name,
+        address: "127.0.0.1",
+        port: to.port,
+        grants: "workspace-rw+bash",
+      });
+    }
+    await waitFor(() => svcA.connectionStates()[svcB.nodeId] === "online", 5_000);
+    await waitFor(() => svcB.connectionStates()[svcA.nodeId] === "online", 5_000);
+
+    const dispatched = await svcA.dispatch({
+      prompt: "跑测试",
+      estimatedMs: 300_000,
+      deadlineClass: "build",
+    });
+    assert.equal(dispatched.ok, true);
+    if (!dispatched.ok) return;
+    await waitFor(() => svcA.outbound.get(dispatched.taskId)?.state === "done", 5_000);
+    const record = svcA.outbound.get(dispatched.taskId);
+    assert.equal(record?.progressCode, "tool_running");
+    assert.deepEqual(record?.progressParams, { tool: "bash", detail: "npm test" });
+    assert.equal(record?.progress, "正在 bash：npm test");
+  } finally {
+    await svcA.stop();
+    await svcB.stop();
+    a.cleanup();
+    b.cleanup();
   }
 });
 

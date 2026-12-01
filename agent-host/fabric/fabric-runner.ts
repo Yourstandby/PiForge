@@ -12,7 +12,12 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { FABRIC_TOOLS_BY_GRANT, type FabricGrant } from "../../contract/domains/fabric.ts";
+import {
+  FABRIC_TOOLS_BY_GRANT,
+  progressNote,
+  type FabricGrant,
+  type FabricProgressNote,
+} from "../../contract/domains/fabric.ts";
 import type { FabricRemoteRunner } from "./dispatcher.ts";
 
 export interface FabricSpawnInput {
@@ -21,8 +26,8 @@ export interface FabricSpawnInput {
   cwd: string;
   tools: string[];
   signal: AbortSignal;
-  /** 执行器的真实进度（第几轮 / 工具名 + 摘要），一路透传给发起方。 */
-  onProgress: (note: string) => void;
+  /** 执行器的真实进度（结构化 code + 参数 + 兜底文案），一路透传给发起方。 */
+  onProgress: (note: FabricProgressNote) => void;
 }
 
 export interface FabricSpawnResult {
@@ -87,7 +92,7 @@ export function createSubagentRunner(
         throw new Error("E_UNSUPPORTED: no workspace provider (remote task would run in the local cwd)");
       }
       const workspace = await prepare({ taskId: input.taskId, hint: input.workspaceHint });
-      input.onProgress("已在隔离工作区就绪");
+      input.onProgress(progressNote("workspace_ready", undefined, "已在隔离工作区就绪"));
       try {
         const task = [
           input.prompt,
@@ -97,7 +102,7 @@ export function createSubagentRunner(
           "结束时用不超过 8 行说明：做了什么、改了哪些文件、有没有风险。",
         ].join("\n");
         const spawn = options.spawn ?? defaultSpawn();
-        input.onProgress("子会话开始执行");
+        input.onProgress(progressNote("session_started", undefined, "子会话开始执行"));
         const result = await spawn({
           name: `fabric-${input.taskId.slice(0, 8)}`,
           task,
@@ -109,7 +114,7 @@ export function createSubagentRunner(
         if (!result.ok) {
           throw new Error(result.error || "remote session failed");
         }
-        input.onProgress("正在收集改动与结论");
+        input.onProgress(progressNote("collecting", undefined, "正在收集改动与结论"));
         // 先取 diff 再清理工作区（cleanup 会删掉 worktree）。
         const diff = workspace.diff ? await workspace.diff().catch(() => null) : null;
         return {
@@ -138,7 +143,13 @@ function defaultSpawn() {
       tools: input.tools,
       signal: input.signal,
       // 子会话的真实事件（第几轮 / 正在跑哪个工具）直接透传成远端进度。
-      onProgress: input.onProgress,
+      // 子会话的 code 是字符串；fabric 侧只认白名单内的代码，未知的当兜底文案。
+      onProgress: (note) =>
+        input.onProgress({
+          code: note.code as FabricProgressNote["code"],
+          ...(note.params ? { params: note.params } : {}),
+          text: note.text,
+        }),
     });
     return { ok: result.ok, text: result.text, error: result.error };
   };

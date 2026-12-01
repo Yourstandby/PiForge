@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, Send, Trash2, Wifi, WifiOff } from "lucide-react";
 import { useI18n } from "./I18nProvider";
+import type { TranslationKey } from "../lib/i18n/dictionaries";
 
 interface PeerRow {
   nodeId: string;
@@ -23,6 +24,36 @@ interface PeerRow {
   lastSeen: string;
 }
 
+/**
+ * 进度是远端产生的：只在本地认识这个 code 时用本地语言渲染，
+ * 不认识就退回远端那句兜底文案——总比显示空白强。
+ */
+const PROGRESS_KEYS: Record<string, TranslationKey> = {
+  workspace_ready: "fabric.progress.workspace_ready",
+  session_started: "fabric.progress.session_started",
+  turn_start: "fabric.progress.turn_start",
+  turn_text: "fabric.progress.turn_text",
+  tool_running: "fabric.progress.tool_running",
+  tool_emit: "fabric.progress.tool_emit",
+  tool_done: "fabric.progress.tool_done",
+  tool_failed: "fabric.progress.tool_failed",
+  collecting: "fabric.progress.collecting",
+};
+
+function progressText(
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+  task: { progressCode: string; progressParams: Record<string, string | number> | null; progress: string },
+): string {
+  const key = PROGRESS_KEYS[task.progressCode];
+  if (!key) return task.progress;
+  // 工具带参数时优先用「工具 + 摘要」那条更具体的文案。
+  const detailed =
+    task.progressCode === "tool_running" && task.progressParams?.detail
+      ? "fabric.progress.tool_running_detail"
+      : key;
+  return t(detailed as TranslationKey, task.progressParams ?? {});
+}
+
 interface TaskRow {
   taskId: string;
   shortPeerId: string;
@@ -33,6 +64,8 @@ interface TaskRow {
   overdue: boolean;
   summary: string;
   progress: string;
+  progressCode: string;
+  progressParams: Record<string, string | number> | null;
   progressLabel: string;
   files: string[];
   updatedLabel: string;
@@ -413,7 +446,7 @@ export function FabricPanel() {
             {task.summary && <p className="mt-0.5 text-ink">{task.summary}</p>}
             {task.progress && (
               <p className="mt-0.5 text-ink-muted">
-                {t("fabric.progress")}: {task.progressLabel}
+                {t("fabric.progress")}: {progressText(t, task)}
               </p>
             )}
             {task.files.length > 0 && (

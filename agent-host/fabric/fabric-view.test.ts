@@ -41,6 +41,8 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     workspaceHint: "",
     summary: "",
     progress: "",
+    progressCode: "",
+    progressParams: null,
     progressAt: null,
     files: [],
     exitCode: null,

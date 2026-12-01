@@ -50,6 +50,9 @@ export interface FabricTaskRowView {
   summary: string;
   /** running 期间的最近进度（终态后保留最后一次）。 */
   progress: string;
+  /** 结构化代码与参数：面板按自己的语言渲染。 */
+  progressCode: string;
+  progressParams: Record<string, string | number> | null;
   progressLabel: string;
   files: string[];
   updatedAt: number;
@@ -145,6 +148,8 @@ export function buildTaskRows(tasks: readonly TaskRecord[], now = Date.now()): F
         overdue: !terminal && now > task.deadlineAt,
         summary: task.summary,
         progress: task.progress,
+        progressCode: task.progressCode,
+        progressParams: task.progressParams,
         progressLabel:
           task.progress && !terminal && task.progressAt !== null
             ? `${task.progress} · ${formatRelative(task.progressAt, now)}`

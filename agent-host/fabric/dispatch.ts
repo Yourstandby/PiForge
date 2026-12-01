@@ -152,6 +152,9 @@ export interface TaskRecord {
   summary: string;
   /** 最近一次进度说明（running 期间有用；终态后保留最后一次）。 */
   progress: string;
+  /** 结构化的进度代码与参数：接收方按自己的语言渲染，不用产生方的文案。 */
+  progressCode: string;
+  progressParams: Record<string, string | number> | null;
   progressAt: number | null;
   files: string[];
   exitCode: number | null;
@@ -245,6 +248,11 @@ function validate(record: unknown): TaskRecord {
     workspaceHint: typeof record.workspaceHint === "string" ? record.workspaceHint : "",
     summary: typeof record.summary === "string" ? record.summary.slice(0, 2_000) : "",
     progress: typeof record.progress === "string" ? record.progress.slice(0, 200) : "",
+    progressCode: typeof record.progressCode === "string" ? record.progressCode.slice(0, 40) : "",
+    progressParams:
+      record.progressParams && typeof record.progressParams === "object"
+        ? (record.progressParams as Record<string, string | number>)
+        : null,
     progressAt: typeof record.progressAt === "number" ? record.progressAt : null,
     files: Array.isArray(record.files)
       ? record.files.filter((item): item is string => typeof item === "string").slice(0, 200)
@@ -296,6 +304,8 @@ export class TaskLedger {
       workspaceHint: input.workspaceHint ?? "",
       summary: "",
       progress: "",
+      progressCode: "",
+      progressParams: null,
       progressAt: null,
       files: [],
       exitCode: null,

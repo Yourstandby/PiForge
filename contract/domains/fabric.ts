@@ -70,6 +70,40 @@ export interface FabricPeer {
   lastSeenAt: number | null;
 }
 
+
+/**
+ * 进度note：机器可读的代码 + 参数，附带一句本机语言的兜底文案。
+ *
+ * 为什么不是纯字符串：进度是在**对端机器**上产生的，纯字符串会把那台机器的语言
+ * 一成不变地显示到我这边的面板上（英文 UI 里冒出中文进度）。结构化之后，
+ * 文案由接收方按自己的 locale 渲染，兜底 text 只用于日志与未知代码。
+ */
+export type FabricProgressCode =
+  | "workspace_ready"
+  | "session_started"
+  | "turn_start"
+  | "turn_text"
+  | "tool_running"
+  | "tool_emit"
+  | "tool_done"
+  | "tool_failed"
+  | "collecting";
+
+export interface FabricProgressNote {
+  code: FabricProgressCode;
+  params?: Record<string, string | number>;
+  /** 兜底文案（产生方的语言），接收方认识 code 时不会用它。 */
+  text: string;
+}
+
+export function progressNote(
+  code: FabricProgressCode,
+  params: Record<string, string | number> | undefined,
+  text: string,
+): FabricProgressNote {
+  return params ? { code, params, text } : { code, text };
+}
+
 export type FabricPairRejectCode =
   | "E_PAIR_WINDOW_CLOSED"
   | "E_PAIR_LOCKED"

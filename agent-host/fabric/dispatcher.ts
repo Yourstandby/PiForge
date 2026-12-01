@@ -7,6 +7,7 @@
 import {
   FABRIC_DEADLINE_MS,
   FABRIC_TOOLS_BY_GRANT,
+  type FabricProgressNote,
   grantAllows,
   type FabricDeadlineClass,
   type FabricFeature,
@@ -50,8 +51,8 @@ export interface FabricRemoteRunner {
     tools: readonly string[];
     input: Buffer | null;
     signal: AbortSignal;
-    /** 真实里程碑：跑的过程中调它，宿主按 2 秒节流再推给发起方。 */
-    onProgress: (text: string) => void;
+    /** 真实进度：结构化 code + 参数 + 兜底文案，宿主按 2 秒节流再推给发起方。 */
+    onProgress: (note: FabricProgressNote) => void;
   }): Promise<{
     summary: string;
     files?: string[];
@@ -383,6 +384,11 @@ export class FabricDispatcher {
     if (frame.type === "task_progress") {
       this.advance(taskId, {
         progress: typeof frame.text === "string" ? frame.text.slice(0, 200) : "",
+        progressCode: typeof frame.code === "string" ? frame.code.slice(0, 40) : "",
+        progressParams:
+          frame.params && typeof frame.params === "object"
+            ? (frame.params as Record<string, string | number>)
+            : null,
         progressAt: this.now(),
       });
       return;
@@ -518,16 +524,31 @@ export class FabricDispatcher {
         const input = inputRef ? this.artifacts.read(inputRef) : null;
         let lastProgressAt = 0;
         let lastProgressText = "";
-        const onProgress = (text: string) => {
-          const value = text.trim().slice(0, 200);
+        const onProgress = (note: FabricProgressNote) => {
+          const value = note.text.trim().slice(0, 200);
           if (!value || value === lastProgressText) return;
           const now = this.now();
           // 节流 2 秒：进度是控制帧，不是日志流；两条之间太密只会挤占心跳。
           if (lastProgressAt !== 0 && now - lastProgressAt < FABRIC_PROGRESS_THROTTLE_MS) return;
           lastProgressAt = now;
           lastProgressText = value;
-          this.inbound.update(taskId, { progress: value, progressAt: now }, now);
-          this.options.notify?.(record.peerId, { type: "task_progress", taskId, text: value });
+          this.inbound.update(
+            taskId,
+            {
+              progress: value,
+              progressCode: note.code,
+              progressParams: note.params ?? null,
+              progressAt: now,
+            },
+            now,
+          );
+          this.options.notify?.(record.peerId, {
+            type: "task_progress",
+            taskId,
+            text: value,
+            code: note.code,
+            ...(note.params ? { params: note.params } : {}),
+          });
         };
         const result = await runner.run({
           taskId,
