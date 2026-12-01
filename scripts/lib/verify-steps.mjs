@@ -71,6 +71,12 @@ export const STEPS = {
   "agents-budget": { title: "配置守卫 (AGENTS.md 体积)", kind: "script", file: "scripts/verify-config.test.mjs", groups: ["config"] },
   // 跨机 Fabric 的体积与依赖守卫：不新增二进制、不加第三方依赖、源码不超过预算。
   "fabric-budget": { title: "Fabric 体积/依赖守卫", kind: "script", file: "scripts/fabric-budget.test.mjs", groups: ["agent-host", "contract"] },
+  /**
+   * 双实例端到端：真起两个 daemon、真配对、真派活、真取回 patch。
+   * 只在 --full / 发布档位跑：它会绑 UDP/TCP 并起子进程，放进 precommit 是自找抖动；
+   * 但它是「Fabric 能跨机工作」唯一的对外承诺，发布前必须过。
+   */
+  "fabric-e2e": { title: "Fabric 双实例派活", kind: "npm-script", script: "fabric:e2e", groups: ["agent-host", "contract"] },
   "build-static": {
     title: "静态构建自检",
     kind: "script",
@@ -90,7 +96,7 @@ export const PROFILES = {
     desc: "保存前：lint + tsc + SDK 边界",
   },
   full: {
-    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "test", "test-processes", "agent-host", "smoke-agent-host"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "test", "test-processes", "agent-host", "smoke-agent-host", "fabric-e2e"],
     desc: "提交前 / 合并前：全量测试 + agent-host 构建 + 冒烟",
   },
   precommit: {
@@ -121,8 +127,8 @@ export const PROFILES = {
     desc: "CI token-guards：agent-host 打包 + token 护栏 + 真实会话（无 secret 自动跳过）",
   },
   prod: {
-    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static"],
-    desc: "本地出包前：全量验证 + 静态构建自检",
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static", "fabric-e2e"],
+    desc: "本地出包前：全量验证 + 静态构建自检 + Fabric 双实例",
   },
 };
 
