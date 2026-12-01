@@ -177,3 +177,32 @@ async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+test("diffFor：有 diffRef 就返回文本，超上限截断并标记；没有就返回 null", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-fabric-diff-"));
+  const svc = new FabricService({ agentDir: dir, host: "127.0.0.1", port: 0, ctx: `df-${process.pid}` });
+  try {
+    const patch = Buffer.from("diff --git a/x b/x\n+hello\n", "utf8");
+    const diffRef = svc.artifacts.put(patch, "diff");
+    svc.outbound.create({
+      taskId: "aaaaaaaaaaaaaaaa",
+      peerId: "0123456789abcdef",
+      deadlineClass: "build",
+      now: Date.now(),
+    });
+    svc.outbound.update("aaaaaaaaaaaaaaaa", { state: "done", diffRef, files: ["x"] });
+    const preview = svc.diffFor("aaaaaaaaaaaaaaaa");
+    assert.equal(preview?.text, patch.toString("utf8"));
+    assert.equal(preview?.truncated, false);
+    assert.deepEqual(preview?.files, ["x"]);
+
+    const small = svc.diffFor("aaaaaaaaaaaaaaaa", 10);
+    assert.equal(small?.truncated, true);
+    assert.equal(small?.bytes, patch.length);
+
+    assert.equal(svc.diffFor("bbbbbbbbbbbbbbbb"), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

@@ -67,6 +67,9 @@ export interface OutboundPairRequest {
   at: number;
 }
 
+/** diff 预览上限：再大也只给这么多，够看改动、不够撑爆 WebView。 */
+export const FABRIC_DIFF_PREVIEW_BYTES = 256 * 1024;
+
 /** 配对请求的保鲜期：过期就丢，避免面板里躺着一周前的请求。 */
 export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
 
@@ -494,6 +497,34 @@ export class FabricService {
         labels: sanitizeLabels(load?.labels ?? []),
       };
     });
+  }
+
+  /**
+   * 取回某个任务的 diff 文本（面板展示 / 导出用）。
+   * 有上限：diff 再大也不该把 WebView 撑死，超了就截断并标记。
+   */
+  diffFor(taskId: string, limit = FABRIC_DIFF_PREVIEW_BYTES): {
+    taskId: string;
+    text: string;
+    bytes: number;
+    truncated: boolean;
+    files: string[];
+  } | null {
+    const record = this.outbound.get(taskId);
+    if (!record?.diffRef) return null;
+    try {
+      const data = this.artifacts.read(record.diffRef);
+      const truncated = data.length > limit;
+      return {
+        taskId,
+        text: data.subarray(0, limit).toString("utf8"),
+        bytes: data.length,
+        truncated,
+        files: [...record.files],
+      };
+    } catch {
+      return null;
+    }
   }
 
   isTerminal(taskId: string): boolean {

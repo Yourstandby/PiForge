@@ -1102,6 +1102,20 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
+      case "fabric.diff": {
+        const taskId = readString(params, "taskId");
+        if (!taskId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "taskId is required");
+          return;
+        }
+        const diff = getFabric().diffFor(taskId);
+        if (!diff) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "no diff recorded for this task");
+          return;
+        }
+        result(state, frame.id, diff);
+        return;
+      }
       case "fabric.sweep": {
         result(state, frame.id, getFabric().sweep());
         return;

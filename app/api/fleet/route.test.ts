@@ -233,3 +233,23 @@ test("GET fabric 视图带出本机身份（对方要抄的 nodeId 与公钥）"
   }
 });
 
+
+test("POST /api/fleet action=fabric.diff 把 taskId 转给 host", async () => {
+  const client = stubClient(() => ({ taskId: "aaaaaaaaaaaaaaaa", text: "diff --git a/x b/x", bytes: 20, truncated: false, files: ["x"] }));
+  try {
+    const response = await POST(
+      new Request("http://localhost/api/fleet", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost" },
+        body: JSON.stringify({ action: "fabric.diff", taskId: "aaaaaaaaaaaaaaaa" }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    const call = client.calls.find((entry) => entry.method === "fabric.diff");
+    assert.ok(call);
+    assert.equal(call.params.taskId, "aaaaaaaaaaaaaaaa");
+  } finally {
+    client.restore();
+  }
+});
+

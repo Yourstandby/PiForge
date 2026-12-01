@@ -64,6 +64,8 @@ export function FabricPanel() {
   const [prompt, setPrompt] = useState("");
   const [pair, setPair] = useState({ nodeId: "", publicKey: "", name: "", address: "", port: "7788", sas: "" });
   const [request, setRequest] = useState({ address: "", port: "7788", name: "", grants: "workspace-rw" });
+  const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -383,6 +385,67 @@ export function FabricPanel() {
             {task.summary && <p className="mt-0.5 text-ink">{task.summary}</p>}
             {task.files.length > 0 && (
               <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>
+            )}
+            <div className="mt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDiffError(null);
+                  setBusy(`diff:${task.taskId}`);
+                  void fetch("/api/fleet", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ action: "fabric.diff", taskId: task.taskId }),
+                  })
+                    .then(async (response) => {
+                      if (!response.ok) throw new Error(t("fabric.diffNone"));
+                      const payload = (await response.json()) as {
+                        text?: string;
+                        truncated?: boolean;
+                      };
+                      setDiff({
+                        taskId: task.taskId,
+                        text: payload.text ?? "",
+                        truncated: payload.truncated === true,
+                      });
+                    })
+                    .catch((caught: unknown) => {
+                      setDiffError(caught instanceof Error ? caught.message : String(caught));
+                    })
+                    .finally(() => setBusy(null));
+                }}
+                disabled={busy !== null}
+                className="rounded border border-gray-200 px-1.5 py-0.5 text-ink-muted hover:bg-[#ECECEF] disabled:opacity-50"
+              >
+                {busy === `diff:${task.taskId}` ? t("fabric.diffLoading") : t("fabric.diff")}
+              </button>
+            </div>
+            {diffError && task.taskId === diff?.taskId && (
+              <p className="mt-0.5 text-[#9A6B1F]">{diffError}</p>
+            )}
+            {diff?.taskId === task.taskId && (
+              <div className="mt-1">
+                <div className="flex items-center gap-2">
+                  {diff.truncated && <span className="text-[#9A6B1F]">{t("fabric.diffTruncated")}</span>}
+                  <a
+                    href={`data:text/x-patch;charset=utf-8,${encodeURIComponent(diff.text)}`}
+                    download={`${task.taskId}.patch`}
+                    className="text-accent-strong underline"
+                  >
+                    {t("fabric.diffDownload")}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setDiff(null)}
+                    className="ml-auto text-ink-faint hover:text-ink"
+                  >
+                    {t("fabric.diffClose")}
+                  </button>
+                </div>
+                <pre className="mt-1 max-h-64 overflow-auto rounded bg-[#F5F5F7] p-2 text-[11px] leading-4">
+                  {diff.text}
+                </pre>
+              </div>
             )}
           </div>
         ))}

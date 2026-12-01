@@ -119,6 +119,10 @@ export async function POST(req: Request) {
         const result = await client.call("fabric.reconcile", {});
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
       }
+      case "fabric.diff": {
+        const result = await client.call("fabric.diff", { taskId: String(body.taskId ?? "") });
+        return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
+      }
       case "fabric.sweep": {
         const result = await client.call("fabric.sweep", {});
         return NextResponse.json(result, { headers: { "x-request-id": getRequestId(req) } });
