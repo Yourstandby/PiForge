@@ -257,6 +257,11 @@ export interface SpawnSubagentInput {
   parentActiveTools?: string[];
   /** 运行时全量工具注册表（不是存根目录）。 */
   availableTools?: string[];
+  /**
+   * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
+   * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
+   */
+  onProgress?: (note: string) => void;
 }
 
 export interface SpawnSubagentResult {
@@ -379,6 +384,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (event.type === "message_end" && event.message.role === "assistant") {
         /** 即将收尾的第几轮（1 起）；判据见 agent-guards.checkTurnBudget。 */
         const nextTurn = record.assistantTurns + 1;
+        input.onProgress?.(`第 ${nextTurn} 轮`);
         record.assistantTurns = nextTurn;
         /** 采集：累计用量（成本/输出 token 在面板与对照实验里都要用）。 */
         const usage = event.message.usage;
@@ -459,6 +465,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (event.type === "tool_execution_start") {
         if (isProgressTool(event.toolName)) record.progressThisTurn = true;
         const detail = toolDetail(event.toolName, event.args);
+        input.onProgress?.(`正在 ${event.toolName}${detail ? `：${detail.slice(0, 80)}` : ""}`);
         const call: SubagentToolCallView = {
           id: event.toolCallId,
           name: event.toolName,

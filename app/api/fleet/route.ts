@@ -43,18 +43,27 @@ async function fabricSnapshot() {
   const pending = (await getAgentHostClient().call("fabric.pending", {})) as {
     inbound?: unknown[];
     outbound?: unknown[];
+    denied?: string[];
   };
   // 出站请求每次探一次对端是否已允许：未配对连接上没有可信的事件通道，只能主动探。
   await getAgentHostClient()
     .call("fabric.reconcile", {})
     .catch(() => null);
+  // 有出站请求才去探：探测要拨号，没请求时不该每轮都付这个代价。
+  if (Array.isArray(pending.outbound) && pending.outbound.length > 0) {
+    await getAgentHostClient()
+      .call("fabric.resolvePair", {})
+      .catch(() => null);
+  }
   const inboundRequests = Array.isArray(pending.inbound) ? pending.inbound : [];
   const outboundRequests = Array.isArray(pending.outbound) ? pending.outbound : [];
+  const deniedRequests = Array.isArray(pending.denied) ? pending.denied : [];
   const peers = buildPeerRows(raw.peers ?? [], raw.loads ?? []);
   const tasks = buildTaskRows(raw.tasks ?? []);
   return {
     inboundRequests,
     outboundRequests,
+    deniedRequests,
     nodeId: raw.nodeId ?? "",
     publicKey: raw.publicKey ?? "",
     displayName: raw.displayName ?? "",

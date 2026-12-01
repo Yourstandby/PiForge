@@ -1101,6 +1101,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         );
         return;
       }
+      case "fabric.resolvePair": {
+        void getFabric()
+          .resolveOutboundPairings()
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
       case "fabric.reconcile": {
         void getFabric()
           .reconcile()

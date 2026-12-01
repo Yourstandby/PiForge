@@ -105,6 +105,8 @@ export class FabricService {
   private readonly inboundRequests = new Map<string, InboundPairRequest>();
   /** 出站配对请求：等对端用户点「允许」，之后本机自动补上 peer 记录。 */
   private readonly outboundRequests = new Map<string, OutboundPairRequest>();
+  /** 被明确拒绝过的对端（带时间）：发起方下一次探测就能立刻知道，不用等 TTL。 */
+  private readonly deniedRequests = new Map<string, number>();
   private started = false;
 
   constructor(options: FabricServiceOptions) {
@@ -157,6 +159,21 @@ export class FabricService {
         log: this.options.log,
         isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
         onPairRequest: (info) => this.acceptPairRequest(info),
+        onRestrictedCall: async (method, _params, caller) => {
+          if (method !== "peer.status") {
+            throw new Error("E_UNAUTHORIZED");
+          }
+          // 受限会话上的 peer.status：只回答「敲门状态」，不暴露任何负载信息。
+          return {
+            restricted: true,
+            pending: this.inboundRequests.has(caller.nodeId),
+            denied: this.deniedRequests.has(caller.nodeId),
+            online: false,
+            queueDepth: 0,
+            hbAgeMs: null,
+            labels: [],
+          };
+        },
         onCall: (method, params, caller) => {
           // 档位来自配对记录，不来自对端自报：自报的一律不可信。
           const peer = getPeer(this.options.agentDir, caller.nodeId);
@@ -292,11 +309,16 @@ export class FabricService {
   }
 
   /** 面板轮询用：两边待确认的请求，都带 6 位对照码。 */
-  pendingRequests(): { inbound: InboundPairRequest[]; outbound: OutboundPairRequest[] } {
+  pendingRequests(): {
+    inbound: InboundPairRequest[];
+    outbound: OutboundPairRequest[];
+    denied: string[];
+  } {
     this.prunePairRequests();
     return {
       inbound: [...this.inboundRequests.values()],
       outbound: [...this.outboundRequests.values()],
+      denied: [...this.deniedRequests.keys()],
     };
   }
 
@@ -306,6 +328,9 @@ export class FabricService {
     }
     for (const [nodeId, request] of this.outboundRequests) {
       if (now - request.at > FABRIC_PAIR_REQUEST_TTL_MS) this.outboundRequests.delete(nodeId);
+    }
+    for (const [nodeId, at] of this.deniedRequests) {
+      if (now - at > FABRIC_PAIR_REQUEST_TTL_MS) this.deniedRequests.delete(nodeId);
     }
   }
 
@@ -364,6 +389,8 @@ export class FabricService {
     if (!request) return { ok: false, code: "E_PAIR_UNKNOWN" };
     this.inboundRequests.delete(nodeId);
     if (!accept) {
+      // 记下拒绝：发起方下一次探测（peer.status）会收到 denied，立刻停等并提示用户。
+      this.deniedRequests.set(nodeId, this.now());
       this.options.log?.(`fabric pair request from ${nodeId} rejected`);
       return { ok: true };
     }
@@ -386,9 +413,10 @@ export class FabricService {
    * 出站请求的收尾：对端点允许后会开始接受正常握手，这里探一次成功就落盘。
    * 用「探一次」而不是等推送，是因为未配对连接上没有可信的事件通道。
    */
-  async resolveOutboundPairings(): Promise<string[]> {
+  async resolveOutboundPairings(): Promise<{ resolved: string[]; denied: string[] }> {
     this.prunePairRequests();
     const resolved: string[] = [];
+    const denied: string[] = [];
     for (const [nodeId, request] of this.outboundRequests) {
       // 「能握手」不等于「已被允许」：未配对连接本来就允许握手（只放行 pair.request）。
       // 所以必须再调一个仅配对后可用的方法，用它来区分「已接受」和「还挂着」。
@@ -399,13 +427,23 @@ export class FabricService {
         log: this.options.log,
       }).catch(() => null);
       if (!link) continue;
+      let status: Record<string, unknown>;
       try {
-        await link.call("peer.status", {});
+        status = (await link.call("peer.status", {})) as Record<string, unknown>;
       } catch {
         link.close();
         continue;
       }
       link.close();
+      if (status.restricted === true) {
+        // 还没被允许（或者已经被明确拒绝）：拒绝就立刻收摊，别让用户等 10 分钟 TTL。
+        if (status.denied === true) {
+          this.outboundRequests.delete(nodeId);
+          this.deniedRequests.set(nodeId, this.now());
+          denied.push(nodeId);
+        }
+        continue;
+      }
       // 本机记录的是「本机给对方的档位」：默认只读，提升要重新配对一次。
       savePeer(this.options.agentDir, {
         nodeId,
@@ -421,7 +459,7 @@ export class FabricService {
       resolved.push(nodeId);
       this.dispatcher.keepAlive();
     }
-    return resolved;
+    return { resolved, denied };
   }
 
   unpair(nodeId: string): boolean {

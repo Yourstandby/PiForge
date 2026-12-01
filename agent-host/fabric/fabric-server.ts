@@ -24,6 +24,12 @@ export interface FabricListenerOptions {
   log?: (message: string) => void;
   /** 未配对对端的配对请求入口；给了它才允许受限会话（只收 pair.request）。 */
   onPairRequest?: (info: PairRequestInfo) => Promise<unknown>;
+  /** 受限会话上额外放行的方法（目前只有 peer.status）。 */
+  onRestrictedCall?: (
+    method: string,
+    params: Record<string, unknown>,
+    caller: FabricCaller,
+  ) => Promise<unknown>;
   /** 连接建立/关闭时通知上层（用于维护「在线机器」列表与负载）。 */
   onLink?: (link: FabricLink) => void;
   onLinkClosed?: (nodeId: string) => void;
@@ -49,6 +55,7 @@ export async function startFabricListener(options: FabricListenerOptions): Promi
       identity: options.identity,
       isPaired: options.isPaired,
       onPairRequest: options.onPairRequest,
+      onRestrictedCall: options.onRestrictedCall,
       onCall: options.onCall,
       appVersion: options.appVersion,
       log: options.log,

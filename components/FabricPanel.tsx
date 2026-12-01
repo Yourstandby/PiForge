@@ -49,6 +49,7 @@ interface PairRequestRow {
 interface FabricPayload {
   inboundRequests: PairRequestRow[];
   outboundRequests: PairRequestRow[];
+  deniedRequests: string[];
   nodeId: string;
   publicKey: string;
   displayName: string;
@@ -214,6 +215,12 @@ export function FabricPanel() {
             </button>
             <span className="text-ink-faint">{t("fabric.pairCheckSas")}</span>
           </div>
+        </div>
+      ))}
+
+      {(data?.deniedRequests ?? []).map((nodeId) => (
+        <div key={`denied-${nodeId}`} className="rounded border border-[#B0443C]/40 bg-[#B0443C]/5 px-2 py-1.5 text-[#B0443C]">
+          {t("fabric.pairDenied").replace("{id}", nodeId.slice(0, 6))}
         </div>
       ))}
 

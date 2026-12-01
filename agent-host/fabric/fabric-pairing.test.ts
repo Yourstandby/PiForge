@@ -46,7 +46,8 @@ test("点一下确认：A 请求 -> B 面板看到同一个 6 位码 -> B 允许
     assert.deepEqual(svcB.snapshot().peers.map((peer) => peer.name), ["机-A"]);
 
     const resolved = await svcA.resolveOutboundPairings();
-    assert.deepEqual(resolved, [svcB.nodeId]);
+    assert.deepEqual(resolved.resolved, [svcB.nodeId]);
+    assert.deepEqual(resolved.denied, []);
     const peerA = svcA.snapshot().peers;
     assert.equal(peerA.length, 1);
     // A 侧记录的档位是「A 给 B 的权限」，默认只读；B 侧给 A 的档位由 B 用户决定。
@@ -76,9 +77,12 @@ test("拒绝配对：不落任何 peer 记录，两端仍是陌生人", async ()
     if (!requested.ok) return;
     assert.equal(svcB.confirmPairRequest(svcA.nodeId, false).ok, true);
     assert.deepEqual(svcB.snapshot().peers, []);
-    // A 探测不到「已接受」，请求保持待定，10 分钟后过期
-    assert.deepEqual(await svcA.resolveOutboundPairings(), []);
-    assert.equal(svcA.pendingRequests().outbound.length, 1);
+    // 被拒后发起方立刻知道（不用等 10 分钟 TTL），请求收摊，且不落任何 peer 记录
+    const probed = await svcA.resolveOutboundPairings();
+    assert.deepEqual(probed.resolved, []);
+    assert.deepEqual(probed.denied, [svcB.nodeId]);
+    assert.equal(svcA.pendingRequests().outbound.length, 0);
+    assert.deepEqual(svcA.pendingRequests().denied, [svcB.nodeId]);
     assert.deepEqual(svcA.snapshot().peers, []);
   } finally {
     await svcA.stop();

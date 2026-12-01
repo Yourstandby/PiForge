@@ -345,6 +345,15 @@ export interface AcceptLinkOptions {
    * 其余方法一律 E_UNAUTHORIZED；不给就与以前一样在握手阶段直接拒绝。
    */
   onPairRequest?: (info: PairRequestInfo) => Promise<unknown>;
+  /**
+   * 受限会话上额外放行的方法（目前只有 peer.status）。
+   * 发起方靠它区分「还挂着 / 被拒了 / 已成」，否则只能干等 TTL 过期。
+   */
+  onRestrictedCall?: (
+    method: string,
+    params: Record<string, unknown>,
+    caller: FabricCaller,
+  ) => Promise<unknown>;
   onCall: (method: string, params: Record<string, unknown>, caller: FabricCaller) => Promise<unknown>;
   appVersion?: string;
   log?: (message: string) => void;
@@ -363,6 +372,9 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
     options.socket,
     (method, params) => {
       if (caller.restricted) {
+        if (method === "peer.status" && options.onRestrictedCall) {
+          return options.onRestrictedCall(method, params, caller);
+        }
         if (method !== FABRIC_PAIR_METHOD) {
           throw new FabricTransportError("E_UNAUTHORIZED", "only pair.request is allowed before pairing");
         }

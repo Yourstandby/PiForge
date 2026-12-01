@@ -21,6 +21,8 @@ export interface FabricSpawnInput {
   cwd: string;
   tools: string[];
   signal: AbortSignal;
+  /** 执行器的真实进度（第几轮 / 工具名 + 摘要），一路透传给发起方。 */
+  onProgress: (note: string) => void;
 }
 
 export interface FabricSpawnResult {
@@ -102,6 +104,7 @@ export function createSubagentRunner(
           cwd: workspace.cwd,
           tools,
           signal: input.signal,
+          onProgress: input.onProgress,
         });
         if (!result.ok) {
           throw new Error(result.error || "remote session failed");
@@ -134,6 +137,8 @@ function defaultSpawn() {
       parentSessionId: `fabric-${input.name}`,
       tools: input.tools,
       signal: input.signal,
+      // 子会话的真实事件（第几轮 / 正在跑哪个工具）直接透传成远端进度。
+      onProgress: input.onProgress,
     });
     return { ok: result.ok, text: result.text, error: result.error };
   };
