@@ -5,6 +5,11 @@
  * 只在这里定义帧类型、授权档位、错误码和 deadline 分档，作为全仓唯一真源。
  */
 
+/** 共享上下文名最大长度（落在发现包与 arena 名里）。 */
+export const FABRIC_CTX_MAX_CHARS = 64;
+/** 默认 TCP 端口（同一份配置两台机器都用它，由 is_hub 决定谁是监听方）。 */
+export const FABRIC_DEFAULT_PORT = 7788;
+
 /** hello 里声明的能力；两端取交集决定可用方法（主版本相等即可连）。 */
 export const FABRIC_FEATURES = [
   "fabric.pair.v1",
