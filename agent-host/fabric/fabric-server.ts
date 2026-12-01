@@ -33,6 +33,8 @@ export interface FabricListenerOptions {
   /** 连接建立/关闭时通知上层（用于维护「在线机器」列表与负载）。 */
   onLink?: (link: FabricLink) => void;
   onLinkClosed?: (nodeId: string) => void;
+  /** false = 不提供逐帧加密（只给兼容性测试用）。 */
+  crypto?: boolean;
 }
 
 export interface FabricListener {
@@ -59,6 +61,8 @@ export async function startFabricListener(options: FabricListenerOptions): Promi
       onCall: options.onCall,
       appVersion: options.appVersion,
       log: options.log,
+      crypto: options.crypto,
+    
     })
       .then((link) => {
         links.set(link.nodeId, link);

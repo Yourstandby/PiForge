@@ -205,6 +205,25 @@ export function deriveSessionKeys(
   return { aToB, bToA };
 }
 
+/**
+ * 帧加密密钥（AES-256-GCM）。
+ *
+ * 和握手 MAC 的密钥分开派生：同一把密钥既做认证又做加密，是「一次泄露全盘皆输」的典型写法。
+ * c2s = 拨号方 → 监听方，s2c = 反方向；两端都按同一组 nodeId 排序派生，谁拨谁听不影响结果。
+ */
+export function deriveFrameKeys(
+  sharedSecret: Buffer,
+  nodeIdA: string,
+  nodeIdB: string,
+): { c2s: Buffer; s2c: Buffer } {
+  const [lo, hi] = sortedPair(nodeIdA, nodeIdB);
+  const salt = Buffer.from(`${lo}:${hi}`, "utf8");
+  return {
+    c2s: Buffer.from(hkdfSync("sha256", sharedSecret, salt, Buffer.from("fabric/enc/c2s", "utf8"), 32)),
+    s2c: Buffer.from(hkdfSync("sha256", sharedSecret, salt, Buffer.from("fabric/enc/s2c", "utf8"), 32)),
+  };
+}
+
 /** 连接握手用的一次性挑战：nonce 由验证方随机出，响应方用自己方向的密钥算 MAC。 */
 export function challengeMac(key: Buffer, nonce: Buffer, nodeId: string): string {
   return createHmac("sha256", key).update(nonce).update(nodeId).digest("hex");

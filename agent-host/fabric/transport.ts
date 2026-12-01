@@ -5,15 +5,19 @@
  *   C -> S  hello{nodeId, publicKey, nonce, features}
  *   S -> C  hello_ok{nodeId, publicKey, nonce, mac = HMAC(b2a, clientNonce|serverNodeId), features}
  *   C -> S  auth{mac = HMAC(a2b, serverNonce|clientNodeId)}
- *   S -> C  auth_ok{features}   // 能力交集
+ *   S -> C  auth_ok{features, crypto}   // 能力交集 + 是否启用逐帧加密
  * 两侧都必须证明自己握有私钥：单边认证等于给了中间人一张入场券。
+ *
+ * 加密（auth_ok 之后，双方都声明 gcm2 才启用）：每帧 AES-256-GCM + 单调序号，
+ * 既防窃听也防篡改/重放。没有这一步，同一网段的任何人都能读到 prompt、代码和 diff。
  */
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { connect as netConnect, type Socket } from "node:net";
 import { FABRIC_FEATURES, type FabricFeature } from "../../contract/domains/fabric.ts";
 import { negotiateCapabilities } from "../../contract/protocol.ts";
 import {
   challengeMac,
+  deriveFrameKeys,
   deriveSessionKeys,
   deriveSharedSecret,
   nodeIdOf,
@@ -22,6 +26,10 @@ import {
 } from "./pairing.ts";
 
 export const FABRIC_HELLO_TIMEOUT_MS = 5_000;
+/** 逐帧加密的协商标识：双方 hello/hello_ok/auth_ok 都声明它才启用，否则退回明文。 */
+export const FABRIC_CRYPTO_V2 = "gcm2";
+/** 加密帧的 type：单字母前缀，避免和握手帧撞名。 */
+const ENC_FRAME_TYPE = "e";
 export const FABRIC_MAX_FRAME_BYTES = 8 * 1024 * 1024;
 export const FABRIC_CALL_TIMEOUT_MS = 30_000;
 /** 重连退避：500ms 起，翻倍到 10s，永不放弃（只有 stop() 停）。 */
@@ -55,6 +63,77 @@ type Frame = Record<string, unknown>;
 
 function isFrame(value: unknown): value is Frame {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * 一帧的 AES-256-GCM 收发器。
+ *
+ * 序号进 AAD 且必须严格递增：攻击者没有密钥改不了序号，把某一帧原样重放一遍也会因为
+ * 「序号不大于上次」被拒（TCP 保序，所以不需要滑动窗口）。
+ */
+export interface FrameCipher {
+  seal(frame: Frame): Frame;
+  open(frame: Frame): Frame;
+}
+
+export function createFrameCipher(options: {
+  sharedSecret: Buffer;
+  localNodeId: string;
+  remoteNodeId: string;
+  role: "client" | "server";
+}): FrameCipher {
+  const keys = deriveFrameKeys(options.sharedSecret, options.localNodeId, options.remoteNodeId);
+  const sendKey = options.role === "client" ? keys.c2s : keys.s2c;
+  const recvKey = options.role === "client" ? keys.s2c : keys.c2s;
+  let outSeq = 0;
+  let inSeq = -1;
+  const aad = (seq: number) => Buffer.from("fabric/frame/" + seq, "utf8");
+  return {
+    seal(frame) {
+      const seq = outSeq;
+      outSeq += 1;
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", sendKey, iv);
+      cipher.setAAD(aad(seq));
+      const body = Buffer.concat([
+        cipher.update(Buffer.from(JSON.stringify(frame), "utf8")),
+        cipher.final(),
+      ]);
+      return {
+        type: ENC_FRAME_TYPE,
+        seq,
+        data: Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64"),
+      };
+    },
+    open(frame) {
+      if (frame.type !== ENC_FRAME_TYPE) {
+        throw new FabricTransportError("E_PROTOCOL", "expected an encrypted frame");
+      }
+      const seq = typeof frame.seq === "number" ? frame.seq : -1;
+      if (!Number.isInteger(seq) || seq <= inSeq) {
+        throw new FabricTransportError("E_PROTOCOL", "encrypted frame sequence rejected");
+      }
+      const raw = Buffer.from(typeof frame.data === "string" ? frame.data : "", "base64");
+      if (raw.length <= 28) throw new FabricTransportError("E_PROTOCOL", "encrypted frame is truncated");
+      const iv = raw.subarray(0, 12);
+      const tag = raw.subarray(12, 28);
+      const body = raw.subarray(28);
+      const decipher = createDecipheriv("aes-256-gcm", recvKey, iv);
+      decipher.setAAD(aad(seq));
+      decipher.setAuthTag(tag);
+      let plain: Buffer;
+      try {
+        plain = Buffer.concat([decipher.update(body), decipher.final()]);
+      } catch {
+        throw new FabricTransportError("E_PROTOCOL", "encrypted frame failed authentication");
+      }
+      // 认证通过后才推进序号：一条伪造帧不该把后面的真帧全判成重放。
+      inSeq = seq;
+      const parsed = JSON.parse(plain.toString("utf8")) as unknown;
+      if (!isFrame(parsed)) throw new FabricTransportError("E_PROTOCOL", "encrypted frame is not an object");
+      return parsed;
+    },
+  };
 }
 
 interface Channel {
@@ -159,6 +238,9 @@ class LinkCore {
   appVersion = "";
 
   private readonly onInboundCall: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** 握手完成后装上；null = 这条链路走明文（对端是老版本）。 */
+  private cipher: FrameCipher | null = null;
+  private readonly log?: (message: string) => void;
 
   // 注意：不用参数属性（constructor(private x)）——node 的类型擦除模式不支持。
   constructor(
@@ -167,6 +249,7 @@ class LinkCore {
     log?: (message: string) => void,
   ) {
     this.onInboundCall = onInboundCall;
+    this.log = log;
     this.channel = createChannel(socket, (frame) => void this.dispatch(frame), log);
     this.channel.onClose((reason) => {
       this.closed = true;
@@ -183,7 +266,28 @@ class LinkCore {
     this.closeHandlers.push(callback);
   }
 
-  private async dispatch(frame: Frame): Promise<void> {
+  /** 握手谈成之后启用：之后两个方向的所有帧都走 GCM。 */
+  enableCipher(cipher: FrameCipher): void {
+    this.cipher = cipher;
+  }
+
+  /** 唯一的出站入口：加不加密只在这里判断一次，别的分支不许直接写 socket。 */
+  private writeFrame(frame: Frame): void {
+    this.channel.write(this.cipher ? this.cipher.seal(frame) : frame);
+  }
+
+  private async dispatch(rawFrame: Frame): Promise<void> {
+    let frame = rawFrame;
+    if (this.cipher) {
+      try {
+        frame = this.cipher.open(rawFrame);
+      } catch (error) {
+        // 认证失败 / 序号不对：这条链路已经不可信，断开让常驻连接重连。
+        this.log?.("fabric frame rejected: " + (error instanceof Error ? error.message : String(error)));
+        this.channel.close();
+        return;
+      }
+    }
     if (frame.type === "call_result") {
       const id = typeof frame.id === "string" ? frame.id : "";
       const waiter = this.pending.get(id);
@@ -209,9 +313,9 @@ class LinkCore {
       const params = isFrame(frame.params) ? frame.params : {};
       try {
         const result = await this.onInboundCall(method, params);
-        this.channel.write({ type: "call_result", id, ok: true, result: result ?? null });
+        this.writeFrame({ type: "call_result", id, ok: true, result: result ?? null });
       } catch (error) {
-        this.channel.write({
+        this.writeFrame({
           type: "call_result",
           id,
           ok: false,
@@ -224,7 +328,7 @@ class LinkCore {
       return;
     }
     if (frame.type === "ping") {
-      this.channel.write({ type: "pong", nonce: frame.nonce });
+      this.writeFrame({ type: "pong", nonce: frame.nonce });
       return;
     }
     if (frame.type === "event") {
@@ -278,7 +382,7 @@ class LinkCore {
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer });
-      this.channel.write({ type: "call", id, method, params });
+      this.writeFrame({ type: "call", id, method, params });
     });
   }
 
@@ -301,7 +405,7 @@ class LinkCore {
       },
       call: (method, params = {}, timeoutMs) =>
         self.call(method, params, timeoutMs ?? FABRIC_CALL_TIMEOUT_MS),
-      send: (frame) => self.channel.write(frame),
+      send: (frame) => self.writeFrame(frame),
       onEvent: (handler) => {
         self.eventHandlers.add(handler);
         return () => self.eventHandlers.delete(handler);
@@ -359,6 +463,8 @@ export interface AcceptLinkOptions {
   onCall: (method: string, params: Record<string, unknown>, caller: FabricCaller) => Promise<unknown>;
   appVersion?: string;
   log?: (message: string) => void;
+  /** false = 不提供逐帧加密（只给兼容性测试用；生产永远开）。 */
+  crypto?: boolean;
 }
 
 /** 服务端：接受入站连接并完成握手。 */
@@ -370,6 +476,7 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
     address: options.socket.remoteAddress ?? "",
     port: options.socket.remotePort ?? 0,
   };
+  const cryptoAllowed = options.crypto !== false;
   const core = new LinkCore(
     options.socket,
     (method, params) => {
@@ -428,6 +535,7 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
       mac: challengeMac(keys.bToA, clientNonce, options.identity.nodeId),
       appVersion: options.appVersion ?? "",
       features: FABRIC_FEATURES,
+      ...(cryptoAllowed ? { crypto: FABRIC_CRYPTO_V2 } : {}),
     });
     const auth = await core.next((frame) => frame.type === "auth", FABRIC_HELLO_TIMEOUT_MS, "auth");
     const mac = typeof auth.mac === "string" ? auth.mac : "";
@@ -442,7 +550,24 @@ export async function acceptFabricLink(options: AcceptLinkOptions): Promise<Fabr
     core.nodeId = remoteNodeId;
     core.features = negotiateCapabilities(featuresOf(hello), FABRIC_FEATURES) as FabricFeature[];
     core.appVersion = typeof hello.appVersion === "string" ? hello.appVersion : "";
-    core.channel.write({ type: "auth_ok", features: core.features });
+    const encrypted = cryptoAllowed && hello.crypto === FABRIC_CRYPTO_V2;
+    core.channel.write({
+      type: "auth_ok",
+      features: core.features,
+      ...(encrypted ? { crypto: FABRIC_CRYPTO_V2 } : {}),
+    });
+    // auth_ok 必须是明文（此刻对端还不知道谈没谈成），之后立刻切换。
+    if (encrypted) {
+      core.enableCipher(
+        createFrameCipher({
+          sharedSecret: secret,
+          localNodeId: options.identity.nodeId,
+          remoteNodeId,
+          role: "server",
+        }),
+      );
+      options.log?.("fabric link encrypted (AES-256-GCM)");
+    }
     return core.link();
   } catch (error) {
     core.channel.close();
@@ -457,12 +582,15 @@ export interface DialLinkOptions {
   appVersion?: string;
   timeoutMs?: number;
   log?: (message: string) => void;
+  /** false = 不声明逐帧加密（兼容性测试用；生产永远开）。 */
+  crypto?: boolean;
 }
 
 /** 客户端：连上去并完成握手，双向证明身份。 */
 export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLink> {
   const timeoutMs = options.timeoutMs ?? FABRIC_HELLO_TIMEOUT_MS;
   const socket = netConnect({ host: options.peer.address, port: options.peer.port });
+  const cryptoAllowed = options.crypto !== false;
   const core = new LinkCore(socket, async () => {
     throw new FabricTransportError("E_UNSUPPORTED", "this side does not accept inbound calls");
   }, options.log);
@@ -490,6 +618,7 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
       nonce: clientNonce.toString("base64"),
       appVersion: options.appVersion ?? "",
       features: FABRIC_FEATURES,
+      ...(cryptoAllowed ? { crypto: FABRIC_CRYPTO_V2 } : {}),
     });
     const reply = await core.next(
       (frame) => frame.type === "hello_ok" || frame.type === "hello_error",
@@ -522,6 +651,18 @@ export async function dialFabricLink(options: DialLinkOptions): Promise<FabricLi
     core.nodeId = serverNodeId;
     core.features = negotiateCapabilities(featuresOf(ok), FABRIC_FEATURES) as FabricFeature[];
     core.appVersion = typeof reply.appVersion === "string" ? reply.appVersion : "";
+    // 两端都声明 gcm2 才算谈成；对端是老版本就退回明文，功能照旧（只是不加密）。
+    if (cryptoAllowed && reply.crypto === FABRIC_CRYPTO_V2 && ok.crypto === FABRIC_CRYPTO_V2) {
+      core.enableCipher(
+        createFrameCipher({
+          sharedSecret: secret,
+          localNodeId: options.identity.nodeId,
+          remoteNodeId: serverNodeId,
+          role: "client",
+        }),
+      );
+      options.log?.("fabric link encrypted (AES-256-GCM)");
+    }
     return core.link();
   } catch (error) {
     core.channel.close();
