@@ -42,8 +42,9 @@ for (const target of targets) {
     external: ["node:*"],
     sourcemap: false,
     logLevel: "warning",
-    // daemon 是被 import 后调 main()，不需要 shebang；MCP 同理（bin 由 package.json 指向）。
-    banner: target.outfile.includes("fabric-mcp") ? undefined : undefined,
+    // MCP 的 dist 直接当 bin 跑：没有 shebang 的话 npm publish 会把 bin 条目整条丢掉
+    // （"script name dist/index.js was invalid and removed"）。daemon 是被 import 的，不需要。
+    banner: target.outfile.includes("fabric-mcp") ? { js: "#!/usr/bin/env node" } : undefined,
   });
   if (result.errors.length > 0) {
     process.stderr.write(`build-fabric-packages: ${target.entry} 失败\n`);

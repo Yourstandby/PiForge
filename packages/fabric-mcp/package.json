@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "bin": {
-    "piforge-fabric-mcp": "./dist/index.js"
+    "piforge-fabric-mcp": "dist/index.js"
   },
   "files": [
     "dist",

@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "bin": {
-    "piforge-fabric": "./bin/piforge-fabric.mjs"
+    "piforge-fabric": "bin/piforge-fabric.js"
   },
   "files": [
     "bin",

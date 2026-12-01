@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * MCP server（stdio）：任何支持 MCP 的 agent 端（Claude Desktop / Cursor / Cline / Zed / Codex…）
  * 配一行就能跨机派活。

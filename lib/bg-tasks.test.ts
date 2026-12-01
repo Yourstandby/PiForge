@@ -101,6 +101,55 @@ test("log tail returns the last N lines and flags truncation", () => {
   }
 });
 
+test("log tail: 空串、'/','..'、超 32 字符的 id 一律返回 null", () => {
+  const env = setup();
+  try {
+    env.log("1", "hello");
+    assert.equal(isValidBgTaskId(""), false);
+    assert.equal(isValidBgTaskId("a/b"), false);
+    assert.equal(isValidBgTaskId(".."), false);
+    assert.equal(isValidBgTaskId("a".repeat(33)), false);
+    assert.equal(readBgTaskLogTail(env.dir, ""), null);
+    assert.equal(readBgTaskLogTail(env.dir, "/"), null);
+    assert.equal(readBgTaskLogTail(env.dir, "a/b"), null);
+    assert.equal(readBgTaskLogTail(env.dir, ".."), null);
+    assert.equal(readBgTaskLogTail(env.dir, "a".repeat(33)), null);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("log tail: 行数恰好等于 tailLines 时不算截断", () => {
+  const env = setup();
+  try {
+    env.log("1", Array.from({ length: 5 }, (_, i) => `l${i + 1}`).join("\n"));
+    const tail = readBgTaskLogTail(env.dir, "1", 5);
+    assert.ok(tail);
+    assert.equal(tail.text, "l1\nl2\nl3\nl4\nl5");
+    assert.equal(tail.truncated, false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("listBgTasks: id 带 '/'、超长、为空或 state 未知的 meta 被过滤，合法项保留", () => {
+  const env = setup();
+  try {
+    env.meta("bad1", { id: "a/b", state: "done" }, 5_000_000);
+    env.meta("bad2", { id: "z".repeat(33), state: "done" }, 6_000_000);
+    env.meta("bad3", { id: "", state: "done" }, 7_000_000);
+    env.meta("bad4", { id: "4", state: "paused" }, 8_000_000);
+    env.meta("700", { id: "700", state: "done" }, 3_000_000);
+    env.meta("800", { id: "800", state: "failed" }, 4_000_000);
+    const tasks = listBgTasks(env.dir);
+    assert.deepEqual(tasks.map((task) => task.id), ["800", "700"]);
+    assert.equal(tasks[0]?.state, "failed");
+    assert.equal(tasks[1]?.state, "done");
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("log tail refuses path traversal and missing ids", () => {
   const env = setup();
   try {
@@ -109,6 +158,46 @@ test("log tail refuses path traversal and missing ids", () => {
     assert.equal(isValidBgTaskId("../1"), false);
     assert.equal(readBgTaskLogTail(env.dir, "../1"), null);
     assert.equal(readBgTaskLogTail(env.dir, "nope"), null);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("log tail: 行数超过 tailLines 时只保留最后 N 行并标记 truncated", () => {
+  const env = setup();
+  try {
+    env.log("1", Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\n"));
+    const tail = readBgTaskLogTail(env.dir, "1", 3);
+    assert.ok(tail);
+    assert.equal(tail.text, "l8\nl9\nl10");
+    assert.equal(tail.truncated, true);
+    assert.equal(tail.logRel, `${BG_TASKS_DIR_NAME}/1.log`);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("log tail: 行数未超过 tailLines 时全量返回且 truncated 为 false", () => {
+  const env = setup();
+  try {
+    env.log("1", "a\nb\nc");
+    const tail = readBgTaskLogTail(env.dir, "1", 10);
+    assert.ok(tail);
+    assert.equal(tail.text, "a\nb\nc");
+    assert.equal(tail.truncated, false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("log tail: 非法 id 一律返回 null", () => {
+  const env = setup();
+  try {
+    env.log("1", "hello");
+    for (const bad of ["/x", "..", "", "z".repeat(40)]) {
+      assert.equal(isValidBgTaskId(bad), false);
+      assert.equal(readBgTaskLogTail(env.dir, bad), null);
+    }
   } finally {
     env.cleanup();
   }
