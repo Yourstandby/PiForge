@@ -428,7 +428,7 @@ const HELP = `piforge-fabric — 跨机派活（阶段 c，无宿主依赖）
   panic         急停：停发现、断全部连接、把每台机器档位降回 read-only
 `;
 
-async function main(argv: readonly string[]): Promise<void> {
+export async function main(argv: readonly string[]): Promise<void> {
   const { command, flags, positional } = parseArgs(argv);
   const agentDir = path.resolve(str(flags, "agent-dir") ?? DEFAULT_AGENT_DIR);
   const call = async (method: string, params: Record<string, unknown> = {}) => {

@@ -1,0 +1,21 @@
+{
+  "name": "@piforge/fabric-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for @piforge/fabric: any MCP-capable agent gets cross-machine dispatch in one line.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "piforge-fabric-mcp": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "private": true
+}

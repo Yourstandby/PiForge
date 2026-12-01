@@ -1,0 +1,27 @@
+{
+  "name": "@piforge/fabric",
+  "version": "0.1.0",
+  "description": "LAN agent fabric: pair two machines, dispatch a task, get a patch back.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./daemon": {
+      "types": "./src/daemon.ts",
+      "default": "./src/daemon.ts"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

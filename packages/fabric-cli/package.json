@@ -1,0 +1,21 @@
+{
+  "name": "@piforge/fabric-cli",
+  "version": "0.1.0",
+  "description": "CLI for @piforge/fabric: up / peers / scan / pair / allow / dispatch / status / diff / diagnose / audit / panic.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "piforge-fabric": "./bin/piforge-fabric.mjs"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "private": true
+}

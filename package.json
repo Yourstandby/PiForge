@@ -17,6 +17,9 @@
   "bin": {
     "piforge": "bin/pi-web.js"
   },
+  "workspaces": [
+    "packages/*"
+  ],
   "files": [
     "bin",
     ".next",
