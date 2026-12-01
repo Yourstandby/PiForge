@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,6 +127,40 @@ test("natural exit versus crash uses the exit code", { timeout: 90000 }, async (
     assert.equal(view(crashed.id)?.status, "crashed");
     assert.equal(view(crashed.id)?.exitReason, "crashed");
     assert.equal(view(crashed.id)?.exitCode, 3);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("an external kill is reported as killed, not as a crash", { timeout: 90000 }, async () => {
+  const env = setupEnv();
+  try {
+    const victim = startManagedProcess({
+      cwd: env.dir,
+      command: `node -e "setInterval(() => {}, 1000)"`,
+      owner: "agent",
+    });
+    await waitFor(() => view(victim.id)?.status === "running", "external-kill victim running");
+    const pid = view(victim.id)?.pid ?? null;
+    assert.ok(pid !== null && pid > 0, "victim should expose a pid");
+
+    // Kill it the way a user or another tool would — outside the manager, so no
+    // stop request is ever recorded and the exit looks "natural" to the host.
+    if (process.platform === "win32") {
+      await new Promise<void>((resolve, reject) => {
+        execFile("taskkill", ["/PID", String(pid), "/T", "/F"], (error) =>
+          error ? reject(error) : resolve(),
+        );
+      });
+    } else {
+      process.kill(pid!, "SIGTERM");
+    }
+
+    await waitFor(() => view(victim.id)?.endedAt !== null, "external kill observed");
+    const after = view(victim.id);
+    assert.equal(after?.status, "stopped");
+    assert.equal(after?.exitReason, "killed");
+    assert.equal(isPidAlive(pid!), false, "the victim tree must be gone");
   } finally {
     await env.cleanup();
   }

@@ -26,6 +26,7 @@ import type {
   SubagentView,
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
+import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
   buildSubagentFailureReport,
@@ -257,6 +258,15 @@ export interface SpawnSubagentInput {
   parentActiveTools?: string[];
   /** 运行时全量工具注册表（不是存根目录）。 */
   availableTools?: string[];
+  /**
+   * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
+   * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
+   */
+  onProgress?: (note: {
+    code: string;
+    params?: Record<string, string | number>;
+    text: string;
+  }) => void;
 }
 
 export interface SpawnSubagentResult {
@@ -375,10 +385,43 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     });
     record.session = session;
 
+    /**
+     * 进度上报的进程内节流（300ms）：跨机还有 dispatcher 的 2 秒节流，
+     * 这里只负责别把流式 delta 原样往回调里灌。
+     */
+    let lastProgressAt = 0;
+    const reportProgress = (note: {
+      code: string;
+      params?: Record<string, string | number>;
+      text: string;
+    }) => {
+      const now = Date.now();
+      if (now - lastProgressAt < 300) return;
+      lastProgressAt = now;
+      input.onProgress?.(note);
+    };
     unsubscribe = session.subscribe((event) => {
+      if (event.type === "message_update") {
+        // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
+        const chars = assistantTextLength(event.message);
+        if (chars > 0) {
+          reportProgress({
+            code: "turn_text",
+            params: { turn: record.assistantTurns + 1, chars },
+            text: `第 ${record.assistantTurns + 1} 轮回答中 · 已输出 ${chars} 字`,
+          });
+        }
+        return;
+      }
+      if (event.type === "tool_execution_update") {
+        const name = typeof event.toolName === "string" && event.toolName ? event.toolName : "tool";
+        reportProgress({ code: "tool_emit", params: { tool: name }, text: `正在 ${name} 输出中` });
+        return;
+      }
       if (event.type === "message_end" && event.message.role === "assistant") {
         /** 即将收尾的第几轮（1 起）；判据见 agent-guards.checkTurnBudget。 */
         const nextTurn = record.assistantTurns + 1;
+        reportProgress({ code: "turn_start", params: { turn: nextTurn }, text: `第 ${nextTurn} 轮` });
         record.assistantTurns = nextTurn;
         /** 采集：累计用量（成本/输出 token 在面板与对照实验里都要用）。 */
         const usage = event.message.usage;
@@ -459,6 +502,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (event.type === "tool_execution_start") {
         if (isProgressTool(event.toolName)) record.progressThisTurn = true;
         const detail = toolDetail(event.toolName, event.args);
+        reportProgress({
+          code: "tool_running",
+          params: { tool: event.toolName, detail: detail ? detail.slice(0, 80) : "" },
+          text: `正在 ${event.toolName}${detail ? `：${detail.slice(0, 80)}` : ""}`,
+        });
         const call: SubagentToolCallView = {
           id: event.toolCallId,
           name: event.toolName,
@@ -479,6 +527,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         return;
       }
       if (event.type === "tool_execution_end") {
+        reportProgress({
+          code: event.isError ? "tool_failed" : "tool_done",
+          params: { tool: event.toolName },
+          text: `${event.isError ? "失败" : "完成"} ${event.toolName}`,
+        });
         const call = record.view.toolCalls.find((entry) => entry.id === event.toolCallId);
         if (call) {
           call.status = event.isError ? "error" : "ok";

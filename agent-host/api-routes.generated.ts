@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：74
+ * 路由数量：76
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -233,6 +233,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     load: () => import("../app/api/sessions/[id]/route.ts"),
   },
   {
+    pattern: "/api/bg-tasks",
+    segments: ["bg-tasks"],
+    load: () => import("../app/api/bg-tasks/route.ts"),
+  },
+  {
     pattern: "/api/default-cwd",
     segments: ["default-cwd"],
     load: () => import("../app/api/default-cwd/route.ts"),
@@ -251,6 +256,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/extensions",
     segments: ["extensions"],
     load: () => import("../app/api/extensions/route.ts"),
+  },
+  {
+    pattern: "/api/fabric",
+    segments: ["fabric"],
+    load: () => import("../app/api/fabric/route.ts"),
   },
   {
     pattern: "/api/file-index",

@@ -6,7 +6,7 @@ import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/fleet — 常驻舰队配置 + 当前存活的舰队 Agent。 */
+/** GET /api/fleet — 常驻舰队配置 + 当前存活的舰队 Agent。跨机机器见 /api/fabric。 */
 export async function GET(req: Request) {
   try {
     const snapshot = await getAgentHostClient().call("fleet.list", {});

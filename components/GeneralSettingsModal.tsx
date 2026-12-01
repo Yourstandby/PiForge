@@ -279,6 +279,8 @@ export function GeneralSettingsModal({
   // 计划进度卡片（默认开）：关掉后输入框上方不再出现进度卡片，
   // 同时新会话也不再向模型声明 plan 工具（那才是真正省 token 的部分）。
   const [planProgressEnabled, setPlanProgressEnabled] = useState(true);
+  // 后台任务工具（默认开）：关掉后新会话不再声明 bg_task / bg_status。
+  const [bgTaskEnabled, setBgTaskEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -325,6 +327,7 @@ export function GeneralSettingsModal({
             contextFilesEnabled?: boolean;
             handoffEnabled?: boolean;
             planProgressEnabled?: boolean;
+            bgTaskEnabled?: boolean;
           } | null,
         ) => {
           if (typeof data?.projectIsolation === "boolean") setProjectIsolation(data.projectIsolation);
@@ -332,6 +335,9 @@ export function GeneralSettingsModal({
           if (typeof data?.handoffEnabled === "boolean") setHandoffEnabled(data.handoffEnabled);
           if (typeof data?.planProgressEnabled === "boolean") {
             setPlanProgressEnabled(data.planProgressEnabled);
+          }
+          if (typeof data?.bgTaskEnabled === "boolean") {
+            setBgTaskEnabled(data.bgTaskEnabled);
           }
           if (!data?.onDemandEffective) return;
           setOnDemand({
@@ -412,6 +418,20 @@ export function GeneralSettingsModal({
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ planProgressEnabled: next }),
+      });
+    } catch {
+      /* 乐观更新；下次打开重新读 */
+    }
+  }, []);
+
+  /** 全局：后台任务工具（bg_task / bg_status）开关。 */
+  const saveBgTaskEnabled = useCallback(async (next: boolean) => {
+    setBgTaskEnabled(next);
+    try {
+      await fetch("/api/desktop-settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ bgTaskEnabled: next }),
       });
     } catch {
       /* 乐观更新；下次打开重新读 */
@@ -888,6 +908,15 @@ export function GeneralSettingsModal({
             <Toggle
               checked={planProgressEnabled}
               onChange={(next) => void savePlanProgressEnabled(next)}
+            />
+          </Row>
+          <Row
+            label={t("settings.runtime.bgTask")}
+            hint={t("settings.runtime.bgTaskHint")}
+          >
+            <Toggle
+              checked={bgTaskEnabled}
+              onChange={(next) => void saveBgTaskEnabled(next)}
             />
           </Row>
           <p className="px-1 text-[11px] leading-4 text-ink-faint">

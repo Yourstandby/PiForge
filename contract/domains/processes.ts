@@ -33,9 +33,17 @@ export type ManagedProcessReadiness = "pending" | "ready" | "failed";
  * - natural: exited on its own (code 0)
  * - crashed: exited on its own with a non-zero code / signal
  * - stopped: the user or the agent asked to stop it (no completion notice)
+ * - killed: terminated from outside the host — a termination signal, or a
+ *   Windows force-kill whose exit code carries no crash evidence. Not a
+ *   failure of the command, so health checks must not count it as one.
  * - cleanup-failed: stop was requested but the tree could not be verified gone
  */
-export type ManagedProcessExitReason = "natural" | "crashed" | "stopped" | "cleanup-failed";
+export type ManagedProcessExitReason =
+  | "natural"
+  | "crashed"
+  | "stopped"
+  | "killed"
+  | "cleanup-failed";
 
 export interface ManagedProcessEndpoint {
   url: string;

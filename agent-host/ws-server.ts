@@ -11,7 +11,11 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { PROTOCOL_VERSION } from "../contract/protocol.ts";
+import {
+  PROTOCOL_VERSION,
+  negotiateCapabilities,
+  protocolMajorsCompatible,
+} from "../contract/protocol.ts";
 import type { HostTransportInfo } from "../contract/domains/providers.ts";
 
 const HELLO_TIMEOUT_MS = 5_000;
@@ -41,6 +45,10 @@ export interface HostWebSocketOptions {
   token: string;
   onCall?: WsCallHandler;
   log?: (message: string) => void;
+  /** 本端能力集；握手时与客户端取交集（跨机 Fabric 的能力从这里进来）。 */
+  capabilities?: readonly string[];
+  /** 本端应用版本，回给客户端便于 UI 显示「已配对机器 0.12.5」。 */
+  appVersion?: string;
 }
 
 interface ClientState {
@@ -49,6 +57,8 @@ interface ClientState {
   authed: boolean;
   helloTimer: NodeJS.Timeout | null;
   remote: string;
+  /** 协商出的能力集（客户端未声明则为空集）。 */
+  features: string[];
 }
 
 function safeEqual(actual: string, expected: string): boolean {
@@ -114,7 +124,12 @@ export function createHostWebSocketServer(
     const type = record.type;
     if (type === "hello") {
       if (client.authed) return;
-      if (record.protocolVersion !== undefined && record.protocolVersion !== PROTOCOL_VERSION) {
+      // 主版本相等即可连：严格相等会让「一端升级、另一端没升」直接失联。
+      if (
+        record.protocolVersion !== undefined &&
+        (typeof record.protocolVersion !== "number" ||
+          !protocolMajorsCompatible(record.protocolVersion))
+      ) {
         closeClient(client, 1008, "protocol mismatch");
         return;
       }
@@ -123,12 +138,20 @@ export function createHostWebSocketServer(
         return;
       }
       client.authed = true;
+      client.features = negotiateCapabilities(
+        Array.isArray(record.features)
+          ? record.features.filter((item): item is string => typeof item === "string")
+          : undefined,
+        options.capabilities ?? [],
+      );
       if (client.helloTimer) clearTimeout(client.helloTimer);
       client.helloTimer = null;
       send(client.socket, {
         type: "hello_ok",
         protocolVersion: PROTOCOL_VERSION,
         clientId: client.id,
+        features: client.features,
+        appVersion: options.appVersion ?? null,
       });
       return;
     }
@@ -210,6 +233,7 @@ export function createHostWebSocketServer(
             authed: false,
             helloTimer: setTimeout(() => closeClient(client, 1008, "hello timeout"), HELLO_TIMEOUT_MS),
             remote: remoteOf(request),
+            features: [],
           };
           client.helloTimer?.unref?.();
           clients.set(client.id, client);

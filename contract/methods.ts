@@ -270,7 +270,17 @@ export interface AgentHostMethods {
   };
   "agent.keepAlive": {
     params: { sessionId: string };
-    result: { ok: true };
+    /**
+     * streamSeq / lastDeliveredSeq / running 是订阅体检用的：客户端拿它们和
+     * 「自己真正收到的最后一条」对比，就能发现订阅已被 host 摘掉（或水位虚高）
+     * 并就地重建。老 host 不回这几个字段时按"无法判断"处理。
+     */
+    result: {
+      ok: true;
+      streamSeq?: number;
+      lastDeliveredSeq?: number;
+      running?: boolean;
+    };
   };
   "agent.destroy": {
     params: { sessionId: string };
@@ -488,6 +498,61 @@ export interface AgentHostMethods {
     params: { id: string; cwd?: string; parentSessionId?: string };
     result: { agent: HerdrAgentView };
   };
+  // ---- 跨机 Fabric：配对设备、派活、对账、清理 ----
+  "fabric.snapshot": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.pair": {
+    params: {
+      nodeId: string;
+      publicKey: string;
+      name: string;
+      address: string;
+      port: number;
+      grants: string;
+      sas?: string;
+    };
+    result: Record<string, unknown>;
+  };
+  "fabric.unpair": { params: { nodeId: string }; result: { removed: boolean } };
+  "fabric.discover": { params: { wantNode: string }; result: { address: string | null } };
+  "fabric.scan": {
+    params: { force?: boolean };
+    result: {
+      devices: Array<{ nodeId: string; shortId: string; tcpPort: number; appVersion: string; address: string }>;
+    };
+  };
+  "fabric.setDiscoverable": { params: { enabled: boolean }; result: { discoverable: boolean } };
+  "fabric.pairNearby": {
+    params: { nodeId: string; name?: string };
+    result: Record<string, unknown>;
+  };
+  "fabric.dispatch": {
+    params: {
+      prompt: string;
+      estimatedMs: number;
+      deadlineClass: string;
+      labels?: string[];
+      workspaceHint?: string;
+      pin?: string;
+    };
+    result: Record<string, unknown>;
+  };
+  "fabric.pending": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.requestPair": {
+    params: { address: string; port: number; name?: string };
+    result: Record<string, unknown>;
+  };
+  "fabric.confirmPair": {
+    params: { nodeId: string; accept: boolean; grants?: string; name?: string };
+    result: Record<string, unknown>;
+  };
+  "fabric.diff": { params: { taskId: string }; result: Record<string, unknown> };
+  "fabric.resolvePair": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.applyDiff": {
+    params: { taskId: string; repo?: string; dryRun?: boolean };
+    result: Record<string, unknown>;
+  };
+  "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
+  "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
   "fleet.message": {
     params: { id: string; message: string };
     result: { ok: boolean; agent: HerdrAgentView; text: string };
@@ -708,6 +773,22 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fleet.import",
   "fleet.wake",
   "fleet.message",
+  "fabric.snapshot",
+  "fabric.pair",
+  "fabric.unpair",
+  "fabric.discover",
+  "fabric.scan",
+  "fabric.setDiscoverable",
+  "fabric.pairNearby",
+  "fabric.dispatch",
+  "fabric.pending",
+  "fabric.requestPair",
+  "fabric.confirmPair",
+  "fabric.diff",
+  "fabric.resolvePair",
+  "fabric.applyDiff",
+  "fabric.reconcile",
+  "fabric.sweep",
   "sessions.locate",
   "sessions.state",
   "sessions.rename",

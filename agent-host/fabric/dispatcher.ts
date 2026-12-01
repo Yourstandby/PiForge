@@ -1,0 +1,745 @@
+/**
+ * 派活调度：把「选机器 -> 推输入 -> 交给对端跑 -> 取回结果」串成一条链。
+ *
+ * 所有对外副作用都从这里过，好处是「谁派的活、改了什么、跑没跑完」只有一处可查，
+ * 也让单测可以注入假链路，不必真的起两台机器。
+ */
+import {
+  FABRIC_DEADLINE_MS,
+  FABRIC_TOOLS_BY_GRANT,
+  type FabricProgressNote,
+  grantAllows,
+  type FabricDeadlineClass,
+  type FabricFeature,
+  type FabricGrant,
+  type FabricPeer,
+} from "../../contract/domains/fabric.ts";
+import {
+  ArtifactStore,
+  isArtifactRef,
+  type ArtifactRef,
+} from "./artifacts.ts";
+import {
+  REMOTE_MIN_ESTIMATE_MS,
+  TaskLedger,
+  choosePeer,
+  isTerminalState,
+  taskIdFor,
+  type PeerCandidate,
+  type TaskRecord,
+} from "./dispatch.ts";
+import { FabricPeerConnection, type FabricConnState, type FabricLink } from "./transport.ts";
+import { type FabricIdentity } from "./pairing.ts";
+import { listPeers, peersStorePath, touchPeer } from "./peer-store.ts";
+import { FabricHistory, historyKey } from "./history.ts";
+import { cpuLoad, memAvailableMb } from "./host-load.ts";
+
+/** 对端上报的运行时状态：不落盘，进 prompt 更是禁区。 */
+export interface PeerLoad {
+  nodeId: string;
+  online: boolean;
+  queueDepth: number;
+  hbAgeMs: number | null;
+  labels: string[];
+  /** 对端自报的 CPU 负载 0–1；null = 对端报不出来（Windows 的 loadavg 恒为 0）。 */
+  cpuLoad?: number | null;
+  memAvailableMb?: number | null;
+}
+
+/** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
+export interface FabricRemoteRunner {
+  run(input: {
+    taskId: string;
+    prompt: string;
+    workspaceHint: string;
+    grant: FabricGrant;
+    tools: readonly string[];
+    input: Buffer | null;
+    signal: AbortSignal;
+    /** 真实进度：结构化 code + 参数 + 兜底文案，宿主按 2 秒节流再推给发起方。 */
+    onProgress: (note: FabricProgressNote) => void;
+  }): Promise<{
+    summary: string;
+    files?: string[];
+    exitCode?: number;
+    result?: Buffer;
+    /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
+    diff?: Buffer | null;
+  }>;
+}
+
+export interface FabricDispatcherOptions {
+  agentDir: string;
+  identity: FabricIdentity;
+  runner?: FabricRemoteRunner;
+  artifacts?: ArtifactStore;
+  outbound?: TaskLedger;
+  inbound?: TaskLedger;
+  /** 建立链路；默认走 dialFabricLink，测试注入内存链路。 */
+  connect?: (peer: FabricPeer) => Promise<FabricLink>;
+  now?: () => number;
+  log?: (message: string) => void;
+  /** 本端应用版本，给对端 UI 显示用。 */
+  appVersion?: string;
+  /** 任务结束时通知发起方（有常驻连接就推事件，没连上就靠它自己来对账）。 */
+  notify?: (nodeId: string, frame: Record<string, unknown>) => boolean;
+}
+
+export interface SubmitInput {
+  prompt: string;
+  labels?: string[];
+  estimatedMs: number;
+  deadlineClass: FabricDeadlineClass;
+  grant?: FabricGrant;
+  /** 人钉住的那台机器：跳过打分直接给它，忙也排队。 */
+  pin?: string | null;
+  workspaceHint?: string;
+  input?: Buffer | null;
+}
+
+export type SubmitResult =
+  | { ok: true; taskId: string; peerId: string; reason: string }
+  | { ok: false; code: string; reason: string };
+
+const LABEL_MAX = 8;
+const LABEL_CHARS = 24;
+
+export function sanitizeLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const labels = raw
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item && item.length <= LABEL_CHARS);
+  return [...new Set(labels)].slice(0, LABEL_MAX);
+}
+
+export class FabricDispatcher {
+  readonly artifacts: ArtifactStore;
+  readonly outbound: TaskLedger;
+  readonly inbound: TaskLedger;
+  private readonly options: FabricDispatcherOptions;
+  private readonly links = new Map<string, FabricLink>();
+  private readonly loads = new Map<string, PeerLoad>();
+  /** 常驻连接：配对即连，不手动取消就一直连着（指数退避，永不放弃）。 */
+  private readonly connections = new Map<string, FabricPeerConnection>();
+  private readonly inflight = new Map<string, AbortController>();
+
+  private historyStore: FabricHistory | null = null;
+  /** taskId -> 历史标签键：任务落终态时才知道耗时，靠这张表把两边对上。 */
+  private readonly historyKeyByTask = new Map<string, string>();
+
+  private history(): FabricHistory {
+    this.historyStore ??= new FabricHistory(this.options.agentDir);
+    return this.historyStore;
+  }
+
+  /** 任务终态时写一条历史；没有标签键就不记（测试注入的假任务没有标签）。 */
+  private recordOutcome(taskId: string, ok: boolean): void {
+    const key = this.historyKeyByTask.get(taskId);
+    this.historyKeyByTask.delete(taskId);
+    if (!key) return;
+    const startedAt = this.outbound.get(taskId)?.startedAt ?? null;
+    const duration = startedAt === null ? 0 : Math.max(0, this.now() - startedAt);
+    this.history().record(key, duration, ok, this.now());
+  }
+
+  constructor(options: FabricDispatcherOptions) {
+    this.options = options;
+    this.artifacts = options.artifacts ?? new ArtifactStore(options.agentDir);
+    this.outbound = options.outbound ?? new TaskLedger(options.agentDir, "outbound");
+    this.inbound = options.inbound ?? new TaskLedger(options.agentDir, "inbound");
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /** 已配对的机器从这里进；连接失败只记日志，不抛（断线是常态，不是异常）。 */
+  private async linkFor(peer: FabricPeer): Promise<FabricLink | null> {
+    // 常驻连接优先：它自己负责重连，这里不要另开一条（否则两台机器之间会堆连接）。
+    const persistent = this.connections.get(peer.nodeId)?.current();
+    if (persistent?.connected) {
+      this.links.set(peer.nodeId, persistent);
+      return persistent;
+    }
+    const existing = this.links.get(peer.nodeId);
+    if (existing?.connected) return existing;
+    try {
+      const connect =
+        this.options.connect ??
+        (async (target: FabricPeer) => {
+          const { dialFabricLink } = await import("./transport.ts");
+          return dialFabricLink({
+            identity: this.options.identity,
+            peer: { nodeId: target.nodeId, address: target.address, port: target.port },
+            appVersion: this.options.appVersion ?? "",
+            log: this.options.log,
+          });
+        });
+      const link = await connect(peer);
+      this.links.set(peer.nodeId, link);
+      return link;
+    } catch (error) {
+      this.options.log?.(
+        `fabric connect failed (${peer.nodeId}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      this.links.delete(peer.nodeId);
+      return null;
+    }
+  }
+
+  /** 刷新每台机器「在不在 / 忙不忙 / 会什么」——这些信息只在宿主内存里。 */
+  async refreshLoads(peers = listPeers(this.options.agentDir)): Promise<PeerLoad[]> {
+    const result: PeerLoad[] = [];
+    for (const peer of peers) {
+      const link = await this.linkFor(peer);
+      if (!link) {
+        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
+        continue;
+      }
+      try {
+        const raw = (await link.call("peer.status", {})) as Record<string, unknown>;
+        const load: PeerLoad = {
+          nodeId: peer.nodeId,
+          online: raw.online !== false,
+          queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
+          hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
+          labels: sanitizeLabels(raw.labels),
+          cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
+          memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
+        };
+        this.loads.set(peer.nodeId, load);
+        result.push(load);
+        touchPeer(this.options.agentDir, peer.nodeId, this.now());
+      } catch {
+        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
+      }
+    }
+    return result;
+  }
+
+  candidates(loads: readonly PeerLoad[], peers = listPeers(this.options.agentDir)): PeerCandidate[] {
+    return loads.map((load) => {
+      const peer = peers.find((item) => item.nodeId === load.nodeId);
+      return {
+        nodeId: load.nodeId,
+        name: peer?.name ?? load.nodeId,
+        online: load.online,
+        hbAgeMs: load.hbAgeMs,
+        queueDepth: load.queueDepth,
+        labels: load.labels,
+        grants: peer?.grants ?? "read-only",
+        cpuLoad: load.cpuLoad ?? null,
+        historyP50Ms: this.history().p50(load.labels),
+      };
+    });
+  }
+
+  /** 派活：选机器 -> 存输入 -> 记账 -> 发给对端。 */
+  async submit(input: SubmitInput): Promise<SubmitResult> {
+    // 先在本地判一次「值不值得派」：连都不该连，省一次心跳和一次失败日志。
+    if (!(input.estimatedMs >= REMOTE_MIN_ESTIMATE_MS)) {
+      return {
+        ok: false,
+        code: "E_LOCAL_FASTER",
+        reason: `预计 ${input.estimatedMs}ms < ${REMOTE_MIN_ESTIMATE_MS}ms，本地跑更快`,
+      };
+    }
+    const peers = listPeers(this.options.agentDir);
+    const loads = await this.refreshLoads(peers);
+    const needLabels = sanitizeLabels(input.labels ?? []);
+    const decision = choosePeer(this.candidates(loads, peers), {
+      labels: needLabels,
+      estimatedMs: input.estimatedMs,
+      grant: input.grant,
+      pin: input.pin ?? null,
+    });
+    if (decision.ok === false) {
+      return { ok: false, code: decision.code, reason: decision.reason };
+    }
+    const peer = peers.find((item) => item.nodeId === decision.peerId);
+    if (!peer) return { ok: false, code: "E_PEER_UNKNOWN", reason: "peer record disappeared" };
+    const inputRef = input.input ? this.artifacts.put(input.input, "input") : null;
+    const taskId = taskIdFor({
+      prompt: input.prompt,
+      deadlineClass: input.deadlineClass,
+      inputSha256: inputRef?.sha256 ?? null,
+    });
+    this.historyKeyByTask.set(taskId, historyKey(needLabels));
+    const record = this.outbound.create({
+      taskId,
+      peerId: peer.nodeId,
+      deadlineClass: input.deadlineClass,
+      workspaceHint: input.workspaceHint ?? "",
+      inputRef,
+      now: this.now(),
+    });
+    if (record.state === "done" || record.state === "running") {
+      return { ok: true, taskId, peerId: peer.nodeId, reason: "already dispatched (idempotent)" };
+    }
+    const link = await this.linkFor(peer);
+    if (!link) return { ok: false, code: "E_PEER_OFFLINE", reason: `${peer.name} 连不上` };
+    try {
+      // 先完整推送输入再开工（Q7 选 A）：失败语义唯一确定，「B 上没开始就丢弃」。
+      if (inputRef && input.input) {
+        await link.call("artifact.put", {
+          sha256: inputRef.sha256,
+          len: inputRef.len,
+          kind: inputRef.kind,
+          data: input.input.toString("base64"),
+        });
+      }
+      await link.call("task.submit", {
+        taskId,
+        prompt: input.prompt,
+        deadlineClass: input.deadlineClass,
+        grant: peer.grants,
+        workspaceHint: input.workspaceHint ?? "",
+        inputRef,
+      });
+      // 对端可能在我们收到应答之前就跑完并推了 task_done（本地任务只有几十毫秒），
+      // 所以这里只能「往前推」：已经是终态就不要再改，否则会把 done 覆盖成 accepted。
+      this.advance(taskId, { state: "accepted" });
+      return { ok: true, taskId, peerId: peer.nodeId, reason: decision.reason };
+    } catch (error) {
+      this.advance(taskId, {
+        state: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false, code: "E_DISPATCH_FAILED", reason: "投递失败（任务已记账，可重试同一 taskId）" };
+    }
+  }
+
+  /**
+   * 对账：先把超时的判 lost，再向对端要状态。
+   * 断线期间对端可能已经干完了——所以「问」永远优先于「重派」。
+   */
+  async reconcile(): Promise<{ lost: string[]; done: string[] }> {
+    const { lost } = this.outbound.reconcile(this.now());
+    const done: string[] = [];
+    const peers = listPeers(this.options.agentDir);
+    for (const record of this.outbound.list()) {
+      if (record.state === "done" || record.state === "failed" || record.state === "lost") continue;
+      const peer = peers.find((item) => item.nodeId === record.peerId);
+      if (!peer) continue;
+      const link = await this.linkFor(peer);
+      if (!link) continue;
+      try {
+        const status = (await link.call("task.status", { taskId: record.taskId })) as Record<string, unknown>;
+        const state = typeof status.state === "string" ? status.state : "";
+        if (state === "done") {
+          // 先拉字节（结果是给人看的东西），拉不到就保留引用待按需再取。
+          const resultRef = await this.pullResult(link, record, status);
+          this.outbound.update(
+            record.taskId,
+            {
+              state: "done",
+              resultRef,
+              summary: typeof status.summary === "string" ? status.summary : "",
+              files: Array.isArray(status.files)
+                ? status.files.filter((item): item is string => typeof item === "string")
+                : [],
+              exitCode: typeof status.exitCode === "number" ? status.exitCode : null,
+            },
+            this.now(),
+          );
+          this.recordOutcome(record.taskId, true);
+          done.push(record.taskId);
+        } else if (state === "failed") {
+          this.outbound.update(
+            record.taskId,
+            { state: "failed", error: typeof status.error === "string" ? status.error : "remote failure" },
+            this.now(),
+          );
+          this.recordOutcome(record.taskId, false);
+        } else if (state === "running" && record.state !== "running") {
+          this.outbound.update(record.taskId, { state: "running" }, this.now());
+        }
+      } catch {
+        // 链路没问题但方法不认识 / 对端重启丢了状态：留给 deadline 判 lost。
+      }
+    }
+    return { lost, done };
+  }
+
+  /** 只允许把任务往前推：终态不可回退，也不会被迟到的 accepted/failed 覆盖。 */
+  private advance(taskId: string, patch: Partial<TaskRecord> & { state?: TaskRecord["state"] }): void {
+    const current = this.outbound.get(taskId);
+    if (!current || isTerminalState(current.state)) return;
+    this.outbound.update(taskId, patch, this.now());
+  }
+
+  private async pullResult(
+    link: FabricLink,
+    record: TaskRecord,
+    status: Record<string, unknown>,
+  ): Promise<ArtifactRef | null> {
+    const ref = status.resultRef;
+    if (!ref || typeof ref !== "object") return null;
+    const candidate = ref as ArtifactRef;
+    if (typeof candidate.sha256 !== "string") return null;
+    if (this.artifacts.has(candidate.sha256)) return candidate;
+    try {
+      const pulled = (await link.call("artifact.get", {
+        sha256: candidate.sha256,
+        len: candidate.len,
+        kind: candidate.kind,
+      })) as Record<string, unknown>;
+      if (typeof pulled.data !== "string") return candidate;
+      const stored = this.artifacts.put(Buffer.from(pulled.data, "base64"), candidate.kind ?? "result");
+      return stored.sha256 === candidate.sha256 ? stored : candidate;
+    } catch {
+      // 拉不到就保留引用：下次对账或人工按需再取，不把已完成的任务判死。
+      void record;
+      return candidate;
+    }
+  }
+
+  /** A 侧收到的事件：对端说它干完了 / 干挂了，直接落台账。 */
+  async applyEvent(frame: Record<string, unknown>): Promise<void> {
+    const taskId = typeof frame.taskId === "string" ? frame.taskId : "";
+    const record = this.outbound.get(taskId);
+    if (!record) return;
+    if (frame.type === "task_done") {
+      this.outbound.update(
+        taskId,
+        {
+          state: "done",
+          diffRef: isArtifactRef(frame.diffRef) ? (frame.diffRef as ArtifactRef) : null,
+          summary: typeof frame.summary === "string" ? frame.summary : "",
+          exitCode: typeof frame.exitCode === "number" ? frame.exitCode : null,
+          files: Array.isArray(frame.files)
+            ? frame.files.filter((item): item is string => typeof item === "string")
+            : [],
+        },
+        this.now(),
+      );
+      this.recordOutcome(taskId, true);
+      return;
+    }
+    if (frame.type === "task_progress") {
+      this.advance(taskId, {
+        progress: typeof frame.text === "string" ? frame.text.slice(0, 200) : "",
+        progressCode: typeof frame.code === "string" ? frame.code.slice(0, 40) : "",
+        progressParams:
+          frame.params && typeof frame.params === "object"
+            ? (frame.params as Record<string, string | number>)
+            : null,
+        progressAt: this.now(),
+      });
+      return;
+    }
+    if (frame.type === "task_failed") {
+      this.outbound.update(
+        taskId,
+        { state: "failed", error: typeof frame.error === "string" ? frame.error : "remote failure" },
+        this.now(),
+      );
+      this.recordOutcome(taskId, false);
+    }
+  }
+
+  /**
+   * B 侧入口：所有入站方法都在这里。
+   * 未配对的调用根本到不了这一层（握手阶段已拒绝），这里只做档位与参数校验。
+   */
+  async handleInbound(
+    method: string,
+    params: Record<string, unknown>,
+    caller: { nodeId: string; grants: FabricGrant } = { nodeId: "", grants: "read-only" },
+  ): Promise<unknown> {
+    switch (method) {
+      case "peer.status":
+        return {
+          online: true,
+          queueDepth: this.inflight.size,
+          hbAgeMs: 0,
+          labels: this.labels?.() ?? [],
+          // 真实负载：选机打分用。报不出来就是 null，调用方会按中性值处理。
+          cpuLoad: cpuLoad(),
+          memAvailableMb: memAvailableMb(),
+          features: this.options.identity.nodeId ? ["fabric.task.v1"] : [],
+        };
+      case "artifact.put": {
+        const data = typeof params.data === "string" ? Buffer.from(params.data, "base64") : null;
+        if (!data) throw new FabricDispatchError("E_INVALID_PARAMS", "artifact data is required");
+        const stored = this.artifacts.put(data, (params.kind as ArtifactRef["kind"]) ?? "input");
+        if (typeof params.sha256 === "string" && params.sha256 !== stored.sha256) {
+          throw new FabricDispatchError("E_ARTIFACT_CORRUPT", "pushed artifact does not match its sha256");
+        }
+        return { stored: true, sha256: stored.sha256, len: stored.len };
+      }
+      case "artifact.get": {
+        const sha256 = typeof params.sha256 === "string" ? params.sha256 : "";
+        if (!/^[0-9a-f]{64}$/.test(sha256)) {
+          throw new FabricDispatchError("E_INVALID_PARAMS", "bad sha256");
+        }
+        const data = this.artifacts.read({
+          sha256,
+          len: typeof params.len === "number" ? params.len : 0,
+          kind: (params.kind as ArtifactRef["kind"]) ?? "result",
+        });
+        return { sha256, len: data.length, data: data.toString("base64") };
+      }
+      case "task.submit":
+        return this.acceptTask(params, caller);
+      case "task.status": {
+        const taskId = typeof params.taskId === "string" ? params.taskId : "";
+        const record = this.inbound.get(taskId);
+        if (!record) return { state: "unknown" };
+        return {
+          state: record.state,
+          summary: record.summary,
+          files: record.files,
+          exitCode: record.exitCode,
+          error: record.error,
+          resultRef: record.resultRef,
+          diffRef: record.diffRef,
+        };
+      }
+      case "task.cancel": {
+        const taskId = typeof params.taskId === "string" ? params.taskId : "";
+        const controller = this.inflight.get(taskId);
+        if (controller) {
+          controller.abort();
+          this.inflight.delete(taskId);
+        }
+        const record = this.inbound.get(taskId);
+        if (record && record.state !== "done") {
+          this.inbound.update(taskId, { state: "cancelled" }, this.now());
+        }
+        return { cancelled: Boolean(controller) };
+      }
+      default:
+        throw new FabricDispatchError("E_PROTOCOL", `unknown fabric method: ${method}`);
+    }
+  }
+
+  /** B 侧上报的能力标签（例如 gpu / build / long-running）。 */
+  labels: (() => string[]) | null = null;
+
+  private async acceptTask(
+    params: Record<string, unknown>,
+    caller: { nodeId: string; grants: FabricGrant },
+  ): Promise<unknown> {
+    const taskId = typeof params.taskId === "string" ? params.taskId : "";
+    if (!/^[0-9a-f]{16}$/.test(taskId)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "bad taskId");
+    }
+    const prompt = typeof params.prompt === "string" ? params.prompt : "";
+    if (!prompt.trim()) throw new FabricDispatchError("E_INVALID_PARAMS", "prompt is required");
+    const deadlineClass = params.deadlineClass;
+    if (
+      typeof deadlineClass !== "string" ||
+      !(deadlineClass in FABRIC_DEADLINE_MS)
+    ) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "unknown deadlineClass");
+    }
+    const existing = this.inbound.get(taskId);
+    // 幂等：同一个 taskId 再来一次（对端重连重发）绝不能跑第二遍。
+    if (existing && existing.state !== "lost" && existing.state !== "failed") {
+      return { accepted: true, state: existing.state, idempotent: true };
+    }
+    const grant = caller.grants;
+    const tools = FABRIC_TOOLS_BY_GRANT[grant];
+    const inputRef = params.inputRef && typeof params.inputRef === "object" ? (params.inputRef as ArtifactRef) : null;
+    const record = this.inbound.create({
+      taskId,
+      peerId: caller.nodeId,
+      deadlineClass: deadlineClass as FabricDeadlineClass,
+      workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
+      inputRef,
+      now: this.now(),
+    });
+    const runner = this.options.runner;
+    if (!runner) {
+      this.inbound.update(taskId, { state: "failed", error: "E_UNSUPPORTED: no remote runner" }, this.now());
+      throw new FabricDispatchError("E_UNSUPPORTED", "E_UNSUPPORTED: this host has no remote runner");
+    }
+    const controller = new AbortController();
+    this.inflight.set(taskId, controller);
+    this.inbound.update(taskId, { state: "running", pid: process.pid }, this.now());
+    void (async () => {
+      try {
+        const input = inputRef ? this.artifacts.read(inputRef) : null;
+        let lastProgressAt = 0;
+        let lastProgressText = "";
+        const onProgress = (note: FabricProgressNote) => {
+          const value = note.text.trim().slice(0, 200);
+          if (!value || value === lastProgressText) return;
+          const now = this.now();
+          // 节流 2 秒：进度是控制帧，不是日志流；两条之间太密只会挤占心跳。
+          if (lastProgressAt !== 0 && now - lastProgressAt < FABRIC_PROGRESS_THROTTLE_MS) return;
+          lastProgressAt = now;
+          lastProgressText = value;
+          this.inbound.update(
+            taskId,
+            {
+              progress: value,
+              progressCode: note.code,
+              progressParams: note.params ?? null,
+              progressAt: now,
+            },
+            now,
+          );
+          this.options.notify?.(record.peerId, {
+            type: "task_progress",
+            taskId,
+            text: value,
+            code: note.code,
+            ...(note.params ? { params: note.params } : {}),
+          });
+        };
+        const result = await runner.run({
+          taskId,
+          prompt,
+          workspaceHint: record.workspaceHint,
+          grant,
+          tools,
+          input,
+          signal: controller.signal,
+          onProgress,
+        });
+        const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
+        const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
+        this.inbound.update(
+          taskId,
+          {
+            state: "done",
+            summary: result.summary,
+            files: result.files ?? [],
+            exitCode: result.exitCode ?? 0,
+            resultRef,
+            diffRef,
+          },
+          this.now(),
+        );
+        this.options.notify?.(record.peerId, {
+          type: "task_done",
+          taskId,
+          summary: result.summary,
+          files: result.files ?? [],
+          exitCode: result.exitCode ?? 0,
+          resultRef,
+          diffRef,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.inbound.update(
+          taskId,
+          {
+            state: controller.signal.aborted ? "cancelled" : "failed",
+            error: message,
+          },
+          this.now(),
+        );
+        this.options.notify?.(record.peerId, { type: "task_failed", taskId, error: message });
+      } finally {
+        this.inflight.delete(taskId);
+      }
+    })();
+    return { accepted: true, state: "running", grant, tools };
+  }
+
+  /**
+   * 为每台已配对机器维持一条常驻连接：配对即连、断线自动重连、取消配对才断。
+   * 这是「不手动取消就一直连着」的落点；返回本次新增/移除的 nodeId 便于记日志。
+   */
+  keepAlive(peers = listPeers(this.options.agentDir)): { started: string[]; stopped: string[] } {
+    const wanted = new Set(peers.map((peer) => peer.nodeId));
+    const stopped: string[] = [];
+    for (const [nodeId, connection] of this.connections) {
+      if (wanted.has(nodeId)) continue;
+      connection.stop();
+      this.connections.delete(nodeId);
+      this.links.delete(nodeId);
+      stopped.push(nodeId);
+    }
+    const started: string[] = [];
+    for (const peer of peers) {
+      if (this.connections.has(peer.nodeId)) continue;
+      const connection = new FabricPeerConnection({
+        identity: this.options.identity,
+        peer: { nodeId: peer.nodeId, address: peer.address, port: peer.port },
+        appVersion: this.options.appVersion,
+        log: this.options.log,
+      });
+      // 对端推来的完成事件直接落台账：不用等下一次面板轮询。
+      connection.onEvent((frame) => {
+        void this.applyEvent(frame);
+      });
+      connection.start();
+      this.connections.set(peer.nodeId, connection);
+      started.push(peer.nodeId);
+    }
+    return { started, stopped };
+  }
+
+  /**
+   * 强制重建某台机器的连接。
+   *
+   * 配对状态变化时必须重建：配对前建立的连接是「受限会话」（只放行 pair.request），
+   * 它会一直连着，不重建就永远派不出活——这个 bug 只有真的跑一遍才看得出来。
+   */
+  resetConnection(nodeId: string): void {
+    const connection = this.connections.get(nodeId);
+    if (connection) {
+      connection.stop();
+      this.connections.delete(nodeId);
+      this.links.delete(nodeId);
+    }
+    this.keepAlive();
+  }
+
+  /** 每台机器的连接状态，给面板与排障用。 */
+  connectionStates(): Record<string, FabricConnState> {
+    const states: Record<string, FabricConnState> = {};
+    for (const [nodeId, connection] of this.connections) states[nodeId] = connection.state;
+    return states;
+  }
+
+  /** 关掉所有链路（Host 退出时）。 */
+  close(): void {
+    for (const connection of this.connections.values()) connection.stop();
+    this.connections.clear();
+    for (const link of this.links.values()) link.close();
+    this.links.clear();
+    for (const controller of this.inflight.values()) controller.abort();
+    this.inflight.clear();
+  }
+
+  /** 供 UI 展示：已配对机器 + 当前推断的负载。 */
+  snapshot(): { peers: FabricPeer[]; loads: PeerLoad[]; tasks: TaskRecord[] } {
+    return {
+      peers: listPeers(this.options.agentDir),
+      loads: [...this.loads.values()],
+      tasks: this.outbound.list(),
+    };
+  }
+}
+
+/** 进度推送节流窗口：2 秒一条够看了，再密就是把控制帧当日志刷。 */
+export const FABRIC_PROGRESS_THROTTLE_MS = 2_000;
+
+export class FabricDispatchError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "FabricDispatchError";
+    this.code = code;
+  }
+}
+
+export function grantToolList(grant: FabricGrant): readonly string[] {
+  return FABRIC_TOOLS_BY_GRANT[grant];
+}
+
+export function grantCovers(grant: FabricGrant, tool: string): boolean {
+  return grantAllows(grant, tool);
+}
+
+export function peerStorePathFor(agentDir: string): string {
+  return peersStorePath(agentDir);
+}
+
+export type { FabricFeature };

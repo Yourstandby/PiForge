@@ -69,6 +69,8 @@ export const STEPS = {
   scope: { title: "越界检查", kind: "script", file: "scripts/check-diff-scope.mjs", groups: ["*"] },
   // 配置类守卫：AGENTS.md 体积（它进系统提示 = 吃 token 预算）、档位/CI/钩子的防回退断言。
   "agents-budget": { title: "配置守卫 (AGENTS.md 体积)", kind: "script", file: "scripts/verify-config.test.mjs", groups: ["config"] },
+  // 跨机 Fabric 的体积与依赖守卫：不新增二进制、不加第三方依赖、源码不超过预算。
+  "fabric-budget": { title: "Fabric 体积/依赖守卫", kind: "script", file: "scripts/fabric-budget.test.mjs", groups: ["agent-host", "contract"] },
   "build-static": {
     title: "静态构建自检",
     kind: "script",
@@ -80,7 +82,7 @@ export const STEPS = {
 /** 档位：id → 步骤顺序 + 一句话说明。 */
 export const PROFILES = {
   changed: {
-    steps: ["node-env", "agents-budget", "lint-changed", "typecheck", "sdk-imports", "test-changed", "agent-host-if-dirty"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "sdk-imports", "test-changed", "agent-host-if-dirty"],
     desc: "默认：只跑改动相关（几秒到几十秒）",
   },
   fast: {
@@ -88,20 +90,22 @@ export const PROFILES = {
     desc: "保存前：lint + tsc + SDK 边界",
   },
   full: {
-    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "test-processes", "agent-host", "smoke-agent-host"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "test", "test-processes", "agent-host", "smoke-agent-host"],
     desc: "提交前 / 合并前：全量测试 + agent-host 构建 + 冒烟",
   },
   precommit: {
-    steps: ["node-env", "scope", "agents-budget", "lint-changed", "typecheck", "test-changed"],
+    steps: ["node-env", "scope", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "test-changed"],
     desc: "并行会话提交前：越界检查 + 快速验证",
   },
   ci: {
-    steps: ["node-env", "lint", "typecheck", "sdk-imports", "test", "test-processes"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "test", "test-processes"],
     desc: "与 CI 一致的确定性档",
   },
   "ci-full": {
     steps: [
       "node-env",
+      "agents-budget",
+      "fabric-budget",
       "lint",
       "typecheck",
       "sdk-imports",
@@ -117,7 +121,7 @@ export const PROFILES = {
     desc: "CI token-guards：agent-host 打包 + token 护栏 + 真实会话（无 secret 自动跳过）",
   },
   prod: {
-    steps: ["node-env", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static"],
     desc: "本地出包前：全量验证 + 静态构建自检",
   },
 };

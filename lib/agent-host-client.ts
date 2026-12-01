@@ -25,11 +25,22 @@ import {
   type HostFrame,
 } from "../contract/protocol.ts";
 import { parseHostFrame } from "../contract/guards.ts";
+import { evaluateAgentResume } from "./agent-subscription-health.ts";
 
 const DEFAULT_CALL_TIMEOUT_MS = 15_000;
 const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
 const MAX_EARLY_EVENTS = 32;
+/**
+ * 订阅体检间隔。
+ *
+ * 与 SSE 心跳（30s）分开：心跳管"流别被中间层掐掉"，体检管"这条订阅还在不在"。
+ * 10s 一次本机 IPC 的成本可以忽略，但把原先"永远静默直到刷新"的故障缩短到
+ * 十几秒内自愈。
+ */
+const AGENT_WATCHDOG_INTERVAL_MS = 10_000;
+/** 体检调用本身的超时：host 正忙（长工具）时别把它当断线。 */
+const AGENT_WATCHDOG_CALL_TIMEOUT_MS = 5_000;
 
 export class AgentHostError extends Error {
   readonly code: HostErrorCode;
@@ -86,6 +97,8 @@ interface AgentHub {
   hostSubscriptionId: string | null;
   lastSeq: number;
   pending: Promise<void> | null;
+  /** 上一次因体检不一致而重建订阅的时刻（去抖用）。 */
+  lastResyncAt?: number;
 }
 
 type HostSubscriptionRef =
@@ -123,6 +136,7 @@ class PipeAgentHostClient implements AgentHostClient {
   private connectPromise: Promise<void> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
 
   constructor() {
@@ -276,6 +290,10 @@ class PipeAgentHostClient implements AgentHostClient {
       this.dropHostSubscription(orphan, "agent");
     }
 
+    // 有订阅在跑就开体检：host 侧投递失败会静默摘掉订阅，客户端不主动核对
+    // 就会一直握着失效的 subscriptionId 早退（见 reconcileAgentSubscription）。
+    this.ensureAgentWatchdog();
+
     const agentHub = hub;
     return {
       get id(): string {
@@ -316,6 +334,10 @@ class PipeAgentHostClient implements AgentHostClient {
     this.agentHubs.clear();
     this.agentListenerSeq.clear();
     this.hostSubscriptions.clear();
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
     this.earlyEvents.clear();
   }
 
@@ -361,6 +383,64 @@ class PipeAgentHostClient implements AgentHostClient {
       await pending;
     } finally {
       if (hub.pending === pending) hub.pending = null;
+    }
+  }
+
+  /**
+   * 用 host 回传的流水位核对本地订阅，不一致就带着显式 `fromSeq` 重建。
+   *
+   * 这一条是「界面永远等首个 token」的兜底：host 摘掉订阅不会通知客户端，
+   * `ensureAgentSubscription` 又会因为 `hostSubscriptionId` 非空而早退，
+   * 于是连接看着是 200/connected、实际上再也不会来事件。显式 `fromSeq`
+   * 续发同时绕开 host 那个可能虚高的 `lastDeliveredSeq`，所以丢的那段能补回来。
+   */
+  reconcileAgentSubscription(
+    sessionId: string,
+    host: { streamSeq?: number; lastDeliveredSeq?: number } = {},
+  ): "ok" | "idle" | "rebuilt" {
+    const hub = this.agentHubs.get(sessionId);
+    if (!hub || hub.listeners.size === 0) return "idle";
+    if (hub.pending) return "ok";
+
+    const now = Date.now();
+    const plan = evaluateAgentResume({
+      hostStreamSeq: host.streamSeq,
+      hostDeliveredSeq: host.lastDeliveredSeq,
+      listenerSeq: this.agentListenerSeq.get(sessionId) ?? 0,
+      lastResyncAt: hub.lastResyncAt,
+      now,
+    });
+    if (!plan) return "ok";
+
+    hub.lastResyncAt = now;
+    const stale = hub.hostSubscriptionId;
+    hub.hostSubscriptionId = null;
+    this.dropHostSubscription(stale, "agent");
+    void this.ensureAgentSubscription(sessionId, plan.fromSeq).catch((error) => {
+      console.error(`agent-host agent resubscribe failed (${sessionId}):`, error);
+    });
+    return "rebuilt";
+  }
+
+  private ensureAgentWatchdog(): void {
+    if (this.watchdogTimer || this.closed) return;
+    const timer = setInterval(() => this.probeAgentSubscriptions(), AGENT_WATCHDOG_INTERVAL_MS);
+    // Next 服务端进程不该因为一个体检定时器而无法退出。
+    (timer as { unref?: () => void }).unref?.();
+    this.watchdogTimer = timer;
+  }
+
+  private probeAgentSubscriptions(): void {
+    if (this.closed || this.currentStatus !== "ready") return;
+    for (const [sessionId, hub] of [...this.agentHubs]) {
+      if (hub.listeners.size === 0 || hub.pending) continue;
+      void this.call("agent.keepAlive", { sessionId }, { timeoutMs: AGENT_WATCHDOG_CALL_TIMEOUT_MS })
+        .then((result) => {
+          this.reconcileAgentSubscription(sessionId, result);
+        })
+        .catch(() => {
+          // host 忙 / 管道抖动：下一轮再体检，别在这里把订阅拆了。
+        });
     }
   }
 

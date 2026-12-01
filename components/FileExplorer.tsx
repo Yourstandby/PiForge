@@ -651,6 +651,19 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
   const [localRefresh, setLocalRefresh] = useState(0);
   const treeRefreshKey = (refreshKey ?? 0) + localRefresh;
 
+  // Agent 一轮跑完时 ChatSurface 广播 `piforge:agent-idle`：此刻才重读目录。
+  // 父级 refreshKey 只在切会话 / 应用代码时 bump，agent 自己写的文件否则要等
+  // 用户手动切标签才出现在树里（表现为「明明写了文件，右侧找不到」）。
+  // 顺手清掉该目录的列表缓存：缓存 TTL 有 5s，可能刚好盖住刚写完的这一刻。
+  useEffect(() => {
+    const onAgentIdle = () => {
+      invalidateDirCache(cwd);
+      setLocalRefresh((tick) => tick + 1);
+    };
+    window.addEventListener("piforge:agent-idle", onAgentIdle);
+    return () => window.removeEventListener("piforge:agent-idle", onAgentIdle);
+  }, [cwd]);
+
   const runFileOp = useCallback(async (target: string, body: Record<string, unknown>) => {
     setOpBusy(true);
     setOpError(null);
