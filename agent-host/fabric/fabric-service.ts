@@ -151,6 +151,11 @@ export class FabricService {
         `fabric discovery disabled: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    // 已配对机器各开一条常驻连接：配对即连，不手动取消就一直连着。
+    const keep = this.dispatcher.keepAlive();
+    if (keep.started.length > 0) {
+      this.options.log?.(`fabric keep-alive started for ${keep.started.length} peer(s)`);
+    }
     return { port: this.listener.port, discPort: this.responder?.port ?? null };
   }
 
@@ -205,6 +210,8 @@ export class FabricService {
       lastSeenAt: this.now(),
     });
     this.pendingPair = null;
+    // 刚配上的机器立刻建立常驻连接，不必等第一次派活。
+    this.dispatcher.keepAlive();
     return { ok: true, peer, sas: session.sas };
   }
 
@@ -214,7 +221,10 @@ export class FabricService {
   }
 
   unpair(nodeId: string): boolean {
-    return deletePeer(this.options.agentDir, nodeId);
+    const removed = deletePeer(this.options.agentDir, nodeId);
+    // 取消配对立刻断开常驻连接（这是唯一会主动断开的路径）。
+    if (removed) this.dispatcher.keepAlive();
+    return removed;
   }
 
   /** 一键检索匹配：局域网广播找对端，返回 host:port。 */
@@ -262,6 +272,11 @@ export class FabricService {
   }
 
   /** 供 UI 的「已配对机器」列表：负载是上一轮探测的快照，未探测则为空。 */
+  /** 每台机器的连接状态（online / reconnecting / manual-off），面板直接显示。 */
+  connectionStates(): Record<string, string> {
+    return this.dispatcher.connectionStates();
+  }
+
   peerRows(): { peer: FabricPeer; online: boolean; queueDepth: number | null; labels: string[] }[] {
     const loads = new Map(this.dispatcher.snapshot().loads.map((load) => [load.nodeId, load]));
     return listPeers(this.options.agentDir).map((peer) => {

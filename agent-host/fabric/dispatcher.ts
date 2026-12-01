@@ -25,7 +25,7 @@ import {
   type PeerCandidate,
   type TaskRecord,
 } from "./dispatch.ts";
-import { type FabricLink } from "./transport.ts";
+import { FabricPeerConnection, type FabricConnState, type FabricLink } from "./transport.ts";
 import { type FabricIdentity } from "./pairing.ts";
 import { listPeers, peersStorePath, touchPeer } from "./peer-store.ts";
 
@@ -99,6 +99,8 @@ export class FabricDispatcher {
   private readonly options: FabricDispatcherOptions;
   private readonly links = new Map<string, FabricLink>();
   private readonly loads = new Map<string, PeerLoad>();
+  /** 常驻连接：配对即连，不手动取消就一直连着（指数退避，永不放弃）。 */
+  private readonly connections = new Map<string, FabricPeerConnection>();
   private readonly inflight = new Map<string, AbortController>();
 
   constructor(options: FabricDispatcherOptions) {
@@ -114,6 +116,12 @@ export class FabricDispatcher {
 
   /** 已配对的机器从这里进；连接失败只记日志，不抛（断线是常态，不是异常）。 */
   private async linkFor(peer: FabricPeer): Promise<FabricLink | null> {
+    // 常驻连接优先：它自己负责重连，这里不要另开一条（否则两台机器之间会堆连接）。
+    const persistent = this.connections.get(peer.nodeId)?.current();
+    if (persistent?.connected) {
+      this.links.set(peer.nodeId, persistent);
+      return persistent;
+    }
     const existing = this.links.get(peer.nodeId);
     if (existing?.connected) return existing;
     try {
@@ -512,8 +520,47 @@ export class FabricDispatcher {
     return { accepted: true, state: "running", grant, tools };
   }
 
+  /**
+   * 为每台已配对机器维持一条常驻连接：配对即连、断线自动重连、取消配对才断。
+   * 这是「不手动取消就一直连着」的落点；返回本次新增/移除的 nodeId 便于记日志。
+   */
+  keepAlive(peers = listPeers(this.options.agentDir)): { started: string[]; stopped: string[] } {
+    const wanted = new Set(peers.map((peer) => peer.nodeId));
+    const stopped: string[] = [];
+    for (const [nodeId, connection] of this.connections) {
+      if (wanted.has(nodeId)) continue;
+      connection.stop();
+      this.connections.delete(nodeId);
+      this.links.delete(nodeId);
+      stopped.push(nodeId);
+    }
+    const started: string[] = [];
+    for (const peer of peers) {
+      if (this.connections.has(peer.nodeId)) continue;
+      const connection = new FabricPeerConnection({
+        identity: this.options.identity,
+        peer: { nodeId: peer.nodeId, address: peer.address, port: peer.port },
+        appVersion: this.options.appVersion,
+        log: this.options.log,
+      });
+      connection.start();
+      this.connections.set(peer.nodeId, connection);
+      started.push(peer.nodeId);
+    }
+    return { started, stopped };
+  }
+
+  /** 每台机器的连接状态，给面板与排障用。 */
+  connectionStates(): Record<string, FabricConnState> {
+    const states: Record<string, FabricConnState> = {};
+    for (const [nodeId, connection] of this.connections) states[nodeId] = connection.state;
+    return states;
+  }
+
   /** 关掉所有链路（Host 退出时）。 */
   close(): void {
+    for (const connection of this.connections.values()) connection.stop();
+    this.connections.clear();
     for (const link of this.links.values()) link.close();
     this.links.clear();
     for (const controller of this.inflight.values()) controller.abort();
