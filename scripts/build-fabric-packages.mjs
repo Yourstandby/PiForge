@@ -14,11 +14,13 @@
  * `tsc --emitDeclarationOnly`——现在做会产生指向仓库外的相对路径，反而更脆。
  */
 import { build } from "esbuild";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = process.cwd();
+// 不能用 process.cwd()：npm 的 prepack 是在包目录里跑的，cwd 会变成 packages/<pkg>。
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const targets = [
   { entry: "packages/fabric/src/index.ts", outfile: "packages/fabric/dist/index.js" },
@@ -50,7 +52,7 @@ for (const target of targets) {
   if (target.outfile.endsWith("index.js") && target.outfile.includes("fabric-mcp")) {
     chmodSync(outfile, 0o755);
   }
-  const { size } = await import("node:fs").then((fs) => fs.statSync(outfile));
+  const { size } = statSync(outfile);
   process.stdout.write(`build-fabric-packages: ${target.outfile} -> ${(size / 1024).toFixed(1)} KB\n`);
 }
 
