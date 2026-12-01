@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyPatchToRepo } from "./fabric-apply.ts";
+import { applyPatchToRepo, filesInPatch } from "./fabric-apply.ts";
 
 function initRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "pi-fabric-apply-repo-"));
@@ -84,3 +84,21 @@ test("空补丁与非仓库各自给出可识别错误", async () => {
     rmSync(plain, { recursive: true, force: true });
   }
 });
+
+test("dry-run 与真实应用都会给出「会改/已改哪些文件」", async () => {
+  const repo = initRepo();
+  try {
+    const patch = Buffer.from(PATCH, "utf8");
+    const dry = await applyPatchToRepo({ repo, patch });
+    assert.equal(dry.ok, true);
+    assert.deepEqual(dry.ok ? dry.files : [], ["a.txt"]);
+    assert.deepEqual(filesInPatch(patch), ["a.txt"]);
+
+    const applied = await applyPatchToRepo({ repo, patch, dryRun: false });
+    assert.equal(applied.ok, true);
+    assert.deepEqual(applied.ok ? applied.files : [], ["a.txt"]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+

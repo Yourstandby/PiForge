@@ -69,7 +69,12 @@ export function FabricPanel() {
   const [request, setRequest] = useState({ address: "", port: "7788", name: "", grants: "workspace-rw" });
   const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
-  const [applyState, setApplyState] = useState<{ taskId: string; ready: boolean; message: string } | null>(null);
+  const [applyState, setApplyState] = useState<{
+    taskId: string;
+    ready: boolean;
+    message: string;
+    files: string[];
+  } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -490,11 +495,13 @@ export function FabricPanel() {
                           const payload = (await response.json()) as {
                             ok?: boolean;
                             message?: string;
+                            files?: string[];
                           };
                           setApplyState({
                             taskId: task.taskId,
                             ready: payload.ok === true,
                             message: payload.message ?? "",
+                            files: Array.isArray(payload.files) ? payload.files : [],
                           });
                         })
                         .catch((caught: unknown) => {
@@ -502,6 +509,7 @@ export function FabricPanel() {
                             taskId: task.taskId,
                             ready: false,
                             message: caught instanceof Error ? caught.message : String(caught),
+                            files: [],
                           });
                         })
                         .finally(() => setBusy(null));
@@ -530,11 +538,13 @@ export function FabricPanel() {
                             const payload = (await response.json()) as {
                               ok?: boolean;
                               message?: string;
+                              files?: string[];
                             };
                             setApplyState({
                               taskId: task.taskId,
                               ready: false,
                               message: payload.message ?? "",
+                              files: Array.isArray(payload.files) ? payload.files : [],
                             });
                           })
                           .finally(() => setBusy(null));
@@ -545,7 +555,12 @@ export function FabricPanel() {
                     </button>
                   )}
                   {applyState?.taskId === task.taskId && applyState.message && (
-                    <span className="text-ink-muted">{applyState.message}</span>
+                    <span className="text-ink-muted">
+                      {applyState.message}
+                      {applyState.files.length > 0 && (
+                        <span className="text-ink-faint"> · {applyState.files.join(", ")}</span>
+                      )}
+                    </span>
                   )}
                 </div>
                 <pre className="mt-1 max-h-64 overflow-auto rounded bg-[#F5F5F7] p-2 text-[11px] leading-4">

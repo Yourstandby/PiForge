@@ -25,8 +25,41 @@ export interface ApplyPatchOptions {
 }
 
 export type ApplyPatchResult =
-  | { ok: true; dryRun: boolean; repo: string; message: string }
-  | { ok: false; code: string; message: string };
+  | { ok: true; dryRun: boolean; repo: string; message: string; files: string[] }
+  | { ok: false; code: string; message: string; files?: string[] };
+
+/**
+ * 补丁会碰到哪些文件：直接读 `+++ b/<path>` 头。
+ * dry-run 时也要给人看「会改哪几个文件」，否则「能干净应用」这句话信息量为零。
+ */
+export function filesInPatch(patch: Buffer): string[] {
+  const paths = new Set<string>();
+  for (const line of patch.toString("utf8").split("\n")) {
+    if (!line.startsWith("+++ b/")) continue;
+    const path = line.slice(6).trim();
+    if (path && path !== "/dev/null") paths.add(path);
+  }
+  return [...paths].slice(0, 200);
+}
+
+/** 应用后从 git status 读回真正变动的文件（比解析补丁更贴近事实）。 */
+async function changedFiles(gitBin: string, repo: string, timeoutMs: number): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(gitBin, ["-C", repo, "status", "--porcelain"], {
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      env: cleanGitEnv(),
+    });
+    return String(stdout)
+      .split("\n")
+      .map((line) => line.slice(3).trim())
+      .filter((path) => path.length > 0)
+      .slice(0, 200);
+  } catch {
+    return [];
+  }
+}
 
 async function gitApply(
   gitBin: string,
@@ -75,10 +108,12 @@ export async function applyPatchToRepo(options: ApplyPatchOptions): Promise<Appl
         ok: false,
         code: "E_APPLY_CONFLICT",
         message: `补丁无法干净应用（本地可能已改过同一批文件）：${check.message.slice(0, 500)}`,
+        files: filesInPatch(options.patch),
       };
     }
+    const touched = filesInPatch(options.patch);
     if (dryRun) {
-      return { ok: true, dryRun: true, repo, message: "可以干净应用" };
+      return { ok: true, dryRun: true, repo, message: "可以干净应用", files: touched };
     }
     const applied = await gitApply(gitBin, repo, args, timeoutMs);
     if (applied.ok === false) {
@@ -88,7 +123,14 @@ export async function applyPatchToRepo(options: ApplyPatchOptions): Promise<Appl
         message: `应用补丁失败：${applied.message.slice(0, 500)}`,
       };
     }
-    return { ok: true, dryRun: false, repo, message: "已应用到本地仓库，改动未提交" };
+    const statusFiles = await changedFiles(gitBin, repo, timeoutMs);
+    return {
+      ok: true,
+      dryRun: false,
+      repo,
+      message: "已应用到本地仓库，改动未提交",
+      files: statusFiles.length > 0 ? statusFiles : touched,
+    };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
