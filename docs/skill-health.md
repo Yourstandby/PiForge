@@ -45,7 +45,12 @@ token 上升 + 模型选错率上升。所以每个 skill 都要能被淘汰。
 
     { state, reasons[], usage: "3/7", admission: { ok, errors[] } }
 
-UI 面板（\`components/SkillsConfig.tsx\`）的徽章与「需要处理」筛选是下一步。
+UI 面板（`components/SkillsConfig.tsx`）：
+
+- 列表项描述下方显示状态徽章（过期/存疑/闲置）、`准入未过`、以及 `用成/读`（`0/0` 不显示），hover 看原因
+- 左栏顶部两个筛选：`全部` / `需处理 N`
+- **默认仍是「全部」**：新装的项目里所有 skill 都是 active，默认只看异常会显示空面板，
+  让人以为功能坏了。异常入口用计数徽章保证显眼。
 
 ## 存储位置
 
