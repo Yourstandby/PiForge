@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPeerRows, buildTaskRows, formatRelative, summarize } from "./fabric-view.ts";
+import {
+  buildInboundRows,
+  buildPeerRows,
+  buildTaskRows,
+  formatRelative,
+  summarize,
+} from "./fabric-view.ts";
 import type { FabricPeer } from "../../contract/domains/fabric.ts";
 import type { TaskRecord } from "./dispatch.ts";
 
@@ -39,6 +45,8 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     resultRef: null,
     diffRef: null,
     workspaceHint: "",
+    prompt: "",
+    workspaceCwd: "",
     summary: "",
     progress: "",
     progressCode: "",
@@ -115,4 +123,45 @@ test("汇总：在线数、在跑数、需要人管的数", () => {
   );
   // running 把「已接收 + 执行中」都算上：面板上它们都还在跑；第三个超时任务也仍在 running 态。
   assert.deepEqual(summarize(peerRows, taskRows), { peers: 2, online: 1, running: 2, needsAttention: 2 });
+});
+
+test("分组排序：需要处理的置顶，终态沉底，组内按最近更新", () => {
+  const rows = buildTaskRows(
+    [
+      task({ taskId: "1111111111111111", state: "done", updatedAt: NOW - 10_000 }),
+      task({ taskId: "2222222222222222", state: "failed", updatedAt: NOW - 90_000 }),
+      task({ taskId: "3333333333333333", state: "running", updatedAt: NOW - 20_000 }),
+    ],
+    NOW,
+  );
+  assert.deepEqual(
+    rows.map((row) => row.group),
+    ["attention", "active", "ended"],
+  );
+  assert.equal(rows[0].taskId, "2222222222222222");
+});
+
+test("失败卡：带出原因与耗时，没有 diffRef 就不给「查看改动」", () => {
+  const [row] = buildTaskRows(
+    [task({ state: "failed", finishedAt: NOW - 20_000, error: "boom" })],
+    NOW,
+  );
+  assert.equal(row.hasDiff, false);
+  assert.equal(row.error, "boom");
+  assert.deepEqual(row.timing, { kind: "finished", at: NOW - 20_000, durationMs: 30_000 });
+});
+
+test("入站行：对端名字、工作目录都在，只有非终态才可中断", () => {
+  const rows = buildInboundRows(
+    [
+      task({ direction: "inbound", state: "running", workspaceCwd: "/tmp/wt" }),
+      task({ taskId: "bbbbbbbbbbbbbbbb", direction: "inbound", state: "done" }),
+    ],
+    [peer()],
+    NOW,
+  );
+  assert.equal(rows[0].workspaceCwd, "/tmp/wt");
+  assert.equal(rows[0].peerName, "机-B");
+  assert.equal(rows[0].cancellable, true);
+  assert.equal(rows[1].cancellable, false);
 });

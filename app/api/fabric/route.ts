@@ -3,7 +3,12 @@ import { getRequestId, jsonError } from "../../../lib/api-error.ts";
 import { validateRequestOrigin } from "../../../lib/auth-policy.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
-import { buildPeerRows, buildTaskRows, summarize } from "../../../agent-host/fabric/fabric-view.ts";
+import {
+  buildInboundRows,
+  buildPeerRows,
+  buildTaskRows,
+  summarize,
+} from "../../../agent-host/fabric/fabric-view.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +43,7 @@ async function fabricSnapshot() {
     peers?: never[];
     loads?: never[];
     tasks?: never[];
+    inboundTasks?: never[];
   };
   const pending = (await client.call("fabric.pending", {})) as {
     inbound?: unknown[];
@@ -54,6 +60,8 @@ async function fabricSnapshot() {
   const deniedRequests = Array.isArray(pending.denied) ? pending.denied : [];
   const peers = buildPeerRows(raw.peers ?? [], raw.loads ?? []);
   const tasks = buildTaskRows(raw.tasks ?? []);
+  // 入站任务：本机替别人跑的那些。发出去的和收回来的必须能分开看。
+  const inboundTasks = buildInboundRows(raw.inboundTasks ?? [], raw.peers ?? []);
   return {
     inboundRequests,
     outboundRequests,
@@ -66,6 +74,7 @@ async function fabricSnapshot() {
     discoveryTargets: Array.isArray(raw.discoveryTargets) ? raw.discoveryTargets : [],
     peers,
     tasks,
+    inboundTasks,
     summary: summarize(peers, tasks),
   };
 }
@@ -131,6 +140,12 @@ export async function POST(req: Request) {
           labels: Array.isArray(body.labels) ? body.labels : [],
           workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : "",
           ...(typeof body.pin === "string" && body.pin ? { pin: body.pin } : {}),
+        });
+        return ok(result);
+      }
+      case "fabric.cancelInbound": {
+        const result = await client.call("fabric.cancelInbound", {
+          taskId: String(body.taskId ?? ""),
         });
         return ok(result);
       }

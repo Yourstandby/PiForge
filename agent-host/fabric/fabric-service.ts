@@ -58,6 +58,8 @@ export interface FabricServiceOptions {
   now?: () => number;
   /** 有配对请求进来时通知本机 UI：面板从「4 秒轮询」变成「有人敲门立刻弹出来」。 */
   onPairRequestNotice?: (request: InboundPairRequest) => void;
+  /** 任务台账一有变化就通知本机 UI（出站 + 入站共用这一条通道）。 */
+  onTasksChanged?: () => void;
 }
 
 /** 未配对对端发来的配对请求（等本机用户点允许）。 */
@@ -190,6 +192,8 @@ export class FabricService {
       now: options.now,
       // 任务结束时主动推给发起方；没连上就返回 false（对方下次对账再收尾）。
       notify: (nodeId, frame) => this.listener?.publish(nodeId, frame) ?? false,
+      // 台账变化 → 面板立刻重拉。宿主侧再节流成一条事件广播。
+      ...(options.onTasksChanged ? { onTasksChanged: options.onTasksChanged } : {}),
     });
     if (options.labels) this.dispatcher.labels = options.labels;
   }
@@ -719,6 +723,7 @@ export class FabricService {
     peers: FabricPeer[];
     loads: ReturnType<FabricDispatcher["snapshot"]>["loads"];
     tasks: ReturnType<FabricDispatcher["snapshot"]>["tasks"];
+    inboundTasks: ReturnType<FabricDispatcher["snapshot"]>["inboundTasks"];
   } {
     const snap = this.dispatcher.snapshot();
     return {
@@ -734,6 +739,11 @@ export class FabricService {
 
   async dispatch(input: SubmitInput): Promise<Awaited<ReturnType<FabricDispatcher["submit"]>>> {
     return this.dispatcher.submit(input);
+  }
+
+  /** 本机用户掐掉一个正在替对端跑的入站任务（面板上的「中断」）。 */
+  cancelInbound(taskId: string): { cancelled: boolean } {
+    return this.dispatcher.cancelInbound(taskId);
   }
 
   /** 断线对账：重连后第一件事，先问对端干完没有，再谈重派。 */

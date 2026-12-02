@@ -554,6 +554,8 @@ export interface AgentHostMethods {
   };
   "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
+  /** 本机用户中断一个正在替对端跑的入站任务。 */
+  "fabric.cancelInbound": { params: { taskId: string }; result: Record<string, unknown> };
   "fleet.message": {
     params: { id: string; message: string };
     result: { ok: boolean; agent: HerdrAgentView; text: string };
@@ -791,6 +793,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.applyDiff",
   "fabric.reconcile",
   "fabric.sweep",
+  "fabric.cancelInbound",
   "sessions.locate",
   "sessions.state",
   "sessions.rename",

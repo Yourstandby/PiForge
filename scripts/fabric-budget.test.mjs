@@ -20,7 +20,10 @@ const FABRIC_DIR = path.join(repoRoot, "agent-host", "fabric");
 const CONTRACT_FILE = path.join(repoRoot, "contract", "domains", "fabric.ts");
 // 2026-02 提到 215KB：新增 firewall.ts（Windows 入站放行）约 12KB，
 // 再往下压只能砍注释——这条预算的目的是「别悄悄涨」，不是「削足适履」。
-const RUNTIME_BUDGET_BYTES = 215_000;
+// 2026-03 提到 220KB：派活结果卡片化 + 入站可见可中断（约 +10KB）。
+// 报告解析已挪去 agent-host/subagent-report.ts（它属于子 Agent 报告契约，不属于 Fabric），
+// 剩下涨的都是视图模型本身；同样不靠砍注释换绿灯。
+const RUNTIME_BUDGET_BYTES = 220_000;
 const TOTAL_BUDGET_BYTES = 420_000;
 
 function fabricFiles() {

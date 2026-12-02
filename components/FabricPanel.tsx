@@ -10,10 +10,16 @@
  * 所有业务判断（在线阈值、档位措辞、剩余时间）都在服务端的 fabric-view 里算好，
  * 这里只负责画 —— 组件自己再算一遍，就会和调度看到不一样的状态。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Pin, PinOff, RefreshCw, Radar, Trash2, Wifi, WifiOff, X } from "lucide-react";
 import { avatarForNodeId } from "../contract/fabric-avatar";
 import { useI18n } from "./I18nProvider";
+import {
+  FabricInboundCard,
+  FabricTaskCard,
+  type FabricInboundRow,
+  type FabricTaskRow,
+} from "./FabricTaskCard";
 import type { TranslationKey } from "../lib/i18n/dictionaries";
 
 interface PeerRow {
@@ -29,51 +35,15 @@ interface PeerRow {
   lastSeen: string;
 }
 
-/**
- * 进度是远端产生的：只在本地认识这个 code 时用本地语言渲染，
- * 不认识就退回远端那句兜底文案——总比显示空白强。
- */
-const PROGRESS_KEYS: Record<string, TranslationKey> = {
-  workspace_ready: "fabric.progress.workspace_ready",
-  session_started: "fabric.progress.session_started",
-  turn_start: "fabric.progress.turn_start",
-  turn_text: "fabric.progress.turn_text",
-  tool_running: "fabric.progress.tool_running",
-  tool_emit: "fabric.progress.tool_emit",
-  tool_done: "fabric.progress.tool_done",
-  tool_failed: "fabric.progress.tool_failed",
-  collecting: "fabric.progress.collecting",
+/** 默认展开几条：一整天的台账全铺开，会把「机器」那段挤到屏幕外。 */
+const TASK_PAGE = 5;
+
+const GROUP_KEYS: Record<FabricTaskRow["group"], TranslationKey> = {
+  attention: "fabric.groups.attention",
+  active: "fabric.groups.active",
+  ended: "fabric.groups.ended",
 };
 
-function progressText(
-  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
-  task: { progressCode: string; progressParams: Record<string, string | number> | null; progress: string },
-): string {
-  const key = PROGRESS_KEYS[task.progressCode];
-  if (!key) return task.progress;
-  const detailed =
-    task.progressCode === "tool_running" && task.progressParams?.detail
-      ? "fabric.progress.tool_running_detail"
-      : key;
-  return t(detailed as TranslationKey, task.progressParams ?? {});
-}
-
-interface TaskRow {
-  taskId: string;
-  shortPeerId: string;
-  state: string;
-  stateLabel: string;
-  deadlineLabel: string;
-  remainingMs: number | null;
-  overdue: boolean;
-  summary: string;
-  progress: string;
-  progressCode: string;
-  progressParams: Record<string, string | number> | null;
-  progressLabel: string;
-  files: string[];
-  updatedLabel: string;
-}
 
 interface PairRequestRow {
   nodeId: string;
@@ -102,7 +72,9 @@ interface FabricPayload {
   discoverable: boolean;
   discoveryTargets: string[];
   peers: PeerRow[];
-  tasks: TaskRow[];
+  tasks: FabricTaskRow[];
+  /** 本机正在替别人跑的任务：单独一段，和「我派的」不混。 */
+  inboundTasks: FabricInboundRow[];
   summary: { online: number; peers: number; running: number; needsAttention: number };
 }
 
@@ -159,15 +131,22 @@ export function FabricPanel() {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   /** 「手动填地址」默认收起；扫不到时就替用户展开。 */
   const [manualOpen, setManualOpen] = useState(false);
-  const [diff, setDiff] = useState<{ taskId: string; text: string; truncated: boolean } | null>(null);
-  const [diffError, setDiffError] = useState<string | null>(null);
-  const [applyState, setApplyState] = useState<{
-    taskId: string;
-    ready: boolean;
-    message: string;
-    files: string[];
-  } | null>(null);
+
   const scanStartedAt = useRef<number>(0);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+
+  /** 排序在视图模型里定死，这里只做截断与分组标题。 */
+  const visibleGroups = useMemo(() => {
+    const tasks = data?.tasks ?? [];
+    const limited = showAllTasks ? tasks : tasks.slice(0, TASK_PAGE);
+    const groups: { group: FabricTaskRow["group"]; rows: FabricTaskRow[] }[] = [];
+    for (const task of limited) {
+      const last = groups[groups.length - 1];
+      if (last && last.group === task.group) last.rows.push(task);
+      else groups.push({ group: task.group, rows: [task] });
+    }
+    return groups;
+  }, [data, showAllTasks]);
 
   const load = useCallback(async () => {
     try {
@@ -195,6 +174,18 @@ export function FabricPanel() {
     // 有人敲门要配对时后端会推 fleet.changed：收到就立刻刷新，不等轮询。
     if (typeof EventSource === "undefined") return;
     const source = new EventSource("/api/fleet/events");
+    const refresh = () => void load();
+    source.addEventListener("message", refresh);
+    return () => {
+      source.removeEventListener("message", refresh);
+      source.close();
+    };
+  }, [load]);
+
+  useEffect(() => {
+    // 台账一变就推 fabric.changed：点完「派出」，右侧立刻出现一行，不靠 15 秒轮询。
+    if (typeof EventSource === "undefined") return;
+    const source = new EventSource("/api/fabric/events");
     const refresh = () => void load();
     source.addEventListener("message", refresh);
     return () => {
@@ -716,175 +707,39 @@ export function FabricPanel() {
       ))}
 
       <section className="flex flex-col gap-1">
-        <span className="font-medium text-ink">{t("fabric.tasks")}</span>
+        <span className="font-medium text-ink">{t("fabric.inbound")}</span>
+        {data && data.inboundTasks.length === 0 && (
+          <p className="text-ink-muted">{t("fabric.inboundEmpty")}</p>
+        )}
+        {data?.inboundTasks.map((task) => (
+          <FabricInboundCard key={task.taskId} task={task} />
+        ))}
+      </section>
+
+      <section className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-ink">{t("fabric.tasks")}</span>
+          {data && data.tasks.length > TASK_PAGE && (
+            <button
+              type="button"
+              onClick={() => setShowAllTasks((current) => !current)}
+              className="ml-auto text-ink-muted hover:text-ink"
+            >
+              {showAllTasks
+                ? t("fabric.collapse")
+                : t("fabric.expandAll").replace("{n}", String(data.tasks.length))}
+            </button>
+          )}
+        </div>
         {data && data.tasks.length === 0 && <p className="text-ink-muted">{t("fabric.noTasks")}</p>}
-        {data?.tasks.map((task) => (
-          <div
-            key={task.taskId}
-            className="rounded border border-gray-200 px-2 py-1"
-            style={{ borderColor: task.overdue ? "#9A6B1F" : undefined }}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{task.stateLabel}</span>
-              <span className="text-ink-faint">#{task.taskId.slice(0, 8)}</span>
-              <span className="text-ink-muted">{t("fabric.peer")}: #{task.shortPeerId}</span>
-              <span className="text-ink-muted">{task.deadlineLabel}</span>
-              {task.overdue && <span className="text-[#9A6B1F]">{t("fabric.overdue")}</span>}
-              <span className="ml-auto text-ink-faint">{task.updatedLabel}</span>
-            </div>
-            {task.summary && <p className="mt-0.5 text-ink">{task.summary}</p>}
-            {task.progress && (
-              <p className="mt-0.5 text-ink-muted">
-                {t("fabric.progress")}: {progressText(t, task)}
-              </p>
-            )}
-            {task.files.length > 0 && <p className="mt-0.5 text-ink-muted">{task.files.join(", ")}</p>}
-            <div className="mt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setDiffError(null);
-                  setBusy(`diff:${task.taskId}`);
-                  void fetch("/api/fabric", {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({ action: "fabric.diff", taskId: task.taskId }),
-                  })
-                    .then(async (response) => {
-                      if (!response.ok) throw new Error(t("fabric.diffNone"));
-                      const payload = (await response.json()) as { text?: string; truncated?: boolean };
-                      setDiff({
-                        taskId: task.taskId,
-                        text: payload.text ?? "",
-                        truncated: payload.truncated === true,
-                      });
-                    })
-                    .catch((caught: unknown) => {
-                      setDiffError(caught instanceof Error ? caught.message : String(caught));
-                    })
-                    .finally(() => setBusy(null));
-                }}
-                disabled={busy !== null}
-                className="rounded border border-gray-200 px-1.5 py-0.5 text-ink-muted hover:bg-[#ECECEF] disabled:opacity-50"
-              >
-                {busy === `diff:${task.taskId}` ? t("fabric.diffLoading") : t("fabric.diff")}
-              </button>
-            </div>
-            {diffError && task.taskId === diff?.taskId && (
-              <p className="mt-0.5 text-[#9A6B1F]">{diffError}</p>
-            )}
-            {diff?.taskId === task.taskId && (
-              <div className="mt-1">
-                <div className="flex items-center gap-2">
-                  {diff.truncated && <span className="text-[#9A6B1F]">{t("fabric.diffTruncated")}</span>}
-                  <a
-                    href={`data:text/x-patch;charset=utf-8,${encodeURIComponent(diff.text)}`}
-                    download={`${task.taskId}.patch`}
-                    className="text-accent-strong underline"
-                  >
-                    {t("fabric.diffDownload")}
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setDiff(null)}
-                    className="ml-auto text-ink-faint hover:text-ink"
-                  >
-                    {t("fabric.diffClose")}
-                  </button>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => {
-                      setBusy(`apply:${task.taskId}`);
-                      setApplyState(null);
-                      void fetch("/api/fabric", {
-                        method: "POST",
-                        headers: { "content-type": "application/json" },
-                        body: JSON.stringify({
-                          action: "fabric.applyDiff",
-                          taskId: task.taskId,
-                          dryRun: true,
-                        }),
-                      })
-                        .then(async (response) => {
-                          const payload = (await response.json()) as {
-                            ok?: boolean;
-                            message?: string;
-                            files?: string[];
-                          };
-                          setApplyState({
-                            taskId: task.taskId,
-                            ready: payload.ok === true,
-                            message: payload.message ?? "",
-                            files: Array.isArray(payload.files) ? payload.files : [],
-                          });
-                        })
-                        .catch((caught: unknown) => {
-                          setApplyState({
-                            taskId: task.taskId,
-                            ready: false,
-                            message: caught instanceof Error ? caught.message : String(caught),
-                            files: [],
-                          });
-                        })
-                        .finally(() => setBusy(null));
-                    }}
-                    className="rounded border border-gray-200 px-1.5 py-0.5 text-ink-muted hover:bg-[#ECECEF] disabled:opacity-50"
-                  >
-                    {busy === `apply:${task.taskId}` ? t("fabric.applyChecking") : t("fabric.applyCheck")}
-                  </button>
-                  {applyState?.taskId === task.taskId && applyState.ready && (
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => {
-                        // 只有用户第二次点击才真正写仓库：这改的是本机文件。
-                        setBusy(`apply:${task.taskId}`);
-                        void fetch("/api/fabric", {
-                          method: "POST",
-                          headers: { "content-type": "application/json" },
-                          body: JSON.stringify({
-                            action: "fabric.applyDiff",
-                            taskId: task.taskId,
-                            dryRun: false,
-                          }),
-                        })
-                          .then(async (response) => {
-                            const payload = (await response.json()) as {
-                              ok?: boolean;
-                              message?: string;
-                              files?: string[];
-                            };
-                            setApplyState({
-                              taskId: task.taskId,
-                              ready: false,
-                              message: payload.message ?? "",
-                              files: Array.isArray(payload.files) ? payload.files : [],
-                            });
-                          })
-                          .finally(() => setBusy(null));
-                      }}
-                      className="rounded bg-accent px-1.5 py-0.5 text-white disabled:opacity-50"
-                    >
-                      {t("fabric.applyConfirm")}
-                    </button>
-                  )}
-                  {applyState?.taskId === task.taskId && applyState.message && (
-                    <span className="text-ink-muted">
-                      {applyState.message}
-                      {applyState.files.length > 0 && (
-                        <span className="text-ink-faint"> · {applyState.files.join(", ")}</span>
-                      )}
-                    </span>
-                  )}
-                </div>
-                <pre className="mt-1 max-h-64 overflow-auto rounded bg-[#F5F5F7] p-2 text-[11px] leading-4">
-                  {diff.text}
-                </pre>
-              </div>
-            )}
+        {visibleGroups.map(({ group, rows }) => (
+          <div key={group} className="flex flex-col gap-1">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+              {t(GROUP_KEYS[group])} · {rows.length}
+            </span>
+            {rows.map((task) => (
+              <FabricTaskCard key={task.taskId} task={task} />
+            ))}
           </div>
         ))}
       </section>

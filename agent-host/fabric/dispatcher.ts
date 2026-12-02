@@ -69,6 +69,8 @@ export interface FabricRemoteRunner {
     signal: AbortSignal;
     /** 真实进度：结构化 code + 参数 + 兜底文案，宿主按 2 秒节流再推给发起方。 */
     onProgress: (note: FabricProgressNote) => void;
+    /** 隔离工作区准备好的那一刻回报目录：B 侧面板要说清「到底在哪个目录干活」。 */
+    onWorkspace?: (cwd: string) => void;
   }): Promise<{
     summary: string;
     files?: string[];
@@ -94,6 +96,11 @@ export interface FabricDispatcherOptions {
   appVersion?: string;
   /** 任务结束时通知发起方（有常驻连接就推事件，没连上就靠它自己来对账）。 */
   notify?: (nodeId: string, frame: Record<string, unknown>) => boolean;
+  /**
+   * 台账有任何变化（派出 / 接收 / 终态 / 中断）就调一次。
+   * 面板靠它立刻重拉快照——之前只有 15 秒轮询，点完「派出」右侧面板要等十几秒才动。
+   */
+  onTasksChanged?: () => void;
 }
 
 export interface SubmitInput {
@@ -314,6 +321,7 @@ export class FabricDispatcher {
       peerId: peer.nodeId,
       deadlineClass: input.deadlineClass,
       workspaceHint: input.workspaceHint ?? "",
+      prompt: input.prompt,
       inputRef,
       now: this.now(),
     });
@@ -405,11 +413,39 @@ export class FabricDispatcher {
     return { lost, done };
   }
 
+  /** 台账变了就通知面板：这是「点完派出立刻有反应」的唯一来源。 */
+  private changed(): void {
+    try {
+      this.options.onTasksChanged?.();
+    } catch {
+      // 通知失败不能影响台账本身：面板退回轮询，任务照旧推进。
+    }
+  }
+
   /** 只允许把任务往前推：终态不可回退，也不会被迟到的 accepted/failed 覆盖。 */
   private advance(taskId: string, patch: Partial<TaskRecord> & { state?: TaskRecord["state"] }): void {
     const current = this.outbound.get(taskId);
     if (!current || isTerminalState(current.state)) return;
     this.outbound.update(taskId, patch, this.now());
+    this.changed();
+  }
+
+  /**
+   * 本机用户主动掐掉一个入站任务（面板上的「中断」）。
+   * 与对端发 task.cancel 走同一套收尾：先 abort，再把台账推到 cancelled。
+   */
+  cancelInbound(taskId: string): { cancelled: boolean } {
+    const controller = this.inflight.get(taskId);
+    if (controller) {
+      controller.abort();
+      this.inflight.delete(taskId);
+    }
+    const record = this.inbound.get(taskId);
+    if (record && !isTerminalState(record.state)) {
+      this.inbound.update(taskId, { state: "cancelled" }, this.now());
+      this.changed();
+    }
+    return { cancelled: Boolean(controller) };
   }
 
   private async pullResult(
@@ -458,6 +494,7 @@ export class FabricDispatcher {
         this.now(),
       );
       this.recordOutcome(taskId, true);
+      this.changed();
       return;
     }
     if (frame.type === "task_progress") {
@@ -479,6 +516,7 @@ export class FabricDispatcher {
         this.now(),
       );
       this.recordOutcome(taskId, false);
+      this.changed();
     }
   }
 
@@ -550,6 +588,7 @@ export class FabricDispatcher {
         const record = this.inbound.get(taskId);
         if (record && record.state !== "done") {
           this.inbound.update(taskId, { state: "cancelled" }, this.now());
+          this.changed();
         }
         return { cancelled: Boolean(controller) };
       }
@@ -591,9 +630,11 @@ export class FabricDispatcher {
       peerId: caller.nodeId,
       deadlineClass: deadlineClass as FabricDeadlineClass,
       workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
+      prompt,
       inputRef,
       now: this.now(),
     });
+    this.changed();
     const runner = this.options.runner;
     if (!runner) {
       this.inbound.update(taskId, { state: "failed", error: "E_UNSUPPORTED: no remote runner" }, this.now());
@@ -642,6 +683,10 @@ export class FabricDispatcher {
           input,
           signal: controller.signal,
           onProgress,
+          onWorkspace: (cwd) => {
+            this.inbound.update(taskId, { workspaceCwd: cwd }, this.now());
+            this.changed();
+          },
         });
         const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
         const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
@@ -752,7 +797,13 @@ export class FabricDispatcher {
   }
 
   /** 供 UI 展示：已配对机器 + 当前推断的负载。 */
-  snapshot(): { peers: FabricPeer[]; loads: PeerLoad[]; tasks: TaskRecord[] } {
+  snapshot(): {
+    peers: FabricPeer[];
+    loads: PeerLoad[];
+    tasks: TaskRecord[];
+    /** 入站台账：本机正在替别人跑的任务，面板单独一段展示。 */
+    inboundTasks: TaskRecord[];
+  } {
     const peers = listPeers(this.options.agentDir);
     const loads = [...this.loads.values()];
     // 常驻连接已经 online、但这一轮 peer.status 还没落地时先按链路状态给个在线：
@@ -770,7 +821,13 @@ export class FabricDispatcher {
         at: this.now(),
       });
     }
-    return { peers, loads, tasks: this.outbound.list() };
+    return {
+      peers,
+      loads,
+      tasks: this.outbound.list(),
+      // 入站任务单独给出去：面板要能回答「现在谁在动我的机器」。
+      inboundTasks: this.inbound.list(),
+    };
   }
 }
 

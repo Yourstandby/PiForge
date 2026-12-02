@@ -200,6 +200,10 @@ export interface TaskRecord {
   resultRef: ArtifactRef | null;
   diffRef: ArtifactRef | null;
   workspaceHint: string;
+  /** 派活时的原始文本：重派要拿同一句话再派一次，人也得看得出这活是什么。 */
+  prompt: string;
+  /** 干活方（B 侧）真正使用的隔离目录；发起方（A 侧）恒为空。 */
+  workspaceCwd: string;
   summary: string;
   /** 最近一次进度说明（running 期间有用；终态后保留最后一次）。 */
   progress: string;
@@ -297,6 +301,8 @@ function validate(record: unknown): TaskRecord {
     resultRef: isArtifactRef(record.resultRef) ? (record.resultRef as ArtifactRef) : null,
     diffRef: isArtifactRef(record.diffRef) ? (record.diffRef as ArtifactRef) : null,
     workspaceHint: typeof record.workspaceHint === "string" ? record.workspaceHint : "",
+    prompt: typeof record.prompt === "string" ? record.prompt.slice(0, 8_000) : "",
+    workspaceCwd: typeof record.workspaceCwd === "string" ? record.workspaceCwd : "",
     summary: typeof record.summary === "string" ? record.summary.slice(0, 2_000) : "",
     progress: typeof record.progress === "string" ? record.progress.slice(0, 200) : "",
     progressCode: typeof record.progressCode === "string" ? record.progressCode.slice(0, 40) : "",
@@ -332,6 +338,8 @@ export class TaskLedger {
     peerId: string;
     deadlineClass: FabricDeadlineClass;
     workspaceHint?: string;
+    prompt?: string;
+    workspaceCwd?: string;
     inputRef?: ArtifactRef | null;
     now?: number;
   }): TaskRecord {
@@ -353,6 +361,8 @@ export class TaskLedger {
       resultRef: null,
       diffRef: null,
       workspaceHint: input.workspaceHint ?? "",
+      prompt: (input.prompt ?? "").slice(0, 8_000),
+      workspaceCwd: input.workspaceCwd ?? "",
       summary: "",
       progress: "",
       progressCode: "",

@@ -92,6 +92,8 @@ export function createSubagentRunner(
         throw new Error("E_UNSUPPORTED: no workspace provider (remote task would run in the local cwd)");
       }
       const workspace = await prepare({ taskId: input.taskId, hint: input.workspaceHint });
+      // 目录先告诉本机面板：远程任务「在哪儿改东西」比「跑没跑完」更值得盯。
+      input.onWorkspace?.(workspace.cwd);
       input.onProgress(progressNote("workspace_ready", undefined, "已在隔离工作区就绪"));
       try {
         const task = [

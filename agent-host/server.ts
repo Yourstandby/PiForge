@@ -357,6 +357,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         wsServer.publish("fleet.changed", payload);
         log(`fabric pair request from ${request.name} (${request.nodeId}) sas=${request.sas}`);
       },
+      // 任务台账一变就推一条：面板从「15 秒轮询」变成「派出去立刻有一行」。
+      onTasksChanged: () => scheduleBroadcast("fabric"),
       runner: createSubagentRunner(agentDir, {
         // 远程任务在独立 git worktree 里跑（拿得到 diff），找不到仓库就退回普通目录；
         // 无论如何都不碰本机当前工作区。
@@ -635,6 +637,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     }
     if (topic === "fleet") {
       const payload: HostEventPayloads["fleet.changed"] = { agents: listHerdrAgents() };
+      for (const subscription of targets) sendEvent(subscription, topic, payload);
+      return;
+    }
+    if (topic === "fabric") {
+      // 只带时间戳：面板收到就重拉快照，视图模型不在两条通道里各算一份。
+      const payload: HostEventPayloads["fabric.changed"] = { at: Date.now() };
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
     }
@@ -1094,6 +1102,15 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           })
           .then((outcome) => result(state, frame.id, outcome))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.cancelInbound": {
+        const taskId = readString(params, "taskId");
+        if (!taskId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "taskId is required");
+          return;
+        }
+        result(state, frame.id, getFabric().cancelInbound(taskId));
         return;
       }
       case "fabric.pending": {
