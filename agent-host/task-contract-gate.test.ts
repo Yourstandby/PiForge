@@ -128,3 +128,18 @@ test("isGateEnabled 读取环境变量", () => {
   if (previous === undefined) delete process.env.PIFORGE_TASK_CONTRACT_GATE;
   else process.env.PIFORGE_TASK_CONTRACT_GATE = previous;
 });
+
+test("闸门关闭时：坏契约也放行，且根本不读盘", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-"));
+  const file = contractPathFor(cwd, "t1");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "{ nope", "utf8");
+
+  // 对照：开着就被拒
+  assert.equal(checkTaskContractGate({ cwd, taskId: "t1" }).code, "E_CONTRACT_JSON");
+
+  // 关闭：不读文件、不拒绝 —— 等价于「关闭后不会因为这个原因拦截 spawn」
+  const off = checkTaskContractGate({ cwd, taskId: "t1", gateEnabled: false });
+  assert.equal(off.ok, true);
+  assert.equal(off.read, false);
+});

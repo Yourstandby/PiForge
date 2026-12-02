@@ -132,6 +132,11 @@ export interface DesktopSettings {
    * 关掉时整个扩展不注册（工具 schema + 提示词一起消失）。改动从新会话起生效。
    */
   bgTaskEnabled?: boolean;
+  /**
+   * 任务契约闸门（默认开）：spawn 时要求 .pi/tasks/<taskId>/contract.json 自洽。
+   * 关掉后即使传了 taskId 也不校验 —— 只关掉这张闸门，越界红线（check-diff-scope）照旧生效。
+   */
+  taskContractGateEnabled?: boolean;
   /** 当前生效的场景档案（默认 normal）。 */
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
@@ -257,6 +262,10 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.bgTaskEnabled === "boolean") {
     result.bgTaskEnabled = obj.bgTaskEnabled;
   }
+  // 默认开：不写就是 undefined，读取侧按 true 处理。
+  if (typeof obj.taskContractGateEnabled === "boolean") {
+    result.taskContractGateEnabled = obj.taskContractGateEnabled;
+  }
   if (isSceneName(obj.activeScene)) result.activeScene = obj.activeScene;
   const sceneProfiles = mergeSceneProfiles(obj.sceneProfiles);
   if (sceneProfiles) result.sceneProfiles = sceneProfiles;
@@ -327,6 +336,7 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
     "handoffEnabled",
     "planProgressEnabled",
     "bgTaskEnabled",
+    "taskContractGateEnabled",
   ] as const) {
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       return `${key} must be a boolean`;

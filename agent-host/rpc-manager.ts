@@ -1543,7 +1543,9 @@ export async function startRpcSession(
         desktopFabricInlineExtension(),
         desktopHerdrInlineExtension(),
         desktopPluginInlineExtension(),
-        desktopOrchestratorInlineExtension(),
+        desktopOrchestratorInlineExtension({
+          isContractGateEnabled: () => desktop.taskContractGateEnabled !== false,
+        }),
         /** 必须最后加载：它要读前面各扩展登记的动作。 */
         desktopDomainInlineExtension(),
       ],

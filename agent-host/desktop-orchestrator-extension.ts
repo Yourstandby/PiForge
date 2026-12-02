@@ -94,7 +94,15 @@ export function mergeBackHint(task: {
   return lines.join("\n");
 }
 
-export function createDesktopOrchestratorFactory(): ExtensionFactory {
+export interface DesktopOrchestratorOptions {
+  /**
+   * 任务契约闸门开关（设置项 taskContractGateEnabled）。
+   * 返回 undefined 时回落到环境变量 PIFORGE_TASK_CONTRACT_GATE（逃生口，测试用）。
+   */
+  isContractGateEnabled?: () => boolean;
+}
+
+export function createDesktopOrchestratorFactory(options?: DesktopOrchestratorOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     registerDomainAction(pi, "orchestrator", "spawn", {
       name: ORCHESTRATOR_SPAWN_TOOL,
@@ -114,7 +122,11 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
       defaultActive: false,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
-          const gate = checkTaskContractGate({ cwd: ctx.cwd, taskId: params.taskId });
+          const gate = checkTaskContractGate({
+            cwd: ctx.cwd,
+            taskId: params.taskId,
+            gateEnabled: options?.isContractGateEnabled ? options.isContractGateEnabled() : undefined,
+          });
           if (!gate.ok) {
             throw new OrchestratorError("E_INVALID_PARAMS", "任务契约未通过检查 " + (gate.code || "") + " " + (gate.message || ""));
           }
@@ -212,9 +224,9 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
   };
 }
 
-export function desktopOrchestratorInlineExtension(): InlineExtension {
+export function desktopOrchestratorInlineExtension(options?: DesktopOrchestratorOptions): InlineExtension {
   return {
     name: "desktop-orchestrator",
-    factory: createDesktopOrchestratorFactory(),
+    factory: createDesktopOrchestratorFactory(options),
   };
 }
