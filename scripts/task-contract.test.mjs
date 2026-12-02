@@ -28,7 +28,7 @@ const rawContract = () => ({
   ],
   assumptions: [],
   budget: { ...DEFAULT_BUDGET },
-  stop: { replans: 0, workers: 2, failed: 0, tokensUsed: 0 },
+  stop: { workers: 2, failed: 0, tokensUsed: 0, usdSpent: 0 },
 });
 
 const load = (raw) => parseContract(JSON.stringify(raw), "test");
@@ -140,20 +140,26 @@ test("planMergeOrder 依赖优先，同层按 diff 行数升序", () => {
   assert.deepEqual(planMergeOrder(load(raw).slices).map((slice) => slice.id), ["w2", "w1"]);
 });
 
-test("evaluateStop 命中返工、失败率与预算", () => {
-  assert.equal(evaluateStop({ replans: STOP_LIMITS.replans }, DEFAULT_BUDGET).stop, true);
-  assert.equal(evaluateStop({ replans: 1 }, DEFAULT_BUDGET).stop, false);
+test("evaluateStop 只看失败率与绝对上限（基线倍数已删）", () => {
+  // 基线（"人工做同样的活花多少 token"）测不出来。留着倍数字段只会得到一个
+  // 永不触发的熔断器（3 × 0），所以这里直接钉死预算只有两个绝对字段。
+  assert.deepEqual(Object.keys(DEFAULT_BUDGET).sort(), ["tokenCap", "usdCap"]);
+  assert.equal(typeof STOP_LIMITS.replans, "undefined");
 
   const failure = evaluateStop({ workers: 4, failed: 2 }, DEFAULT_BUDGET);
   assert.equal(failure.stop, true);
   assert.match(failure.reasons.join(" "), /失败率/);
+  assert.equal(evaluateStop({ workers: 4, failed: 1 }, DEFAULT_BUDGET).stop, false);
 
-  const budget = { ...DEFAULT_BUDGET, baselineTokens: 1000 };
-  assert.equal(evaluateStop({ tokensUsed: 2600 }, budget).stop, false);
-  assert.equal(evaluateStop({ tokensUsed: 2600 }, budget).warnings.length, 1);
-  assert.equal(evaluateStop({ tokensUsed: 3100 }, budget).stop, true);
+  const budget = { tokenCap: 2500, usdCap: 0 };
+  assert.equal(evaluateStop({ tokensUsed: 2100 }, budget).stop, false);
+  assert.equal(evaluateStop({ tokensUsed: 2100 }, budget).warnings.length, 1);
+  assert.equal(evaluateStop({ tokensUsed: 2500 }, budget).stop, true);
 
-  const usd = evaluateStop({ usdSpent: 6 }, { ...DEFAULT_BUDGET, usdCap: 6 });
+  // 0 = 不设上限，不是"上限为零"
+  assert.equal(evaluateStop({ tokensUsed: 999999 }, DEFAULT_BUDGET).stop, false);
+
+  const usd = evaluateStop({ usdSpent: 6 }, { tokenCap: 0, usdCap: 6 });
   assert.equal(usd.stop, true);
 });
 

@@ -25,10 +25,24 @@ export const CONTRACT_MARKER = "<!-- 由 scripts/task-contract.mjs 从 contract.
 export const ASSUMPTION_LIMITS = { fatal: 0, local: 4 };
 
 /** 停手阈值：返工次数与切片失败比例。 */
-export const STOP_LIMITS = { replans: 2, failureRatio: 0.5 };
+/**
+ * 熔断阈值。
+ *
+ * 这里**只有**失败率："返工几次"那条已经删掉了 —— 它数的是次数，而次数区分不了
+ * "agent 不够努力"和"契约本身写错了"。后者重派一百次也是同一个错，正确的判据是
+ * **相同失败指纹连续出现**（见 agent-host/project-plan.ts 的 recordFailure）。
+ */
+export const STOP_LIMITS = { failureRatio: 0.5, warnRatio: 0.8 };
 
-/** 预算：相对单 agent 基线的倍数（软警告 / 硬熔断），另可给美元上限。 */
-export const DEFAULT_BUDGET = { softMultiple: 2.5, hardMultiple: 3, baselineTokens: 0, usdCap: 0 };
+/**
+ * 预算：**绝对上限**，0 = 不覆盖上一级的上限。
+ *
+ * 曾经有 softMultiple / hardMultiple / baselineTokens（相对"人工基线"的倍数）。
+ * 基线是"人工做同一件事花多少 token"—— 这个数测不出来，乘一个假数字只会得到一个
+ * 永不触发的熔断器（`3 × 0`）。项目级上限在 .pi/project.json 的 tokenCap，
+ * 这里的 budget 是单个任务的覆盖值。
+ */
+export const DEFAULT_BUDGET = { tokenCap: 0, usdCap: 0 };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const ASSUMPTION_KINDS = new Set(["verifiable", "local", "fatal"]);
@@ -106,7 +120,7 @@ export function parseContract(raw, source) {
     slices,
     assumptions,
     budget: { ...DEFAULT_BUDGET, ...(parsed.budget && typeof parsed.budget === "object" ? parsed.budget : {}) },
-    stop: { replans: 0, workers: slices.length, failed: 0, tokensUsed: 0, ...(parsed.stop && typeof parsed.stop === "object" ? parsed.stop : {}) },
+    stop: { workers: slices.length, failed: 0, tokensUsed: 0, usdSpent: 0, ...(parsed.stop && typeof parsed.stop === "object" ? parsed.stop : {}) },
     notes: String(parsed.notes || ""),
   };
 }
@@ -267,27 +281,25 @@ export function evaluateStop(stop, budget) {
   const limits = budget && typeof budget === "object" ? budget : {};
   const reasons = [];
   const warnings = [];
-  const replans = Number(state.replans || 0);
   const workers = Math.max(1, Number(state.workers || 0));
   const failed = Number(state.failed || 0);
   const tokensUsed = Number(state.tokensUsed || 0);
-  const baseline = Number(limits.baselineTokens || 0);
-  const soft = Number(limits.softMultiple || DEFAULT_BUDGET.softMultiple);
-  const hard = Number(limits.hardMultiple || DEFAULT_BUDGET.hardMultiple);
-  if (replans >= STOP_LIMITS.replans) {
-    reasons.push("返工已 " + replans + " 次（上限 " + STOP_LIMITS.replans + "）：再切大概率还是错，先问人");
-  }
+  const usdSpent = Number(state.usdSpent || 0);
+  const tokenCap = Number(limits.tokenCap || 0);
+  const usdCap = Number(limits.usdCap || 0);
+
   const ratio = failed / workers;
   if (ratio >= STOP_LIMITS.failureRatio) {
     reasons.push("切片失败率 " + Math.round(ratio * 100) + "% ≥ " + Math.round(STOP_LIMITS.failureRatio * 100) + "%：问题在切分或环境，不是 brief");
   }
-  if (baseline > 0 && tokensUsed > 0) {
-    const multiple = tokensUsed / baseline;
-    if (multiple >= hard) reasons.push("token 已用 " + multiple.toFixed(2) + "x 基线（硬熔断 " + hard + "x）");
-    else if (multiple >= soft) warnings.push("token 已用 " + multiple.toFixed(2) + "x 基线（软警告 " + soft + "x）");
+  if (tokenCap > 0) {
+    if (tokensUsed >= tokenCap) reasons.push("token 已达上限 " + tokensUsed + "/" + tokenCap);
+    else if (tokensUsed >= tokenCap * STOP_LIMITS.warnRatio) {
+      warnings.push("token 已用 " + tokensUsed + "/" + tokenCap + "（已过 " + Math.round(STOP_LIMITS.warnRatio * 100) + "%）");
+    }
   }
-  if (Number(limits.usdCap) > 0 && Number(state.usdSpent || 0) >= Number(limits.usdCap)) {
-    reasons.push("费用已达上限 " + limits.usdCap + " 美元");
+  if (usdCap > 0 && usdSpent >= usdCap) {
+    reasons.push("费用已达上限 " + usdCap + " 美元");
   }
   return { stop: reasons.length > 0, reasons, warnings };
 }
@@ -348,8 +360,8 @@ export const EXAMPLE_CONTRACT = {
     },
   ],
   assumptions: [{ kind: "verifiable", text: "预览组件已有现成的 props 契约", verifiedBy: "grep props components/preview/" }],
-  budget: { ...DEFAULT_BUDGET, baselineTokens: 60000, usdCap: 6 },
-  stop: { replans: 0, workers: 2, failed: 0, tokensUsed: 0 },
+  budget: { ...DEFAULT_BUDGET, tokenCap: 120000, usdCap: 6 },
+  stop: { workers: 2, failed: 0, tokensUsed: 0, usdSpent: 0 },
 };
 
 function main() {

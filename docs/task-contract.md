@@ -63,8 +63,8 @@ Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移�
 | requirement | 否 | 需求原文。写验收标准，不写实现方案 |
 | slices[] | 是 | 切片数组，见下 |
 | assumptions[] | 否 | 假设清单，分级见下 |
-| budget | 否 | softMultiple / hardMultiple / baselineTokens / usdCap |
-| stop | 否 | replans / workers / failed / tokensUsed / usdSpent |
+| budget | 否 | tokenCap / usdCap，**绝对值**；0 = 不覆盖 .pi/project.json 的上限 |
+| stop | 否 | workers / failed / tokensUsed / usdSpent |
 | integrationBranch | 否 | 默认 integration/<taskId> |
 
 每个切片：
@@ -103,13 +103,18 @@ Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移�
 
 | 条件 | 阈值 | 动作 |
 | --- | --- | --- |
-| 返工 replans | ≥2 | 停，问人 |
 | 失败比例 failed/workers | ≥50% | 停，问题在切分或环境 |
-| token | 软 2.5x / 硬 3x 基线 | 软警告 / 硬熔断 |
+| token | tokenCap 的 80% / 100% | 软警告 / 硬熔断 |
 | 费用 usdSpent | ≥usdCap | 停 |
+| 相同失败指纹连续 2 次 | ≥2 | 停，判据或契约有问题 |
+
+**没有"返工 N 次"这一条**：它数的是次数，区分不了"agent 不够努力"和"契约本身写错了"，
+而后者重派一百次也是同一个错。真正的判据是**相同失败指纹连续出现**——
+指纹由失败用例名 + 规范化输出机器生成（见 `agent-host/verify-runner.ts`），禁 LLM 摘要：
+让模型总结失败原因的话，两次相同的失败会得到两段不同的文字，这条刹车永远触发不了。
 
 熔断后**停在 integration 分支上，不回滚**：已花掉的 token 是沉没成本，留一个八成的分支让人
-接手远便宜于从零重来。同一份 brief 不许重试 —— 同 brief 同模型同文件，失败是确定性的。
+接手远便宜于从零重来。
 
 ## 合流
 
