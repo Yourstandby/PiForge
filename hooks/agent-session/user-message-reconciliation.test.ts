@@ -145,3 +145,57 @@ test("the same text sent again much later is a real new message, not a duplicate
   const afterWindow = planCanonicalUserMessage([earlier] as AgentMessage[], late, null);
   assert.equal(afterWindow.appended, true, "超过对账窗口的另一轮必须新增气泡");
 });
+
+test("reload + id-tagged echo (the real regression) still leaves one bubble", () => {
+  // 真实时序：乐观气泡进界面 → 新会话首发触发会话重载（id 被洗掉）→ 回显带 Host 的
+  // clientMessageId 到达。三条路径都指向「替换」，任何一条失手就是两条「你」。
+  const optimistic: UserMessage = {
+    role: "user",
+    content: [{ type: "text", text: "这个是什么? 简答" }],
+    timestamp: 1_000,
+    clientMessageId: "client-echo",
+    deliveryState: "pending",
+  };
+  const reloaded: UserMessage = {
+    role: "user",
+    content: [{ type: "text", text: "这个是什么? 简答" }],
+    timestamp: 1_200,
+  };
+  const canonical: UserMessage = {
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text: "这个是什么? 简答\n\n[Image: original 2798x1800, displayed at 2000x1287. Multiply coordinates by 1.40 to map to original image.]",
+      },
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "AAA" },
+      },
+    ],
+    timestamp: 1_400,
+    clientMessageId: "client-echo",
+  };
+
+  const beforeReload = planCanonicalUserMessage(
+    [optimistic] as AgentMessage[],
+    canonical,
+    "client-echo"
+  );
+  assert.equal(beforeReload.messages.length, 1);
+
+  const afterReload = planCanonicalUserMessage(
+    [reloaded] as AgentMessage[],
+    canonical,
+    "client-echo"
+  );
+  assert.equal(afterReload.messages.length, 1, "重载后回显也只能有一条");
+  assert.equal(afterReload.replaced, true);
+});
+
+test("a replayed echo (reconnect replay buffer) is idempotent", () => {
+  const canonical: UserMessage = { role: "user", content: "继续", timestamp: 1_000 };
+  const merged = planCanonicalUserMessage([], canonical, "client-x").messages;
+  const replayed = planCanonicalUserMessage(merged, canonical, "client-x");
+  assert.equal(replayed.messages.length, 1);
+});
