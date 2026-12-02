@@ -39,8 +39,27 @@ export interface SkillStatsFile {
 }
 
 export interface SkillReadEvent {
+  kind: "read";
   name: string;
+  /** 产生这次读取的 worker/任务 id；空串表示普通会话。 */
+  task: string;
+  /** 读取发生时的仓库根，用于按项目过滤全局日志。 */
+  cwd: string;
   at: number;
+}
+
+export interface SkillOutcomeEvent {
+  kind: "outcome";
+  task: string;
+  cwd: string;
+  ok: boolean;
+  at: number;
+}
+
+export type SkillLogEvent = SkillReadEvent | SkillOutcomeEvent;
+
+function normalizeCwd(value: unknown): string {
+  return String(value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 export interface SkillMeta {
@@ -81,19 +100,27 @@ export function skillNameFromPath(target: unknown): string | null {
 }
 
 /**
- * 解析 append-only 读日志（每行一个 {name, at}）。
- * 坏行直接跳过 —— 这是统计，不值得为一行坏数据让面板报错。
+ * 解析 append-only 统计日志（每行一个事件）。
+ * 缺 kind 的旧行按 read 处理；坏行直接跳过 —— 这是统计，不值得为一行坏数据让面板报错。
  */
-export function parseReadLog(raw: string | null | undefined): SkillReadEvent[] {
-  const events: SkillReadEvent[] = [];
+export function parseSkillLog(raw: string | null | undefined): SkillLogEvent[] {
+  const events: SkillLogEvent[] = [];
   for (const line of String(raw ?? "").split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
-      const parsed = JSON.parse(trimmed) as { name?: unknown; at?: unknown };
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const at = toCount(parsed.at);
+      const cwd = String(parsed.cwd ?? "");
+      const task = String(parsed.task ?? "");
+      if (parsed.kind === "outcome") {
+        if (!task) continue;
+        events.push({ kind: "outcome", task, cwd, ok: parsed.ok === true, at });
+        continue;
+      }
       const name = String(parsed.name ?? "").trim();
       if (!name) continue;
-      events.push({ name, at: toCount(parsed.at) });
+      events.push({ kind: "read", name, task, cwd, at });
     } catch {
       continue;
     }
@@ -102,19 +129,50 @@ export function parseReadLog(raw: string | null | undefined): SkillReadEvent[] {
 }
 
 /**
- * 聚合读日志。返回的 SkillStat 只含读侧事实：uses / failures 需要任务结果归因，
- * 不由这里编造（宁可显示 0/7 也不要假装 3/7）。
+ * 聚合读 + 归因。
+ *
+ * 归因规则：同一次任务（task id 相同）里被读过的 skill，在该任务的 outcome 上各记一次
+ * 使用；outcome.ok 为 false 记一次失败。同一任务读同一个 skill 多次只算一次使用
+ * （读三遍不说明它有用，只说明它难读）。
+ *
+ * 没有 outcome 的读取只累计 reads —— 宁可在 UI 上显示 0/7，也不假装 3/7。
  */
-export function aggregateReads(events: SkillReadEvent[]): SkillStatsFile {
+export function aggregateUsage(events: SkillLogEvent[], options: { cwd?: string } = {}): SkillStatsFile {
+  const target = options.cwd ? normalizeCwd(options.cwd) : "";
+  const scoped = target
+    ? events.filter((event) => !event.cwd || normalizeCwd(event.cwd) === target)
+    : events;
+
   const skills: Record<string, SkillStat> = {};
-  for (const event of events) {
+  const byTask = new Map<string, string[]>();
+  for (const event of scoped) {
+    if (event.kind !== "read") continue;
     const current = skills[event.name] ?? EMPTY_SKILL_STAT;
     skills[event.name] = {
       ...current,
       reads: current.reads + 1,
       lastReadAt: Math.max(current.lastReadAt, event.at),
     };
+    if (event.task) {
+      const names = byTask.get(event.task) ?? [];
+      if (!names.includes(event.name)) names.push(event.name);
+      byTask.set(event.task, names);
+    }
   }
+
+  for (const event of scoped) {
+    if (event.kind !== "outcome") continue;
+    for (const name of byTask.get(event.task) ?? []) {
+      const current = skills[name] ?? EMPTY_SKILL_STAT;
+      skills[name] = {
+        ...current,
+        uses: current.uses + 1,
+        failures: current.failures + (event.ok ? 0 : 1),
+        lastOutcomeAt: Math.max(current.lastOutcomeAt, event.at),
+      };
+    }
+  }
+
   return { version: 1, skills };
 }
 

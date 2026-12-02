@@ -1,44 +1,43 @@
 /**
  * Skill 读统计：只记「.pi/skills/<name>/SKILL.md 被 read 过」这一个客观事实。
  *
- * 为什么不记「生效」：读一次不等于起作用，归因需要任务结果（闸门是否通过），
- * 那部分由 orchestrator 完成后写入。这里宁可显示 0/7，也不编造 3/7。
+ * 为什么不在这里记「生效」：读一次不等于起作用。归因需要任务结果，由 orchestrator
+ * 在 worker 收尾时同一条日志里追加 outcome 事件（见 skill-stats-store.ts）。
  *
- * 写盘用 append-only 的 jsonl，不做读-改-写 —— 多个 worker 并发时不会互相覆盖。
+ * task / cwd 从 orchestrator 注入的环境变量取，这样 worker 在 worktree 里跑也能
+ * 把事件归到正确的主仓库上。
  */
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { skillNameFromPath } from "../lib/skill-health.ts";
+import { appendSkillRead } from "./skill-stats-store.ts";
 
-export const SKILL_READ_LOG = join(".pi", "skill-reads.jsonl");
+export const SKILL_READ_LOG = "skill-reads.jsonl";
 
 export interface SkillStatsRecorder {
-  record: (name: string, at: number) => void;
+  record: (name: string) => void;
 }
 
 export function createSkillStatsRecorder(options?: {
+  task?: string;
   cwd?: string;
   now?: () => number;
+  logPath?: string;
 }): SkillStatsRecorder {
-  const cwd = options?.cwd ?? process.cwd();
+  const task = options?.task ?? process.env.PIFORGE_TASK_ID ?? "";
+  const cwd = options?.cwd ?? process.env.PIFORGE_TASK_CWD ?? process.cwd();
   const now = options?.now ?? (() => Date.now());
-  const file = join(cwd, SKILL_READ_LOG);
   return {
-    record(name: string, at: number) {
-      try {
-        mkdirSync(dirname(file), { recursive: true });
-        appendFileSync(file, JSON.stringify({ name, at: at || now() }) + "\n", "utf8");
-      } catch {
-        // 统计失败不该影响工具调用本身。
-      }
+    record(name: string) {
+      appendSkillRead({ name, task, cwd, at: now(), ...(options?.logPath ? { logPath: options.logPath } : {}) });
     },
   };
 }
 
 export function createDesktopSkillStatsFactory(options?: {
+  task?: string;
   cwd?: string;
   now?: () => number;
+  logPath?: string;
   recorder?: SkillStatsRecorder;
 }): ExtensionFactory {
   const recorder = options?.recorder ?? createSkillStatsRecorder(options);
@@ -48,7 +47,7 @@ export function createDesktopSkillStatsFactory(options?: {
       const args = event.args as { path?: unknown } | undefined;
       const name = skillNameFromPath(args?.path);
       if (!name) return;
-      recorder.record(name, options?.now ? options.now() : Date.now());
+      recorder.record(name);
     });
   };
 }

@@ -6,11 +6,11 @@ import { DefaultResourceLoader, getAgentDir, parseFrontmatter } from "@earendil-
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 import { writeFileAtomic } from "../../../lib/atomic-write.ts";
 import {
-  aggregateReads,
+  aggregateUsage,
   checkSkillAdmission,
   classifySkillHealth,
   formatUsage,
-  parseReadLog,
+  parseSkillLog,
   type SkillStat,
 } from "../../../lib/skill-health.ts";
 
@@ -86,13 +86,14 @@ const READ_LOG_TAIL_LINES = 5000;
 function loadSkillStats(cwd: string): Record<string, SkillStat> {
   const raw = (() => {
     try {
-      return readFileSync(join(cwd, ".pi", "skill-reads.jsonl"), "utf8");
+      // 用户级日志：worker 在 worktree 里跑，写项目内会随 worktree 一起消失。
+      return readFileSync(join(getAgentDir(), "skill-reads.jsonl"), "utf8");
     } catch {
       return "";
     }
   })();
   const tail = raw.split("\n").slice(-READ_LOG_TAIL_LINES).join("\n");
-  return aggregateReads(parseReadLog(tail)).skills;
+  return aggregateUsage(parseSkillLog(tail), { cwd }).skills;
 }
 
 function buildSkillHealth(skill: RawSkill, cwd: string, stats: Record<string, SkillStat>): SkillHealthDto {

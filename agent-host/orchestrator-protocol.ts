@@ -10,6 +10,8 @@ export interface OrchestratorWorkerConfig {
   name: string;
   task: string;
   cwd: string;
+  /** 发起 spawn 的仓库根；统计归因与日志过滤都按它。 */
+  parentCwd?: string;
   parentSessionId: string;
   parentTaskId: string | null;
   provider?: string;

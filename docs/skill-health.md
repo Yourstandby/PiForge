@@ -29,15 +29,23 @@ token 上升 + 模型选错率上升。所以每个 skill 都要能被淘汰。
 
 ## 数据从哪来
 
-只有一个 append-only 日志：\`.pi/skill-reads.jsonl\`，每行 \`{name, at}\`。
+一个 append-only 日志：`<agentDir>/skill-reads.jsonl`（**用户级**，不是项目内 —— worker 在
+worktree 里跑，写项目内会随 worktree 一起被清掉）。两种事件：
 
-- 写入：\`agent-host/desktop-skill-stats-extension.ts\` 监听 \`tool_execution_start\`，
-  只认 \`read\` 且路径匹配 \`.pi/skills/<name>/SKILL.md\`
-- 不做读-改-写，多 worker 并发不会互相覆盖
-- 面板读时只取尾部 5000 行
+    {"kind":"read","name":"w1-audit","task":"<worker id>","cwd":"<repo>","at":...}
+    {"kind":"outcome","task":"<worker id>","cwd":"<repo>","ok":true,"at":...}
 
-**只记「被读」，不记「生效」。** 读一次不等于起作用；归因需要任务结果（闸门是否通过），
-那部分还没接。所以现在显示 \`0/7\` 而不是假装 \`3/7\` —— 这个诚实的缺口比漂亮的假数字有用。
+- read：`desktop-skill-stats-extension.ts` 监听 `tool_execution_start`，只认 `read` 且路径
+  匹配 `.pi/skills/<name>/SKILL.md`。task / cwd 来自 orchestrator 注入的
+  `PIFORGE_TASK_ID` / `PIFORGE_TASK_CWD`，worker 在 worktree 里读的 skill 也能归到主仓库。
+- outcome：worker 收尾时由 `orchestrator.ts` 的 `finish()` 追加，`ok = 任务成功 && 验证通过`。
+- 两条都只追加、不做读-改-写：worker 与 Host 是两个进程，读改写会互相覆盖。
+
+归因规则（`aggregateUsage`）：同一 task 里被读过的 skill，在该 task 的 outcome 上各记一次
+使用；`ok:false` 记一次失败。同一任务把同一个 skill 读三遍只算一次使用 —— 读三遍不说明
+它有用，只说明它难读。没有 outcome 的读取只累计 reads。
+
+面板读日志时取尾部 5000 行，并按主仓库 cwd 过滤。
 
 ## 在哪里看
 

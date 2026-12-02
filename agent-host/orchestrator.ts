@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "./sdk-adapter.ts";
+import { appendSkillOutcome } from "./skill-stats-store.ts";
 import type {
   OrchestratorSpawnInput,
   OrchestratorTaskView,
@@ -192,6 +193,16 @@ function finish(record: TaskRecord, message: Extract<OrchestratorWorkerMessage, 
   } else if (!isTerminalStatus(record.view.status)) {
     setStatus(record, "exited");
   }
+  try {
+    // 归因：这次任务读过的 skill，按「任务是否真的通过」记一次成/败。
+    appendSkillOutcome({
+      task: record.view.id,
+      cwd: record.view.repoRoot ?? "",
+      ok: Boolean(message.ok && message.verification.verified),
+    });
+  } catch {
+    // 统计失败不该影响收尾。
+  }
   pruneFinished();
   notify(record);
 }
@@ -216,6 +227,9 @@ function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchH
         // behave as Node for the worker entry (same contract as the Host).
         ELECTRON_RUN_AS_NODE: "1",
         PIFORGE_ORCHESTRATOR_CONFIG_PATH: configPath,
+        // 让 worker 侧的 skill 读统计能归到正确的任务与主仓库。
+        PIFORGE_TASK_ID: config.taskId,
+        PIFORGE_TASK_CWD: config.parentCwd ?? config.cwd,
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -345,6 +359,7 @@ export async function spawnOrchestratorTask(
     const config: OrchestratorWorkerConfig = {
       version: 1,
       taskId: id,
+      parentCwd: input.cwd,
       name: record.view.name,
       task: record.view.task,
       cwd: record.view.cwd,

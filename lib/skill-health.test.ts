@@ -6,12 +6,12 @@ import {
   DESCRIPTION_MAX_CHARS,
   EMPTY_SKILL_STAT,
   SUSPECT_MIN_USES,
-  aggregateReads,
+  aggregateUsage,
   checkSkillAdmission,
   classifySkillHealth,
   extractReferencedPaths,
   formatUsage,
-  parseReadLog,
+  parseSkillLog,
   skillNameFromPath,
 } from "./skill-health.ts";
 
@@ -25,25 +25,62 @@ test("skillNameFromPath 只认 .pi/skills/<name>/SKILL.md", () => {
   assert.equal(skillNameFromPath(undefined), null);
 });
 
-test("parseReadLog 跳过坏行，保留好行", () => {
-  const raw = ['{"name":"a","at":10}', "", "not json", '{"name":""}', '{"name":"b","at":20}'].join("\n");
-  assert.deepEqual(parseReadLog(raw), [
-    { name: "a", at: 10 },
-    { name: "b", at: 20 },
+test("parseSkillLog 跳过坏行，缺 kind 的旧行按 read 处理", () => {
+  const raw = ['{"name":"a","at":10}', "", "not json", '{"name":""}', '{"name":"b","task":"t1","cwd":"/repo","at":20}'].join("\n");
+  assert.deepEqual(parseSkillLog(raw), [
+    { kind: "read", name: "a", task: "", cwd: "", at: 10 },
+    { kind: "read", name: "b", task: "t1", cwd: "/repo", at: 20 },
   ]);
-  assert.deepEqual(parseReadLog(null), []);
+  assert.deepEqual(parseSkillLog(null), []);
 });
 
-test("aggregateReads 只统计读侧事实，不编造 uses", () => {
-  const stats = aggregateReads([
-    { name: "a", at: 10 },
-    { name: "a", at: 30 },
-    { name: "b", at: 5 },
+test("parseSkillLog 解析 outcome，缺 task 的 outcome 丢弃", () => {
+  const raw = [
+    '{"kind":"outcome","task":"t1","cwd":"/repo","ok":true,"at":20}',
+    '{"kind":"outcome","cwd":"/repo","ok":true,"at":21}',
+  ].join("\n");
+  assert.deepEqual(parseSkillLog(raw), [{ kind: "outcome", task: "t1", cwd: "/repo", ok: true, at: 20 }]);
+});
+
+test("aggregateUsage 没有 outcome 时只统计读侧，不编造 uses", () => {
+  const stats = aggregateUsage([
+    { kind: "read", name: "a", task: "", cwd: "", at: 10 },
+    { kind: "read", name: "a", task: "", cwd: "", at: 30 },
+    { kind: "read", name: "b", task: "", cwd: "", at: 5 },
   ]);
   assert.equal(stats.skills.a.reads, 2);
   assert.equal(stats.skills.a.lastReadAt, 30);
   assert.equal(stats.skills.a.uses, 0);
   assert.equal(stats.skills.b.reads, 1);
+});
+
+test("aggregateUsage 按 task 归因：读过的 skill 记一次使用，失败记失败", () => {
+  const stats = aggregateUsage([
+    { kind: "read", name: "a", task: "t1", cwd: "/repo", at: 10 },
+    { kind: "read", name: "a", task: "t1", cwd: "/repo", at: 11 },
+    { kind: "read", name: "b", task: "t1", cwd: "/repo", at: 12 },
+    { kind: "outcome", task: "t1", cwd: "/repo", ok: false, at: 20 },
+    { kind: "read", name: "c", task: "t2", cwd: "/repo", at: 30 },
+    { kind: "outcome", task: "t2", cwd: "/repo", ok: true, at: 40 },
+  ]);
+  assert.equal(stats.skills.a.reads, 2);
+  assert.equal(stats.skills.a.uses, 1, "同一任务读多次只算一次使用");
+  assert.equal(stats.skills.a.failures, 1);
+  assert.equal(stats.skills.b.failures, 1);
+  assert.equal(stats.skills.c.uses, 1);
+  assert.equal(stats.skills.c.failures, 0);
+});
+
+test("aggregateUsage 按 cwd 过滤，空 cwd 视为通用记录", () => {
+  const stats = aggregateUsage(
+    [
+      { kind: "read", name: "a", task: "", cwd: "/repo/one", at: 10 },
+      { kind: "read", name: "b", task: "", cwd: "/repo/two", at: 10 },
+      { kind: "read", name: "c", task: "", cwd: "", at: 10 },
+    ],
+    { cwd: "/repo/ONE" },
+  );
+  assert.deepEqual(Object.keys(stats.skills).sort(), ["a", "c"]);
 });
 
 test("extractReferencedPaths 保守提取，不把 1/2 当路径", () => {
