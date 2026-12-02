@@ -26,6 +26,8 @@ import { ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { desktopApprovalInlineExtension, type AgentModeRef } from "./desktop-approval-extension.ts";
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
+import { resolveAgentRuntimeId } from "../lib/agent-runtimes.ts";
+import { RuntimeNotWiredError } from "./runtimes/agent-runtime.ts";
 import { resolveContextFilesEnabled, resolveHandoffEnabled } from "../lib/project-settings.ts";
 import { buildHandoffBlock } from "../lib/handoff.ts";
 import { desktopRuntimeTools } from "./desktop-runtime-tools.ts";
@@ -1447,6 +1449,20 @@ export async function startRpcSession(
     } = await import("./sdk-adapter.ts");
     const agentDir = getAgentDir();
     const desktop = readDesktopSettings(agentDir);
+    /**
+     * 底座闸门：设置里选了 rpi 就明确失败。
+     *
+     * rpi 的 JSONL 桥（agent-host/runtimes/）已经能跑通 prompt / abort / 事件，
+     * 但把整条会话链路（扩展绑定、缓存预热、压缩、看门狗）接到它上面是独立的一步。
+     * 在那之前静默用 pi 跑，会让人以为"切换生效了"—— 宁可直接报错。
+     */
+    const requestedRuntime = resolveAgentRuntimeId(desktop.agentRuntime);
+    if (requestedRuntime !== "pi") {
+      throw new RuntimeNotWiredError(
+        requestedRuntime,
+        "会话链路仍由 pi 驱动，请先在设置里切回 Pi 底座",
+      );
+    }
     /**
      * 按需域：环境变量 > 设置项 `onDemandDomains` > 默认（shell）。
      * 解析结果写进 domain-tools 的运行期状态，声明/合成/棘轮都用同一份。

@@ -15,7 +15,10 @@ import {
   describeRpiError,
   isRpiResponseFrame,
   parseRpiFrame,
+  readRpiHandshake,
   type RpiEventFrame,
+  type RpiHandshake,
+  type RpiReadyFrame,
 } from "./rpi-protocol.ts";
 
 export class RpiClientError extends Error {
@@ -73,6 +76,7 @@ export class RpiClient {
   private readonly listeners = new Set<(frame: RpiEventFrame) => void>();
   private nextId = 1;
   private stderrLines: string[] = [];
+  private readyFrameValue: RpiReadyFrame | null = null;
   private readySettled = false;
   private readyWaiter: { resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null =
     null;
@@ -93,11 +97,22 @@ export class RpiClient {
     return this.child !== null;
   }
 
+  /** 上游 ready 帧（含 supportedCommands/Events）；未就绪时为 null。 */
+  get readyFrame(): RpiReadyFrame | null {
+    return this.readyFrameValue;
+  }
+
+  /** ready 帧解析出的能力快照；未就绪时为 null。 */
+  get handshake(): RpiHandshake | null {
+    return this.readyFrameValue ? readRpiHandshake(this.readyFrameValue) : null;
+  }
+
   async start(): Promise<void> {
     if (this.child) return;
     const spawnImpl = this.options.spawnImpl ?? (spawn as unknown as RpiSpawn);
     const args = [...(this.options.args ?? RPI_MODE_RPC_ARGS)];
     this.stderrLines = [];
+    this.readyFrameValue = null;
     this.readySettled = false;
     const child = spawnImpl(this.options.command, args, {
       cwd: this.options.cwd,
@@ -171,6 +186,8 @@ export class RpiClient {
     const frame = parseRpiFrame(line);
     if (!frame) return;
     if (frame.type === "ready") {
+      // RpiEventFrame 的 type 是宽 string，这里的窄化靠显式构造而不是类型守卫。
+      this.readyFrameValue = { ...frame, type: "ready" } as RpiReadyFrame;
       this.settleReady();
       return;
     }

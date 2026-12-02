@@ -5,22 +5,41 @@
  * 当前版本只负责「选谁」与「谁可选」。宁可先交付一个诚实的注册表，也不要
  * 半接的运行时让会话在某些路径上悄悄走错底座。
  */
-import {
-  AGENT_RUNTIME_IDS,
-  DEFAULT_AGENT_RUNTIME,
-  isAgentRuntimeId,
-  type AgentRuntimeId,
-  type AgentRuntimeStatus,
-} from "../../lib/agent-runtimes.ts";
+import { AGENT_RUNTIME_IDS, type AgentRuntimeId, type AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
 import { probeRpiRuntime, type ProbeRpiOptions } from "./availability.ts";
+import { createPiRuntimeHost } from "./pi-runtime.ts";
+import { createRpiRuntimeHost } from "./rpi-runtime.ts";
 
 export { RpiClient, RpiClientError } from "./rpi-client.ts";
+export { RpiRuntimeHost, createRpiRuntimeHost, readSessionIdFromState } from "./rpi-runtime.ts";
+export { PiRuntimeHost, createPiRuntimeHost } from "./pi-runtime.ts";
+export * from "./agent-runtime.ts";
 export * from "./rpi-protocol.ts";
 
-/** 设置里那个字段 → 合法 id；非法/缺失一律回落默认。 */
-export function resolveAgentRuntimeId(raw: unknown): AgentRuntimeId {
-  return isAgentRuntimeId(raw) ? raw : DEFAULT_AGENT_RUNTIME;
+/**
+ * 按 id 造底座。pi 需要调用方注入会话工厂（它没有独立进程），
+ * rpi 需要二进制路径 —— 两边都没有"零参数就能用"的形态，就显式要。
+ */
+export interface AgentRuntimeFactoryOptions {
+  piCreateSession?: (sessionId?: string) => Promise<{ session: { sessionId?: string; [key: string]: unknown }; realSessionId?: string }>;
+  rpiBinaryPath?: string | null;
+  cwd: string;
 }
+
+export function createAgentRuntimeHost(
+  id: AgentRuntimeId,
+  options: AgentRuntimeFactoryOptions,
+): import("./agent-runtime.ts").AgentRuntimeHost {
+  if (id === "pi") {
+    if (!options.piCreateSession) throw new Error("pi 底座需要 piCreateSession 工厂");
+    return createPiRuntimeHost({ createSession: options.piCreateSession });
+  }
+  if (!options.rpiBinaryPath) throw new Error("rpi 底座需要二进制路径（先跑 probeRpiRuntime）");
+  return createRpiRuntimeHost({ binaryPath: options.rpiBinaryPath, cwd: options.cwd });
+}
+
+/** 已在纯数据层定义（rpc-manager 也用它，不必拖上进程模块），这里只转出。 */
+export { resolveAgentRuntimeId } from "../../lib/agent-runtimes.ts";
 
 /** pi 走进程内 SDK，没有独立二进制，版本跟随桌面自身（/api/settings 里有）。 */
 export function piRuntimeStatus(): AgentRuntimeStatus {

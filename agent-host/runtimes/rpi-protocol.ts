@@ -31,7 +31,13 @@ export interface RpiResponseFrame {
   type: "response";
   id: number | string | null;
   status: "ok" | "error";
+  /** 上游会带命令名回显，排障时能直接看出是哪条命令的响应。 */
+  command?: string | null;
+  /** 新字段；老客户端只看 status。两者不一致时以 status 为准。 */
+  success?: boolean;
   result?: unknown;
+  /** 与 result 同值，为兼容老客户端保留。 */
+  data?: unknown;
   error?: unknown;
 }
 
@@ -76,12 +82,54 @@ export function parseRpiFrame(line: string, maxBytes: number = RPI_MAX_FRAME_BYT
       type: "response",
       id,
       status: frame.status === "error" ? "error" : "ok",
-      result: frame.result,
+      command: typeof frame.command === "string" ? frame.command : null,
+      success: typeof frame.success === "boolean" ? frame.success : undefined,
+      result: frame.result ?? frame.data,
+      data: frame.data,
       error: frame.error,
     };
   }
   if (frame.type === "ready") return { ...frame, type: "ready" } as RpiReadyFrame;
   return frame as RpiEventFrame;
+}
+
+/** ready 帧自报的能力：比硬编码的基线版本更能说明"这台 rpi 会什么"。 */
+export interface RpiHandshake {
+  /** 上游自报兼容的 Pi 基线；缺省回落 RPI_PI_BASELINE。 */
+  piBaseline: string;
+  supportedCommands: string[];
+  supportedEvents: string[];
+}
+
+export function readRpiHandshake(frame: RpiReadyFrame): RpiHandshake {
+  const commands = Array.isArray(frame.supportedCommands)
+    ? frame.supportedCommands.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const events = Array.isArray(frame.supportedEvents)
+    ? frame.supportedEvents.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const baseline =
+    typeof frame.piCompatibilityTarget === "string" && frame.piCompatibilityTarget.trim()
+      ? frame.piCompatibilityTarget
+      : RPI_PI_BASELINE;
+  return { piBaseline: baseline, supportedCommands: commands, supportedEvents: events };
+}
+
+/**
+ * 从 `message_update` 帧里取文本增量。
+ *
+ * 上游把增量放在 `assistantMessageEvent`（`{type:"text_delta",delta}`），
+ * 同时为方便单层解析在帧顶层重复一份 `eventType`/`delta`。两个位置都认，
+ * 非文本增量（thinking、tool 参数）返回 null —— 交给调用方按 type 分流。
+ */
+export function readTextDelta(frame: RpiEventFrame): string | null {
+  const inner = frame.assistantMessageEvent;
+  if (inner && typeof inner === "object") {
+    const record = inner as Record<string, unknown>;
+    if (record.type === "text_delta" && typeof record.delta === "string") return record.delta;
+  }
+  if (frame.eventType === "text_delta" && typeof frame.delta === "string") return frame.delta;
+  return null;
 }
 
 /** 把上游的 error 字段压成一句人能看懂的失败原因。 */

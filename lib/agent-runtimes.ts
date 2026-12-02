@@ -20,6 +20,11 @@ export function isAgentRuntimeId(value: unknown): value is AgentRuntimeId {
   return value === "pi" || value === "rpi";
 }
 
+/** 设置里那个字段 → 合法 id；非法/缺失一律回落默认。纯函数，前后端都能用。 */
+export function resolveAgentRuntimeId(raw: unknown): AgentRuntimeId {
+  return isAgentRuntimeId(raw) ? raw : DEFAULT_AGENT_RUNTIME;
+}
+
 /** 某个底座当前的可用性快照（/api/runtimes 的返回单元）。 */
 export interface AgentRuntimeStatus {
   id: AgentRuntimeId;
