@@ -83,5 +83,32 @@ npm run setup:hooks    # 每个 clone 一次：git config core.hooksPath .githoo
 | `--no-record` | 不写 `docs/measurements/verify-trend.csv` |
 | `PIFORGE_TEST_CONCURRENCY` | 测试并发度，默认 4（Windows 上更高的并发会让 process-tree 这类用例偶发超时） |
 
+## 9. 子 agent 默认不给 shell（命令执行边界）
+
+`orchestrator_spawn` 的 `allowBash` **缺省关闭**：`agent-host/orchestrator-worker.ts` 的
+`resolveWorkerTools(allowBash)` 只在显式 `true` 时把 bash 交给 worker。这不是偏好，别顺手打开。
+
+原因：**worktree 是工作目录，不是沙箱**。一旦开 bash，`cd ..`、绝对路径、`git -C <主仓库>`、
+符号链接都能写到 worktree 之外；这些改动不进 worker 分支，`orchestrator merge` 时完全不可见，
+也不会出现在 report 里。同一个 worktree 跟主仓库共享 `.git`，`reset --hard` / `clean -xdf` /
+`stash` / 改 hooks 都能反噬主线。
+
+默认流程（三条，别省）：
+
+1. `orchestrator_spawn` 不开 `allowBash` → worker 只产出文件改动；
+2. 主会话进该 worktree 跑 `npm run verify -- --changed`（改到类型/公共接口再升档）；
+3. 绿了才 `orchestrator merge`。
+
+只有「worker 必须自己跑测试或构建」才开 `allowBash`，且必须同时满足：
+
+- 契约已过 `npm run task:check`，路径与其他 worker 不相交（见本文 §1）；
+- 简报里写明：只允许 worktree 内的相对路径，禁止 `../`、绝对路径、任何 `git` 写操作、安装依赖；
+- 禁止读 `~/.ssh`、`~/.aws` 与密钥类环境变量，禁止对外发请求；
+- 开之前 `git status --short` 存快照，跑完逐条对比；worktree 外出现任何改动 → 判定污染，
+  先查清再合并，不要「先合了再说」。
+
+需要真隔离（执行不可信代码、跑第三方依赖）时才上容器：worker 在容器内跑，**不挂 `.git`**，
+产物用 `git diff > x.patch` 导出，回主会话 `git apply`。否则「共享仓库」会把隔离抵消掉。
+
 `--changed` 的测试选择分三档降级：同名同目录 test → 同目录全部 test → 反向引用（git grep）命中的 test。
 宁可多跑几个，也不出现「绿了但没测」。

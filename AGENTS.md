@@ -90,6 +90,6 @@ PiForge 是 Pi Coding Agent 的 Windows 桌面端，对标
 ## 并行会话与子 agent
 
 - 验证入口 `npm run verify`（`--changed` 默认，`--full` 为闸门）。派活契约、路径所有权、
-  `PIFORGE_BUILD_TAG` 并行构建、堆上限约定全部在 `docs/parallel-agents.md` 与 `CONTRIBUTING.md`。
+  `PIFORGE_BUILD_TAG` 并行构建、堆上限、子 agent 默认无 shell（§9）全部在 `docs/parallel-agents.md` 与 `CONTRIBUTING.md`。
 - 本文件会进系统提示（吃 token 预算）：**细节不要写在这里**，只留指针。
 - ci.yml 的 lint/tsc/test 只有一处，改动去 `scripts/lib/verify-steps.mjs`。
