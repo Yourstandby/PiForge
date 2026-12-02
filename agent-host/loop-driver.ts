@@ -30,6 +30,7 @@ import {
   type RetryMode,
 } from "./project-plan.ts";
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
+import { checkVerifyPolicy } from "./verify-policy.ts";
 import { applyVerifyOutcome, runVerify, type CommandRunner } from "./verify-runner.ts";
 
 /** 一次派活的结果。verify 不在这里判定 —— worker 说干完了不算数。 */
@@ -73,6 +74,7 @@ export type LoopEvent =
   | { type: "dispatch-failed"; taskId: string; crashed: boolean; reason: string }
   | { type: "verify"; taskId: string; ok: boolean; fingerprint: string; commands: number }
   | { type: "no-verify-commands"; taskId: string; reason: string }
+  | { type: "preflight-failed"; taskId: string; reason: string }
   | { type: "split"; taskId: string; children: string[] }
   | { type: "split-failed"; taskId: string; reason: string }
   | { type: "stop"; decision: TickDecision["kind"]; detail: string };
@@ -287,6 +289,41 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       const current = plan.nodes.find((item) => item.taskId === taskId);
       if (!current) continue;
 
+      // **派活前**先确认这活有可执行的判据。
+      // 跑完一整个 worker 才发现 verify 命令根本不许自动跑，等于白烧一轮 —— 而且烧在
+      // 最贵的那一步。契约缺 verify / 用了 npm run dev 这类命令，在这里就停下，
+      // 一个 worker 都不派。
+      const commands = deps.verifyCommands
+        ? await deps.verifyCommands(taskId)
+        : loadTaskVerifyCommands(deps.cwd, taskId);
+      if (!commands.ok) {
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: "", code: commands.code, reason: commands.reason },
+          }).plan,
+        );
+        emit({ type: "no-verify-commands", taskId, reason: commands.reason });
+        continue;
+      }
+      const policy = checkVerifyPolicy(commands.commands);
+      if (!policy.ok) {
+        const first = policy.rejections[0];
+        const reason = policy.rejections
+          .map((item) => `${item.code} ${item.command || "(空)"}：${item.reason}`)
+          .join("；");
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: first?.command ?? "", code: first?.code ?? "E_NOT_WHITELISTED", reason },
+          }).plan,
+        );
+        emit({ type: "preflight-failed", taskId, reason });
+        continue;
+      }
+
       // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
       const retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
 
@@ -313,20 +350,6 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const failed = recordFailure(plan, taskId, `dispatch:${tailOf(reason)}`);
         plan = save(failed.plan);
         emit({ type: "dispatch-failed", taskId, crashed: false, reason });
-        continue;
-      }
-
-      const commands = deps.verifyCommands
-        ? await deps.verifyCommands(taskId)
-        : loadTaskVerifyCommands(deps.cwd, taskId);
-      if (!commands.ok) {
-        const applied = applyVerifyOutcome(plan, taskId, {
-          ok: false,
-          fingerprint: "",
-          rejected: { command: "", code: commands.code, reason: commands.reason },
-        });
-        plan = save(applied.plan);
-        emit({ type: "no-verify-commands", taskId, reason: commands.reason });
         continue;
       }
 

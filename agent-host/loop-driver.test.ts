@@ -112,7 +112,8 @@ test("没有契约 = 没有判据：blocked 且不扣 attempt，loop 因此停�
     // 不许把"没判据"当成"完成"悄悄跳过 —— 那正是 97% 完成的假项目。
     assert.equal(result.outcome, "stalled");
     assert.equal(result.plan?.nodes[0]?.status, "blocked");
-    assert.equal(result.plan?.nodes[0]?.attempt, 1, "契约问题不该消耗 attempt");
+    // attempt 停在 0：这活压根没跑过。派活前就被拦下，不浪费一个 worker。
+    assert.equal(result.plan?.nodes[0]?.attempt, 0, "契约问题不该消耗 attempt");
     assert.ok((result.plan?.nodes[0]?.blockedReason ?? "").includes("E_CONTRACT_MISSING"));
     assert.ok(result.detail.includes("a"));
     assert.ok(result.events.some((event) => event.type === "no-verify-commands"));
@@ -219,6 +220,29 @@ test("一直同一个错 -> blocked -> 自动拆一次 -> 子任务过了就继�
     assert.deepEqual(byId.get("a")?.splitInto, ["a1", "a2"]);
     assert.equal(byId.get("a1")?.status, "verified");
     assert.equal(byId.get("a2")?.status, "verified");
+  });
+});
+
+test("判据不可自动执行：派活前就拦住，一个 worker 都不白烧", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["npm run dev"]); // E_INTERACTIVE
+    let dispatched = 0;
+    const result = await runLoop({
+      cwd,
+      dispatch: async () => {
+        dispatched += 1;
+        return { ok: true, tokensUsed: 999 };
+      },
+      run: greenRun,
+    });
+    assert.equal(dispatched, 0, "命令本身不合法，跑 worker 是纯浪费");
+    assert.equal(result.outcome, "stalled");
+    assert.equal(result.plan?.nodes[0]?.status, "blocked");
+    assert.equal(result.plan?.nodes[0]?.attempt, 0, "从没跑过，attempt 停在 0");
+    assert.ok((result.plan?.nodes[0]?.blockedReason ?? "").includes("E_INTERACTIVE"));
+    assert.ok(result.events.some((event) => event.type === "preflight-failed"));
+    assert.equal(result.plan?.usage["a"], undefined, "没派活就不该有消耗记录");
   });
 });
 
