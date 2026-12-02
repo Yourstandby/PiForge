@@ -14,6 +14,7 @@ import type {
 } from "./sdk-adapter.ts";
 import {
   listOrchestratorTasks,
+  matchesWorkerId,
   mergeBackOrchestratorTask,
   spawnOrchestratorTask,
   OrchestratorError,
@@ -54,6 +55,7 @@ const MergeParams = Type.Object({
 });
 
 const StatusParams = Type.Object({
+  /** worker 的 id 或 name 都可以；两边都认。 */
   id: Type.Optional(Type.String({ description: "Only return this worker id." })),
 });
 
@@ -173,7 +175,7 @@ export function createDesktopOrchestratorFactory(options?: DesktopOrchestratorOp
       parameters: StatusParams,
       defaultActive: false,
       async execute(_toolCallId, params) {
-        const tasks = listOrchestratorTasks().filter((task) => !params.id || task.id === params.id);
+        const tasks = listOrchestratorTasks().filter((task) => !params.id || matchesWorkerId(task, params.id));
         if (tasks.length === 0) {
           return {
             content: [{ type: "text" as const, text: params.id ? `No worker ${params.id}` : "No orchestration workers." }],

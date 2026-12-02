@@ -26,6 +26,7 @@ import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import type { ManagedProcessStatus } from "../contract/domains/processes.ts";
 import { withGitWorktree, type GitWorktreeResult } from "../lib/git-worktree.ts";
 import { addAllowedRoot, authorizePath } from "./allowed-roots.ts";
+import { existsSync, symlinkSync } from "node:fs";
 import { assertTransition, isTerminalStatus, statusAfterExit } from "./process-state.ts";
 import { terminateProcessTree } from "./process-killer.ts";
 import type {
@@ -125,6 +126,41 @@ function snapshotView(record: TaskRecord): OrchestratorTaskView {
   };
 }
 
+/**
+ * 把主仓库的 node_modules 链进 worktree（零拷贝）。
+ *
+ * 不这么做，worktree 里跑 pre-commit 钩子必然失败（缺 minimatch 之类），worker 只能
+ * --no-verify 提交 —— 提交闸门被环境废掉，而 worker 还会把「我绕过了」写成一条漂亮的
+ * 偏差说明。npm ci 要几分钟且每个 worktree 一份，链接是唯一现实的选择。
+ *
+ * 已知副作用：worker 在 worktree 里跑 npm install 会写进主仓库的 node_modules。
+ * 这是有意的取舍 —— 比静默丢掉提交闸门好。
+ */
+export function linkDependenciesIntoWorktree(worktreeCwd: string, repoRoot: string): void {
+  const source = join(repoRoot, "node_modules");
+  const target = join(worktreeCwd, "node_modules");
+  if (!existsSync(source) || existsSync(target)) return;
+  try {
+    symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    // 链接失败不该让 worker 起不来：报告里会显示钩子失败，人能判断。
+  }
+}
+
+/** worker 的 id 是随机 uuid，人给的是 name —— 两边都认。 */
+export function matchesWorkerId(view: { id: string; name: string }, idOrName: string): boolean {
+  return view.id === idOrName || view.name === idOrName;
+}
+
+function findRecord(idOrName: string): TaskRecord | undefined {
+  const byId = records.get(idOrName);
+  if (byId) return byId;
+  for (const record of records.values()) {
+    if (record.view.name === idOrName) return record;
+  }
+  return undefined;
+}
+
 export function listOrchestratorTasks(): OrchestratorTaskView[] {
   return [...records.values()]
     .map(snapshotView)
@@ -132,7 +168,7 @@ export function listOrchestratorTasks(): OrchestratorTaskView[] {
 }
 
 export function getOrchestratorTask(id: string): OrchestratorTaskView | null {
-  const record = records.get(id);
+  const record = findRecord(id);
   return record ? snapshotView(record) : null;
 }
 
@@ -349,6 +385,7 @@ export async function spawnOrchestratorTask(
       },
       (worktree) => {
         addAllowedRoot(worktree.cwd);
+        linkDependenciesIntoWorktree(worktree.cwd, worktree.repoRoot);
         record.view.cwd = worktree.cwd;
         record.view.branchName = worktree.branchName;
         record.view.repoRoot = worktree.repoRoot;
@@ -454,7 +491,7 @@ export async function mergeBackOrchestratorTask(
   id: string,
   deps: { git?: GitRunner } = {},
 ): Promise<MergeBackResult> {
-  const record = records.get(id);
+  const record = findRecord(id);
   if (!record) throw new OrchestratorError("E_INVALID_PARAMS", `unknown worker: ${id}`);
   if (!isTerminalStatus(record.view.status)) {
     throw new OrchestratorError(
@@ -492,7 +529,7 @@ export async function mergeBackOrchestratorTask(
 }
 
 export async function stopOrchestratorTask(id: string): Promise<boolean> {
-  const record = records.get(id);
+  const record = findRecord(id);
   if (!record) return false;
   if (isTerminalStatus(record.view.status)) return false;
   if (record.view.status === "starting" || record.view.status === "running") {
