@@ -1,0 +1,519 @@
+/**
+ * loop 的 IO 层 —— 把纯决策核心（`decideTick`）接到磁盘和 worker 上。
+ *
+ * 三条纪律，都是前面设计里定死的东西：
+ *
+ * 1. **单写者**。这个模块是 `.pi/project.json` 唯一的写者，所以不需要锁；反过来，
+ *    它不可重入 —— 同时跑两个 `runLoop` 会互相把对方的 running 节点当成崩溃。
+ *
+ * 2. **状态先落盘再干活**。`markRunning` 之后立刻 save，然后才 await dispatch。
+ *    反过来的话，worker 跑到一半驱动崩了，重启后看到一个 pending 节点，会当它从没跑过
+ *    再派一次 —— 白烧一轮，而且工作树里已经有一半改动了。
+ *
+ * 3. **崩溃恢复是"发现"不是"杀"**。启动时看到 running 节点，说明上一个驱动死在半路；
+ *    按 Q7 记 `crashes`（**不扣 attempt**，归因在宿主不在 worker），不动工作树。
+ *    真 worker 的存活判定属于 TaskRecord 那一层（lease 用 `progressAt`），这里不重复实现。
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  loadProjectPlan,
+  markRunning,
+  recordCrash,
+  recordFailure,
+  recordUsage,
+  retryModeFor,
+  saveProjectPlan,
+  splitNode,
+  type PlanNode,
+  type ProjectPlan,
+  type RetryMode,
+} from "./project-plan.ts";
+import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
+import { MAX_REMEMBERED_FAILURES, type FailureNote } from "./worker-task-text.ts";
+import { checkVerifyPolicy } from "./verify-policy.ts";
+import { applyVerifyOutcome, runVerify, type CommandRunner, type VerifyRunResult } from "./verify-runner.ts";
+
+/** 一次派活的结果。verify 不在这里判定 —— worker 说干完了不算数。 */
+export interface DispatchResult {
+  /** worker 有没有正常交接（不是"活干对了"）。 */
+  ok: boolean;
+  /** 本轮 token 消耗：Q6 定的计量表，算在任务头上。 */
+  tokensUsed?: number;
+  usdSpent?: number;
+  /** 宿主进程崩了。归因不在 worker，所以不扣 attempt。 */
+  crashed?: boolean;
+  error?: string;
+}
+
+/**
+ * 派活时带给 worker 的上下文。
+ *
+ * `failures` 是重派能不能收敛的全部依据：机器指纹（判"是不是同一个错"）+
+ * 原始输出尾部（判"错在哪一行"）。少了后者，重派就退化成再抽一次卡。
+ */
+export interface DispatchContext {
+  retryMode: RetryMode | null;
+  failures: readonly FailureNote[];
+}
+
+export interface SplitRequest {
+  node: PlanNode;
+  reason: string;
+}
+
+export interface LoopDriverDeps {
+  cwd: string;
+  /** 派活。真实现走 orchestrator worker，测试注入假的。 */
+  dispatch: (node: PlanNode, context: DispatchContext) => Promise<DispatchResult>;
+  /** 契约里的验收命令。不给就意味这个任务没有判据，直接 blocked。 */
+  verifyCommands?: (taskId: string) => Promise<VerifyCommandsResult>;
+  /** 让 planner 把 blocked 任务拆成两个更小的。返回 null = 拆不动，转 stalled。 */
+  split?: (request: SplitRequest) => Promise<Array<{ taskId: string }> | null>;
+  /**
+   * 项目级验收：**唯一允许跑全量的地方**（Q2）。
+   *
+   * 每条切片都绿不代表合起来能跑 —— 两片各自通过、合到一起类型冲突，是并行切片
+   * 最典型的翻车方式。所以 `complete` 之前最后一道闸门就是它，跑在 integration
+   * 工作树上。计划里声明了却没接线时**不算完成**：声明了不执行，比没声明更糟。
+   */
+  integrationVerify?: (commands: readonly string[]) => Promise<VerifyRunResult>;
+  run?: CommandRunner;
+  timeoutMs?: number;
+  maxParallel?: number;
+  maxTicks?: number;
+  /** 计划文件所在仓库根。默认 deps.cwd。 */
+  planRoot?: string;
+  now?: () => number;
+  onEvent?: (event: LoopEvent) => void;
+}
+
+export type LoopEvent =
+  | { type: "recovered"; taskId: string; crashes: number; blocked: boolean }
+  | { type: "dispatch"; taskId: string; attempt: number; retryMode: RetryMode | null }
+  | { type: "dispatch-failed"; taskId: string; crashed: boolean; reason: string }
+  | { type: "verify"; taskId: string; ok: boolean; fingerprint: string; commands: number }
+  | { type: "no-verify-commands"; taskId: string; reason: string }
+  | { type: "preflight-failed"; taskId: string; reason: string }
+  | { type: "split"; taskId: string; children: string[] }
+  | { type: "split-failed"; taskId: string; reason: string }
+  // integration-verify-failed 不是 tick 的决定，而是合流后闸门的结论，但它和
+  // 其他"为什么停下"一样要出现在同一份事件流里。
+  | { type: "stop"; decision: TickDecision["kind"] | "integration-verify-failed"; detail: string };
+
+export type VerifyCommandsResult =
+  | { ok: true; commands: string[] }
+  | { ok: false; code: string; reason: string };
+
+export interface LoopRunResult {
+  /** 没有计划 / 计划不可用时为 null —— 不伪造一个空计划骗调用方。 */
+  plan: ProjectPlan | null;
+  ticks: number;
+  outcome:
+    | "complete"
+    | "integration-verify-failed"
+    | "stalled"
+    | "budget-exhausted"
+    | "no-plan"
+    | "plan-invalid"
+    | "max-ticks";
+  /** 停下时给人和给主脑看的一句话。 */
+  detail: string;
+  events: LoopEvent[];
+  summary: PlanSummary;
+}
+
+/**
+ * 从契约里取这个任务的验收命令。
+ *
+ * 一个任务的所有切片都必须绿 —— 所以这里是**并集**，不是"任一片绿"。
+ * 少了这一条，一个任务只要有一片过就能签收，等于把 Q1 的机器验收又打开一个后门。
+ */
+export interface TaskContractOk {
+  ok: true;
+  /** 所有切片 brief 拼成的派活说明（派活文本的正文）。 */
+  brief: string;
+  /** 所有切片 verify 的**并集**：任务全绿才算完成。 */
+  commands: string[];
+  sliceCount: number;
+}
+
+export interface TaskContractFail {
+  ok: false;
+  code: string;
+  reason: string;
+}
+
+export type TaskContractSummary = TaskContractOk | TaskContractFail;
+
+/**
+ * 读一个任务的契约摘要。
+ *
+ * 一个任务的所有切片都必须绿 —— 所以 verify 是**并集**，不是"任一片绿"。
+ * 少了这一条，一个任务只要有一片过就能签收，等于把机器验收又打开一个后门。
+ */
+export function loadTaskContract(cwd: string, taskId: string): TaskContractSummary {
+  const file = join(cwd, ".pi", "tasks", taskId, "contract.json");
+  if (!existsSync(file)) {
+    return { ok: false, code: "E_CONTRACT_MISSING", reason: `没有契约：${file}` };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    return { ok: false, code: "E_CONTRACT_JSON", reason: `契约不是合法 JSON：${String(error)}` };
+  }
+
+  const slices = (parsed as { slices?: unknown })?.slices;
+  if (!Array.isArray(slices) || slices.length === 0) {
+    return { ok: false, code: "E_NO_SLICES", reason: "契约里没有切片，无法判定完成" };
+  }
+
+  const commands: string[] = [];
+  const briefs: string[] = [];
+  for (const slice of slices) {
+    const entry = (slice ?? {}) as { id?: unknown; verify?: unknown; brief?: unknown };
+    const sliceId = String(entry.id ?? "?");
+    const verify = entry.verify;
+    if (!Array.isArray(verify) || verify.length === 0) {
+      return { ok: false, code: "E_VERIFY_EMPTY", reason: `切片 ${sliceId} 没有验收命令` };
+    }
+    for (const item of verify) {
+      const command = typeof item === "string" ? item.trim() : "";
+      if (command) commands.push(command);
+    }
+    const brief = typeof entry.brief === "string" ? entry.brief.trim() : "";
+    if (brief) briefs.push(`[${sliceId}] ${brief}`);
+  }
+
+  if (commands.length === 0) {
+    return { ok: false, code: "E_VERIFY_EMPTY", reason: "契约里没有任何验收命令" };
+  }
+
+  return {
+    ok: true,
+    brief: briefs.length > 0 ? briefs.join("\n\n") : "",
+    commands,
+    sliceCount: slices.length,
+  };
+}
+
+export function loadTaskVerifyCommands(cwd: string, taskId: string): VerifyCommandsResult {
+  const summary = loadTaskContract(cwd, taskId);
+  return summary.ok
+    ? { ok: true, commands: summary.commands }
+    : { ok: false, code: summary.code, reason: summary.reason };
+}
+
+/**
+ * 合流后的整体验收。返回 null = 通过，否则返回"为什么不算完成"。
+ *
+ * 三条都要挡：
+ *   1. 计划声明了 integrationVerify 但调用方没接线 —— 声明不执行比不声明更糟；
+ *   2. 命令本身不合规（这里是唯一允许 `--full` 的地方，scope 传 integration）；
+ *   3. 真的跑红了。
+ */
+async function runIntegrationVerify(plan: ProjectPlan, deps: LoopDriverDeps): Promise<string | null> {
+  const commands = plan.integrationVerify;
+  if (commands.length === 0) return null;
+
+  if (!deps.integrationVerify) {
+    return `计划声明了 ${commands.length} 条 integrationVerify，但没有接线，无法确认整体没被破坏`;
+  }
+
+  const policy = checkVerifyPolicy(commands, "integration");
+  if (!policy.ok) {
+    const first = policy.rejections[0];
+    return `integrationVerify 命令不合规（${first?.code ?? "E_NOT_WHITELISTED"}）：${first?.reason ?? ""}`;
+  }
+
+  const verdict = await deps.integrationVerify(commands);
+  if (verdict.ok) return null;
+  const failing = verdict.outcomes.find((outcome) => (outcome.exitCode ?? 1) !== 0 || outcome.timedOut);
+  return `合流后整体验收失败（指纹 ${verdict.fingerprint}）${
+    failing ? `：\`${failing.command}\` 退出码 ${String(failing.exitCode)}` : ""
+  }`;
+}
+
+function tailOf(text: string, limit = 120): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= limit ? flat : `…${flat.slice(-limit)}`;
+}
+
+/**
+ * 跑一个 loop 直到它停。
+ *
+ * 停下只有四种正当理由：complete / stalled / budget-exhausted / no-plan。
+ * `max-ticks` 是安全阀——它一旦触发就说明决策机有环，属于 bug 而不是正常结局。
+ */
+export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
+  const planRoot = deps.planRoot ?? deps.cwd;
+  const now = deps.now ?? (() => Date.now());
+  const maxTicks = Math.max(1, deps.maxTicks ?? 100);
+  const events: LoopEvent[] = [];
+  const emit = (event: LoopEvent) => {
+    events.push(event);
+    deps.onEvent?.(event);
+  };
+  const save = (plan: ProjectPlan): ProjectPlan => saveProjectPlan(planRoot, plan, now());
+
+  const loaded = loadProjectPlan(planRoot);
+  if (loaded === null) {
+    return {
+      plan: null,
+      ticks: 0,
+      outcome: "no-plan",
+      detail: `没有 ${join(".pi", "project.json")}：连计划都没有，不知道要干什么`,
+      events,
+      summary: { total: 0, verified: 0, pending: 0, running: 0, blocked: 0, split: 0, tokens: 0, usd: 0 },
+    };
+  }
+  if (!loaded.ok) {
+    return {
+      plan: null,
+      ticks: 0,
+      outcome: "plan-invalid",
+      detail: `计划不可用：${loaded.errors.map((error) => `[${error.code}] ${error.message}`).join("；")}`,
+      events,
+      summary: { total: 0, verified: 0, pending: 0, running: 0, blocked: 0, split: 0, tokens: 0, usd: 0 },
+    };
+  }
+
+  let plan = loaded.plan;
+
+  // 每个任务最近几次失败的原文。只在内存里：崩溃后重派会丢掉旧输出，
+  // 但 attempt 计数和指纹都在计划文件里有，闸门本身不受影响。
+  const failuresByTask = new Map<string, FailureNote[]>();
+  const rememberFailure = (taskId: string, note: FailureNote): void => {
+    const list = failuresByTask.get(taskId) ?? [];
+    list.push(note);
+    failuresByTask.set(taskId, list.slice(-MAX_REMEMBERED_FAILURES));
+  };
+  const outputTailOf = (outcomes: ReadonlyArray<{ stdout: string; stderr: string }>): string => {
+    const last = outcomes[outcomes.length - 1];
+    if (!last) return "";
+    return `${last.stdout}\n${last.stderr}`.trim();
+  };
+
+  // 崩溃恢复：留下 running 节点说明上一个驱动死在半路。
+  for (const node of plan.nodes.filter((item) => item.status === "running")) {
+    const recovered = recordCrash(plan, node.taskId);
+    plan = recovered.plan;
+    emit({
+      type: "recovered",
+      taskId: node.taskId,
+      crashes: plan.nodes.find((item) => item.taskId === node.taskId)?.crashes ?? 0,
+      blocked: recovered.blocked,
+    });
+  }
+  plan = save(plan);
+
+  for (let tick = 1; tick <= maxTicks; tick += 1) {
+    const decision = decideTick({ plan, maxParallel: deps.maxParallel });
+
+    if (decision.kind === "complete") {
+      const barrier = await runIntegrationVerify(plan, deps);
+      if (barrier) {
+        emit({ type: "stop", decision: "integration-verify-failed", detail: barrier });
+        return {
+          plan,
+          ticks: tick,
+          outcome: "integration-verify-failed",
+          detail: barrier,
+          events,
+          summary: summarizePlan(plan),
+        };
+      }
+      emit({ type: "stop", decision: decision.kind, detail: `${decision.verified}/${decision.total} verified` });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "complete",
+        detail:
+          decision.blocked.length > 0
+            ? `全部任务已终结，但 ${decision.blocked.join(", ")} 是 blocked`
+            : `${decision.verified}/${decision.total} 全部 verified`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "budget-exhausted") {
+      emit({
+        type: "stop",
+        decision: decision.kind,
+        detail: `${decision.tokensUsed}/${decision.tokenCap} tokens`,
+      });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "budget-exhausted",
+        detail: `预算耗尽：${decision.tokensUsed}/${decision.tokenCap} tokens`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "stalled") {
+      emit({
+        type: "stop",
+        decision: decision.kind,
+        detail: `pending=${decision.pending.join(",")} blockedBy=${decision.blockedBy.join(",")}`,
+      });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "stalled",
+        detail: `死锁：${decision.blockedBy.length > 0 ? `${decision.blockedBy.join(", ")} blocked` : "没有可派节点"}`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "wait") {
+      // 派活是同步 await 的，tick 边界上不该有 running。走到这里说明状态机有环。
+      emit({ type: "stop", decision: decision.kind, detail: decision.running.join(",") });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "max-ticks",
+        detail: `状态机没有推进：${decision.running.join(", ")} 一直 running`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "split") {
+      const node = plan.nodes.find((item) => item.taskId === decision.taskId);
+      const children = node && deps.split ? await deps.split({ node, reason: decision.reason }) : null;
+      const outcome = node && children ? splitNode(plan, node.taskId, children) : null;
+      if (!outcome || !outcome.ok) {
+        const reason = outcome?.reason ?? "拆分策略没有给出子任务";
+        emit({ type: "split-failed", taskId: decision.taskId, reason });
+        plan = save(plan);
+        return {
+          plan,
+          ticks: tick,
+          outcome: "stalled",
+          detail: `${decision.taskId} 拆不动（${reason}），需要人介入`,
+          events,
+          summary: summarizePlan(plan),
+        };
+      }
+      plan = save(outcome.plan);
+      emit({ type: "split", taskId: decision.taskId, children: children?.map((child) => child.taskId) ?? [] });
+      continue;
+    }
+
+    // dispatch：一个 tick 内串行派。同树并行 + 树级 verify 会互相干扰（`tsc --noEmit`
+    // 看的是整棵树），所以并发只能交给 maxParallel 控制"每个 tick 试几个"。
+    for (const taskId of decision.nodes) {
+      const current = plan.nodes.find((item) => item.taskId === taskId);
+      if (!current) continue;
+
+      // **派活前**先确认这活有可执行的判据。
+      // 跑完一整个 worker 才发现 verify 命令根本不许自动跑，等于白烧一轮 —— 而且烧在
+      // 最贵的那一步。契约缺 verify / 用了 npm run dev 这类命令，在这里就停下，
+      // 一个 worker 都不派。
+      const commands = deps.verifyCommands
+        ? await deps.verifyCommands(taskId)
+        : loadTaskVerifyCommands(deps.cwd, taskId);
+      if (!commands.ok) {
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: "", code: commands.code, reason: commands.reason },
+          }).plan,
+        );
+        emit({ type: "no-verify-commands", taskId, reason: commands.reason });
+        continue;
+      }
+      const policy = checkVerifyPolicy(commands.commands);
+      if (!policy.ok) {
+        const first = policy.rejections[0];
+        const reason = policy.rejections
+          .map((item) => `${item.code} ${item.command || "(空)"}：${item.reason}`)
+          .join("；");
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: first?.command ?? "", code: first?.code ?? "E_NOT_WHITELISTED", reason },
+          }).plan,
+        );
+        emit({ type: "preflight-failed", taskId, reason });
+        continue;
+      }
+
+      // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
+      const retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
+
+      plan = save(markRunning(plan, [taskId]));
+      emit({
+        type: "dispatch",
+        taskId,
+        attempt: plan.nodes.find((item) => item.taskId === taskId)?.attempt ?? 0,
+        retryMode,
+      });
+
+      const attemptNow = Math.max(1, current.attempt);
+      const dispatched = await deps.dispatch(current, {
+        retryMode,
+        failures: failuresByTask.get(taskId) ?? [],
+      });
+      plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
+
+      if (dispatched.crashed) {
+        const recovered = recordCrash(plan, taskId);
+        plan = save(recovered.plan);
+        emit({ type: "dispatch-failed", taskId, crashed: true, reason: dispatched.error ?? "宿主崩溃" });
+        continue;
+      }
+
+      if (!dispatched.ok) {
+        const reason = dispatched.error ?? "worker 失败";
+        const fingerprint = `dispatch:${tailOf(reason)}`;
+        rememberFailure(taskId, { attempt: attemptNow, fingerprint, outputTail: reason });
+        const failed = recordFailure(plan, taskId, fingerprint);
+        plan = save(failed.plan);
+        emit({ type: "dispatch-failed", taskId, crashed: false, reason });
+        continue;
+      }
+
+      const verdict = await runVerify(commands.commands, {
+        cwd: deps.cwd,
+        run: deps.run,
+        timeoutMs: deps.timeoutMs,
+      });
+      if (!verdict.ok) {
+        rememberFailure(taskId, {
+          attempt: attemptNow,
+          fingerprint: verdict.fingerprint,
+          outputTail: outputTailOf(verdict.outcomes),
+        });
+      } else {
+        // 绿了就把旧失败清掉：留着只会让下一轮的上下文被早已修好的噪声占满。
+        failuresByTask.delete(taskId);
+      }
+      plan = save(applyVerifyOutcome(plan, taskId, verdict).plan);
+      emit({
+        type: "verify",
+        taskId,
+        ok: verdict.ok,
+        fingerprint: verdict.fingerprint,
+        commands: commands.commands.length,
+      });
+    }
+  }
+
+  return {
+    plan,
+    ticks: maxTicks,
+    outcome: "max-ticks",
+    detail: `跑满 ${maxTicks} 个 tick 仍未终结：这是 bug，不是正常结局`,
+    events,
+    summary: summarizePlan(plan),
+  };
+}

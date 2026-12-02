@@ -395,6 +395,9 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
                 cwd: commandTarget.cwd,
                 type: "prompt",
                 message,
+                // Host 记下它，回显的 user 消息会原样带回 —— 前端按 id 对账，
+                // 不再依赖文本/重载时机（见 lib/pending-user-echo.ts）。
+                clientMessageId,
                 toolNames,
                 agentMode,
                 toolPreset,
@@ -448,6 +451,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           await sendAgentCommand(commandTarget.sessionId, {
             type: "prompt",
             message,
+            clientMessageId,
             ...(piImages?.length ? { images: piImages } : {}),
           });
         }
@@ -709,6 +713,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
         await sendAgentCommand(sid, {
           type: "steer",
           message,
+          clientMessageId,
           ...(piImages?.length ? { images: piImages } : {}),
         });
       } catch (e) {

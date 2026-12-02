@@ -281,6 +281,8 @@ export function GeneralSettingsModal({
   const [planProgressEnabled, setPlanProgressEnabled] = useState(true);
   // 后台任务工具（默认开）：关掉后新会话不再声明 bg_task / bg_status。
   const [bgTaskEnabled, setBgTaskEnabled] = useState(true);
+  // 任务契约闸门（默认开）：关掉后 spawn 不再校验 .pi/tasks 里的契约，越界检查照旧。
+  const [taskContractGateEnabled, setTaskContractGateEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -328,6 +330,7 @@ export function GeneralSettingsModal({
             handoffEnabled?: boolean;
             planProgressEnabled?: boolean;
             bgTaskEnabled?: boolean;
+            taskContractGateEnabled?: boolean;
           } | null,
         ) => {
           if (typeof data?.projectIsolation === "boolean") setProjectIsolation(data.projectIsolation);
@@ -338,6 +341,9 @@ export function GeneralSettingsModal({
           }
           if (typeof data?.bgTaskEnabled === "boolean") {
             setBgTaskEnabled(data.bgTaskEnabled);
+          }
+          if (typeof data?.taskContractGateEnabled === "boolean") {
+            setTaskContractGateEnabled(data.taskContractGateEnabled);
           }
           if (!data?.onDemandEffective) return;
           setOnDemand({
@@ -404,6 +410,20 @@ export function GeneralSettingsModal({
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ handoffEnabled: next }),
+      });
+    } catch {
+      /* 乐观更新；下次打开重新读 */
+    }
+  }, []);
+
+  /** 全局：任务契约闸门开关（关掉只影响 spawn 前的契约校验）。 */
+  const saveTaskContractGateEnabled = useCallback(async (next: boolean) => {
+    setTaskContractGateEnabled(next);
+    try {
+      await fetch("/api/desktop-settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ taskContractGateEnabled: next }),
       });
     } catch {
       /* 乐观更新；下次打开重新读 */
@@ -917,6 +937,15 @@ export function GeneralSettingsModal({
             <Toggle
               checked={bgTaskEnabled}
               onChange={(next) => void saveBgTaskEnabled(next)}
+            />
+          </Row>
+          <Row
+            label={t("settings.runtime.taskContractGate")}
+            hint={t("settings.runtime.taskContractGateHint")}
+          >
+            <Toggle
+              checked={taskContractGateEnabled}
+              onChange={(next) => void saveTaskContractGateEnabled(next)}
             />
           </Row>
           <p className="px-1 text-[11px] leading-4 text-ink-faint">

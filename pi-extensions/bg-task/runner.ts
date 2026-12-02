@@ -10,6 +10,22 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+/**
+ * Windows 的中文乱码修复。
+ *
+ * cmd.exe 用系统 OEM 代码页（中文系统 = GBK）写输出，而日志/回传都按 UTF-8 读，
+ * 于是「不是内部或外部命令」这类中文全变成 U+FFFD（不可逆）。
+ * 执行前先切到 65001 让子进程按 UTF-8 输出——与 rpc-manager 里 bash 工具的处理一致。
+ *
+ * 注意：切代码页只影响之后再启动的进程，所以必须放在同一条命令行最前面并用 && 串起来。
+ */
+export const WIN_UTF8_PREFIX = "chcp 65001>nul && ";
+
+/** 给命令套上平台需要的包装；非 Windows 原样返回。 */
+export function shellCommandFor(cmd: string, platform: NodeJS.Platform = process.platform): string {
+	return platform === "win32" ? `${WIN_UTF8_PREFIX}${cmd}` : cmd;
+}
+
 export type Mode = "ro" | "rw";
 export type TaskState =
 	| "queued"
@@ -266,7 +282,7 @@ export class BgRunner {
 		const fd = fs.openSync(rec.logPath, "a");
 		let child: ChildProcess;
 		try {
-			child = spawn(rec.spec.cmd, {
+			child = spawn(shellCommandFor(rec.spec.cmd), {
 				cwd,
 				shell: true,
 				detached: process.platform !== "win32",

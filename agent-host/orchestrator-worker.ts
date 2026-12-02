@@ -14,6 +14,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { agentSessionDir } from "./agent-sessions.ts";
 import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import type {
@@ -112,7 +113,8 @@ async function main(): Promise<void> {
   const { session } = await createHostAgentSession({
     cwd: config.cwd,
     agentDir,
-    sessionManager: SessionManager.create(config.cwd, undefined),
+    // 子 agent 不是「用户项目」：会话写进独立根目录，侧栏与主 sessions 都看不见。
+    sessionManager: SessionManager.create(config.cwd, agentSessionDir(config.cwd)),
     resourceLoader,
     modelRuntime: runtime,
     tools: resolveWorkerTools(config.allowBash),
@@ -120,8 +122,19 @@ async function main(): Promise<void> {
     ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel as ThinkingLevel } : {}),
   });
 
+  // 用量累加：每轮 assistant 消息带回来的 usage 加起来，随 finished 回传给 Host。
+  // 少了这一步，项目级的 tokenCap 就是个永远不触发的数字。
+  const usage = { input: 0, cacheRead: 0, output: 0, cost: 0 };
+
   session.subscribe((event) => {
     if (event.type === "message_end" && event.message.role === "assistant") {
+      const reported = event.message.usage;
+      if (reported) {
+        usage.input += reported.input ?? 0;
+        usage.cacheRead += reported.cacheRead ?? 0;
+        usage.output += reported.output ?? 0;
+        usage.cost += reported.cost?.total ?? 0;
+      }
       const text = textOfContent(event.message.content).trim();
       if (text) {
         output = text;
@@ -166,6 +179,7 @@ async function main(): Promise<void> {
       toolCalls,
       verification,
       filesChanged: changedFiles(config.cwd),
+      usage,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -176,6 +190,7 @@ async function main(): Promise<void> {
       toolCalls,
       verification: checkSubagentVerification({ output, toolCalls }),
       filesChanged: changedFiles(config.cwd),
+      usage,
       error: message,
     });
   } finally {

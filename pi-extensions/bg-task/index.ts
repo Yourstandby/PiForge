@@ -102,10 +102,14 @@ export default function bgTaskExtension(pi: ExtensionAPI) {
 		} catch {
 			/* 忽略 */
 		}
-		c.ui.notify(
-			`bg-task ready: ${TASKS_DIR_NAME}/${removed ? ` (cleaned ${removed})` : ""}`,
-			"info",
-		);
+		// 就绪是常态，不该每开一个会话弹一次：只有真清理了东西才说，
+		// 而且说清「清理了什么、在哪」，别只喊一句 ready。
+		if (removed > 0) {
+			c.ui.notify(
+				`bg-task: cleaned ${removed} stale task file${removed > 1 ? "s" : ""}\n${TASKS_DIR_NAME}/`,
+				"info",
+			);
+		}
 	});
 
 	pi.registerTool({
@@ -204,12 +208,29 @@ export default function bgTaskExtension(pi: ExtensionAPI) {
 			const [sub, ...rest] = args.trim().split(/\s+/);
 			if (!sub || sub === "list") {
 				const rows = r.list();
-				c.ui.notify(rows.length ? rows.map((t) => `#${t.id} ${t.state} ${t.spec.label}`).join(" | ") : "no background tasks", "info");
+				if (rows.length === 0) {
+					c.ui.notify("no background tasks", "info");
+					return;
+				}
+				// 一行一条：挤在单行里用 " | " 分隔，任务一多就没人读得懂。
+				const now = Date.now();
+				const lines = rows.map((t) => {
+					const ms = t.ms ?? (t.state === "running" || t.state === "queued" ? now - t.startedAt : 0);
+					const exit = t.exit === undefined ? "" : ` exit=${t.exit}`;
+					return `#${t.id}  ${t.state}${exit}  ${fmtMs(ms)}  ${t.spec.label}`;
+				});
+				const running = rows.filter((t) => t.state === "running" || t.state === "queued").length;
+				const bad = rows.some((t) => t.state === "failed" || t.state === "timeout" || t.state === "conflict");
+				c.ui.notify(
+					`${rows.length} background task${rows.length > 1 ? "s" : ""}${running ? ` · ${running} running` : ""}\n${lines.join("\n")}`,
+					bad ? "warning" : "info",
+				);
 				return;
 			}
 			if (sub === "cancel") {
 				const id = rest[0] ?? "";
-				c.ui.notify(r.cancel(id) ? `cancelled #${id}` : `cannot cancel #${id}`, "info");
+				const ok = r.cancel(id);
+				c.ui.notify(ok ? `cancelled bg #${id}` : `cannot cancel #${id} (not queued or running)`, ok ? "info" : "warning");
 				return;
 			}
 			if (sub === "run") {

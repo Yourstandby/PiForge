@@ -288,3 +288,149 @@ async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+test("续跑：sessionId 落台账，followup 带 parentTaskId/attempt 发到同一台机器", async () => {
+  const env = setup();
+  try {
+    savePeer("/unused", {
+      nodeId: PEER_B,
+      name: "机-B",
+      address: "127.0.0.1",
+      port: 7_788,
+      grants: "workspace-rw+bash",
+      features: ["fabric.task.v1", "fabric.continue.v1"],
+      appVersion: "0.12.5",
+    });
+    const frames: { method: string; params: Record<string, unknown> }[] = [];
+    const dispatcher = new FabricDispatcher({
+      agentDir: env.dir,
+      identity: createIdentity(),
+      connect: async () =>
+        fakeLink(PEER_B, async (method, params) => {
+          frames.push({ method, params });
+          if (method === "peer.status") return idleStatus;
+          if (method === "task.submit" || method === "task.followup") {
+            return { accepted: true, state: "running" };
+          }
+          return {};
+        }),
+    });
+    const first = await dispatcher.submit({
+      prompt: "跑一遍完整构建",
+      labels: ["build"],
+      estimatedMs: 300_000,
+      deadlineClass: "build",
+      continuable: true,
+    });
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+    assert.match(first.sessionId ?? "", /^[0-9a-f]{16}$/);
+    const submitFrame = frames.find((frame) => frame.method === "task.submit");
+    assert.equal(submitFrame?.params.continuable, true);
+    assert.equal(submitFrame?.params.sessionId, first.sessionId);
+
+    const second = await dispatcher.followup({ sessionId: first.sessionId ?? "", prompt: "再补一个测试" });
+    assert.equal(second.ok, true);
+    if (!second.ok) return;
+    assert.equal(second.attempt, 1);
+    const followFrame = frames.find((frame) => frame.method === "task.followup");
+    assert.equal(followFrame?.params.sessionId, first.sessionId);
+    assert.equal(followFrame?.params.parentTaskId, first.taskId);
+    assert.equal(followFrame?.params.attempt, 1);
+    const record = dispatcher.outbound.get(second.taskId);
+    assert.equal(record?.parentTaskId, first.taskId);
+    assert.equal(record?.attempt, 1);
+    assert.equal(record?.sessionId, first.sessionId);
+
+    const third = await dispatcher.followup({ sessionId: first.sessionId ?? "", prompt: "再补一个测试" });
+    assert.equal(third.ok, true);
+    if (!third.ok) return;
+    assert.equal(third.attempt, 2);
+    assert.notEqual(third.taskId, second.taskId, "同一句话第 N 次续跑必须是不同的 taskId");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("对端不支持续跑：派活降级为一次性，followup 明确拒绝", async () => {
+  const env = setup();
+  try {
+    registerPeer(PEER_B, "机-B");
+    const dispatcher = new FabricDispatcher({
+      agentDir: env.dir,
+      identity: createIdentity(),
+      connect: async () =>
+        fakeLink(PEER_B, async (method) => {
+          if (method === "peer.status") return idleStatus;
+          return { accepted: true, state: "running" };
+        }),
+    });
+    const result = await dispatcher.submit({
+      prompt: "跑一遍完整构建",
+      labels: ["build"],
+      estimatedMs: 300_000,
+      deadlineClass: "build",
+      continuable: true,
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.sessionId, undefined, "老对端必须自动降级成一次性任务");
+
+    // 手工造一条带会话的台账：对端没有 continue 能力位时，续跑必须拒绝而不是静默丢掉。
+    dispatcher.outbound.create({
+      taskId: "abababababababab",
+      peerId: PEER_B,
+      deadlineClass: "build",
+      prompt: "老任务",
+      sessionId: "cdcdcdcdcdcdcdcd",
+      now: Date.now(),
+    });
+    const follow = await dispatcher.followup({ sessionId: "cdcdcdcdcdcdcdcd", prompt: "再来一轮" });
+    assert.equal(follow.ok === false && follow.code, "E_UNSUPPORTED");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("入站续跑：会话不存在回 E_NO_SESSION，存在则跑完落 done", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-fabric-inbound-followup-"));
+  setPeerStorePathForTest(join(dir, "fabric", "peers.json"));
+  try {
+    const continued: string[] = [];
+    const runner: FabricRemoteRunner = {
+      run: async () => ({ summary: "first" }),
+      continue: async (input) => {
+        continued.push(input.sessionId + ":" + input.prompt);
+        return { summary: "second round done", files: ["b.ts"] };
+      },
+      hasSession: (sessionId) => sessionId === "eeeeeeeeeeeeeeee",
+    };
+    const dispatcher = new FabricDispatcher({ agentDir: dir, identity: createIdentity(), runner });
+    await assert.rejects(
+      () =>
+        dispatcher.handleInbound(
+          "task.followup",
+          { taskId: "ffffffffffffffff", sessionId: "9999999999999999", prompt: "继续", deadlineClass: "build" },
+          { nodeId: PEER_A, grants: "workspace-rw" },
+        ),
+      /E_NO_SESSION/,
+    );
+    await dispatcher.handleInbound(
+      "task.followup",
+      { taskId: "fffffffffffffffe", sessionId: "eeeeeeeeeeeeeeee", prompt: "继续", deadlineClass: "build", attempt: 1 },
+      { nodeId: PEER_A, grants: "workspace-rw" },
+    );
+    const startedAt = Date.now();
+    while (dispatcher.inbound.get("fffffffffffffffe")?.state !== "done") {
+      if (Date.now() - startedAt > 3_000) throw new Error("续跑没有落到 done");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(continued, ["eeeeeeeeeeeeeeee:继续"]);
+    const record = dispatcher.inbound.get("fffffffffffffffe");
+    assert.equal(record?.summary, "second round done");
+    assert.equal(record?.sessionId, "eeeeeeeeeeeeeeee");
+    assert.equal(record?.attempt, 1);
+  } finally {
+    setPeerStorePathForTest(null);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

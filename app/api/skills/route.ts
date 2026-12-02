@@ -1,9 +1,27 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { homedir } from "os";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
+import { join } from "path";
 import { DefaultResourceLoader, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 import { writeFileAtomic } from "../../../lib/atomic-write.ts";
+import {
+  contentHashOf,
+  isDismissable,
+  isDismissed,
+  readDismissals,
+  withDismissal,
+  withoutDismissal,
+  writeDismissals,
+} from "../../../lib/skill-dismissals.ts";
+import {
+  aggregateUsage,
+  checkSkillAdmission,
+  classifySkillHealth,
+  formatUsage,
+  parseSkillLog,
+  type SkillStat,
+} from "../../../lib/skill-health.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +41,23 @@ interface RawSkill {
   sourceInfo?: SkillSourceInfo;
 }
 
+interface SkillHealthDto {
+  state: "active" | "dormant" | "suspect" | "stale";
+  reasons: string[];
+  /** 人工忽略且 skill 内容未变。只对 dormant / suspect 生效。 */
+  dismissed: boolean;
+  /** 状态允许被忽略（dormant / suspect）；stale 与准入失败永远不可忽略。 */
+  dismissable: boolean;
+  /** 用成/读，例如 3/7。 */
+  usage: string;
+  /** 三条硬准入里能机械判定的部分。 */
+  admission: { ok: boolean; errors: string[] };
+}
+
 interface SkillDto extends RawSkill {
   scope: "global" | "project";
   origin: "agents" | "pi" | "package" | "other";
+  health: SkillHealthDto;
 }
 
 /**
@@ -61,6 +93,85 @@ function describeSource(skill: RawSkill): { scope: "global" | "project"; origin:
   return { scope, origin: "other" };
 }
 
+/** 读日志只取尾部，避免一个跑了一年的仓库把面板拖慢。 */
+const READ_LOG_TAIL_LINES = 5000;
+
+function loadSkillStats(cwd: string): Record<string, SkillStat> {
+  const raw = (() => {
+    try {
+      // 用户级日志：worker 在 worktree 里跑，写项目内会随 worktree 一起消失。
+      return readFileSync(join(getAgentDir(), "skill-reads.jsonl"), "utf8");
+    } catch {
+      return "";
+    }
+  })();
+  const tail = raw.split("\n").slice(-READ_LOG_TAIL_LINES).join("\n");
+  return aggregateUsage(parseSkillLog(tail), { cwd }).skills;
+}
+
+function buildSkillHealth(
+  skill: RawSkill,
+  cwd: string,
+  stats: Record<string, SkillStat>,
+  dismissals: ReturnType<typeof readDismissals>,
+): SkillHealthDto {
+  const body = (() => {
+    try {
+      return readFileSync(skill.filePath, "utf8");
+    } catch {
+      return "";
+    }
+  })();
+  const modifiedAt = (() => {
+    try {
+      return statSync(skill.filePath).mtimeMs;
+    } catch {
+      return 0;
+    }
+  })();
+  const stat = stats[skill.name];
+  const health = classifySkillHealth(
+    { name: skill.name, description: skill.description, body, modifiedAt },
+    stat,
+    { exists: (target: string) => existsSync(join(cwd, target)) },
+  );
+  const admission = checkSkillAdmission({ name: skill.name, description: skill.description, body });
+  const dismissable = isDismissable(health.state);
+  return {
+    state: health.state,
+    reasons: health.reasons,
+    dismissed: dismissable && isDismissed(dismissals, skill.name, contentHashOf(body)),
+    dismissable,
+    usage: formatUsage(stat),
+    admission: { ok: admission.ok, errors: admission.errors },
+  };
+}
+
+/**
+ * 忽略 / 恢复：只对项目级 skill（.pi/skills/<name>/SKILL.md）生效。
+ * hash 由服务端自己算，不信任客户端传上来的值 —— 否则可以把新内容挂到旧 hash 下。
+ */
+async function handleDismissAction(
+  req: Request,
+  action: "dismiss" | "undismiss",
+  cwd: string | undefined,
+  name: string | undefined,
+): Promise<Response> {
+  if (!cwd) return jsonError(req, 400, "cwd required");
+  if (!name) return jsonError(req, 400, "name required");
+  const filePath = join(cwd, ".pi", "skills", name, "SKILL.md");
+  if (!existsSync(filePath)) return jsonError(req, 404, "project skill not found: " + name);
+
+  const body = readFileSync(filePath, "utf8");
+  const current = readDismissals(cwd);
+  writeDismissals(
+    cwd,
+    action === "dismiss" ? withDismissal(current, name, contentHashOf(body), Date.now()) : withoutDismissal(current, name),
+  );
+  cache.delete(cwd);
+  return NextResponse.json({ success: true });
+}
+
 /** 面板每次打开都会触发一次扫描（含 package resolve）；5s 内复用结果避免卡顿。 */
 const CACHE_TTL_MS = 5_000;
 const cache = new Map<string, { at: number; skills: SkillDto[]; diagnostics: unknown[] }>();
@@ -86,9 +197,12 @@ export async function GET(req: Request) {
       const loader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir() });
       await loader.reload();
       const { skills, diagnostics } = loader.getSkills();
+      const stats = loadSkillStats(cwd);
+      const dismissals = readDismissals(cwd);
       const mapped: SkillDto[] = (skills as RawSkill[]).map((skill) => ({
         ...skill,
         ...describeSource(skill),
+        health: buildSkillHealth(skill, cwd, stats, dismissals),
       }));
       return { skills: mapped, diagnostics: diagnostics as unknown[] };
     });
@@ -104,8 +218,18 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const requestId = getRequestId(req);
   try {
-    const body = await req.json() as { filePath: string; disableModelInvocation: boolean };
-    const { filePath, disableModelInvocation } = body;
+    const body = await req.json() as {
+      filePath?: string;
+      disableModelInvocation?: boolean;
+      action?: "dismiss" | "undismiss";
+      cwd?: string;
+      name?: string;
+    };
+    if (body.action === "dismiss" || body.action === "undismiss") {
+      return handleDismissAction(req, body.action, body.cwd, body.name);
+    }
+    const filePath = body.filePath;
+    const disableModelInvocation = body.disableModelInvocation === true;
     if (!filePath) return jsonError(req, 400, "filePath required");
     if (!existsSync(filePath)) return jsonError(req, 404, "file not found");
 

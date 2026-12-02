@@ -33,6 +33,7 @@ import { type FabricIdentity } from "./pairing.ts";
 import { listPeers, peersStorePath, touchPeer } from "./peer-store.ts";
 import { FabricHistory, historyKey } from "./history.ts";
 import { cpuLoad, memAvailableMb } from "./host-load.ts";
+import { randomBytes } from "node:crypto";
 
 /** 对端上报的运行时状态：不落盘，进 prompt 更是禁区。 */
 export interface PeerLoad {
@@ -44,6 +45,29 @@ export interface PeerLoad {
   /** 对端自报的 CPU 负载 0–1；null = 对端报不出来（Windows 的 loadavg 恒为 0）。 */
   cpuLoad?: number | null;
   memAvailableMb?: number | null;
+  /** 这条数据是什么时候测的：视图层靠它判断快照已经过期，别拿旧值当在线。 */
+  at?: number;
+}
+
+/** 探测超时：peer.status 是个空手道往返，超过 4 秒就是链路死了，不必等 30 秒。 */
+export const FABRIC_STATUS_TIMEOUT_MS = 4_000;
+
+export interface RefreshLoadsOptions {
+  /** false = 只读常驻连接、不新建（定时探测用）；默认允许现拨一条。 */
+  dial?: boolean;
+  timeoutMs?: number;
+}
+
+/** 一轮远程任务的产物：首轮与续跑共用同一形状。 */
+export interface FabricRemoteResult {
+  summary: string;
+  files?: string[];
+  exitCode?: number;
+  result?: Buffer;
+  /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
+  diff?: Buffer | null;
+  /** 续跑会话 id；一次性任务为 null。 */
+  sessionId?: string | null;
 }
 
 /** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
@@ -58,14 +82,36 @@ export interface FabricRemoteRunner {
     signal: AbortSignal;
     /** 真实进度：结构化 code + 参数 + 兜底文案，宿主按 2 秒节流再推给发起方。 */
     onProgress: (note: FabricProgressNote) => void;
-  }): Promise<{
-    summary: string;
-    files?: string[];
-    exitCode?: number;
-    result?: Buffer;
-    /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
-    diff?: Buffer | null;
-  }>;
+    /** 隔离工作区准备好的那一刻回报目录：B 侧面板要说清「到底在哪个目录干活」。 */
+    onWorkspace?: (cwd: string) => void;
+    /** 本轮跑完保留工作区 + 消息快照，允许后续 followup 接着干。 */
+    continuable?: boolean;
+    /** 续跑会话 id（continuable 时必填，16 位 hex）。 */
+    sessionId?: string;
+  }): Promise<FabricRemoteResult>;
+  /**
+   * 续跑：在同一个会话（工作区 + 消息快照）上再跑一轮。
+   * 不支持续跑的执行器可以不实现 —— 发起方按 feature 位判断。
+   */
+  continue?(input: {
+    taskId: string;
+    sessionId: string;
+    prompt: string;
+    grant: FabricGrant;
+    tools: readonly string[];
+    input: Buffer | null;
+    signal: AbortSignal;
+    onProgress: (note: FabricProgressNote) => void;
+    onWorkspace?: (cwd: string) => void;
+  }): Promise<FabricRemoteResult>;
+  /** 主动释放一个续跑会话（用户点「收尾」或轮数到顶）。 */
+  release?(sessionId: string): Promise<void> | void;
+  /** 空闲回收：返回被回收的会话 id。 */
+  sweep?(now: number): Promise<string[]> | string[];
+  /** 进程退出前释放全部会话，不留半截 worktree。 */
+  releaseAll?(): Promise<void> | void;
+  /** 这个会话还活着吗（task.status 用来回答「还能不能续跑」）。 */
+  hasSession?(sessionId: string): boolean;
 }
 
 export interface FabricDispatcherOptions {
@@ -83,6 +129,11 @@ export interface FabricDispatcherOptions {
   appVersion?: string;
   /** 任务结束时通知发起方（有常驻连接就推事件，没连上就靠它自己来对账）。 */
   notify?: (nodeId: string, frame: Record<string, unknown>) => boolean;
+  /**
+   * 台账有任何变化（派出 / 接收 / 终态 / 中断）就调一次。
+   * 面板靠它立刻重拉快照——之前只有 15 秒轮询，点完「派出」右侧面板要等十几秒才动。
+   */
+  onTasksChanged?: () => void;
 }
 
 export interface SubmitInput {
@@ -95,10 +146,42 @@ export interface SubmitInput {
   pin?: string | null;
   workspaceHint?: string;
   input?: Buffer | null;
+  /**
+   * 保留续跑会话：跑完不回收工作区，后续可以 followup 接着干。
+   * 对端不支持 fabric.continue.v1 时自动降级成一次性任务（不会派失败）。
+   */
+  continuable?: boolean;
 }
 
 export type SubmitResult =
-  | { ok: true; taskId: string; peerId: string; reason: string }
+  | {
+      ok: true;
+      taskId: string;
+      peerId: string;
+      reason: string;
+      /** 续跑会话 id；null / 缺省 = 这是一次性任务。 */
+      sessionId?: string | null;
+    }
+  | { ok: false; code: string; reason: string };
+
+/** 续跑：在已派出的会话上补一句话继续干。 */
+export interface FollowupInput {
+  /** 优先用会话 id；只给 taskId 时按原始任务反查会话。 */
+  sessionId?: string;
+  taskId?: string;
+  prompt: string;
+  deadlineClass?: FabricDeadlineClass;
+}
+
+export type FollowupResult =
+  | {
+      ok: true;
+      taskId: string;
+      sessionId: string;
+      peerId: string;
+      attempt: number;
+      reason: string;
+    }
   | { ok: false; code: string; reason: string };
 
 const LABEL_MAX = 8;
@@ -155,7 +238,10 @@ export class FabricDispatcher {
   }
 
   /** 已配对的机器从这里进；连接失败只记日志，不抛（断线是常态，不是异常）。 */
-  private async linkFor(peer: FabricPeer): Promise<FabricLink | null> {
+  private async linkFor(
+    peer: FabricPeer,
+    options: { dial?: boolean } = {},
+  ): Promise<FabricLink | null> {
     // 常驻连接优先：它自己负责重连，这里不要另开一条（否则两台机器之间会堆连接）。
     const persistent = this.connections.get(peer.nodeId)?.current();
     if (persistent?.connected) {
@@ -164,6 +250,9 @@ export class FabricDispatcher {
     }
     const existing = this.links.get(peer.nodeId);
     if (existing?.connected) return existing;
+    // 定时探测不现拨：断线期间由 FabricPeerConnection 自己退避重连，
+    // 每轮探测再各拨一次只会把对端刷成一堆半开连接。
+    if (options.dial === false) return null;
     try {
       const connect =
         this.options.connect ??
@@ -189,33 +278,59 @@ export class FabricDispatcher {
   }
 
   /** 刷新每台机器「在不在 / 忙不忙 / 会什么」——这些信息只在宿主内存里。 */
-  async refreshLoads(peers = listPeers(this.options.agentDir)): Promise<PeerLoad[]> {
-    const result: PeerLoad[] = [];
-    for (const peer of peers) {
-      const link = await this.linkFor(peer);
-      if (!link) {
-        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
-        continue;
-      }
-      try {
-        const raw = (await link.call("peer.status", {})) as Record<string, unknown>;
-        const load: PeerLoad = {
-          nodeId: peer.nodeId,
-          online: raw.online !== false,
-          queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
-          hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
-          labels: sanitizeLabels(raw.labels),
-          cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
-          memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
-        };
-        this.loads.set(peer.nodeId, load);
-        result.push(load);
-        touchPeer(this.options.agentDir, peer.nodeId, this.now());
-      } catch {
-        result.push({ nodeId: peer.nodeId, online: false, queueDepth: 9, hbAgeMs: null, labels: [] });
-      }
+  async refreshLoads(
+    peers = listPeers(this.options.agentDir),
+    options: RefreshLoadsOptions = {},
+  ): Promise<PeerLoad[]> {
+    // 并行探测：串行时一台掉线机器（每次握手超时 5 秒）能把整轮刷新拖到几十秒。
+    return Promise.all(peers.map((peer) => this.probePeer(peer, options)));
+  }
+
+  /**
+   * 探一台机器。
+   *
+   * 失败也要写回一条 offline：以前失败只是跳过，快照里上一次的 online 就一直留着，
+   * 面板于是永远显示「在线」——掉线看不出来是最难查的那种假状态。
+   */
+  private async probePeer(peer: FabricPeer, options: RefreshLoadsOptions): Promise<PeerLoad> {
+    const timeoutMs = options.timeoutMs ?? FABRIC_STATUS_TIMEOUT_MS;
+    const link = await this.linkFor(peer, { dial: options.dial !== false });
+    if (!link) return this.markOffline(peer.nodeId);
+    try {
+      const raw = (await link.call("peer.status", {}, timeoutMs)) as Record<string, unknown>;
+      const load: PeerLoad = {
+        nodeId: peer.nodeId,
+        online: raw.online !== false,
+        queueDepth: typeof raw.queueDepth === "number" ? raw.queueDepth : 0,
+        hbAgeMs: typeof raw.hbAgeMs === "number" ? raw.hbAgeMs : 0,
+        labels: sanitizeLabels(raw.labels),
+        cpuLoad: typeof raw.cpuLoad === "number" ? raw.cpuLoad : null,
+        memAvailableMb: typeof raw.memAvailableMb === "number" ? raw.memAvailableMb : null,
+        at: this.now(),
+      };
+      this.loads.set(peer.nodeId, load);
+      touchPeer(this.options.agentDir, peer.nodeId, this.now());
+      return load;
+    } catch {
+      // 探测失败多半是链路已经死了（对端休眠 / 换网 / 进程重启）：
+      // 关掉这条连接，常驻连接的 500ms 巡检就会看到断开并重新退避重连。
+      link.close();
+      this.links.delete(peer.nodeId);
+      return this.markOffline(peer.nodeId);
     }
-    return result;
+  }
+
+  private markOffline(nodeId: string): PeerLoad {
+    const load: PeerLoad = {
+      nodeId,
+      online: false,
+      queueDepth: 9,
+      hbAgeMs: null,
+      labels: [],
+      at: this.now(),
+    };
+    this.loads.set(nodeId, load);
+    return load;
   }
 
   candidates(loads: readonly PeerLoad[], peers = listPeers(this.options.agentDir)): PeerCandidate[] {
@@ -260,6 +375,9 @@ export class FabricDispatcher {
     const peer = peers.find((item) => item.nodeId === decision.peerId);
     if (!peer) return { ok: false, code: "E_PEER_UNKNOWN", reason: "peer record disappeared" };
     const inputRef = input.input ? this.artifacts.put(input.input, "input") : null;
+    // 续跑会话只有对端声明支持时才保留；老对端自动降级成一次性任务。
+    const continuable = input.continuable === true && peer.features.includes("fabric.continue.v1");
+    const sessionId = continuable ? randomBytes(8).toString("hex") : "";
     const taskId = taskIdFor({
       prompt: input.prompt,
       deadlineClass: input.deadlineClass,
@@ -271,7 +389,9 @@ export class FabricDispatcher {
       peerId: peer.nodeId,
       deadlineClass: input.deadlineClass,
       workspaceHint: input.workspaceHint ?? "",
+      prompt: input.prompt,
       inputRef,
+      ...(sessionId ? { sessionId } : {}),
       now: this.now(),
     });
     if (record.state === "done" || record.state === "running") {
@@ -296,11 +416,18 @@ export class FabricDispatcher {
         grant: peer.grants,
         workspaceHint: input.workspaceHint ?? "",
         inputRef,
+        ...(sessionId ? { continuable: true, sessionId } : {}),
       });
       // 对端可能在我们收到应答之前就跑完并推了 task_done（本地任务只有几十毫秒），
       // 所以这里只能「往前推」：已经是终态就不要再改，否则会把 done 覆盖成 accepted。
       this.advance(taskId, { state: "accepted" });
-      return { ok: true, taskId, peerId: peer.nodeId, reason: decision.reason };
+      return {
+        ok: true,
+        taskId,
+        peerId: peer.nodeId,
+        reason: decision.reason,
+        ...(sessionId ? { sessionId } : {}),
+      };
     } catch (error) {
       this.advance(taskId, {
         state: "failed",
@@ -362,11 +489,39 @@ export class FabricDispatcher {
     return { lost, done };
   }
 
+  /** 台账变了就通知面板：这是「点完派出立刻有反应」的唯一来源。 */
+  private changed(): void {
+    try {
+      this.options.onTasksChanged?.();
+    } catch {
+      // 通知失败不能影响台账本身：面板退回轮询，任务照旧推进。
+    }
+  }
+
   /** 只允许把任务往前推：终态不可回退，也不会被迟到的 accepted/failed 覆盖。 */
   private advance(taskId: string, patch: Partial<TaskRecord> & { state?: TaskRecord["state"] }): void {
     const current = this.outbound.get(taskId);
     if (!current || isTerminalState(current.state)) return;
     this.outbound.update(taskId, patch, this.now());
+    this.changed();
+  }
+
+  /**
+   * 本机用户主动掐掉一个入站任务（面板上的「中断」）。
+   * 与对端发 task.cancel 走同一套收尾：先 abort，再把台账推到 cancelled。
+   */
+  cancelInbound(taskId: string): { cancelled: boolean } {
+    const controller = this.inflight.get(taskId);
+    if (controller) {
+      controller.abort();
+      this.inflight.delete(taskId);
+    }
+    const record = this.inbound.get(taskId);
+    if (record && !isTerminalState(record.state)) {
+      this.inbound.update(taskId, { state: "cancelled" }, this.now());
+      this.changed();
+    }
+    return { cancelled: Boolean(controller) };
   }
 
   private async pullResult(
@@ -415,6 +570,7 @@ export class FabricDispatcher {
         this.now(),
       );
       this.recordOutcome(taskId, true);
+      this.changed();
       return;
     }
     if (frame.type === "task_progress") {
@@ -436,6 +592,7 @@ export class FabricDispatcher {
         this.now(),
       );
       this.recordOutcome(taskId, false);
+      this.changed();
     }
   }
 
@@ -483,6 +640,16 @@ export class FabricDispatcher {
       }
       case "task.submit":
         return this.acceptTask(params, caller);
+      case "task.followup":
+        return this.acceptFollowup(params, caller);
+      case "task.close": {
+        const sessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+        if (!/^[0-9a-f]{16}$/.test(sessionId)) {
+          throw new FabricDispatchError("E_INVALID_PARAMS", "bad sessionId");
+        }
+        const released = Boolean(await this.options.runner?.release?.(sessionId));
+        return { closed: released };
+      }
       case "task.status": {
         const taskId = typeof params.taskId === "string" ? params.taskId : "";
         const record = this.inbound.get(taskId);
@@ -495,6 +662,10 @@ export class FabricDispatcher {
           error: record.error,
           resultRef: record.resultRef,
           diffRef: record.diffRef,
+          sessionId: record.sessionId,
+          sessionAlive: record.sessionId
+            ? Boolean(this.options.runner?.hasSession?.(record.sessionId))
+            : false,
         };
       }
       case "task.cancel": {
@@ -507,6 +678,7 @@ export class FabricDispatcher {
         const record = this.inbound.get(taskId);
         if (record && record.state !== "done") {
           this.inbound.update(taskId, { state: "cancelled" }, this.now());
+          this.changed();
         }
         return { cancelled: Boolean(controller) };
       }
@@ -543,25 +715,70 @@ export class FabricDispatcher {
     const grant = caller.grants;
     const tools = FABRIC_TOOLS_BY_GRANT[grant];
     const inputRef = params.inputRef && typeof params.inputRef === "object" ? (params.inputRef as ArtifactRef) : null;
+    // 续跑：发起方给了 sessionId 且自己声明能续，才保留工作区。
+    const sessionId =
+      params.continuable === true && typeof params.sessionId === "string" && /^[0-9a-f]{16}$/.test(params.sessionId)
+        ? params.sessionId
+        : "";
     const record = this.inbound.create({
       taskId,
       peerId: caller.nodeId,
       deadlineClass: deadlineClass as FabricDeadlineClass,
       workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
+      prompt,
       inputRef,
+      ...(sessionId ? { sessionId } : {}),
       now: this.now(),
     });
+    this.changed();
     const runner = this.options.runner;
     if (!runner) {
       this.inbound.update(taskId, { state: "failed", error: "E_UNSUPPORTED: no remote runner" }, this.now());
       throw new FabricDispatchError("E_UNSUPPORTED", "E_UNSUPPORTED: this host has no remote runner");
     }
+    this.startInboundRun({
+      taskId,
+      peerId: caller.nodeId,
+      run: async (signal, onProgress, onWorkspace) => {
+        const input = inputRef ? this.artifacts.read(inputRef) : null;
+        return runner.run({
+          taskId,
+          prompt,
+          workspaceHint: record.workspaceHint,
+          grant,
+          tools,
+          input,
+          signal,
+          onProgress,
+          onWorkspace,
+          ...(sessionId ? { continuable: true, sessionId } : {}),
+        });
+      },
+    });
+    return { accepted: true, state: "running", grant, tools };
+  }
+
+  /**
+   * 入站任务（首轮 / 续跑）的唯一执行出口。
+   *
+   * 所有对外副作用（inflight 记账、进度节流、终态落账、推事件）只在这里写一次：
+   * 首轮和续跑走不同的 runner 方法，但「跑完怎么记账」必须一模一样。
+   */
+  private startInboundRun(input: {
+    taskId: string;
+    peerId: string;
+    run: (
+      signal: AbortSignal,
+      onProgress: (note: FabricProgressNote) => void,
+      onWorkspace: (cwd: string) => void,
+    ) => Promise<FabricRemoteResult>;
+  }): void {
+    const { taskId, peerId } = input;
     const controller = new AbortController();
     this.inflight.set(taskId, controller);
     this.inbound.update(taskId, { state: "running", pid: process.pid }, this.now());
     void (async () => {
       try {
-        const input = inputRef ? this.artifacts.read(inputRef) : null;
         let lastProgressAt = 0;
         let lastProgressText = "";
         const onProgress = (note: FabricProgressNote) => {
@@ -582,7 +799,7 @@ export class FabricDispatcher {
             },
             now,
           );
-          this.options.notify?.(record.peerId, {
+          this.options.notify?.(peerId, {
             type: "task_progress",
             taskId,
             text: value,
@@ -590,16 +807,11 @@ export class FabricDispatcher {
             ...(note.params ? { params: note.params } : {}),
           });
         };
-        const result = await runner.run({
-          taskId,
-          prompt,
-          workspaceHint: record.workspaceHint,
-          grant,
-          tools,
-          input,
-          signal: controller.signal,
-          onProgress,
-        });
+        const onWorkspace = (cwd: string) => {
+          this.inbound.update(taskId, { workspaceCwd: cwd }, this.now());
+          this.changed();
+        };
+        const result = await input.run(controller.signal, onProgress, onWorkspace);
         const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
         const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
         this.inbound.update(
@@ -614,7 +826,7 @@ export class FabricDispatcher {
           },
           this.now(),
         );
-        this.options.notify?.(record.peerId, {
+        this.options.notify?.(peerId, {
           type: "task_done",
           taskId,
           summary: result.summary,
@@ -633,12 +845,199 @@ export class FabricDispatcher {
           },
           this.now(),
         );
-        this.options.notify?.(record.peerId, { type: "task_failed", taskId, error: message });
+        this.options.notify?.(peerId, { type: "task_failed", taskId, error: message });
       } finally {
         this.inflight.delete(taskId);
       }
     })();
-    return { accepted: true, state: "running", grant, tools };
+  }
+
+  /**
+   * 接续跑：在同一会话（工作区 + 消息快照）上再跑一轮。
+   *
+   * 会话不存在时必须明确回 E_NO_SESSION —— 让发起方改派新任务，
+   * 而不是让它以为「补一句话就能接着干」而反复重试。
+   */
+  private async acceptFollowup(
+    params: Record<string, unknown>,
+    caller: { nodeId: string; grants: FabricGrant },
+  ): Promise<unknown> {
+    const taskId = typeof params.taskId === "string" ? params.taskId : "";
+    if (!/^[0-9a-f]{16}$/.test(taskId)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "bad taskId");
+    }
+    const sessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+    if (!/^[0-9a-f]{16}$/.test(sessionId)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "bad sessionId");
+    }
+    const prompt = typeof params.prompt === "string" ? params.prompt : "";
+    if (!prompt.trim()) throw new FabricDispatchError("E_INVALID_PARAMS", "prompt is required");
+    const deadlineClass = params.deadlineClass;
+    if (typeof deadlineClass !== "string" || !(deadlineClass in FABRIC_DEADLINE_MS)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "unknown deadlineClass");
+    }
+    const existing = this.inbound.get(taskId);
+    // 幂等：同一个 taskId 重发绝不能跑第二轮。
+    if (existing && existing.state !== "lost" && existing.state !== "failed") {
+      return { accepted: true, state: existing.state, idempotent: true };
+    }
+    const runner = this.options.runner;
+    if (!runner?.continue) {
+      throw new FabricDispatchError("E_UNSUPPORTED", "E_UNSUPPORTED: this host cannot continue sessions");
+    }
+    if (runner.hasSession && !runner.hasSession(sessionId)) {
+      throw new FabricDispatchError(
+        "E_NO_SESSION",
+        "E_NO_SESSION: session expired or this host restarted; dispatch a new task instead",
+      );
+    }
+    const parentTaskId =
+      typeof params.parentTaskId === "string" && /^[0-9a-f]{16}$/.test(params.parentTaskId)
+        ? params.parentTaskId
+        : null;
+    const attempt =
+      typeof params.attempt === "number" && Number.isInteger(params.attempt) && params.attempt >= 1
+        ? params.attempt
+        : 1;
+    this.inbound.create({
+      taskId,
+      peerId: caller.nodeId,
+      deadlineClass: deadlineClass as FabricDeadlineClass,
+      prompt,
+      sessionId,
+      parentTaskId,
+      attempt,
+      now: this.now(),
+    });
+    this.changed();
+    const grant = caller.grants;
+    const tools = FABRIC_TOOLS_BY_GRANT[grant];
+    this.startInboundRun({
+      taskId,
+      peerId: caller.nodeId,
+      run: (signal, onProgress, onWorkspace) =>
+        runner.continue!({
+          taskId,
+          sessionId,
+          prompt,
+          grant,
+          tools,
+          input: null,
+          signal,
+          onProgress,
+          onWorkspace,
+        }),
+    });
+    return { accepted: true, state: "running", sessionId, attempt };
+  }
+
+  /**
+   * 发起方续跑：找到原任务的会话，把新 prompt 发过去。
+   *
+   * 每次续跑都是**一条新的任务记录**（新 taskId，带 parentTaskId / attempt）：
+   * 「台账终态不再变」这条不变量比「一条任务多轮」更重要 —— 每条记录都能独立对账、
+   * 独立重试，出问题时能一眼看出是第几轮坏掉的。
+   */
+  async followup(input: FollowupInput): Promise<FollowupResult> {
+    const prompt = (input.prompt ?? "").trim();
+    if (!prompt) return { ok: false, code: "E_INVALID_PARAMS", reason: "prompt is required" };
+    const records = this.outbound.list();
+    const explicit = (input.sessionId ?? "").trim();
+    const parent = explicit
+      ? records.find((record) => record.sessionId === explicit) ?? null
+      : input.taskId
+        ? this.outbound.get(input.taskId)
+        : null;
+    const sessionId = explicit || parent?.sessionId || "";
+    if (!parent || !sessionId) {
+      return {
+        ok: false,
+        code: "E_NO_SESSION",
+        reason: "没有可续跑的会话：原始任务必须用 continuable 派出",
+      };
+    }
+    const peers = listPeers(this.options.agentDir);
+    const peer = peers.find((item) => item.nodeId === parent.peerId);
+    if (!peer) return { ok: false, code: "E_PEER_UNKNOWN", reason: "peer record disappeared" };
+    if (!peer.features.includes("fabric.continue.v1")) {
+      return { ok: false, code: "E_UNSUPPORTED", reason: "对端版本不支持续跑" };
+    }
+    const deadlineClass = input.deadlineClass ?? parent.deadlineClass;
+    const attempt =
+      records
+        .filter((record) => record.sessionId === sessionId)
+        .reduce((max, record) => Math.max(max, record.attempt), 0) + 1;
+    const taskId = taskIdFor({
+      prompt,
+      deadlineClass,
+      inputSha256: null,
+      salt: sessionId + ":" + String(attempt),
+    });
+    const link = await this.linkFor(peer);
+    if (!link) return { ok: false, code: "E_PEER_OFFLINE", reason: peer.name + " 连不上" };
+    this.outbound.create({
+      taskId,
+      peerId: peer.nodeId,
+      deadlineClass,
+      prompt,
+      sessionId,
+      parentTaskId: parent.taskId,
+      attempt,
+      now: this.now(),
+    });
+    try {
+      await link.call("task.followup", {
+        taskId,
+        sessionId,
+        parentTaskId: parent.taskId,
+        attempt,
+        prompt,
+        deadlineClass,
+      });
+      this.advance(taskId, { state: "accepted" });
+      this.changed();
+      return {
+        ok: true,
+        taskId,
+        sessionId,
+        peerId: peer.nodeId,
+        attempt,
+        reason: "第 " + String(attempt) + " 次续跑已送达",
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.advance(taskId, { state: "failed", error: message });
+      return {
+        ok: false,
+        code: "E_DISPATCH_FAILED",
+        reason: "续跑投递失败（会话可能已过期，改派新任务）：" + message,
+      };
+    }
+  }
+
+  /** 主动收尾：通知对端释放工作区，避免占着磁盘等 TTL。 */
+  async closeSession(sessionId: string): Promise<{ ok: boolean; closed: boolean }> {
+    const record = this.outbound.list().find((item) => item.sessionId === sessionId) ?? null;
+    if (!record) return { ok: false, closed: false };
+    const peer = listPeers(this.options.agentDir).find((item) => item.nodeId === record.peerId);
+    const link = peer ? await this.linkFor(peer) : null;
+    if (!link) return { ok: false, closed: false };
+    try {
+      const reply = (await link.call("task.close", { sessionId })) as { closed?: unknown };
+      return { ok: true, closed: reply?.closed === true };
+    } catch {
+      return { ok: false, closed: false };
+    }
+  }
+
+  /** 空闲会话回收：宿主定时调用；返回本机（B 侧）回收掉的会话 id。 */
+  async sweepSessions(at = this.now()): Promise<string[]> {
+    const runner = this.options.runner;
+    if (!runner?.sweep) return [];
+    // 用调用方给的时间：service.sweep(now) 测的是「从现在往后跳」，两套时钟会打架。
+    const released = await runner.sweep(at);
+    if (released.length > 0) this.changed();
+    return released;
   }
 
   /**
@@ -706,14 +1105,40 @@ export class FabricDispatcher {
     this.links.clear();
     for (const controller of this.inflight.values()) controller.abort();
     this.inflight.clear();
+    void this.options.runner?.releaseAll?.();
   }
 
   /** 供 UI 展示：已配对机器 + 当前推断的负载。 */
-  snapshot(): { peers: FabricPeer[]; loads: PeerLoad[]; tasks: TaskRecord[] } {
+  snapshot(): {
+    peers: FabricPeer[];
+    loads: PeerLoad[];
+    tasks: TaskRecord[];
+    /** 入站台账：本机正在替别人跑的任务，面板单独一段展示。 */
+    inboundTasks: TaskRecord[];
+  } {
+    const peers = listPeers(this.options.agentDir);
+    const loads = [...this.loads.values()];
+    // 常驻连接已经 online、但这一轮 peer.status 还没落地时先按链路状态给个在线：
+    // 否则刚从「配对成功」走到「第一次探测」之间，面板会显示几秒离线。
+    const seen = new Set(loads.map((load) => load.nodeId));
+    for (const peer of peers) {
+      if (seen.has(peer.nodeId)) continue;
+      if (this.connections.get(peer.nodeId)?.state !== "online") continue;
+      loads.push({
+        nodeId: peer.nodeId,
+        online: true,
+        queueDepth: 0,
+        hbAgeMs: 0,
+        labels: [],
+        at: this.now(),
+      });
+    }
     return {
-      peers: listPeers(this.options.agentDir),
-      loads: [...this.loads.values()],
+      peers,
+      loads,
       tasks: this.outbound.list(),
+      // 入站任务单独给出去：面板要能回答「现在谁在动我的机器」。
+      inboundTasks: this.inbound.list(),
     };
   }
 }

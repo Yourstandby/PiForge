@@ -13,7 +13,9 @@
  *   4. resources/standalone/server.js **不存在**（Next 服务已删除，零内部端口）；
  *   5. bundle 旁边的 runtime assets 齐全（codemode-worker.js / image-resize-worker.js /
  *      photon_rs_bg.wasm）—— 它们的路径由 SDK 用 `new URL(..., import.meta.url)` 算，
- *      打包后就是 host.mjs 的同目录，少一个就是工具静默失效（见 scripts/bundle-agent-host.mjs）。
+ *      打包后就是 host.mjs 的同目录，少一个就是工具静默失效（见 scripts/bundle-agent-host.mjs）；
+ *   6. `resources/app.asar` 内容完整（结构 + 每个文件的 SHA256 + package.json 的 main
+ *      指向存在的文件）。
  *
  * 背景：`build:static` 会清掉 `.next/standalone`，所以 pack/dist 的顺序必须是
  * static → standalone。顺序写反时应用会"壳能打开、引擎起不来"，这个脚本让
@@ -22,6 +24,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { checkPackagedAsarIntegrity } from "./lib/packaged-asar-integrity.mjs";
 import { checkPackagedStaticAssets } from "./lib/packaged-static-assets.mjs";
 import { defaultTarget, resourcesDirFor } from "./lib/smoke-target.mjs";
 
@@ -74,14 +77,31 @@ for (const check of checks) {
 const assets = checkPackagedStaticAssets(resourcesDir);
 for (const problem of assets.problems) problems.push(problem);
 
+// app.asar 内容完整性：目录布局全对但归档内容被改写过时，Electron 会在 main.js
+// 跑第一行之前就退出（双击没反应/闪退、logs/main.log 一个字都不写）。布局检查
+// 看不出这种坏包，所以必须校验哈希。
+const asar = checkPackagedAsarIntegrity(path.join(resourcesDir, "app.asar"));
+for (const problem of asar.problems) problems.push(problem);
+
 if (problems.length > 0) {
-  console.error("smoke-packaged-layout: FAIL（打包布局不对）");
+  console.error("smoke-packaged-layout: FAIL（打包产物不完整）");
   for (const problem of problems) console.error(`  - ${problem}`);
-  console.error("  常见原因：pack/dist 的顺序写反（先 standalone 再 static）→ `.next/standalone` 被清掉。");
-  console.error("  修复：node scripts/check-pack-order.mjs 会指出顺序问题；然后 npm run pack");
+  // 两类失败的补救手段完全不同：布局缺件要重排构建顺序，asar 内容坏了只能重打。
+  if (problems.length > asar.problems.length) {
+    console.error("  常见原因：pack/dist 的顺序写反（先 standalone 再 static）→ `.next/standalone` 被清掉。");
+    console.error("  修复：node scripts/check-pack-order.mjs 会指出顺序问题；然后 npm run pack");
+  }
+  if (asar.problems.length > 0) {
+    console.error("  app.asar 内容坏了只能重打：npm run pack。别在 electron-builder 跑完前中断，");
+    console.error("  也别让两个构建同时往 release/ 写；只重建 asar：node scripts/build-installer.mjs --dir");
+  }
   process.exit(1);
 }
 console.log(`smoke-packaged-layout: PASS（${path.relative(process.cwd(), resourcesDir)}）`);
 console.log(
   `  index.html 引用 ${assets.details.referenced} 个根绝对资源，全部在 resources/static 里`,
+);
+console.log(
+  `  app.asar ${asar.details.files} 个文件，${asar.details.verified} 个 SHA256 校验通过` +
+    `（package.json main=${asar.details.mainEntry}）`,
 );

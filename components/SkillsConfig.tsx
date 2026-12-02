@@ -28,6 +28,30 @@ interface Skill {
     source?: string;
     scope?: string;
   };
+  /** 由 /api/skills 计算：四态 + 用成/读 + 硬准入结果。 */
+  health?: {
+    state: "active" | "dormant" | "suspect" | "stale";
+    reasons: string[];
+    dismissed: boolean;
+    dismissable: boolean;
+    usage: string;
+    admission: { ok: boolean; errors: string[] };
+  };
+}
+
+/** 只给非 active 态配徽章：active 是兜底，标出来只会制造噪音。 */
+const HEALTH_BADGE: Record<"dormant" | "suspect" | "stale", { key: TranslationKey; bg: string; fg: string }> = {
+  stale: { key: "skills.health.stale", bg: "rgba(220,38,38,0.14)", fg: "var(--danger)" },
+  suspect: { key: "skills.health.suspect", bg: "rgba(234,179,8,0.16)", fg: "#a16207" },
+  dormant: { key: "skills.health.dormant", bg: "var(--bg-selected)", fg: "var(--text-dim)" },
+};
+
+function needsAttention(skill: Skill): boolean {
+  if (!skill.health) return false;
+  // 准入失败永远算「需要处理」：这类只能改文件，不允许忽略。
+  if (!skill.health.admission.ok) return true;
+  if (skill.health.state === "active") return false;
+  return !skill.health.dismissed;
 }
 
 /** 分类 id → i18n key（字面量，保持 t() 的类型安全）。 */
@@ -607,6 +631,8 @@ export function SkillsConfig({
   const [saveError, setSaveError] = useState<{ filePath: string; message: string } | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [overrides, setOverrides] = useState<SkillCategoryOverrides>({});
+  // 默认「全部」：新装的项目里所有 skill 都是 active，默认只看异常会显示空面板。
+  const [healthFilter, setHealthFilter] = useState<"all" | "attention">("all");
 
   // localStorage 里的手动分类：挂载后读一次（避免 hydration 不一致）。
   useEffect(() => {
@@ -626,8 +652,10 @@ export function SkillsConfig({
       skill,
       category: resolveSkillCategory(skill, overrides),
     }));
+    const visible =
+      healthFilter === "attention" ? enriched.filter((entry) => needsAttention(entry.skill)) : enriched;
     const build = (scope: "project" | "global") => {
-      const items = enriched.filter((entry) => panelScope(entry.skill) === scope);
+      const items = visible.filter((entry) => panelScope(entry.skill) === scope);
       return {
         scope,
         count: items.length,
@@ -638,7 +666,7 @@ export function SkillsConfig({
       };
     };
     return [build("project"), build("global")];
-  }, [skills, overrides]);
+  }, [skills, overrides, healthFilter]);
 
   const loadSkills = useCallback((options?: { refresh?: boolean }) => {
     setLoading(true);
@@ -662,6 +690,22 @@ export function SkillsConfig({
   useEffect(() => {
     loadSkills();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dismissSkill = useCallback(
+    async (skill: Skill, dismiss: boolean) => {
+      try {
+        await fetch("/api/skills", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: dismiss ? "dismiss" : "undismiss", cwd, name: skill.name }),
+        });
+        loadSkills({ refresh: true });
+      } catch {
+        /* 乐观失败：下次打开重新读 */
+      }
+    },
+    [cwd, loadSkills],
+  );
 
   const toggle = useCallback(async (skill: Skill) => {
     const next = !skill.disableModelInvocation;
@@ -795,6 +839,36 @@ export function SkillsConfig({
               background: "var(--bg-panel)",
             }}
           >
+            <div style={{ display: "flex", gap: 4, padding: "6px 6px 0", flexShrink: 0 }}>
+              {(() => {
+                const attention = skills.filter(needsAttention).length;
+                return (["all", "attention"] as const).map((mode) => {
+                  const active = healthFilter === mode;
+                  const label =
+                    mode === "all"
+                      ? t("skills.health.all")
+                      : t("skills.health.attention") + (attention > 0 ? " " + attention : "");
+                  return (
+                    <button
+                      key={mode}
+                      onClick={() => setHealthFilter(mode)}
+                      style={{
+                        flex: 1,
+                        padding: "3px 6px",
+                        fontSize: 10.5,
+                        borderRadius: 4,
+                        cursor: "pointer",
+                        border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
+                        background: active ? "var(--bg-selected)" : "none",
+                        color: active ? "var(--accent)" : "var(--text-dim)",
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
             <div style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>
               {loading ? (
                 <div
@@ -991,6 +1065,58 @@ export function SkillsConfig({
                                     >
                                       {summarizeSkill(skill.description)}
                                     </span>
+                                    {skill.health && (skill.health.state !== "active" || !skill.health.admission.ok || skill.health.usage !== "0/0") ? (
+                                      <span style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 1 }}>
+                                        {skill.health.state !== "active" ? (
+                                          <span
+                                            style={{
+                                              fontSize: 9.5,
+                                              lineHeight: "13px",
+                                              padding: "0 4px",
+                                              borderRadius: 3,
+                                              background: skill.health.dismissed ? "var(--bg-selected)" : HEALTH_BADGE[skill.health.state].bg,
+                                              color: skill.health.dismissed ? "var(--text-dim)" : HEALTH_BADGE[skill.health.state].fg,
+                                              flexShrink: 0,
+                                            }}
+                                            title={skill.health.reasons.join("\n")}
+                                          >
+                                            {t(HEALTH_BADGE[skill.health.state].key)}
+                                          </span>
+                                        ) : null}
+                                        {!skill.health.admission.ok ? (
+                                          <span style={{ fontSize: 9.5, color: "var(--danger)" }} title={skill.health.admission.errors.join("\n")}>
+                                            {t("skills.health.admission")}
+                                          </span>
+                                        ) : null}
+                                        {skill.health.usage !== "0/0" ? (
+                                          <span style={{ fontSize: 9.5, color: "var(--text-dim)" }} title="used/read">
+                                            {skill.health.usage}
+                                          </span>
+                                        ) : null}
+                                        {skill.health.dismissable ? (
+                                          <button
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              void dismissSkill(skill, !skill.health?.dismissed);
+                                            }}
+                                            style={{
+                                              fontSize: 9.5,
+                                              lineHeight: "13px",
+                                              padding: "0 4px",
+                                              borderRadius: 3,
+                                              border: "1px solid var(--border)",
+                                              background: "none",
+                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--accent)",
+                                              cursor: "pointer",
+                                            }}
+                                          >
+                                            {skill.health.dismissed
+                                              ? t("skills.health.dismissed")
+                                              : t("skills.health.dismiss")}
+                                          </button>
+                                        ) : null}
+                                      </span>
+                                    ) : null}
                                   </span>
                                 </div>
                               );

@@ -27,6 +27,8 @@
 
 # electron
 /electron/dist/
+# 外部 fabric / fabric-mcp 包的编译产物（源码不在本仓库）
+/packages/*/dist/
 /agent-host/dist/
 /agent-host/bundle/
 /release/
@@ -91,7 +93,9 @@ tmp/
 /agent-host/bundle-*/
 
 # 并行会话的路径所有权声明（本地约定，不入库）
-/.pi/
+# 例外：任务契约要随提交留痕（见 docs/task-contract.md）
+/.pi/*
+!/.pi/tasks/
 
 # 会话检查点（manifest 是本机状态；对应的 refs/piforge/checkpoints/* 也不会推送）
 /.piforge/

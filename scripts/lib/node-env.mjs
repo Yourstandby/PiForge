@@ -25,6 +25,19 @@ import v8 from "node:v8";
 /** 这台仓库的默认堆上限（MB）。tsc 全量 + next build 都在 6 GB 内舒服跑完。 */
 export const DEFAULT_HEAP_MB = 6144;
 
+/**
+ * `next dev` 的默认堆上限（MB）——**故意比 {@link DEFAULT_HEAP_MB} 小**。
+ *
+ * 构建任务（tsc 全量、next build、node --test）需要 6 GB 才不撞墙；开发服务器不是构建任务。
+ * 以前 `scripts/dev.mjs` 走同一条 {@link nodeChildEnv}，Next 拿到 6 GB 堆顶，V8 就没有理由
+ * 提前 GC：模块图 + HMR 历史只增不减，实测 3 小时涨到 3.4 GB RSS（`start-server.js`），
+ * 整机内存压力上来后表现为「切会话卡」。
+ *
+ * 压到 3 GB 之后 V8 会真正回收旧空间；真撞上限会明确抛 heap limit（比无声涨到 4 GB+ 好排查），
+ * 撞了就 `PIFORGE_DEV_HEAP_MB=4096 npm run dev`。
+ */
+export const DEFAULT_DEV_SERVER_HEAP_MB = 3072;
+
 /** 低于这个数就不算"够用"（< 4 GB 的 tsc 全量基本没戏）。 */
 export const MIN_SAFE_HEAP_MB = 4096;
 
@@ -52,6 +65,17 @@ export function sanitizeNodeOptions(env = {}) {
 /** `PIFORGE_HEAP_MB` 覆盖默认值（度量 / 故意压小堆的脚本用）。 */
 export function heapMbFromEnv(env = {}, fallback = DEFAULT_HEAP_MB) {
   const raw = Number(env.PIFORGE_HEAP_MB);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
+/**
+ * 开发服务器的堆上限：默认 {@link DEFAULT_DEV_SERVER_HEAP_MB}，`PIFORGE_DEV_HEAP_MB` 覆盖。
+ *
+ * 与 {@link heapMbFromEnv} 分开是刻意的：`PIFORGE_HEAP_MB` 是「这台机器给 node 多少」的
+ * 全局旋钮（verify / build 都吃它），开发服务器要有自己的、更小的顶。谁都别回退到 6 GB。
+ */
+export function devServerHeapMb(env = {}, fallback = DEFAULT_DEV_SERVER_HEAP_MB) {
+  const raw = Number(env.PIFORGE_DEV_HEAP_MB);
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 

@@ -14,21 +14,34 @@ import type {
 } from "./sdk-adapter.ts";
 import {
   listOrchestratorTasks,
+  matchesWorkerId,
   mergeBackOrchestratorTask,
   spawnOrchestratorTask,
   OrchestratorError,
 } from "./orchestrator.ts";
 import type { MergeBackResult } from "./orchestrator-merge.ts";
+import { checkTaskContractGate } from "./task-contract-gate.ts";
 
 export const ORCHESTRATOR_SPAWN_TOOL = "orchestrator_spawn";
 export const ORCHESTRATOR_STATUS_TOOL = "orchestrator_status";
 export const ORCHESTRATOR_MERGE_TOOL = "orchestrator_merge_back";
+
+/**
+ * 本扩展登记的全部 domain action。改这里必须同步 lib/domain-tools.ts 的
+ * DOMAIN_ROUTES.orchestrator —— 少一条会让 registerDomainAction 抛错，
+ * 连带整域工具在运行时全部消失（回归用例锁住）。
+ */
+export const ORCHESTRATOR_ACTIONS = ["spawn", "status", "merge"] as const;
 
 const SpawnParams = Type.Object({
   task: Type.String({
     description: "Complete, self-contained task for the worker. Include paths, acceptance criteria, and the required verification.",
   }),
   name: Type.Optional(Type.String({ description: "Short human-readable worker name (e.g. auth-refactor)." })),
+  taskId: Type.Optional(Type.String({
+    description:
+      "Task contract id. When set, .pi/tasks/<taskId>/contract.json must exist and pass the gate (disjoint paths, verify commands, no fatal assumptions, no cross-slice references) or the spawn is refused.",
+  })),
   targetCwd: Type.Optional(Type.String({ description: "Optional absolute worktree path. Defaults to a Host-owned scratch worktree." })),
   branchName: Type.Optional(Type.String({ description: "Optional Git branch for the isolated worktree." })),
   allowBash: Type.Optional(Type.Boolean({
@@ -42,6 +55,7 @@ const MergeParams = Type.Object({
 });
 
 const StatusParams = Type.Object({
+  /** worker 的 id 或 name 都可以；两边都认。 */
   id: Type.Optional(Type.String({ description: "Only return this worker id." })),
 });
 
@@ -89,7 +103,15 @@ export function mergeBackHint(task: {
   return lines.join("\n");
 }
 
-export function createDesktopOrchestratorFactory(): ExtensionFactory {
+export interface DesktopOrchestratorOptions {
+  /**
+   * 任务契约闸门开关（设置项 taskContractGateEnabled）。
+   * 返回 undefined 时回落到环境变量 PIFORGE_TASK_CONTRACT_GATE（逃生口，测试用）。
+   */
+  isContractGateEnabled?: () => boolean;
+}
+
+export function createDesktopOrchestratorFactory(options?: DesktopOrchestratorOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     registerDomainAction(pi, "orchestrator", "spawn", {
       name: ORCHESTRATOR_SPAWN_TOOL,
@@ -103,17 +125,29 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
         "Give each worker a standalone brief; it cannot see this conversation.",
         "Use parallel workers only for genuinely independent tasks (different modules or files).",
         "Spawn at most four workers at once and collect their reports before finalizing.",
+        "Write .pi/tasks/<taskId>/contract.json first and run npm run task:check, then pass taskId so the gate can verify the split.",
       ],
       parameters: SpawnParams,
       defaultActive: false,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
+          const gate = checkTaskContractGate({
+            cwd: ctx.cwd,
+            taskId: params.taskId,
+            task: params.task,
+            gateEnabled: options?.isContractGateEnabled ? options.isContractGateEnabled() : undefined,
+          });
+          if (!gate.ok) {
+            throw new OrchestratorError("E_INVALID_PARAMS", "任务契约未通过检查 " + (gate.code || "") + " " + (gate.message || ""));
+          }
           const task = await spawnOrchestratorTask({
             cwd: ctx.cwd,
             task: params.task,
             ...(params.name ? { name: params.name } : {}),
             ...(params.targetCwd ? { targetCwd: params.targetCwd } : {}),
             ...(params.branchName ? { branchName: params.branchName } : {}),
+            // 让分支名按契约解析（切片归属），而不是写死 piforge/orchestrator-<id>
+            ...(params.taskId ? { taskId: params.taskId } : {}),
             ...(params.allowBash ? { allowBash: true } : {}),
             parentSessionId: ctx.sessionManager.getSessionId(),
           });
@@ -144,7 +178,7 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
       parameters: StatusParams,
       defaultActive: false,
       async execute(_toolCallId, params) {
-        const tasks = listOrchestratorTasks().filter((task) => !params.id || task.id === params.id);
+        const tasks = listOrchestratorTasks().filter((task) => !params.id || matchesWorkerId(task, params.id));
         if (tasks.length === 0) {
           return {
             content: [{ type: "text" as const, text: params.id ? `No worker ${params.id}` : "No orchestration workers." }],
@@ -202,9 +236,9 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
   };
 }
 
-export function desktopOrchestratorInlineExtension(): InlineExtension {
+export function desktopOrchestratorInlineExtension(options?: DesktopOrchestratorOptions): InlineExtension {
   return {
     name: "desktop-orchestrator",
-    factory: createDesktopOrchestratorFactory(),
+    factory: createDesktopOrchestratorFactory(options),
   };
 }

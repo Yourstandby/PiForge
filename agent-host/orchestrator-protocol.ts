@@ -10,6 +10,8 @@ export interface OrchestratorWorkerConfig {
   name: string;
   task: string;
   cwd: string;
+  /** 发起 spawn 的仓库根；统计归因与日志过滤都按它。 */
+  parentCwd?: string;
   parentSessionId: string;
   parentTaskId: string | null;
   provider?: string;
@@ -35,6 +37,8 @@ export type OrchestratorWorkerMessage =
       toolCalls: SubagentToolCallView[];
       verification: SubagentVerification;
       filesChanged: string[];
+      /** 本轮 token 与美元用量。缺省 = 没统计到，消费方别当 0。 */
+      usage?: import("../contract/domains/orchestrator.ts").OrchestratorUsage;
       error?: string;
     }
   | { type: "error"; message: string };

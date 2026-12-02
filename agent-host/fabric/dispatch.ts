@@ -200,6 +200,10 @@ export interface TaskRecord {
   resultRef: ArtifactRef | null;
   diffRef: ArtifactRef | null;
   workspaceHint: string;
+  /** 派活时的原始文本：重派要拿同一句话再派一次，人也得看得出这活是什么。 */
+  prompt: string;
+  /** 干活方（B 侧）真正使用的隔离目录；发起方（A 侧）恒为空。 */
+  workspaceCwd: string;
   summary: string;
   /** 最近一次进度说明（running 期间有用；终态后保留最后一次）。 */
   progress: string;
@@ -212,6 +216,15 @@ export interface TaskRecord {
   error: string | null;
   /** 干活方 journal：重启后能回答「我上次有没有接这个活」，否则 A 只能盲目重派。 */
   pid: number | null;
+  /**
+   * 续跑会话 id：同一串 followup 共用一个 id，B 侧据此找到工作区与历史。
+   * 空字符串 = 一次性任务（跑完即回收，不占对端磁盘）。
+   */
+  sessionId: string;
+  /** 这条任务是哪条任务的续跑；null = 原始派活。 */
+  parentTaskId: string | null;
+  /** 第几次续跑（原始派活 = 0）。 */
+  attempt: number;
 }
 
 export class TaskLedgerError extends Error {
@@ -235,6 +248,8 @@ export function taskIdFor(input: {
   prompt: string;
   inputSha256?: string | null;
   deadlineClass: FabricDeadlineClass;
+  /** 续跑盐：同一句话在同一会话里第 N 次发，也必须得到不同的 taskId。 */
+  salt?: string;
 }): string {
   return createHash("sha256")
     .update(input.prompt)
@@ -242,6 +257,8 @@ export function taskIdFor(input: {
     .update(input.inputSha256 ?? "")
     .update("\u0000")
     .update(input.deadlineClass)
+    .update("\u0000")
+    .update(input.salt ?? "")
     .digest("hex")
     .slice(0, 16);
 }
@@ -297,6 +314,8 @@ function validate(record: unknown): TaskRecord {
     resultRef: isArtifactRef(record.resultRef) ? (record.resultRef as ArtifactRef) : null,
     diffRef: isArtifactRef(record.diffRef) ? (record.diffRef as ArtifactRef) : null,
     workspaceHint: typeof record.workspaceHint === "string" ? record.workspaceHint : "",
+    prompt: typeof record.prompt === "string" ? record.prompt.slice(0, 8_000) : "",
+    workspaceCwd: typeof record.workspaceCwd === "string" ? record.workspaceCwd : "",
     summary: typeof record.summary === "string" ? record.summary.slice(0, 2_000) : "",
     progress: typeof record.progress === "string" ? record.progress.slice(0, 200) : "",
     progressCode: typeof record.progressCode === "string" ? record.progressCode.slice(0, 40) : "",
@@ -311,6 +330,15 @@ function validate(record: unknown): TaskRecord {
     exitCode: typeof record.exitCode === "number" ? record.exitCode : null,
     error: typeof record.error === "string" ? record.error : null,
     pid: typeof record.pid === "number" ? record.pid : null,
+    sessionId: typeof record.sessionId === "string" ? record.sessionId.slice(0, 32) : "",
+    parentTaskId:
+      typeof record.parentTaskId === "string" && /^[0-9a-f]{16}$/.test(record.parentTaskId)
+        ? record.parentTaskId
+        : null,
+    attempt:
+      typeof record.attempt === "number" && Number.isInteger(record.attempt) && record.attempt >= 0
+        ? record.attempt
+        : 0,
   };
 }
 
@@ -332,7 +360,12 @@ export class TaskLedger {
     peerId: string;
     deadlineClass: FabricDeadlineClass;
     workspaceHint?: string;
+    prompt?: string;
+    workspaceCwd?: string;
     inputRef?: ArtifactRef | null;
+    sessionId?: string;
+    parentTaskId?: string | null;
+    attempt?: number;
     now?: number;
   }): TaskRecord {
     const now = input.now ?? Date.now();
@@ -353,6 +386,8 @@ export class TaskLedger {
       resultRef: null,
       diffRef: null,
       workspaceHint: input.workspaceHint ?? "",
+      prompt: (input.prompt ?? "").slice(0, 8_000),
+      workspaceCwd: input.workspaceCwd ?? "",
       summary: "",
       progress: "",
       progressCode: "",
@@ -362,6 +397,9 @@ export class TaskLedger {
       exitCode: null,
       error: null,
       pid: null,
+      sessionId: input.sessionId ?? "",
+      parentTaskId: input.parentTaskId ?? null,
+      attempt: input.attempt ?? 0,
     };
     this.write(record);
     return record;

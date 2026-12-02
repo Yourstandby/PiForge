@@ -3,7 +3,12 @@ import { getRequestId, jsonError } from "../../../lib/api-error.ts";
 import { validateRequestOrigin } from "../../../lib/auth-policy.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
-import { buildPeerRows, buildTaskRows, summarize } from "../../../agent-host/fabric/fabric-view.ts";
+import {
+  buildInboundRows,
+  buildPeerRows,
+  buildTaskRows,
+  summarize,
+} from "../../../agent-host/fabric/fabric-view.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +39,11 @@ async function fabricSnapshot() {
     displayName?: string;
     port?: number;
     discoverable?: boolean;
+    discoveryTargets?: string[];
     peers?: never[];
     loads?: never[];
     tasks?: never[];
+    inboundTasks?: never[];
   };
   const pending = (await client.call("fabric.pending", {})) as {
     inbound?: unknown[];
@@ -53,6 +60,8 @@ async function fabricSnapshot() {
   const deniedRequests = Array.isArray(pending.denied) ? pending.denied : [];
   const peers = buildPeerRows(raw.peers ?? [], raw.loads ?? []);
   const tasks = buildTaskRows(raw.tasks ?? []);
+  // 入站任务：本机替别人跑的那些。发出去的和收回来的必须能分开看。
+  const inboundTasks = buildInboundRows(raw.inboundTasks ?? [], raw.peers ?? []);
   return {
     inboundRequests,
     outboundRequests,
@@ -62,8 +71,10 @@ async function fabricSnapshot() {
     displayName: raw.displayName ?? "",
     port: raw.port ?? 0,
     discoverable: raw.discoverable === true,
+    discoveryTargets: Array.isArray(raw.discoveryTargets) ? raw.discoveryTargets : [],
     peers,
     tasks,
+    inboundTasks,
     summary: summarize(peers, tasks),
   };
 }
@@ -129,6 +140,29 @@ export async function POST(req: Request) {
           labels: Array.isArray(body.labels) ? body.labels : [],
           workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : "",
           ...(typeof body.pin === "string" && body.pin ? { pin: body.pin } : {}),
+          // 面板派出的任务默认保留续跑会话，这样复杂任务能接着追问。
+          continuable: body.continuable !== false,
+        });
+        return ok(result);
+      }
+      case "fabric.followup": {
+        const result = await client.call("fabric.followup", {
+          ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
+          ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
+          prompt: String(body.prompt ?? ""),
+          ...(typeof body.deadlineClass === "string" ? { deadlineClass: body.deadlineClass } : {}),
+        });
+        return ok(result);
+      }
+      case "fabric.closeSession": {
+        const result = await client.call("fabric.closeSession", {
+          sessionId: String(body.sessionId ?? ""),
+        });
+        return ok(result);
+      }
+      case "fabric.cancelInbound": {
+        const result = await client.call("fabric.cancelInbound", {
+          taskId: String(body.taskId ?? ""),
         });
         return ok(result);
       }
@@ -159,6 +193,10 @@ export async function POST(req: Request) {
       }
       case "fabric.setDiscoverable": {
         const result = await client.call("fabric.setDiscoverable", { enabled: body.enabled === true });
+        return ok(result);
+      }
+      case "fabric.setDiscoveryTargets": {
+        const result = await client.call("fabric.setDiscoveryTargets", { targets: body.targets ?? [] });
         return ok(result);
       }
       case "fabric.pairNearby": {

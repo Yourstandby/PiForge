@@ -111,3 +111,108 @@ test("子会话失败时抛错，Dispatcher 会把任务记为 failed", async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test("续跑：同一工作区 + 上一轮消息，TTL 到期才回收", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-fabric-continue-"));
+  let cleanupCalls = 0;
+  const seen: { history: readonly unknown[]; cwd: string; task: string }[] = [];
+  let clock = 1_000_000;
+  const input = {
+    taskId: "1111111111111111",
+    prompt: "改 A",
+    workspaceHint: "",
+    grant: "workspace-rw" as const,
+    tools: [] as string[],
+    input: null,
+    signal: new AbortController().signal,
+    onProgress: () => undefined,
+  };
+  try {
+    const runner = createSubagentRunner(dir, {
+      now: () => clock,
+      sessionTtlMs: 10_000,
+      prepareWorkspace: async ({ taskId }) => ({
+        cwd: join(dir, taskId),
+        cleanup: async () => {
+          cleanupCalls += 1;
+        },
+      }),
+      spawn: async (spawned) => {
+        seen.push({ history: spawned.history ?? [], cwd: spawned.cwd, task: spawned.task });
+        return {
+          ok: true,
+          text: "改好了 src/a.ts",
+          messages: [
+            ...(spawned.history ?? []),
+            { role: "user", text: spawned.task },
+            { role: "assistant", text: "本轮结论" },
+          ],
+        };
+      },
+    });
+    const first = await runner.run({ ...input, continuable: true, sessionId: "aaaaaaaaaaaaaaaa" });
+    assert.equal(first.sessionId, "aaaaaaaaaaaaaaaa");
+    assert.equal(cleanupCalls, 0, "续跑会话不能在第一轮就清理工作区");
+
+    clock += 5_000;
+    const second = await runner.continue!({
+      taskId: "2222222222222222",
+      sessionId: "aaaaaaaaaaaaaaaa",
+      prompt: "再改 B",
+      grant: "workspace-rw",
+      tools: [],
+      input: null,
+      signal: new AbortController().signal,
+      onProgress: () => undefined,
+    });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].cwd, seen[0].cwd, "续跑必须复用同一个工作区");
+    assert.equal(seen[1].history.length, 2, "上一轮的消息必须带回给下一轮");
+    assert.match(seen[1].task, /续跑说明/);
+    assert.ok(second.summary.includes("改好了"));
+
+    const released = await runner.sweep!(clock + 10_001);
+    assert.deepEqual(released, ["aaaaaaaaaaaaaaaa"]);
+    assert.equal(cleanupCalls, 1);
+    await assert.rejects(
+      () =>
+        runner.continue!({
+          taskId: "3333333333333333",
+          sessionId: "aaaaaaaaaaaaaaaa",
+          prompt: "还能继续吗",
+          grant: "workspace-rw",
+          tools: [],
+          input: null,
+          signal: new AbortController().signal,
+          onProgress: () => undefined,
+        }),
+      /E_NO_SESSION/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("一次性任务跑完立刻回收工作区（不占对端磁盘）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-fabric-once-"));
+  let cleanupCalls = 0;
+  try {
+    const runner = createSubagentRunner(dir, {
+      prepareWorkspace: async () => ({ cwd: dir, cleanup: async () => { cleanupCalls += 1; } }),
+      spawn: async () => ({ ok: true, text: "done" }),
+    });
+    const result = await runner.run({
+      taskId: "4444444444444444",
+      prompt: "跑一遍",
+      workspaceHint: "",
+      grant: "read-only",
+      tools: [],
+      input: null,
+      signal: new AbortController().signal,
+      onProgress: () => undefined,
+    });
+    assert.equal(result.sessionId, null);
+    assert.equal(cleanupCalls, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

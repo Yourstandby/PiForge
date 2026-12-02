@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ALLOW_RAW_ENV, ENTRY_SCRIPTS, checkNodeEnv } from "../check-node-env.mjs";
 import {
+  DEFAULT_DEV_SERVER_HEAP_MB,
   DEFAULT_HEAP_MB,
   HEAP_FLOOR_MARKER,
   MIN_SAFE_HEAP_MB,
+  devServerHeapMb,
   ensureHeapFloor,
   heapLimitMb,
   heapMbFromEnv,
@@ -43,6 +45,22 @@ test("nodeChildEnv 把宿主的小堆换成大堆，其余 flag 保留", () => {
   const input = { NODE_OPTIONS: "--max-old-space-size=192" };
   nodeChildEnv(input);
   assert.equal(input.NODE_OPTIONS, "--max-old-space-size=192");
+});
+
+test("devServerHeapMb 有自己的、更小的堆顶，别回退到构建用的 6 GB", () => {
+  assert.ok(DEFAULT_DEV_SERVER_HEAP_MB < DEFAULT_HEAP_MB, "开发服务器堆顶必须小于构建堆顶");
+  assert.equal(devServerHeapMb({}), DEFAULT_DEV_SERVER_HEAP_MB);
+  assert.equal(devServerHeapMb({ PIFORGE_DEV_HEAP_MB: "4096" }), 4096);
+  assert.equal(devServerHeapMb({ PIFORGE_DEV_HEAP_MB: "nope" }), DEFAULT_DEV_SERVER_HEAP_MB);
+  // 全局旋钮不得影响开发服务器：PIFORGE_HEAP_MB=192 也不该把 next dev 压成小堆
+  assert.equal(devServerHeapMb({ PIFORGE_HEAP_MB: "192" }), DEFAULT_DEV_SERVER_HEAP_MB);
+  assert.match(nodeChildEnv({}, { heapMb: devServerHeapMb({}) }).NODE_OPTIONS, /--max-old-space-size=3072$/);
+});
+
+test("回归：dev.mjs 起 Next.js 时必须显式给 devServerHeapMb", () => {
+  const source = readFileSync(path.join(repoRoot, "scripts", "dev.mjs"), "utf8");
+  assert.match(source, /devServerHeapMb\(process\.env\)/, "dev.mjs 没取开发服务器堆顶");
+  assert.match(source, /heapMb: devHeapMb/, "dev.mjs 起 Next.js 时没带上开发服务器堆顶");
 });
 
 test("nodeChildEnv / heapMbFromEnv 尊重 PIFORGE_HEAP_MB", () => {

@@ -17,6 +17,8 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "./sdk-adapter.ts";
+import { pruneAgentSessions } from "./agent-sessions.ts";
+import { appendSkillOutcome } from "./skill-stats-store.ts";
 import type {
   OrchestratorSpawnInput,
   OrchestratorTaskView,
@@ -24,7 +26,9 @@ import type {
 import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import type { ManagedProcessStatus } from "../contract/domains/processes.ts";
 import { withGitWorktree, type GitWorktreeResult } from "../lib/git-worktree.ts";
+import { resolveBranchName } from "./branch-name.ts";
 import { addAllowedRoot, authorizePath } from "./allowed-roots.ts";
+import { existsSync, symlinkSync } from "node:fs";
 import { assertTransition, isTerminalStatus, statusAfterExit } from "./process-state.ts";
 import { terminateProcessTree } from "./process-killer.ts";
 import type {
@@ -124,6 +128,41 @@ function snapshotView(record: TaskRecord): OrchestratorTaskView {
   };
 }
 
+/**
+ * 把主仓库的 node_modules 链进 worktree（零拷贝）。
+ *
+ * 不这么做，worktree 里跑 pre-commit 钩子必然失败（缺 minimatch 之类），worker 只能
+ * --no-verify 提交 —— 提交闸门被环境废掉，而 worker 还会把「我绕过了」写成一条漂亮的
+ * 偏差说明。npm ci 要几分钟且每个 worktree 一份，链接是唯一现实的选择。
+ *
+ * 已知副作用：worker 在 worktree 里跑 npm install 会写进主仓库的 node_modules。
+ * 这是有意的取舍 —— 比静默丢掉提交闸门好。
+ */
+export function linkDependenciesIntoWorktree(worktreeCwd: string, repoRoot: string): void {
+  const source = join(repoRoot, "node_modules");
+  const target = join(worktreeCwd, "node_modules");
+  if (!existsSync(source) || existsSync(target)) return;
+  try {
+    symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    // 链接失败不该让 worker 起不来：报告里会显示钩子失败，人能判断。
+  }
+}
+
+/** worker 的 id 是随机 uuid，人给的是 name —— 两边都认。 */
+export function matchesWorkerId(view: { id: string; name: string }, idOrName: string): boolean {
+  return view.id === idOrName || view.name === idOrName;
+}
+
+function findRecord(idOrName: string): TaskRecord | undefined {
+  const byId = records.get(idOrName);
+  if (byId) return byId;
+  for (const record of records.values()) {
+    if (record.view.name === idOrName) return record;
+  }
+  return undefined;
+}
+
 export function listOrchestratorTasks(): OrchestratorTaskView[] {
   return [...records.values()]
     .map(snapshotView)
@@ -131,8 +170,73 @@ export function listOrchestratorTasks(): OrchestratorTaskView[] {
 }
 
 export function getOrchestratorTask(id: string): OrchestratorTaskView | null {
-  const record = records.get(id);
+  const record = findRecord(id);
   return record ? snapshotView(record) : null;
+}
+
+export interface WaitForOrchestratorOptions {
+  /** 多久还没终态就放弃等待。**不 kill**，只是把当前快照交回去。 */
+  timeoutMs?: number;
+  /** record 被 prune 之后事件再也不来，靠这个间隔兜底重新查一次。 */
+  pollMs?: number;
+}
+
+/**
+ * 等一个 worker 走到终态。
+ *
+ * 之前只有 `listOrchestratorTasks` / `getOrchestratorTask` 两个轮询接口，调用方
+ * 想"派出去就等结果"得自己写定时器 + 超时 + 清理。loop driver 的 dispatch 正是
+ * 这个形状，所以补一个 Promise 版本，别让每个调用方各写一遍（各写一遍就各错一遍）。
+ *
+ * 语义刻意定成三条：
+ *   - 已经是终态 → 立刻返回快照。
+ *   - 等待期间 record 被 prune（超过 MAX_RETAINED）→ 返回 null，调用方当 lost 处理。
+ *     "我等的东西不见了"必须能表达，否则只能靠超时兜着。
+ *   - 超时 → 返回**当前快照**，不 kill。按 Q7 的 fail-closed：认不出来就不动它，
+ *     杀一个还活着的 worker，比让它多跑一轮贵得多。
+ */
+export function waitForOrchestratorTask(
+  id: string,
+  options: WaitForOrchestratorOptions = {},
+): Promise<OrchestratorTaskView | null> {
+  const timeoutMs = options.timeoutMs ?? WORKER_TIMEOUT_MS;
+  const pollMs = Math.max(10, options.pollMs ?? 250);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let unsubscribe: () => void = () => {};
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let poller: ReturnType<typeof setInterval> | null = null;
+
+    const finish = (value: OrchestratorTaskView | null): void => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+      if (poller) clearInterval(poller);
+      resolve(value);
+    };
+
+    const settleIfDone = (): void => {
+      const view = getOrchestratorTask(id);
+      if (!view) {
+        finish(null);
+        return;
+      }
+      if (isTerminalStatus(view.status)) finish(view);
+    };
+
+    unsubscribe = onOrchestratorChange((task) => {
+      if (task.id !== id) return;
+      if (isTerminalStatus(task.status)) finish(task);
+    });
+
+    timer = setTimeout(() => finish(getOrchestratorTask(id)), timeoutMs);
+    poller = setInterval(settleIfDone, pollMs);
+
+    // 已有结果时同步返回，别等一拍。
+    settleIfDone();
+  });
 }
 
 function setStatus(record: TaskRecord, next: ManagedProcessStatus): void {
@@ -181,6 +285,7 @@ function finish(record: TaskRecord, message: Extract<OrchestratorWorkerMessage, 
   else appendOutput(record, message.output);
   record.view.toolCalls = message.toolCalls.map((call) => ({ ...call }));
   record.view.filesChanged = [...message.filesChanged];
+  if (message.usage) record.view.usage = { ...message.usage };
   record.view.verified = message.verification.verified;
   record.view.verification = {
     ...message.verification,
@@ -191,6 +296,16 @@ function finish(record: TaskRecord, message: Extract<OrchestratorWorkerMessage, 
     if (!isTerminalStatus(record.view.status)) setStatus(record, "crashed");
   } else if (!isTerminalStatus(record.view.status)) {
     setStatus(record, "exited");
+  }
+  try {
+    // 归因：这次任务读过的 skill，按「任务是否真的通过」记一次成/败。
+    appendSkillOutcome({
+      task: record.view.id,
+      cwd: record.view.repoRoot ?? "",
+      ok: Boolean(message.ok && message.verification.verified),
+    });
+  } catch {
+    // 统计失败不该影响收尾。
   }
   pruneFinished();
   notify(record);
@@ -216,6 +331,9 @@ function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchH
         // behave as Node for the worker entry (same contract as the Host).
         ELECTRON_RUN_AS_NODE: "1",
         PIFORGE_ORCHESTRATOR_CONFIG_PATH: configPath,
+        // 让 worker 侧的 skill 读统计能归到正确的任务与主仓库。
+        PIFORGE_TASK_ID: config.taskId,
+        PIFORGE_TASK_CWD: config.parentCwd ?? config.cwd,
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -278,6 +396,12 @@ export async function spawnOrchestratorTask(
 
   const id = randomUUID();
   const root = deps.worktreeRoot ?? defaultWorktreeRoot();
+  // 顺手回收上一轮遗留：工作树已删、会话目录还在的那种。失败不影响 spawn。
+  try {
+    pruneAgentSessions(root);
+  } catch {
+    // 清理是尽力而为。
+  }
   const target = input.targetCwd?.trim()
     ? input.targetCwd.trim()
     : join(root, `${basename(input.cwd)}-${id.slice(0, 8)}`);
@@ -294,6 +418,14 @@ export async function spawnOrchestratorTask(
   const createWorktree = deps.createWorktree ?? withGitWorktree;
   const launch = deps.launchWorker ?? defaultLaunch;
 
+  // 一个工作树 = 一个分支。名字从契约解析，让运行时和离线合流脚本认同一套命名。
+  const branch = resolveBranchName({
+    cwd: input.cwd,
+    explicit: input.branchName ?? null,
+    taskId: input.taskId ?? null,
+    task: input.task,
+  });
+
   const record: TaskRecord = {
     view: {
       id,
@@ -304,7 +436,7 @@ export async function spawnOrchestratorTask(
       status: "starting",
       activity: "working",
       cwd: target,
-      branchName: input.branchName?.trim() || `piforge/orchestrator-${id.slice(0, 8)}`,
+      branchName: branch.branchName || `piforge/orchestrator-${id.slice(0, 8)}`,
       repoRoot: null,
       workerPid: null,
       startedAt: Date.now(),
@@ -335,6 +467,7 @@ export async function spawnOrchestratorTask(
       },
       (worktree) => {
         addAllowedRoot(worktree.cwd);
+        linkDependenciesIntoWorktree(worktree.cwd, worktree.repoRoot);
         record.view.cwd = worktree.cwd;
         record.view.branchName = worktree.branchName;
         record.view.repoRoot = worktree.repoRoot;
@@ -345,6 +478,7 @@ export async function spawnOrchestratorTask(
     const config: OrchestratorWorkerConfig = {
       version: 1,
       taskId: id,
+      parentCwd: input.cwd,
       name: record.view.name,
       task: record.view.task,
       cwd: record.view.cwd,
@@ -439,7 +573,7 @@ export async function mergeBackOrchestratorTask(
   id: string,
   deps: { git?: GitRunner } = {},
 ): Promise<MergeBackResult> {
-  const record = records.get(id);
+  const record = findRecord(id);
   if (!record) throw new OrchestratorError("E_INVALID_PARAMS", `unknown worker: ${id}`);
   if (!isTerminalStatus(record.view.status)) {
     throw new OrchestratorError(
@@ -477,7 +611,7 @@ export async function mergeBackOrchestratorTask(
 }
 
 export async function stopOrchestratorTask(id: string): Promise<boolean> {
-  const record = records.get(id);
+  const record = findRecord(id);
   if (!record) return false;
   if (isTerminalStatus(record.view.status)) return false;
   if (record.view.status === "starting" || record.view.status === "running") {

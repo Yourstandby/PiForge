@@ -158,6 +158,7 @@ export const DOMAIN_ROUTES: Record<DomainToolName, readonly DomainRoute[]> = {
   orchestrator: [
     { action: "spawn", tool: "orchestrator_spawn", planAllowed: false },
     { action: "status", tool: "orchestrator_status", planAllowed: true },
+    { action: "merge", tool: "orchestrator_merge_back", planAllowed: false },
   ],
   memory: [
     { action: "recall", tool: "memory_recall", planAllowed: true },

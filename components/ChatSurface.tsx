@@ -2078,14 +2078,6 @@ function ChatSession({
         request={chat.extensionUiRequest}
         onRespond={chat.handleExtensionUiRespond}
       />
-      {chat.extensionUiNotify && (
-        <div
-          role="status"
-          className="material-popover fixed left-1/2 top-12 z-[900] -translate-x-1/2 rounded-lg px-3 py-2 text-[12px] text-ink shadow-[var(--shadow-popover)]"
-        >
-          {chat.extensionUiNotify.message}
-        </div>
-      )}
 
       {showTranscript && session && (
         <BranchNavigator

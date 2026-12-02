@@ -521,6 +521,7 @@ export interface AgentHostMethods {
     };
   };
   "fabric.setDiscoverable": { params: { enabled: boolean }; result: { discoverable: boolean } };
+  "fabric.setDiscoveryTargets": { params: { targets: unknown }; result: { targets: string[] } };
   "fabric.pairNearby": {
     params: { nodeId: string; name?: string };
     result: Record<string, unknown>;
@@ -533,9 +534,18 @@ export interface AgentHostMethods {
       labels?: string[];
       workspaceHint?: string;
       pin?: string;
+      /** 保留续跑会话（对端支持 fabric.continue.v1 时才真的保留）。 */
+      continuable?: boolean;
     };
     result: Record<string, unknown>;
   };
+  /** 在已派出的会话上补一句话继续干（跨机复杂任务的循环入口）。 */
+  "fabric.followup": {
+    params: { prompt: string; sessionId?: string; taskId?: string; deadlineClass?: string };
+    result: Record<string, unknown>;
+  };
+  /** 主动释放远端续跑会话，不等 TTL。 */
+  "fabric.closeSession": { params: { sessionId: string }; result: Record<string, unknown> };
   "fabric.pending": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.requestPair": {
     params: { address: string; port: number; name?: string };
@@ -553,6 +563,8 @@ export interface AgentHostMethods {
   };
   "fabric.reconcile": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.sweep": { params: Record<string, never>; result: Record<string, unknown> };
+  /** 本机用户中断一个正在替对端跑的入站任务。 */
+  "fabric.cancelInbound": { params: { taskId: string }; result: Record<string, unknown> };
   "fleet.message": {
     params: { id: string; message: string };
     result: { ok: boolean; agent: HerdrAgentView; text: string };
@@ -779,6 +791,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.discover",
   "fabric.scan",
   "fabric.setDiscoverable",
+  "fabric.setDiscoveryTargets",
   "fabric.pairNearby",
   "fabric.dispatch",
   "fabric.pending",
@@ -789,6 +802,9 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.applyDiff",
   "fabric.reconcile",
   "fabric.sweep",
+  "fabric.cancelInbound",
+  "fabric.followup",
+  "fabric.closeSession",
   "sessions.locate",
   "sessions.state",
   "sessions.rename",

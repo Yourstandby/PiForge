@@ -317,3 +317,36 @@ test("a completed sub-agent never reports need_help", { timeout: 30000 }, async 
     await env.cleanup();
   }
 });
+test("续跑：上一轮的消息快照会被重放给下一轮", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-history", ["first answer", "second answer"]);
+    const first = await spawnSubagent({
+      name: "round-1",
+      task: "第一轮任务",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    assert.equal(first.ok, true, first.error);
+    const history = first.messages ?? [];
+    assert.ok(history.length > 0, "子会话必须回传消息快照");
+
+    const second = await spawnSubagent({
+      name: "round-2",
+      task: "接着改",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+      history,
+      maxTurns: null,
+    });
+    assert.equal(second.ok, true, second.error);
+    assert.ok(
+      (second.messages?.length ?? 0) > history.length,
+      "续跑会话必须带上上一轮的消息再新增本轮",
+    );
+  } finally {
+    await env.cleanup();
+  }
+});

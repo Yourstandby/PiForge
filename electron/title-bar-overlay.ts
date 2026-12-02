@@ -19,13 +19,16 @@ interface OverlayColors {
 export const TITLE_BAR_OVERLAY_HEIGHT = 36;
 
 /**
- * Window-control colors. `light` matches the rebuilt Frost Ledger palette:
- * the title bar surface (#f5f5f7, same as the side rails) with ink-soft glyphs.
+ * Window-control colors. Every entry mirrors the **opaque** surface the renderer
+ * paints behind the native buttons (`components/TitleBar.tsx` uses
+ * `bg-[#FCFCFA]`, which `app/globals.css` remaps to `--bg-elevated` = #1f232a
+ * in dark mode), otherwise the overlay strip shows up as a lighter/darker slab
+ * at the top-right corner. Glyphs use ink-soft for the same reason.
  */
 const OVERLAY_COLORS: Record<TitleBarTheme, OverlayColors> = {
-  light: { color: "#f5f5f7", symbolColor: "#374151" },
-  dark: { color: "#0b0d10", symbolColor: "#c7ccd3" },
-  glacier: { color: "#13212b", symbolColor: "#d3e6f2" },
+  light: { color: "#fcfcfa", symbolColor: "#374151" },
+  dark: { color: "#1f232a", symbolColor: "#c2c8d2" },
+  glacier: { color: "#1f232a", symbolColor: "#c2c8d2" },
 };
 
 export function normalizeTitleBarTheme(value: unknown): TitleBarTheme {

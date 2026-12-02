@@ -5,6 +5,17 @@
 迁移条目按「改了什么 / 默认行为变没变 / 开关怎么用」组织。详细数据见 `docs/measurements/`
 （三个口径：记录型 provider、真实 deepseek 会话、重复场景 A/B，三者不要混读）。
 
+## Unreleased
+
+### 改了什么
+
+- **`smoke-packaged-layout` 现在连 `resources/app.asar` 本体一起验**，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 `package.json` 能解析且它的 `main` 在归档里真的存在。
+- 新增 `scripts/lib/packaged-asar-integrity.mjs`（带 11 个 `node --test` 用例），PASS 行会打印校验了多少个文件。
+
+### 为什么
+
+2026-12-01 打出来一个坏包：68 个文件里 66 个 SHA256 与归档头对不上，长度却全对（数据区整体错位 22204 字节）。Electron 于是读到垃圾 `package.json`，**在 `main.js` 跑第一行之前就退出** —— 双击没反应、不弹窗、`logs/main.log` 一个字不写、Windows 事件日志也干净。布局冒烟当时全绿，所以 CI 看不出坏。清掉 `release/win-unpacked` 重打即恢复；最可能的诱因是 `electron-builder` 被打断、或两个构建同时往同一个 `release/win-unpacked` 写。
+
 ## v0.12.5 — Pi 核心升到 1.7.0，接住它拆开的通知开关
 
 主题：**上游三包 1.6.0 → 1.7.0（越过我们没发过的 1.6.1），带来一处破坏性变更：单一

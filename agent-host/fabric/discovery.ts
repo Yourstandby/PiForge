@@ -5,6 +5,7 @@
  * 探测包里带 ctx 和想要的节点名，答对的才回。
  */
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
+import { lookup } from "node:dns";
 import { networkInterfaces } from "node:os";
 import { FABRIC_CTX_MAX_CHARS } from "../../contract/domains/fabric.ts";
 
@@ -250,18 +251,46 @@ function broadcastOf(address: string, netmask: string | undefined): string {
 export interface ScanLanOptions {
   timeoutMs?: number;
   port?: number;
+  /** 跨子网兜底：广播到不了的地方直接单播点名，元素形如 `host` 或 `host:port`。 */
+  unicastTargets?: string[];
   log?: (message: string) => void;
+}
+
+export const MAX_DISCOVERY_TARGETS = 16;
+const MAX_TARGET_CHARS = 255;
+
+/** 目标清单清洗：只留 host / host:port 形态，去重、限量。UI、配置、对端地址都走这一个入口。 */
+export function sanitizeDiscoveryTargets(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,;]+/) : [];
+  const out: string[] = [];
+  for (const item of list) {
+    const target = typeof item === "string" ? item.trim() : "";
+    if (!target || target.length > MAX_TARGET_CHARS) continue;
+    if (!/^[A-Za-z0-9._:-]+$/.test(target)) continue;
+    if (out.includes(target)) continue;
+    out.push(target);
+    if (out.length >= MAX_DISCOVERY_TARGETS) break;
+  }
+  return out;
+}
+
+/** `host:port` 拆两半；只给 host 时用广播用的应答口（默认 7799）。 */
+export function splitDiscoveryTarget(raw: string, fallbackPort: number): { host: string; port: number } | null {
+  const target = raw.trim();
+  if (!target) return null;
+  const index = target.lastIndexOf(":");
+  if (index > 0 && target.indexOf(":") === index) {
+    const port = Number.parseInt(target.slice(index + 1), 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host: target.slice(0, index), port };
+  }
+  return { host: target, port: fallbackPort };
 }
 
 /** 扫一圈：只返回回话的设备，重复 nodeId 去重（同一台机器可能从两块网卡回来）。 */
 export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevice[]> {
   const port = options.port ?? DISC_ANNOUNCE_PORT;
   const socket: UdpSocket = createSocket({ type: "udp4", reuseAddr: true });
-  try {
-    socket.setBroadcast(true);
-  } catch {
-    // 某些平台/沙箱不支持：退化成单播到 127.0.0.1，至少同机能发现。
-  }
   const found = new Map<string, NearbyDevice>();
   await new Promise<void>((resolve, reject) => {
     socket.once("error", reject);
@@ -270,6 +299,18 @@ export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevic
       resolve();
     });
   });
+  // setBroadcast 必须在 bind 之后：Windows 上 bind 之前调用抛 EBADF，
+  // 之前「try 包住、静默吞异常」的写法让广播一直没开，跨机发现只剩 loopback。
+  let broadcast = false;
+  try {
+    socket.setBroadcast(true);
+    broadcast = true;
+  } catch (error) {
+    options.log?.(
+      `fabric scan broadcast unavailable (${error instanceof Error ? error.message : String(error)}), unicast only`,
+    );
+  }
+  let closed = false;
   socket.on("message", (packet, from) => {
     if (packet.length > MAX_PACKET_BYTES) return;
     const parts = packet.toString("utf8").split("|");
@@ -290,7 +331,31 @@ export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevic
   const targets = broadcastAddresses();
   const probe = Buffer.from(`${ANNOUNCE_PROBE}|${Date.now().toString(36)}`, "utf8");
   const sendAll = () => {
-    for (const target of targets) socket.send(probe, port, target, () => {});
+    for (const target of targets) {
+      // 广播没开时只留 loopback：往广播地址发包只会拿到一堆 EACCES 噪音。
+      if (!broadcast && target !== "127.0.0.1") continue;
+      socket.send(probe, port, target, (error) => {
+        if (error) options.log?.(`fabric scan send to ${target} failed: ${error.message}`);
+      });
+    }
+    // 跨子网：路由器不转发广播，只能按地址单播点名。主机名走系统 DNS（MagicDNS 也在这条路）。
+    for (const raw of sanitizeDiscoveryTargets(options.unicastTargets)) {
+      const parsed = splitDiscoveryTarget(raw, port);
+      if (!parsed) {
+        options.log?.(`fabric scan target ${raw} ignored: bad format`);
+        continue;
+      }
+      lookup(parsed.host, (error, address) => {
+        if (closed) return;
+        if (error || !address) {
+          options.log?.(`fabric scan target ${raw} unresolved: ${error?.message ?? "no address"}`);
+          return;
+        }
+        socket.send(probe, parsed.port, address, (sendError) => {
+          if (sendError) options.log?.(`fabric scan unicast ${raw} failed: ${sendError.message}`);
+        });
+      });
+    }
   };
   sendAll();
   await new Promise<void>((resolve) => {
@@ -299,6 +364,7 @@ export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevic
     resend.unref?.();
     end.unref?.();
   });
+  closed = true;
   await closeQuietly(socket);
   return [...found.values()];
 }

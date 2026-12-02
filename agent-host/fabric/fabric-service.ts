@@ -14,13 +14,21 @@ import {
   ArtifactStore,
   ARTIFACT_REFERENCED_TTL_MS,
 } from "./artifacts.ts";
-import { FabricDispatcher, sanitizeLabels, type FabricRemoteRunner, type SubmitInput } from "./dispatcher.ts";
+import {
+  FabricDispatcher,
+  sanitizeLabels,
+  type FabricRemoteRunner,
+  type FollowupInput,
+  type FollowupResult,
+  type SubmitInput,
+} from "./dispatcher.ts";
 import { TaskLedger, isTerminalState } from "./dispatch.ts";
 import {
   discoverPeer,
   scanLan,
   startAnnouncer,
   startResponder,
+  sanitizeDiscoveryTargets,
   type Announcer,
   type DiscoveryResponder,
   type NearbyDevice,
@@ -37,9 +45,19 @@ import {
   type FabricIdentity,
 } from "./pairing.ts";
 import { deletePeer, getPeer, listPeers, savePeer } from "./peer-store.ts";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 /** 终态任务记录留一天：够事后追查，又不至于把 tasks 目录堆成垃圾场。 */
 export const FABRIC_TASK_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 回收周期：续跑会话的 TTL 是 15 分钟，5 分钟扫一次，最坏 20 分钟后释放工作区。
+ *
+ * 为什么必须有定时器：sweep 以前只由面板/UI 触发 —— 没人开面板就永远不回收，
+ * 续跑会话会在对端磁盘上无限期堆 worktree。TTL 没有驱动它的时钟就等于没有 TTL。
+ */
+export const FABRIC_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 export interface FabricServiceOptions {
   agentDir: string;
@@ -55,6 +73,8 @@ export interface FabricServiceOptions {
   now?: () => number;
   /** 有配对请求进来时通知本机 UI：面板从「4 秒轮询」变成「有人敲门立刻弹出来」。 */
   onPairRequestNotice?: (request: InboundPairRequest) => void;
+  /** 任务台账一有变化就通知本机 UI（出站 + 入站共用这一条通道）。 */
+  onTasksChanged?: () => void;
 }
 
 /** 未配对对端发来的配对请求（等本机用户点允许）。 */
@@ -86,11 +106,47 @@ export const FABRIC_DIFF_PREVIEW_BYTES = 256 * 1024;
 /** 配对请求的保鲜期：过期就丢，避免面板里躺着一周前的请求。 */
 export const FABRIC_PAIR_REQUEST_TTL_MS = 10 * 60 * 1000;
 
+/** 在线探测间隔：面板 2 秒轮询一次，这里同频就够，再密就是拿控制帧刷对端日志。 */
+export const FABRIC_LOAD_REFRESH_MS = 2_000;
+
 /**
  * 扫描结果缓存：面板 2 秒扫一次，而「点某台配对」必须用同一份结果里的地址。
  * 缓存也顺带挡住「前端自己编一个地址让宿主去连」——地址只能来自本机广播。
  */
 export const FABRIC_SCAN_CACHE_MS = 5_000;
+
+/** 跨网发现目标落盘在 agentDir：填一次，重启后继续单播点名。 */
+const DISCOVERY_TARGETS_FILE = "discovery-targets.json";
+
+function discoveryTargetsPath(agentDir: string): string {
+  return join(agentDir, "fabric", DISCOVERY_TARGETS_FILE);
+}
+
+function loadDiscoveryTargets(agentDir: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(discoveryTargetsPath(agentDir), "utf8")) as { targets?: unknown };
+    return sanitizeDiscoveryTargets(parsed.targets);
+  } catch {
+    return [];
+  }
+}
+
+function saveDiscoveryTargets(agentDir: string, targets: string[]): void {
+  const path = discoveryTargetsPath(agentDir);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const temp = `${path}.tmp`;
+    writeFileSync(temp, JSON.stringify({ schema: 1, targets }), "utf8");
+    try {
+      chmodSync(temp, 0o600);
+    } catch {
+      // 某些文件系统不给改权限位：内容才是重点。
+    }
+    renameSync(temp, path);
+  } catch {
+    // 存不下不该让面板炸掉：本次会话仍按内存里的清单扫描。
+  }
+}
 
 export interface PairInput {
   nodeId: string;
@@ -129,10 +185,13 @@ export class FabricService {
   /** 默认开：自家两台机器要能被零输入发现；公司/公共网可以在面板里关掉。 */
   private discoverable = true;
   private lastScan: { at: number; devices: NearbyDevice[] } | null = null;
+  /** 跨网发现目标：广播被路由器挡住时，靠这份清单单播点名。 */
+  private discoveryTargets: string[] = [];
 
   constructor(options: FabricServiceOptions) {
     this.options = options;
     this.identity = loadOrCreateIdentity(options.agentDir, this.now());
+    this.discoveryTargets = loadDiscoveryTargets(options.agentDir);
     this.artifacts = new ArtifactStore(options.agentDir);
     this.outbound = new TaskLedger(options.agentDir, "outbound");
     this.inbound = new TaskLedger(options.agentDir, "inbound");
@@ -148,6 +207,8 @@ export class FabricService {
       now: options.now,
       // 任务结束时主动推给发起方；没连上就返回 false（对方下次对账再收尾）。
       notify: (nodeId, frame) => this.listener?.publish(nodeId, frame) ?? false,
+      // 台账变化 → 面板立刻重拉。宿主侧再节流成一条事件广播。
+      ...(options.onTasksChanged ? { onTasksChanged: options.onTasksChanged } : {}),
     });
     if (options.labels) this.dispatcher.labels = options.labels;
   }
@@ -164,6 +225,37 @@ export class FabricService {
     return this.listener?.port ?? 0;
   }
 
+  /** 在线探测的定时器，以及防重入闸（上一轮没跑完就跳过，不排队）。 */
+  private refresher: NodeJS.Timeout | null = null;
+  /** 回收定时器：续跑会话的 TTL 靠它落地，不能只指望用户打开面板。 */
+  private sweeper: NodeJS.Timeout | null = null;
+  private refreshing = false;
+
+  /**
+   * 已配对 nodeId 的内存集合。
+   *
+   * 入站链路的「是否已配对」要按每次调用现判（见 acceptFabricLink），而每次调用都去
+   * 读一遍 peers.json 太贵，就在内存里留一份，配对 / 取消配对时同步更新。
+   */
+  private pairedIds: Set<string> | null = null;
+
+  private isPairedNode(nodeId: string): boolean {
+    if (!this.pairedIds) {
+      this.pairedIds = new Set(listPeers(this.options.agentDir).map((peer) => peer.nodeId));
+    }
+    return this.pairedIds.has(nodeId);
+  }
+
+  private markPaired(nodeId: string): void {
+    this.pairedIds ??= new Set();
+    this.pairedIds.add(nodeId);
+  }
+
+  private markUnpaired(nodeId: string): void {
+    this.pairedIds ??= new Set();
+    this.pairedIds.delete(nodeId);
+  }
+
   /**
    * 启动：监听 + 应答发现。任何一个失败都不阻断另一个（跨网用不到广播，
    * 端口占用也不该死掉整个 Host）——只记日志。
@@ -178,7 +270,7 @@ export class FabricService {
         port,
         appVersion: this.options.appVersion,
         log: this.options.log,
-        isPaired: (nodeId) => Boolean(getPeer(this.options.agentDir, nodeId)),
+        isPaired: (nodeId) => this.isPairedNode(nodeId),
         onPairRequest: (info) => this.acceptPairRequest(info),
         onRestrictedCall: async (method, _params, caller) => {
           if (method !== "peer.status") {
@@ -248,11 +340,28 @@ export class FabricService {
     if (keep.started.length > 0) {
       this.options.log?.(`fabric keep-alive started for ${keep.started.length} peer(s)`);
     }
+    // 在线探测循环：少了它，「在线」只在派活时才算一次，刚配对成功的机器
+    // 会在面板上一直显示离线（「上次在线：4 小时前」），看起来就像配对失败。
+    this.refresher = setInterval(() => void this.refreshLoads(), FABRIC_LOAD_REFRESH_MS);
+    this.refresher.unref?.();
+    // 定时回收：过期续跑会话（worktree + 消息快照）与旧产物，不依赖 UI 触发。
+    this.sweeper = setInterval(() => void this.sweep().catch(() => undefined), FABRIC_SWEEP_INTERVAL_MS);
+    this.sweeper.unref?.();
+    void this.refreshLoads();
     return { port: this.listener.port, discPort: this.responder?.port ?? null };
   }
 
   async stop(): Promise<void> {
     this.started = false;
+    if (this.refresher) {
+      clearInterval(this.refresher);
+      this.refresher = null;
+    }
+    if (this.sweeper) {
+      clearInterval(this.sweeper);
+      this.sweeper = null;
+    }
+    // dispatcher.close() 里会把续跑会话全部释放（releaseAll），不留半截 worktree。
     this.dispatcher.close();
     await this.announcer?.close();
     this.announcer = null;
@@ -303,6 +412,7 @@ export class FabricService {
       appVersion: this.options.appVersion ?? "",
       lastSeenAt: this.now(),
     });
+    this.markPaired(peer.nodeId);
     this.pendingPair = null;
     // 配对前可能已有一条受限连接（只放行 pair.request），必须重建才派得出活。
     this.dispatcher.resetConnection(peer.nodeId);
@@ -451,6 +561,7 @@ export class FabricService {
       appVersion: this.options.appVersion ?? "",
       lastSeenAt: this.now(),
     });
+    this.markPaired(peer.nodeId);
     this.dispatcher.resetConnection(peer.nodeId);
     return { ok: true, peer };
   }
@@ -503,7 +614,10 @@ export class FabricService {
       });
       this.outboundRequests.delete(nodeId);
       resolved.push(nodeId);
-      this.dispatcher.keepAlive();
+      this.markPaired(nodeId);
+      // 必须重建而不是沿用：本侧先拨的那条连接是在对方还没落盘时建的，
+      // 它被对端当成「未配对」的受限会话，只有重连才拿得到正常会话。
+      this.dispatcher.resetConnection(nodeId);
     }
     return { resolved, denied };
   }
@@ -511,7 +625,10 @@ export class FabricService {
   unpair(nodeId: string): boolean {
     const removed = deletePeer(this.options.agentDir, nodeId);
     // 取消配对立刻断开常驻连接（这是唯一会主动断开的路径）。
-    if (removed) this.dispatcher.keepAlive();
+    if (removed) {
+      this.markUnpaired(nodeId);
+      this.dispatcher.keepAlive();
+    }
     return removed;
   }
 
@@ -529,6 +646,29 @@ export class FabricService {
    * 「允许局域网发现」开关：关掉只是不应答匿名扫描（SBF3），
    * 已配对的点名探测（SBF1）照常工作——否则关开关会把已经连着的机器一起弄丢。
    */
+  /** 已配对机器也当单播目标：换网段后不用重新填地址，配对过的照旧扫得到。 */
+  private pairedAddresses(): string[] {
+    try {
+      return listPeers(this.options.agentDir).map((peer) => peer.address);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 跨网发现目标：返回清洗后的最终清单（去重、限量、非法项直接丢）。 */
+  setDiscoveryTargets(raw: unknown): string[] {
+    this.discoveryTargets = sanitizeDiscoveryTargets(raw);
+    saveDiscoveryTargets(this.options.agentDir, this.discoveryTargets);
+    // 清单变了，缓存里那句「没有设备」立刻作废，下一轮扫描就带上新目标。
+    this.lastScan = null;
+    this.options.log?.(`fabric discovery targets = [${this.discoveryTargets.join(", ")}]`);
+    return this.discoveryTargets;
+  }
+
+  getDiscoveryTargets(): string[] {
+    return [...this.discoveryTargets];
+  }
+
   setDiscoverable(enabled: boolean): boolean {
     this.discoverable = enabled;
     this.options.log?.(`fabric announce ${enabled ? "enabled" : "disabled"}`);
@@ -544,7 +684,11 @@ export class FabricService {
     if (!force && this.lastScan && this.now() - this.lastScan.at < FABRIC_SCAN_CACHE_MS) {
       return this.lastScan.devices;
     }
-    const devices = await scanLan({ log: this.options.log });
+    const devices = await scanLan({
+      log: this.options.log,
+      // 广播 + 用户填的目标 + 已配对机器的地址：跨网段时只有后两条能通。
+      unicastTargets: [...this.discoveryTargets, ...this.pairedAddresses()],
+    });
     // 把自己滤掉：同一台机器上的另一个实例也该出现，但本进程自己不该出现在列表里。
     const others = devices.filter((device) => device.nodeId !== this.identity.nodeId);
     this.lastScan = { at: this.now(), devices: others };
@@ -571,6 +715,26 @@ export class FabricService {
     });
   }
 
+  /**
+   * 探一次所有已配对机器的在线状态。
+   *
+   * 只读常驻连接、不现拨：断线期间由 FabricPeerConnection 自己退避重连，
+   * 探测再各拨一次只会把对端刷成一堆半开连接。
+   */
+  private async refreshLoads(): Promise<void> {
+    if (this.refreshing || !this.started) return;
+    this.refreshing = true;
+    try {
+      await this.dispatcher.refreshLoads(undefined, { dial: false });
+    } catch (error) {
+      this.options.log?.(
+        `fabric status refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
   snapshot(): {
     nodeId: string;
     /** 本机公钥：配对时对方要抄的就是它（公钥本来就不是秘密）。 */
@@ -579,9 +743,12 @@ export class FabricService {
     port: number;
     /** 本机是否在应答局域网扫描。 */
     discoverable: boolean;
+    /** 跨网单播点名目标（host 或 host:port）。 */
+    discoveryTargets: string[];
     peers: FabricPeer[];
     loads: ReturnType<FabricDispatcher["snapshot"]>["loads"];
     tasks: ReturnType<FabricDispatcher["snapshot"]>["tasks"];
+    inboundTasks: ReturnType<FabricDispatcher["snapshot"]>["inboundTasks"];
   } {
     const snap = this.dispatcher.snapshot();
     return {
@@ -590,6 +757,7 @@ export class FabricService {
       displayName: this.displayName(),
       port: this.port,
       discoverable: this.discoverable,
+      discoveryTargets: this.discoveryTargets,
       ...snap,
     };
   }
@@ -598,13 +766,28 @@ export class FabricService {
     return this.dispatcher.submit(input);
   }
 
+  /** 续跑：在同一个远端会话上补一句话继续干 —— 跨平台复杂任务的循环入口。 */
+  followup(input: FollowupInput): Promise<FollowupResult> {
+    return this.dispatcher.followup(input);
+  }
+
+  /** 收尾：主动释放远端续跑会话（不占用对端磁盘等 TTL）。 */
+  closeSession(sessionId: string): Promise<{ ok: boolean; closed: boolean }> {
+    return this.dispatcher.closeSession(sessionId);
+  }
+
+  /** 本机用户掐掉一个正在替对端跑的入站任务（面板上的「中断」）。 */
+  cancelInbound(taskId: string): { cancelled: boolean } {
+    return this.dispatcher.cancelInbound(taskId);
+  }
+
   /** 断线对账：重连后第一件事，先问对端干完没有，再谈重派。 */
   async reconcile(): Promise<{ lost: string[]; done: string[] }> {
     return this.dispatcher.reconcile();
   }
 
   /** 磁盘清理：无主产物 24h、有主 7 天、终态任务记录 24h。 */
-  sweep(now = this.now()): { artifacts: number; tasks: number } {
+  async sweep(now = this.now()): Promise<{ artifacts: number; tasks: number; sessions: number }> {
     const referenced = new Set<string>();
     for (const ledger of [this.outbound, this.inbound]) {
       for (const sha of ledger.references()) referenced.add(sha);
@@ -613,8 +796,9 @@ export class FabricService {
     const tasks =
       this.outbound.prune(FABRIC_TASK_RETENTION_MS, now) +
       this.inbound.prune(FABRIC_TASK_RETENTION_MS, now);
+    const sessions = (await this.dispatcher.sweepSessions(now)).length;
     void ARTIFACT_REFERENCED_TTL_MS;
-    return { artifacts, tasks };
+    return { artifacts, tasks, sessions };
   }
 
   /** 供 UI 的「已配对机器」列表：负载是上一轮探测的快照，未探测则为空。 */

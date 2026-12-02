@@ -1,6 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { broadcastAddresses, scanLan, startAnnouncer } from "./discovery.ts";
+import {
+  broadcastAddresses,
+  sanitizeDiscoveryTargets,
+  scanLan,
+  splitDiscoveryTarget,
+  startAnnouncer,
+} from "./discovery.ts";
+
+test("跨网目标清洗：去重、丢非法、限量，host:port 拆分", () => {
+  assert.deepEqual(sanitizeDiscoveryTargets(["192.168.1.27", "192.168.1.27", "bad host", ""]), [
+    "192.168.1.27",
+  ]);
+  assert.deepEqual(sanitizeDiscoveryTargets("a.local, b.local;c:7800"), ["a.local", "b.local", "c:7800"]);
+  const many = Array.from({ length: 40 }, (_unused, index) => `host${index}.lan`);
+  assert.equal(sanitizeDiscoveryTargets(many).length, 16);
+  assert.deepEqual(splitDiscoveryTarget("host.lan", 7799), { host: "host.lan", port: 7799 });
+  assert.deepEqual(splitDiscoveryTarget("host.lan:7800", 7799), { host: "host.lan", port: 7800 });
+  assert.equal(splitDiscoveryTarget("host.lan:99999", 7799), null);
+});
+
+test("单播目标：广播出不去时也能扫到指名机器", async () => {
+  const announcer = await startAnnouncer({ nodeId: "feedbeefcafe1234", tcpPort: 7788, port: 0 });
+  try {
+    const devices = await scanLan({
+      // 广播口指到一个不会有人应答的端口：扫到的只可能是单播那条路。
+      port: announcer.port + 1,
+      unicastTargets: [`127.0.0.1:${announcer.port}`],
+      timeoutMs: 900,
+    });
+    const hit = devices.find((device) => device.nodeId === "feedbeefcafe1234");
+    assert.ok(hit, "单播目标应该被扫到");
+    assert.equal(hit?.tcpPort, 7788);
+  } finally {
+    await announcer.close();
+  }
+});
 
 test("广播地址至少含全局广播与回环（同机双实例也要能发现）", () => {
   const targets = broadcastAddresses();

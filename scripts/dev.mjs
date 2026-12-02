@@ -9,7 +9,7 @@
  */
 import { spawn } from "node:child_process";
 import { spawnNodeHost } from "./lib/host-spawn.mjs";
-import { ensureHeapFloor, nodeChildEnv } from "./lib/node-env.mjs";
+import { devServerHeapMb, ensureHeapFloor, nodeChildEnv } from "./lib/node-env.mjs";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -122,18 +122,23 @@ function waitForHostReady(child) {
 }
 
 function startNext(hostReady) {
-  const env = nodeChildEnv({
-    ...process.env,
-    NODE_ENV: process.env.NODE_ENV ?? "development",
-    PORT: port,
-    NEXT_TELEMETRY_DISABLED: "1",
-  });
+  // 开发服务器只要「够跑」，不要「够 build」：见 DEFAULT_DEV_SERVER_HEAP_MB 的注释。
+  const devHeapMb = devServerHeapMb(process.env);
+  const env = nodeChildEnv(
+    {
+      ...process.env,
+      NODE_ENV: process.env.NODE_ENV ?? "development",
+      PORT: port,
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
+    { heapMb: devHeapMb },
+  );
   if (hostReady) {
     env.PIFORGE_AGENT_ENDPOINT = endpoint;
     env.PIFORGE_AGENT_TOKEN = token;
   }
 
-  console.log(`[dev] Starting Next.js on port ${port}`);
+  console.log(`[dev] Starting Next.js on port ${port} (heap cap ${devHeapMb} MB)`);
   const child = spawn(process.execPath, [nextBin, "dev", "-p", port], {
     cwd: repoRoot,
     stdio: "inherit",

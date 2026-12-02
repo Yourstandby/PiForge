@@ -23,13 +23,27 @@ export function projectName(cwd: string): string {
   return path.split(/[\\/]/).pop() || cwd;
 }
 
+/**
+ * 子 agent 的工作树不是「用户项目」。
+ *
+ * 判定用路径片段而不是 `os.homedir()`：这个文件跑在渲染进程，不引入 node 模块。
+ * 工作树根由 agent-host/orchestrator.ts 的 defaultWorktreeRoot() 固定为
+ * `~/.pi/orchestrator-worktrees`，所以片段匹配足够稳。
+ */
+const AGENT_WORKTREE_PATH = /[\\/]\.pi[\\/]orchestrator-worktrees[\\/]/i;
+
+export function isAgentWorktreeCwd(cwd: string): boolean {
+  return AGENT_WORKTREE_PATH.test(cwd);
+}
+
 export function sessionTitle(session: SessionInfo): string {
   return session.name || session.firstMessage || session.id.slice(0, 12);
 }
 
 export function groupProjects(sessions: SessionInfo[], paths: string[] = []): SidebarProject[] {
   const byPath = new Map<string, SidebarProject>();
-  const ensureProject = (cwd: string) => {
+  const ensureProject = (cwd: string): SidebarProject | undefined => {
+    if (isAgentWorktreeCwd(cwd)) return undefined;
     const key = projectKey(cwd);
     let project = byPath.get(key);
     if (!project) {
@@ -44,6 +58,7 @@ export function groupProjects(sessions: SessionInfo[], paths: string[] = []): Si
   };
   for (const session of sessions) {
     const project = ensureProject(session.cwd);
+    if (!project) continue;
     project.sessions.push(session);
     if (session.modified > project.modified) project.modified = session.modified;
   }

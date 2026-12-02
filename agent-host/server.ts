@@ -180,7 +180,9 @@ import {
 import { createHostWebSocketServer, type HostWebSocketServer } from "./ws-server.ts";
 import { FABRIC_FEATURES, type FabricFeature } from "../contract/domains/fabric.ts";
 import { FabricService } from "./fabric/fabric-service.ts";
-import { setFabricDispatch } from "./desktop-fabric-extension.ts";
+import { DISC_ANNOUNCE_PORT } from "./fabric/discovery.ts";
+import { allowInboundPorts } from "./fabric/firewall.ts";
+import { setFabricDispatch, setFabricFollowup } from "./desktop-fabric-extension.ts";
 import { createSubagentRunner } from "./fabric/fabric-runner.ts";
 import { createGitWorktreeProvider } from "./fabric/fabric-worktree.ts";
 import {
@@ -344,6 +346,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const agentDir = getAgentDir();
     // Agent 侧派活工具接到这台机器的 Fabric 上（工具本身不带任何依赖）。
     setFabricDispatch((input) => getFabric().dispatch(input));
+    setFabricFollowup((input) => getFabric().followup(input));
     fabricService = new FabricService({
       agentDir,
       appVersion: process.env.npm_package_version ?? "",
@@ -355,6 +358,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         wsServer.publish("fleet.changed", payload);
         log(`fabric pair request from ${request.name} (${request.nodeId}) sas=${request.sas}`);
       },
+      // 任务台账一变就推一条：面板从「15 秒轮询」变成「派出去立刻有一行」。
+      onTasksChanged: () => scheduleBroadcast("fabric"),
       runner: createSubagentRunner(agentDir, {
         // 远程任务在独立 git worktree 里跑（拿得到 diff），找不到仓库就退回普通目录；
         // 无论如何都不碰本机当前工作区。
@@ -370,6 +375,18 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const fabric = getFabric();
     const started = await fabric.start();
     log(`fabric listening on ${started.port} (disc=${started.discPort ?? "off"}, node=${fabric.nodeId})`);
+    // 入站放行：Windows 默认拦入站，而「发现」和「配对」都是出站动作，都能成功；
+    // 只有配对之后的反向常驻连接要靠入站权限——被拦就是「配对成功、然后一直离线」。
+    void allowInboundPorts({
+      tcpPorts: [started.port],
+      udpPorts: [DISC_ANNOUNCE_PORT, ...(started.discPort ? [started.discPort] : [])],
+      log,
+      markerPath: path.join(getAgentDir(), "fabric", "firewall-elevated.json"),
+    }).then((result) => {
+      if (result.status === "needs-admin" || result.status === "failed") {
+        log(`fabric inbound allow ${result.status}: ${result.reason ?? ""} (${result.rules.join(", ")})`);
+      }
+    });
     void fabric
       .reconcile()
       .then((report) => {
@@ -621,6 +638,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     }
     if (topic === "fleet") {
       const payload: HostEventPayloads["fleet.changed"] = { agents: listHerdrAgents() };
+      for (const subscription of targets) sendEvent(subscription, topic, payload);
+      return;
+    }
+    if (topic === "fabric") {
+      // 只带时间戳：面板收到就重拉快照，视图模型不在两条通道里各算一份。
+      const payload: HostEventPayloads["fabric.changed"] = { at: Date.now() };
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
     }
@@ -1029,6 +1052,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         result(state, frame.id, { discoverable: getFabric().setDiscoverable(params.enabled === true) });
         return;
       }
+      case "fabric.setDiscoveryTargets": {
+        // 跨网发现目标：字段可能是数组也可能是逗号/换行串，清洗在服务里做一次。
+        result(state, frame.id, { targets: getFabric().setDiscoveryTargets(params.targets) });
+        return;
+      }
       case "fabric.pairNearby": {
         const nodeId = readString(params, "nodeId");
         if (!nodeId) {
@@ -1072,9 +1100,67 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
             // 钉住的机器：人给的选择优先于打分，忙也排队。
             pin: readString(params, "pin") || null,
+            // 默认保留续跑会话：复杂任务要能接着追问，而不是每轮从零开始。
+            continuable: params.continuable !== false,
           })
           .then((outcome) => result(state, frame.id, outcome))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.followup": {
+        const prompt = readString(params, "prompt");
+        if (!prompt) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "prompt is required");
+          return;
+        }
+        const sessionId = readString(params, "sessionId");
+        const taskId = readString(params, "taskId");
+        if (!sessionId && !taskId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId or taskId is required");
+          return;
+        }
+        const deadlineClass = params.deadlineClass;
+        if (
+          deadlineClass !== undefined &&
+          deadlineClass !== "quick" &&
+          deadlineClass !== "build" &&
+          deadlineClass !== "long"
+        ) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deadlineClass must be quick | build | long");
+          return;
+        }
+        void getFabric()
+          .followup({
+            ...(sessionId ? { sessionId } : {}),
+            ...(taskId ? { taskId } : {}),
+            prompt,
+            ...(typeof deadlineClass === "string"
+              ? { deadlineClass: deadlineClass as "quick" | "build" | "long" }
+              : {}),
+          })
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.closeSession": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        void getFabric()
+          .closeSession(sessionId)
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "fabric.cancelInbound": {
+        const taskId = readString(params, "taskId");
+        if (!taskId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "taskId is required");
+          return;
+        }
+        result(state, frame.id, getFabric().cancelInbound(taskId));
         return;
       }
       case "fabric.pending": {
@@ -1175,7 +1261,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         return;
       }
       case "fabric.sweep": {
-        result(state, frame.id, getFabric().sweep());
+        // sweep 现在会顺带回收续跑会话（异步），不能再同步塞进 result。
+        void getFabric()
+          .sweep()
+          .then((outcome) => result(state, frame.id, outcome))
+          .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
       case "plugins.list": {

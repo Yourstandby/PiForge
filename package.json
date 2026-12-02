@@ -48,6 +48,8 @@
     "verify:ci-full": "node scripts/verify.mjs --ci-full",
     "verify:precommit": "node scripts/verify.mjs --precommit",
     "verify:scope": "node scripts/check-diff-scope.mjs",
+    "task:check": "node scripts/task-contract.mjs validate",
+    "task:merge": "node scripts/task-merge.mjs",
     "setup:hooks": "node scripts/install-hooks.mjs",
     "session:bundle": "node scripts/session-bundle.mjs create",
     "session:bundle:inspect": "node scripts/session-bundle.mjs inspect",

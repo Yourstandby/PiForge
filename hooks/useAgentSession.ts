@@ -8,7 +8,7 @@ import {
   useReducer,
   useMemo,
 } from "react";
-import type { SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
+import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
@@ -60,9 +60,16 @@ import type { ExtensionUiRequestEvent } from "./agent-session/agent-events-manag
 import type { NeedsTrustPayload } from "@/lib/trust-types";
 import { describeContextBudget } from "@/lib/context-budget";
 import { sendAgentCommand } from "@/lib/agent-client";
-import { reconcileOrAppendPendingUserMessage } from "./agent-session/user-message-reconciliation";
-import { normalizeUserTextForMatch } from "../lib/image-dimension-note";
+import { planCanonicalUserMessage } from "./agent-session/user-message-reconciliation";
+import {
+  addPendingUserEcho,
+  matchPendingUserEcho,
+  prunePendingUserEchoes,
+  userContentText,
+  type PendingUserEcho,
+} from "@/lib/pending-user-echo";
 import { markToolEnded } from "@/lib/tool-clock";
+import { pushExtensionNotification } from "@/lib/extension-notifications";
 
 export type { ThinkingLevelOption, AttachedImage, ChatInputHandle };
 
@@ -95,18 +102,6 @@ function nestedOutputText(result: unknown): string {
 }
 
 const EMPTY_FOLLOW_UP_QUEUE: FollowUpQueueSnapshot = { revision: 0, items: [] };
-
-function userMessageText(message: UserMessage): string {
-  return typeof message.content === "string"
-    ? message.content
-    : message.content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            block.type === "text",
-        )
-        .map((block) => block.text)
-        .join("\n");
-}
 
 function clearPendingDelivery(message: UserMessage): UserMessage {
   const delivered = { ...message };
@@ -253,10 +248,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [abandonedPlanKey, setAbandonedPlanKey] = useState<string | null>(null);
   const [extensionUiRequest, setExtensionUiRequest] =
     useState<ExtensionUiRequestEvent | null>(null);
-  const [extensionUiNotify, setExtensionUiNotify] = useState<{
-    message: string;
-    notifyType: "info" | "warning" | "error";
-  } | null>(null);
+  // 扩展通知（ctx.ui.notify、bg_task 等）不进会话 state：
+  // 通知中心在 Workbench 上只有一份，而 ChatSurface 是一标签一个实例，
+  // 挂在会话里就会「哪个标签在跑只有那个标签看得见」，还会互相顶掉。
+  // 见 lib/extension-notifications.ts。
   const [trustPrompt, setTrustPrompt] = useState<NeedsTrustPayload | null>(
     null,
   );
@@ -275,10 +270,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [liveToolOutput, setLiveToolOutput] = useState<Record<string, string>>({});
   const followUpQueueRef = useRef(followUpQueue);
   followUpQueueRef.current = followUpQueue;
-  const pendingSteersRef = useRef<
-    Array<{ id: string; message: string; glowing: boolean }>
-  >([]);
-  const pendingPromptsRef = useRef<Array<{ id: string; message: string }>>([]);
+  const pendingSteersRef = useRef<Array<PendingUserEcho & { glowing: boolean }>>(
+    [],
+  );
+  const pendingPromptsRef = useRef<PendingUserEcho[]>([]);
+  /**
+   * messages 的渲染期镜像。
+   *
+   * 回显对账（message_end）要判断「界面现在到底有没有这条气泡」，而 setMessages 的
+   * 函数式更新拿不到返回值 —— 用镜像同步算好结论再一次性落，entryIds 才能跟着对齐。
+   */
+  const messagesRef = useRef<AgentMessage[]>(messages);
+  messagesRef.current = messages;
   const trustResolverRef = useRef<((optionId: string | null) => void) | null>(
     null,
   );
@@ -293,7 +296,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handlePendingSteerQueued = useCallback(
     (item: { id: string; message: string }) => {
-      pendingSteersRef.current.push({ ...item, glowing: true });
+      pendingSteersRef.current = [
+        ...prunePendingUserEchoes(pendingSteersRef.current),
+        { ...item, sentAt: Date.now(), glowing: true },
+      ];
     },
     [],
   );
@@ -316,7 +322,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handlePendingPromptQueued = useCallback(
     (item: { id: string; message: string }) => {
-      pendingPromptsRef.current.push(item);
+      pendingPromptsRef.current = addPendingUserEcho(pendingPromptsRef.current, item);
       /**
        * 新的一轮一发出，上一轮的 livePlan 立刻作废。
        *
@@ -495,11 +501,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const loadSession = useCallback(
     async (sid: string, showLoading = false, includeState = false) => {
-      // A canonical transcript replaces any optimistic delivery state. Clear
-      // the matching refs first so a later same-text event cannot consume a
-      // stale client id and suppress a real message.
-      pendingPromptsRef.current = [];
-      pendingSteersRef.current = [];
+      // 重载只剪掉**过期**的待对账条目，不清空：还在飞的发送（新会话首发就会
+      // 触发一次重载）必须留住凭据，否则回显一到就被当成新消息追加成两条「你」。
+      pendingPromptsRef.current = prunePendingUserEchoes(pendingPromptsRef.current);
+      pendingSteersRef.current = prunePendingUserEchoes(pendingSteersRef.current);
       const loaded = await loadSessionFromApi(sid, showLoading, includeState);
       if (loaded) setCurrentModelOverride(null);
       return loaded;
@@ -605,60 +610,39 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }));
       }
 
-      let reconciledSteerId: string | null = null;
-      let reconciledPromptId: string | null = null;
-      if (event.type === "message_end" && event.message.role === "user") {
-        // 带图消息落盘时 pi 会在文本尾部追加坐标说明，直接比原文会匹配不上，
-        // 于是乐观气泡留着、落盘消息又插一条 —— 界面出现两条相同的用户消息。
-        const canonicalText = normalizeUserTextForMatch(userMessageText(event.message));
-        const sameAs = (item: { message: string }) =>
-          normalizeUserTextForMatch(item.message) === canonicalText;
-        const pendingIndex = pendingSteersRef.current.findIndex(sameAs);
-        if (pendingIndex !== -1) {
-          reconciledSteerId = pendingSteersRef.current[pendingIndex].id;
-          pendingSteersRef.current.splice(pendingIndex, 1);
-        } else {
-          const promptIndex = pendingPromptsRef.current.findIndex(sameAs);
-          if (promptIndex !== -1) {
-            reconciledPromptId = pendingPromptsRef.current[promptIndex].id;
-            pendingPromptsRef.current.splice(promptIndex, 1);
-          }
-        }
-      }
       const result = applyAgentEvent(event);
 
-      if (
-        reconciledSteerId &&
-        event.type === "message_end" &&
-        event.message.role === "user"
-      ) {
-        const clientMessageId = reconciledSteerId;
-        const canonical = event.message;
+      if (event.type === "message_end" && event.message.role === "user") {
+        /**
+         * 一条用户消息只能有一个气泡。三层凭据，按可信度递减：
+         *   1. Host 在回显事件里带回的 clientMessageId（与文本、重载时机无关）；
+         *   2. 队列里的文本匹配（老 Host、或 id 已被 TTL 清掉）；
+         *   3. 「同文本 + 时间相邻」的落盘兜底 —— 会话重载把 id 洗掉了也能认出来。
+         * 任何一层命中都**原地替换**，绝不追加第二条「你」。
+         */
+        const canonical = event.message as UserMessage;
+        const text = userContentText(canonical.content);
+        const takePendingEcho = (id: string | null, messageText: string): string | null => {
+          pendingSteersRef.current = prunePendingUserEchoes(pendingSteersRef.current);
+          pendingPromptsRef.current = prunePendingUserEchoes(pendingPromptsRef.current);
+          const steerHit = matchPendingUserEcho(pendingSteersRef.current, { id, text: messageText });
+          if (steerHit.index !== -1) {
+            pendingSteersRef.current.splice(steerHit.index, 1);
+            return steerHit.id;
+          }
+          const promptHit = matchPendingUserEcho(pendingPromptsRef.current, { id, text: messageText });
+          if (promptHit.index !== -1) {
+            pendingPromptsRef.current.splice(promptHit.index, 1);
+            return promptHit.id;
+          }
+          return null;
+        };
+        const echoId = takePendingEcho(canonical.clientMessageId ?? null, text);
+        const plan = planCanonicalUserMessage(messagesRef.current, canonical, echoId);
         result.appendMessages = undefined;
-        setMessages((prev) =>
-          prev.map((message) => {
-            if (
-              message.role !== "user" ||
-              message.clientMessageId !== clientMessageId
-            )
-              return message;
-            return { ...canonical, timestamp: message.timestamp };
-          }),
-        );
-      }
-
-      if (
-        reconciledPromptId &&
-        event.type === "message_end" &&
-        event.message.role === "user"
-      ) {
-        const clientMessageId = reconciledPromptId;
-        const canonical = event.message;
-        result.appendMessages = undefined;
-        setMessages((prev) =>
-          reconcileOrAppendPendingUserMessage(prev, canonical, clientMessageId),
-        );
-        setEntryIds((prev) => [...prev, undefined]);
+        messagesRef.current = plan.messages;
+        setMessages(plan.messages);
+        if (plan.appended) setEntryIds((prev) => [...prev, undefined]);
       }
 
       if (result.agentRunning !== undefined)
@@ -760,10 +744,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setExtensionUiRequest(effect.request);
             break;
           case "extensionUiNotify":
-            setExtensionUiNotify({
-              message: effect.message,
-              notifyType: effect.notifyType,
-            });
+            pushExtensionNotification(effect.message, effect.notifyType);
             break;
           case "compactionNotice":
             setCompactionNotice({
@@ -1100,8 +1081,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setNestedToolExecutions({});
     setLiveToolOutput({});
     setFollowUpQueueBusy(false);
-    pendingSteersRef.current = [];
-    pendingPromptsRef.current = [];
+    // 新建会话的首发消息会走到这里（session id 从临时态换成真实 id）。清空就等于
+    // 把还在飞的那条发送的凭据扔掉，回显随后被追加 —— 同一句话出现两条。只剪过期项。
+    pendingSteersRef.current = prunePendingUserEchoes(pendingSteersRef.current);
+    pendingPromptsRef.current = prunePendingUserEchoes(pendingPromptsRef.current);
 
     fetch("/api/desktop-settings")
       .then((r) => r.json())
@@ -1182,13 +1165,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNew]);
 
-  // Auto-clear notify toast
-  useEffect(() => {
-    if (!extensionUiNotify) return;
-    const t = setTimeout(() => setExtensionUiNotify(null), 4000);
-    return () => clearTimeout(t);
-  }, [extensionUiNotify]);
-
   const clearCompactionNotice = useCallback(() => setCompactionNotice(null), []);
 
   /**
@@ -1262,7 +1238,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     resumePlan,
     abandonPlan,
     extensionUiRequest,
-    extensionUiNotify,
     trustPrompt,
     resolveTrustPrompt,
     handleExtensionUiRespond,

@@ -52,7 +52,8 @@ export interface MergeBackResult {
   files: string[];
 }
 
-function defaultGitRunner(args: string[], options: { cwd: string }): Promise<{ code: number; stdout: string; stderr: string }> {
+/** 默认的 git 执行器。导出是因为 integration 分支那边也要用同一份（别各写一个）。 */
+export function createGitRunner(args: string[], options: { cwd: string }): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile("git", args, { cwd: options.cwd, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       const code = error && typeof (error as { code?: unknown }).code === "number"
@@ -79,7 +80,7 @@ function firstLine(text: string): string {
 
 /** 纯逻辑部分：给定 runner 与分支，完成一次受检的 `merge --no-ff`。 */
 export async function mergeOrchestratorBranch(input: MergeBackInput, deps: MergeBackDeps = {}): Promise<MergeBackResult> {
-  const run = deps.git ?? defaultGitRunner;
+  const run = deps.git ?? createGitRunner;
   const cwd = input.repoRoot;
   const branchName = input.branchName.trim();
   if (!branchName) throw new MergeBackError("E_MERGE_FAILED", "branchName is empty");

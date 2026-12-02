@@ -8,11 +8,11 @@
 import { Type } from "typebox";
 import { registerDomainAction } from "./domain-tools.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
-import { FABRIC_DISPATCH_TOOL_NAME } from "./aux-tool-names.ts";
-import type { SubmitInput, SubmitResult } from "./fabric/dispatcher.ts";
+import { FABRIC_CONTINUE_TOOL_NAME, FABRIC_DISPATCH_TOOL_NAME } from "./aux-tool-names.ts";
+import type { FollowupInput, FollowupResult, SubmitInput, SubmitResult } from "./fabric/dispatcher.ts";
 import { describeWorkspace } from "./fabric/fabric-worktree.ts";
 
-export { FABRIC_DISPATCH_TOOL_NAME };
+export { FABRIC_CONTINUE_TOOL_NAME, FABRIC_DISPATCH_TOOL_NAME };
 
 /**
  * 派活的落地实现由 Host 注入：扩展本身不持有 FabricService
@@ -21,15 +21,35 @@ export { FABRIC_DISPATCH_TOOL_NAME };
 export type FabricDispatchFn = (input: SubmitInput) => Promise<SubmitResult>;
 
 let dispatchFn: FabricDispatchFn | null = null;
+/** 续跑的落地实现同样由 Host 注入：扩展不持有 FabricService。 */
+let followupFn: FabricFollowupFn | null = null;
+
+export type FabricFollowupFn = (input: FollowupInput) => Promise<FollowupResult>;
 
 /** Host 启动 Fabric 时注册；传 null 关闭（测试与「Fabric 未启用」场景）。 */
 export function setFabricDispatch(fn: FabricDispatchFn | null): void {
   dispatchFn = fn;
 }
 
+export function setFabricFollowup(fn: FabricFollowupFn | null): void {
+  followupFn = fn;
+}
+
 export function hasFabricDispatch(): boolean {
   return dispatchFn !== null;
 }
+
+const ContinueRemoteParams = Type.Object({
+  sessionId: Type.Optional(
+    Type.String({ description: "续跑会话 id：dispatch_remote 返回的 sessionId。" }),
+  ),
+  taskId: Type.Optional(
+    Type.String({ description: "原始任务 id；没有 sessionId 时用它反查会话。" }),
+  ),
+  instructions: Type.String({
+    description: "这一轮的增量要求：改什么、怎么验收。远端看不到这段对话。",
+  }),
+});
 
 const DispatchRemoteParams = Type.Object({
   task: Type.String({
@@ -57,6 +77,7 @@ export interface FabricToolDetails {
   taskId?: string;
   peerId?: string;
   deadlineClass?: string;
+  sessionId?: string;
 }
 
 function fabricDetails(details: FabricToolDetails): FabricToolDetails {
@@ -131,6 +152,8 @@ export function createDesktopFabricFactory(): ExtensionFactory {
             estimatedMs,
             deadlineClass,
             workspaceHint,
+            // 默认保留会话：复杂任务跑完还能「再改一下」，不必重新派。
+            continuable: true,
           });
           if (result.ok === false) {
             return {
@@ -143,9 +166,12 @@ export function createDesktopFabricFactory(): ExtensionFactory {
               {
                 type: "text" as const,
                 text:
-                  `已派给机器 ${result.peerId}（taskId ${result.taskId}，档位 ${deadlineClass}）。` +
-                  "远端在自己的隔离工作区里跑，完成后报告与改动文件会出现在「机器」面板的任务列表里；" +
-                  "你可以先做别的事，稍后再看结果。",
+                  `已派给机器 ${result.peerId}（taskId ${result.taskId}，档位 ${deadlineClass})` +
+                  (result.sessionId ? `，会话 ${result.sessionId}` : "") +
+                  "。远端在自己的隔离工作区里跑，完成后报告与改动文件会出现在「机器」面板的任务列表里；" +
+                  (result.sessionId
+                    ? "会话会保留 15 分钟：要它接着改，用 continue_remote 带上 sessionId。"
+                    : "对端不支持续跑，这一轮是一次性任务。"),
               },
             ],
             details: fabricDetails({
@@ -154,12 +180,90 @@ export function createDesktopFabricFactory(): ExtensionFactory {
               taskId: result.taskId,
               peerId: result.peerId,
               deadlineClass,
+              ...(result.sessionId ? { sessionId: result.sessionId } : {}),
             }),
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
             content: [{ type: "text" as const, text: `派发失败：${message}` }],
+            details: fabricDetails({ kind: "fabric", ok: false, error: message }),
+          };
+        }
+      },
+    });
+
+    registerDomainAction(pi, "fleet", "continueRemote", {
+      name: FABRIC_CONTINUE_TOOL_NAME,
+      label: "Continue on Another Machine",
+      description:
+        "Send a follow-up instruction to an earlier remote task whose session was kept alive. " +
+        "The remote machine resumes in the same isolated workspace with the previous conversation as context, " +
+        "so it can fix or extend what it just did instead of starting over from a blank slate.",
+      promptSnippet: "Follow up on an earlier remote task in the same workspace",
+      promptGuidelines: [
+        "Only use this for work a remote machine already ran; pass the sessionId it returned (or the original taskId).",
+        "Write the delta only: what is still wrong, what to change, how to verify it.",
+        "If the answer is E_NO_SESSION the session expired — dispatch a new remote task instead of retrying.",
+        "Loop here for multi-round remote work: dispatch, read the report, continue with the fixes, then merge.",
+      ],
+      parameters: ContinueRemoteParams,
+      defaultActive: false,
+      async execute(_toolCallId, params) {
+        if (!followupFn) {
+          return {
+            content: [{ type: "text" as const, text: "跨机续跑未启用（本机没有启动 Fabric）。本地完成这件事。" }],
+            details: fabricDetails({ kind: "fabric", ok: false, error: "E_DISABLED" }),
+          };
+        }
+        const prompt = params.instructions?.trim() ?? "";
+        const sessionId = params.sessionId?.trim() ?? "";
+        const taskId = params.taskId?.trim() ?? "";
+        if (!prompt) {
+          return {
+            content: [{ type: "text" as const, text: "instructions 不能为空：写清这一轮要改什么。" }],
+            details: fabricDetails({ kind: "fabric", ok: false, error: "E_INVALID_PARAMS" }),
+          };
+        }
+        if (!sessionId && !taskId) {
+          return {
+            content: [{ type: "text" as const, text: "需要 sessionId 或原始 taskId 才能续跑。" }],
+            details: fabricDetails({ kind: "fabric", ok: false, error: "E_INVALID_PARAMS" }),
+          };
+        }
+        try {
+          const result = await followupFn({
+            ...(sessionId ? { sessionId } : {}),
+            ...(taskId ? { taskId } : {}),
+            prompt,
+          });
+          if (result.ok === false) {
+            return {
+              content: [{ type: "text" as const, text: `续跑失败（${result.code}）：${result.reason}` }],
+              details: fabricDetails({ kind: "fabric", ok: false, error: result.code }),
+            };
+          }
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  `已续跑第 ${result.attempt} 轮（taskId ${result.taskId}，会话 ${result.sessionId}）。` +
+                  "结果同样会出现在「机器」面板的任务列表里；需要再改就继续 continue_remote。",
+              },
+            ],
+            details: fabricDetails({
+              kind: "fabric",
+              ok: true,
+              taskId: result.taskId,
+              peerId: result.peerId,
+              sessionId: result.sessionId,
+            }),
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            content: [{ type: "text" as const, text: `续跑失败：${message}` }],
             details: fabricDetails({ kind: "fabric", ok: false, error: message }),
           };
         }

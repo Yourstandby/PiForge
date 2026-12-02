@@ -11,6 +11,8 @@ import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
+import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
+import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
 import { FilePanel } from "./FilePanel";
@@ -34,7 +36,7 @@ import type { FloatingFileTarget } from "./FloatingFileViewer";
 import { SkillsConfig } from "./SkillsConfig";
 import { HelpModal } from "./HelpModal";
 import { TitleBar } from "./TitleBar";
-import { TaskDoneToasts, type DoneTaskItem } from "./TaskDoneToasts";
+import { NotificationCenter, type DoneTaskItem } from "./NotificationCenter";
 import type { AgentRailDoneEvent } from "./AgentRailPanel";
 import { projectNameOf } from "@/lib/agent-rail";
 import { getSessionTitleEntry } from "@/lib/session-titles";
@@ -161,6 +163,16 @@ interface PaneHandlers {
 export function Workbench() {
   const [tabs, setTabs] = useState<ChatTab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  /**
+   * 右上角「单 Agent / 协作」按标签存（见 hooks/useAgentCollaboration）：
+   * 切标签各自保留选择，关标签即丢弃，不写 localStorage。
+   */
+  const [collabEnabled, setCollabEnabled] = useTabCollaboration(activeKey);
+  const collabMode: CollaborationMode = collabEnabled ? "collab" : "single";
+  const handleCollaborationChange = useCallback(
+    (next: CollaborationMode) => setCollabEnabled(next === "collab"),
+    [setCollabEnabled],
+  );
   // Composer drafts per tab key; persisted to localStorage by draftKey.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const tabsRef = useRef<ChatTab[]>([]);
@@ -1247,7 +1259,10 @@ ${fenced}`
             })}
             activeKey={activeKey}
             onSelect={activateTab}
-            onClose={closeTab}
+            onClose={(key) => {
+              forgetTabCollaboration(key);
+              closeTab(key);
+            }}
             onNew={() => {
               void handleNewSession();
             }}
@@ -1255,6 +1270,8 @@ ${fenced}`
             onExpandLeft={() => setLeftSidebarOpen(true)}
             rightCollapsed={!rightPanelOpen}
             onExpandRight={() => setRightPanelOpen(true)}
+            collaboration={collabMode}
+            onCollaborationChange={handleCollaborationChange}
           />
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -1369,7 +1386,7 @@ ${fenced}`
         </div>
       </div>
 
-      <TaskDoneToasts items={doneTasks} onOpen={handleDoneOpen} onRead={handleDoneRead} />
+      <NotificationCenter doneItems={doneTasks} onOpenDone={handleDoneOpen} onReadDone={handleDoneRead} />
 
       {settingsModal === "general" && (
         <GeneralSettingsModal
