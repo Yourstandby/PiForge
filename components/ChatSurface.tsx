@@ -33,7 +33,6 @@ import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
-import ExtensionToasts from "./ExtensionToasts";
 import { ModalSurface } from "./ModalSurface";
 import { RunningToolsBadge } from "./RunningToolsBadge";
 import { StatusBar, type ThinkingLevel } from "./StatusBar";
@@ -2079,7 +2078,6 @@ function ChatSession({
         request={chat.extensionUiRequest}
         onRespond={chat.handleExtensionUiRespond}
       />
-      <ExtensionToasts items={chat.extensionToasts} onDismiss={chat.dismissExtensionToast} />
 
       {showTranscript && session && (
         <BranchNavigator

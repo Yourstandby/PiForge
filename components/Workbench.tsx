@@ -34,7 +34,7 @@ import type { FloatingFileTarget } from "./FloatingFileViewer";
 import { SkillsConfig } from "./SkillsConfig";
 import { HelpModal } from "./HelpModal";
 import { TitleBar } from "./TitleBar";
-import { TaskDoneToasts, type DoneTaskItem } from "./TaskDoneToasts";
+import { NotificationCenter, type DoneTaskItem } from "./NotificationCenter";
 import type { AgentRailDoneEvent } from "./AgentRailPanel";
 import { projectNameOf } from "@/lib/agent-rail";
 import { getSessionTitleEntry } from "@/lib/session-titles";
@@ -1369,7 +1369,7 @@ ${fenced}`
         </div>
       </div>
 
-      <TaskDoneToasts items={doneTasks} onOpen={handleDoneOpen} onRead={handleDoneRead} />
+      <NotificationCenter doneItems={doneTasks} onOpenDone={handleDoneOpen} onReadDone={handleDoneRead} />
 
       {settingsModal === "general" && (
         <GeneralSettingsModal
