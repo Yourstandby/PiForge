@@ -58,6 +58,14 @@ test("project name search includes the entire tree and empty folders", () => {
   assert.equal(searchProjects(projects, "Empty")[0].cwd, "D:/Empty");
 });
 
+test("agent worktrees never show up as sidebar projects", () => {
+  const projects = groupProjects([
+    session("root", "D:/Pi/PiForge"),
+    session("worker", "C:/Users/me/.pi/orchestrator-worktrees/PiForge-23c1a60d"),
+  ], ["C:/Users/me/.pi/orchestrator-worktrees/PiForge-ecad36df"]);
+  assert.deepEqual(projects.map((project) => project.cwd), ["D:/Pi/PiForge"]);
+});
+
 test("cross-project forks stay in their own working directory", () => {
   const projects = groupProjects([session("root", "D:/Pi"), session("fork", "D:/Pi-worktree", "Fork", "root")]);
   assert.equal(projects.find((project) => project.cwd === "D:/Pi-worktree")!.tree[0].session.id, "fork");

@@ -14,6 +14,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { agentSessionDir } from "./agent-sessions.ts";
 import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import type {
@@ -112,7 +113,8 @@ async function main(): Promise<void> {
   const { session } = await createHostAgentSession({
     cwd: config.cwd,
     agentDir,
-    sessionManager: SessionManager.create(config.cwd, undefined),
+    // 子 agent 不是「用户项目」：会话写进独立根目录，侧栏与主 sessions 都看不见。
+    sessionManager: SessionManager.create(config.cwd, agentSessionDir(config.cwd)),
     resourceLoader,
     modelRuntime: runtime,
     tools: resolveWorkerTools(config.allowBash),

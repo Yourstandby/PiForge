@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "./sdk-adapter.ts";
+import { pruneAgentSessions } from "./agent-sessions.ts";
 import { appendSkillOutcome } from "./skill-stats-store.ts";
 import type {
   OrchestratorSpawnInput,
@@ -328,6 +329,12 @@ export async function spawnOrchestratorTask(
 
   const id = randomUUID();
   const root = deps.worktreeRoot ?? defaultWorktreeRoot();
+  // 顺手回收上一轮遗留：工作树已删、会话目录还在的那种。失败不影响 spawn。
+  try {
+    pruneAgentSessions(root);
+  } catch {
+    // 清理是尽力而为。
+  }
   const target = input.targetCwd?.trim()
     ? input.targetCwd.trim()
     : join(root, `${basename(input.cwd)}-${id.slice(0, 8)}`);
