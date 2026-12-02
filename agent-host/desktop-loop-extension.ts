@@ -18,6 +18,9 @@ import { runFakeLoop, summarizePlan as summarizePlanCounts, type FakeLoopResult 
 import { runLoop, type LoopRunResult } from "./loop-driver.ts";
 import { createIntegrationVerify, createOrchestratorDispatch } from "./loop-runtime.ts";
 import { formatPreflight, preflightPlan } from "./plan-preflight.ts";
+import { writePlanBundle, type PlanCreateInput } from "./plan-create.ts";
+
+export const PLAN_CREATE_TOOL_NAME = "plan_create";
 
 export const LOOP_RUN_TOOL_NAME = "loop_run";
 
@@ -40,6 +43,32 @@ const LoopParams = Type.Object({
   maxParallel: Type.Optional(Type.Number({ description: "每 tick 最多派几个任务（默认 3）" })),
   splitEnabled: Type.Optional(
     Type.Boolean({ description: "blocked 任务是否允许自动拆一次（默认 true）" }),
+  ),
+});
+
+const PlanTaskParams = Type.Object({
+  taskId: Type.String({ description: "短 id（字母数字与 -_，最长 64）" }),
+  brief: Type.String({ description: "自包含派活说明：改哪些文件、验收标准。worker 看不到这段对话" }),
+  paths: Type.Array(Type.String(), { description: "这个任务声明拥有的路径（目录或文件）" }),
+  verify: Type.Array(Type.String(), {
+    description: "机器验收命令，必须在白名单内（node --test / npx tsc --noEmit / npm run verify -- --changed 等）",
+  }),
+  dependsOn: Type.Optional(Type.Array(Type.String(), { description: "必须先完成的任务 id" })),
+});
+
+const PlanCreateParams = Type.Object({
+  projectId: Type.String({ description: "项目 id，也决定 integration 分支名 integration/<projectId>" }),
+  requirement: Type.String({ description: "需求原文：写验收标准，不写实现方案" }),
+  tasks: Type.Array(PlanTaskParams, { description: "拆出来的任务，至少一个" }),
+  integrationVerify: Type.Optional(
+    Type.Array(Type.String(), {
+      description: "全部任务 verified 后跑一次的全量命令（唯一允许 npm run verify -- --full 的地方）",
+    }),
+  ),
+  tokenCap: Type.Optional(Type.Number({ description: "整个项目的 token 硬顶" })),
+  usdCap: Type.Optional(Type.Number({ description: "整个项目的美元硬顶，0 = 不设" })),
+  overwrite: Type.Optional(
+    Type.Boolean({ description: "确认覆盖已有计划才传 true。默认拒绝，避免抹掉正在跑的计划" }),
   ),
 });
 
@@ -187,6 +216,58 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
             ].join("\n"),
           ),
           details: { kind: "loop", ok: result.outcome === "complete", ...summary },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: PLAN_CREATE_TOOL_NAME,
+      label: "生成计划",
+      description:
+        "把一次需求拆解落成 .pi/project.json 与每个任务的 contract.json。会先做结构、白名单、并发路径冲突校验，全过才写盘。",
+      parameters: PlanCreateParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const input: PlanCreateInput = {
+          projectId: params.projectId,
+          requirement: params.requirement,
+          tasks: params.tasks.map((task) => ({
+            taskId: task.taskId,
+            brief: task.brief,
+            paths: task.paths,
+            verify: task.verify,
+            ...(task.dependsOn ? { dependsOn: task.dependsOn } : {}),
+          })),
+          ...(params.integrationVerify ? { integrationVerify: params.integrationVerify } : {}),
+          ...(params.tokenCap === undefined ? {} : { tokenCap: params.tokenCap }),
+          ...(params.usdCap === undefined ? {} : { usdCap: params.usdCap }),
+        };
+
+        const written = writePlanBundle(ctx.cwd, input, params.overwrite === true ? { overwrite: true } : {});
+        if (!written.ok) {
+          const lines = ["计划没有写入："];
+          for (const item of written.issues) lines.push("- [" + item.code + "] " + item.message);
+          return {
+            content: textOf(lines.join("\n")),
+            details: { kind: "plan-create", ok: false, issues: written.issues },
+          };
+        }
+
+        // 刚写完立刻预检一遍：落盘成功不等于这份计划跑得起来。
+        const loaded = loadProjectPlan(ctx.cwd);
+        const preflight = loaded?.ok ? preflightPlan(loaded.plan, { cwd: ctx.cwd }) : null;
+        const lines = ["计划已写入 " + written.written.length + " 个文件（project.json + 每任务契约）"];
+        for (const file of written.written) lines.push("- " + file);
+        if (preflight) {
+          lines.push(
+            preflight.ok
+              ? "预检通过：" + preflight.readyCount + "/" + preflight.openCount + " 个任务可派"
+              : formatPreflight(preflight),
+          );
+        }
+        return {
+          content: textOf(lines.join("\n")),
+          details: { kind: "plan-create", ok: true, written: written.written, preflight },
         };
       },
     });
