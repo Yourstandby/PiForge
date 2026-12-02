@@ -30,6 +30,7 @@ import {
   type RetryMode,
 } from "./project-plan.ts";
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
+import { MAX_REMEMBERED_FAILURES, type FailureNote } from "./worker-task-text.ts";
 import { checkVerifyPolicy } from "./verify-policy.ts";
 import { applyVerifyOutcome, runVerify, type CommandRunner } from "./verify-runner.ts";
 
@@ -45,6 +46,17 @@ export interface DispatchResult {
   error?: string;
 }
 
+/**
+ * 派活时带给 worker 的上下文。
+ *
+ * `failures` 是重派能不能收敛的全部依据：机器指纹（判"是不是同一个错"）+
+ * 原始输出尾部（判"错在哪一行"）。少了后者，重派就退化成再抽一次卡。
+ */
+export interface DispatchContext {
+  retryMode: RetryMode | null;
+  failures: readonly FailureNote[];
+}
+
 export interface SplitRequest {
   node: PlanNode;
   reason: string;
@@ -52,8 +64,8 @@ export interface SplitRequest {
 
 export interface LoopDriverDeps {
   cwd: string;
-  /** 派活。真实现走 fabric/subagents，测试注入假的。 */
-  dispatch: (node: PlanNode, retryMode: RetryMode | null) => Promise<DispatchResult>;
+  /** 派活。真实现走 orchestrator worker，测试注入假的。 */
+  dispatch: (node: PlanNode, context: DispatchContext) => Promise<DispatchResult>;
   /** 契约里的验收命令。不给就意味这个任务没有判据，直接 blocked。 */
   verifyCommands?: (taskId: string) => Promise<VerifyCommandsResult>;
   /** 让 planner 把 blocked 任务拆成两个更小的。返回 null = 拆不动，转 stalled。 */
@@ -100,7 +112,30 @@ export interface LoopRunResult {
  * 一个任务的所有切片都必须绿 —— 所以这里是**并集**，不是"任一片绿"。
  * 少了这一条，一个任务只要有一片过就能签收，等于把 Q1 的机器验收又打开一个后门。
  */
-export function loadTaskVerifyCommands(cwd: string, taskId: string): VerifyCommandsResult {
+export interface TaskContractOk {
+  ok: true;
+  /** 所有切片 brief 拼成的派活说明（派活文本的正文）。 */
+  brief: string;
+  /** 所有切片 verify 的**并集**：任务全绿才算完成。 */
+  commands: string[];
+  sliceCount: number;
+}
+
+export interface TaskContractFail {
+  ok: false;
+  code: string;
+  reason: string;
+}
+
+export type TaskContractSummary = TaskContractOk | TaskContractFail;
+
+/**
+ * 读一个任务的契约摘要。
+ *
+ * 一个任务的所有切片都必须绿 —— 所以 verify 是**并集**，不是"任一片绿"。
+ * 少了这一条，一个任务只要有一片过就能签收，等于把机器验收又打开一个后门。
+ */
+export function loadTaskContract(cwd: string, taskId: string): TaskContractSummary {
   const file = join(cwd, ".pi", "tasks", taskId, "contract.json");
   if (!existsSync(file)) {
     return { ok: false, code: "E_CONTRACT_MISSING", reason: `没有契约：${file}` };
@@ -119,24 +154,39 @@ export function loadTaskVerifyCommands(cwd: string, taskId: string): VerifyComma
   }
 
   const commands: string[] = [];
+  const briefs: string[] = [];
   for (const slice of slices) {
-    const verify = (slice as { verify?: unknown })?.verify;
+    const entry = (slice ?? {}) as { id?: unknown; verify?: unknown; brief?: unknown };
+    const sliceId = String(entry.id ?? "?");
+    const verify = entry.verify;
     if (!Array.isArray(verify) || verify.length === 0) {
-      return {
-        ok: false,
-        code: "E_VERIFY_EMPTY",
-        reason: `切片 ${String((slice as { id?: unknown })?.id ?? "?")} 没有验收命令`,
-      };
+      return { ok: false, code: "E_VERIFY_EMPTY", reason: `切片 ${sliceId} 没有验收命令` };
     }
     for (const item of verify) {
       const command = typeof item === "string" ? item.trim() : "";
       if (command) commands.push(command);
     }
+    const brief = typeof entry.brief === "string" ? entry.brief.trim() : "";
+    if (brief) briefs.push(`[${sliceId}] ${brief}`);
   }
 
-  return commands.length > 0
-    ? { ok: true, commands }
-    : { ok: false, code: "E_VERIFY_EMPTY", reason: "契约里没有任何验收命令" };
+  if (commands.length === 0) {
+    return { ok: false, code: "E_VERIFY_EMPTY", reason: "契约里没有任何验收命令" };
+  }
+
+  return {
+    ok: true,
+    brief: briefs.length > 0 ? briefs.join("\n\n") : "",
+    commands,
+    sliceCount: slices.length,
+  };
+}
+
+export function loadTaskVerifyCommands(cwd: string, taskId: string): VerifyCommandsResult {
+  const summary = loadTaskContract(cwd, taskId);
+  return summary.ok
+    ? { ok: true, commands: summary.commands }
+    : { ok: false, code: summary.code, reason: summary.reason };
 }
 
 function tailOf(text: string, limit = 120): string {
@@ -184,6 +234,20 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   }
 
   let plan = loaded.plan;
+
+  // 每个任务最近几次失败的原文。只在内存里：崩溃后重派会丢掉旧输出，
+  // 但 attempt 计数和指纹都在计划文件里有，闸门本身不受影响。
+  const failuresByTask = new Map<string, FailureNote[]>();
+  const rememberFailure = (taskId: string, note: FailureNote): void => {
+    const list = failuresByTask.get(taskId) ?? [];
+    list.push(note);
+    failuresByTask.set(taskId, list.slice(-MAX_REMEMBERED_FAILURES));
+  };
+  const outputTailOf = (outcomes: ReadonlyArray<{ stdout: string; stderr: string }>): string => {
+    const last = outcomes[outcomes.length - 1];
+    if (!last) return "";
+    return `${last.stdout}\n${last.stderr}`.trim();
+  };
 
   // 崩溃恢复：留下 running 节点说明上一个驱动死在半路。
   for (const node of plan.nodes.filter((item) => item.status === "running")) {
@@ -335,7 +399,11 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         retryMode,
       });
 
-      const dispatched = await deps.dispatch(current, retryMode);
+      const attemptNow = Math.max(1, current.attempt);
+      const dispatched = await deps.dispatch(current, {
+        retryMode,
+        failures: failuresByTask.get(taskId) ?? [],
+      });
       plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
 
       if (dispatched.crashed) {
@@ -347,7 +415,9 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
 
       if (!dispatched.ok) {
         const reason = dispatched.error ?? "worker 失败";
-        const failed = recordFailure(plan, taskId, `dispatch:${tailOf(reason)}`);
+        const fingerprint = `dispatch:${tailOf(reason)}`;
+        rememberFailure(taskId, { attempt: attemptNow, fingerprint, outputTail: reason });
+        const failed = recordFailure(plan, taskId, fingerprint);
         plan = save(failed.plan);
         emit({ type: "dispatch-failed", taskId, crashed: false, reason });
         continue;
@@ -358,6 +428,16 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         run: deps.run,
         timeoutMs: deps.timeoutMs,
       });
+      if (!verdict.ok) {
+        rememberFailure(taskId, {
+          attempt: attemptNow,
+          fingerprint: verdict.fingerprint,
+          outputTail: outputTailOf(verdict.outcomes),
+        });
+      } else {
+        // 绿了就把旧失败清掉：留着只会让下一轮的上下文被早已修好的噪声占满。
+        failuresByTask.delete(taskId);
+      }
       plan = save(applyVerifyOutcome(plan, taskId, verdict).plan);
       emit({
         type: "verify",
