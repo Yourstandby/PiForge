@@ -18,6 +18,19 @@
 
 Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移，而闸门只信 JSON。
 
+## spawn 闸门
+
+`orchestrator_spawn` 有可选参数 `taskId`：
+
+- 不传 → 跳过闸门（向后兼容：别的会话不知道契约约定，不至于被拦）
+- 传了但 `.pi/tasks/<taskId>/contract.json` 不存在 → 拒绝 spawn（E_CONTRACT_MISSING）
+- 传了且契约在 → 按 fail-fast 子集判死：结构完整 / 路径两两不相交 / 无致命假设 / 无跨片引用
+
+关掉：`PIFORGE_TASK_CONTRACT_GATE=off`（v3 接到设置面板）。注意闸门只拦「明显切错」，
+完整判据仍在 `npm run task:check`：agent-host 是独立打包产物，运行时看不到 scripts/，
+所以 `agent-host/task-contract-gate.ts` 里有一份同步子集，**改判据必须同时改两边**，
+各有测试锁住。
+
 ## 命令
 
     npm run task:check                        # 校验 .pi/tasks/contract.json

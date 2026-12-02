@@ -19,6 +19,7 @@ import {
   OrchestratorError,
 } from "./orchestrator.ts";
 import type { MergeBackResult } from "./orchestrator-merge.ts";
+import { checkTaskContractGate } from "./task-contract-gate.ts";
 
 export const ORCHESTRATOR_SPAWN_TOOL = "orchestrator_spawn";
 export const ORCHESTRATOR_STATUS_TOOL = "orchestrator_status";
@@ -29,6 +30,10 @@ const SpawnParams = Type.Object({
     description: "Complete, self-contained task for the worker. Include paths, acceptance criteria, and the required verification.",
   }),
   name: Type.Optional(Type.String({ description: "Short human-readable worker name (e.g. auth-refactor)." })),
+  taskId: Type.Optional(Type.String({
+    description:
+      "Task contract id. When set, .pi/tasks/<taskId>/contract.json must exist and pass the gate (disjoint paths, verify commands, no fatal assumptions, no cross-slice references) or the spawn is refused.",
+  })),
   targetCwd: Type.Optional(Type.String({ description: "Optional absolute worktree path. Defaults to a Host-owned scratch worktree." })),
   branchName: Type.Optional(Type.String({ description: "Optional Git branch for the isolated worktree." })),
   allowBash: Type.Optional(Type.Boolean({
@@ -103,11 +108,16 @@ export function createDesktopOrchestratorFactory(): ExtensionFactory {
         "Give each worker a standalone brief; it cannot see this conversation.",
         "Use parallel workers only for genuinely independent tasks (different modules or files).",
         "Spawn at most four workers at once and collect their reports before finalizing.",
+        "Write .pi/tasks/<taskId>/contract.json first and run npm run task:check, then pass taskId so the gate can verify the split.",
       ],
       parameters: SpawnParams,
       defaultActive: false,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
+          const gate = checkTaskContractGate({ cwd: ctx.cwd, taskId: params.taskId });
+          if (!gate.ok) {
+            throw new OrchestratorError("E_INVALID_PARAMS", "任务契约未通过检查 " + (gate.code || "") + " " + (gate.message || ""));
+          }
           const task = await spawnOrchestratorTask({
             cwd: ctx.cwd,
             task: params.task,
