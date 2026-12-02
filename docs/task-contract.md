@@ -1,0 +1,112 @@
+# 任务契约与合流（task contract）
+
+一个需求 → 一个总工程师会话 → 3~4 个并行切片 → 合进 integration 分支 → 人 review。
+
+本文件描述的是**机器可校验的那一半**。派活措辞、路径所有权红线见 [parallel-agents.md](parallel-agents.md)。
+
+## 为什么要有它
+
+并行会话最常见的损失不是写得慢，是**切分错了**：两片声明了相交的路径、两片互相引用、
+切片依赖成环。这些错误在 spawn 之前就能查出来，一旦 spawn 就变成几个 worker 白跑。
+
+所以规则只有一条：**spawn 之前，契约必须自洽。**
+
+## 文件位置
+
+    .pi/tasks/<task-id>/contract.json   # 唯一事实源，手写或由总工生成
+    .pi/tasks/<task-id>/contract.md     # 由 JSON 单向生成，勿手改
+
+Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移，而闸门只信 JSON。
+
+## 命令
+
+    npm run task:check                        # 校验 .pi/tasks/contract.json
+    node scripts/task-contract.mjs validate <path> --write-md
+    node scripts/task-contract.mjs --example   # 样例契约
+    npm run task:merge                        # 按契约合流到 integration/<task-id>
+    node scripts/task-merge.mjs <path> --dry-run
+    node scripts/task-merge.mjs <path> --json
+
+## 契约字段
+
+| 字段 | 必需 | 说明 |
+| --- | --- | --- |
+| taskId | 是 | 字母数字与 -_，最长 32；决定 integration 分支名 |
+| requirement | 否 | 需求原文。写验收标准，不写实现方案 |
+| slices[] | 是 | 切片数组，见下 |
+| assumptions[] | 否 | 假设清单，分级见下 |
+| budget | 否 | softMultiple / hardMultiple / baselineTokens / usdCap |
+| stop | 否 | replans / workers / failed / tokensUsed / usdSpent |
+| integrationBranch | 否 | 默认 integration/<taskId> |
+
+每个切片：
+
+| 字段 | 必需 | 说明 |
+| --- | --- | --- |
+| id | 是 | 短标识，建议 w1..w4；brief 里会用它做跨片引用检测 |
+| paths[] | 是 | 声明的路径所有权，与 check-diff-scope 同一套语义 |
+| verify[] | 是 | 验收命令，必须能单独跑 |
+| dependsOn[] | 否 | 串行依赖；声明后允许在 brief 里引用被依赖的切片 |
+| brief | 否 | 自包含的派活说明，worker 看不到总工会话 |
+| diffLines | 否 | diff 预算，默认 400 |
+| branchName | 否 | 默认 worker/<taskId>/<id> |
+
+## 三条切分硬检查
+
+1. **路径不相交**：任意两片之间不许有相等或父子目录关系（E_PATHS_OVERLAP）。
+   相交就是切错了 —— 先合并任务，或重切，不要靠合流时解冲突来补救。
+2. **验收可单跑**：每片必须有 verify；用了 --full 只告警，因为并行切片跑全量会互相干扰且昂贵，
+   应该用 npm run verify -- --changed 按改动裁剪。
+3. **禁跨片引用**：某片的 brief/验收里出现另一片的 id，就是并行切分错误的可靠征兆
+   （E_CROSS_REF）。要么去掉引用，要么写进 dependsOn 改成串行两轮。
+
+## 假设分级
+
+| 类型 | 判据 | 阈值 |
+| --- | --- | --- |
+| verifiable | 1~2 条命令能确认 | 不限，但必须填 verifiedBy |
+| local | 只影响这片内部实现细节 | ≤4 |
+| fatal | 影响接口 / 契约 / 数据模型 | 0，出现即停 |
+
+能自己验证的假设不许问人（E_ASSUMPTION_UNVERIFIED）。先查，查不到再问 —— 否则总工会把
+「我不想查」伪装成「需要你决定」。
+
+## 停手阈值
+
+| 条件 | 阈值 | 动作 |
+| --- | --- | --- |
+| 返工 replans | ≥2 | 停，问人 |
+| 失败比例 failed/workers | ≥50% | 停，问题在切分或环境 |
+| token | 软 2.5x / 硬 3x 基线 | 软警告 / 硬熔断 |
+| 费用 usdSpent | ≥usdCap | 停 |
+
+熔断后**停在 integration 分支上，不回滚**：已花掉的 token 是沉没成本，留一个八成的分支让人
+接手远便宜于从零重来。同一份 brief 不许重试 —— 同 brief 同模型同文件，失败是确定性的。
+
+## 合流
+
+顺序：依赖拓扑序；同层按 diff 行数升序（先合小的，早暴露冲突）。只合到 integration，
+不碰主干。工作区必须干净。
+
+冲突处理是**判定规划失败**，不是解决技术问题：
+
+- 冲突说明路径所有权声明与实际改动不符
+- abort，把该片标 needs-replan，重新切分
+- 总工不许自己解冲突（解冲突会破坏所有权记录，并把规划失误掩盖成技术问题）
+- 冲突率是规划质量的直接指标；它上升说明要改切分策略，不是加并发
+
+## 总工流程
+
+1. 读需求，列假设（分级）。fatal ≥1 或 local >4 → 先问人
+2. 写 contract.json，跑 task:check 直到自洽
+3. 在 10 步内 spawn，不许先改代码修环境
+4. 只轮询状态与报告，**不读源码**（读源码会让后面每一轮规划都重复付上下文）
+5. 合流：task:merge，看 --stat 与闸门输出，不看全量 diff
+6. 冲突/失败 → needs-replan，按阈值决定是否停手
+7. 收尾：总工自己改小事的 commit 排在合流之后，单独一个 commit
+
+## 尚未做成机器的部分
+
+- 切片是否「不需要全局上下文就能正确完成」：只能靠返工率反推
+- 淘汰与召回计数、Skills 面板：v2
+- 设置里的协作开关门控：v3
