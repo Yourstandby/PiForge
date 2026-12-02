@@ -58,6 +58,7 @@ import { desktopPlanInlineExtension } from "./desktop-plan-extension.ts";
 import { desktopBrowserInlineExtension } from "./desktop-browser-extension.ts";
 import { desktopTerminalInlineExtension } from "./desktop-terminal-extension.ts";
 import { desktopCodemodeObserverInlineExtension } from "./desktop-codemode-observer-extension.ts";
+import { desktopSkillStatsInlineExtension } from "./desktop-skill-stats-extension.ts";
 import { desktopImageInlineExtension } from "./desktop-image-extension.ts";
 import { desktopDecisionInlineExtension } from "./desktop-decision-extension.ts";
 import { desktopToolOutputInlineExtension } from "./desktop-tool-output-extension.ts";
@@ -1534,6 +1535,7 @@ export async function startRpcSession(
         desktopTerminalInlineExtension({ getCwd: () => cwd }),
         // codemode 超时后槽位可能仍被占：从错误文案推断一行日志（只读，不改结果）。
         desktopCodemodeObserverInlineExtension(),
+        desktopSkillStatsInlineExtension({ cwd }),
         desktopImageInlineExtension(),
         desktopDecisionInlineExtension(),
         desktopToolOutputInlineExtension(),

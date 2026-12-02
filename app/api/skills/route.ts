@@ -1,9 +1,18 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { homedir } from "os";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
+import { join } from "path";
 import { DefaultResourceLoader, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 import { writeFileAtomic } from "../../../lib/atomic-write.ts";
+import {
+  aggregateReads,
+  checkSkillAdmission,
+  classifySkillHealth,
+  formatUsage,
+  parseReadLog,
+  type SkillStat,
+} from "../../../lib/skill-health.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +32,19 @@ interface RawSkill {
   sourceInfo?: SkillSourceInfo;
 }
 
+interface SkillHealthDto {
+  state: "active" | "dormant" | "suspect" | "stale";
+  reasons: string[];
+  /** 用成/读，例如 3/7。 */
+  usage: string;
+  /** 三条硬准入里能机械判定的部分。 */
+  admission: { ok: boolean; errors: string[] };
+}
+
 interface SkillDto extends RawSkill {
   scope: "global" | "project";
   origin: "agents" | "pi" | "package" | "other";
+  health: SkillHealthDto;
 }
 
 /**
@@ -61,6 +80,51 @@ function describeSource(skill: RawSkill): { scope: "global" | "project"; origin:
   return { scope, origin: "other" };
 }
 
+/** 读日志只取尾部，避免一个跑了一年的仓库把面板拖慢。 */
+const READ_LOG_TAIL_LINES = 5000;
+
+function loadSkillStats(cwd: string): Record<string, SkillStat> {
+  const raw = (() => {
+    try {
+      return readFileSync(join(cwd, ".pi", "skill-reads.jsonl"), "utf8");
+    } catch {
+      return "";
+    }
+  })();
+  const tail = raw.split("\n").slice(-READ_LOG_TAIL_LINES).join("\n");
+  return aggregateReads(parseReadLog(tail)).skills;
+}
+
+function buildSkillHealth(skill: RawSkill, cwd: string, stats: Record<string, SkillStat>): SkillHealthDto {
+  const body = (() => {
+    try {
+      return readFileSync(skill.filePath, "utf8");
+    } catch {
+      return "";
+    }
+  })();
+  const modifiedAt = (() => {
+    try {
+      return statSync(skill.filePath).mtimeMs;
+    } catch {
+      return 0;
+    }
+  })();
+  const stat = stats[skill.name];
+  const health = classifySkillHealth(
+    { name: skill.name, description: skill.description, body, modifiedAt },
+    stat,
+    { exists: (target: string) => existsSync(join(cwd, target)) },
+  );
+  const admission = checkSkillAdmission({ name: skill.name, description: skill.description, body });
+  return {
+    state: health.state,
+    reasons: health.reasons,
+    usage: formatUsage(stat),
+    admission: { ok: admission.ok, errors: admission.errors },
+  };
+}
+
 /** 面板每次打开都会触发一次扫描（含 package resolve）；5s 内复用结果避免卡顿。 */
 const CACHE_TTL_MS = 5_000;
 const cache = new Map<string, { at: number; skills: SkillDto[]; diagnostics: unknown[] }>();
@@ -86,9 +150,11 @@ export async function GET(req: Request) {
       const loader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir() });
       await loader.reload();
       const { skills, diagnostics } = loader.getSkills();
+      const stats = loadSkillStats(cwd);
       const mapped: SkillDto[] = (skills as RawSkill[]).map((skill) => ({
         ...skill,
         ...describeSource(skill),
+        health: buildSkillHealth(skill, cwd, stats),
       }));
       return { skills: mapped, diagnostics: diagnostics as unknown[] };
     });
