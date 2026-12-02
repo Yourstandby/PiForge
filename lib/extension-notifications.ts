@@ -41,6 +41,13 @@ export function pushExtensionNotification(message: string, notifyType: NotifyKin
   emit();
 }
 
+/** 清空抽屉（测试、以及将来「退出登录 / 切换工作区」这类场景）。 */
+export function resetExtensionNotifications(): void {
+  if (items.length === 0) return;
+  items = EMPTY;
+  emit();
+}
+
 export function dismissExtensionNotification(id: string): void {
   if (!items.some((item) => item.id === id)) return;
   items = items.filter((item) => item.id !== id);

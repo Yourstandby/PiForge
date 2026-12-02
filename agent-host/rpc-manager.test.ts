@@ -1453,3 +1453,46 @@ test("a pending agent_end blocks recovery: that turn is settling, not stuck", as
   }
 });
 
+
+
+// 界面按 clientMessageId 对账，才不会把同一条用户消息画成两个气泡。
+// 这是「同一个对话重复发」的根因修复：id 由 Host 带回，与文本规范化/重载时机无关。
+test("the user message echo carries the client message id", async () => {
+  let receive: (event: unknown) => void = () => {};
+  const inner = makeStubInner({ subscribe: (cb) => { receive = cb; return () => {}; } });
+  const w = new AgentSessionWrapper(inner);
+  const seen: Array<{ type?: string; id?: string }> = [];
+  w.onEvent((event) => {
+    const ev = event as { type?: string; message?: { clientMessageId?: string } };
+    seen.push({ type: ev.type, id: ev.message?.clientMessageId });
+  });
+  w.start();
+  try {
+    await w.send({ type: "prompt", message: "这个是什么? 简答", clientMessageId: "client-echo-1" });
+    receive({ type: "message_end", message: { role: "user", content: "这个是什么? 简答" } });
+    assert.deepEqual(seen.at(-1), { type: "message_end", id: "client-echo-1" });
+  } finally {
+    await w.destroy();
+  }
+});
+
+test("the echo id only attaches to the matching text and is consumed once", async () => {
+  let receive: (event: unknown) => void = () => {};
+  const inner = makeStubInner({ subscribe: (cb) => { receive = cb; return () => {}; } });
+  const w = new AgentSessionWrapper(inner);
+  const seen: Array<string | undefined> = [];
+  w.onEvent((event) => {
+    const ev = event as { type?: string; message?: { clientMessageId?: string } };
+    if (ev.type === "message_end") seen.push(ev.message?.clientMessageId);
+  });
+  w.start();
+  try {
+    await w.send({ type: "prompt", message: "继续", clientMessageId: "client-A" });
+    receive({ type: "message_end", message: { role: "user", content: "别的话" } });
+    receive({ type: "message_end", message: { role: "user", content: "继续" } });
+    receive({ type: "message_end", message: { role: "user", content: "继续" } });
+    assert.deepEqual(seen, [undefined, "client-A", undefined]);
+  } finally {
+    await w.destroy();
+  }
+});

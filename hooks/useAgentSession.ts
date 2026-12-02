@@ -103,18 +103,6 @@ function nestedOutputText(result: unknown): string {
 
 const EMPTY_FOLLOW_UP_QUEUE: FollowUpQueueSnapshot = { revision: 0, items: [] };
 
-function userMessageText(message: UserMessage): string {
-  return typeof message.content === "string"
-    ? message.content
-    : message.content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            block.type === "text",
-        )
-        .map((block) => block.text)
-        .join("\n");
-}
-
 function clearPendingDelivery(message: UserMessage): UserMessage {
   const delivered = { ...message };
   delete delivered.deliveryState;

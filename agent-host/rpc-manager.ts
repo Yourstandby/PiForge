@@ -44,6 +44,13 @@ import {
 } from "./cache-warming.ts";
 import { canonicalToolOrder } from "./prompt-prefix.ts";
 import { isLateStreamEvent, startsNewRun } from "./late-events.ts";
+import {
+  addPendingUserEcho,
+  matchPendingUserEcho,
+  prunePendingUserEchoes,
+  userContentText,
+  type PendingUserEcho,
+} from "../lib/pending-user-echo.ts";
 import { desktopProcessInlineExtension } from "./desktop-process-extension.ts";
 import { desktopBgTaskInlineExtension } from "./desktop-bg-task-extension.ts";
 import { desktopPowerShellInlineExtension } from "./desktop-powershell-extension.ts";
@@ -147,6 +154,12 @@ export class AgentSessionWrapper {
   private followUpQueue = new FollowUpQueue();
   private titleGenerationStarted = false;
   private pendingAgentEnd: AgentEvent | null = null;
+  /**
+   * 已发出、还没等到 pi 回显的 user 消息（prompt / steer）。
+   * 回显时把 clientMessageId 打回事件里，界面按 id 对账 —— 这是「同一条消息
+   * 两个气泡」的根因修复，不再依赖文本规范化或重载时序。
+   */
+  private pendingUserEchoes: PendingUserEcho[] = [];
   private queuedDispatchRetries = 0;
   /**
    * `agent_end` → `agent_settled` 之间不允许无限期挂起。
@@ -225,6 +238,34 @@ export class AgentSessionWrapper {
         console.error("Error in event listener:", err);
       }
     }
+  }
+
+  /** 记一条待回显的发送（没有 clientMessageId 的调用方不受影响）。 */
+  private expectUserEcho(command: Record<string, unknown>): void {
+    const id = typeof command.clientMessageId === "string" ? command.clientMessageId : "";
+    if (!id) return;
+    this.pendingUserEchoes = addPendingUserEcho(this.pendingUserEchoes, {
+      id,
+      message: String(command.message ?? ""),
+    });
+  }
+
+  /**
+   * 给 pi 的 user 消息回显打上界面的 clientMessageId。
+   * 认领按「id 队列 + 文本比对」双重约束，宁可漏打也不误打：漏打还有界面侧的
+   * 同文本/时间兜底，误打会把别人的气泡换掉。
+   */
+  private tagUserEcho(event: AgentEvent): AgentEvent {
+    if (event.type !== "message_end") return event;
+    const message = event.message as { role?: unknown; content?: unknown } | undefined;
+    if (!message || message.role !== "user") return event;
+    this.pendingUserEchoes = prunePendingUserEchoes(this.pendingUserEchoes);
+    const hit = matchPendingUserEcho(this.pendingUserEchoes, {
+      text: userContentText(message.content),
+    });
+    if (hit.index === -1 || !hit.id) return event;
+    this.pendingUserEchoes.splice(hit.index, 1);
+    return { ...event, message: { ...message, clientMessageId: hit.id } };
   }
 
   attachUiBridge(bridge: ExtensionUiBridge): void {
@@ -402,7 +443,7 @@ export class AgentSessionWrapper {
         this.handleAgentSettled();
         return;
       }
-      this.emitEvent(event);
+      this.emitEvent(this.tagUserEcho(event));
     });
     this.resetIdleTimer();
   }
@@ -898,6 +939,7 @@ export class AgentSessionWrapper {
           return null;
         }
         this.suppressQueuedDispatchOnSettled = false;
+        this.expectUserEcho(command);
         // Name the session from its first message while the turn runs, so the
         // `session_info_changed` event lands on an open SSE stream.
         void this.maybeGenerateSessionTitle(command.message as string);
@@ -1070,6 +1112,7 @@ export class AgentSessionWrapper {
 
       case "steer": {
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
+        this.expectUserEcho(command);
         try {
           await this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined);
         } catch (err) {

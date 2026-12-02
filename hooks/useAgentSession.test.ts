@@ -27,17 +27,18 @@ test("streaming append keeps entryIds parallel with messages", () => {
   assert.match(source, /setEntryIds\(\(prev\) => \[\.\.\.prev,/);
 });
 
-test("canonical prompt events replace pending bubbles and reserve one entry id", () => {
-  // Anchors are semantic (not single-line formatting). Start at the prompt
-  // block's own condition: starting at the assignment would swallow the
-  // reconciledSteerId sister block and weaken the first assertion.
+test("canonical user events merge into the existing bubble, never append a second", () => {
   const block = source.slice(
-    source.indexOf("reconciledPromptId &&"),
+    source.indexOf('event.type === "message_end" && event.message.role === "user"'),
     source.indexOf("result.agentRunning !== undefined")
   );
+  // 回显一律交给 planner：id → 文本+时间兜底，命中即原地替换。
   assert.match(block, /result\.appendMessages = undefined;/);
-  assert.match(block, /reconcileOrAppendPendingUserMessage\(prev, canonical, clientMessageId\)/);
-  assert.match(block, /setEntryIds\(\(prev\) => \[\.\.\.prev, undefined/);
+  assert.match(block, /planCanonicalUserMessage\(messagesRef\.current, canonical, echoId\)/);
+  assert.match(block, /if \(plan\.appended\) setEntryIds\(\(prev\) => \[\.\.\.prev, undefined/);
+  // 三层凭据缺一不可：Host 带回的 id、队列文本、落盘兜底。
+  assert.match(block, /canonical\.clientMessageId/);
+  assert.match(block, /matchPendingUserEcho\(/);
 });
 
 // 上一轮那张计划卡只能活在「它自己那一轮」：livePlan 靠 agent_start 清零，
@@ -51,15 +52,18 @@ test("新提示词一发出就清掉上一轮的 livePlan", () => {
   assert.match(block, /setLivePlan\(null\);/);
 });
 
-test("transcript reload invalidates optimistic delivery refs before replacing messages", () => {
+test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {
   const block = source.slice(
     source.indexOf("const loadSession = useCallback"),
     source.indexOf("const promptTrust")
   );
   const loadIdx = block.indexOf("loadSessionFromApi");
   assert.ok(loadIdx >= 0, "expected transcript load");
-  const promptsIdx = block.indexOf("pendingPromptsRef.current = []");
-  const steersIdx = block.indexOf("pendingSteersRef.current = []");
+  // 新会话首发就会触发一次重载：这里清空 = 回显被当成新消息追加成两条「你」。
+  const promptsIdx = block.indexOf("pendingPromptsRef.current = prunePendingUserEchoes(");
+  const steersIdx = block.indexOf("pendingSteersRef.current = prunePendingUserEchoes(");
   assert.ok(promptsIdx >= 0 && promptsIdx < loadIdx);
   assert.ok(steersIdx >= 0 && steersIdx < loadIdx);
+  assert.doesNotMatch(block, /pendingPromptsRef\.current = \[\];/);
+  assert.doesNotMatch(block, /pendingSteersRef\.current = \[\];/);
 });

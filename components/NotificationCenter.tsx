@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Check, ChevronRight, CircleAlert, Info, X } from "lucide-react";
+import { AlertTriangle, Bell, Check, ChevronRight, CircleAlert, Info, X } from "lucide-react";
 import { useI18n } from "./I18nProvider";
+import { useDismissOnOutsideClick } from "../hooks/useDismissOnOutsideClick";
 import {
   dismissExtensionNotification,
   getExtensionNotifications,
@@ -185,8 +186,37 @@ function NotifyCard({ item, onDismiss }: { item: { id: string; message: string; 
   );
 }
 
+/**
+ * 窄窗口下（<900px）右下角会被输入框和内容挤满，常驻栈挡视线，
+ * 所以默认收成一个铃铛：未读数在徽标上，点开才铺开。
+ * 用 null 表示「跟随断点」——用户手动展开/收起过就记他的选择，
+ * 不再被后续断点变化覆盖（拖动窗口时不该自己乱开乱关）。
+ */
+function useNarrowViewport(maxWidth = 900): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+      const media = window.matchMedia(`(max-width: ${maxWidth}px)`);
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
+    },
+    [maxWidth],
+  );
+  const getSnapshot = useCallback(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia(`(max-width: ${maxWidth}px)`).matches;
+  }, [maxWidth]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
 export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props) {
   const { t } = useI18n();
+  const narrow = useNarrowViewport();
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const open = userExpanded ?? !narrow;
+  const rootRef = useRef<HTMLDivElement>(null);
+  // 窄屏才需要「点外面/Esc 收起」；宽屏是常驻面板，不该被一次误点清空。
+  useDismissOnOutsideClick(rootRef, narrow && open, () => setUserExpanded(false));
   const notifications = useSyncExternalStore(
     subscribeExtensionNotifications,
     getExtensionNotifications,
@@ -204,7 +234,13 @@ export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props)
   const doneSignature = visibleDone.map((item) => item.key).join("|");
 
   // 完成卡：进来就开始计时，到点变淡。
+  // 收起时（窄屏铃铛态）不计时：没人看得见的卡片不该被悄悄标成已读。
   useEffect(() => {
+    if (!open) {
+      for (const timer of timersRef.current.values()) window.clearTimeout(timer);
+      timersRef.current.clear();
+      return;
+    }
     const live = new Map(timersRef.current);
     for (const item of visibleDone) {
       if (live.has(item.key)) continue;
@@ -224,7 +260,7 @@ export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props)
     timersRef.current = live;
     // signature 变化才重新对账；数组本身每次都新建。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doneSignature]);
+  }, [doneSignature, open]);
 
   const fadingSignature = fading.join("|");
   useEffect(() => {
@@ -275,16 +311,21 @@ export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props)
     return merged;
   }, [doneOrdered, notifications]);
 
-  if (entries.length === 0) return null;
-  const visible = entries.slice(-VISIBLE_MAX);
-  const hidden = entries.length - visible.length;
+  const count = entries.length;
+  if (count === 0) return null;
+
+  const limit = open ? (narrow ? 2 : VISIBLE_MAX) : 0;
+  const visible = entries.slice(-limit);
+  const hidden = count - visible.length;
+  const badge = count > 9 ? "9+" : String(count);
 
   return (
     <div
       aria-live="polite"
+      ref={rootRef}
       className="pointer-events-none fixed bottom-12 right-4 z-40 flex flex-col items-end gap-2"
     >
-      {hidden > 0 && (
+      {open && hidden > 0 && (
         <div className="pointer-events-auto rounded-full border border-[#E3E6EB] bg-white/95 px-2.5 py-1 font-mono text-[10.5px] text-[#8B93A1] shadow-[0_6px_18px_-8px_rgba(15,23,42,0.25)]">
           {t("notifyCenter.more", { count: hidden })}
         </div>
@@ -295,6 +336,23 @@ export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props)
         ) : (
           <NotifyCard key={entry.id} item={entry.notify!} onDismiss={handleDismissNotify} />
         ),
+      )}
+      {narrow && (
+        <button
+          type="button"
+          onClick={() => setUserExpanded(!open)}
+          aria-expanded={open}
+          aria-label={t("notifyCenter.toggle", { count })}
+          title={t("notifyCenter.toggle", { count })}
+          className="pointer-events-auto relative flex h-10 w-10 items-center justify-center rounded-full border border-[#E3E6EB] bg-white text-[#5B7089] shadow-[0_10px_26px_-12px_rgba(15,23,42,0.35)] transition-all duration-200 hover:border-[#CADCF7] hover:text-[#2563EB] active:scale-95 motion-reduce:transition-none"
+        >
+          <Bell size={16} strokeWidth={2.1} aria-hidden="true" />
+          {count > 0 && !open && (
+            <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#2563EB] px-1 font-mono text-[10px] font-semibold tabular-nums text-white">
+              {badge}
+            </span>
+          )}
+        </button>
       )}
     </div>
   );
