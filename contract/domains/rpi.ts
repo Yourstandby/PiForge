@@ -1,0 +1,17 @@
+/**
+ * rpi 底座在 Host 契约里的形状。
+ *
+ * 只描述外壳：会话怎么列、事件怎么带。事件本体是上游帧原样
+ * （`Record<string, unknown>`），转发层不做二次解释 —— 上游协议长新帧时
+ * 不该逼着契约跟着改。
+ */
+export interface RpiSessionView {
+  sessionId: string;
+  cwd: string;
+  /** Unix epoch ms。 */
+  createdAt: number;
+  /** 有 prompt 在跑。 */
+  running: boolean;
+  /** ready 帧自报的 Pi 兼容基线；未握手时为 null。 */
+  piBaseline: string | null;
+}

@@ -81,6 +81,32 @@ export function resolveRpiBinary(options: RpiResolveOptions = {}): string | null
   return resolveRpiBinaryCandidates(options)[0] ?? null;
 }
 
+/**
+ * 找 rust-bridge 边件。和 rpi 本体一样按 环境变量 > resources > PATH 找，
+ * 只是名字不同 —— 打包后它随 extraResources 落在 resources/runtime-bridge/。
+ */
+export function resolveBridgeBinaryCandidates(options: RpiResolveOptions = {}): string[] {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const exists = options.exists ?? existsSync;
+  const names = platform === "win32" ? ["runtime-bridge.exe", "runtime-bridge"] : ["runtime-bridge"];
+  const found: string[] = [];
+  const push = (candidate: string | null | undefined): void => {
+    if (!candidate || found.includes(candidate) || !exists(candidate)) return;
+    found.push(candidate);
+  };
+  push(env.PI_RPI_BRIDGE?.trim());
+  if (options.resourcesPath) {
+    for (const name of names) push(join(options.resourcesPath, "runtime-bridge", name));
+  }
+  for (const name of names) push(findOnPath(name, env.PATH ?? env.Path, platform, exists));
+  return found;
+}
+
+export function resolveRpiBridgeBinary(options: RpiResolveOptions = {}): string | null {
+  return resolveBridgeBinaryCandidates(options)[0] ?? null;
+}
+
 /** 只用到 execFile 的一个子集：够窄，测试才能给个纯函数。 */
 export type ExecFileLike = (
   file: string,

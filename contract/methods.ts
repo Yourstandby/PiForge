@@ -303,6 +303,41 @@ export interface AgentHostMethods {
     result: { updated: number };
   };
 
+  // ---- rpi 底座会话（Rust 核心，一条子进程一场会话）----
+  "rpi.create": {
+    params: { cwd: string; sessionId?: string };
+    result: { sessionId: string; piBaseline: string | null };
+  };
+  "rpi.send": {
+    params: { sessionId: string; text: string };
+    result: { ok: true };
+  };
+  "rpi.abort": {
+    params: { sessionId: string };
+    result: { ok: true };
+  };
+  "rpi.close": {
+    params: { sessionId: string };
+    result: { ok: true };
+  };
+  "rpi.list": {
+    params: Record<string, never>;
+    result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
+  };
+  /**
+   * 事件按 seq 续读：SSE 路由断了重连时从 lastSeq+1 接着拿。
+   * 用它而不是订阅机制，是因为 rpi 会话的事件本来就带完整 seq，
+   * 再加一套 subscription/slow-subscriber 只会多一份状态。
+   */
+  "rpi.events": {
+    params: { sessionId: string; afterSeq?: number };
+    result: {
+      events: Array<{ seq: number; event: Record<string, unknown> }>;
+      seq: number;
+      lagged: boolean;
+    };
+  };
+
   // ---- MCP management (connections and OAuth live only in the host) ----
   "mcp.probe": {
     params: {
@@ -755,6 +790,12 @@ export const IMPLEMENTED_HOST_METHODS = [
   "agent.unsubscribe",
   "agent.reloadResources",
   "agent.updateCodemode",
+  "rpi.create",
+  "rpi.send",
+  "rpi.abort",
+  "rpi.close",
+  "rpi.list",
+  "rpi.events",
   "mcp.probe",
   "mcp.resources",
   "mcp.readResource",

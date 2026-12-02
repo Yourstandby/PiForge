@@ -43,6 +43,14 @@ import {
   startRpcSession,
   updateSessionCodemode,
 } from "./rpc-manager.ts";
+import {
+  abortRpiSession,
+  closeRpiSession,
+  createRpiSession,
+  listRpiSessions,
+  readRpiEvents,
+  sendRpiMessage,
+} from "./rpi-sessions.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
 import { isCodemodeMaxWorkers, isCodemodeMode } from "../lib/desktop-settings.ts";
 import { applyCodemodeWorkerPool, formatCodemodeWorkerPoolLine } from "./codemode-worker-pool.ts";
@@ -1786,6 +1794,90 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }
         removeAgentSubscription(subscriptionId);
         result(state, frame.id, { ok: true });
+        return;
+      }
+      case "rpi.create": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        const requestedId = readOptionalString(params, "sessionId");
+        // handleRequest 是同步的：异步工作必须自带 catch，否则失败只会留下
+        // 一个永远不回响应的请求（客户端的 30s 超时比错误信息难读得多）。
+        void (async () => {
+          const view = await createRpiSession({
+            cwd,
+            ...(requestedId ? { sessionId: requestedId } : {}),
+          });
+          result(state, frame.id, { sessionId: view.sessionId, piBaseline: view.piBaseline });
+        })().catch((error: unknown) => {
+          fail(state, frame.id, "RPI_START_FAILED", errorText(error));
+        });
+        return;
+      }
+      case "rpi.send": {
+        const sessionId = readString(params, "sessionId");
+        const text = readString(params, "text");
+        if (!sessionId || !text) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and text are required");
+          return;
+        }
+        void sendRpiMessage(sessionId, text)
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_SEND_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.abort": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        void abortRpiSession(sessionId)
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_ABORT_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.close": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        void closeRpiSession(sessionId)
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_CLOSE_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.list": {
+        result(state, frame.id, { sessions: listRpiSessions() });
+        return;
+      }
+      case "rpi.events": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        const afterSeq = params.afterSeq;
+        if (afterSeq !== undefined && (typeof afterSeq !== "number" || !Number.isFinite(afterSeq) || afterSeq < 0)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "afterSeq must be a non-negative number");
+          return;
+        }
+        result(state, frame.id, readRpiEvents(sessionId, typeof afterSeq === "number" ? afterSeq : 0));
         return;
       }
       case "agent.reloadResources": {
