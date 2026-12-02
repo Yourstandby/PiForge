@@ -66,6 +66,13 @@ import { markToolEnded } from "@/lib/tool-clock";
 
 export type { ThinkingLevelOption, AttachedImage, ChatInputHandle };
 
+/** 一条扩展通知：id 只在前端生成，用于去重与逐条关闭。 */
+export interface ExtensionToast {
+  id: string;
+  message: string;
+  notifyType: "info" | "warning" | "error";
+}
+
 export interface NestedToolExecution {
   status: "running" | "ok" | "error";
   durationMs?: number;
@@ -253,10 +260,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [abandonedPlanKey, setAbandonedPlanKey] = useState<string | null>(null);
   const [extensionUiRequest, setExtensionUiRequest] =
     useState<ExtensionUiRequestEvent | null>(null);
-  const [extensionUiNotify, setExtensionUiNotify] = useState<{
-    message: string;
-    notifyType: "info" | "warning" | "error";
-  } | null>(null);
+  /**
+   * 扩展通知队列（ctx.ui.notify、bg_task 等）。
+   * 单槽会互相顶掉：两条通知挤在一起时，用户只看得到最后一条。
+   * 这里保留最近 3 条，同文案视为同一条（刷新而不是重复排队）。
+   */
+  const [extensionToasts, setExtensionToasts] = useState<ExtensionToast[]>([]);
+  const dismissExtensionToast = useCallback((id: string) => {
+    setExtensionToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
   const [trustPrompt, setTrustPrompt] = useState<NeedsTrustPayload | null>(
     null,
   );
@@ -759,12 +771,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           case "extensionUiRequest":
             setExtensionUiRequest(effect.request);
             break;
-          case "extensionUiNotify":
-            setExtensionUiNotify({
+          case "extensionUiNotify": {
+            const toast: ExtensionToast = {
+              id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
               message: effect.message,
               notifyType: effect.notifyType,
-            });
+            };
+            setExtensionToasts((prev) =>
+              [...prev.filter((item) => item.message !== toast.message), toast].slice(-3),
+            );
             break;
+          }
           case "compactionNotice":
             setCompactionNotice({
               reason: effect.reason,
@@ -1182,13 +1199,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNew]);
 
-  // Auto-clear notify toast
-  useEffect(() => {
-    if (!extensionUiNotify) return;
-    const t = setTimeout(() => setExtensionUiNotify(null), 4000);
-    return () => clearTimeout(t);
-  }, [extensionUiNotify]);
-
   const clearCompactionNotice = useCallback(() => setCompactionNotice(null), []);
 
   /**
@@ -1262,7 +1272,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     resumePlan,
     abandonPlan,
     extensionUiRequest,
-    extensionUiNotify,
+    extensionToasts,
+    dismissExtensionToast,
     trustPrompt,
     resolveTrustPrompt,
     handleExtensionUiRespond,

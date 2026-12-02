@@ -33,6 +33,7 @@ import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
+import ExtensionToasts from "./ExtensionToasts";
 import { ModalSurface } from "./ModalSurface";
 import { RunningToolsBadge } from "./RunningToolsBadge";
 import { StatusBar, type ThinkingLevel } from "./StatusBar";
@@ -2078,14 +2079,7 @@ function ChatSession({
         request={chat.extensionUiRequest}
         onRespond={chat.handleExtensionUiRespond}
       />
-      {chat.extensionUiNotify && (
-        <div
-          role="status"
-          className="material-popover fixed left-1/2 top-12 z-[900] -translate-x-1/2 rounded-lg px-3 py-2 text-[12px] text-ink shadow-[var(--shadow-popover)]"
-        >
-          {chat.extensionUiNotify.message}
-        </div>
-      )}
+      <ExtensionToasts items={chat.extensionToasts} onDismiss={chat.dismissExtensionToast} />
 
       {showTranscript && session && (
         <BranchNavigator
