@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FabricService } from "./fabric-service.ts";
+import { FABRIC_SWEEP_INTERVAL_MS, FabricService } from "./fabric-service.ts";
+import { FABRIC_SESSION_TTL_MS } from "../../contract/domains/fabric.ts";
 
 function tempDir(): { dir: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "pi-fabric-service-"));
@@ -206,3 +207,32 @@ test("diffFor：有 diffRef 就返回文本，超上限截断并标记；没有�
   }
 });
 
+test("续跑会话回收：sweep 计入 sessions，并有定时器驱动（周期 < TTL）", async () => {
+  const a = tempDir();
+  const sweeps: number[] = [];
+  const svc = new FabricService({
+    agentDir: a.dir,
+    host: "127.0.0.1",
+    port: 0,
+    ctx: `w-${process.pid}`,
+    runner: {
+      run: async () => ({ summary: "" }),
+      sweep: (now) => {
+        sweeps.push(now);
+        return ["aaaaaaaaaaaaaaaa"];
+      },
+    },
+  });
+  try {
+    const at = Date.now() + 1;
+    const swept = await svc.sweep(at);
+    assert.equal(swept.sessions, 1);
+    assert.deepEqual(sweeps, [at], "sweep 必须把当前时间传给会话回收");
+    assert.ok(
+      FABRIC_SWEEP_INTERVAL_MS < FABRIC_SESSION_TTL_MS,
+      "回收周期必须小于会话 TTL，否则过期会话要等下一轮才清",
+    );
+  } finally {
+    a.cleanup();
+  }
+});

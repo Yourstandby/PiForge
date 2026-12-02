@@ -1031,10 +1031,11 @@ export class FabricDispatcher {
   }
 
   /** 空闲会话回收：宿主定时调用；返回本机（B 侧）回收掉的会话 id。 */
-  async sweepSessions(): Promise<string[]> {
+  async sweepSessions(at = this.now()): Promise<string[]> {
     const runner = this.options.runner;
     if (!runner?.sweep) return [];
-    const released = await runner.sweep(this.now());
+    // 用调用方给的时间：service.sweep(now) 测的是「从现在往后跳」，两套时钟会打架。
+    const released = await runner.sweep(at);
     if (released.length > 0) this.changed();
     return released;
   }

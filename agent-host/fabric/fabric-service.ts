@@ -51,6 +51,14 @@ import { dirname, join } from "node:path";
 /** 终态任务记录留一天：够事后追查，又不至于把 tasks 目录堆成垃圾场。 */
 export const FABRIC_TASK_RETENTION_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 回收周期：续跑会话的 TTL 是 15 分钟，5 分钟扫一次，最坏 20 分钟后释放工作区。
+ *
+ * 为什么必须有定时器：sweep 以前只由面板/UI 触发 —— 没人开面板就永远不回收，
+ * 续跑会话会在对端磁盘上无限期堆 worktree。TTL 没有驱动它的时钟就等于没有 TTL。
+ */
+export const FABRIC_SWEEP_INTERVAL_MS = 5 * 60_000;
+
 export interface FabricServiceOptions {
   agentDir: string;
   appVersion?: string;
@@ -219,6 +227,8 @@ export class FabricService {
 
   /** 在线探测的定时器，以及防重入闸（上一轮没跑完就跳过，不排队）。 */
   private refresher: NodeJS.Timeout | null = null;
+  /** 回收定时器：续跑会话的 TTL 靠它落地，不能只指望用户打开面板。 */
+  private sweeper: NodeJS.Timeout | null = null;
   private refreshing = false;
 
   /**
@@ -334,6 +344,9 @@ export class FabricService {
     // 会在面板上一直显示离线（「上次在线：4 小时前」），看起来就像配对失败。
     this.refresher = setInterval(() => void this.refreshLoads(), FABRIC_LOAD_REFRESH_MS);
     this.refresher.unref?.();
+    // 定时回收：过期续跑会话（worktree + 消息快照）与旧产物，不依赖 UI 触发。
+    this.sweeper = setInterval(() => void this.sweep().catch(() => undefined), FABRIC_SWEEP_INTERVAL_MS);
+    this.sweeper.unref?.();
     void this.refreshLoads();
     return { port: this.listener.port, discPort: this.responder?.port ?? null };
   }
@@ -344,6 +357,11 @@ export class FabricService {
       clearInterval(this.refresher);
       this.refresher = null;
     }
+    if (this.sweeper) {
+      clearInterval(this.sweeper);
+      this.sweeper = null;
+    }
+    // dispatcher.close() 里会把续跑会话全部释放（releaseAll），不留半截 worktree。
     this.dispatcher.close();
     await this.announcer?.close();
     this.announcer = null;
@@ -778,7 +796,7 @@ export class FabricService {
     const tasks =
       this.outbound.prune(FABRIC_TASK_RETENTION_MS, now) +
       this.inbound.prune(FABRIC_TASK_RETENTION_MS, now);
-    const sessions = (await this.dispatcher.sweepSessions()).length;
+    const sessions = (await this.dispatcher.sweepSessions(now)).length;
     void ARTIFACT_REFERENCED_TTL_MS;
     return { artifacts, tasks, sessions };
   }
