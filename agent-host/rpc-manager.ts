@@ -61,6 +61,7 @@ import {
   setRuntimeOnDemandDomains,
 } from "../lib/domain-tools.ts";
 import { desktopOutputStyleInlineExtension } from "./desktop-output-style-extension.ts";
+import { desktopLoopInlineExtension } from "./desktop-loop-extension.ts";
 import { desktopPlanInlineExtension } from "./desktop-plan-extension.ts";
 import { desktopBrowserInlineExtension } from "./desktop-browser-extension.ts";
 import { desktopTerminalInlineExtension } from "./desktop-terminal-extension.ts";
@@ -1561,6 +1562,8 @@ export async function startRpcSession(
         desktopPlanInlineExtension({
           enabled: () => desktop.planProgressEnabled !== false,
         }),
+        // 自动 loop：默认 dryRun（只跑调度不派活），要真跑得显式传 dryRun: false。
+        desktopLoopInlineExtension(),
         desktopLtmInlineExtension({ getCwd: () => cwd }),
         desktopProcessInlineExtension({ getCwd: () => cwd }),
         // 后台任务（bg_task / bg_status / /task）：以前只挂在 ~/.pi 的 settings 包上，
