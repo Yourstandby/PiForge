@@ -142,10 +142,22 @@ export interface FakeLoopSplit {
   taskId: string;
 }
 
+export interface FakeVerifyResult {
+  ok: boolean;
+  fingerprint?: string;
+}
+
 export interface FakeLoopOptions {
   plan: ProjectPlan;
   /** 这次尝试的 verify 会不会绿。拿得到节点本身（含 attempt），所以能写"第二次才过"。 */
-  verifyPass: (node: PlanNode) => boolean;
+  verifyPass?: (node: PlanNode) => boolean;
+  /**
+   * 用真命令验收（`runVerify` + `applyVerifyOutcome`）。给了它就盖过 `verifyPass`。
+   *
+   * 这是骨架和真实 verify 之间唯一的一道缝：driver 换掉 worker 的实现，verdict 的来源
+   * 从"写死的布尔"变成"真的跑了一条白名单命令"，其余调度逻辑一行不改。
+   */
+  verifyOnce?: (node: PlanNode) => FakeVerifyResult | Promise<FakeVerifyResult>;
   /** 拆分策略；返回 null = 拆不动 → 转 stalled 等人。 */
   split?: (node: PlanNode, reason: string) => FakeLoopSplit[] | null;
   /** 失败指纹。默认按任务固定，配合 verifyPass 就能演"一直同一个错"。 */
@@ -178,7 +190,7 @@ export interface FakeLoopResult {
  * 永远不会出现 running。这让结果完全确定，单测可复现 —— 真跑时 running 由真实
  * worker 决定，那时 `wait` 分支才会被走到。
  */
-export function runFakeLoop(options: FakeLoopOptions): FakeLoopResult {
+export async function runFakeLoop(options: FakeLoopOptions): Promise<FakeLoopResult> {
   let plan = options.plan;
   const maxTicks = options.maxTicks ?? 200;
   const tokensPerTask = options.tokensPerTask ?? 1_000;
@@ -239,12 +251,16 @@ export function runFakeLoop(options: FakeLoopOptions): FakeLoopResult {
       const node = plan.nodes.find((item) => item.taskId === taskId);
       if (!node) continue;
       plan = recordUsage(plan, taskId, { tokens: tokensPerTask });
-      if (options.verifyPass(node)) {
+      const verdict = options.verifyOnce
+        ? await options.verifyOnce(node)
+        : { ok: options.verifyPass ? options.verifyPass(node) : true, fingerprint: undefined };
+
+      if (verdict.ok) {
         plan = markVerified(plan, taskId);
         trace.push({ tick, decision: "dispatch", detail: `${taskId} attempt#${node.attempt} verified` });
         continue;
       }
-      const failure = recordFailure(plan, taskId, fingerprint(node));
+      const failure = recordFailure(plan, taskId, verdict.fingerprint || fingerprint(node));
       plan = failure.plan;
       trace.push({
         tick,

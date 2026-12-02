@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import {
   emptyPlan,
   markRunning,
@@ -8,21 +9,19 @@ import {
   recordUsage,
   type ProjectPlan,
 } from "./project-plan.ts";
-import {
-  DEFAULT_MAX_PARALLEL,
-  decideTick,
-  runFakeLoop,
-  summarizePlan,
-} from "./loop-tick.ts";
+import { DEFAULT_MAX_PARALLEL, decideTick, runFakeLoop, summarizePlan } from "./loop-tick.ts";
+import { runVerify } from "./verify-runner.ts";
 
 function planOf(nodes: ProjectPlan["nodes"], patch: Partial<ProjectPlan> = {}): ProjectPlan {
   return { ...emptyPlan({ projectId: "p1", requirement: "r", now: 1 }), nodes, ...patch };
 }
 
 test("全绿就是 complete，且 complete 早于预算判定（活干完了不该报超预算）", () => {
-  const plan = planOf([{ ...newNode({ taskId: "a" }), status: "verified" }], { tokenCap: 1, usage: { a: { tokens: 999, usd: 0 } } });
-  const decision = decideTick({ plan });
-  assert.equal(decision.kind, "complete");
+  const plan = planOf([{ ...newNode({ taskId: "a" }), status: "verified" }], {
+    tokenCap: 1,
+    usage: { a: { tokens: 999, usd: 0 } },
+  });
+  assert.equal(decideTick({ plan }).kind, "complete");
 });
 
 test("空计划直接 complete，不会被当成死锁", () => {
@@ -40,8 +39,7 @@ test("派活遵守并发上限", () => {
 
 test("预算耗尽压过派活：还有活也不派了", () => {
   const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100, usage: { a: { tokens: 100, usd: 0 } } });
-  const decision = decideTick({ plan });
-  assert.equal(decision.kind, "budget-exhausted");
+  assert.equal(decideTick({ plan }).kind, "budget-exhausted");
 });
 
 test("有活跑着就等，不按轮次砍", () => {
@@ -69,12 +67,11 @@ test("blocked 且能拆时先拆，不急着喊死锁", () => {
     { ...newNode({ taskId: "a" }), status: "blocked" },
     newNode({ taskId: "b", dependsOn: ["a"] }),
   ]);
-  const decision = decideTick({ plan });
-  assert.equal(decision.kind, "split");
+  assert.equal(decideTick({ plan }).kind, "split");
 });
 
-test("假任务闭环：全绿跑到 complete", () => {
-  const result = runFakeLoop({
+test("假任务闭环：全绿跑到 complete", async () => {
+  const result = await runFakeLoop({
     plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a", "b"], now: 1 }),
     verifyPass: () => true,
   });
@@ -83,8 +80,8 @@ test("假任务闭环：全绿跑到 complete", () => {
   assert.equal(summarizePlan(result.plan).verified, 2);
 });
 
-test("假任务闭环：第二次才过也能收敛", () => {
-  const result = runFakeLoop({
+test("假任务闭环：第二次才过也能收敛", async () => {
+  const result = await runFakeLoop({
     plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a"], now: 1 }),
     verifyPass: (node) => node.attempt >= 2,
   });
@@ -93,8 +90,8 @@ test("假任务闭环：第二次才过也能收敛", () => {
   assert.equal(result.plan.nodes[0]?.status, "verified");
 });
 
-test("假任务闭环：一直同一个错 -> blocked -> 拆一次 -> 子任务过了就继续", () => {
-  const result = runFakeLoop({
+test("假任务闭环：一直同一个错 -> blocked -> 拆一次 -> 子任务过了就继续", async () => {
+  const result = await runFakeLoop({
     plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a"], now: 1 }),
     verifyPass: (node) => node.taskId !== "a",
     split: (node) => (node.taskId === "a" ? [{ taskId: "a1" }, { taskId: "a2" }] : null),
@@ -107,11 +104,12 @@ test("假任务闭环：一直同一个错 -> blocked -> 拆一次 -> 子任务�
   assert.ok(result.trace.some((entry) => entry.decision === "split"));
 });
 
-test("假任务闭环：拆了还是不行就停在 stalled，绝不递归再拆", () => {
-  const result = runFakeLoop({
+test("假任务闭环：拆了还是不行就停在 stalled，绝不递归再拆", async () => {
+  const result = await runFakeLoop({
     plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a"], now: 1 }),
     verifyPass: () => false,
-    split: (node) => (node.splitFrom === null ? [{ taskId: `${node.taskId}1` }, { taskId: `${node.taskId}2` }] : null),
+    split: (node) =>
+      node.splitFrom === null ? [{ taskId: `${node.taskId}1` }, { taskId: `${node.taskId}2` }] : null,
   });
   assert.equal(result.outcome, "stalled");
   // a + a1 + a2：只有一层，没有 a11/a12 这种孙子节点
@@ -119,8 +117,8 @@ test("假任务闭环：拆了还是不行就停在 stalled，绝不递归再拆
   assert.equal(result.plan.nodes.filter((node) => node.splitInto.length > 0).length, 1);
 });
 
-test("假任务闭环：token 硬顶会刹住无限重试", () => {
-  const result = runFakeLoop({
+test("假任务闭环：token 硬顶会刹住无限重试", async () => {
+  const result = await runFakeLoop({
     plan: { ...emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a"], now: 1 }), tokenCap: 1_500 },
     verifyPass: () => false,
     // 指纹每次不同，绕开「相同失败」那条刹车，逼出 token 硬顶
@@ -133,15 +131,14 @@ test("假任务闭环：token 硬顶会刹住无限重试", () => {
   assert.equal(result.plan.nodes[0]?.status, "pending", "是被预算刹住，不是被 attempt 判死");
 });
 
-test("假任务闭环：并发上限让 5 个任务分 3 轮跑完", () => {
-  const result = runFakeLoop({
+test("假任务闭环：并发上限让 5 个任务分 3 轮跑完", async () => {
+  const result = await runFakeLoop({
     plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["a", "b", "c", "d", "e"], now: 1 }),
     verifyPass: () => true,
     maxParallel: 2,
   });
   assert.equal(result.outcome, "complete");
-  const dispatched = result.trace.filter((entry) => entry.decision === "dispatch");
-  assert.equal(dispatched.length, 5);
+  assert.equal(result.trace.filter((entry) => entry.decision === "dispatch").length, 5);
 });
 
 test("用量累加进计划，summarizePlan 能报出来", () => {
@@ -150,4 +147,42 @@ test("用量累加进计划，summarizePlan 能报出来", () => {
   const summary = summarizePlan(plan);
   assert.equal(summary.tokens, 42);
   assert.equal(summary.verified, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 端到端：真命令签发 done
+// ---------------------------------------------------------------------------
+
+const GREEN_TARGET = "agent-host/verify-policy.test.ts";
+const hasGreenTarget = existsSync(GREEN_TARGET);
+
+test("端到端：真跑一条白名单命令，绿了就签发 done", { skip: !hasGreenTarget }, async () => {
+  const result = await runFakeLoop({
+    plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["real"], now: 1 }),
+    verifyOnce: async () => {
+      const verdict = await runVerify([`node --test ${GREEN_TARGET}`], { cwd: process.cwd() });
+      return { ok: verdict.ok, fingerprint: verdict.fingerprint };
+    },
+    tokensPerTask: 10,
+    maxTicks: 5,
+  });
+  assert.equal(result.outcome, "complete");
+  assert.equal(result.plan.nodes[0]?.status, "verified");
+  assert.equal(result.plan.nodes[0]?.attempt, 1);
+});
+
+test("端到端：真命令一直红 -> 相同指纹 -> blocked -> 拆不动就 stalled", { skip: !hasGreenTarget }, async () => {
+  const result = await runFakeLoop({
+    plan: emptyPlan({ projectId: "p1", requirement: "r", taskIds: ["real"], now: 1 }),
+    verifyOnce: async () => {
+      const verdict = await runVerify(["node --test agent-host/__nope_not_here__.test.ts"], {
+        cwd: process.cwd(),
+      });
+      return { ok: verdict.ok, fingerprint: verdict.fingerprint };
+    },
+    maxTicks: 8,
+  });
+  assert.equal(result.outcome, "stalled");
+  assert.equal(result.plan.nodes[0]?.status, "blocked");
+  assert.ok((result.plan.nodes[0]?.blockedReason ?? "").length > 0);
 });
