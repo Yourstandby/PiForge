@@ -1,14 +1,14 @@
 /**
  * rpi 底座适配：一条 `rpi --mode rpc` 子进程就是一场会话。
  *
- * 命令与帧形状见 `rpi-protocol.ts`（上游 `crates/rpi-cli/src/rpc/protocol.rs`）：
- *   prompt  → `{"type":"prompt","message":"…"}`（上游还支持 contentBlocks）
- *   abort   → `{"type":"abort"}`
- *   get_state → 取会话 id
- * 事件（`message_update` 等）从 stdout 帧流里来，原样交给订阅者。
+ * 传输层有两种实现，对会话来说没有区别：
+ *   - 直连（`RpiClient`）：TS 直接和 rpi 的 JSONL 说话，开发时最省事；
+ *   - 边件（`RpiBridgeClient` → rust-bridge）：Rust 侧负责背压、帧上限与
+ *     事件落盘，打包后的桌面走这条。换实现只换一个 `RpiTransport`。
  *
- * 一个 host 一条子进程：rpi 的 RPC 进程本身带会话状态，多会话共用一个进程
- * 会让"这条命令影响谁"变得不可推理。多会话 = 多个 host，成本是一个进程。
+ * 命令与帧形状见 `rpi-protocol.ts`（上游 `crates/rpi-cli/src/rpc/protocol.rs`）。
+ * 一个 host 一条子进程：rpi 的 RPC 进程自带会话状态，多会话共用一个进程会让
+ * "这条命令影响谁"变得不可推理；多会话 = 多进程，成本就是一个进程。
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -18,7 +18,8 @@ import {
   type AgentRuntimeSession,
   type RuntimeCapability,
 } from "./agent-runtime.ts";
-import { RpiClient, type RpiClientOptions } from "./rpi-client.ts";
+import { RpiClient } from "./rpi-client.ts";
+import { RpiBridgeClient, type RpiBridgeClientOptions } from "./rpi-bridge-client.ts";
 import { RPI_PI_BASELINE, type RpiHandshake } from "./rpi-protocol.ts";
 
 const RPI_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapability>([
@@ -27,14 +28,72 @@ const RPI_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapabili
   "events",
 ]);
 
-export interface RpiRuntimeHostOptions {
+/**
+ * 会话只看这六件事。直连与边件的差异全部收在各自实现里，
+ * 会话代码不为传输层分支——否则两份实现迟早跑出两种行为。
+ */
+export interface RpiTransport {
+  start(): Promise<void>;
+  send(text: string): Promise<void>;
+  abort(): Promise<void>;
+  getState(): Promise<unknown>;
+  onEvent(listener: (event: AgentRuntimeEvent) => void): () => void;
+  stop(): Promise<void>;
+  readonly handshake: RpiHandshake | null;
+}
+
+/** 直连：TS 自己起 `rpi --mode rpc`。 */
+export function createDirectTransport(options: {
   binaryPath: string;
+  args?: readonly string[];
   cwd: string;
   env?: NodeJS.ProcessEnv;
   readyTimeoutMs?: number;
   requestTimeoutMs?: number;
-  /** 测试注入点：替换整个 RpiClient。 */
-  createClient?: (options: RpiClientOptions) => RpiClient;
+}): RpiTransport {
+  const client = new RpiClient({
+    command: options.binaryPath,
+    args: options.args,
+    cwd: options.cwd,
+    env: options.env,
+    readyTimeoutMs: options.readyTimeoutMs,
+    requestTimeoutMs: options.requestTimeoutMs,
+  });
+  return {
+    start: () => client.start(),
+    send: async (text: string) => {
+      await client.request("prompt", { message: text });
+    },
+    abort: async () => {
+      await client.request("abort");
+    },
+    getState: () => client.request("get_state"),
+    onEvent: (listener) => client.onEvent((frame) => listener(frame)),
+    stop: () => client.stop(),
+    get handshake() {
+      return client.handshake;
+    },
+  };
+}
+
+/** 边件：Rust 侧管进程与落盘，这里只说 op。 */
+export function createBridgeTransport(options: RpiBridgeClientOptions): RpiTransport {
+  const client = new RpiBridgeClient(options);
+  return {
+    start: () => client.start(),
+    send: async (text: string) => {
+      await client.request("send", { message: text });
+    },
+    abort: async () => {
+      await client.request("abort");
+    },
+    getState: () => client.request("state"),
+    onEvent: (listener) => client.onEvent((frame) => listener(frame)),
+    stop: () => client.stop(),
+    get handshake() {
+      return client.handshake;
+    },
+  };
 }
 
 /** 从 `get_state` 的结果里宽松地取会话 id：字段名上游改过，几种都认。 */
@@ -64,39 +123,42 @@ class RpiRuntimeSession implements AgentRuntimeSession {
   readonly sdk = null;
 
   // 不用构造函数参数属性：node 的 type-stripping 不支持它，测试会直接加载失败。
-  private readonly client: RpiClient;
+  private readonly transport: RpiTransport;
 
-  constructor(client: RpiClient, sessionId: string) {
-    this.client = client;
+  constructor(transport: RpiTransport, sessionId: string) {
+    this.transport = transport;
     this.sessionId = sessionId;
   }
 
   async sendPrompt(text: string): Promise<void> {
-    // 上游的 legacy 形状：`{"type":"prompt","message":"…"}`。
-    await this.client.request("prompt", { message: text });
+    await this.transport.send(text);
   }
 
   async abort(): Promise<void> {
-    await this.client.request("abort");
+    await this.transport.abort();
   }
 
   onEvent(listener: (event: AgentRuntimeEvent) => void): () => void {
-    return this.client.onEvent((frame) => listener(frame));
+    return this.transport.onEvent(listener);
   }
 
   async dispose(): Promise<void> {
     try {
-      await this.abort();
+      await this.transport.abort();
     } catch {
       // 已经结束或进程已退：dispose 不该因此失败。
     }
   }
 }
 
+export interface RpiRuntimeHostOptions {
+  transport: RpiTransport;
+}
+
 export class RpiRuntimeHost implements AgentRuntimeHost {
   readonly id = "rpi" as const;
   private readonly options: RpiRuntimeHostOptions;
-  private client: RpiClient | null = null;
+  private started = false;
 
   constructor(options: RpiRuntimeHostOptions) {
     this.options = options;
@@ -104,7 +166,7 @@ export class RpiRuntimeHost implements AgentRuntimeHost {
 
   /** ready 帧自报的能力；未启动时为 null。 */
   get handshake(): RpiHandshake | null {
-    return this.client?.handshake ?? null;
+    return this.started ? this.options.transport.handshake : null;
   }
 
   get piBaseline(): string {
@@ -112,49 +174,45 @@ export class RpiRuntimeHost implements AgentRuntimeHost {
   }
 
   async start(): Promise<void> {
-    if (this.client) return;
-    const client =
-      this.options.createClient?.({
-        command: this.options.binaryPath,
-        cwd: this.options.cwd,
-        env: this.options.env,
-        readyTimeoutMs: this.options.readyTimeoutMs,
-        requestTimeoutMs: this.options.requestTimeoutMs,
-      }) ??
-      new RpiClient({
-        command: this.options.binaryPath,
-        cwd: this.options.cwd,
-        env: this.options.env,
-        readyTimeoutMs: this.options.readyTimeoutMs,
-        requestTimeoutMs: this.options.requestTimeoutMs,
-      });
-    await client.start();
-    this.client = client;
+    if (this.started) return;
+    await this.options.transport.start();
+    this.started = true;
   }
 
   async createSession(options: { sessionId?: string } = {}): Promise<AgentRuntimeSession> {
-    const client = this.client;
-    if (!client) {
+    if (!this.started) {
       throw new RuntimeCapabilityError("rpi", "prompt", "host 尚未 start()");
     }
     let sessionId = options.sessionId ?? "";
     if (!sessionId) {
       try {
-        sessionId = readSessionIdFromState(await client.request("get_state")) ?? "";
+        sessionId = readSessionIdFromState(await this.options.transport.getState()) ?? "";
       } catch {
         // 上游不答 get_state 也不该让建会话失败：先给个占位 id。
       }
     }
-    return new RpiRuntimeSession(client, sessionId || `rpi-${randomUUID()}`);
+    return new RpiRuntimeSession(this.options.transport, sessionId || `rpi-${randomUUID()}`);
   }
 
   async dispose(): Promise<void> {
-    const client = this.client;
-    this.client = null;
-    await client?.stop();
+    if (!this.started) return;
+    this.started = false;
+    await this.options.transport.stop();
   }
 }
 
 export function createRpiRuntimeHost(options: RpiRuntimeHostOptions): RpiRuntimeHost {
   return new RpiRuntimeHost(options);
+}
+
+/** 便捷构造：直连 rpi 二进制。 */
+export function createDirectRpiRuntimeHost(
+  options: Parameters<typeof createDirectTransport>[0],
+): RpiRuntimeHost {
+  return new RpiRuntimeHost({ transport: createDirectTransport(options) });
+}
+
+/** 便捷构造：走 rust-bridge 边件。 */
+export function createBridgeRpiRuntimeHost(options: RpiBridgeClientOptions): RpiRuntimeHost {
+  return new RpiRuntimeHost({ transport: createBridgeTransport(options) });
 }

@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertRuntimeCapability, RuntimeCapabilityError } from "./agent-runtime.ts";
 import { createPiRuntimeHost } from "./pi-runtime.ts";
-import { createRpiRuntimeHost, readSessionIdFromState } from "./rpi-runtime.ts";
-import { RpiClient } from "./rpi-client.ts";
+import { createDirectRpiRuntimeHost, readSessionIdFromState } from "./rpi-runtime.ts";
+import { RpiBridgeClient } from "./rpi-bridge-client.ts";
 
 /** 假 rpi：ready 帧自报能力，prompt 回一条 text_delta 事件 + 响应。 */
 const FAKE_RPI = [
@@ -40,13 +41,13 @@ function withFakeRpi(run: (path: string) => Promise<void>): Promise<void> {
 }
 
 function hostFor(scriptPath: string) {
-  return createRpiRuntimeHost({
+  // 用 node 跑脚本：把 args 换掉就等价于 rpi 本体。
+  return createDirectRpiRuntimeHost({
     binaryPath: process.execPath,
+    args: [scriptPath],
     cwd: tmpdir(),
     readyTimeoutMs: 10_000,
     requestTimeoutMs: 10_000,
-    // 用 node 跑脚本：把 args 换掉就等价于 rpi 本体。
-    createClient: (options) => new RpiClient({ ...options, args: [scriptPath] }),
   });
 }
 
@@ -114,6 +115,60 @@ test("pi 底座：fork 改名后以 realSessionId 为准", async () => {
   });
   const session = await host.createSession();
   assert.equal(session.sessionId, "new");
+});
+
+/** 假 rust-bridge：按 README 的协议说话，验 TS 侧解析而不是验边件。 */
+const FAKE_BRIDGE = [
+  'const readline = require("node:readline");',
+  'const out = (frame) => process.stdout.write(JSON.stringify(frame) + String.fromCharCode(10));',
+  'out({ type: "ready", handshake: { type: "ready", piCompatibilityTarget: "1.2.0", supportedCommands: ["prompt"], supportedEvents: ["message_update"] } });',
+  'readline.createInterface({ input: process.stdin }).on("line", (line) => {',
+  "  const frame = JSON.parse(line);",
+  '  if (frame.op === "send") {',
+  '    out({ type: "event", frame: { type: "message_update", eventType: "text_delta", delta: frame.message } });',
+  '    out({ type: "response", id: frame.id, ok: true, result: { ok: true } });',
+  "  }",
+  '  if (frame.op === "abort") out({ type: "response", id: frame.id, ok: true });',
+  '  if (frame.op === "state") out({ type: "response", id: frame.id, ok: true, result: { sessionId: "bridge-1" } });',
+  '  if (frame.op === "boom") out({ type: "response", id: frame.id, ok: false, error: { message: "nope" } });',
+  '  if (frame.op === "stop") process.exit(0);',
+  "});",
+].join("\n");
+
+function withFakeBridge(run: (path: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "piforge-bridge-"));
+  const path = join(dir, "fake-bridge.cjs");
+  writeFileSync(path, FAKE_BRIDGE, "utf8");
+  return run(path).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+test("bridge 客户端：ready 握手、事件透传、错误响应都按协议落地", async () => {
+  await withFakeBridge(async (path) => {
+    const client = new RpiBridgeClient({
+      bridgePath: process.execPath,
+      rpiPath: "unused",
+      cwd: tmpdir(),
+      readyTimeoutMs: 10_000,
+      requestTimeoutMs: 10_000,
+      // 真边件是单个可执行文件；测试用 node 跑脚本，所以把参数换掉。
+      spawnImpl: (command, _args, options) =>
+        spawn(command, [path], options) as unknown as ChildProcessWithoutNullStreams,
+    });
+
+    await client.start();
+    assert.equal(client.handshake?.piBaseline, "1.2.0");
+    assert.deepEqual(client.handshake?.supportedCommands, ["prompt"]);
+
+    const seen: string[] = [];
+    const off = client.onEvent((frame) => seen.push(String(frame.type)));
+    await client.request("send", { message: "你好" });
+    assert.deepEqual(seen, ["message_update"]);
+    off();
+
+    assert.deepEqual(await client.request("state"), { sessionId: "bridge-1" });
+    await assert.rejects(client.request("boom"), /nope/);
+    await client.stop();
+  });
 });
 
 test("readSessionIdFromState: 认几种字段名，认不出返回 null", () => {

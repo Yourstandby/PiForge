@@ -29,6 +29,9 @@
 /electron/dist/
 # 外部 fabric / fabric-mcp 包的编译产物（源码不在本仓库）
 /packages/*/dist/
+
+# rust-bridge 的构建产物（源码在 rust-bridge/src，产物不进仓库）
+/rust-bridge/target/
 /agent-host/dist/
 /agent-host/bundle/
 /release/

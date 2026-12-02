@@ -8,10 +8,19 @@
 import { AGENT_RUNTIME_IDS, type AgentRuntimeId, type AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
 import { probeRpiRuntime, type ProbeRpiOptions } from "./availability.ts";
 import { createPiRuntimeHost } from "./pi-runtime.ts";
-import { createRpiRuntimeHost } from "./rpi-runtime.ts";
+import { createBridgeRpiRuntimeHost, createDirectRpiRuntimeHost } from "./rpi-runtime.ts";
 
 export { RpiClient, RpiClientError } from "./rpi-client.ts";
-export { RpiRuntimeHost, createRpiRuntimeHost, readSessionIdFromState } from "./rpi-runtime.ts";
+export {
+  RpiRuntimeHost,
+  createRpiRuntimeHost,
+  createDirectRpiRuntimeHost,
+  createBridgeRpiRuntimeHost,
+  createDirectTransport,
+  createBridgeTransport,
+  readSessionIdFromState,
+} from "./rpi-runtime.ts";
+export { RpiBridgeClient, RpiBridgeError } from "./rpi-bridge-client.ts";
 export { PiRuntimeHost, createPiRuntimeHost } from "./pi-runtime.ts";
 export * from "./agent-runtime.ts";
 export * from "./rpi-protocol.ts";
@@ -23,6 +32,10 @@ export * from "./rpi-protocol.ts";
 export interface AgentRuntimeFactoryOptions {
   piCreateSession?: (sessionId?: string) => Promise<{ session: { sessionId?: string; [key: string]: unknown }; realSessionId?: string }>;
   rpiBinaryPath?: string | null;
+  /** rust-bridge 可执行文件；给了就走边件（背压/帧上限/事件落盘）。 */
+  rpiBridgePath?: string | null;
+  /** 边件的事件落盘路径（JSONL）。 */
+  rpiJournalPath?: string | null;
   cwd: string;
 }
 
@@ -35,7 +48,16 @@ export function createAgentRuntimeHost(
     return createPiRuntimeHost({ createSession: options.piCreateSession });
   }
   if (!options.rpiBinaryPath) throw new Error("rpi 底座需要二进制路径（先跑 probeRpiRuntime）");
-  return createRpiRuntimeHost({ binaryPath: options.rpiBinaryPath, cwd: options.cwd });
+  // 给了边件就走边件（打包后的默认路径），否则直连 rpi。
+  if (options.rpiBridgePath) {
+    return createBridgeRpiRuntimeHost({
+      bridgePath: options.rpiBridgePath,
+      rpiPath: options.rpiBinaryPath,
+      cwd: options.cwd,
+      journalPath: options.rpiJournalPath ?? null,
+    });
+  }
+  return createDirectRpiRuntimeHost({ binaryPath: options.rpiBinaryPath, cwd: options.cwd });
 }
 
 /** 已在纯数据层定义（rpc-manager 也用它，不必拖上进程模块），这里只转出。 */
