@@ -5,6 +5,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen, Plus, X } from "lucide-react";
 import { projectNameFromCwd } from "@/lib/project-name";
+import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
 import { ProjectTintDot } from "./ProjectTintDot";
 import { TabStatusLight } from "./watchdog/StatusDot";
 
@@ -50,6 +51,9 @@ interface Props {
   /** 右侧面板已收起：在「+」旁显示「展开右侧面板」。 */
   rightCollapsed?: boolean;
   onExpandRight?: () => void;
+  /** 当前标签的「单 Agent / 协作」选择；省略时不渲染分段开关。 */
+  collaboration?: CollaborationMode;
+  onCollaborationChange?: (next: CollaborationMode) => void;
 }
 
 const ICON_BUTTON_CLASS =
@@ -65,6 +69,8 @@ export function SessionTabBar({
   onExpandLeft,
   rightCollapsed = false,
   onExpandRight,
+  collaboration,
+  onCollaborationChange,
 }: Props) {
   const { t } = useI18n();
   const [hovered, setHovered] = useState<string | null>(null);
@@ -239,6 +245,13 @@ export function SessionTabBar({
         >
           <ChevronRight size={13} strokeWidth={2.2} aria-hidden="true" />
         </button>
+      )}
+
+      {/* 右：协作模式分段开关（右上角）+ 展开右侧面板 + 新建标签 */}
+      {collaboration && onCollaborationChange && (
+        <div className="mb-0.5 ml-1 self-center">
+          <CollabModeToggle value={collaboration} onChange={onCollaborationChange} />
+        </div>
       )}
 
       {/* 右：展开右侧面板（仅在收起时出现）+ 新建标签，二者都固定在最右 */}

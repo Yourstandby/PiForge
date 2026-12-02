@@ -27,6 +27,8 @@
 
 # electron
 /electron/dist/
+# 外部 fabric / fabric-mcp 包的编译产物（源码不在本仓库）
+/packages/*/dist/
 /agent-host/dist/
 /agent-host/bundle/
 /release/
