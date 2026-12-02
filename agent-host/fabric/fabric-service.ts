@@ -14,7 +14,14 @@ import {
   ArtifactStore,
   ARTIFACT_REFERENCED_TTL_MS,
 } from "./artifacts.ts";
-import { FabricDispatcher, sanitizeLabels, type FabricRemoteRunner, type SubmitInput } from "./dispatcher.ts";
+import {
+  FabricDispatcher,
+  sanitizeLabels,
+  type FabricRemoteRunner,
+  type FollowupInput,
+  type FollowupResult,
+  type SubmitInput,
+} from "./dispatcher.ts";
 import { TaskLedger, isTerminalState } from "./dispatch.ts";
 import {
   discoverPeer,
@@ -741,6 +748,16 @@ export class FabricService {
     return this.dispatcher.submit(input);
   }
 
+  /** 续跑：在同一个远端会话上补一句话继续干 —— 跨平台复杂任务的循环入口。 */
+  followup(input: FollowupInput): Promise<FollowupResult> {
+    return this.dispatcher.followup(input);
+  }
+
+  /** 收尾：主动释放远端续跑会话（不占用对端磁盘等 TTL）。 */
+  closeSession(sessionId: string): Promise<{ ok: boolean; closed: boolean }> {
+    return this.dispatcher.closeSession(sessionId);
+  }
+
   /** 本机用户掐掉一个正在替对端跑的入站任务（面板上的「中断」）。 */
   cancelInbound(taskId: string): { cancelled: boolean } {
     return this.dispatcher.cancelInbound(taskId);
@@ -752,7 +769,7 @@ export class FabricService {
   }
 
   /** 磁盘清理：无主产物 24h、有主 7 天、终态任务记录 24h。 */
-  sweep(now = this.now()): { artifacts: number; tasks: number } {
+  async sweep(now = this.now()): Promise<{ artifacts: number; tasks: number; sessions: number }> {
     const referenced = new Set<string>();
     for (const ledger of [this.outbound, this.inbound]) {
       for (const sha of ledger.references()) referenced.add(sha);
@@ -761,8 +778,9 @@ export class FabricService {
     const tasks =
       this.outbound.prune(FABRIC_TASK_RETENTION_MS, now) +
       this.inbound.prune(FABRIC_TASK_RETENTION_MS, now);
+    const sessions = (await this.dispatcher.sweepSessions()).length;
     void ARTIFACT_REFERENCED_TTL_MS;
-    return { artifacts, tasks };
+    return { artifacts, tasks, sessions };
   }
 
   /** 供 UI 的「已配对机器」列表：负载是上一轮探测的快照，未探测则为空。 */

@@ -216,6 +216,15 @@ export interface TaskRecord {
   error: string | null;
   /** 干活方 journal：重启后能回答「我上次有没有接这个活」，否则 A 只能盲目重派。 */
   pid: number | null;
+  /**
+   * 续跑会话 id：同一串 followup 共用一个 id，B 侧据此找到工作区与历史。
+   * 空字符串 = 一次性任务（跑完即回收，不占对端磁盘）。
+   */
+  sessionId: string;
+  /** 这条任务是哪条任务的续跑；null = 原始派活。 */
+  parentTaskId: string | null;
+  /** 第几次续跑（原始派活 = 0）。 */
+  attempt: number;
 }
 
 export class TaskLedgerError extends Error {
@@ -239,6 +248,8 @@ export function taskIdFor(input: {
   prompt: string;
   inputSha256?: string | null;
   deadlineClass: FabricDeadlineClass;
+  /** 续跑盐：同一句话在同一会话里第 N 次发，也必须得到不同的 taskId。 */
+  salt?: string;
 }): string {
   return createHash("sha256")
     .update(input.prompt)
@@ -246,6 +257,8 @@ export function taskIdFor(input: {
     .update(input.inputSha256 ?? "")
     .update("\u0000")
     .update(input.deadlineClass)
+    .update("\u0000")
+    .update(input.salt ?? "")
     .digest("hex")
     .slice(0, 16);
 }
@@ -317,6 +330,15 @@ function validate(record: unknown): TaskRecord {
     exitCode: typeof record.exitCode === "number" ? record.exitCode : null,
     error: typeof record.error === "string" ? record.error : null,
     pid: typeof record.pid === "number" ? record.pid : null,
+    sessionId: typeof record.sessionId === "string" ? record.sessionId.slice(0, 32) : "",
+    parentTaskId:
+      typeof record.parentTaskId === "string" && /^[0-9a-f]{16}$/.test(record.parentTaskId)
+        ? record.parentTaskId
+        : null,
+    attempt:
+      typeof record.attempt === "number" && Number.isInteger(record.attempt) && record.attempt >= 0
+        ? record.attempt
+        : 0,
   };
 }
 
@@ -341,6 +363,9 @@ export class TaskLedger {
     prompt?: string;
     workspaceCwd?: string;
     inputRef?: ArtifactRef | null;
+    sessionId?: string;
+    parentTaskId?: string | null;
+    attempt?: number;
     now?: number;
   }): TaskRecord {
     const now = input.now ?? Date.now();
@@ -372,6 +397,9 @@ export class TaskLedger {
       exitCode: null,
       error: null,
       pid: null,
+      sessionId: input.sessionId ?? "",
+      parentTaskId: input.parentTaskId ?? null,
+      attempt: input.attempt ?? 0,
     };
     this.write(record);
     return record;

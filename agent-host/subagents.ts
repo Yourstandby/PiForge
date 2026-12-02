@@ -79,8 +79,8 @@ interface SubagentRecord {
   assistantTurns: number;
   /** 省钱阀门：最近一次观测到的上下文 token。 */
   contextTokens: number | null;
-  /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）。 */
-  maxTurns: number;
+  /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
+  maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
   guardTrip: GuardTrip | null;
   /** 累计用量（成本 / 输出 token 采集：面板与对照实验共用）。 */
@@ -244,6 +244,17 @@ function childSystemPrompt(
   });
 }
 
+/** 取当前分支里的对话消息：续跑靠它把上下文带到下一轮（工具结果等其他条目跳过）。 */
+function branchMessages(manager: SessionManager): unknown[] {
+  const messages: unknown[] = [];
+  for (const entry of manager.getBranch()) {
+    if (entry.type !== "message") continue;
+    const message = (entry as { message?: unknown }).message;
+    if (message) messages.push(message);
+  }
+  return messages;
+}
+
 export interface SpawnSubagentInput {
   name: string;
   task: string;
@@ -258,6 +269,20 @@ export interface SpawnSubagentInput {
   parentActiveTools?: string[];
   /** 运行时全量工具注册表（不是存根目录）。 */
   availableTools?: string[];
+  /**
+   * 续跑用的历史消息（fabric 会话快照）：灌进新会话，这一轮就是「接着说」。
+   * 空 = 全新会话。
+   */
+  history?: readonly unknown[];
+  /**
+   * 轮数上限覆盖。null = 无硬上限（跨机长任务）：
+   * 这时只剩空转阀（连续 5 轮无可观测动作）+ 超时兜底，必须配合足够大的 timeoutMs。
+   */
+  maxTurns?: number | null;
+  /** 超时覆盖：跨机任务必须 >= 派活方 deadline，否则长任务必被 15 分钟误杀。 */
+  timeoutMs?: number;
+  /** 上下文熔断阈值覆盖（续跑带历史，沿用 10k 会在第二轮就打断）。 */
+  contextBudgetTokens?: number;
   /**
    * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
    * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
@@ -274,6 +299,8 @@ export interface SpawnSubagentResult {
   ok: boolean;
   text: string;
   error?: string;
+  /** 本轮结束时的对话消息快照：续跑把它带回下一轮。 */
+  messages?: unknown[];
 }
 
 export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSubagentResult> {
@@ -305,6 +332,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   const abort = new AbortController();
   /** 轮数上限：可配置（默认 6）+ 空转阀（连续 5 轮无进展）优先。 */
   const turnLimit = resolveSubagentMaxTurns(process.env);
+  const timeoutMs = input.timeoutMs ?? SUBAGENT_TIMEOUT_MS;
   const record: SubagentRecord = {
     view: {
       id,
@@ -325,7 +353,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
-    maxTurns: turnLimit.maxTurns,
+    maxTurns: input.maxTurns === undefined ? turnLimit.maxTurns : input.maxTurns,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
@@ -343,12 +371,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     record.timedOut = true;
     abort.abort();
     void record.session?.abort().catch(() => undefined);
-  }, SUBAGENT_TIMEOUT_MS);
+  }, timeoutMs);
   timer.unref?.();
 
   let unsubscribe: (() => void) | null = null;
   let ok = false;
   let finalText = "";
+  let finalMessages: unknown[] = [];
   try {
     const agentDir = getAgentDir();
     /**
@@ -373,11 +402,20 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     await resourceLoader.reload();
 
     const runtime = await getSharedAuxRuntime();
+    /**
+     * 续跑的关键一步：**先**把上一轮的消息写进 session manager，再建会话。
+     * 顺序反了（先建会话后 append）在部分实现里会让新消息拿不到这些历史。
+     */
+    const sessionManager = SessionManager.inMemory(input.cwd);
+    for (const message of input.history ?? []) {
+      if (!message || typeof message !== "object") continue;
+      sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
+    }
     const { session } = await createHostAgentSession({
       cwd: input.cwd,
       agentDir,
       modelRuntime: runtime,
-      sessionManager: SessionManager.inMemory(input.cwd),
+      sessionManager,
       resourceLoader,
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
@@ -462,7 +500,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
           : record.contextTokens;
         record.contextTokens = contextTokens ?? null;
-        const breach = checkContextBreaker(record.contextTokens);
+        const breach = checkContextBreaker(record.contextTokens, input.contextBudgetTokens);
         if (breach.breached) {
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
@@ -553,11 +591,12 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     const cancelled = abort.signal.aborted;
     record.view.status = cancelled ? "cancelled" : "completed";
     finalText = lastAssistantText(session.sessionManager.getBranch()) || record.lastAssistantText;
+    finalMessages = branchMessages(session.sessionManager);
     if (cancelled) {
       /** 阀门原文不能被 "Cancelled" 盖掉 —— 主 Agent 靠它区分缺上下文与死循环。 */
       const guardText = record.guardTrip ? record.view.error : undefined;
       record.view.error = record.timedOut
-        ? `Timed out after ${Math.round(SUBAGENT_TIMEOUT_MS / 60_000)} minutes`
+        ? `Timed out after ${Math.round(timeoutMs / 60_000)} minutes`
         : guardText ?? "Cancelled";
     } else {
       ok = true;
@@ -607,6 +646,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 ${report.text}
 
 ${verificationLine}`,
+      messages: finalMessages,
     };
   }
   const reason = record.view.error ?? "unknown error";

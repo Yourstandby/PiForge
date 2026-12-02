@@ -33,6 +33,7 @@ import { type FabricIdentity } from "./pairing.ts";
 import { listPeers, peersStorePath, touchPeer } from "./peer-store.ts";
 import { FabricHistory, historyKey } from "./history.ts";
 import { cpuLoad, memAvailableMb } from "./host-load.ts";
+import { randomBytes } from "node:crypto";
 
 /** 对端上报的运行时状态：不落盘，进 prompt 更是禁区。 */
 export interface PeerLoad {
@@ -57,6 +58,18 @@ export interface RefreshLoadsOptions {
   timeoutMs?: number;
 }
 
+/** 一轮远程任务的产物：首轮与续跑共用同一形状。 */
+export interface FabricRemoteResult {
+  summary: string;
+  files?: string[];
+  exitCode?: number;
+  result?: Buffer;
+  /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
+  diff?: Buffer | null;
+  /** 续跑会话 id；一次性任务为 null。 */
+  sessionId?: string | null;
+}
+
 /** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
 export interface FabricRemoteRunner {
   run(input: {
@@ -71,14 +84,34 @@ export interface FabricRemoteRunner {
     onProgress: (note: FabricProgressNote) => void;
     /** 隔离工作区准备好的那一刻回报目录：B 侧面板要说清「到底在哪个目录干活」。 */
     onWorkspace?: (cwd: string) => void;
-  }): Promise<{
-    summary: string;
-    files?: string[];
-    exitCode?: number;
-    result?: Buffer;
-    /** 改动差异（worktree 才有）；回传成 diff 产物，发起方据此决定合不合。 */
-    diff?: Buffer | null;
-  }>;
+    /** 本轮跑完保留工作区 + 消息快照，允许后续 followup 接着干。 */
+    continuable?: boolean;
+    /** 续跑会话 id（continuable 时必填，16 位 hex）。 */
+    sessionId?: string;
+  }): Promise<FabricRemoteResult>;
+  /**
+   * 续跑：在同一个会话（工作区 + 消息快照）上再跑一轮。
+   * 不支持续跑的执行器可以不实现 —— 发起方按 feature 位判断。
+   */
+  continue?(input: {
+    taskId: string;
+    sessionId: string;
+    prompt: string;
+    grant: FabricGrant;
+    tools: readonly string[];
+    input: Buffer | null;
+    signal: AbortSignal;
+    onProgress: (note: FabricProgressNote) => void;
+    onWorkspace?: (cwd: string) => void;
+  }): Promise<FabricRemoteResult>;
+  /** 主动释放一个续跑会话（用户点「收尾」或轮数到顶）。 */
+  release?(sessionId: string): Promise<void> | void;
+  /** 空闲回收：返回被回收的会话 id。 */
+  sweep?(now: number): Promise<string[]> | string[];
+  /** 进程退出前释放全部会话，不留半截 worktree。 */
+  releaseAll?(): Promise<void> | void;
+  /** 这个会话还活着吗（task.status 用来回答「还能不能续跑」）。 */
+  hasSession?(sessionId: string): boolean;
 }
 
 export interface FabricDispatcherOptions {
@@ -113,10 +146,42 @@ export interface SubmitInput {
   pin?: string | null;
   workspaceHint?: string;
   input?: Buffer | null;
+  /**
+   * 保留续跑会话：跑完不回收工作区，后续可以 followup 接着干。
+   * 对端不支持 fabric.continue.v1 时自动降级成一次性任务（不会派失败）。
+   */
+  continuable?: boolean;
 }
 
 export type SubmitResult =
-  | { ok: true; taskId: string; peerId: string; reason: string }
+  | {
+      ok: true;
+      taskId: string;
+      peerId: string;
+      reason: string;
+      /** 续跑会话 id；null / 缺省 = 这是一次性任务。 */
+      sessionId?: string | null;
+    }
+  | { ok: false; code: string; reason: string };
+
+/** 续跑：在已派出的会话上补一句话继续干。 */
+export interface FollowupInput {
+  /** 优先用会话 id；只给 taskId 时按原始任务反查会话。 */
+  sessionId?: string;
+  taskId?: string;
+  prompt: string;
+  deadlineClass?: FabricDeadlineClass;
+}
+
+export type FollowupResult =
+  | {
+      ok: true;
+      taskId: string;
+      sessionId: string;
+      peerId: string;
+      attempt: number;
+      reason: string;
+    }
   | { ok: false; code: string; reason: string };
 
 const LABEL_MAX = 8;
@@ -310,6 +375,9 @@ export class FabricDispatcher {
     const peer = peers.find((item) => item.nodeId === decision.peerId);
     if (!peer) return { ok: false, code: "E_PEER_UNKNOWN", reason: "peer record disappeared" };
     const inputRef = input.input ? this.artifacts.put(input.input, "input") : null;
+    // 续跑会话只有对端声明支持时才保留；老对端自动降级成一次性任务。
+    const continuable = input.continuable === true && peer.features.includes("fabric.continue.v1");
+    const sessionId = continuable ? randomBytes(8).toString("hex") : "";
     const taskId = taskIdFor({
       prompt: input.prompt,
       deadlineClass: input.deadlineClass,
@@ -323,6 +391,7 @@ export class FabricDispatcher {
       workspaceHint: input.workspaceHint ?? "",
       prompt: input.prompt,
       inputRef,
+      ...(sessionId ? { sessionId } : {}),
       now: this.now(),
     });
     if (record.state === "done" || record.state === "running") {
@@ -347,11 +416,18 @@ export class FabricDispatcher {
         grant: peer.grants,
         workspaceHint: input.workspaceHint ?? "",
         inputRef,
+        ...(sessionId ? { continuable: true, sessionId } : {}),
       });
       // 对端可能在我们收到应答之前就跑完并推了 task_done（本地任务只有几十毫秒），
       // 所以这里只能「往前推」：已经是终态就不要再改，否则会把 done 覆盖成 accepted。
       this.advance(taskId, { state: "accepted" });
-      return { ok: true, taskId, peerId: peer.nodeId, reason: decision.reason };
+      return {
+        ok: true,
+        taskId,
+        peerId: peer.nodeId,
+        reason: decision.reason,
+        ...(sessionId ? { sessionId } : {}),
+      };
     } catch (error) {
       this.advance(taskId, {
         state: "failed",
@@ -564,6 +640,16 @@ export class FabricDispatcher {
       }
       case "task.submit":
         return this.acceptTask(params, caller);
+      case "task.followup":
+        return this.acceptFollowup(params, caller);
+      case "task.close": {
+        const sessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+        if (!/^[0-9a-f]{16}$/.test(sessionId)) {
+          throw new FabricDispatchError("E_INVALID_PARAMS", "bad sessionId");
+        }
+        const released = Boolean(await this.options.runner?.release?.(sessionId));
+        return { closed: released };
+      }
       case "task.status": {
         const taskId = typeof params.taskId === "string" ? params.taskId : "";
         const record = this.inbound.get(taskId);
@@ -576,6 +662,10 @@ export class FabricDispatcher {
           error: record.error,
           resultRef: record.resultRef,
           diffRef: record.diffRef,
+          sessionId: record.sessionId,
+          sessionAlive: record.sessionId
+            ? Boolean(this.options.runner?.hasSession?.(record.sessionId))
+            : false,
         };
       }
       case "task.cancel": {
@@ -625,6 +715,11 @@ export class FabricDispatcher {
     const grant = caller.grants;
     const tools = FABRIC_TOOLS_BY_GRANT[grant];
     const inputRef = params.inputRef && typeof params.inputRef === "object" ? (params.inputRef as ArtifactRef) : null;
+    // 续跑：发起方给了 sessionId 且自己声明能续，才保留工作区。
+    const sessionId =
+      params.continuable === true && typeof params.sessionId === "string" && /^[0-9a-f]{16}$/.test(params.sessionId)
+        ? params.sessionId
+        : "";
     const record = this.inbound.create({
       taskId,
       peerId: caller.nodeId,
@@ -632,6 +727,7 @@ export class FabricDispatcher {
       workspaceHint: typeof params.workspaceHint === "string" ? params.workspaceHint : "",
       prompt,
       inputRef,
+      ...(sessionId ? { sessionId } : {}),
       now: this.now(),
     });
     this.changed();
@@ -640,12 +736,49 @@ export class FabricDispatcher {
       this.inbound.update(taskId, { state: "failed", error: "E_UNSUPPORTED: no remote runner" }, this.now());
       throw new FabricDispatchError("E_UNSUPPORTED", "E_UNSUPPORTED: this host has no remote runner");
     }
+    this.startInboundRun({
+      taskId,
+      peerId: caller.nodeId,
+      run: async (signal, onProgress, onWorkspace) => {
+        const input = inputRef ? this.artifacts.read(inputRef) : null;
+        return runner.run({
+          taskId,
+          prompt,
+          workspaceHint: record.workspaceHint,
+          grant,
+          tools,
+          input,
+          signal,
+          onProgress,
+          onWorkspace,
+          ...(sessionId ? { continuable: true, sessionId } : {}),
+        });
+      },
+    });
+    return { accepted: true, state: "running", grant, tools };
+  }
+
+  /**
+   * 入站任务（首轮 / 续跑）的唯一执行出口。
+   *
+   * 所有对外副作用（inflight 记账、进度节流、终态落账、推事件）只在这里写一次：
+   * 首轮和续跑走不同的 runner 方法，但「跑完怎么记账」必须一模一样。
+   */
+  private startInboundRun(input: {
+    taskId: string;
+    peerId: string;
+    run: (
+      signal: AbortSignal,
+      onProgress: (note: FabricProgressNote) => void,
+      onWorkspace: (cwd: string) => void,
+    ) => Promise<FabricRemoteResult>;
+  }): void {
+    const { taskId, peerId } = input;
     const controller = new AbortController();
     this.inflight.set(taskId, controller);
     this.inbound.update(taskId, { state: "running", pid: process.pid }, this.now());
     void (async () => {
       try {
-        const input = inputRef ? this.artifacts.read(inputRef) : null;
         let lastProgressAt = 0;
         let lastProgressText = "";
         const onProgress = (note: FabricProgressNote) => {
@@ -666,7 +799,7 @@ export class FabricDispatcher {
             },
             now,
           );
-          this.options.notify?.(record.peerId, {
+          this.options.notify?.(peerId, {
             type: "task_progress",
             taskId,
             text: value,
@@ -674,20 +807,11 @@ export class FabricDispatcher {
             ...(note.params ? { params: note.params } : {}),
           });
         };
-        const result = await runner.run({
-          taskId,
-          prompt,
-          workspaceHint: record.workspaceHint,
-          grant,
-          tools,
-          input,
-          signal: controller.signal,
-          onProgress,
-          onWorkspace: (cwd) => {
-            this.inbound.update(taskId, { workspaceCwd: cwd }, this.now());
-            this.changed();
-          },
-        });
+        const onWorkspace = (cwd: string) => {
+          this.inbound.update(taskId, { workspaceCwd: cwd }, this.now());
+          this.changed();
+        };
+        const result = await input.run(controller.signal, onProgress, onWorkspace);
         const resultRef = result.result ? this.artifacts.put(result.result, "result") : null;
         const diffRef = result.diff ? this.artifacts.put(result.diff, "diff") : null;
         this.inbound.update(
@@ -702,7 +826,7 @@ export class FabricDispatcher {
           },
           this.now(),
         );
-        this.options.notify?.(record.peerId, {
+        this.options.notify?.(peerId, {
           type: "task_done",
           taskId,
           summary: result.summary,
@@ -721,12 +845,198 @@ export class FabricDispatcher {
           },
           this.now(),
         );
-        this.options.notify?.(record.peerId, { type: "task_failed", taskId, error: message });
+        this.options.notify?.(peerId, { type: "task_failed", taskId, error: message });
       } finally {
         this.inflight.delete(taskId);
       }
     })();
-    return { accepted: true, state: "running", grant, tools };
+  }
+
+  /**
+   * 接续跑：在同一会话（工作区 + 消息快照）上再跑一轮。
+   *
+   * 会话不存在时必须明确回 E_NO_SESSION —— 让发起方改派新任务，
+   * 而不是让它以为「补一句话就能接着干」而反复重试。
+   */
+  private async acceptFollowup(
+    params: Record<string, unknown>,
+    caller: { nodeId: string; grants: FabricGrant },
+  ): Promise<unknown> {
+    const taskId = typeof params.taskId === "string" ? params.taskId : "";
+    if (!/^[0-9a-f]{16}$/.test(taskId)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "bad taskId");
+    }
+    const sessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+    if (!/^[0-9a-f]{16}$/.test(sessionId)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "bad sessionId");
+    }
+    const prompt = typeof params.prompt === "string" ? params.prompt : "";
+    if (!prompt.trim()) throw new FabricDispatchError("E_INVALID_PARAMS", "prompt is required");
+    const deadlineClass = params.deadlineClass;
+    if (typeof deadlineClass !== "string" || !(deadlineClass in FABRIC_DEADLINE_MS)) {
+      throw new FabricDispatchError("E_INVALID_PARAMS", "unknown deadlineClass");
+    }
+    const existing = this.inbound.get(taskId);
+    // 幂等：同一个 taskId 重发绝不能跑第二轮。
+    if (existing && existing.state !== "lost" && existing.state !== "failed") {
+      return { accepted: true, state: existing.state, idempotent: true };
+    }
+    const runner = this.options.runner;
+    if (!runner?.continue) {
+      throw new FabricDispatchError("E_UNSUPPORTED", "E_UNSUPPORTED: this host cannot continue sessions");
+    }
+    if (runner.hasSession && !runner.hasSession(sessionId)) {
+      throw new FabricDispatchError(
+        "E_NO_SESSION",
+        "E_NO_SESSION: session expired or this host restarted; dispatch a new task instead",
+      );
+    }
+    const parentTaskId =
+      typeof params.parentTaskId === "string" && /^[0-9a-f]{16}$/.test(params.parentTaskId)
+        ? params.parentTaskId
+        : null;
+    const attempt =
+      typeof params.attempt === "number" && Number.isInteger(params.attempt) && params.attempt >= 1
+        ? params.attempt
+        : 1;
+    this.inbound.create({
+      taskId,
+      peerId: caller.nodeId,
+      deadlineClass: deadlineClass as FabricDeadlineClass,
+      prompt,
+      sessionId,
+      parentTaskId,
+      attempt,
+      now: this.now(),
+    });
+    this.changed();
+    const grant = caller.grants;
+    const tools = FABRIC_TOOLS_BY_GRANT[grant];
+    this.startInboundRun({
+      taskId,
+      peerId: caller.nodeId,
+      run: (signal, onProgress, onWorkspace) =>
+        runner.continue!({
+          taskId,
+          sessionId,
+          prompt,
+          grant,
+          tools,
+          input: null,
+          signal,
+          onProgress,
+          onWorkspace,
+        }),
+    });
+    return { accepted: true, state: "running", sessionId, attempt };
+  }
+
+  /**
+   * 发起方续跑：找到原任务的会话，把新 prompt 发过去。
+   *
+   * 每次续跑都是**一条新的任务记录**（新 taskId，带 parentTaskId / attempt）：
+   * 「台账终态不再变」这条不变量比「一条任务多轮」更重要 —— 每条记录都能独立对账、
+   * 独立重试，出问题时能一眼看出是第几轮坏掉的。
+   */
+  async followup(input: FollowupInput): Promise<FollowupResult> {
+    const prompt = (input.prompt ?? "").trim();
+    if (!prompt) return { ok: false, code: "E_INVALID_PARAMS", reason: "prompt is required" };
+    const records = this.outbound.list();
+    const explicit = (input.sessionId ?? "").trim();
+    const parent = explicit
+      ? records.find((record) => record.sessionId === explicit) ?? null
+      : input.taskId
+        ? this.outbound.get(input.taskId)
+        : null;
+    const sessionId = explicit || parent?.sessionId || "";
+    if (!parent || !sessionId) {
+      return {
+        ok: false,
+        code: "E_NO_SESSION",
+        reason: "没有可续跑的会话：原始任务必须用 continuable 派出",
+      };
+    }
+    const peers = listPeers(this.options.agentDir);
+    const peer = peers.find((item) => item.nodeId === parent.peerId);
+    if (!peer) return { ok: false, code: "E_PEER_UNKNOWN", reason: "peer record disappeared" };
+    if (!peer.features.includes("fabric.continue.v1")) {
+      return { ok: false, code: "E_UNSUPPORTED", reason: "对端版本不支持续跑" };
+    }
+    const deadlineClass = input.deadlineClass ?? parent.deadlineClass;
+    const attempt =
+      records
+        .filter((record) => record.sessionId === sessionId)
+        .reduce((max, record) => Math.max(max, record.attempt), 0) + 1;
+    const taskId = taskIdFor({
+      prompt,
+      deadlineClass,
+      inputSha256: null,
+      salt: sessionId + ":" + String(attempt),
+    });
+    const link = await this.linkFor(peer);
+    if (!link) return { ok: false, code: "E_PEER_OFFLINE", reason: peer.name + " 连不上" };
+    this.outbound.create({
+      taskId,
+      peerId: peer.nodeId,
+      deadlineClass,
+      prompt,
+      sessionId,
+      parentTaskId: parent.taskId,
+      attempt,
+      now: this.now(),
+    });
+    try {
+      await link.call("task.followup", {
+        taskId,
+        sessionId,
+        parentTaskId: parent.taskId,
+        attempt,
+        prompt,
+        deadlineClass,
+      });
+      this.advance(taskId, { state: "accepted" });
+      this.changed();
+      return {
+        ok: true,
+        taskId,
+        sessionId,
+        peerId: peer.nodeId,
+        attempt,
+        reason: "第 " + String(attempt) + " 次续跑已送达",
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.advance(taskId, { state: "failed", error: message });
+      return {
+        ok: false,
+        code: "E_DISPATCH_FAILED",
+        reason: "续跑投递失败（会话可能已过期，改派新任务）：" + message,
+      };
+    }
+  }
+
+  /** 主动收尾：通知对端释放工作区，避免占着磁盘等 TTL。 */
+  async closeSession(sessionId: string): Promise<{ ok: boolean; closed: boolean }> {
+    const record = this.outbound.list().find((item) => item.sessionId === sessionId) ?? null;
+    if (!record) return { ok: false, closed: false };
+    const peer = listPeers(this.options.agentDir).find((item) => item.nodeId === record.peerId);
+    const link = peer ? await this.linkFor(peer) : null;
+    if (!link) return { ok: false, closed: false };
+    try {
+      const reply = (await link.call("task.close", { sessionId })) as { closed?: unknown };
+      return { ok: true, closed: reply?.closed === true };
+    } catch {
+      return { ok: false, closed: false };
+    }
+  }
+
+  /** 空闲会话回收：宿主定时调用；返回本机（B 侧）回收掉的会话 id。 */
+  async sweepSessions(): Promise<string[]> {
+    const runner = this.options.runner;
+    if (!runner?.sweep) return [];
+    const released = await runner.sweep(this.now());
+    if (released.length > 0) this.changed();
+    return released;
   }
 
   /**
@@ -794,6 +1104,7 @@ export class FabricDispatcher {
     this.links.clear();
     for (const controller of this.inflight.values()) controller.abort();
     this.inflight.clear();
+    void this.options.runner?.releaseAll?.();
   }
 
   /** 供 UI 展示：已配对机器 + 当前推断的负载。 */

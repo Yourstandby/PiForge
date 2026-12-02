@@ -140,6 +140,23 @@ export async function POST(req: Request) {
           labels: Array.isArray(body.labels) ? body.labels : [],
           workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : "",
           ...(typeof body.pin === "string" && body.pin ? { pin: body.pin } : {}),
+          // 面板派出的任务默认保留续跑会话，这样复杂任务能接着追问。
+          continuable: body.continuable !== false,
+        });
+        return ok(result);
+      }
+      case "fabric.followup": {
+        const result = await client.call("fabric.followup", {
+          ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
+          ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
+          prompt: String(body.prompt ?? ""),
+          ...(typeof body.deadlineClass === "string" ? { deadlineClass: body.deadlineClass } : {}),
+        });
+        return ok(result);
+      }
+      case "fabric.closeSession": {
+        const result = await client.call("fabric.closeSession", {
+          sessionId: String(body.sessionId ?? ""),
         });
         return ok(result);
       }

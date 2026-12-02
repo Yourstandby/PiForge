@@ -23,8 +23,11 @@ const CONTRACT_FILE = path.join(repoRoot, "contract", "domains", "fabric.ts");
 // 2026-03 提到 220KB：派活结果卡片化 + 入站可见可中断（约 +10KB）。
 // 报告解析已挪去 agent-host/subagent-report.ts（它属于子 Agent 报告契约，不属于 Fabric），
 // 剩下涨的都是视图模型本身；同样不靠砍注释换绿灯。
-const RUNTIME_BUDGET_BYTES = 220_000;
-const TOTAL_BUDGET_BYTES = 420_000;
+// 2026-04 提到 265KB：远程会话续跑（task.followup / task.close、会话登记与 TTL 回收、
+// 历史重放）约 +23KB。这是协议面本身：帧、台账字段、B 侧会话生命周期，
+// 不是视图模型；续跑要的就是「同一上下文多轮」，砍注释换绿灯只会让下次改动更盲。
+const RUNTIME_BUDGET_BYTES = 265_000;
+const TOTAL_BUDGET_BYTES = 480_000;
 
 function fabricFiles() {
   const files = readdirSync(FABRIC_DIR)
@@ -36,7 +39,7 @@ function fabricFiles() {
 
 const isTest = (file) => file.endsWith(".test.ts");
 
-test("Fabric 源码体积在预算内（<> 1MB：运行时 <=200KB，含测试 <=420KB）", () => {
+test("Fabric 源码体积在预算内（<> 1MB：运行时 <=265KB，含测试 <=480KB）", () => {
   let runtime = 0;
   let total = 0;
   for (const file of fabricFiles()) {

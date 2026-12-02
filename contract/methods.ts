@@ -534,9 +534,18 @@ export interface AgentHostMethods {
       labels?: string[];
       workspaceHint?: string;
       pin?: string;
+      /** 保留续跑会话（对端支持 fabric.continue.v1 时才真的保留）。 */
+      continuable?: boolean;
     };
     result: Record<string, unknown>;
   };
+  /** 在已派出的会话上补一句话继续干（跨机复杂任务的循环入口）。 */
+  "fabric.followup": {
+    params: { prompt: string; sessionId?: string; taskId?: string; deadlineClass?: string };
+    result: Record<string, unknown>;
+  };
+  /** 主动释放远端续跑会话，不等 TTL。 */
+  "fabric.closeSession": { params: { sessionId: string }; result: Record<string, unknown> };
   "fabric.pending": { params: Record<string, never>; result: Record<string, unknown> };
   "fabric.requestPair": {
     params: { address: string; port: number; name?: string };
@@ -794,6 +803,8 @@ export const IMPLEMENTED_HOST_METHODS = [
   "fabric.reconcile",
   "fabric.sweep",
   "fabric.cancelInbound",
+  "fabric.followup",
+  "fabric.closeSession",
   "sessions.locate",
   "sessions.state",
   "sessions.rename",

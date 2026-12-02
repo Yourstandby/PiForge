@@ -161,7 +161,7 @@ test("sweep 清理不碰正在用的产物与未终态任务", async () => {
       now: Date.now(),
     });
     const day = 24 * 60 * 60 * 1000;
-    const swept = svc.sweep(Date.now() + 2 * day);
+    const swept = await svc.sweep(Date.now() + 2 * day);
     assert.equal(swept.artifacts, 0);
     assert.equal(svc.artifacts.has(ref.sha256), true);
     assert.equal(swept.tasks, 0);
