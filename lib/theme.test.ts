@@ -9,7 +9,9 @@ import {
   watchSystemTheme,
 } from "./theme.ts";
 
-function installBrowser(options: { stored?: string | null; systemDark?: boolean } = {}) {
+function installBrowser(
+  options: { stored?: string | null; systemDark?: boolean; withElectron?: boolean } = {},
+) {
   const dataset: Record<string, string> = {};
   const style: Record<string, string> = {};
   const listeners: Array<(event: { matches: boolean }) => void> = [];
@@ -19,7 +21,16 @@ function installBrowser(options: { stored?: string | null; systemDark?: boolean 
   const globals = globalThis as unknown as Record<string, unknown>;
   const previous = { window: globals.window, document: globals.document };
   globals.document = { documentElement: { dataset, style } };
+  const themeCalls: Array<"light" | "dark" | "glacier"> = [];
   globals.window = {
+    ...(options.withElectron
+      ? {
+          electronAPI: {
+            selectDirectory: async () => null,
+            setTheme: (theme: "light" | "dark" | "glacier") => void themeCalls.push(theme),
+          },
+        }
+      : {}),
     localStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => void storage.set(key, value),
@@ -41,6 +52,7 @@ function installBrowser(options: { stored?: string | null; systemDark?: boolean 
     style,
     listeners,
     storage,
+    themeCalls,
     restore() {
       globals.window = previous.window;
       globals.document = previous.document;
@@ -84,6 +96,18 @@ test("applyTheme 把结果写到 <html data-theme> 与 color-scheme", () => {
   assert.equal(env.dataset.theme, "light");
   assert.equal(env.style.colorScheme, "light");
   env.restore();
+});
+
+test("applyTheme 把原生窗口控件颜色一起换掉", () => {
+  const env = installBrowser({ withElectron: true });
+  applyTheme("dark");
+  // 没有 Electron 桥时不能抛（浏览器预览走同一条路径）。
+  env.restore();
+  assert.deepEqual(env.themeCalls, ["dark"]);
+
+  const browserOnly = installBrowser();
+  assert.equal(applyTheme("light"), "light");
+  browserOnly.restore();
 });
 
 test("saveThemePreference 持久化到 pi-theme", () => {

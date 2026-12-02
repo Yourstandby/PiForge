@@ -21,10 +21,11 @@ test("applyTitleBarOverlayTheme applies light, dark and glacier window colors", 
   assert.equal(applyTitleBarOverlayTheme(target, "light"), true);
   assert.equal(applyTitleBarOverlayTheme(target, "dark"), true);
   assert.equal(applyTitleBarOverlayTheme(target, "glacier"), true);
+  // 必须等于标题栏绘制的不透明底色（浅色 bg-[#FCFCFA]，深色 --bg-elevated）。
   assert.deepEqual(calls, [
-    { color: "#f5f5f7", symbolColor: "#374151" },
-    { color: "#0b0d10", symbolColor: "#c7ccd3" },
-    { color: "#13212b", symbolColor: "#d3e6f2" },
+    { color: "#fcfcfa", symbolColor: "#374151" },
+    { color: "#1f232a", symbolColor: "#c2c8d2" },
+    { color: "#1f232a", symbolColor: "#c2c8d2" },
   ]);
 });
 

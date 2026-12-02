@@ -8,6 +8,7 @@
  * 首屏防闪烁由 `app/layout.tsx` 里的内联脚本负责（在 React 之前跑一次），
  * 之后由 `components/ThemeBoot.tsx` 挂载时再校正并监听系统主题变化。
  */
+import { getElectronApi } from "./electron-api.ts";
 import type { TranslationKey } from "./i18n/index.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
@@ -51,6 +52,9 @@ export function applyTheme(preference: ThemePreference): ResolvedTheme {
     const root = document.documentElement;
     root.dataset.theme = resolved;
     root.style.colorScheme = resolved;
+    // 右上角三个原生窗口按钮由 Electron 画在渲染层之上，颜色只能经 IPC 同步；
+    // 否则切到深色后标题栏换成 #1f232a，按钮区还停在启动时那一档。
+    getElectronApi()?.setTheme?.(resolved);
   }
   return resolved;
 }
