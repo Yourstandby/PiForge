@@ -56,6 +56,9 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     exitCode: null,
     error: null,
     pid: null,
+    sessionId: "",
+    parentTaskId: null,
+    attempt: 0,
     ...overrides,
   };
 }
