@@ -25,6 +25,13 @@ export const ORCHESTRATOR_SPAWN_TOOL = "orchestrator_spawn";
 export const ORCHESTRATOR_STATUS_TOOL = "orchestrator_status";
 export const ORCHESTRATOR_MERGE_TOOL = "orchestrator_merge_back";
 
+/**
+ * 本扩展登记的全部 domain action。改这里必须同步 lib/domain-tools.ts 的
+ * DOMAIN_ROUTES.orchestrator —— 少一条会让 registerDomainAction 抛错，
+ * 连带整域工具在运行时全部消失（回归用例锁住）。
+ */
+export const ORCHESTRATOR_ACTIONS = ["spawn", "status", "merge"] as const;
+
 const SpawnParams = Type.Object({
   task: Type.String({
     description: "Complete, self-contained task for the worker. Include paths, acceptance criteria, and the required verification.",
