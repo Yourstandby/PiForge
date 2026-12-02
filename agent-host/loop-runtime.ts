@@ -25,6 +25,23 @@ import { createLoopDispatch, type LoopDispatchDeps, type WorkerHandleResult } fr
  * 关键区分只有一条：**"活没干对" 和 "宿主崩了" 是两件事**。
  * 前者要扣 attempt（它该更努力），后者不扣（归因在宿主，见 Q7）。
  */
+/**
+ * 把 worker 用量翻成 dispatch 的记账字段。
+ *
+ * token 记 input + cacheRead + output：这三个都真的算进上下文成本，
+ * 只记 output 会把一次 100k 缓存的展开记成几百 token，预算永远耗不完。
+ * 没回传就返回空对象，**不返回 0** —— 0 会让预算永远不耗，比没有更糟。
+ */
+function usageOf(view: OrchestratorTaskView): Pick<WorkerHandleResult, "tokensUsed" | "usdSpent"> {
+  const usage = view.usage;
+  if (!usage) return {};
+  const tokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0);
+  return {
+    ...(tokens > 0 ? { tokensUsed: tokens } : {}),
+    ...((usage.cost ?? 0) > 0 ? { usdSpent: usage.cost } : {}),
+  };
+}
+
 export function toWorkerHandleResult(view: OrchestratorTaskView | null): WorkerHandleResult {
   if (!view) {
     // 记录被 prune 或从未存在：只能当一次普通失败重派。
@@ -35,12 +52,13 @@ export function toWorkerHandleResult(view: OrchestratorTaskView | null): WorkerH
   switch (view.status) {
     case "exited":
       // 注意：这只表示"worker 正常交接了"，不代表活干对了。verify 才决定完成。
-      return { ok: true };
+      return { ok: true, ...usageOf(view) };
     case "crashed":
-      return { ok: false, crashed: true, error: view.error ?? "worker 进程崩溃" };
+      // 崩了也要报用量：token 已经花出去了，不记就等于预算永远耗不完。
+      return { ok: false, crashed: true, error: view.error ?? "worker 进程崩溃", ...usageOf(view) };
     case "stopped":
     case "stopping":
-      return { ok: false, error: view.error ?? "worker 被停止" };
+      return { ok: false, error: view.error ?? "worker 被停止", ...usageOf(view) };
     default:
       // starting / running：多半是 wait 超时把当前快照交回来了。
       // 不标 crashed —— worker 可能还活着，杀它是另一回事（fail-closed）。

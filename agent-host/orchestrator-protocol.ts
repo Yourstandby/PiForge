@@ -37,6 +37,8 @@ export type OrchestratorWorkerMessage =
       toolCalls: SubagentToolCallView[];
       verification: SubagentVerification;
       filesChanged: string[];
+      /** 本轮 token 与美元用量。缺省 = 没统计到，消费方别当 0。 */
+      usage?: import("../contract/domains/orchestrator.ts").OrchestratorUsage;
       error?: string;
     }
   | { type: "error"; message: string };

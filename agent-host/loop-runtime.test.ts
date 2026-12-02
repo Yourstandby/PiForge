@@ -67,3 +67,27 @@ test("记录消失按普通失败重派，不冒充崩溃", () => {
   assert.notEqual(result.crashed, true);
   assert.match(result.error ?? "", /记录消失/);
 });
+
+test("用量回传：token 记 input+cacheRead+output，成本记美元", () => {
+  const result = toWorkerHandleResult(
+    viewOf({ status: "exited", usage: { input: 1000, cacheRead: 40_000, output: 500, cost: 0.42 } }),
+  );
+  // 只记 output 会把一次 40k 缓存的展开记成几百 token，预算永远耗不完
+  assert.equal(result.tokensUsed, 41_500);
+  assert.equal(result.usdSpent, 0.42);
+});
+
+test("没有用量回传时不许编造 0 —— 0 会让预算永远不耗", () => {
+  const result = toWorkerHandleResult(viewOf({ status: "exited" }));
+  assert.equal(result.tokensUsed, undefined);
+  assert.equal(result.usdSpent, undefined);
+});
+
+test("崩溃也要报用量：token 已经花出去了", () => {
+  const result = toWorkerHandleResult(
+    viewOf({ status: "crashed", error: "boom", usage: { input: 10, cacheRead: 0, output: 5, cost: 0 } }),
+  );
+  assert.equal(result.crashed, true);
+  assert.equal(result.tokensUsed, 15);
+  assert.equal(result.usdSpent, undefined, "成本为 0 时不要塞一个 0 进美元预算");
+});

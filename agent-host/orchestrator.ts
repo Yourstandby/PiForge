@@ -285,6 +285,7 @@ function finish(record: TaskRecord, message: Extract<OrchestratorWorkerMessage, 
   else appendOutput(record, message.output);
   record.view.toolCalls = message.toolCalls.map((call) => ({ ...call }));
   record.view.filesChanged = [...message.filesChanged];
+  if (message.usage) record.view.usage = { ...message.usage };
   record.view.verified = message.verification.verified;
   record.view.verification = {
     ...message.verification,
