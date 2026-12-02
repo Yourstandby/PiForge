@@ -44,6 +44,13 @@ const GROUP_KEYS: Record<FabricTaskRow["group"], TranslationKey> = {
   ended: "fabric.groups.ended",
 };
 
+/** 计数胶囊：颜色跟着分组的紧急程度走，扫一眼就知道哪组需要人。 */
+const GROUP_PILL: Record<FabricTaskRow["group"], string> = {
+  attention: "bg-[#FBF1E0] text-[#8A5E17]",
+  active: "bg-[#E8EEF9] text-[#26497F]",
+  ended: "bg-[#F0F0F3] text-[#5A6070]",
+};
+
 
 interface PairRequestRow {
   nodeId: string;
@@ -706,8 +713,8 @@ export function FabricPanel() {
         </div>
       ))}
 
-      <section className="flex flex-col gap-1">
-        <span className="font-medium text-ink">{t("fabric.inbound")}</span>
+      <section className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-semibold text-ink-soft">{t("fabric.inbound")}</span>
         {data && data.inboundTasks.length === 0 && (
           <p className="text-ink-muted">{t("fabric.inboundEmpty")}</p>
         )}
@@ -716,9 +723,9 @@ export function FabricPanel() {
         ))}
       </section>
 
-      <section className="flex flex-col gap-1">
+      <section className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-ink">{t("fabric.tasks")}</span>
+          <span className="text-[12px] font-semibold text-ink-soft">{t("fabric.tasks")}</span>
           {data && data.tasks.length > TASK_PAGE && (
             <button
               type="button"
@@ -733,10 +740,13 @@ export function FabricPanel() {
         </div>
         {data && data.tasks.length === 0 && <p className="text-ink-muted">{t("fabric.noTasks")}</p>}
         {visibleGroups.map(({ group, rows }) => (
-          <div key={group} className="flex flex-col gap-1">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
-              {t(GROUP_KEYS[group])} · {rows.length}
-            </span>
+          <div key={group} className="mt-1 flex flex-col gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-ink-muted">{t(GROUP_KEYS[group])}</span>
+              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${GROUP_PILL[group]}`}>
+                {rows.length}
+              </span>
+            </div>
             {rows.map((task) => (
               <FabricTaskCard key={task.taskId} task={task} />
             ))}
