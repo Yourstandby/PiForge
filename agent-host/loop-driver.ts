@@ -32,7 +32,7 @@ import {
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
 import { MAX_REMEMBERED_FAILURES, type FailureNote } from "./worker-task-text.ts";
 import { checkVerifyPolicy } from "./verify-policy.ts";
-import { applyVerifyOutcome, runVerify, type CommandRunner } from "./verify-runner.ts";
+import { applyVerifyOutcome, runVerify, type CommandRunner, type VerifyRunResult } from "./verify-runner.ts";
 
 /** 一次派活的结果。verify 不在这里判定 —— worker 说干完了不算数。 */
 export interface DispatchResult {
@@ -70,6 +70,14 @@ export interface LoopDriverDeps {
   verifyCommands?: (taskId: string) => Promise<VerifyCommandsResult>;
   /** 让 planner 把 blocked 任务拆成两个更小的。返回 null = 拆不动，转 stalled。 */
   split?: (request: SplitRequest) => Promise<Array<{ taskId: string }> | null>;
+  /**
+   * 项目级验收：**唯一允许跑全量的地方**（Q2）。
+   *
+   * 每条切片都绿不代表合起来能跑 —— 两片各自通过、合到一起类型冲突，是并行切片
+   * 最典型的翻车方式。所以 `complete` 之前最后一道闸门就是它，跑在 integration
+   * 工作树上。计划里声明了却没接线时**不算完成**：声明了不执行，比没声明更糟。
+   */
+  integrationVerify?: (commands: readonly string[]) => Promise<VerifyRunResult>;
   run?: CommandRunner;
   timeoutMs?: number;
   maxParallel?: number;
@@ -89,7 +97,9 @@ export type LoopEvent =
   | { type: "preflight-failed"; taskId: string; reason: string }
   | { type: "split"; taskId: string; children: string[] }
   | { type: "split-failed"; taskId: string; reason: string }
-  | { type: "stop"; decision: TickDecision["kind"]; detail: string };
+  // integration-verify-failed 不是 tick 的决定，而是合流后闸门的结论，但它和
+  // 其他"为什么停下"一样要出现在同一份事件流里。
+  | { type: "stop"; decision: TickDecision["kind"] | "integration-verify-failed"; detail: string };
 
 export type VerifyCommandsResult =
   | { ok: true; commands: string[] }
@@ -99,7 +109,14 @@ export interface LoopRunResult {
   /** 没有计划 / 计划不可用时为 null —— 不伪造一个空计划骗调用方。 */
   plan: ProjectPlan | null;
   ticks: number;
-  outcome: "complete" | "stalled" | "budget-exhausted" | "no-plan" | "plan-invalid" | "max-ticks";
+  outcome:
+    | "complete"
+    | "integration-verify-failed"
+    | "stalled"
+    | "budget-exhausted"
+    | "no-plan"
+    | "plan-invalid"
+    | "max-ticks";
   /** 停下时给人和给主脑看的一句话。 */
   detail: string;
   events: LoopEvent[];
@@ -189,6 +206,36 @@ export function loadTaskVerifyCommands(cwd: string, taskId: string): VerifyComma
     : { ok: false, code: summary.code, reason: summary.reason };
 }
 
+/**
+ * 合流后的整体验收。返回 null = 通过，否则返回"为什么不算完成"。
+ *
+ * 三条都要挡：
+ *   1. 计划声明了 integrationVerify 但调用方没接线 —— 声明不执行比不声明更糟；
+ *   2. 命令本身不合规（这里是唯一允许 `--full` 的地方，scope 传 integration）；
+ *   3. 真的跑红了。
+ */
+async function runIntegrationVerify(plan: ProjectPlan, deps: LoopDriverDeps): Promise<string | null> {
+  const commands = plan.integrationVerify;
+  if (commands.length === 0) return null;
+
+  if (!deps.integrationVerify) {
+    return `计划声明了 ${commands.length} 条 integrationVerify，但没有接线，无法确认整体没被破坏`;
+  }
+
+  const policy = checkVerifyPolicy(commands, "integration");
+  if (!policy.ok) {
+    const first = policy.rejections[0];
+    return `integrationVerify 命令不合规（${first?.code ?? "E_NOT_WHITELISTED"}）：${first?.reason ?? ""}`;
+  }
+
+  const verdict = await deps.integrationVerify(commands);
+  if (verdict.ok) return null;
+  const failing = verdict.outcomes.find((outcome) => (outcome.exitCode ?? 1) !== 0 || outcome.timedOut);
+  return `合流后整体验收失败（指纹 ${verdict.fingerprint}）${
+    failing ? `：\`${failing.command}\` 退出码 ${String(failing.exitCode)}` : ""
+  }`;
+}
+
 function tailOf(text: string, limit = 120): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length <= limit ? flat : `…${flat.slice(-limit)}`;
@@ -266,6 +313,18 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
     const decision = decideTick({ plan, maxParallel: deps.maxParallel });
 
     if (decision.kind === "complete") {
+      const barrier = await runIntegrationVerify(plan, deps);
+      if (barrier) {
+        emit({ type: "stop", decision: "integration-verify-failed", detail: barrier });
+        return {
+          plan,
+          ticks: tick,
+          outcome: "integration-verify-failed",
+          detail: barrier,
+          events,
+          summary: summarizePlan(plan),
+        };
+      }
       emit({ type: "stop", decision: decision.kind, detail: `${decision.verified}/${decision.total} verified` });
       return {
         plan,

@@ -263,6 +263,86 @@ test("拆不动就停在 stalled，并说清是谁", async () => {
   });
 });
 
+test("合流后整体验收红了：切片全绿也不算完成", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"], { integrationVerify: ["npm run verify -- --full"] });
+    writeContract(cwd, "a", ["node --test x.test.ts"]);
+    let barrierRuns = 0;
+    const result = await runLoop({
+      cwd,
+      dispatch: okDispatch,
+      run: greenRun,
+      integrationVerify: async () => {
+        barrierRuns += 1;
+        return {
+          ok: false,
+          outcomes: [
+            {
+              command: "npm run verify -- --full",
+              argv: ["npm", "run", "verify", "--", "--full"],
+              exitCode: 1,
+              stdout: "✖ tsc: 两片合起来类型冲突",
+              stderr: "",
+              timedOut: false,
+            },
+          ],
+          fingerprint: "abc123",
+          rejected: null,
+        };
+      },
+    });
+    assert.equal(barrierRuns, 1, "每轮合流后跑一次，不是每个切片跑一次");
+    assert.equal(result.outcome, "integration-verify-failed");
+    assert.equal(result.plan?.nodes[0]?.status, "verified", "切片本身仍然是绿的");
+    assert.match(result.detail, /合流后整体验收失败/);
+    assert.match(result.detail, /abc123/);
+  });
+});
+
+test("合流后整体验收通过才算 complete", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"], { integrationVerify: ["npm run verify -- --full"] });
+    writeContract(cwd, "a", ["node --test x.test.ts"]);
+    const result = await runLoop({
+      cwd,
+      dispatch: okDispatch,
+      run: greenRun,
+      integrationVerify: async () => ({ ok: true, outcomes: [], fingerprint: "", rejected: null }),
+    });
+    assert.equal(result.outcome, "complete");
+  });
+});
+
+test("声明了 integrationVerify 却没接线：不算完成，也不许静默通过", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"], { integrationVerify: ["npm run verify -- --full"] });
+    writeContract(cwd, "a", ["node --test x.test.ts"]);
+    const result = await runLoop({ cwd, dispatch: okDispatch, run: greenRun });
+    assert.equal(result.outcome, "integration-verify-failed");
+    assert.match(result.detail, /没有接线/);
+  });
+});
+
+test("integrationVerify 命令不合规同样挡住：这是唯一允许 --full 的地方", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"], { integrationVerify: ["npm run dev"] });
+    writeContract(cwd, "a", ["node --test x.test.ts"]);
+    let called = false;
+    const result = await runLoop({
+      cwd,
+      dispatch: okDispatch,
+      run: greenRun,
+      integrationVerify: async () => {
+        called = true;
+        return { ok: true, outcomes: [], fingerprint: "", rejected: null };
+      },
+    });
+    assert.equal(called, false, "不合规的命令根本不该被执行");
+    assert.equal(result.outcome, "integration-verify-failed");
+    assert.match(result.detail, /E_INTERACTIVE/);
+  });
+});
+
 test("没有计划就明说没有，不伪造空计划", async () => {
   await withTempRepo(async (cwd) => {
     const result = await runLoop({ cwd, dispatch: okDispatch, run: greenRun });

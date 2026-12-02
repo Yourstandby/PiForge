@@ -15,7 +15,8 @@
  *   这里没做（loop 的入口约定是从仓库根跑）。
  */
 import type { OrchestratorTaskView } from "../contract/domains/orchestrator.ts";
-import { mergeWorkerIntoIntegration } from "./integration-branch.ts";
+import { ensureIntegrationWorktree, mergeWorkerIntoIntegration, type GitLike } from "./integration-branch.ts";
+import { runVerify, type CommandRunner, type VerifyRunResult } from "./verify-runner.ts";
 import { spawnOrchestratorTask, waitForOrchestratorTask } from "./orchestrator.ts";
 import { createLoopDispatch, type LoopDispatchDeps, type WorkerHandleResult } from "./loop-dispatch.ts";
 
@@ -73,6 +74,14 @@ export interface OrchestratorDispatchOptions {
   waitTimeoutMs?: number;
   /** integration 工作树的根，默认 ~/.pi/integration-worktrees。 */
   integrationRoot?: string;
+  /**
+   * integration 分支的归属 id。**应该是 plan.projectId，不是 taskId。**
+   *
+   * Q8 当时说的是"合到 integration/<taskId>"，但项目级验收（Q2 的 integrationVerify）
+   * 需要**一个**能代表"整个项目合起来"的工作树。一个项目多个任务时，按 taskId 分会
+   * 得到三棵互不相干的 integration 树，项目级闸门就没有地方可跑。所以这里按项目归。
+   */
+  projectId?: string;
   /** 关掉合流：活留在 worker 分支上（dry-run / 调试）。 */
   skipMerge?: boolean;
   /** 传给 runner 的额外选项（测试注入点）。 */
@@ -80,10 +89,65 @@ export interface OrchestratorDispatchOptions {
   onEvent?: LoopDispatchDeps["onEvent"];
 }
 
+export interface IntegrationVerifyOptions {
+  cwd: string;
+  projectId?: string;
+  integrationRoot?: string;
+  git?: GitLike;
+  run?: CommandRunner;
+  timeoutMs?: number;
+}
+
+/**
+ * 项目级验收：在 integration 工作树里跑全量命令。
+ *
+ * 为什么不直接在主 checkout 跑：那会在用户正在干活的工作区里跑全量，还可能因为
+ * 未提交改动得到假的失败。integration 工作树是"已验证代码的可运行快照"，跑全量
+ * 只该在它上面跑。
+ */
+export function createIntegrationVerify(
+  options: IntegrationVerifyOptions,
+): (commands: readonly string[]) => Promise<VerifyRunResult> {
+  return async (commands) => {
+    const worktree = await ensureIntegrationWorktree({
+      repoRoot: options.cwd,
+      taskId: options.projectId ?? "project",
+      ...(options.integrationRoot ? { root: options.integrationRoot } : {}),
+      ...(options.git ? { git: options.git } : {}),
+    });
+    if (!worktree.ok || !worktree.cwd) {
+      return {
+        ok: false,
+        outcomes: [],
+        fingerprint: "",
+        rejected: {
+          command: "",
+          code: worktree.code ?? "E_NO_INTEGRATION_WORKTREE",
+          reason: worktree.reason ?? "拿不到 integration 工作树",
+        },
+      };
+    }
+    return runVerify(commands, {
+      cwd: worktree.cwd,
+      scope: "integration",
+      ...(options.run ? { run: options.run } : {}),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    });
+  };
+}
+
 /**
  * 真 dispatch：spawn 一个 worker、等它结束、把快照翻译成 dispatch 结果。
  *
- * 不带 merge：见文件头的说明。
+ * **注意：这里只返回 dispatch 函数。** 项目级验收是 `runLoop` 的依赖、不是 dispatch
+ * 的依赖，调用方要自己把 `createIntegrationVerify(options)` 一起传给 `runLoop`：
+ *
+ * ```
+ * const options = { cwd, parentSessionId, projectId: plan.projectId };
+ * await runLoop({ cwd, dispatch: createOrchestratorDispatch(options), integrationVerify: createIntegrationVerify(options) });
+ * ```
+ *
+ * 两个入口共用同一份 options，integration 工作树才会是同一棵。
  */
 export function createOrchestratorDispatch(options: OrchestratorDispatchOptions) {
   /** worker id -> 分支名。合流那一步只拿到 workerId，得靠这里换回分支。 */
@@ -107,7 +171,7 @@ export function createOrchestratorDispatch(options: OrchestratorDispatchOptions)
     }
     const result = await mergeWorkerIntoIntegration({
       repoRoot: options.cwd,
-      taskId,
+      taskId: options.projectId ?? taskId,
       workerBranch,
       ...(options.integrationRoot ? { root: options.integrationRoot } : {}),
     });
