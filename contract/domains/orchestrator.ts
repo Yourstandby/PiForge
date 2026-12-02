@@ -43,6 +43,11 @@ export interface OrchestratorSpawnInput {
   parentTaskId?: string | null;
   targetCwd?: string;
   branchName?: string;
+  /**
+   * 任务契约 id。给了就能按契约解析分支名（切片归属），
+   * 也顺便让 spawn 闸门和分支命名看同一份事实。
+   */
+  taskId?: string;
   /** 显式申请 `bash`。默认不给：命令执行没有路径围栏。 */
   allowBash?: boolean;
 }

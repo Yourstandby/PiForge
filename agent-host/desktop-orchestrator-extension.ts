@@ -146,6 +146,8 @@ export function createDesktopOrchestratorFactory(options?: DesktopOrchestratorOp
             ...(params.name ? { name: params.name } : {}),
             ...(params.targetCwd ? { targetCwd: params.targetCwd } : {}),
             ...(params.branchName ? { branchName: params.branchName } : {}),
+            // 让分支名按契约解析（切片归属），而不是写死 piforge/orchestrator-<id>
+            ...(params.taskId ? { taskId: params.taskId } : {}),
             ...(params.allowBash ? { allowBash: true } : {}),
             parentSessionId: ctx.sessionManager.getSessionId(),
           });

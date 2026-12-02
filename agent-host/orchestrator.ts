@@ -26,6 +26,7 @@ import type {
 import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import type { ManagedProcessStatus } from "../contract/domains/processes.ts";
 import { withGitWorktree, type GitWorktreeResult } from "../lib/git-worktree.ts";
+import { resolveBranchName } from "./branch-name.ts";
 import { addAllowedRoot, authorizePath } from "./allowed-roots.ts";
 import { existsSync, symlinkSync } from "node:fs";
 import { assertTransition, isTerminalStatus, statusAfterExit } from "./process-state.ts";
@@ -351,6 +352,14 @@ export async function spawnOrchestratorTask(
   const createWorktree = deps.createWorktree ?? withGitWorktree;
   const launch = deps.launchWorker ?? defaultLaunch;
 
+  // 一个工作树 = 一个分支。名字从契约解析，让运行时和离线合流脚本认同一套命名。
+  const branch = resolveBranchName({
+    cwd: input.cwd,
+    explicit: input.branchName ?? null,
+    taskId: input.taskId ?? null,
+    task: input.task,
+  });
+
   const record: TaskRecord = {
     view: {
       id,
@@ -361,7 +370,7 @@ export async function spawnOrchestratorTask(
       status: "starting",
       activity: "working",
       cwd: target,
-      branchName: input.branchName?.trim() || `piforge/orchestrator-${id.slice(0, 8)}`,
+      branchName: branch.branchName || `piforge/orchestrator-${id.slice(0, 8)}`,
       repoRoot: null,
       workerPid: null,
       startedAt: Date.now(),

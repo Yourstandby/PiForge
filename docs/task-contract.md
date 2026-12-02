@@ -77,7 +77,7 @@ Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移�
 | dependsOn[] | 否 | 串行依赖；声明后允许在 brief 里引用被依赖的切片 |
 | brief | 否 | 自包含的派活说明，worker 看不到总工会话 |
 | diffLines | 否 | diff 预算，默认 400 |
-| branchName | 否 | 默认 worker/<taskId>/<id> |
+| branchName | 否 | 默认 `worker/<taskId>/<id>`。`orchestrator_spawn` 传了 `taskId` 时按契约解析（见 `agent-host/branch-name.ts`），运行时与离线合流认**同一套命名** |
 
 ## 三条切分硬检查
 
