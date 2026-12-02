@@ -134,6 +134,7 @@ export function createDesktopOrchestratorFactory(options?: DesktopOrchestratorOp
           const gate = checkTaskContractGate({
             cwd: ctx.cwd,
             taskId: params.taskId,
+            task: params.task,
             gateEnabled: options?.isContractGateEnabled ? options.isContractGateEnabled() : undefined,
           });
           if (!gate.ok) {

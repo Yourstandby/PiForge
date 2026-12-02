@@ -22,9 +22,23 @@ Markdown 带生成标记，跑一次就覆盖。两边各写一份必然漂移�
 
 `orchestrator_spawn` 有可选参数 `taskId`：
 
-- 不传 → 跳过闸门（向后兼容：别的会话不知道契约约定，不至于被拦）
-- 传了但 `.pi/tasks/<taskId>/contract.json` 不存在 → 拒绝 spawn（E_CONTRACT_MISSING）
-- 传了且契约在 → 按 fail-fast 子集判死：结构完整 / 路径两两不相交 / 无致命假设 / 无跨片引用
+不传 `taskId` 时**自动归属**，靠契约自己声明的 `paths` 反查，不猜时间戳：
+
+1. `.pi/tasks/active.json` 指定了 taskId → 只信它；指针指向不存在的契约 → 拒绝（E_CONTRACT_MISSING）
+2. 否则从 spawn 的 task 文本里提取要改的路径，逐个归到覆盖它的 slice 上：
+   - 唯一命中一个 slice → 用它的契约，继续按下面的子集判
+   - 命中同一契约的多个 slice → E_CROSS_SLICE（切分错了，一次 spawn 只能对一片）
+   - 命中多张契约 → E_CONTRACT_AMBIGUOUS（先合并契约，或显式传 taskId）
+   - 有路径不属于任何 slice → E_CONTRACT_NO_MATCH（先补契约）
+   - task 里提取不到路径 → E_NO_TASK_PATHS（brief 没写清范围就不放行）
+3. 一个契约都没有 → 放行（不打断老用法）
+
+显式传 `taskId` 时直接用它，但契约不存在 → 拒绝。契约在 → 按 fail-fast 子集判死：
+结构完整 / 路径两两不相交 / 无致命假设 / 无跨片引用。
+
+**为什么不用「最近修改的契约」**：那是拿 mtime 赌它就是当前任务，猜错时会静默按错的契约放行。
+路径归属是契约里已经写死的事实，判定结果可复现。代价是 brief 必须写清要改的文件 —— 而这本来
+就是自包含 brief 的要求。
 
 关掉：设置 → 运行时 → 任务契约闸门（`taskContractGateEnabled`，默认开）。
 环境变量 `PIFORGE_TASK_CONTRACT_GATE=off` 仍是逃生口，设置优先。注意闸门只拦「明显切错」，

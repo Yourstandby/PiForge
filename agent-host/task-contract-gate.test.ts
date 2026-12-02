@@ -6,10 +6,14 @@ import path from "node:path";
 import {
   checkTaskContractGate,
   contractPathFor,
+  discoverContracts,
   evaluateTaskContract,
+  extractTaskPaths,
   isGateEnabled,
+  matchSlicesByPaths,
   mentionsId,
   pathsOverlap,
+  readActivePointer,
 } from "./task-contract-gate.ts";
 
 const contract = (overrides = {}) =>
@@ -142,4 +146,90 @@ test("闸门关闭时：坏契约也放行，且根本不读盘", () => {
   const off = checkTaskContractGate({ cwd, taskId: "t1", gateEnabled: false });
   assert.equal(off.ok, true);
   assert.equal(off.read, false);
+});
+
+// ---- 自动归属：不猜时间戳，只看契约声明的 paths ----
+
+function writeContract(cwd: string, taskId: string, slices: unknown[]) {
+  const file = contractPathFor(cwd, taskId);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ taskId, slices }), "utf8");
+  return file;
+}
+
+const goodSlice = (id: string, paths: string[]) => ({ id, paths, verify: ["test -f " + paths[0]] });
+
+test("extractTaskPaths 取带 / 的路径，排除元数据目录", () => {
+  const paths = extractTaskPaths("改 lib/a.ts 和 docs/x.md；参考 .pi/tasks/t1/contract.json，别碰 node_modules/foo");
+  assert.deepEqual(paths.sort(), ["docs/x.md", "lib/a.ts"]);
+  assert.deepEqual(extractTaskPaths("加一行 hello"), []);
+});
+
+test("matchSlicesByPaths 把每个路径归到覆盖它的 slice", () => {
+  const raw = JSON.stringify({ slices: [goodSlice("w1", ["lib/"]), goodSlice("w2", ["docs/"])] });
+  assert.deepEqual(matchSlicesByPaths(raw, ["lib/a.ts"]), { slices: ["w1"], uncovered: [] });
+  assert.deepEqual(matchSlicesByPaths(raw, ["lib/a.ts", "docs/x.md"]).slices.sort(), ["w1", "w2"]);
+  assert.deepEqual(matchSlicesByPaths(raw, ["lib/a.ts", "scripts/x.mjs"]).uncovered, ["scripts/x.mjs"]);
+  assert.deepEqual(matchSlicesByPaths(raw, []), { slices: [], uncovered: [] });
+});
+
+test("没有契约时放行（不打断老用法）", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  const verdict = checkTaskContractGate({ cwd, task: "改 lib/a.ts", gateEnabled: true });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.read, false);
+});
+
+test("一份契约 + 路径唯一命中 → 自动用它的契约校验", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"]), goodSlice("w2", ["docs/"])]);
+  const verdict = checkTaskContractGate({ cwd, task: "在 lib/a.ts 里加一个函数", gateEnabled: true });
+  assert.equal(verdict.ok, true, verdict.message);
+  assert.equal(verdict.read, true);
+});
+
+test("路径覆盖同一契约的多片 → E_CROSS_SLICE", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"]), goodSlice("w2", ["docs/"])]);
+  const verdict = checkTaskContractGate({ cwd, task: "同时改 lib/a.ts 和 docs/x.md", gateEnabled: true });
+  assert.equal(verdict.code, "E_CROSS_SLICE");
+});
+
+test("路径落在两张契约 → E_CONTRACT_AMBIGUOUS（不猜）", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"])]);
+  writeContract(cwd, "t2", [goodSlice("w1", ["lib/"])]);
+  const verdict = checkTaskContractGate({ cwd, task: "改 lib/a.ts", gateEnabled: true });
+  assert.equal(verdict.code, "E_CONTRACT_AMBIGUOUS");
+});
+
+test("有契约但路径不在里面 → E_CONTRACT_NO_MATCH", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"])]);
+  const verdict = checkTaskContractGate({ cwd, task: "改 scripts/x.mjs", gateEnabled: true });
+  assert.equal(verdict.code, "E_CONTRACT_NO_MATCH");
+});
+
+test("task 里没有路径 → E_NO_TASK_PATHS（brief 没写清范围就不放行）", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"])]);
+  const verdict = checkTaskContractGate({ cwd, task: "把那个东西改好", gateEnabled: true });
+  assert.equal(verdict.code, "E_NO_TASK_PATHS");
+});
+
+test("active.json 指针优先；指向不存在的契约要报错", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-gate-auto-"));
+  writeContract(cwd, "t1", [goodSlice("w1", ["lib/"])]);
+  writeContract(cwd, "t2", [goodSlice("w1", ["docs/"])]);
+  writeFileSync(path.join(cwd, ".pi", "tasks", "active.json"), JSON.stringify({ taskId: "t2" }), "utf8");
+  assert.equal(readActivePointer(cwd), "t2");
+  assert.equal(discoverContracts(cwd).length, 2);
+
+  // 路径落在 t1，但指针指 t2 → 指针优先，按 t2 校验（docs 不覆盖 lib，值不匹配无所谓，读的是 t2）
+  const byPointer = checkTaskContractGate({ cwd, task: "改 lib/a.ts", gateEnabled: true });
+  assert.equal(byPointer.read, true);
+
+  writeFileSync(path.join(cwd, ".pi", "tasks", "active.json"), JSON.stringify({ taskId: "ghost" }), "utf8");
+  const stale = checkTaskContractGate({ cwd, task: "改 lib/a.ts", gateEnabled: true });
+  assert.equal(stale.code, "E_CONTRACT_MISSING");
 });

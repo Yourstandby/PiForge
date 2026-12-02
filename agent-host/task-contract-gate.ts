@@ -8,7 +8,7 @@
  * 同步义务：改这些判据必须同时改 scripts/task-contract.mjs，两边各有测试锁住。
  * 之所以不共享实现：agent-host 是独立打包产物，运行时看不到 scripts/。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** 关闭闸门的开关（v3 会接到设置面板；当前用环境变量，off 即跳过）。 */
@@ -25,7 +25,20 @@ export interface ContractGateVerdict {
 export interface TaskContractGateInput {
   cwd: string;
   taskId?: string;
+  /** spawn 的任务文本。没传 taskId 时用它里面的路径反查归属 —— 不猜，只看契约声明的 paths。 */
+  task?: string;
   gateEnabled?: boolean;
+}
+
+export interface DiscoveredContract {
+  taskId: string;
+  file: string;
+  raw: string;
+}
+
+export interface OwnerMatch {
+  taskId: string;
+  sliceId: string;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
@@ -37,6 +50,97 @@ export function isGateEnabled(): boolean {
 
 export function contractPathFor(cwd: string, taskId: string): string {
   return join(cwd, ".pi", "tasks", taskId, "contract.json");
+}
+
+export function tasksDir(cwd: string): string {
+  return join(cwd, ".pi", "tasks");
+}
+
+/** 显式指针：`.pi/tasks/active.json` = { "taskId": "..." }。有就只信它，不再猜。 */
+export function readActivePointer(cwd: string): string {
+  try {
+    const parsed = JSON.parse(readFileSync(join(tasksDir(cwd), "active.json"), "utf8")) as { taskId?: unknown };
+    return String(parsed.taskId ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function discoverContracts(cwd: string): DiscoveredContract[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(tasksDir(cwd), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const found: DiscoveredContract[] = [];
+  for (const name of names) {
+    const file = contractPathFor(cwd, name);
+    try {
+      found.push({ taskId: name, file, raw: readFileSync(file, "utf8") });
+    } catch {
+      continue;
+    }
+  }
+  return found;
+}
+
+/**
+ * 从任务文本里提取「这次要改的路径」。保守：必须带 /，排除元数据目录。
+ * 提取不到就判无法归属 —— 那说明 brief 没写清范围，本来也不该放行。
+ */
+export function extractTaskPaths(task: string | undefined): string[] {
+  const found = new Set<string>();
+  for (const raw of String(task ?? "").split(/[\s\x60"'()（）\[\]，。；、,:;<>]+/)) {
+    if (!raw || /^[a-z]+:\/\//i.test(raw)) continue;
+    // 先按原始 token 排除元数据目录，再清洗前导 "./" —— 否则 ".pi/x" 会被清成 "pi/x" 而漏排除。
+    const trimmedSlash = raw.replace(/^\.\//, "");
+    if (/(^|\/)(\.pi|node_modules|\.git|out|release)\//.test(trimmedSlash)) continue;
+    const token = trimmedSlash.replace(/[,，。]+$/, "").replace(/\/+$/, "");
+    if (!token.includes("/")) continue;
+    found.add(token);
+  }
+  return [...found];
+}
+
+function pathInside(candidate: string, scope: string): boolean {
+  const inner = candidate.replace(/\/+$/, "");
+  const outer = scope.replace(/\/+$/, "");
+  if (!inner || !outer) return false;
+  return inner === outer || inner.startsWith(outer + "/");
+}
+
+/**
+ * 把每个任务路径归到覆盖它的 slice 上。
+ * 返回命中的 slice 集合，以及没有任何 slice 覆盖的路径（那些说明这次的活不在契约里）。
+ */
+export function matchSlicesByPaths(raw: string, taskPaths: string[]): { slices: string[]; uncovered: string[] } {
+  if (taskPaths.length === 0) return { slices: [], uncovered: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { slices: [], uncovered: [] };
+  }
+  const contract = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  const slices = Array.isArray(contract.slices) ? contract.slices : [];
+  const scopesById = new Map<string, string[]>();
+  for (const item of slices) {
+    const entry = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const id = String(entry.id ?? "").trim();
+    const scopes = (Array.isArray(entry.paths) ? entry.paths : []).map(normalizePath).filter(Boolean);
+    if (id && scopes.length > 0) scopesById.set(id, scopes);
+  }
+  const hits = new Set<string>();
+  const uncovered: string[] = [];
+  for (const target of taskPaths) {
+    const owner = [...scopesById.entries()].find(([, scopes]) => scopes.some((scope) => pathInside(target, scope)));
+    if (owner) hits.add(owner[0]);
+    else uncovered.push(target);
+  }
+  return { slices: [...hits], uncovered };
 }
 
 export function normalizePath(value: unknown): string {
@@ -219,10 +323,78 @@ export function evaluateTaskContract(raw: string, expectedTaskId: string): Contr
 export function checkTaskContractGate(input: TaskContractGateInput): ContractGateVerdict {
   const enabled = input.gateEnabled ?? isGateEnabled();
   if (!enabled) return { ok: true, read: false, warnings: ["契约闸门已关闭（" + CONTRACT_GATE_ENV + "=off）"] };
-  const taskId = String(input.taskId ?? "").trim();
+
+  const explicit = String(input.taskId ?? "").trim();
+  let taskId = explicit;
+
   if (!taskId) {
-    return { ok: true, read: false, warnings: ["没有传 taskId：本次 spawn 未走契约闸门"] };
+    const contracts = discoverContracts(input.cwd);
+    if (contracts.length === 0) {
+      return { ok: true, read: false, warnings: ["没有任务契约：本次 spawn 未走闸门"] };
+    }
+    const active = readActivePointer(input.cwd);
+    if (active) {
+      taskId = active;
+      const hit = contracts.find((item) => item.taskId === active);
+      if (!hit) {
+        return {
+          ok: false,
+          read: false,
+          code: "E_CONTRACT_MISSING",
+          message: ".pi/tasks/active.json 指向 " + active + "，但没有这份契约（指针过期了）",
+          warnings: [],
+        };
+      }
+    } else {
+      const taskPaths = extractTaskPaths(input.task);
+      if (taskPaths.length === 0) {
+        return {
+          ok: false,
+          read: false,
+          code: "E_NO_TASK_PATHS",
+          message: "没传 taskId，而且 task 文本里提取不到要改的路径，无法判定归属：在 brief 里写清文件/目录，或显式传 taskId",
+          warnings: [],
+        };
+      }
+      const matches: OwnerMatch[] = [];
+      const covered = new Set<string>();
+      for (const contract of contracts) {
+        const result = matchSlicesByPaths(contract.raw, taskPaths);
+        for (const sliceId of result.slices) matches.push({ taskId: contract.taskId, sliceId });
+        for (const target of taskPaths) if (!result.uncovered.includes(target)) covered.add(target);
+      }
+      const owners = [...new Set(matches.map((item) => item.taskId))];
+      if (covered.size < taskPaths.length || matches.length === 0) {
+        return {
+          ok: false,
+          read: false,
+          code: "E_CONTRACT_NO_MATCH",
+          message: "任务路径（" + taskPaths.slice(0, 3).join(", ") + "）不在任何契约的 paths 里：先补契约，或显式传 taskId 声明这次不走闸门",
+          warnings: [],
+        };
+      }
+      if (owners.length > 1) {
+        return {
+          ok: false,
+          read: false,
+          code: "E_CONTRACT_AMBIGUOUS",
+          message: "任务路径同时落在多张契约里（" + owners.join(", ") + "）：先合并契约，或显式传 taskId",
+          warnings: [],
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          ok: false,
+          read: false,
+          code: "E_CROSS_SLICE",
+          message: "任务路径覆盖了同一契约的多个切片（" + matches.map((m) => m.sliceId).join(", ") + "）：切分错了，一次 spawn 只能对一片",
+          warnings: [],
+        };
+      }
+      taskId = matches[0].taskId;
+    }
   }
+
   const file = contractPathFor(input.cwd, taskId);
   let raw: string;
   try {
