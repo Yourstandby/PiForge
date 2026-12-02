@@ -5,14 +5,17 @@
  *
  * - **spawn / wait 接真实现**。`spawnOrchestratorTask` 已经有契约闸门和分支名解析，
  *   `waitForOrchestratorTask` 刚补上，两者拼起来就是一次真派活。
- * - **merge 先不接**。`mergeOrchestratorBranch` 现在的语义是"合进 repoRoot 当前
- *   所在的分支"，**不接受目标分支**。直接接上来就成了"合进主 checkout"，与
- *   Q8 定的「合到 integration/<taskId>，绝不碰主 checkout」正相反 —— 所以宁可先
- *   留空让它报错，也不做一件违反设计的事。要接得先给那个函数加 `targetBranch`。
+ * - **merge 接上了，但绕了一层**。`mergeOrchestratorBranch` 只会"合进 repoRoot
+ *   当前所在的分支"，所以不能拿主 checkout 当 repoRoot。真正的合流在
+ *   `integration/<taskId>` 的**独立工作树**里做（`integration-branch.ts`），
+ *   主 checkout 的 HEAD 全程不动 —— 这条性质由 integration-branch 的真 git 测试钉住。
  * - **tokensUsed 拿不到**。worker 的用量没有经 JSON-lines 回传，所以这里返回
  *   undefined。意味着 `tokenCap` 目前**不会触发** —— 这是已知缺口，别把它当已实现。
+ * - **repoRoot 就是 options.cwd**。cwd 是仓库子目录时要先 `resolveGitRoot`，
+ *   这里没做（loop 的入口约定是从仓库根跑）。
  */
 import type { OrchestratorTaskView } from "../contract/domains/orchestrator.ts";
+import { mergeWorkerIntoIntegration } from "./integration-branch.ts";
 import { spawnOrchestratorTask, waitForOrchestratorTask } from "./orchestrator.ts";
 import { createLoopDispatch, type LoopDispatchDeps, type WorkerHandleResult } from "./loop-dispatch.ts";
 
@@ -46,9 +49,14 @@ export function toWorkerHandleResult(view: OrchestratorTaskView | null): WorkerH
 }
 
 export interface OrchestratorDispatchOptions {
+  /** 仓库根。合流的目标工作树也从这里派生。 */
   cwd: string;
   parentSessionId: string;
   waitTimeoutMs?: number;
+  /** integration 工作树的根，默认 ~/.pi/integration-worktrees。 */
+  integrationRoot?: string;
+  /** 关掉合流：活留在 worker 分支上（dry-run / 调试）。 */
+  skipMerge?: boolean;
   /** 传给 runner 的额外选项（测试注入点）。 */
   deps?: Partial<LoopDispatchDeps>;
   onEvent?: LoopDispatchDeps["onEvent"];
@@ -60,6 +68,9 @@ export interface OrchestratorDispatchOptions {
  * 不带 merge：见文件头的说明。
  */
 export function createOrchestratorDispatch(options: OrchestratorDispatchOptions) {
+  /** worker id -> 分支名。合流那一步只拿到 workerId，得靠这里换回分支。 */
+  const branches = new Map<string, string | null>();
+
   const spawn: LoopDispatchDeps["spawn"] = async (input) => {
     const view = await spawnOrchestratorTask({
       cwd: options.cwd,
@@ -67,7 +78,24 @@ export function createOrchestratorDispatch(options: OrchestratorDispatchOptions)
       taskId: input.taskId,
       parentSessionId: options.parentSessionId,
     });
+    branches.set(view.id, view.branchName ?? null);
     return { workerId: view.id, cwd: view.cwd, branchName: view.branchName };
+  };
+
+  const merge: LoopDispatchDeps["merge"] = async ({ workerId, taskId }) => {
+    const workerBranch = branches.get(workerId) ?? null;
+    if (!workerBranch) {
+      return { ok: false, reason: `worker ${workerId} 没有分支名，不知道合什么` };
+    }
+    const result = await mergeWorkerIntoIntegration({
+      repoRoot: options.cwd,
+      taskId,
+      workerBranch,
+      ...(options.integrationRoot ? { root: options.integrationRoot } : {}),
+    });
+    return result.ok
+      ? { ok: true }
+      : { ok: false, reason: `[${result.code ?? "E_MERGE"}] ${result.reason ?? "合流失败"}` };
   };
 
   const wait: LoopDispatchDeps["wait"] = async (workerId) => {
@@ -82,6 +110,7 @@ export function createOrchestratorDispatch(options: OrchestratorDispatchOptions)
     parentSessionId: options.parentSessionId,
     spawn,
     wait,
+    ...(options.skipMerge ? {} : { merge }),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
     ...options.deps,
   });
