@@ -32,6 +32,8 @@ interface Skill {
   health?: {
     state: "active" | "dormant" | "suspect" | "stale";
     reasons: string[];
+    dismissed: boolean;
+    dismissable: boolean;
     usage: string;
     admission: { ok: boolean; errors: string[] };
   };
@@ -46,7 +48,10 @@ const HEALTH_BADGE: Record<"dormant" | "suspect" | "stale", { key: TranslationKe
 
 function needsAttention(skill: Skill): boolean {
   if (!skill.health) return false;
-  return skill.health.state !== "active" || !skill.health.admission.ok;
+  // 准入失败永远算「需要处理」：这类只能改文件，不允许忽略。
+  if (!skill.health.admission.ok) return true;
+  if (skill.health.state === "active") return false;
+  return !skill.health.dismissed;
 }
 
 /** 分类 id → i18n key（字面量，保持 t() 的类型安全）。 */
@@ -686,6 +691,22 @@ export function SkillsConfig({
     loadSkills();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const dismissSkill = useCallback(
+    async (skill: Skill, dismiss: boolean) => {
+      try {
+        await fetch("/api/skills", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: dismiss ? "dismiss" : "undismiss", cwd, name: skill.name }),
+        });
+        loadSkills({ refresh: true });
+      } catch {
+        /* 乐观失败：下次打开重新读 */
+      }
+    },
+    [cwd, loadSkills],
+  );
+
   const toggle = useCallback(async (skill: Skill) => {
     const next = !skill.disableModelInvocation;
     setToggling((s) => new Set(s).add(skill.filePath));
@@ -1053,8 +1074,8 @@ export function SkillsConfig({
                                               lineHeight: "13px",
                                               padding: "0 4px",
                                               borderRadius: 3,
-                                              background: HEALTH_BADGE[skill.health.state].bg,
-                                              color: HEALTH_BADGE[skill.health.state].fg,
+                                              background: skill.health.dismissed ? "var(--bg-selected)" : HEALTH_BADGE[skill.health.state].bg,
+                                              color: skill.health.dismissed ? "var(--text-dim)" : HEALTH_BADGE[skill.health.state].fg,
                                               flexShrink: 0,
                                             }}
                                             title={skill.health.reasons.join("\n")}
@@ -1071,6 +1092,28 @@ export function SkillsConfig({
                                           <span style={{ fontSize: 9.5, color: "var(--text-dim)" }} title="used/read">
                                             {skill.health.usage}
                                           </span>
+                                        ) : null}
+                                        {skill.health.dismissable ? (
+                                          <button
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              void dismissSkill(skill, !skill.health?.dismissed);
+                                            }}
+                                            style={{
+                                              fontSize: 9.5,
+                                              lineHeight: "13px",
+                                              padding: "0 4px",
+                                              borderRadius: 3,
+                                              border: "1px solid var(--border)",
+                                              background: "none",
+                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--accent)",
+                                              cursor: "pointer",
+                                            }}
+                                          >
+                                            {skill.health.dismissed
+                                              ? t("skills.health.dismissed")
+                                              : t("skills.health.dismiss")}
+                                          </button>
                                         ) : null}
                                       </span>
                                     ) : null}
