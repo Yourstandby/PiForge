@@ -174,6 +174,71 @@ export function getOrchestratorTask(id: string): OrchestratorTaskView | null {
   return record ? snapshotView(record) : null;
 }
 
+export interface WaitForOrchestratorOptions {
+  /** 多久还没终态就放弃等待。**不 kill**，只是把当前快照交回去。 */
+  timeoutMs?: number;
+  /** record 被 prune 之后事件再也不来，靠这个间隔兜底重新查一次。 */
+  pollMs?: number;
+}
+
+/**
+ * 等一个 worker 走到终态。
+ *
+ * 之前只有 `listOrchestratorTasks` / `getOrchestratorTask` 两个轮询接口，调用方
+ * 想"派出去就等结果"得自己写定时器 + 超时 + 清理。loop driver 的 dispatch 正是
+ * 这个形状，所以补一个 Promise 版本，别让每个调用方各写一遍（各写一遍就各错一遍）。
+ *
+ * 语义刻意定成三条：
+ *   - 已经是终态 → 立刻返回快照。
+ *   - 等待期间 record 被 prune（超过 MAX_RETAINED）→ 返回 null，调用方当 lost 处理。
+ *     "我等的东西不见了"必须能表达，否则只能靠超时兜着。
+ *   - 超时 → 返回**当前快照**，不 kill。按 Q7 的 fail-closed：认不出来就不动它，
+ *     杀一个还活着的 worker，比让它多跑一轮贵得多。
+ */
+export function waitForOrchestratorTask(
+  id: string,
+  options: WaitForOrchestratorOptions = {},
+): Promise<OrchestratorTaskView | null> {
+  const timeoutMs = options.timeoutMs ?? WORKER_TIMEOUT_MS;
+  const pollMs = Math.max(10, options.pollMs ?? 250);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let unsubscribe: () => void = () => {};
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let poller: ReturnType<typeof setInterval> | null = null;
+
+    const finish = (value: OrchestratorTaskView | null): void => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+      if (poller) clearInterval(poller);
+      resolve(value);
+    };
+
+    const settleIfDone = (): void => {
+      const view = getOrchestratorTask(id);
+      if (!view) {
+        finish(null);
+        return;
+      }
+      if (isTerminalStatus(view.status)) finish(view);
+    };
+
+    unsubscribe = onOrchestratorChange((task) => {
+      if (task.id !== id) return;
+      if (isTerminalStatus(task.status)) finish(task);
+    });
+
+    timer = setTimeout(() => finish(getOrchestratorTask(id)), timeoutMs);
+    poller = setInterval(settleIfDone, pollMs);
+
+    // 已有结果时同步返回，别等一拍。
+    settleIfDone();
+  });
+}
+
 function setStatus(record: TaskRecord, next: ManagedProcessStatus): void {
   if (record.view.status === next) return;
   assertTransition(record.view.status, next);
