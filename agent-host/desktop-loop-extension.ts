@@ -17,6 +17,7 @@ import { loadProjectPlan } from "./project-plan.ts";
 import { runFakeLoop, summarizePlan as summarizePlanCounts, type FakeLoopResult } from "./loop-tick.ts";
 import { runLoop, type LoopRunResult } from "./loop-driver.ts";
 import { createIntegrationVerify, createOrchestratorDispatch } from "./loop-runtime.ts";
+import { formatPreflight, preflightPlan } from "./plan-preflight.ts";
 
 export const LOOP_RUN_TOOL_NAME = "loop_run";
 
@@ -128,6 +129,17 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
         }
 
         const plan = loaded.plan;
+
+        // 开跑之前先把"这份计划根本跑不起来"的理由一次性说清。少了这一步，一份缺契约
+        // 的计划会被 tick 一个个发现，最后表现为一个不痛不痒的 stalled。
+        const preflight = preflightPlan(plan, { cwd: ctx.cwd });
+        if (!preflight.ok) {
+          return {
+            content: textOf(formatPreflight(preflight)),
+            details: { kind: "loop", ok: false, error: "E_PREFLIGHT", preflight },
+          };
+        }
+
         const dispatchOptions = {
           cwd: ctx.cwd,
           parentSessionId: ctx.sessionManager.getSessionId(),
@@ -149,6 +161,7 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
               [
                 "dryRun（0 副作用）：" + summary.outcome + "，" + summary.ticks + " 个 tick",
                 summary.verified + "/" + summary.total + " verified，blocked " + summary.blocked,
+                ...(preflight.issues.length > 0 ? [formatPreflight(preflight)] : []),
                 ...summary.trace,
               ].join("\n"),
             ),
