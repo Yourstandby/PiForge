@@ -34,8 +34,20 @@ export function currentBranch(repoRoot) {
   return result.ok ? result.stdout : "";
 }
 
+/** 契约目录是流程输入，不算脏：它可能刚被 task-contract.mjs --write-md 生成还没提交。 */
+export const CONTRACT_DIR_PREFIX = ".pi/tasks/";
+
 export function isClean(repoRoot) {
-  return git(repoRoot, ["status", "--porcelain"]).stdout === "";
+  // -uall：不让未跟踪目录折叠成 "?? .pi/"，否则没法按前缀放行。
+  const raw = git(repoRoot, ["status", "--porcelain", "-uall"]).stdout;
+  if (!raw) return true;
+  return raw
+    .split("\n")
+    .filter(Boolean)
+    .every((line) => {
+      const file = line.slice(3).trim().replace(/\\/g, "/");
+      return file === ".pi/tasks" || file.startsWith(CONTRACT_DIR_PREFIX);
+    });
 }
 
 export function branchExists(repoRoot, branch) {
@@ -55,7 +67,8 @@ export function mergeIntoIntegration(options) {
   const result = { ok: true, branch, dryRun, merged: [], conflicted: [], missing: [], status: "merged", error: "" };
 
   if (!isGitRepo(repoRoot)) return { ...result, ok: false, status: "not-a-repo", error: "不是 git 仓库：" + repoRoot };
-  if (!dryRun && !isClean(repoRoot)) {
+  // dry-run 也检查：预演放过、真跑拒绝会误导。
+  if (!isClean(repoRoot)) {
     return { ...result, ok: false, status: "dirty", error: "工作区不干净：先提交或 stash，合流必须从干净状态开始" };
   }
 

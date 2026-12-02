@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { git, mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
+import { git, isClean, mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
 import { parseContract } from "./task-contract.mjs";
 
 function initRepo() {
@@ -86,6 +86,31 @@ test("演练模式不切分支、不动工作区", () => {
   assert.equal(result.dryRun, true);
   assert.equal(git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout, "main");
   assert.equal(git(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/integration/t1"]).ok, false);
+});
+
+test("未跟踪的 .pi/tasks 不算脏（--write-md 刚生成的契约不该自锁），其它未跟踪文件算脏", () => {
+  const repo = initRepo();
+  makeBranch(repo, "worker/t1/w1", "a.txt", "a\n");
+  makeBranch(repo, "worker/t1/w2", "b.txt", "b\n");
+  mkdirSync(path.join(repo, ".pi", "tasks", "t1"), { recursive: true });
+  writeFileSync(path.join(repo, ".pi", "tasks", "t1", "contract.json"), "{}");
+  writeFileSync(path.join(repo, ".pi", "tasks", "t1", "contract.md"), "x");
+  assert.equal(isClean(repo), true);
+
+  const result = mergeIntoIntegration({ repoRoot: repo, contract: contractFor({ slices: twoSlices }) });
+  assert.equal(result.ok, true, JSON.stringify(result));
+
+  writeFileSync(path.join(repo, "stray.ts"), "x");
+  assert.equal(isClean(repo), false);
+});
+
+test("dry-run 也拒绝脏工作区（预演放过、真跑拒绝会误导）", () => {
+  const repo = initRepo();
+  makeBranch(repo, "worker/t1/w1", "a.txt", "a\n");
+  writeFileSync(path.join(repo, "dirty.ts"), "x");
+  const result = mergeIntoIntegration({ repoRoot: repo, contract: contractFor({ slices: twoSlices }), dryRun: true });
+  assert.equal(result.status, "dirty");
+  assert.equal(result.ok, false);
 });
 
 test("工作区脏时拒绝合流", () => {
