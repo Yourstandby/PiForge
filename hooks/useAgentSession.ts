@@ -17,7 +17,11 @@ import {
   useDefaultAgentRuntime,
   useTabAgentRuntime,
 } from "./useTabAgentRuntime.ts";
-import { openRpiEventStream } from "./agent-session/rpi-session-api.ts";
+import {
+  ensureRpiSession,
+  fetchRpiMessages,
+  openRpiEventStream,
+} from "./agent-session/rpi-session-api.ts";
 import {
   applyPlanCall,
   isPlanSettled,
@@ -1164,6 +1168,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const loadedQueue = loaded?.agentState?.state?.followUpQueue;
       if (loadedQueue) acceptFollowUpQueue(loadedQueue);
     });
+
+    /**
+     * rpi 底座：会话历史不在 pi 的 jsonl 里，只能问 Host 的 rpi.messages。
+     * 同时把会话接回（resumePath = 当前会话文件），并挂上事件流 —— 否则重开
+     * 会话只有空转录 + 「正在思考」，本轮内容永远补不回来。
+     */
+    if (agentRuntime === "rpi") {
+      void ensureRpiSession({
+        cwd: session.cwd ?? newSessionCwd ?? "",
+        sessionId: session.id,
+        resumePath: session.path || null,
+      })
+        .then(async (handle) => {
+          if (cancelled) return;
+          connectRpiEvents(handle.sessionId);
+          const page = (await fetchRpiMessages(handle.sessionId, { limit: 200 })) as {
+            messages?: Array<{ message?: AgentMessage; id?: string }>;
+          };
+          if (cancelled) return;
+          const entries = Array.isArray(page?.messages) ? page.messages : [];
+          if (entries.length === 0) return; // 没历史就让 pi 那条路的结果留着
+          setMessages(entries.map((entry) => entry.message ?? (entry as unknown as AgentMessage)));
+          setEntryIds(entries.map((entry) => entry.id ?? ""));
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          onPromptError?.(error instanceof Error ? error.message : String(error));
+        });
+    }
 
     return () => {
       cancelled = true;
