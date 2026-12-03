@@ -493,6 +493,9 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     },
     [
       isNew,
+      // rpi 分支读这两个：漏进 deps 会让用户在设置里换了底座后仍走旧路径。
+      agentRuntime,
+      connectRpiEvents,
       newSessionCwd,
       newSessionModel,
       toolPreset,
