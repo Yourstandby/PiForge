@@ -94,6 +94,12 @@ export type UseSessionCommandsOptions = {
   connectEvents: (sid: string) => void;
   /** 当前标签的底座；rpi 走 /api/rpi/sessions/*，不再发 agent.command。 */
   agentRuntime?: import("../../lib/agent-runtimes.ts").AgentRuntimeId;
+  /**
+   * 发送时再解析一次底座（未显式指定底座时由 useAgentSession 提供）。
+   * 首屏 `/api/runtimes` 还没回来时 `agentRuntime` 只是回退值 "pi"，
+   * 直接拿它决策会把新会话建到 pi 上。
+   */
+  resolveAgentRuntime?: () => Promise<import("../../lib/agent-runtimes.ts").AgentRuntimeId>;
   /** 打开 rpi 事件流（由 useAgentSession 提供，接进同一个 reducer）。 */
   connectRpiEvents?: (sid: string) => void;
   onSessionCreated?: (session: SessionInfo) => void;
@@ -173,6 +179,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     loadContext,
     connectEvents,
     agentRuntime = "pi",
+    resolveAgentRuntime,
     connectRpiEvents,
     onSessionCreated,
     onSessionForked,
@@ -384,7 +391,11 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       }));
 
       try {
-        if (agentRuntime === "rpi") {
+        // 发送是不可撤销的决策点：等一次真实底座，而不是用首屏的 "pi" 顶替。
+        // 标签显式选择（或父组件 prop 覆盖）仍然优先，缓存命中时零成本。
+        const runtimeForSend =
+          agentRuntime === "rpi" ? agentRuntime : ((await resolveAgentRuntime?.()) ?? agentRuntime);
+        if (runtimeForSend === "rpi") {
           /**
            * rpi 底座：会话是 Host 侧的一条 Rust 子进程，没有 pi 的 session 文件，
            * 所以不走 agent/new 也不发 agent.command。新会话用 Host 生成的 id；
@@ -398,6 +409,21 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           });
           sessionIdRef.current = handle.sessionId;
           connectRpiEvents?.(handle.sessionId);
+          // rpi 会话没有 pi 的 session 文件（path 为空），但侧栏/标签仍要登记，
+          // 否则新会话发完第一句仍停在旧标签上，看起来像"没切底座"。
+          if (commandTarget.kind === "new") {
+            const now = new Date().toISOString();
+            onSessionCreated?.({
+              id: handle.sessionId,
+              path: "",
+              cwd,
+              name: undefined,
+              created: now,
+              modified: now,
+              messageCount: 1,
+              firstMessage: message,
+            });
+          }
           await sendRpiPrompt(handle.sessionId, message);
         } else if (commandTarget.kind === "new") {
           const selectedModel = routedModel ?? newSessionModel;
@@ -493,8 +519,9 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     },
     [
       isNew,
-      // rpi 分支读这两个：漏进 deps 会让用户在设置里换了底座后仍走旧路径。
+      // rpi 分支读这三个：漏进 deps 会让用户在设置里换了底座后仍走旧路径。
       agentRuntime,
+      resolveAgentRuntime,
       connectRpiEvents,
       newSessionCwd,
       newSessionModel,

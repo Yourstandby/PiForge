@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { AgentRuntimeId, AgentRuntimeStatus } from "@/lib/agent-runtimes";
+import { setCachedDefaultAgentRuntime } from "../hooks/useTabAgentRuntime.ts";
 import { useI18n } from "./I18nProvider";
 
 interface RuntimesResponse {
@@ -54,11 +55,14 @@ export function AgentRuntimePicker() {
     setSelected(next);
     setSaving(true);
     try {
-      await fetch("/api/desktop-settings", {
+      const response = await fetch("/api/desktop-settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ agentRuntime: next }),
       });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // 写盘成功才让下一次发送读到新值：缓存是模块级的，不更新就得刷新页面。
+      setCachedDefaultAgentRuntime(next);
     } catch {
       /* 乐观更新；下次打开重新读 */
     } finally {

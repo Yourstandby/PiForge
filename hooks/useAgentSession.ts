@@ -12,7 +12,11 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
-import { useDefaultAgentRuntime, useTabAgentRuntime } from "./useTabAgentRuntime.ts";
+import {
+  resolveAgentRuntimeForSend,
+  useDefaultAgentRuntime,
+  useTabAgentRuntime,
+} from "./useTabAgentRuntime.ts";
 import { openRpiEventStream } from "./agent-session/rpi-session-api.ts";
 import {
   applyPlanCall,
@@ -872,6 +876,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef,
     sessionFilePath: data?.filePath ?? null,
     agentRuntime,
+    // 显式传了 prop 就以它为准；否则发送时问一次真实底座（首屏异步未就绪的兜底）。
+    resolveAgentRuntime: agentRuntimeProp
+      ? undefined
+      : () => resolveAgentRuntimeForSend(session?.id ?? null),
     connectRpiEvents,
     pendingScrollToUserRef,
     setMessages,
