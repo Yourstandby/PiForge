@@ -21,6 +21,24 @@
  */
 export const RPI_MODE_RPC_ARGS = ["--rpc-message-updates", "snapshot", "--mode", "rpc"] as const;
 
+export interface RpiArgsOptions {
+  /** 会话落盘目录；不给就由 rpi 自己决定（会写进 <cwd>/.rpi/sessions）。 */
+  sessionDir?: string | null;
+}
+
+/**
+ * 起 rpi 的完整参数。
+ *
+ * `--session-dir` 必须给：默认目录是 `<cwd>/.rpi/sessions`，等于往用户的项目里
+ * 塞运行时数据（我们第一版就踩了，还误提交进仓库）。桌面把会话放到 pi 的
+ * agent 目录下，项目目录保持干净。
+ */
+export function buildRpiModeArgs(options: RpiArgsOptions = {}): string[] {
+  const args: string[] = [...RPI_MODE_RPC_ARGS];
+  if (options.sessionDir) args.push("--session-dir", options.sessionDir);
+  return args;
+}
+
 /** 上游 protocol.rs 的 `PI_BASELINE`；对不上就是上游改了协议，排障时先看这个。 */
 export const RPI_PI_BASELINE = "1.2.0";
 

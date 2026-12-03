@@ -1,12 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildRpiModeArgs,
   describeRpiError,
   isRpiReadyFrame,
   isRpiResponseFrame,
   parseRpiFrame,
   RPI_PI_BASELINE,
 } from "./rpi-protocol.ts";
+
+test("buildRpiModeArgs: 一律 snapshot 模式，会话目录可指定", () => {
+  assert.deepEqual(buildRpiModeArgs(), ["--rpc-message-updates", "snapshot", "--mode", "rpc"]);
+  assert.deepEqual(buildRpiModeArgs({ sessionDir: "D:/home/rpi-sessions" }), [
+    "--rpc-message-updates",
+    "snapshot",
+    "--mode",
+    "rpc",
+    "--session-dir",
+    "D:/home/rpi-sessions",
+  ]);
+  // null = 用 rpi 自己的默认（会落进 <cwd>/.rpi/sessions），调用方应显式给。
+  assert.equal(buildRpiModeArgs({ sessionDir: null }).includes("--session-dir"), false);
+});
 
 test("parseRpiFrame: ready 帧带 semantics", () => {
   const frame = parseRpiFrame('{"type":"ready","semantics":{"messageUpdates":"compact-deltas"}}');

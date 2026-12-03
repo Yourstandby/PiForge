@@ -48,6 +48,8 @@ struct Options {
     extra_args: Vec<String>,
     cwd: Option<String>,
     journal: Option<PathBuf>,
+    /// 转发给 rpi 的会话目录（不给的话 rpi 会写进 <cwd>/.rpi/sessions）。
+    session_dir: Option<String>,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -55,6 +57,7 @@ fn parse_args() -> Result<Options, String> {
     let mut extra_args: Vec<String> = Vec::new();
     let mut cwd: Option<String> = None;
     let mut journal: Option<PathBuf> = None;
+    let mut session_dir: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -66,6 +69,7 @@ fn parse_args() -> Result<Options, String> {
             }
             "--cwd" => cwd = args.next(),
             "--journal" => journal = args.next().map(PathBuf::from),
+            "--session-dir" => session_dir = args.next(),
             "--version" => {
                 println!("runtime-bridge {BRIDGE_VERSION}");
                 std::process::exit(0);
@@ -79,6 +83,7 @@ fn parse_args() -> Result<Options, String> {
         extra_args,
         cwd,
         journal,
+        session_dir,
     })
 }
 
@@ -103,6 +108,9 @@ fn run(options: Options) -> Result<(), String> {
     // compact-deltas，只有 delta）。前端 reducer 吃的是完整消息，让 TS 侧
     // 自己累加等于重写一遍上游拼装，丢一帧就永久错位。
     command.args(["--rpc-message-updates", "snapshot", "--mode", "rpc"]);
+    if let Some(session_dir) = &options.session_dir {
+        command.arg("--session-dir").arg(session_dir);
+    }
     if let Some(cwd) = &options.cwd {
         command.current_dir(cwd);
     }

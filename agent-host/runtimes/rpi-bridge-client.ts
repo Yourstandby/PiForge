@@ -32,6 +32,8 @@ export interface RpiBridgeClientOptions {
   env?: NodeJS.ProcessEnv;
   /** 事件落盘路径；null/省略表示不落盘。 */
   journalPath?: string | null;
+  /** rpi 会话落盘目录（不传会被 rpi 写进 <cwd>/.rpi/sessions）。 */
+  sessionDir?: string | null;
   readyTimeoutMs?: number;
   requestTimeoutMs?: number;
   spawnImpl?: RpiSpawn;
@@ -82,6 +84,7 @@ export class RpiBridgeClient {
     const spawnImpl = this.options.spawnImpl ?? (spawn as unknown as RpiSpawn);
     const args = ["--rpi", this.options.rpiPath, "--cwd", this.options.cwd];
     if (this.options.journalPath) args.push("--journal", this.options.journalPath);
+    if (this.options.sessionDir) args.push("--session-dir", this.options.sessionDir);
     this.stderrLines = [];
     this.readySettled = false;
     this.handshakeValue = null;

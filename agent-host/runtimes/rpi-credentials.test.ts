@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  buildRpiConfigEnv,
   buildRpiCredentialEnv,
   describeRpiStartupFailure,
   readPiApiKeys,
@@ -59,6 +60,12 @@ test("buildRpiCredentialEnv: 没有环境变量名的 provider 记为 unmapped",
     const result = buildRpiCredentialEnv({ authPath: path, listEnvVars: () => [] });
     assert.deepEqual(result.env, {});
     assert.deepEqual(result.unmapped, ["weird"]);
+  });
+});
+
+test("buildRpiConfigEnv: 让 rpi 直接读 pi 的 agent 目录", () => {
+  assert.deepEqual(buildRpiConfigEnv("D:/home/.pi/agent"), {
+    RPI_CODING_AGENT_DIR: "D:/home/.pi/agent",
   });
 });
 

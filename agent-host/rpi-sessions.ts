@@ -15,7 +15,11 @@ import { RpiEventMapper } from "./rpi-agent-events.ts";
 import { resolveRpiBinary, resolveRpiBridgeBinaryForHost } from "./runtimes/availability.ts";
 import type { RpiSessionView } from "../contract/domains/rpi.ts";
 import { getAgentDir } from "./agent-dir.ts";
-import { buildRpiCredentialEnv, describeRpiStartupFailure } from "./runtimes/rpi-credentials.ts";
+import {
+  buildRpiConfigEnv,
+  buildRpiCredentialEnv,
+  describeRpiStartupFailure,
+} from "./runtimes/rpi-credentials.ts";
 import { join } from "node:path";
 
 /** 每个会话最多留这么多事件；超了丢最旧的，读取方会看到 `lagged`。 */
@@ -104,16 +108,22 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
   if (!host) {
     // 显式建 rpi 会话时不看全局开关：路由本身就是选择，开关只管默认去向。
     const paths = resolveRpiTransportPaths();
-    // 凭据桥：rpi 没有 key 会直接 exit 2，连握手都不给（实测），所以必须提前喂。
-    const credentials = buildRpiCredentialEnv({ authPath: join(getAgentDir(), "auth.json") });
+    /**
+     * rpi 与 pi 共用同一份配置：`RPI_CODING_AGENT_DIR` 指向 pi 的 agent 目录，
+     * 于是 rpi 读到的是同一份 auth.json / models.json / settings.json
+     * （实测 schema 一致，不需要格式转换）。
+     *
+     * 环境变量桥仍然并上：有些用户只在 shell 里 export key、没登录过 pi。
+     */
+    const agentDir = getAgentDir();
+    const credentials = buildRpiCredentialEnv({ authPath: join(agentDir, "auth.json") });
     host = createAgentRuntimeHost("rpi", {
       cwd: options.cwd,
       rpiBinaryPath: paths.binaryPath,
       rpiBridgePath: paths.bridgePath,
-      rpiJournalPath: paths.bridgePath
-        ? `${getAgentDir()}/rpi-sessions/${sessionId}.jsonl`
-        : null,
-      rpiEnv: { ...process.env, ...credentials.env },
+      rpiJournalPath: paths.bridgePath ? join(agentDir, "rpi-sessions", `${sessionId}.jsonl`) : null,
+      rpiSessionDir: join(agentDir, "rpi-sessions"),
+      rpiEnv: { ...process.env, ...buildRpiConfigEnv(agentDir), ...credentials.env },
     });
   }
 

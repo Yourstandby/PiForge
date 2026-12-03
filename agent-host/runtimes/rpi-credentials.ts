@@ -85,6 +85,20 @@ export function buildRpiCredentialEnv(options: BuildRpiCredentialEnvOptions): Rp
   return { env, providers, unmapped };
 }
 
+/**
+ * rpi 与 pi 共用同一份配置：`RPI_CODING_AGENT_DIR` 指向 pi 的 agent 目录，
+ * rpi 就读到那里面同样的 `auth.json` / `models.json` / `settings.json`。
+ *
+ * 实测（rpi 0.36.0）：只放一个 `{"openai":{"type":"api_key","key":"…"}}` 的
+ * auth.json，rpi 就能进 RPC 模式 —— schema 与 pi 完全一致，不需要转换格式。
+ *
+ * 下面那个按环境变量注入的桥仍然留着：有些用户只在 shell 里 export key，
+ * 没登录过 pi，这种情况 auth.json 是空的。
+ */
+export function buildRpiConfigEnv(piAgentDir: string): Record<string, string> {
+  return { RPI_CODING_AGENT_DIR: piAgentDir };
+}
+
 /** rpi 的常见"没凭据"退出信息 → 一句能照做的中文。 */
 export function describeRpiStartupFailure(message: string): string {
   if (/No API key|Provide credentials/i.test(message)) {

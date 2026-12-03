@@ -36,8 +36,10 @@ export interface AgentRuntimeFactoryOptions {
   rpiBridgePath?: string | null;
   /** 边件的事件落盘路径（JSONL）。 */
   rpiJournalPath?: string | null;
-  /** 注入给 rpi 子进程的环境变量（凭据桥见 rpi-credentials.ts）。 */
+  /** 注入给 rpi 子进程的环境变量（配置桥见 rpi-credentials.ts）。 */
   rpiEnv?: NodeJS.ProcessEnv;
+  /** rpi 的会话落盘目录；不给会写进 <cwd>/.rpi/sessions。 */
+  rpiSessionDir?: string | null;
   cwd: string;
 }
 
@@ -58,12 +60,14 @@ export function createAgentRuntimeHost(
       cwd: options.cwd,
       journalPath: options.rpiJournalPath ?? null,
       env: options.rpiEnv,
+      sessionDir: options.rpiSessionDir ?? null,
     });
   }
   return createDirectRpiRuntimeHost({
     binaryPath: options.rpiBinaryPath,
     cwd: options.cwd,
     env: options.rpiEnv,
+    sessionDir: options.rpiSessionDir ?? null,
   });
 }
 

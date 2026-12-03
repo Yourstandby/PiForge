@@ -20,7 +20,7 @@ import {
 } from "./agent-runtime.ts";
 import { RpiClient } from "./rpi-client.ts";
 import { RpiBridgeClient, type RpiBridgeClientOptions } from "./rpi-bridge-client.ts";
-import { RPI_PI_BASELINE, type RpiHandshake } from "./rpi-protocol.ts";
+import { RPI_PI_BASELINE, buildRpiModeArgs, type RpiHandshake } from "./rpi-protocol.ts";
 
 const RPI_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapability>([
   "prompt",
@@ -49,6 +49,8 @@ export interface RpiTransport {
 export function createDirectTransport(options: {
   binaryPath: string;
   args?: readonly string[];
+  /** 会话落盘目录（默认会被 rpi 写进项目里的 .rpi/sessions）。 */
+  sessionDir?: string | null;
   cwd: string;
   env?: NodeJS.ProcessEnv;
   readyTimeoutMs?: number;
@@ -56,7 +58,7 @@ export function createDirectTransport(options: {
 }): RpiTransport {
   const client = new RpiClient({
     command: options.binaryPath,
-    args: options.args,
+    args: options.args ?? buildRpiModeArgs({ sessionDir: options.sessionDir }),
     cwd: options.cwd,
     env: options.env,
     readyTimeoutMs: options.readyTimeoutMs,
