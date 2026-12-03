@@ -15,6 +15,8 @@ import { RpiEventMapper } from "./rpi-agent-events.ts";
 import { resolveRpiBinary, resolveRpiBridgeBinaryForHost } from "./runtimes/availability.ts";
 import type { RpiSessionView } from "../contract/domains/rpi.ts";
 import { getAgentDir } from "./agent-dir.ts";
+import { buildRpiCredentialEnv, describeRpiStartupFailure } from "./runtimes/rpi-credentials.ts";
+import { join } from "node:path";
 
 /** 每个会话最多留这么多事件；超了丢最旧的，读取方会看到 `lagged`。 */
 const EVENT_BUFFER_LIMIT = 2_000;
@@ -33,6 +35,8 @@ interface RpiSessionRecord {
   session: AgentRuntimeSession;
   /** 上游帧 → 桌面事件词汇的有状态映射（累加缓冲跟着会话走）。 */
   mapper: RpiEventMapper;
+  /** 已物化过的 entryId：`session_entry_committed` 只带 id，正文得回来取一次。 */
+  seenEntries: Set<string>;
   unsubscribe: () => void;
   events: BufferedEvent[];
   seq: number;
@@ -100,6 +104,8 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
   if (!host) {
     // 显式建 rpi 会话时不看全局开关：路由本身就是选择，开关只管默认去向。
     const paths = resolveRpiTransportPaths();
+    // 凭据桥：rpi 没有 key 会直接 exit 2，连握手都不给（实测），所以必须提前喂。
+    const credentials = buildRpiCredentialEnv({ authPath: join(getAgentDir(), "auth.json") });
     host = createAgentRuntimeHost("rpi", {
       cwd: options.cwd,
       rpiBinaryPath: paths.binaryPath,
@@ -107,10 +113,16 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
       rpiJournalPath: paths.bridgePath
         ? `${getAgentDir()}/rpi-sessions/${sessionId}.jsonl`
         : null,
+      rpiEnv: { ...process.env, ...credentials.env },
     });
   }
 
-  await host.start();
+  try {
+    await host.start();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new RpiSessionError("RUNTIME_UNAVAILABLE", describeRpiStartupFailure(message));
+  }
   const session = await host.createSession({ sessionId });
   const record: RpiSessionRecord = {
     sessionId,
@@ -120,16 +132,70 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
     host,
     session,
     mapper: new RpiEventMapper(),
+    seenEntries: new Set<string>(),
     unsubscribe: () => {},
     events: [],
     seq: 0,
     dropped: 0,
   };
   record.unsubscribe = session.onEvent((frame) => {
+    // running 由上游生命周期事件翻转：prompt 的响应只是"受理"。
+    if (frame.type === "agent_start") record.running = true;
+    if (frame.type === "agent_end") record.running = false;
+    if (frame.type === "session_entry_committed") void materializeCommittedEntry(record, frame);
     for (const event of record.mapper.push(frame)) pushEvent(record, event);
   });
   sessions.set(sessionId, record);
   return toView(record);
+}
+
+/**
+ * 把 `session_entry_committed` 变成一条可见消息。
+ *
+ * 这个帧只有 entryId/entryType，没有正文；正文要用 `get_messages` 回来取。
+ * 取不到就静默跳过 —— 流式帧（message_update）负责显示过程，这条只补"落库"。
+ */
+async function materializeCommittedEntry(
+  record: RpiSessionRecord,
+  frame: RpiEventFrame,
+): Promise<void> {
+  const entryId = typeof frame.entryId === "string" ? frame.entryId : null;
+  if (!entryId || record.seenEntries.has(entryId)) return;
+  record.seenEntries.add(entryId);
+  const fetchMessages = record.session.getMessages;
+  if (!fetchMessages) return;
+  try {
+    const page = await fetchMessages.call(record.session, 50);
+    const message = lastMessageOf(page);
+    if (message) pushEvent(record, { type: "message_end", message, entryId });
+  } catch {
+    // 会话可能已经关掉：这条消息就只留在流里，不阻塞后续事件。
+  }
+}
+
+/** 从 get_messages 的几种返回形状里取最后一条消息。 */
+function lastMessageOf(page: unknown): Record<string, unknown> | null {
+  const pick = (candidate: unknown): Record<string, unknown> | null => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+    const record = candidate as Record<string, unknown>;
+    return typeof record.kind === "string" || typeof record.role === "string" ? record : null;
+  };
+  if (Array.isArray(page)) {
+    for (let index = page.length - 1; index >= 0; index -= 1) {
+      const found = pick(page[index]);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!page || typeof page !== "object") return null;
+  const record = page as Record<string, unknown>;
+  if (Array.isArray(record.messages)) {
+    for (let index = record.messages.length - 1; index >= 0; index -= 1) {
+      const found = pick(record.messages[index]);
+      if (found) return found;
+    }
+  }
+  return pick(record.message) ?? pick(record);
 }
 
 function require(sessionId: string): RpiSessionRecord {
@@ -144,15 +210,15 @@ export async function sendRpiMessage(sessionId: string, text: string): Promise<{
   const record = require(sessionId);
   if (!text.trim()) throw new RpiSessionError("NOT_WIRED", "消息为空");
   record.running = true;
-  // 前端靠 agent_start 进入 running 阶段：必须在 prompt 之前就发出去，
-  // 否则第一段增量会落在一个还没开始的流上。
   for (const event of record.mapper.begin()) pushEvent(record, event);
   try {
+    // 实测上游对 prompt 只回 `{accepted:true}`：这是**受理**，不是跑完。
+    // 所以这里不能收尾 —— running 要等上游的 agent_end 事件来关。
     await record.session.sendPrompt(text);
-  } finally {
-    // 无论成功失败都要收尾：卡在 running 的界面比报错更难查。
-    for (const event of record.mapper.settle()) pushEvent(record, event);
+  } catch (error) {
     record.running = false;
+    for (const event of record.mapper.settle()) pushEvent(record, event);
+    throw error;
   }
   return { ok: true };
 }

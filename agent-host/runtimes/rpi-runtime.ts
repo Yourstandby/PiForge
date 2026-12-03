@@ -34,9 +34,12 @@ const RPI_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapabili
  */
 export interface RpiTransport {
   start(): Promise<void>;
+  /** 上游对 prompt 只回 `{accepted:true}`：这是**受理**，不是跑完。 */
   send(text: string): Promise<void>;
   abort(): Promise<void>;
   getState(): Promise<unknown>;
+  /** 已提交的消息（`session_entry_committed` 只有 entryId，正文得回来取）。 */
+  getMessages(limit?: number): Promise<unknown>;
   onEvent(listener: (event: AgentRuntimeEvent) => void): () => void;
   stop(): Promise<void>;
   readonly handshake: RpiHandshake | null;
@@ -68,6 +71,8 @@ export function createDirectTransport(options: {
       await client.request("abort");
     },
     getState: () => client.request("get_state"),
+    getMessages: (limit?: number) =>
+      client.request("get_messages", typeof limit === "number" ? { limit } : {}),
     onEvent: (listener) => client.onEvent((frame) => listener(frame)),
     stop: () => client.stop(),
     get handshake() {
@@ -88,6 +93,8 @@ export function createBridgeTransport(options: RpiBridgeClientOptions): RpiTrans
       await client.request("abort");
     },
     getState: () => client.request("state"),
+    getMessages: (limit?: number) =>
+      client.request("get_messages", typeof limit === "number" ? { limit } : {}),
     onEvent: (listener) => client.onEvent((frame) => listener(frame)),
     stop: () => client.stop(),
     get handshake() {
@@ -140,6 +147,10 @@ class RpiRuntimeSession implements AgentRuntimeSession {
 
   onEvent(listener: (event: AgentRuntimeEvent) => void): () => void {
     return this.transport.onEvent(listener);
+  }
+
+  getMessages(limit?: number): Promise<unknown> {
+    return this.transport.getMessages(limit);
   }
 
   async dispose(): Promise<void> {

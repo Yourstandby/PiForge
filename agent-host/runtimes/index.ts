@@ -36,6 +36,8 @@ export interface AgentRuntimeFactoryOptions {
   rpiBridgePath?: string | null;
   /** 边件的事件落盘路径（JSONL）。 */
   rpiJournalPath?: string | null;
+  /** 注入给 rpi 子进程的环境变量（凭据桥见 rpi-credentials.ts）。 */
+  rpiEnv?: NodeJS.ProcessEnv;
   cwd: string;
 }
 
@@ -55,9 +57,14 @@ export function createAgentRuntimeHost(
       rpiPath: options.rpiBinaryPath,
       cwd: options.cwd,
       journalPath: options.rpiJournalPath ?? null,
+      env: options.rpiEnv,
     });
   }
-  return createDirectRpiRuntimeHost({ binaryPath: options.rpiBinaryPath, cwd: options.cwd });
+  return createDirectRpiRuntimeHost({
+    binaryPath: options.rpiBinaryPath,
+    cwd: options.cwd,
+    env: options.rpiEnv,
+  });
 }
 
 /** 已在纯数据层定义（rpc-manager 也用它，不必拖上进程模块），这里只转出。 */

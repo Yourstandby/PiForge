@@ -31,11 +31,16 @@ function fakeHost(): {
     sdk: null,
     sendPrompt: async (text: string) => {
       sent.push(text);
-      // 真实上游在 prompt 请求**进行中**就推增量，响应最后才回来。
-      // 假 host 照这个顺序发，才能测出 agent_start → update → agent_end 的顺序。
+      // 实测上游：prompt 只回 accepted，生命周期与增量都是之后的事件。
+      for (const listener of listeners) listener({ type: "agent_start" });
       for (const listener of listeners) {
-        listener({ type: "message_update", eventType: "text_delta", delta: "hi" });
+        listener({
+          type: "message_update",
+          message: { kind: "assistant", content: [{ type: "text", text: "hi" }] },
+          eventType: "text_delta",
+        });
       }
+      for (const listener of listeners) listener({ type: "agent_end" });
     },
     abort: async () => {
       state.aborts += 1;
@@ -91,14 +96,13 @@ test("注册表：建会话 → 发消息 → 事件按 seq 续读 → 关闭", 
   assert.deepEqual(fake.sent, ["你好"]);
 
   const first = readRpiEvents("s1", 0);
-  // 一条 send 的顺序：agent_start → message_update → message_end → agent_end。
-  // message_end 是紧凑增量模式下替上游补的收尾（见 rpi-agent-events.ts）。
+  // 一条 send 的顺序完全由上游事件决定：agent_start → message_update → agent_end。
   assert.deepEqual(
     first.events.map((entry) => entry.event.type),
-    ["agent_start", "message_update", "message_end", "agent_end"],
+    ["agent_start", "message_update", "agent_end"],
   );
   const update = first.events[1]!.event;
-  assert.equal(update.degraded, true);
+  assert.equal(update.degraded, undefined);
   assert.deepEqual((update.message as { content: unknown[] }).content, [{ type: "text", text: "hi" }]);
   assert.equal(first.lagged, false);
 

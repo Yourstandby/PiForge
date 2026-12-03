@@ -15,10 +15,14 @@ const SNAPSHOT_UPDATE = {
   delta: "你好",
 };
 
-test("begin 先发 agent_start，前端才能进入 running 阶段", () => {
+test("begin 不伪造 agent_start：上游自己会发，补一条就是两条", () => {
   const mapper = new RpiEventMapper({ now: () => 1 });
-  assert.deepEqual(mapper.begin(), [{ type: "agent_start" }]);
+  assert.deepEqual(mapper.begin(), []);
+  // 生命周期由上游事件翻转。
+  assert.deepEqual(mapper.push({ type: "agent_start" }), [{ type: "agent_start" }]);
   assert.equal(mapper.isRunning, true);
+  assert.deepEqual(mapper.push({ type: "agent_end" }), [{ type: "agent_end" }]);
+  assert.equal(mapper.isRunning, false);
 });
 
 test("快照模式：message_update 的 message 原样走过去，不做二次解释", () => {
@@ -42,19 +46,20 @@ test("紧凑增量模式：没有 message 就自己累加，并标注 degraded",
   ]);
   // 非文本增量（thinking、tool 参数）不该被塞进正文。
   assert.deepEqual(mapper.push({ type: "message_update", eventType: "thinking_delta", delta: "…" }), []);
+  // 收尾只兜底：compact-deltas 模式下把累加文本补成一条 update，不伪造 agent_end。
   const settled = mapper.settle();
-  assert.deepEqual(settled.map((event) => event.type), ["message_end", "agent_end"]);
+  assert.deepEqual(settled.map((event) => event.type), ["message_update"]);
+  assert.equal(settled[0]!.degraded, true);
   assert.deepEqual((settled[0]!.message as { content: unknown[] }).content, [
     { type: "text", text: "你好" },
   ]);
 });
 
-test("快照模式的 settle 只收阶段，不补造 message_end", () => {
+test("快照模式的 settle 什么都不补：正文已经由 update 交付过", () => {
   const mapper = new RpiEventMapper({ now: () => 1 });
   mapper.begin();
   mapper.push(SNAPSHOT_UPDATE);
-  assert.deepEqual(mapper.settle().map((event) => event.type), ["agent_end"]);
-  assert.equal(mapper.isRunning, false);
+  assert.deepEqual(mapper.settle(), []);
 });
 
 test("session_entry_committed 认 entry/message 两种嵌套，映射成 message_end", () => {

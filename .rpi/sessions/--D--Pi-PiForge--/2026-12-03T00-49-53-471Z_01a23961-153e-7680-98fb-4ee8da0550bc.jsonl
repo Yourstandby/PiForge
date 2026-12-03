@@ -1,0 +1,4 @@
+{"kind":"header","version":4,"id":"01a23961-153e-7680-98fb-4ee8da0550bc","createdAt":1796258993471,"cwd":"D:\\Pi\\PiForge","progressFormat":"assistant-progress-v1"}
+{"kind":"record","type":"operation_started","id":"01a23961-1552-71c1-82ad-3165ca3c1256","seq":1,"lane":"main","timestamp":1796258993490,"sourceLeafId":null,"intent":{"kind":"run","originalPrompt":[{"kind":"user","role":"user","content":"say hi","timestamp":1796258993490}],"initialMessages":[]}}
+{"kind":"entry","lane":"main","type":"message","id":"01a23961-1552-71c1-82ad-317a76d08a0f","seq":2,"parentId":null,"timestamp":1796258993490,"message":{"kind":"user","role":"user","content":"say hi","timestamp":1796258993490}}
+{"kind":"record","type":"assistant_frame","id":"01a23961-1556-7713-ab75-11550e538ec7","seq":3,"lane":"main","timestamp":1796258993495,"runId":"01a23961-1552-71c1-82ad-3165ca3c1256","streamIndex":0,"op":"commit_stream","frame":{"entryId":"01a23961-1556-7713-ab75-114319b0e2ee"}}

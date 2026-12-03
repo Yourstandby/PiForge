@@ -11,8 +11,15 @@
  * 把语义一个个抄进来只会让这份文件变成第二份 protocol.rs。
  */
 
-/** 让 rpi 进 RPC 模式：`rpi --mode rpc`。 */
-export const RPI_MODE_RPC_ARGS = ["--mode", "rpc"] as const;
+/**
+ * 起 rpi 的 RPC 模式。
+ *
+ * 实测（rpi 0.36.0）：`--rpc-message-updates` 默认是 `compact-deltas`，帧里只有
+ * `delta`；`snapshot`（上游叫 legacy）才带完整 message。我们要的是后者 ——
+ * 前端 reducer 吃的就是完整消息，让客户端自己累加等于在 TS 里重写一遍上游的拼装，
+ * 而且一旦丢帧就永久错位。
+ */
+export const RPI_MODE_RPC_ARGS = ["--rpc-message-updates", "snapshot", "--mode", "rpc"] as const;
 
 /** 上游 protocol.rs 的 `PI_BASELINE`；对不上就是上游改了协议，排障时先看这个。 */
 export const RPI_PI_BASELINE = "1.2.0";

@@ -39,12 +39,17 @@ export class RpiEventMapper {
     return this.running;
   }
 
-  /** prompt 发出前调用：让前端进入 running 阶段。 */
+  /**
+   * prompt 发出前调用：只重置缓冲。
+   *
+   * **不伪造 agent_start** —— 实测 rpi 自己会发（`agent_start`/`turn_start`），
+   * 我们再补一条就成了两条。上游的 `agent_start` 走 push() 原样透传，
+   * reducer 一样能进 running 阶段。
+   */
   begin(): MappedAgentEvent[] {
     this.deltaBuffer = "";
     this.sawDeltaOnlyStream = false;
-    this.running = true;
-    return [{ type: "agent_start" }];
+    return [];
   }
 
   /** 一条上游帧可能产出 0 或 1 个事件；认不出的原样透传，交给前端忽略。 */
@@ -83,6 +88,16 @@ export class RpiEventMapper {
       return [{ type: "message_end", message: committed }];
     }
 
+    if (frame.type === "agent_start") {
+      this.running = true;
+      return [frame];
+    }
+
+    if (frame.type === "agent_end") {
+      this.running = false;
+      return [frame];
+    }
+
     if (frame.type === "error") {
       const message =
         typeof frame.message === "string"
@@ -96,14 +111,18 @@ export class RpiEventMapper {
     return [frame];
   }
 
-  /** prompt 响应回来之后调用；无论上面有没有流式消息，都要把阶段收干净。 */
+  /**
+   * 一轮结束时的收尾。`agent_end` 由上游发（push 透传），这里只做兜底：
+   * 万一跑在 compact-deltas 模式下、且上游没给 message_end，就把累加的文本
+   * 作为一条 message_update 抛出去，免得用户看到的是空回复。
+   */
   settle(): MappedAgentEvent[] {
     this.running = false;
     const events: MappedAgentEvent[] = [];
-    if (this.sawDeltaOnlyStream) {
-      // 紧凑增量模式下没有 message_end 帧，替上游补一条收尾。
+    if (this.sawDeltaOnlyStream && this.deltaBuffer) {
       events.push({
-        type: "message_end",
+        type: "message_update",
+        degraded: true,
         message: {
           kind: "assistant",
           content: [{ type: "text", text: this.deltaBuffer }],
@@ -113,7 +132,6 @@ export class RpiEventMapper {
     }
     this.deltaBuffer = "";
     this.sawDeltaOnlyStream = false;
-    events.push({ type: "agent_end" });
     return events;
   }
 }

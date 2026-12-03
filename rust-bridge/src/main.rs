@@ -99,7 +99,10 @@ fn main() {
 fn run(options: Options) -> Result<(), String> {
     let mut command = Command::new(&options.rpi);
     command.args(&options.extra_args);
-    command.arg("--mode").arg("rpc");
+    // snapshot 模式：message_update 帧带完整 message（实测 rpi 0.36.0 默认是
+    // compact-deltas，只有 delta）。前端 reducer 吃的是完整消息，让 TS 侧
+    // 自己累加等于重写一遍上游拼装，丢一帧就永久错位。
+    command.args(["--rpc-message-updates", "snapshot", "--mode", "rpc"]);
     if let Some(cwd) = &options.cwd {
         command.current_dir(cwd);
     }

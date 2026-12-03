@@ -33,6 +33,11 @@ export interface AgentRuntimeSession {
   abort(): Promise<void>;
   /** 返回退订函数。 */
   onEvent(listener: (event: AgentRuntimeEvent) => void): () => void;
+  /**
+   * 可选：拉取已提交的消息。rpi 的 `session_entry_committed` 只带 entryId，
+   * 正文要回来取；pi 的会话对象自带历史，这条留空。
+   */
+  getMessages?(limit?: number): Promise<unknown>;
   dispose(): Promise<void>;
 }
 
