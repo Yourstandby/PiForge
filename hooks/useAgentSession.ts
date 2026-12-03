@@ -12,7 +12,7 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
-import { useTabAgentRuntime } from "./useTabAgentRuntime.ts";
+import { useDefaultAgentRuntime, useTabAgentRuntime } from "./useTabAgentRuntime.ts";
 import { openRpiEventStream } from "./agent-session/rpi-session-api.ts";
 import {
   applyPlanCall,
@@ -170,8 +170,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentRuntime: agentRuntimeProp,
   } = opts;
 
-  // 标签级选择优先；没选过就是 pi（引入 rpi 之前的行为）。
-  const [tabAgentRuntime] = useTabAgentRuntime(session?.id ?? null);
+  // 标签级选择优先，没选过就跟随设置页的全局默认，再没有就是 pi。
+  const defaultAgentRuntime = useDefaultAgentRuntime();
+  const [tabAgentRuntime] = useTabAgentRuntime(session?.id ?? null, defaultAgentRuntime);
   const agentRuntime = agentRuntimeProp ?? tabAgentRuntime;
 
   const isNew = session === null && newSessionCwd !== null;

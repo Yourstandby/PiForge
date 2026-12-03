@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   forgetTabAgentRuntime,
+  getCachedDefaultAgentRuntime,
   getTabAgentRuntime,
+  loadDefaultAgentRuntime,
+  resetDefaultAgentRuntimeCache,
   resetTabAgentRuntimes,
   setTabAgentRuntime,
 } from "./useTabAgentRuntime.ts";
@@ -29,6 +32,32 @@ test("关标签丢弃，不留残值给同名的下一条标签", () => {
   setTabAgentRuntime("tab-1", "rpi");
   forgetTabAgentRuntime("tab-1");
   assert.equal(getTabAgentRuntime("tab-1"), "pi");
+});
+
+test("全局默认值：读一次 /api/runtimes 并缓存，脏值不认", async () => {
+  resetDefaultAgentRuntimeCache();
+  assert.equal(getCachedDefaultAgentRuntime(), "pi");
+
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls += 1;
+    return { ok: true, json: async () => ({ selected: "rpi" }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  assert.equal(await loadDefaultAgentRuntime({ fetchImpl }), "rpi");
+  // 第二次直接吃缓存，不再打 RPC。
+  assert.equal(await loadDefaultAgentRuntime({ fetchImpl }), "rpi");
+  assert.equal(calls, 1);
+
+  resetDefaultAgentRuntimeCache();
+  const dirty = (async () =>
+    ({ ok: true, json: async () => ({ selected: "rust" }) }) as unknown as Response) as unknown as typeof fetch;
+  assert.equal(await loadDefaultAgentRuntime({ fetchImpl: dirty }), "pi");
+
+  resetDefaultAgentRuntimeCache();
+  const offline = (async () => {
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  assert.equal(await loadDefaultAgentRuntime({ fetchImpl: offline }), "pi");
 });
 
 test("重复设置同一个值不制造多余通知", () => {

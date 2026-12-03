@@ -9,8 +9,8 @@
  * 标签没单独选过就跟随它，选过就以标签为准 —— 这样"改全局设置"仍然有意义，
  * 又不会把用户在某个标签上的选择冲掉。
  */
-import { useCallback, useSyncExternalStore } from "react";
-import { DEFAULT_AGENT_RUNTIME, type AgentRuntimeId } from "../lib/agent-runtimes.ts";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { DEFAULT_AGENT_RUNTIME, isAgentRuntimeId, type AgentRuntimeId } from "../lib/agent-runtimes.ts";
 
 const state = new Map<string, AgentRuntimeId>();
 const listeners = new Set<() => void>();
@@ -44,6 +44,53 @@ export function resetTabAgentRuntimes(): void {
   if (state.size === 0) return;
   state.clear();
   emit();
+}
+
+/**
+ * 设置页那个全局默认值（desktop-settings 的 `agentRuntime`）。
+ *
+ * 模块级缓存：一个窗口里只问一次 Host，切标签不重复打 RPC；读失败就保持
+ * "pi"，不把网络抖动变成"底座悄悄变了"。
+ */
+let cachedDefault: AgentRuntimeId | null = null;
+
+export function getCachedDefaultAgentRuntime(): AgentRuntimeId {
+  return cachedDefault ?? DEFAULT_AGENT_RUNTIME;
+}
+
+export async function loadDefaultAgentRuntime(
+  deps: { fetchImpl?: typeof fetch } = {},
+): Promise<AgentRuntimeId> {
+  if (cachedDefault) return cachedDefault;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl("/api/runtimes");
+    if (!response.ok) return getCachedDefaultAgentRuntime();
+    const payload = (await response.json()) as { selected?: unknown };
+    if (isAgentRuntimeId(payload.selected)) cachedDefault = payload.selected;
+  } catch {
+    // 离线 / Host 未就绪：保持默认。
+  }
+  return getCachedDefaultAgentRuntime();
+}
+
+export function resetDefaultAgentRuntimeCache(): void {
+  cachedDefault = null;
+}
+
+/** 设置页的默认值 → React 状态。 */
+export function useDefaultAgentRuntime(): AgentRuntimeId {
+  const [defaultRuntime, setDefaultRuntime] = useState<AgentRuntimeId>(getCachedDefaultAgentRuntime);
+  useEffect(() => {
+    let cancelled = false;
+    void loadDefaultAgentRuntime().then((runtime) => {
+      if (!cancelled) setDefaultRuntime(runtime);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return defaultRuntime;
 }
 
 function subscribe(listener: () => void): () => void {
