@@ -81,7 +81,9 @@ import { compactionSummaryInstructions } from "./compaction-plan.ts";
 import { compactSkipReason, compactSkipReasonFromError } from "./compaction-gate.ts";
 import { describeContextBudget } from "./context-budget.ts";
 import { auxToolAvailability } from "./aux-models.ts";
-import { loadDesktopMcpConfig } from "../lib/mcp-config.ts";
+import { loadDesktopMcpConfig, readMcpConfig } from "../lib/mcp-config.ts";
+import { desktopRustCoreGuidanceInlineExtension } from "./desktop-rust-core-guidance-extension.ts";
+import { hasCoreMcpServer } from "./mcp-defaults.ts";
 import { findLastAgentMode } from "./agent-mode-persistence.ts";
 import { applyPendingSessionLeaf } from "./session-branch-state.ts";
 import {
@@ -1584,6 +1586,19 @@ export async function startRpcSession(
         // 多会话协作协议：先看 git / 每步提交 / 见到署名先 diff / 独立活走 worktree。
         desktopCollabGuidanceInlineExtension({
           enabled: () => modeRef.promptAddons?.collab !== false,
+        }),
+        /**
+         * 重活优先用 Rust 侧件（search_text / list_files / repo_stats）。
+         * 只在侧件真的配好时才注入：没装却教模型去调，只会换来一串「工具不存在」。
+         */
+        desktopRustCoreGuidanceInlineExtension({
+          enabled: () => {
+            try {
+              return hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+            } catch {
+              return false;
+            }
+          },
         }),
         desktopBrowserInlineExtension(),
         desktopTerminalInlineExtension({ getCwd: () => cwd }),

@@ -52,6 +52,7 @@ import {
   sendRpiMessage,
 } from "./rpi-sessions.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
+import { ensureRecommendedMcpServer } from "./mcp-defaults.ts";
 import { isCodemodeMaxWorkers, isCodemodeMode } from "../lib/desktop-settings.ts";
 import { applyCodemodeWorkerPool, formatCodemodeWorkerPoolLine } from "./codemode-worker-pool.ts";
 import {
@@ -2924,6 +2925,14 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
     } catch (error) {
       log(`pi settings defaults failed: ${errorText(error)}`);
+    }
+    // Rust 侧件的 MCP 条目：同样只补一次（用户删掉就不再塞回去）。
+    try {
+      const mcp = ensureRecommendedMcpServer(getAgentDir(), { projectRoot: process.cwd() });
+      if (mcp.written) log(`mcp defaults applied: piforge-core → ${mcp.binaryPath}`);
+      else if (mcp.skipped === "no-binary") log("mcp defaults skipped: piforge-core binary not found");
+    } catch (error) {
+      log(`mcp defaults failed: ${errorText(error)}`);
     }
     prepareEndpoint(options.endpoint);
     hostPhase("config.sync");
