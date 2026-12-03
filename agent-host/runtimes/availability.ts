@@ -1,8 +1,8 @@
 /**
  * 找 rpi 二进制、探它的版本。
  *
- * 优先级：显式环境变量 > 打包后的 resources 目录 > PATH。找不到不算错误 ——
- * 装不装 rpi 是用户的自由，设置页只需要把选项置灰。
+ * 优先级：显式环境变量 > 打包后的 resources 目录 > 开发态 build/ 产物 > PATH。
+ * 找不到不算错误 —— 装不装 rpi 是用户的自由，设置页只需要把选项置灰。
  *
  * 所有探测都是**有上限**的：`--version` 卡住的二进制不能把设置页一起挂住。
  */
@@ -18,6 +18,13 @@ const ENV_KEYS = ["PI_RPI_BINARY", "RPI_BINARY_PATH"] as const;
 /** 打包后随包附带的目录（electron-builder extraResources）。 */
 const RESOURCE_SUBDIRS = ["rpi", join("bin", "rpi")];
 
+/** 开发态从 cwd 往上找仓库根的最大层数（Host 的 cwd 可能是子目录）。 */
+const DEV_WALK_DEPTH = 5;
+
+/** 开发态产物目录（相对仓库根）：`npm run build:rpi` / `cargo build --release` 的输出。 */
+const DEV_RPI_SUBDIRS = [join("build", "rpi")];
+const DEV_BRIDGE_SUBDIRS = [join("build", "runtime-bridge"), join("rust-bridge", "target", "release")];
+
 /** resources 根最多探这么多层，避免把整条盘符路径都拼一遍。 */
 const MAX_ROOT_CANDIDATES = 4;
 
@@ -29,12 +36,44 @@ export interface RpiResolveOptions {
   resourcesPath?: string | null;
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
+  /** 开发态扫描的起点（默认 process.cwd()）；测试用。 */
+  cwd?: string;
   /** 覆盖 `process.execPath`（测试用）：打包后它的同级 resources/ 就是 rpi 的家。 */
   execPath?: string;
 }
 
 function binaryNames(platform: NodeJS.Platform): string[] {
   return platform === "win32" ? ["rpi.exe", "rpi"] : ["rpi"];
+}
+
+/**
+ * 开发态候选：从起点往上逐级找 `<repo>/<subdir>/<name>`。
+ *
+ * 为什么需要这条：`npm run dev:electron` 下 `process.resourcesPath` 是
+ * `node_modules/electron/dist/resources`（里面只有 default_app.asar），
+ * 又没有设 `PI_RPI_BINARY`，于是三条既有路径全断 —— 明明
+ * `build/rpi/rpi.exe` 就在仓库里，设置页却显示「未安装」。
+ */
+export function devBinaryCandidates(
+  names: readonly string[],
+  subdirs: readonly string[],
+  start: string,
+  exists: (path: string) => boolean = existsSync,
+): string[] {
+  const found: string[] = [];
+  let dir = start;
+  for (let depth = 0; depth <= DEV_WALK_DEPTH; depth += 1) {
+    for (const subdir of subdirs) {
+      for (const name of names) {
+        const candidate = join(dir, subdir, name);
+        if (!found.includes(candidate) && exists(candidate)) found.push(candidate);
+      }
+    }
+    const parent = dirname(dir);
+    if (!parent || parent === dir) break;
+    dir = parent;
+  }
+  return found;
 }
 
 /** 在 PATH 里按顺序找；纯函数，测试不用碰真实文件系统。 */
@@ -110,6 +149,15 @@ export function resolveRpiBinaryCandidates(options: RpiResolveOptions = {}): str
       }
     }
   }
+  // 开发态：仓库里的 build/rpi 产物（不依赖任何环境变量注入）。
+  for (const candidate of devBinaryCandidates(
+    binaryNames(platform),
+    DEV_RPI_SUBDIRS,
+    options.cwd ?? process.cwd(),
+    exists,
+  )) {
+    push(candidate);
+  }
   for (const name of binaryNames(platform)) {
     push(findOnPath(name, env.PATH ?? env.Path, platform, exists));
   }
@@ -138,6 +186,14 @@ export function resolveBridgeBinaryCandidates(options: RpiResolveOptions = {}): 
   for (const root of resolveResourceRoots(options)) {
     for (const name of names) push(join(root, "runtime-bridge", name));
   }
+  for (const candidate of devBinaryCandidates(
+    names,
+    DEV_BRIDGE_SUBDIRS,
+    options.cwd ?? process.cwd(),
+    exists,
+  )) {
+    push(candidate);
+  }
   for (const name of names) push(findOnPath(name, env.PATH ?? env.Path, platform, exists));
   return found;
 }
@@ -150,8 +206,12 @@ export function resolveRpiBridgeBinary(options: RpiResolveOptions = {}): string 
  * Host 进程里的默认查找：打包后靠 `PIFORGE_RESOURCES_PATH`（Electron 主进程注入），
  * 开发时靠 cargo 的 target/release 或 PATH。
  */
-export function resolveRpiBridgeBinaryForHost(env: Record<string, string | undefined> = process.env): string | null {
+export function resolveRpiBridgeBinaryForHost(
+  env: Record<string, string | undefined> = process.env,
+  options: RpiResolveOptions = {},
+): string | null {
   return resolveRpiBridgeBinary({
+    ...options,
     env,
     resourcesPath: env.PIFORGE_RESOURCES_PATH?.trim() || null,
   });
