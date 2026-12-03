@@ -24,9 +24,14 @@ if (probe.error || probe.status !== 0) {
   process.exit(0);
 }
 
+/**
+ * 显式 --target-dir：本机的 CARGO_TARGET_DIR 可能被全局改到别处（实测就指到了
+ * AppData 下），而 extraResources 是按 rust-bridge/target/release 取的 —— 不钉死
+ * 路径的后果是"编译成功了，但打包拿到空目录"。
+ */
 const build = spawnSync(
   "cargo",
-  ["build", "--release", "--offline", "--manifest-path", manifest],
+  ["build", "--release", "--offline", "--target-dir", "rust-bridge/target", "--manifest-path", manifest],
   { stdio: "inherit", shell: process.platform === "win32" },
 );
 if (build.status !== 0) {

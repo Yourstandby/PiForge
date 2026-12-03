@@ -24,7 +24,8 @@ Electron 本体（exe 239 MB + 运行时 DLL/数据 ~60 MB）就已经 ≈ 300 M
    - 依据：`host.mjs` 是 `packages:"bundle"` 产物，纯 JS 依赖全部内联；只有"按路径读文件"的依赖必须留在磁盘上。
    - ⚠️ 曾经试过整棵删除：结果 Host 起得来、RPC 全通，一跑 codemode 就 `Cannot find module 'quickjs-wasi/quickjs.wasm'`。`smoke-packaged-layout.mjs` 现在断言这三项必须存在，并反向断言 `next` 必须缺席。
 2. **locales 裁剪**：`electronLanguages: [en-US, zh-CN]`（55 个语言包 → 2 个）。
-3. **可选 GPU 裁剪**：`PIFORGE_SLIM_GPU=1 npm run pack`（`scripts/after-pack-slim.mjs`）去掉上面那 32 MB，代价是 WebGPU/DirectML 不可用。默认**不删**——打包产物要和开发一致。
+3. **可选 GPU 裁剪**：`PIFORGE_SLIM_GPU=1 npm run pack`（`scripts/after-pack-slim.mjs`）去掉 `dxcompiler.dll` + `dxil.dll`（约 27 MB），代价是 WebGPU/DirectML 不可用；`d3dcompiler_47.dll` **特意保留**（ANGLE 的 D3D11 着色器编译要用）。默认**不删**——打包产物要和开发一致。
+   PowerShell：`$env:PIFORGE_SLIM_GPU=1; npm run pack`；bash：`PIFORGE_SLIM_GPU=1 npm run pack`。
 
 ## 实测效果（在**副本**上验证，不动正在运行的安装目录）
 
@@ -34,8 +35,19 @@ Electron 本体（exe 239 MB + 运行时 DLL/数据 ~60 MB）就已经 ≈ 300 M
 | 配置 | unpacked | 相对基线 |
 | --- | --- | --- |
 | 基线 | 460 MB | — |
-| 白名单裁剪（默认，已接进 pack/dist） | **354 MB**（实测） | −23% |
-| 再加 `PIFORGE_SLIM_GPU=1` | ≈ 322 MB（−32 MB 的三份 GPU 编译库） | −30% |
+| 白名单裁剪（默认，已接进 pack/dist） | **354–357 MB**（实测，含 Rust 侧件与边件） | −23% |
+| 再加 `PIFORGE_SLIM_GPU=1` | ≈ 330 MB（−27 MB 的 D3D12/DirectML 编译链） | −28% |
+
+### 完整打包实测（输出目录指向 D:/Pi/tools/pack-out）
+
+| 产物 | 体积 |
+| --- | --- |
+| `win-unpacked` | **357 MB** |
+| `PiForge-0.12.5-win-x64.zip` | **140.5 MB** |
+| **`PiForge-Setup-0.12.5.exe`（NSIS 安装包）** | **101.4 MB** |
+
+基线没留安装包产物，按 357→140.5 MB（39%）的压缩比估算：未裁剪时约 165 MB，
+即这次裁掉的是安装包体积的约 **39%**；要精确基线得再完整构建一次未裁剪版本。
 
 验证结果：`smoke-packaged-layout: PASS`（app.asar 68 个文件 SHA256 全过、静态直出资源齐全、
 `quickjs-wasi/quickjs.wasm` 在、`next` 已缺席）；副本里的 Host 能启动到 listen，
