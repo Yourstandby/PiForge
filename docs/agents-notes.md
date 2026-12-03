@@ -67,3 +67,21 @@ GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
   node --test --test-force-exit --test-concurrency=1 scripts/session-checkpoint.test.mjs
 ```
 
+
+## 打包：app.asar 被改写的真凶
+
+症状：打包出来的应用双击没反应，Electron 在 `main.js` 第一行之前就退出，不弹窗、不写
+`logs/main.log`，只能从 `smoke-packaged-layout` 的 asar SHA256 校验看出「内容被改写」。
+
+真凶是**端点加密**：本机端点保护会在写盘 10–20 秒后把大 `.png` 原地加密（加
+`%TSD-Header-###%` 头、按 4096 字节对齐），而 asar 是「先 crawl/stat、后读内容」——
+`build/icon.png` 在两者之间被加密，归档就整体错位（实测 2026-12-01 偏移 22204 字节、
+2026-12-03 偏移 4480 字节）。
+
+对策：
+- `win.files` / `mac.files` 显式排除 `build/icon.png`（win 读 icon.ico、mac 读 icon.icns、
+  只有 linux 要 png）；
+- `packaged-asar-integrity` 额外校验图标魔数，哈希自洽的密文也要红；
+- `scripts/lib/pack-lock.mjs` 给 `release/` 加互斥锁并清 unpacked 目录，所有打包入口
+  统一经 `scripts/build-installer.mjs`；
+- 别在 electron-builder 跑完前中断，也别并发往 `release/` 写。
