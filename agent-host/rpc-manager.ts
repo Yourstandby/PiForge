@@ -26,6 +26,7 @@ import { ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { desktopApprovalInlineExtension, type AgentModeRef } from "./desktop-approval-extension.ts";
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
+
 import { resolveContextFilesEnabled, resolveHandoffEnabled } from "../lib/project-settings.ts";
 import { buildHandoffBlock } from "../lib/handoff.ts";
 import { desktopRuntimeTools } from "./desktop-runtime-tools.ts";
@@ -80,7 +81,9 @@ import { compactionSummaryInstructions } from "./compaction-plan.ts";
 import { compactSkipReason, compactSkipReasonFromError } from "./compaction-gate.ts";
 import { describeContextBudget } from "./context-budget.ts";
 import { auxToolAvailability } from "./aux-models.ts";
-import { loadDesktopMcpConfig } from "../lib/mcp-config.ts";
+import { loadDesktopMcpConfig, readMcpConfig } from "../lib/mcp-config.ts";
+import { desktopRustCoreGuidanceInlineExtension } from "./desktop-rust-core-guidance-extension.ts";
+import { hasCoreMcpServer } from "./mcp-defaults.ts";
 import { findLastAgentMode } from "./agent-mode-persistence.ts";
 import { applyPendingSessionLeaf } from "./session-branch-state.ts";
 import {
@@ -1448,6 +1451,13 @@ export async function startRpcSession(
     const agentDir = getAgentDir();
     const desktop = readDesktopSettings(agentDir);
     /**
+     * 这里只负责 pi 底座。rpi 有自己的一条链路（`/api/rpi/sessions/*` →
+     * `agent-host/rpi-sessions.ts`），发送侧按标签的底座选择走哪一条
+     * （见 `use-session-commands.ts` 的 agentRuntime 分支）。
+     *
+     * 所以不要再在这里加"设置选了 rpi 就抛错"的闸门：打开一个已有 pi 会话
+     * 是完全正常的，全局设置只是**新会话的默认值**，不是把存量会话锁死。
+     */    /**
      * 按需域：环境变量 > 设置项 `onDemandDomains` > 默认（shell）。
      * 解析结果写进 domain-tools 的运行期状态，声明/合成/棘轮都用同一份。
      */
@@ -1576,6 +1586,19 @@ export async function startRpcSession(
         // 多会话协作协议：先看 git / 每步提交 / 见到署名先 diff / 独立活走 worktree。
         desktopCollabGuidanceInlineExtension({
           enabled: () => modeRef.promptAddons?.collab !== false,
+        }),
+        /**
+         * 重活优先用 Rust 侧件（search_text / list_files / repo_stats）。
+         * 只在侧件真的配好时才注入：没装却教模型去调，只会换来一串「工具不存在」。
+         */
+        desktopRustCoreGuidanceInlineExtension({
+          enabled: () => {
+            try {
+              return hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+            } catch {
+              return false;
+            }
+          },
         }),
         desktopBrowserInlineExtension(),
         desktopTerminalInlineExtension({ getCwd: () => cwd }),

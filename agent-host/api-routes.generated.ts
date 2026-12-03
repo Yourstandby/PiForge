@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：77
+ * 路由数量：82
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -12,6 +12,16 @@ export interface ApiRouteEntry {
 }
 
 export const API_ROUTES: ApiRouteEntry[] = [
+  {
+    pattern: "/api/rpi/sessions/[id]/events",
+    segments: ["rpi","sessions","[id]","events"],
+    load: () => import("../app/api/rpi/sessions/[id]/events/route.ts"),
+  },
+  {
+    pattern: "/api/rpi/sessions/[id]/messages",
+    segments: ["rpi","sessions","[id]","messages"],
+    load: () => import("../app/api/rpi/sessions/[id]/messages/route.ts"),
+  },
   {
     pattern: "/api/mcp/resources/read",
     segments: ["mcp","resources","read"],
@@ -41,6 +51,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/auth/logout/[provider]",
     segments: ["auth","logout","[provider]"],
     load: () => import("../app/api/auth/logout/[provider]/route.ts"),
+  },
+  {
+    pattern: "/api/rpi/sessions/[id]",
+    segments: ["rpi","sessions","[id]"],
+    load: () => import("../app/api/rpi/sessions/[id]/route.ts"),
   },
   {
     pattern: "/api/sessions/[id]/branch",
@@ -193,6 +208,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     load: () => import("../app/api/projects/create/route.ts"),
   },
   {
+    pattern: "/api/rpi/sessions",
+    segments: ["rpi","sessions"],
+    load: () => import("../app/api/rpi/sessions/route.ts"),
+  },
+  {
     pattern: "/api/skills/install",
     segments: ["skills","install"],
     load: () => import("../app/api/skills/install/route.ts"),
@@ -341,6 +361,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/providers",
     segments: ["providers"],
     load: () => import("../app/api/providers/route.ts"),
+  },
+  {
+    pattern: "/api/runtimes",
+    segments: ["runtimes"],
+    load: () => import("../app/api/runtimes/route.ts"),
   },
   {
     pattern: "/api/scene",

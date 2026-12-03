@@ -1,0 +1,297 @@
+/**
+ * rpi 会话注册表：宿主侧唯一持有 `RpiRuntimeHost` 的地方。
+ *
+ * 为什么不在路由里直接建 host：一条 `rpi --mode rpc` 子进程是稀缺资源
+ * （一个进程一场会话），必须有人管生命周期、谁在跑、事件往哪补。放在
+ * agent-host 里，Next 路由与桌面 UI 都只是调用方。
+ *
+ * 事件走环形缓冲 + 单调 seq：SSE 端按 seq 续读，断了能补；缓冲满就丢最旧的，
+ * 并让读取方看到 `lagged`，而不是把整个会话堆在内存里。
+ */
+import { randomUUID } from "node:crypto";
+import { createAgentRuntimeHost, type AgentRuntimeSession } from "./runtimes/index.ts";
+import { readTextDelta, type RpiEventFrame } from "./runtimes/rpi-protocol.ts";
+import { RpiEventMapper } from "./rpi-agent-events.ts";
+import { resolveRpiBinary, resolveRpiBridgeBinaryForHost } from "./runtimes/availability.ts";
+import type { RpiSessionView } from "../contract/domains/rpi.ts";
+import { getAgentDir } from "./agent-dir.ts";
+import {
+  buildRpiConfigEnv,
+  buildRpiCredentialEnv,
+  describeRpiStartupFailure,
+} from "./runtimes/rpi-credentials.ts";
+import { join } from "node:path";
+
+/** 每个会话最多留这么多事件；超了丢最旧的，读取方会看到 `lagged`。 */
+const EVENT_BUFFER_LIMIT = 2_000;
+
+interface BufferedEvent {
+  seq: number;
+  event: Record<string, unknown>;
+}
+
+interface RpiSessionRecord {
+  sessionId: string;
+  cwd: string;
+  createdAt: number;
+  running: boolean;
+  host: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
+  session: AgentRuntimeSession;
+  /** 上游帧 → 桌面事件词汇的有状态映射（累加缓冲跟着会话走）。 */
+  mapper: RpiEventMapper;
+  /** 已物化过的 entryId：`session_entry_committed` 只带 id，正文得回来取一次。 */
+  seenEntries: Set<string>;
+  unsubscribe: () => void;
+  events: BufferedEvent[];
+  seq: number;
+  /** 从开头被丢掉的条数，用来说明"你来晚了"。 */
+  dropped: number;
+}
+
+const sessions = new Map<string, RpiSessionRecord>();
+
+export class RpiSessionError extends Error {
+  readonly code: "SESSION_NOT_FOUND" | "RUNTIME_UNAVAILABLE" | "NOT_WIRED";
+
+  constructor(code: RpiSessionError["code"], message: string) {
+    super(message);
+    this.code = code;
+    this.name = "RpiSessionError";
+  }
+}
+
+/**
+ * 上游帧 → 前端可消费的事件。
+ *
+ * 文本增量单独摊平成 `{type:"text_delta", delta}`：这是 UI 最常吃的一类，
+ * 埋在 `assistantMessageEvent` 里每次都要二次解包很蠢。其余帧原样带 type 转发。
+ */
+export function mapRpiFrameToEvent(frame: RpiEventFrame): Record<string, unknown> {
+  const delta = readTextDelta(frame);
+  if (delta !== null) return { type: "text_delta", delta, eventType: frame.eventType ?? null };
+  return { ...frame };
+}
+
+function pushEvent(record: RpiSessionRecord, event: Record<string, unknown>): void {
+  record.seq += 1;
+  record.events.push({ seq: record.seq, event });
+  if (record.events.length > EVENT_BUFFER_LIMIT) {
+    const overflow = record.events.length - EVENT_BUFFER_LIMIT;
+    record.events.splice(0, overflow);
+    record.dropped += overflow;
+  }
+}
+
+/** 桥优先：打包后走 Rust 边件（背压 + 落盘），否则直连 rpi。 */
+function resolveRpiTransportPaths(): { binaryPath: string; bridgePath: string | null } {
+  const binaryPath = resolveRpiBinary();
+  if (!binaryPath) {
+    throw new RpiSessionError("RUNTIME_UNAVAILABLE", "未找到 rpi 可执行文件（设置 PI_RPI_BINARY 或安装 rpi）");
+  }
+  // 边件在打包后位于 resources/runtime-bridge/，Host 通过 PIFORGE_RESOURCES_PATH 认它。
+  return { binaryPath, bridgePath: resolveRpiBridgeBinaryForHost() };
+}
+
+export interface CreateRpiSessionOptions {
+  cwd: string;
+  sessionId?: string;
+  /** 测试注入点：直接给一个 host。 */
+  host?: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
+}
+
+export async function createRpiSession(options: CreateRpiSessionOptions): Promise<RpiSessionView> {
+  const sessionId = options.sessionId?.trim() || `rpi-${randomUUID()}`;
+  const existing = sessions.get(sessionId);
+  if (existing) return toView(existing);
+
+  let host = options.host;
+  if (!host) {
+    // 显式建 rpi 会话时不看全局开关：路由本身就是选择，开关只管默认去向。
+    const paths = resolveRpiTransportPaths();
+    /**
+     * rpi 与 pi 共用同一份配置：`RPI_CODING_AGENT_DIR` 指向 pi 的 agent 目录，
+     * 于是 rpi 读到的是同一份 auth.json / models.json / settings.json
+     * （实测 schema 一致，不需要格式转换）。
+     *
+     * 环境变量桥仍然并上：有些用户只在 shell 里 export key、没登录过 pi。
+     */
+    const agentDir = getAgentDir();
+    const credentials = buildRpiCredentialEnv({ authPath: join(agentDir, "auth.json") });
+    host = createAgentRuntimeHost("rpi", {
+      cwd: options.cwd,
+      rpiBinaryPath: paths.binaryPath,
+      rpiBridgePath: paths.bridgePath,
+      rpiJournalPath: paths.bridgePath ? join(agentDir, "rpi-sessions", `${sessionId}.jsonl`) : null,
+      rpiSessionDir: join(agentDir, "rpi-sessions"),
+      rpiEnv: { ...process.env, ...buildRpiConfigEnv(agentDir), ...credentials.env },
+    });
+  }
+
+  try {
+    await host.start();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new RpiSessionError("RUNTIME_UNAVAILABLE", describeRpiStartupFailure(message));
+  }
+  const session = await host.createSession({ sessionId });
+  const record: RpiSessionRecord = {
+    sessionId,
+    cwd: options.cwd,
+    createdAt: Date.now(),
+    running: false,
+    host,
+    session,
+    mapper: new RpiEventMapper(),
+    seenEntries: new Set<string>(),
+    unsubscribe: () => {},
+    events: [],
+    seq: 0,
+    dropped: 0,
+  };
+  record.unsubscribe = session.onEvent((frame) => {
+    // running 由上游生命周期事件翻转：prompt 的响应只是"受理"。
+    if (frame.type === "agent_start") record.running = true;
+    if (frame.type === "agent_end") record.running = false;
+    if (frame.type === "session_entry_committed") void materializeCommittedEntry(record, frame);
+    for (const event of record.mapper.push(frame)) pushEvent(record, event);
+  });
+  sessions.set(sessionId, record);
+  return toView(record);
+}
+
+/**
+ * 把 `session_entry_committed` 变成一条可见消息。
+ *
+ * 这个帧只有 entryId/entryType，没有正文；正文要用 `get_messages` 回来取。
+ * 取不到就静默跳过 —— 流式帧（message_update）负责显示过程，这条只补"落库"。
+ */
+async function materializeCommittedEntry(
+  record: RpiSessionRecord,
+  frame: RpiEventFrame,
+): Promise<void> {
+  const entryId = typeof frame.entryId === "string" ? frame.entryId : null;
+  if (!entryId || record.seenEntries.has(entryId)) return;
+  record.seenEntries.add(entryId);
+  const fetchMessages = record.session.getMessages;
+  if (!fetchMessages) return;
+  try {
+    const page = await fetchMessages.call(record.session, 50);
+    const message = lastMessageOf(page);
+    if (message) pushEvent(record, { type: "message_end", message, entryId });
+  } catch {
+    // 会话可能已经关掉：这条消息就只留在流里，不阻塞后续事件。
+  }
+}
+
+/** 从 get_messages 的几种返回形状里取最后一条消息。 */
+function lastMessageOf(page: unknown): Record<string, unknown> | null {
+  const pick = (candidate: unknown): Record<string, unknown> | null => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+    const record = candidate as Record<string, unknown>;
+    return typeof record.kind === "string" || typeof record.role === "string" ? record : null;
+  };
+  if (Array.isArray(page)) {
+    for (let index = page.length - 1; index >= 0; index -= 1) {
+      const found = pick(page[index]);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!page || typeof page !== "object") return null;
+  const record = page as Record<string, unknown>;
+  if (Array.isArray(record.messages)) {
+    for (let index = record.messages.length - 1; index >= 0; index -= 1) {
+      const found = pick(record.messages[index]);
+      if (found) return found;
+    }
+  }
+  return pick(record.message) ?? pick(record);
+}
+
+function require(sessionId: string): RpiSessionRecord {
+  const record = sessions.get(sessionId);
+  if (!record) {
+    throw new RpiSessionError("SESSION_NOT_FOUND", `rpi 会话不存在：${sessionId}`);
+  }
+  return record;
+}
+
+export async function sendRpiMessage(sessionId: string, text: string): Promise<{ ok: true }> {
+  const record = require(sessionId);
+  if (!text.trim()) throw new RpiSessionError("NOT_WIRED", "消息为空");
+  record.running = true;
+  for (const event of record.mapper.begin()) pushEvent(record, event);
+  try {
+    // 实测上游对 prompt 只回 `{accepted:true}`：这是**受理**，不是跑完。
+    // 所以这里不能收尾 —— running 要等上游的 agent_end 事件来关。
+    await record.session.sendPrompt(text);
+  } catch (error) {
+    record.running = false;
+    for (const event of record.mapper.settle()) pushEvent(record, event);
+    throw error;
+  }
+  return { ok: true };
+}
+
+export async function abortRpiSession(sessionId: string): Promise<{ ok: true }> {
+  await require(sessionId).session.abort();
+  const record = sessions.get(sessionId);
+  if (record) record.running = false;
+  return { ok: true };
+}
+
+export async function closeRpiSession(sessionId: string): Promise<{ ok: true }> {
+  const record = sessions.get(sessionId);
+  if (!record) return { ok: true };
+  sessions.delete(sessionId);
+  record.unsubscribe();
+  try {
+    await record.session.dispose();
+  } catch {
+    // 会话已经结束：关掉即可。
+  }
+  await record.host.dispose();
+  return { ok: true };
+}
+
+export function listRpiSessions(): RpiSessionView[] {
+  return [...sessions.values()].map(toView);
+}
+
+export interface RpiEventPage {
+  events: Array<{ seq: number; event: Record<string, unknown> }>;
+  seq: number;
+  /** 有事件在你还读到之前就被缓冲挤掉了。 */
+  lagged: boolean;
+}
+
+export function readRpiEvents(sessionId: string, afterSeq = 0): RpiEventPage {
+  const record = require(sessionId);
+  const events = record.events.filter((entry) => entry.seq > afterSeq);
+  return {
+    events,
+    seq: record.seq,
+    lagged: record.dropped > 0 && afterSeq < record.events[0]!.seq - 1,
+  };
+}
+
+/** 进程退出 / 热重载时统一收尸：子进程不能留在系统里。 */
+export async function closeAllRpiSessions(): Promise<number> {
+  const ids = [...sessions.keys()];
+  for (const id of ids) {
+    await closeRpiSession(id).catch(() => {});
+  }
+  return ids.length;
+}
+
+function toView(record: RpiSessionRecord): RpiSessionView {
+  return {
+    sessionId: record.sessionId,
+    cwd: record.cwd,
+    createdAt: record.createdAt,
+    running: record.running,
+    piBaseline: record.host instanceof Object && "piBaseline" in record.host
+      ? (record.host as { piBaseline?: string }).piBaseline ?? null
+      : null,
+  };
+}

@@ -15,6 +15,7 @@ import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
 import { PiCoreVersionPicker } from "./PiCoreVersionPicker";
+import { AgentRuntimePicker } from "./AgentRuntimePicker";
 import {
   UI_SCALE_STORAGE_KEY,
   applyUiScale,
@@ -985,6 +986,7 @@ export function GeneralSettingsModal({
             checking={checkingUpstream}
             onRecheck={() => void loadUpstream(true)}
           />
+          <AgentRuntimePicker />
         </section>
 
         <section className="flex flex-col gap-2">

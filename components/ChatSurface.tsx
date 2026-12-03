@@ -27,7 +27,7 @@ import { BranchCloneModal, type BranchCloneMode } from "./BranchCloneModal";
 import { BranchNavigator } from "./BranchNavigator";
 import { visibleErrorMessage } from "@/lib/ui-error";
 import { messageText } from "@/lib/message-content";
-import { collectRunningTools } from "@/lib/running-tools";
+import { collectRunningTools, shouldShowThinkingLine } from "@/lib/running-tools";
 import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
@@ -2137,9 +2137,12 @@ function ChatSession({
                 transcriptNode
               )}
 
-              {chat.agentRunning && !streaming && (
-                <p className="text-[12px] text-ink-faint">{t("chat.thinking")}</p>
-              )}
+              {/* 工具执行中不说「正在思考」：那时模型在等结果，说了就是骗人。 */}
+              {shouldShowThinkingLine({
+                agentRunning: chat.agentRunning,
+                streaming: Boolean(streaming),
+                runningTools,
+              }) && <p className="text-[12px] text-ink-faint">{t("chat.thinking")}</p>}
 
               {/* 运行中却一条历史都没有：说清原因并给出重试出口，不留静默空白。 */}
               {chat.agentRunning && messages.length === 0 && (
