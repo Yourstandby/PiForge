@@ -25,6 +25,14 @@ PiForge 本来就是 MCP 客户端，注册一条配置就能用；rpi 那边也
 `session_search` 默认根目录是 `~/.pi/agent/sessions`，认 `PI_CODING_AGENT_DIR`；
 逐行用前缀过滤后再解析 JSON，实测 206 个会话 546 ms。
 
+## codemode `only` 模式
+
+SDK 只让脚本调 `codemode` / `deferred` 暴露的工具，加上当前 active 的 `direct` 工具；
+而 `only` 模式恰好不声明任何工具。所以 Host 在 `only` 模式下会把这条 server 的
+exposure 从 `direct` 换成 `codemode`（见 `agent-host/mcp-defaults.ts` 的
+`applyCoreExposureForMode`），保证脚本里照样能 `search_text(...)`；
+其它模式保持 `direct`。
+
 ## 注册到 PiForge
 
 `~/.pi/agent/mcp.json`（全局）：

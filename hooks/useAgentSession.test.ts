@@ -55,7 +55,7 @@ test("新提示词一发出就清掉上一轮的 livePlan", () => {
 test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {
   const block = source.slice(
     source.indexOf("const loadSession = useCallback"),
-    source.indexOf("const promptTrust")
+    source.indexOf("const handleExtensionUiRespond")
   );
   const loadIdx = block.indexOf("loadSessionFromApi");
   assert.ok(loadIdx >= 0, "expected transcript load");

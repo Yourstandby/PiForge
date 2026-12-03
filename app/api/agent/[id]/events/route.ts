@@ -47,6 +47,18 @@ export async function GET(
       });
     }
 
+    // ?probe=trust：EventSource 读不到 409 的响应体，断流时前端只能来这里探一次
+    // 「是不是被 trust 闸门挡住的」。探针不建会话，闸门过后直接 200 返回。
+    if (new URL(req.url).searchParams.get("probe") === "trust") {
+      return new Response(JSON.stringify({ ok: true, cwd }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "x-request-id": requestId,
+        },
+      });
+    }
+
     await client.call(
       "agent.ensure",
       { sessionId: id, filePath, cwd },

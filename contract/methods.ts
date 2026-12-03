@@ -305,8 +305,8 @@ export interface AgentHostMethods {
 
   // ---- rpi 底座会话（Rust 核心，一条子进程一场会话）----
   "rpi.create": {
-    params: { cwd: string; sessionId?: string };
-    result: { sessionId: string; piBaseline: string | null };
+    params: { cwd: string; sessionId?: string; resumePath?: string };
+    result: { sessionId: string; piBaseline: string | null; path: string | null };
   };
   "rpi.send": {
     params: { sessionId: string; text: string };
@@ -323,6 +323,21 @@ export interface AgentHostMethods {
   "rpi.list": {
     params: Record<string, never>;
     result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
+  };
+  /** 已提交的消息：重新打开会话时补历史（rpi 只能问上游 get_messages）。 */
+  "rpi.messages": {
+    params: { sessionId: string; limit?: number };
+    result: unknown;
+  };
+  /** 直接调一个 MCP 工具（Host 自身功能复用侧件时用，不经过模型）。 */
+  "mcp.callTool": {
+    params: {
+      serverId: string;
+      name: string;
+      arguments?: Record<string, unknown>;
+      cwd?: string;
+    };
+    result: { content: unknown; isError: boolean };
   };
   /**
    * 事件按 seq 续读：SSE 路由断了重连时从 lastSeq+1 接着拿。
@@ -796,6 +811,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "rpi.close",
   "rpi.list",
   "rpi.events",
+  "mcp.callTool",
   "mcp.probe",
   "mcp.resources",
   "mcp.readResource",

@@ -12,6 +12,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readMcpConfig, writeMcpConfig, type McpConfigFile } from "../lib/mcp-config.ts";
+import type { LoadedMcpConfig } from "./sdk-adapter.ts";
 
 const SERVER_ID = "piforge-core";
 /** 配置根上的标记：这东西我们只播种一次。 */
@@ -89,6 +90,30 @@ export function ensureRecommendedMcpServer(
   }
   if (written) return { written: true, binaryPath };
   return { written: false, binaryPath, skipped: binaryPath ? "exists" : "no-binary" };
+}
+
+/**
+ * codemode `only` 模式下给侧件换一个暴露方式。
+ *
+ * SDK 的规则（agent-session.js `_getCallableTools`）：脚本里能调的只有
+ * `codemode` / `deferred` 暴露的工具，加上**当前 active** 的 `direct` 工具。
+ * 而 `only` 模式的全部意义就是不给模型声明任何工具 —— 于是 `direct` 的侧件
+ * 在 `only` 模式里脚本也调不到，正好砸在唯一还在用脚本的场景上。
+ *
+ * 所以：`only` 时把侧件改成 `codemode` 暴露（脚本永远可调、不进模型工具表）；
+ * 其它模式保持 `direct`（直接声明给模型，同时脚本也能用）。
+ */
+export function applyCoreExposureForMode(
+  loaded: LoadedMcpConfig,
+  mode: "on" | "only",
+): LoadedMcpConfig {
+  if (mode !== "only") return loaded;
+  const servers = loaded.servers.map((entry) =>
+    entry.name === SERVER_ID
+      ? { ...entry, config: { ...entry.config, exposure: "codemode" as const } }
+      : entry,
+  );
+  return { ...loaded, servers, autoEnableCodemode: true };
 }
 
 /** 会话侧判断：配置里有没有这条启用中的 server（决定要不要注入提示词）。 */

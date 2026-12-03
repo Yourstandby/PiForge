@@ -21,6 +21,7 @@
 
 # production
 /build/*.exe
+/build/rpi/
 /build/*.dmg
 /build/*.deb
 /build/*.AppImage

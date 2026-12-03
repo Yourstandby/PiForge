@@ -14,4 +14,9 @@ export interface RpiSessionView {
   running: boolean;
   /** ready 帧自报的 Pi 兼容基线；未握手时为 null。 */
   piBaseline: string | null;
+  /**
+   * 会话文件在磁盘上的位置；刚建好还没落盘时为 null。
+   * 有了它，重新打开同一场对话才能接回去（`--session <path>`）。
+   */
+  path: string | null;
 }

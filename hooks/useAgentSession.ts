@@ -12,8 +12,16 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
-import { useDefaultAgentRuntime, useTabAgentRuntime } from "./useTabAgentRuntime.ts";
-import { openRpiEventStream } from "./agent-session/rpi-session-api.ts";
+import {
+  resolveAgentRuntimeForSend,
+  useDefaultAgentRuntime,
+  useTabAgentRuntime,
+} from "./useTabAgentRuntime.ts";
+import {
+  ensureRpiSession,
+  fetchRpiMessages,
+  openRpiEventStream,
+} from "./agent-session/rpi-session-api.ts";
 import {
   applyPlanCall,
   isPlanSettled,
@@ -62,6 +70,7 @@ import type { ExtensionUiRequestEvent } from "./agent-session/agent-events-manag
 import type { NeedsTrustPayload } from "@/lib/trust-types";
 import { describeContextBudget } from "@/lib/context-budget";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { applyTrustDecision } from "@/lib/trust-fetch";
 import { planCanonicalUserMessage } from "./agent-session/user-message-reconciliation";
 import {
   addPendingUserEcho,
@@ -415,6 +424,60 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+
+  /**
+   * 信任卡片。同一个项目可能有两条链路同时撞上 trust 闸门（发送请求 + 事件流
+   * 探针）：按 cwd 复用同一个 promise。后一次覆盖 resolver 会让先到的那个永远
+   * 挂在 409 上 —— 用户点了「信任」，请求却还在等一个再也不会来的答复。
+   */
+  const trustPromptPromiseRef = useRef<{
+    cwd: string;
+    promise: Promise<string | null>;
+  } | null>(null);
+
+  const promptTrust = useCallback((payload: NeedsTrustPayload) => {
+    const pending = trustPromptPromiseRef.current;
+    if (pending && pending.cwd === payload.cwd && trustResolverRef.current) {
+      return pending.promise;
+    }
+    let settle!: (optionId: string | null) => void;
+    const promise = new Promise<string | null>((resolve) => {
+      settle = resolve;
+    });
+    trustResolverRef.current = settle;
+    trustPromptPromiseRef.current = { cwd: payload.cwd, promise };
+    setTrustPrompt(payload);
+    return promise;
+  }, []);
+
+  const resolveTrustPrompt = useCallback((optionId: string | null) => {
+    setTrustPrompt(null);
+    trustPromptPromiseRef.current = null;
+    const r = trustResolverRef.current;
+    trustResolverRef.current = null;
+    r?.(optionId);
+  }, []);
+
+  /**
+   * 事件流断流的真相可能是 trust 闸门：EventSource 读不到 409 的 body，
+   * 只能由 manager 探针触发这里 —— 弹同一张卡片，落决策，然后重连。
+   */
+  const reconnectEventsRef = useRef<(() => void) | null>(null);
+  const handleStreamNeedsTrust = useCallback(
+    async (payload: NeedsTrustPayload) => {
+      const optionId = await promptTrust(payload);
+      if (!optionId) return;
+      try {
+        const res = await applyTrustDecision(payload.cwd, optionId);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        reconnectEventsRef.current?.();
+      } catch (e) {
+        console.error("Failed to apply trust decision:", e);
+      }
+    },
+    [promptTrust],
+  );
+
   const {
     handleAgentEventRef,
     connectEvents,
@@ -423,7 +486,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     getLastRealAgentEventAt,
     connectionStatus,
     reconnectAttempts,
-  } = useAgentEvents({ agentRunning });
+  } = useAgentEvents({ agentRunning, onNeedsTrust: handleStreamNeedsTrust });
+
+  useEffect(() => {
+    reconnectEventsRef.current = reconnectEvents;
+  }, [reconnectEvents]);
 
   const modelTools = useSessionModelTools({
     isNew,
@@ -524,20 +591,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     },
     [loadSessionFromApi, setCurrentModelOverride],
   );
-
-  const promptTrust = useCallback((payload: NeedsTrustPayload) => {
-    return new Promise<string | null>((resolve) => {
-      trustResolverRef.current = resolve;
-      setTrustPrompt(payload);
-    });
-  }, []);
-
-  const resolveTrustPrompt = useCallback((optionId: string | null) => {
-    setTrustPrompt(null);
-    const r = trustResolverRef.current;
-    trustResolverRef.current = null;
-    r?.(optionId);
-  }, []);
 
   const handleExtensionUiRespond = useCallback(
     async (payload: {
@@ -872,6 +925,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef,
     sessionFilePath: data?.filePath ?? null,
     agentRuntime,
+    // 显式传了 prop 就以它为准；否则发送时问一次真实底座（首屏异步未就绪的兜底）。
+    resolveAgentRuntime: agentRuntimeProp
+      ? undefined
+      : () => resolveAgentRuntimeForSend(session?.id ?? null),
     connectRpiEvents,
     pendingScrollToUserRef,
     setMessages,
@@ -1156,6 +1213,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const loadedQueue = loaded?.agentState?.state?.followUpQueue;
       if (loadedQueue) acceptFollowUpQueue(loadedQueue);
     });
+
+    /**
+     * rpi 底座：会话历史不在 pi 的 jsonl 里，只能问 Host 的 rpi.messages。
+     * 同时把会话接回（resumePath = 当前会话文件），并挂上事件流 —— 否则重开
+     * 会话只有空转录 + 「正在思考」，本轮内容永远补不回来。
+     */
+    if (agentRuntime === "rpi") {
+      void ensureRpiSession({
+        cwd: session.cwd ?? newSessionCwd ?? "",
+        sessionId: session.id,
+        resumePath: session.path || null,
+      })
+        .then(async (handle) => {
+          if (cancelled) return;
+          connectRpiEvents(handle.sessionId);
+          const page = (await fetchRpiMessages(handle.sessionId, { limit: 200 })) as {
+            messages?: Array<{ message?: AgentMessage; id?: string }>;
+          };
+          if (cancelled) return;
+          const entries = Array.isArray(page?.messages) ? page.messages : [];
+          if (entries.length === 0) return; // 没历史就让 pi 那条路的结果留着
+          setMessages(entries.map((entry) => entry.message ?? (entry as unknown as AgentMessage)));
+          setEntryIds(entries.map((entry) => entry.id ?? ""));
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          onPromptError?.(error instanceof Error ? error.message : String(error));
+        });
+    }
 
     return () => {
       cancelled = true;

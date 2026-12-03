@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@/lib/types";
+import type { NeedsTrustPayload } from "@/lib/trust-types";
 
 /**
  * Events pushed from server to client via SSE. Each variant is discriminated
@@ -116,6 +117,11 @@ export class AgentEventsManager {
   private statusChangeHandler:
     | ((status: ConnectionStatus, reconnectAttempts: number) => void)
     | null = null;
+  /**
+   * 断流时发现是 trust 闸门挡住（409）→ 把 payload 交给 UI 弹信任卡片。
+   * EventSource 拿不到 409 的响应体，所以只能靠一次额外的探针请求判断。
+   */
+  private needsTrustHandler: ((payload: NeedsTrustPayload) => void) | null = null;
   private sid: string | null = null;
   private reconnectDelay: number;
   private reconnectAttempts = 0;
@@ -154,6 +160,30 @@ export class AgentEventsManager {
     handler: ((status: ConnectionStatus, reconnectAttempts: number) => void) | null
   ) {
     this.statusChangeHandler = handler;
+  }
+
+  setNeedsTrustHandler(handler: ((payload: NeedsTrustPayload) => void) | null) {
+    this.needsTrustHandler = handler;
+  }
+
+  /**
+   * 探一次 trust 闸门（`?probe=trust` 不会启会话）。
+   *
+   * 为什么不直接用 EventSource 的响应：SSE 走的是 EventSource，409 只会变成
+   * onerror，body 永远读不到 —— 界面就停在「断流重连」，用户既看不到框也无从信任。
+   */
+  private probeTrust() {
+    const sid = this.sid;
+    if (!sid || !this.needsTrustHandler) return;
+    void fetch(`/api/agent/${encodeURIComponent(sid)}/events?probe=trust`)
+      .then(async (res) => {
+        if (res.status !== 409) return;
+        const payload = (await res.json()) as NeedsTrustPayload;
+        if (payload?.needsTrust && payload.cwd) this.needsTrustHandler?.(payload);
+      })
+      .catch(() => {
+        // 探针失败不影响重连：下一轮 onerror 会再探。
+      });
   }
 
   /** 最近一次收到真实增量事件的时间戳（用于"连上了但一个字节都没来"的卡死判定）。 */
@@ -282,6 +312,8 @@ export class AgentEventsManager {
 
       this.disconnect();
       this.reconnectAttempts++;
+      // 断流最常见的原因之一就是 trust 闸门 409：探一次，是它就把信任卡片弹出来。
+      this.probeTrust();
       // 超过快速阶段后状态标 failed（UI 会提示可点「立即重连」），但后台继续重连。
       this.setStatus(
         this.reconnectAttempts > MAX_FAST_RECONNECT_ATTEMPTS ? "failed" : "connecting"
@@ -312,6 +344,7 @@ export class AgentEventsManager {
   }
 
   cleanup() {
+    this.needsTrustHandler = null;
     this.disconnect();
     this.sid = null;
     this.lastSeq = 0;

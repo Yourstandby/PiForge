@@ -539,6 +539,60 @@ span.linenumber {
 .sidebar-project-aside-item {
   opacity: 0.9;
 }
+.sidebar-content-search {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 6px;
+}
+
+/* 内容命中项：一行放不下就截断，行高与侧栏会话项对齐，避免忽高忽低。 */
+.sidebar-content-hit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-muted, #6b7280);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sidebar-content-hit:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--ink, #111827);
+}
+
+.sidebar-content-hit-role {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.65;
+  text-transform: lowercase;
+}
+
+.sidebar-content-hit-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 项目名：弱化到"能看出是哪个仓库"，但不抢片段本身的注意力。 */
+.sidebar-content-hit-project {
+  margin-right: 5px;
+  opacity: 0.6;
+}
+.sidebar-content-hit-project::after {
+  content: "·";
+  margin-left: 5px;
+}
+
 .sidebar-date-group {
   padding: 6px 10px 2px 2px;
   font-size: 10px;

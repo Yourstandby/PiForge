@@ -17,6 +17,7 @@ import { mergeSessionList } from "./session-sidebar/session-merge";
 import { rememberSessionTitles } from "@/lib/session-titles";
 import { ErrorNotice } from "./ErrorNotice";
 import { SidebarErrorBoundary } from "./session-sidebar/SidebarErrorBoundary";
+import { ContentMatches } from "./session-sidebar/ContentMatches";
 
 /** 空分组的稳定引用：少一个每帧新建的数组，ProjectGroup 的 memo 才不被打破。 */
 const EMPTY_DATE_GROUPS: SessionDateGroup[] = [];
@@ -347,6 +348,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         setPreferences((previous) => ({ ...previous, sortMode }));
       }} />
       <nav ref={projectListRef} className="sidebar-project-list scrollbar-none" aria-label={t("sidebar.projects")} aria-busy={loading}>
+        {/* 内容搜索：标题搜不到但记得原话时用它（Host → MCP 侧件）。 */}
+        <ContentMatches query={searchQuery} onOpen={(session) => onSelectSession(session, true)} />
         {loading && <div className="sidebar-empty" role="status">{t("common.loading")}</div>}
         {/* 刷新失败只提示、不清空已有项目；带一键重试 */}
         {error && (

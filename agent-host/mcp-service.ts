@@ -703,6 +703,40 @@ async function probeEntry(entry: McpServerEntry): Promise<McpConnectionReport> {
   }
 }
 
+export interface CallMcpToolRequest {
+  /** 用于解析项目级配置（与 resolveServer 一致）。 */
+  cwd?: string;
+  serverId: string;
+  scope?: McpScope;
+  name: string;
+  arguments?: Record<string, unknown>;
+}
+
+export interface CallMcpToolResult {
+  content: unknown;
+  isError: boolean;
+}
+
+/**
+ * 直接调一个 MCP 工具（不走模型）。
+ *
+ * 用途：Host 自己的功能复用 MCP 侧件——比如仓库搜索/会话搜索的 API 直接调
+ * piforge-core，而不是在 TS 里再实现一遍。连接走同一个池，和模型调用共享
+ * 进程与握手成本。
+ */
+export async function callMcpTool(request: CallMcpToolRequest): Promise<CallMcpToolResult> {
+  const name = request.name?.trim();
+  if (!name) throw new McpServiceError("E_INVALID_PARAMS", "tool name is required");
+  const entry = resolveServer({
+    cwd: request.cwd,
+    serverId: request.serverId,
+    scope: request.scope,
+  });
+  const pooled = await getPooledClient(entry);
+  const result = await pooled.client.callTool(name, request.arguments ?? {});
+  return { content: result.content, isError: result.isError === true };
+}
+
 export interface ProbeMcpRequest {
   cwd?: string;
   serverId?: string;

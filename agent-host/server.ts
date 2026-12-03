@@ -49,6 +49,7 @@ import {
   createRpiSession,
   listRpiSessions,
   readRpiEvents,
+  readRpiMessages,
   sendRpiMessage,
 } from "./rpi-sessions.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
@@ -124,6 +125,7 @@ import {
   closeAllMcpClients,
   getLoginStatus,
   isMcpAuthRequiredError,
+  callMcpTool,
   listMcpResources,
   loginMcpServer,
   logoutMcpServer,
@@ -1804,14 +1806,20 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           return;
         }
         const requestedId = readOptionalString(params, "sessionId");
+        const resumePath = readOptionalString(params, "resumePath");
         // handleRequest 是同步的：异步工作必须自带 catch，否则失败只会留下
         // 一个永远不回响应的请求（客户端的 30s 超时比错误信息难读得多）。
         void (async () => {
           const view = await createRpiSession({
             cwd,
             ...(requestedId ? { sessionId: requestedId } : {}),
+            ...(resumePath ? { resumePath } : {}),
           });
-          result(state, frame.id, { sessionId: view.sessionId, piBaseline: view.piBaseline });
+          result(state, frame.id, {
+            sessionId: view.sessionId,
+            piBaseline: view.piBaseline,
+            path: view.path,
+          });
         })().catch((error: unknown) => {
           fail(state, frame.id, "RPI_START_FAILED", errorText(error));
         });
@@ -1860,6 +1868,22 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           })
           .catch((error: unknown) => {
             fail(state, frame.id, "RPI_CLOSE_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.messages": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        const limit = typeof params.limit === "number" ? params.limit : undefined;
+        void readRpiMessages(sessionId, limit)
+          .then((response) => {
+            result(state, frame.id, response ?? { messages: [] });
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_MESSAGES_FAILED", errorText(error));
           });
         return;
       }
@@ -1914,6 +1938,28 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       // ---------------------------------------------------------------------
       // MCP management: all connections and OAuth stay in this process.
       // ---------------------------------------------------------------------
+      case "mcp.callTool": {
+        const serverId = readString(params, "serverId");
+        const name = readString(params, "name");
+        if (!serverId || !name) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "serverId and name are required");
+          return;
+        }
+        const toolArgs = isRecord(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
+        void callMcpTool({
+          serverId,
+          name,
+          arguments: toolArgs,
+          ...(readOptionalString(params, "cwd") ? { cwd: readOptionalString(params, "cwd") as string } : {}),
+        })
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "MCP_TOOL_FAILED", errorText(error));
+          });
+        return;
+      }
       case "mcp.probe": {
         const serverId = readOptionalString(params, "serverId");
         const connection = params.connection;

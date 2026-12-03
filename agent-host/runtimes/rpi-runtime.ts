@@ -51,6 +51,10 @@ export function createDirectTransport(options: {
   args?: readonly string[];
   /** 会话落盘目录（默认会被 rpi 写进项目里的 .rpi/sessions）。 */
   sessionDir?: string | null;
+  /** 固定会话 id：重新打开同一场对话时用它接回文件。 */
+  sessionId?: string | null;
+  /** 接回已有会话文件（必须在 sessionDir 之下）。 */
+  resumePath?: string | null;
   cwd: string;
   env?: NodeJS.ProcessEnv;
   readyTimeoutMs?: number;
@@ -58,7 +62,13 @@ export function createDirectTransport(options: {
 }): RpiTransport {
   const client = new RpiClient({
     command: options.binaryPath,
-    args: options.args ?? buildRpiModeArgs({ sessionDir: options.sessionDir }),
+    args:
+      options.args ??
+      buildRpiModeArgs({
+        sessionDir: options.sessionDir,
+        sessionId: options.sessionId ?? null,
+        resumePath: options.resumePath ?? null,
+      }),
     cwd: options.cwd,
     env: options.env,
     readyTimeoutMs: options.readyTimeoutMs,

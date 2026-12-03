@@ -24,7 +24,7 @@ test("ensureRpiSession: POST 到 /api/rpi/sessions，带上 cwd 与可选 sessio
   }) as unknown as typeof fetch;
 
   const handle = await ensureRpiSession({ cwd: "/tmp/p", sessionId: "keep-me" }, { fetchImpl });
-  assert.deepEqual(handle, { sessionId: "rpi-1", piBaseline: "1.2.0" });
+  assert.deepEqual(handle, { sessionId: "rpi-1", piBaseline: "1.2.0", path: null });
   assert.equal(calls[0]!.url, "/api/rpi/sessions");
   assert.equal(calls[0]!.init?.method, "POST");
   assert.deepEqual(JSON.parse(String(calls[0]!.init?.body)), { cwd: "/tmp/p", sessionId: "keep-me" });
@@ -32,6 +32,14 @@ test("ensureRpiSession: POST 到 /api/rpi/sessions，带上 cwd 与可选 sessio
   // 不传 sessionId 时请求体里不该出现这个键（Host 会自己生成）。
   await ensureRpiSession({ cwd: "/tmp/p" }, { fetchImpl });
   assert.deepEqual(JSON.parse(String(calls[1]!.init?.body)), { cwd: "/tmp/p" });
+
+  // resumePath：把已有会话文件交给 Host，rpi 才能接着聊。
+  await ensureRpiSession({ cwd: "/tmp/p", sessionId: "s1", resumePath: "/tmp/p/s1.jsonl" }, { fetchImpl });
+  assert.deepEqual(JSON.parse(String(calls[2]!.init?.body)), {
+    cwd: "/tmp/p",
+    sessionId: "s1",
+    resumePath: "/tmp/p/s1.jsonl",
+  });
 });
 
 test("ensureRpiSession: Host 报错时把错误信息当异常抛出", async () => {

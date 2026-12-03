@@ -400,6 +400,26 @@ function createAgentHostEndpoint(): string {
   return path.join(runDir, "agent-host.sock");
 }
 
+/**
+ * 开发态的 rpi 产物：`build/rpi/rpi.exe` 与 `build/runtime-bridge/runtime-bridge.exe`。
+ *
+ * 打包后这两个由 extraResources 落到 resources/ 下，靠 PIFORGE_RESOURCES_PATH 就能找到；
+ * 开发态 PIFORGE_RESOURCES_PATH 指向 node_modules/electron/dist/resources（那里没有 rpi），
+ * PATH 里也没有 —— 于是 rpi 明明编译在仓库里，设置页却一直显示「未安装」。
+ * 这里显式注入路径，顺带让 Host 的行为与「用户自己设置了 PI_RPI_BINARY」完全一致。
+ */
+function devRuntimeBinaryPaths(): Record<string, string> {
+  if (app.isPackaged) return {};
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const repo = app.getAppPath();
+  const env: Record<string, string> = {};
+  const rpi = path.join(repo, "build", "rpi", `rpi${exe}`);
+  if (existsSync(rpi)) env.PI_RPI_BINARY = rpi;
+  const bridge = path.join(repo, "build", "runtime-bridge", `runtime-bridge${exe}`);
+  if (existsSync(bridge)) env.PI_RPI_BRIDGE = bridge;
+  return env;
+}
+
 function agentHostEnvVars(): Record<string, string> {
   if (!agentHostEndpoint || !agentHostToken) return {};
   return {
@@ -409,6 +429,7 @@ function agentHostEnvVars(): Record<string, string> {
     PIFORGE_HOST_OOM_FILE: path.join(app.getPath("userData"), "host-oom.json"),
     // 打包后 Host 靠它找 resources/runtime-bridge/runtime-bridge（rpi 边件）。
     PIFORGE_RESOURCES_PATH: process.resourcesPath,
+    ...devRuntimeBinaryPaths(),
   };
 }
 

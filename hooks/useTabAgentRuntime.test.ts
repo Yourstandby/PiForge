@@ -7,6 +7,8 @@ import {
   loadDefaultAgentRuntime,
   resetDefaultAgentRuntimeCache,
   resetTabAgentRuntimes,
+  resolveAgentRuntimeForSend,
+  setCachedDefaultAgentRuntime,
   setTabAgentRuntime,
 } from "./useTabAgentRuntime.ts";
 
@@ -32,6 +34,41 @@ test("关标签丢弃，不留残值给同名的下一条标签", () => {
   setTabAgentRuntime("tab-1", "rpi");
   forgetTabAgentRuntime("tab-1");
   assert.equal(getTabAgentRuntime("tab-1"), "pi");
+});
+
+test("发送前解析：没选过标签就等全局默认，不用首屏的 pi 顶替", async () => {
+  resetTabAgentRuntimes();
+  resetDefaultAgentRuntimeCache();
+
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls += 1;
+    return { ok: true, json: async () => ({ selected: "rpi" }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+
+  // 冷缓存：首屏 useDefaultAgentRuntime 只能给 "pi"，发送时必须以真实值收口。
+  assert.equal(await resolveAgentRuntimeForSend("tab-new", { fetchImpl }), "rpi");
+  assert.equal(await resolveAgentRuntimeForSend(null, { fetchImpl }), "rpi");
+  assert.equal(calls, 1);
+
+  // 标签显式选过就听标签，不再打 RPC。
+  setTabAgentRuntime("tab-pinned", "pi");
+  assert.equal(await resolveAgentRuntimeForSend("tab-pinned", { fetchImpl }), "pi");
+  assert.equal(calls, 1);
+});
+
+test("设置页改完立刻生效，不必刷新页面", async () => {
+  resetTabAgentRuntimes();
+  resetDefaultAgentRuntimeCache();
+  assert.equal(getCachedDefaultAgentRuntime(), "pi");
+  setCachedDefaultAgentRuntime("rpi");
+  assert.equal(getCachedDefaultAgentRuntime(), "rpi");
+  // 缓存已有值：解析不再打 RPC。
+  const neverFetch = (async () => {
+    throw new Error("不应请求 /api/runtimes");
+  }) as unknown as typeof fetch;
+  assert.equal(await resolveAgentRuntimeForSend("tab-1", { fetchImpl: neverFetch }), "rpi");
+  resetDefaultAgentRuntimeCache();
 });
 
 test("全局默认值：读一次 /api/runtimes 并缓存，脏值不认", async () => {

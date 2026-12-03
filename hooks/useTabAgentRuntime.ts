@@ -78,6 +78,32 @@ export function resetDefaultAgentRuntimeCache(): void {
   cachedDefault = null;
 }
 
+/**
+ * 设置页刚改完就生效：把新值塞进缓存并通知订阅者，下一次发送立刻读到它。
+ * 没有这一步，用户改完设置得刷新页面，而缓存是模块级的 —— 刷新前一直是旧值。
+ */
+export function setCachedDefaultAgentRuntime(runtime: AgentRuntimeId): void {
+  if (cachedDefault === runtime) return;
+  cachedDefault = runtime;
+  emit();
+}
+
+/**
+ * 发送前的最终裁决：标签显式选过就听标签，否则等全局默认真正加载完。
+ *
+ * 渲染期不能定死：`/api/runtimes` 是异步的，首屏拿到之前
+ * `useDefaultAgentRuntime` 只能给 "pi"，新会话的第一条消息就会建到 pi 底座上，
+ * 之后再切 rpi 只能另开会话。发送是不可撤销的决策点，所以在这里再问一次。
+ */
+export async function resolveAgentRuntimeForSend(
+  tabKey: string | null | undefined,
+  deps: { fetchImpl?: typeof fetch } = {},
+): Promise<AgentRuntimeId> {
+  const explicit = tabKey ? state.get(tabKey) : undefined;
+  if (explicit) return explicit;
+  return loadDefaultAgentRuntime(deps);
+}
+
 /** 设置页的默认值 → React 状态。 */
 export function useDefaultAgentRuntime(): AgentRuntimeId {
   const [defaultRuntime, setDefaultRuntime] = useState<AgentRuntimeId>(getCachedDefaultAgentRuntime);
