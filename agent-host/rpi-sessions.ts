@@ -14,6 +14,7 @@ import { readTextDelta, type RpiEventFrame } from "./runtimes/rpi-protocol.ts";
 import { RpiEventMapper } from "./rpi-agent-events.ts";
 import { resolveRpiBinary, resolveRpiBridgeBinaryForHost } from "./runtimes/availability.ts";
 import type { RpiSessionView } from "../contract/domains/rpi.ts";
+import { RPI_CREATE_HOST_DEADLINE_MS, RPI_SEND_HOST_DEADLINE_MS } from "../contract/rpi-deadlines.ts";
 import { getAgentDir } from "./agent-dir.ts";
 import {
   buildRpiConfigEnv,
@@ -51,7 +52,7 @@ interface RpiSessionRecord {
 const sessions = new Map<string, RpiSessionRecord>();
 
 export class RpiSessionError extends Error {
-  readonly code: "SESSION_NOT_FOUND" | "RUNTIME_UNAVAILABLE" | "NOT_WIRED";
+  readonly code: "SESSION_NOT_FOUND" | "RUNTIME_UNAVAILABLE" | "RUNTIME_TIMEOUT" | "NOT_WIRED";
 
   constructor(code: RpiSessionError["code"], message: string) {
     super(message);
@@ -99,7 +100,41 @@ export interface CreateRpiSessionOptions {
   host?: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
 }
 
-export async function createRpiSession(options: CreateRpiSessionOptions): Promise<RpiSessionView> {
+/** 测试与特殊场景的预算覆盖；生产走 contract/rpi-deadlines.ts。 */
+export interface RpiDeadlineOverrides {
+  createMs?: number;
+  sendMs?: number;
+}
+
+/** 宿主自己到点了：必须变成可读的错误，而不是让调用方沉默到超时。 */
+class RpiDeadlineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RpiDeadlineError";
+  }
+}
+
+/**
+ * 给"跨进程那一跳"设上限。
+ *
+ * 这一跳的调用方（Next 路由 / 桌面）有自己的超时；宿主只要比它慢，用户就会
+ * 先看到 `agent.command timed out after 15000ms` /「未送达」，而上游还在跑。
+ * 所以宿主的预算必须更短，到点由宿主回一条能读懂的错。
+ */
+function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RpiDeadlineError(message)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => {
+    if (timer) clearTimeout(timer);
+  }) as Promise<T>;
+}
+
+export async function createRpiSession(
+  options: CreateRpiSessionOptions,
+  overrides: RpiDeadlineOverrides = {},
+): Promise<RpiSessionView> {
   const sessionId = options.sessionId?.trim() || `rpi-${randomUUID()}`;
   const existing = sessions.get(sessionId);
   if (existing) return toView(existing);
@@ -127,13 +162,27 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
     });
   }
 
+  const createDeadlineMs = overrides.createMs ?? RPI_CREATE_HOST_DEADLINE_MS;
+  let session: AgentRuntimeSession;
   try {
-    await host.start();
+    await withDeadline(host.start(), createDeadlineMs, `rpi 未在 ${createDeadlineMs}ms 内就绪`);
+    session = await withDeadline(
+      host.createSession({ sessionId }),
+      createDeadlineMs,
+      `rpi 未在 ${createDeadlineMs}ms 内建出会话`,
+    );
   } catch (error) {
+    /**
+     * 起不来的子进程必须在这里收尸：注册表里还没有它，之后没人会再关它。
+     * 漏一次就多一条 rpi 进程常驻，下一句 prompt 只能等超时然后「未送达」。
+     */
+    await host.dispose().catch(() => {});
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof RpiDeadlineError) {
+      throw new RpiSessionError("RUNTIME_TIMEOUT", message);
+    }
     throw new RpiSessionError("RUNTIME_UNAVAILABLE", describeRpiStartupFailure(message));
   }
-  const session = await host.createSession({ sessionId });
   const record: RpiSessionRecord = {
     sessionId,
     cwd: options.cwd,
@@ -216,18 +265,35 @@ function require(sessionId: string): RpiSessionRecord {
   return record;
 }
 
-export async function sendRpiMessage(sessionId: string, text: string): Promise<{ ok: true }> {
+export async function sendRpiMessage(
+  sessionId: string,
+  text: string,
+  overrides: RpiDeadlineOverrides = {},
+): Promise<{ ok: true }> {
   const record = require(sessionId);
   if (!text.trim()) throw new RpiSessionError("NOT_WIRED", "消息为空");
+  const sendDeadlineMs = overrides.sendMs ?? RPI_SEND_HOST_DEADLINE_MS;
   record.running = true;
   for (const event of record.mapper.begin()) pushEvent(record, event);
   try {
     // 实测上游对 prompt 只回 `{accepted:true}`：这是**受理**，不是跑完。
     // 所以这里不能收尾 —— running 要等上游的 agent_end 事件来关。
-    await record.session.sendPrompt(text);
+    await withDeadline(
+      record.session.sendPrompt(text),
+      sendDeadlineMs,
+      `rpi 未在 ${sendDeadlineMs}ms 内受理这条消息`,
+    );
   } catch (error) {
     record.running = false;
     for (const event of record.mapper.settle()) pushEvent(record, event);
+    if (error instanceof RpiDeadlineError) {
+      /**
+       * 已经没人再等这条 prompt 了：把上游也掐掉。
+       * 否则会话会卡在一个"没人收、也没人取消"的任务上，下一次发送就是会话忙。
+       */
+      await record.session.abort().catch(() => {});
+      throw new RpiSessionError("RUNTIME_TIMEOUT", error.message);
+    }
     throw error;
   }
   return { ok: true };

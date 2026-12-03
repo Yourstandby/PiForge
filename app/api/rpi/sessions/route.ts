@@ -7,17 +7,15 @@
 import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { getAgentHostClient } from "../../../../lib/agent-host-client.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
+import { RPI_CREATE_CALL_TIMEOUT_MS } from "../../../../contract/rpi-deadlines.ts";
 
 export const dynamic = "force-dynamic";
-
-/** 起一条 rpi 子进程可能要几秒（Rust 侧还要握手），比默认 15s 宽松一点。 */
-const CREATE_TIMEOUT_MS = 30_000;
 
 export async function GET(req: Request) {
   const requestId = getRequestId(req);
   try {
     const client = getAgentHostClient();
-    const result = await client.call("rpi.list", {});
+    const result = await client.call("rpi.list", {}, { signal: req.signal });
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     logApiError({ route: "/api/rpi/sessions", method: "GET", requestId, error });
@@ -35,7 +33,9 @@ export async function POST(req: Request) {
     const result = await client.call(
       "rpi.create",
       sessionId ? { cwd, sessionId } : { cwd },
-      { timeoutMs: CREATE_TIMEOUT_MS },
+      // signal：调用方放弃（关标签 / 请求中断）时立刻放下这条 RPC，
+      // 不再默默占着一个 pending，等宿主 30s 后才由超时收尾。
+      { timeoutMs: RPI_CREATE_CALL_TIMEOUT_MS, signal: req.signal },
     );
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {

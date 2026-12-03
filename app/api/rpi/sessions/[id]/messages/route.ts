@@ -7,10 +7,9 @@
 import { NextResponse } from "../../../../../../lib/next-server-shim.ts";
 import { getAgentHostClient } from "../../../../../../lib/agent-host-client.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../../../lib/api-error.ts";
+import { RPI_SEND_CALL_TIMEOUT_MS } from "../../../../../../contract/rpi-deadlines.ts";
 
 export const dynamic = "force-dynamic";
-
-const SEND_TIMEOUT_MS = 10 * 60_000;
 
 export async function POST(
   req: Request,
@@ -25,7 +24,11 @@ export async function POST(
       return jsonError(req, 400, "text is required");
     }
     const client = getAgentHostClient();
-    const result = await client.call("rpi.send", { sessionId: id, text }, { timeoutMs: SEND_TIMEOUT_MS });
+    const result = await client.call(
+      "rpi.send",
+      { sessionId: id, text },
+      { timeoutMs: RPI_SEND_CALL_TIMEOUT_MS, signal: req.signal },
+    );
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     logApiError({ route: "/api/rpi/sessions/[id]/messages", method: "POST", requestId, error });

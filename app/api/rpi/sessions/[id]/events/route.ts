@@ -42,7 +42,12 @@ export async function GET(
       const pump = async (): Promise<void> => {
         if (closed) return;
         try {
-          const page = await client.call("rpi.events", { sessionId: id, afterSeq });
+          // signal：流被取消时这条轮询立刻结束，不留一个没人读的 pending。
+          const page = await client.call(
+            "rpi.events",
+            { sessionId: id, afterSeq },
+            { signal: req.signal },
+          );
           afterSeq = page.seq;
           if (page.lagged) {
             write(`event: lagged\ndata: ${JSON.stringify({ seq: afterSeq })}\n\n`);

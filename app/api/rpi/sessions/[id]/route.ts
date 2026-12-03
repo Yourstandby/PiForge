@@ -6,6 +6,7 @@
 import { NextResponse } from "../../../../../lib/next-server-shim.ts";
 import { getAgentHostClient } from "../../../../../lib/agent-host-client.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../../lib/api-error.ts";
+import { RPI_CONTROL_CALL_TIMEOUT_MS } from "../../../../../contract/rpi-deadlines.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,11 @@ export async function POST(
   const requestId = getRequestId(req);
   try {
     const client = getAgentHostClient();
-    const result = await client.call("rpi.abort", { sessionId: id });
+    const result = await client.call(
+      "rpi.abort",
+      { sessionId: id },
+      { timeoutMs: RPI_CONTROL_CALL_TIMEOUT_MS, signal: req.signal },
+    );
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     logApiError({ route: "/api/rpi/sessions/[id]", method: "POST", requestId, error });
@@ -33,7 +38,11 @@ export async function DELETE(
   const requestId = getRequestId(req);
   try {
     const client = getAgentHostClient();
-    const result = await client.call("rpi.close", { sessionId: id });
+    const result = await client.call(
+      "rpi.close",
+      { sessionId: id },
+      { timeoutMs: RPI_CONTROL_CALL_TIMEOUT_MS, signal: req.signal },
+    );
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     logApiError({ route: "/api/rpi/sessions/[id]", method: "DELETE", requestId, error });
