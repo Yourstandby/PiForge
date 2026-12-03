@@ -8,8 +8,8 @@
  * 断言（任一不满足即 CI 红）：
  *   1. resources/static/index.html 存在（静态直出产物进包）；
  *   2. resources/standalone/agent-host/index.js 存在（Host 入口进包）；
- *   3. resources/standalone/node_modules/@earendil-works/pi-coding-agent 存在
- *      （Host 的 Pi SDK 依赖进包）；
+ *   3. resources/standalone/node_modules **不存在**（Host 是 esbuild 单文件 bundle，
+ *      Pi SDK 已内联；整棵树 109 MB 全是死重，见 electron-builder.yml 的三条依据）；
  *   4. resources/standalone/server.js **不存在**（Next 服务已删除，零内部端口）；
  *   5. bundle 旁边的 runtime assets 齐全（codemode-worker.js / image-resize-worker.js /
  *      photon_rs_bg.wasm）—— 它们的路径由 SDK 用 `new URL(..., import.meta.url)` 算，
@@ -38,10 +38,23 @@ const checks = [
   { label: "静态直出 index.html", file: path.join(resourcesDir, "static", "index.html"), mustExist: true },
   { label: "静态直出 chunks", file: path.join(resourcesDir, "static", "_next", "static", "chunks"), mustExist: true },
   { label: "Agent Host 入口", file: path.join(resourcesDir, "standalone", "agent-host", "index.js"), mustExist: true },
+  // node_modules 已被裁剪：只留"按路径读文件"的几项，纯 JS 依赖都在 bundle 里。
+  // 这几条是运行期真的会读的文件，删任何一条都会变成"Host 起得来但某个功能 ENOENT"。
   {
-    label: "Pi SDK 依赖",
-    file: path.join(resourcesDir, "standalone", "node_modules", "@earendil-works", "pi-coding-agent"),
+    label: "codemode QuickJS wasm",
+    file: path.join(resourcesDir, "standalone", "node_modules", "quickjs-wasi", "quickjs.wasm"),
     mustExist: true,
+  },
+  {
+    label: "pi-tui 原生 prebuild",
+    file: path.join(resourcesDir, "standalone", "node_modules", "@earendil-works", "pi-tui", "native"),
+    mustExist: true,
+  },
+  // 反向断言：这些纯 JS 依赖都内联进 host.mjs 了，留在包里就是死重。
+  {
+    label: "next（应已裁掉，纯运行时不需要）",
+    file: path.join(resourcesDir, "standalone", "node_modules", "next"),
+    mustExist: false,
   },
   // bundle 旁边的 runtime assets：SDK 用 `new URL(..., import.meta.url)` 定位，
   // 打包后 import.meta.url 是 host.mjs，所以这些文件必须和它在同一目录。

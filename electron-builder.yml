@@ -64,19 +64,13 @@ extraResources:
       - "!**/*.test.tsx"
       - "!**/*.test.mjs"
       - "!**/*.test.js"
-  # 只留宿主进程真正需要的依赖树：standalone 里的 server.js / .next / public
-  # 已经不参与运行（静态直出取代了它们），不再打包。
-  - from: .next/standalone/node_modules
-    to: standalone/node_modules
-    # 宿主进程只 require 运行时 JS：类型声明、sourcemap、changelog、@types
-    # 都是纯负载（实测节省约 12 MB）。
-    filter:
-      - "**/*"
-      - "!**/*.d.ts"
-      - "!**/*.d.mts"
-      - "!**/*.map"
-      - "!**/CHANGELOG*"
-      - "!**/*.md"
+  # Host 的运行期依赖树。**打包前必须先用 scripts/prune-standalone-modules.mjs
+  # 裁过**（pack/dist 链里已经接上）：纯 JS 依赖都被 esbuild 内联进 host.mjs 了，
+  # 留着的 109 MB 里只有"按路径读文件"的几 MB 是真需要。
+  #
+  # ⚠️ 不能整棵删：codemode 沙箱要 quickjs-wasi/quickjs.wasm，pi-tui 终端渲染要
+  # 原生 prebuild，图片缩放要 sharp 的 .node。删多了的后果是"Host 起得来、RPC 全通，
+  # 一用 codemode 就 ENOENT"——这个坑已经踩过一次。
       - "!@types/**"
   - from: node_modules/electron-updater
     to: app/node_modules/electron-updater
@@ -119,6 +113,10 @@ electronLanguages:
 
 # 安装包比默认 normal 小 10–15%，代价是构建/安装时多花几十秒。
 compression: maximum
+
+# 可选体积裁剪（默认不删任何东西）：PIFORGE_SLIM_GPU=1 时去掉
+# dxcompiler/dxil/d3dcompiler 约 32 MB，代价是 WebGPU/DirectML 路径失效。
+afterPack: scripts/after-pack-slim.mjs
 
 asar: true
 
