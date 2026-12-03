@@ -8,6 +8,9 @@
  * 不该为了测它们去起一个真 Host。
  */
 
+import { ensureTrustThenFetch } from "../../lib/trust-fetch.ts";
+import type { NeedsTrustPayload } from "../../lib/trust-types.ts";
+
 export interface RpiSessionHandle {
   sessionId: string;
   piBaseline: string | null;
@@ -19,6 +22,11 @@ export interface RpiApiDeps {
   fetchImpl?: typeof fetch;
   /** 调用方放弃时传进来，别让请求挂在没有消费者的路径上。 */
   signal?: AbortSignal;
+  /**
+   * 需要信任项目时的弹框入口。建会话是**冷启动**：宿主那边还没有活进程，
+   * 闸门会返回 409 —— 不传它用户就只会看到一句 HTTP 409。
+   */
+  promptTrust?: (payload: NeedsTrustPayload) => Promise<string | null>;
 }
 
 async function readError(response: Response): Promise<string> {
@@ -37,7 +45,8 @@ export async function ensureRpiSession(
   deps: RpiApiDeps = {},
 ): Promise<RpiSessionHandle> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const response = await fetchImpl("/api/rpi/sessions", {
+  const url = "/api/rpi/sessions";
+  const init: RequestInit = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -46,7 +55,10 @@ export async function ensureRpiSession(
       // 已有会话文件（pi 的 jsonl 也算）：让 rpi 接着这份历史聊。
       ...(options.resumePath ? { resumePath: options.resumePath } : {}),
     }),
-  });
+  };
+  const response = deps.promptTrust
+    ? await ensureTrustThenFetch(url, init, deps.promptTrust, fetchImpl)
+    : await fetchImpl(url, init);
   if (!response.ok) throw new Error(await readError(response));
   const payload = (await response.json()) as {
     sessionId?: unknown;

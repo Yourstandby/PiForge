@@ -403,15 +403,19 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
            */
           const cwd =
             commandTarget.kind === "new" ? commandTarget.cwd : (session?.cwd ?? newSessionCwd ?? "");
-          const handle = await ensureRpiSession({
-            cwd,
-            sessionId: commandTarget.kind === "new" ? null : commandTarget.sessionId,
-            /**
-             * 已有会话：把 pi 的 session 文件交出去，rpi 会把它当历史接上
-             * （v3 → v4 的兼容转换在 rpi 侧完成，原文件不动）。
-             */
-            resumePath: commandTarget.kind === "new" ? null : sessionFilePath,
-          });
+          const handle = await ensureRpiSession(
+            {
+              cwd,
+              sessionId: commandTarget.kind === "new" ? null : commandTarget.sessionId,
+              /**
+               * 已有会话：把 pi 的 session 文件交出去，rpi 会把它当历史接上
+               * （v3 → v4 的兼容转换在 rpi 侧完成，原文件不动）。
+               */
+              resumePath: commandTarget.kind === "new" ? null : sessionFilePath,
+            },
+            // 建会话同样是冷启动：项目需要信任时先弹卡片，别静默起 rpi。
+            { promptTrust },
+          );
           sessionIdRef.current = handle.sessionId;
           connectRpiEvents?.(handle.sessionId);
           // rpi 会话没有 pi 的 session 文件（path 为空），但侧栏/标签仍要登记，
@@ -501,12 +505,18 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
             }
           }
           connectEvents(commandTarget.sessionId);
-          await sendAgentCommand(commandTarget.sessionId, {
-            type: "prompt",
-            message,
-            clientMessageId,
-            ...(piImages?.length ? { images: piImages } : {}),
-          });
+          // 旧会话在宿主里没有活进程 → 这次 prompt 会走冷路径，先撞 trust 闸门。
+          // 必须把 409 交给信任卡片，否则用户只看到一句 "HTTP 409"。
+          await sendAgentCommand(
+            commandTarget.sessionId,
+            {
+              type: "prompt",
+              message,
+              clientMessageId,
+              ...(piImages?.length ? { images: piImages } : {}),
+            },
+            promptTrust,
+          );
         }
       } catch (e) {
         console.error("Failed to send message:", e);

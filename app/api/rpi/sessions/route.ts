@@ -36,6 +36,19 @@ export async function POST(req: Request) {
     const resumePath =
       typeof body.resumePath === "string" && body.resumePath.trim() ? body.resumePath : undefined;
     const client = getAgentHostClient();
+
+    /**
+     * 与 pi 的 /api/agent/new 同一条闸门：项目含 `.pi` 配置 / 技能时先让用户决定信任。
+     * 少了这一步，rpi 底座会在**没有任何提示**的情况下起会话，项目级设置静默不生效。
+     */
+    const trustGate = await client.call("trust.evaluate", { cwd });
+    if (trustGate.action === "prompt") {
+      return NextResponse.json(trustGate.payload, {
+        status: 409,
+        headers: { "x-request-id": requestId },
+      });
+    }
+
     const result = await client.call(
       "rpi.create",
       {

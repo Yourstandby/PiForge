@@ -2,18 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentEventsManager, type AgentEvent, type ConnectionStatus } from "./agent-events-manager";
+import type { NeedsTrustPayload } from "@/lib/trust-types";
 
 export type { AgentEvent, ConnectionStatus };
 
 interface UseAgentEventsOptions {
   agentRunning: boolean;
+  /**
+   * 事件流被 trust 闸门挡回来（409）时的回调：EventSource 读不到响应体，
+   * 不接这个回调，界面就只会一直「断流重连」，没有任何信任提示。
+   */
+  onNeedsTrust?: (payload: NeedsTrustPayload) => void;
 }
 
-export function useAgentEvents({ agentRunning }: UseAgentEventsOptions) {
+export function useAgentEvents({ agentRunning, onNeedsTrust }: UseAgentEventsOptions) {
   const managerRef = useRef<AgentEventsManager | null>(null);
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("disconnected");
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
+  // 用 ref 中转：handler 在挂载时注册一次，回调里要读到的永远是最新闭包。
+  const onNeedsTrustRef = useRef(onNeedsTrust);
+  useEffect(() => {
+    onNeedsTrustRef.current = onNeedsTrust;
+  }, [onNeedsTrust]);
 
   if (!managerRef.current) {
     managerRef.current = new AgentEventsManager();
@@ -32,6 +43,9 @@ export function useAgentEvents({ agentRunning }: UseAgentEventsOptions) {
     manager.setStatusChangeHandler((status, attempts) => {
       setConnectionStatus(status);
       setReconnectAttempts(attempts);
+    });
+    manager.setNeedsTrustHandler((payload) => {
+      onNeedsTrustRef.current?.(payload);
     });
     return () => {
       manager.setStatusChangeHandler(null);

@@ -70,6 +70,7 @@ import type { ExtensionUiRequestEvent } from "./agent-session/agent-events-manag
 import type { NeedsTrustPayload } from "@/lib/trust-types";
 import { describeContextBudget } from "@/lib/context-budget";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { applyTrustDecision } from "@/lib/trust-fetch";
 import { planCanonicalUserMessage } from "./agent-session/user-message-reconciliation";
 import {
   addPendingUserEcho,
@@ -423,6 +424,60 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+
+  /**
+   * 信任卡片。同一个项目可能有两条链路同时撞上 trust 闸门（发送请求 + 事件流
+   * 探针）：按 cwd 复用同一个 promise。后一次覆盖 resolver 会让先到的那个永远
+   * 挂在 409 上 —— 用户点了「信任」，请求却还在等一个再也不会来的答复。
+   */
+  const trustPromptPromiseRef = useRef<{
+    cwd: string;
+    promise: Promise<string | null>;
+  } | null>(null);
+
+  const promptTrust = useCallback((payload: NeedsTrustPayload) => {
+    const pending = trustPromptPromiseRef.current;
+    if (pending && pending.cwd === payload.cwd && trustResolverRef.current) {
+      return pending.promise;
+    }
+    let settle!: (optionId: string | null) => void;
+    const promise = new Promise<string | null>((resolve) => {
+      settle = resolve;
+    });
+    trustResolverRef.current = settle;
+    trustPromptPromiseRef.current = { cwd: payload.cwd, promise };
+    setTrustPrompt(payload);
+    return promise;
+  }, []);
+
+  const resolveTrustPrompt = useCallback((optionId: string | null) => {
+    setTrustPrompt(null);
+    trustPromptPromiseRef.current = null;
+    const r = trustResolverRef.current;
+    trustResolverRef.current = null;
+    r?.(optionId);
+  }, []);
+
+  /**
+   * 事件流断流的真相可能是 trust 闸门：EventSource 读不到 409 的 body，
+   * 只能由 manager 探针触发这里 —— 弹同一张卡片，落决策，然后重连。
+   */
+  const reconnectEventsRef = useRef<(() => void) | null>(null);
+  const handleStreamNeedsTrust = useCallback(
+    async (payload: NeedsTrustPayload) => {
+      const optionId = await promptTrust(payload);
+      if (!optionId) return;
+      try {
+        const res = await applyTrustDecision(payload.cwd, optionId);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        reconnectEventsRef.current?.();
+      } catch (e) {
+        console.error("Failed to apply trust decision:", e);
+      }
+    },
+    [promptTrust],
+  );
+
   const {
     handleAgentEventRef,
     connectEvents,
@@ -431,7 +486,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     getLastRealAgentEventAt,
     connectionStatus,
     reconnectAttempts,
-  } = useAgentEvents({ agentRunning });
+  } = useAgentEvents({ agentRunning, onNeedsTrust: handleStreamNeedsTrust });
+
+  useEffect(() => {
+    reconnectEventsRef.current = reconnectEvents;
+  }, [reconnectEvents]);
 
   const modelTools = useSessionModelTools({
     isNew,
@@ -532,20 +591,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     },
     [loadSessionFromApi, setCurrentModelOverride],
   );
-
-  const promptTrust = useCallback((payload: NeedsTrustPayload) => {
-    return new Promise<string | null>((resolve) => {
-      trustResolverRef.current = resolve;
-      setTrustPrompt(payload);
-    });
-  }, []);
-
-  const resolveTrustPrompt = useCallback((optionId: string | null) => {
-    setTrustPrompt(null);
-    const r = trustResolverRef.current;
-    trustResolverRef.current = null;
-    r?.(optionId);
-  }, []);
 
   const handleExtensionUiRespond = useCallback(
     async (payload: {
