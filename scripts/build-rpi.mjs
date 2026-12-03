@@ -21,7 +21,14 @@ const source = resolve(process.env.PI_RPI_SOURCE?.trim() || join("..", "pi-rust"
 const outDir = join("build", "rpi");
 const manifest = join(source, "crates", "rpi-cli", "Cargo.toml");
 
+/**
+ * extraResources 的 `from: build/rpi` 是硬指向：目录不存在 electron-builder 会
+ * 报 "file source doesn't exist" 整包红掉。所以跳过分支也要把空目录留出来。
+ */
+const ensureOutDir = () => mkdirSync(outDir, { recursive: true });
+
 if (!existsSync(manifest)) {
+  ensureOutDir();
   console.warn(
     `[rpi] 找不到 pi-rust 源码：${manifest}\n` +
       "      设置 PI_RPI_SOURCE=<pi-rust 目录> 后重试；本次打包不含 rpi 底座。",
@@ -31,6 +38,7 @@ if (!existsSync(manifest)) {
 
 const probe = spawnSync("cargo", ["--version"], { encoding: "utf8", shell: process.platform === "win32" });
 if (probe.error || probe.status !== 0) {
+  ensureOutDir();
   console.warn("[rpi] 未找到 cargo，跳过 rpi 编译（安装包不含 rpi 底座，设置页该项置灰）");
   process.exit(0);
 }
