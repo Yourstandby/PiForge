@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mcpTextOf, parseSessionSearchResult } from "./search-sessions.ts";
+import { groupHitsBySession, mcpTextOf, parseSessionSearchResult } from "./search-sessions.ts";
 
 function wrapped(payload: unknown): unknown {
   return [{ type: "text", text: JSON.stringify(payload) }];
@@ -34,6 +34,29 @@ test("信封坏了要报错而不是返回空列表（否则 UI 会当成没搜�
   assert.equal(parseSessionSearchResult([{ type: "image", data: "x" }]).ok, false);
   assert.equal(parseSessionSearchResult([{ type: "text", text: "not json" }]).ok, false);
   assert.equal(parseSessionSearchResult([{ type: "text", text: "[]" }]).ok, false);
+});
+
+test("groupHitsBySession: 同一会话只占一行，保留首次命中顺序", () => {
+  const grouped = groupHitsBySession([
+    { sessionId: "s1", path: "/a.jsonl", cwd: "/repo", role: "user", text: "第一处" },
+    { sessionId: "s2", path: "/b.jsonl", cwd: "/repo", role: "assistant", text: "别处" },
+    { sessionId: "s1", path: "/a.jsonl", cwd: "/repo", role: "toolResult", text: "第二处" },
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.deepEqual(grouped.map((entry) => entry.sessionId), ["s1", "s2"]);
+  assert.equal(grouped[0]!.hits, 2);
+  assert.equal(grouped[0]!.snippet, "第一处");
+  assert.equal(grouped[0]!.role, "user");
+});
+
+test("groupHitsBySession: 缺 id 或 path 的命中丢弃", () => {
+  const grouped = groupHitsBySession([
+    { path: "/only-path.jsonl", text: "x" },
+    { sessionId: "no-path", text: "y" },
+    { sessionId: "ok", path: "/ok.jsonl", text: "多\n行   片段" },
+  ]);
+  assert.deepEqual(grouped.map((entry) => entry.sessionId), ["ok"]);
+  assert.equal(grouped[0]!.snippet, "多 行 片段");
 });
 
 test("mcpTextOf 只认 text 块", () => {

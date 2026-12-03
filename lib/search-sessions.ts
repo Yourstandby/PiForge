@@ -37,6 +37,47 @@ export function mcpTextOf(content: unknown): string | null {
   return null;
 }
 
+export interface GroupedSessionHits {
+  sessionId: string;
+  cwd: string;
+  path: string;
+  /** 命中条数（同一会话可能命中多次）。 */
+  hits: number;
+  /** 第一条命中的片段，用于一行展示。 */
+  snippet: string;
+  /** 第一条命中的角色，UI 用它做标签。 */
+  role: string;
+}
+
+/**
+ * 按会话归并：一个会话命中 5 次不该在侧栏占 5 行 —— 用户要的是"去那个会话"。
+ * 没有 sessionId 或 path 的命中直接丢掉（点了也打不开）。
+ */
+export function groupHitsBySession(hits: SessionSearchHit[]): GroupedSessionHits[] {
+  const order: string[] = [];
+  const grouped = new Map<string, GroupedSessionHits>();
+  for (const hit of hits) {
+    const sessionId = typeof hit.sessionId === "string" ? hit.sessionId.trim() : "";
+    const path = typeof hit.path === "string" ? hit.path.trim() : "";
+    if (!sessionId || !path) continue;
+    const existing = grouped.get(sessionId);
+    if (existing) {
+      existing.hits += 1;
+      continue;
+    }
+    order.push(sessionId);
+    grouped.set(sessionId, {
+      sessionId,
+      cwd: typeof hit.cwd === "string" ? hit.cwd : "",
+      path,
+      hits: 1,
+      snippet: (hit.text ?? "").replace(/\s+/g, " ").trim(),
+      role: typeof hit.role === "string" ? hit.role : "",
+    });
+  }
+  return order.map((id) => grouped.get(id) as GroupedSessionHits);
+}
+
 export function parseSessionSearchResult(content: unknown): ParseOutcome {
   const text = mcpTextOf(content);
   if (text === null) return { ok: false, reason: "MCP 结果里没有 text 内容" };

@@ -9,17 +9,11 @@
  *
  * 只在查询 >= 2 个字符时才发请求：单字会把几乎所有会话都命中，白烧一次全盘扫描。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfo } from "@/lib/types";
+import { projectNameFromCwd } from "@/lib/project-name";
+import { groupHitsBySession, type GroupedSessionHits, type SessionSearchHit } from "@/lib/search-sessions";
 import { useI18n } from "../I18nProvider";
-
-interface Hit {
-  sessionId?: string | null;
-  cwd?: string | null;
-  role?: string;
-  text?: string;
-  path?: string;
-}
 
 interface Props {
   query: string;
@@ -29,32 +23,25 @@ interface Props {
 const MIN_QUERY_CHARS = 2;
 const DEBOUNCE_MS = 350;
 
-function normalize(text: string | undefined): string {
-  return (text ?? "").replace(/\s+/g, " ").trim();
-}
-
-/** 命中项 → 最小可用的 SessionInfo（下游按 id 重新读 header，不依赖这里补全）。 */
-function toSessionInfo(hit: Hit): SessionInfo | null {
-  const id = hit.sessionId?.trim();
-  const path = hit.path?.trim();
-  if (!id || !path) return null;
+/** 归并后的命中 → 最小可用的 SessionInfo（下游按 id 重新读 header，不依赖这里补全）。 */
+function toSessionInfo(hit: GroupedSessionHits): SessionInfo {
   const now = new Date().toISOString();
   return {
-    id,
-    path,
-    cwd: hit.cwd ?? "",
+    id: hit.sessionId,
+    path: hit.path,
+    cwd: hit.cwd,
     name: undefined,
     created: now,
     modified: now,
     messageCount: 0,
     // 侧栏列表用它做"没有标题时显示第一句"的兜底；命中项本身就有可展示的片段。
-    firstMessage: normalize(hit.text).slice(0, 120),
+    firstMessage: hit.snippet.slice(0, 120),
   };
 }
 
 export function ContentMatches({ query, onOpen }: Props) {
   const { t } = useI18n();
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [sessionsScanned, setSessionsScanned] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +68,7 @@ export function ContentMatches({ query, onOpen }: Props) {
       })
         .then((response) => {
           if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json() as Promise<{ matches?: Hit[]; sessionsScanned?: number }>;
+          return response.json() as Promise<{ matches?: SessionSearchHit[]; sessionsScanned?: number }>;
         })
         .then((payload) => {
           setHits(payload.matches ?? []);
@@ -99,6 +86,8 @@ export function ContentMatches({ query, onOpen }: Props) {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // 一个会话命中多次只占一行：侧栏是"去哪"，不是"命中了几处"。
+  const grouped = useMemo(() => groupHitsBySession(hits), [hits]);
   const trimmed = query.trim();
   if (trimmed.length < MIN_QUERY_CHARS) return null;
 
@@ -106,26 +95,27 @@ export function ContentMatches({ query, onOpen }: Props) {
     <section className="sidebar-content-search" aria-label={t("sidebar.search.content")}>
       <div className="sidebar-date-group" style={{ paddingInline: 8 }}>
         <span>{t("sidebar.search.content")}</span>
-        <span className="sidebar-date-group-count">{loading ? "…" : hits.length}</span>
+        <span className="sidebar-date-group-count">{loading ? "…" : grouped.length}</span>
       </div>
       {error && <div className="sidebar-empty">{t("sidebar.search.failed")}：{error}</div>}
-      {!error && !loading && hits.length === 0 && (
+      {!error && !loading && grouped.length === 0 && (
         <div className="sidebar-empty">{t("sidebar.search.none", { count: sessionsScanned })}</div>
       )}
-      {hits.map((hit, position) => {
-        const session = toSessionInfo(hit);
-        if (!session) return null;
-        const key = (hit.path ?? "") + ":" + position;
+      {grouped.map((hit) => {
+        const project = projectNameFromCwd(hit.cwd) || hit.cwd;
         return (
           <button
-            key={key}
+            key={hit.sessionId}
             type="button"
             className="sidebar-content-hit"
-            onClick={() => onOpen(session)}
-            title={hit.path ?? undefined}
+            onClick={() => onOpen(toSessionInfo(hit))}
+            title={hit.path}
           >
-            <span className="sidebar-content-hit-role">{hit.role ?? "?"}</span>
-            <span className="sidebar-content-hit-text">{normalize(hit.text).slice(0, 160)}</span>
+            <span className="sidebar-content-hit-role">{hit.hits > 1 ? "×" + hit.hits : hit.role || "?"}</span>
+            <span className="sidebar-content-hit-text">
+              <span className="sidebar-content-hit-project">{project}</span>
+              {hit.snippet.slice(0, 160)}
+            </span>
           </button>
         );
       })}
