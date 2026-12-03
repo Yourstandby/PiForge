@@ -81,6 +81,23 @@ export function isThinkingLive(state: ThinkingLiveness): boolean {
   return !state.hasTools;
 }
 
+/** 还没有结果的工具数（= 真正在执行的调用数）。 */
+export function pendingToolCount(items: readonly { block: { result?: unknown } }[]): number {
+  let count = 0;
+  for (const item of items) if (!item.block.result) count += 1;
+  return count;
+}
+
+/**
+ * 「工具」一栏是否在执行中。
+ *
+ * 只看会话 busy 不够：pi 的工具结果随消息落库，结果一到就该停转 ——
+ * 哪怕模型还在往下写（live 仍为 true），否则标题会一直「正在执行」+ 转圈。
+ */
+export function isToolsExecuting(running: boolean, pending: number): boolean {
+  return running && pending > 0;
+}
+
 /** 遇到思考就开新组，遇到工具就挂到当前组（保持时间顺序）。 */
 export function groupProcessBlocks(blocks: readonly ProcessBlock[]): RoundProcessGroup[] {
   const groups: RoundProcessGroup[] = [];

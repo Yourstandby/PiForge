@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProcessBlocks, isThinkingLive, lastBlockIsText } from "./transcript-process.ts";
+import {
+  groupProcessBlocks,
+  isThinkingLive,
+  isToolsExecuting,
+  lastBlockIsText,
+  pendingToolCount,
+} from "./transcript-process.ts";
 
 const thinking = (text: string) => ({ kind: "thinking" as const, thinking: { text } });
 const tool = (name: string) => ({
@@ -83,6 +89,31 @@ test("后续还有过程组 / 正文已接管 / 已开始最终回复 / 会话�
   assert.equal(isThinkingLive({ ...base, trailingText: true }), false);
   assert.equal(isThinkingLive({ ...base, finalStarted: true }), false);
   assert.equal(isThinkingLive({ ...base, live: false }), false);
+});
+
+test("pendingToolCount 只数还没拿到结果的调用", () => {
+  const items = [
+    { block: { kind: "tool" as const, name: "a", input: {}, result: { ok: true } } },
+    { block: { kind: "tool" as const, name: "b", input: {} } },
+    { block: { kind: "tool" as const, name: "c", input: {} } },
+  ];
+  assert.equal(pendingToolCount(items), 2);
+  assert.equal(pendingToolCount([]), 0);
+});
+
+test("工具全部出结果后即便会话还在跑，也不再显示「正在执行」", () => {
+  // 复现：模型先 message_end 再执行工具；结果落库后模型还在往下写，
+  // live 仍为 true，标题却该立刻停转、改成「已执行 N 个操作」。
+  const done: readonly { block: { kind: "tool"; name: string; input: object; result?: unknown } }[] = [
+    { block: { kind: "tool", name: "bash", input: {}, result: { ok: true } } },
+  ];
+  assert.equal(isToolsExecuting(true, pendingToolCount(done)), false);
+  const running: readonly { block: { kind: "tool"; name: string; input: object; result?: unknown } }[] = [
+    { block: { kind: "tool", name: "bash", input: {} } },
+  ];
+  assert.equal(isToolsExecuting(true, pendingToolCount(running)), true);
+  // 会话已经结束：哪怕结果还没补上也不能一直转圈。
+  assert.equal(isToolsExecuting(false, pendingToolCount(running)), false);
 });
 
 test("lastBlockIsText：最后一个块是文字才算正文接管", () => {

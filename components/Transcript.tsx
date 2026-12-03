@@ -40,7 +40,9 @@ import { useWatchdogSessionId } from "./watchdog/WatchdogProvider";
 import {
   groupProcessBlocks,
   isThinkingLive,
+  isToolsExecuting,
   lastBlockIsText,
+  pendingToolCount,
   type ProcessBlock,
   type RoundProcess,
   type RoundProcessGroup,
@@ -1870,7 +1872,15 @@ function ToolsSection({
   stateKey?: string;
 }) {
   const { t } = useI18n();
+  /** 真正还在执行的调用数：结果已经落库的不算。 */
+  const pending = pendingToolCount(items);
+  /**
+   * 执行中 = 会话还在跑（`running`）**且**还有调用没拿到结果。
+   * 工具结果一到就停转，不必等模型把最终回复写完。
+   */
+  const executing = isToolsExecuting(running, pending);
   // 执行中优先"强制展开"，只有非执行态才回落到用户上次的 sticky 选择
+  // （展开与否跟着 `running` 走：一批调用跑完、模型还在想下一批时不要一开一合地闪）
   const [open, setOpen] = useState(() => (running ? true : readStickyOpen(stateKey) ?? false));
   /** 用户手动点过就锁住，自动折叠不再覆盖。 */
   const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
@@ -1909,7 +1919,7 @@ function ToolsSection({
     .join(", ");
   const failed = items.filter((item) => item.block.result?.isError).length;
   /** 只在真正还在跑的时候报速度：跑完（含事件流已报 end）立刻消失。 */
-  const speed = running && tokensPerSecond && tokensPerSecond > 0 ? tokensPerSecond : null;
+  const speed = executing && tokensPerSecond && tokensPerSecond > 0 ? tokensPerSecond : null;
   /** 整个「工具」一栏的合计消耗（只在摘要行右侧安静地显示一次）。 */
   const totalUsage = items.reduce(
     (acc, item) => {
@@ -1937,7 +1947,7 @@ function ToolsSection({
         aria-expanded={open}
         className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
       >
-        {running ? (
+        {executing ? (
           <Loader2 size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 animate-spin" />
         ) : (
           <Wrench
@@ -1947,9 +1957,11 @@ function ToolsSection({
             className={`shrink-0 ${failed > 0 ? "text-[#C2554E]" : "text-ink-faint"}`}
           />
         )}
-        <span className={`min-w-0 truncate ${running ? "animate-pulse" : ""}`}>
-          {running ? t("transcript.opsRunning", { count: items.length }) : t("transcript.opsDone", { count: items.length })}
-          {running && (
+        <span className={`min-w-0 truncate ${executing ? "animate-pulse" : ""}`}>
+          {executing
+            ? t("transcript.opsRunning", { count: pending })
+            : t("transcript.opsDone", { count: items.length })}
+          {executing && (
             <span className="ml-0.5 animate-pulse text-accent" aria-hidden="true">
               ▍
             </span>
@@ -1983,7 +1995,7 @@ function ToolsSection({
           <ToolCardStack
             items={items}
             nestedExecutions={nestedExecutions}
-            running={running}
+            running={executing}
             tokensPerSecond={tokensPerSecond}
             currencySymbol={currencySymbol}
             liveOutputs={liveOutputs}
