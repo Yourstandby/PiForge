@@ -124,6 +124,7 @@ import {
   closeAllMcpClients,
   getLoginStatus,
   isMcpAuthRequiredError,
+  callMcpTool,
   listMcpResources,
   loginMcpServer,
   logoutMcpServer,
@@ -1914,6 +1915,28 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       // ---------------------------------------------------------------------
       // MCP management: all connections and OAuth stay in this process.
       // ---------------------------------------------------------------------
+      case "mcp.callTool": {
+        const serverId = readString(params, "serverId");
+        const name = readString(params, "name");
+        if (!serverId || !name) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "serverId and name are required");
+          return;
+        }
+        const toolArgs = isRecord(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
+        void callMcpTool({
+          serverId,
+          name,
+          arguments: toolArgs,
+          ...(readOptionalString(params, "cwd") ? { cwd: readOptionalString(params, "cwd") as string } : {}),
+        })
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "MCP_TOOL_FAILED", errorText(error));
+          });
+        return;
+      }
       case "mcp.probe": {
         const serverId = readOptionalString(params, "serverId");
         const connection = params.connection;

@@ -324,6 +324,16 @@ export interface AgentHostMethods {
     params: Record<string, never>;
     result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
   };
+  /** 直接调一个 MCP 工具（Host 自身功能复用侧件时用，不经过模型）。 */
+  "mcp.callTool": {
+    params: {
+      serverId: string;
+      name: string;
+      arguments?: Record<string, unknown>;
+      cwd?: string;
+    };
+    result: { content: unknown; isError: boolean };
+  };
   /**
    * 事件按 seq 续读：SSE 路由断了重连时从 lastSeq+1 接着拿。
    * 用它而不是订阅机制，是因为 rpi 会话的事件本来就带完整 seq，
@@ -796,6 +806,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "rpi.close",
   "rpi.list",
   "rpi.events",
+  "mcp.callTool",
   "mcp.probe",
   "mcp.resources",
   "mcp.readResource",
