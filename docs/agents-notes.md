@@ -114,3 +114,29 @@ PiForge 侧入口：`rpi.create` 的 `resumePath`（contract → host → `/api/
 构建注意：本机 `CARGO_TARGET_DIR` 被全局指到 `…\cargo-target-decknote`，
 `npm run build:rpi` 会显式传 `--target-dir`；手工 `cargo build` 出来的 exe 不在
 `target/release` 下，别拷错。
+
+### 反向回写：rpi 说的话 pi 也能读到
+
+读兼容之外还有一半：rpi 追加到 `<stem>.pi-compat.jsonl` 的条目，会同步写一份 **pi v3**
+到原始会话文件末尾（`crates/rpi-harness/src/session/jsonl/legacy_mirror.rs`，钩在
+`append_encoded_bytes` —— 所有写入的唯一漏斗，批量写也在里面）。
+
+只在 `kind:"entry"` 的行上工作；`record` / `lane` / `fact` 在 v3 里没有对应物，跳过。
+
+两条必须遵守的规则（都踩过）：
+
+1. **parentId 要重连**。v4 的链条里有 rpi 自己的条目 id，那些在 v3 文件里根本不存在，
+   照抄就成了孤儿节点，pi 从叶子回溯会断。镜像时改成「上一条写出去的条目」，首个条目
+   接文件里最后一条真实 id。
+2. **枚举要还原 camelCase**：`tool_result` → `toolResult`，`stopreason` 小写 → pi 的写法。
+   同时去掉 `kind`/`lane`/`seq` 这层 v4 外壳，`message.kind` 还原成 `role`。
+
+实测（真跑一轮对话）：pi 的 v3 文件 359 → 361 行，新增 user「只回四个字：镜像测试完了」
+与紧随其后的 assistant；用 pi 自己的加载器验证：
+
+```
+SessionManager.open(file) → entries 360 / context messages 355
+上下文最后一条 user = "只回四个字：镜像测试完了"   // 包含 rpi 写入的句子
+```
+
+失败一律静默：镜像不是主链路，写不进去只丢镜像，绝不让会话写入失败。
