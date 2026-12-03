@@ -21,6 +21,7 @@ import {
   type PromptDispatchState,
 } from "./prompt-dispatch-gate";
 import { isSessionBusyError } from "./session-busy";
+import { ensureRpiSession, sendRpiPrompt } from "./rpi-session-api.ts";
 
 export type { AttachedImage };
 
@@ -91,6 +92,10 @@ export type UseSessionCommandsOptions = {
   loadSession: (sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>;
   loadContext: (sid: string, leafId: string | null) => Promise<unknown>;
   connectEvents: (sid: string) => void;
+  /** 当前标签的底座；rpi 走 /api/rpi/sessions/*，不再发 agent.command。 */
+  agentRuntime?: import("../../lib/agent-runtimes.ts").AgentRuntimeId;
+  /** 打开 rpi 事件流（由 useAgentSession 提供，接进同一个 reducer）。 */
+  connectRpiEvents?: (sid: string) => void;
   onSessionCreated?: (session: SessionInfo) => void;
   onSessionForked?: (newSessionId: string) => void;
   onNewSession?: () => void;
@@ -167,6 +172,8 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     loadSession,
     loadContext,
     connectEvents,
+    agentRuntime = "pi",
+    connectRpiEvents,
     onSessionCreated,
     onSessionForked,
     onNewSession,
@@ -377,7 +384,22 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       }));
 
       try {
-        if (commandTarget.kind === "new") {
+        if (agentRuntime === "rpi") {
+          /**
+           * rpi 底座：会话是 Host 侧的一条 Rust 子进程，没有 pi 的 session 文件，
+           * 所以不走 agent/new 也不发 agent.command。新会话用 Host 生成的 id；
+           * 已有会话沿用原 id（宿主那边幂等返回同一个会话）。
+           */
+          const cwd =
+            commandTarget.kind === "new" ? commandTarget.cwd : (session?.cwd ?? newSessionCwd ?? "");
+          const handle = await ensureRpiSession({
+            cwd,
+            sessionId: commandTarget.kind === "new" ? null : commandTarget.sessionId,
+          });
+          sessionIdRef.current = handle.sessionId;
+          connectRpiEvents?.(handle.sessionId);
+          await sendRpiPrompt(handle.sessionId, message);
+        } else if (commandTarget.kind === "new") {
           const selectedModel = routedModel ?? newSessionModel;
           if (selectedModel) setPendingModel(selectedModel);
           const toolNames =

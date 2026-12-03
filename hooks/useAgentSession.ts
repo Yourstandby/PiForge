@@ -12,6 +12,8 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
+import { useTabAgentRuntime } from "./useTabAgentRuntime.ts";
+import { openRpiEventStream } from "./agent-session/rpi-session-api.ts";
 import {
   applyPlanCall,
   isPlanSettled,
@@ -143,6 +145,11 @@ export interface UseAgentSessionOptions {
   active?: boolean;
   /** 发送失败时的提示回调（宿主 / 网络错误），避免“输入没反应”。 */
   onPromptError?: (message: string, context?: PromptErrorContext) => void;
+  /**
+   * 覆盖本会话用的底座。省略时按标签选择读（useTabAgentRuntime，标签键 = 会话 id），
+   * 与会话头那个协作开关同一套状态来源，不从父组件层层传。
+   */
+  agentRuntime?: import("../lib/agent-runtimes.ts").AgentRuntimeId;
 }
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
@@ -160,7 +167,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onSessionRenamed,
     active = true,
     onPromptError,
+    agentRuntime: agentRuntimeProp,
   } = opts;
+
+  // 标签级选择优先；没选过就是 pi（引入 rpi 之前的行为）。
+  const [tabAgentRuntime] = useTabAgentRuntime(session?.id ?? null);
+  const agentRuntime = agentRuntimeProp ?? tabAgentRuntime;
 
   const isNew = session === null && newSessionCwd !== null;
 
@@ -818,6 +830,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   );
   handleAgentEventRef.current = handleAgentEvent;
 
+  /**
+   * rpi 事件流：与 pi 走同一个 reducer（`handleAgentEvent`），只是来源换成
+   * `/api/rpi/sessions/[id]/events`。帧形状已在 Host 侧对齐，所以这里没有
+   * 第二套转录逻辑 —— 重发/切会话前先关旧流，避免两路事件叠加。
+   */
+  const rpiStreamRef = useRef<{ close(): void } | null>(null);
+  const connectRpiEvents = useCallback(
+    (sid: string) => {
+      rpiStreamRef.current?.close();
+      rpiStreamRef.current = openRpiEventStream(
+        sid,
+        (event) => handleAgentEventRef.current?.(event as Parameters<typeof applyAgentEvent>[0]),
+        { onError: (message) => onPromptError?.(message) },
+      );
+    },
+    [onPromptError],
+  );
+  useEffect(() => {
+    return () => {
+      rpiStreamRef.current?.close();
+      rpiStreamRef.current = null;
+    };
+  }, []);
+
   const commands = useSessionCommands({
     session,
     newSessionCwd,
@@ -834,6 +870,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     newSessionModel,
     sessionIdRef,
     sessionFilePath: data?.filePath ?? null,
+    agentRuntime,
+    connectRpiEvents,
     pendingScrollToUserRef,
     setMessages,
     setEntryIds,
