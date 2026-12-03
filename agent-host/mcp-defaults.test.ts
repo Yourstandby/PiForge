@@ -78,7 +78,10 @@ test("resolveCoreMcpBinary: env 优先于 resources 与开发树", () => {
 });
 
 test("resolveCoreMcpBinary: 认 CARGO_TARGET_DIR（本机被全局改写）", () => {
-  const cargoPath = join("cargo-target", "release", "piforge-core-mcp.exe");
+  // 候选名由平台决定（非 Windows 没有 .exe 后缀），断言不能写死 .exe，
+  // 否则这条只在这种平台上绿：本机 Windows 通过、CI 的 ubuntu/macOS 报 actual: null。
+  const exe = process.platform === "win32" ? "piforge-core-mcp.exe" : "piforge-core-mcp";
+  const cargoPath = join("cargo-target", "release", exe);
   assert.equal(
     resolveCoreMcpBinary({
       env: { CARGO_TARGET_DIR: join("cargo-target") },
