@@ -4,9 +4,30 @@ import {
   collectRunningTools,
   mergeRunningToolsWithPinned,
   pinRunningTools,
+  shouldShowThinkingLine,
 } from "./running-tools.ts";
 import { markToolEnded, resetToolClocks } from "./tool-clock.ts";
 
+test("工具执行中不再显示「PiForge 正在思考…」", () => {
+  // 复现：pi 在 message_end 之后才跑工具，那段时间 agentRunning 仍为 true、
+  // streamingMessage 已清空 —— 旧条件会让这句话在 bash 跑着的整段时间挂着。
+  assert.equal(
+    shouldShowThinkingLine({
+      agentRunning: true,
+      streaming: false,
+      runningTools: [{ id: "t1", name: "bash" }],
+    }),
+    false,
+  );
+  // 空档期（在等模型）才是真的在思考。
+  assert.equal(
+    shouldShowThinkingLine({ agentRunning: true, streaming: false, runningTools: [] }),
+    true,
+  );
+  // 已经有流式内容 / 会话已经结束：都不用这句话。
+  assert.equal(shouldShowThinkingLine({ agentRunning: true, streaming: true, runningTools: [] }), false);
+  assert.equal(shouldShowThinkingLine({ agentRunning: false, streaming: false, runningTools: [] }), false);
+});
 const call = (id: string, name: string) => ({
   role: "assistant",
   content: [{ type: "toolCall", toolCallId: id, toolName: name, input: {} }],

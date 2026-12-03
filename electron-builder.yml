@@ -47,6 +47,13 @@ extraResources:
       - "!**/*.test.tsx"
       - "!**/*.test.mjs"
       - "!**/*.test.js"
+  # Rust 重活侧件（MCP server，只读搜索/索引）：随包一份，用户在 mcp.json 里
+  # 指向 resources/piforge-core/piforge-core-mcp.exe 即可（rust-core/README.md）。
+  - from: rust-core/target/release
+    to: piforge-core
+    filter:
+      - "piforge-core-mcp.exe"
+      - "piforge-core-mcp"
   # Rust 边件：rpi 底座的进程/背压/帧上限/事件落盘都在这条边上（rust-bridge/README.md）。
   # 允许缺失：没有它 rpi 仍能直连跑，只是少了这些保护；有它才走边件。
   - from: rust-bridge/target/release

@@ -100,6 +100,25 @@ export function mergeRunningToolsWithPinned(
   return merged;
 }
 
+/**
+ * 转录底部那行「PiForge 正在思考…」是否该出现。
+ *
+ * 旧条件只看 `agentRunning && !streaming`：pi 在 message_end 之后才真正执行工具，
+ * 那段时间 agentRunning 仍为 true、streamingMessage 已清空 —— 于是 bash 跑着的整段
+ * 时间底下都挂着「正在思考…」，跟工具卡片说的完全不是一回事。
+ * 有工具在跑时把这句话让给工具卡 / 徽章，别抢着说模型在想。
+ */
+export function shouldShowThinkingLine(input: {
+  agentRunning: boolean;
+  /** 有没有正在流式的那条消息（空档期就没有）。 */
+  streaming: boolean;
+  /** 当前在跑的工具（`collectRunningTools` 的结果）。 */
+  runningTools: readonly unknown[];
+}): boolean {
+  if (!input.agentRunning || input.streaming) return false;
+  return input.runningTools.length === 0;
+}
+
 export function collectRunningTools(input: {
   messages: readonly AgentMessage[] | null | undefined;
   phaseTools?: readonly { id?: string; name?: string }[] | null;
