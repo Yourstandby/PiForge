@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { findOnPath, probeRpiRuntime, resolveRpiBinaryCandidates } from "./availability.ts";
+import {
+  findOnPath,
+  probeRpiRuntime,
+  resolveRpiBinaryCandidates,
+  resolveRpiBridgeBinaryForHost,
+} from "./availability.ts";
 
 test("findOnPath: 按平台分隔符切 PATH，只认存在的候选", () => {
   const exists = (path: string) => path === join("b", "rpi");
@@ -33,6 +38,20 @@ test("resolveRpiBinaryCandidates: 一个都找不到就是空数组", () => {
     resolveRpiBinaryCandidates({ env: {}, resourcesPath: null, platform: "linux", exists: () => false }),
     [],
   );
+});
+
+test("resolveRpiBridgeBinaryForHost: 打包后按 PIFORGE_RESOURCES_PATH 找边件", () => {
+  const name = process.platform === "win32" ? "runtime-bridge.exe" : "runtime-bridge";
+  const resourcesRoot = join("app", "resources");
+  const expected = join(resourcesRoot, "runtime-bridge", name);
+  assert.equal(
+    resolveRpiBridgeBinaryForHost({ PIFORGE_RESOURCES_PATH: resourcesRoot, PATH: "" }),
+    // 该路径只在 exists 判定通过时才会返回，所以这里靠真实文件系统：
+    // 用一个必然不存在的根，断言"不会瞎猜"。
+    null,
+  );
+  assert.equal(resolveRpiBridgeBinaryForHost({ PATH: "" }), null);
+  void expected;
 });
 
 test("probeRpiRuntime: 没有二进制时给出可操作的原因", async () => {

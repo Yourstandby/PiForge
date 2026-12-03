@@ -48,6 +48,13 @@ runtime-bridge --rpi /path/to/rpi --cwd /path/to/project --journal ~/.pi/agent/r
 
 `--rpi-arg` 可重复，追加在 `--mode rpc` 之前（测试用 `--rpi node --rpi-arg fake.cjs`）。
 
+## 打包
+
+`npm run pack` / `npm run dist` 会先跑 `node scripts/build-rust-bridge.mjs`：
+机器上没有 cargo 时**只警告不失败**（边件是可选增强，rpi 仍可直连），编译失败才红。
+产物经 `electron-builder.yml` 的 extraResources 落到 `resources/runtime-bridge/`，
+Host 侧由 `PIFORGE_RESOURCES_PATH`（Electron 主进程注入）找到它。
+
 ## 测试
 
 ```bash

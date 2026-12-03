@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { createAgentRuntimeHost, type AgentRuntimeSession } from "./runtimes/index.ts";
 import { readTextDelta, type RpiEventFrame } from "./runtimes/rpi-protocol.ts";
 import { RpiEventMapper } from "./rpi-agent-events.ts";
-import { resolveRpiBinary, resolveRpiBridgeBinary } from "./runtimes/availability.ts";
+import { resolveRpiBinary, resolveRpiBridgeBinaryForHost } from "./runtimes/availability.ts";
 import type { RpiSessionView } from "../contract/domains/rpi.ts";
 import { getAgentDir } from "./agent-dir.ts";
 
@@ -80,7 +80,8 @@ function resolveRpiTransportPaths(): { binaryPath: string; bridgePath: string | 
   if (!binaryPath) {
     throw new RpiSessionError("RUNTIME_UNAVAILABLE", "未找到 rpi 可执行文件（设置 PI_RPI_BINARY 或安装 rpi）");
   }
-  return { binaryPath, bridgePath: resolveRpiBridgeBinary() ?? null };
+  // 边件在打包后位于 resources/runtime-bridge/，Host 通过 PIFORGE_RESOURCES_PATH 认它。
+  return { binaryPath, bridgePath: resolveRpiBridgeBinaryForHost() };
 }
 
 export interface CreateRpiSessionOptions {

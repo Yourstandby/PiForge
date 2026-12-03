@@ -407,6 +407,8 @@ function agentHostEnvVars(): Record<string, string> {
     PIFORGE_AGENT_TOKEN: agentHostToken,
     // OOM 取证落盘位置（L1 收紧堆参数后的 soak 校验读它）。
     PIFORGE_HOST_OOM_FILE: path.join(app.getPath("userData"), "host-oom.json"),
+    // 打包后 Host 靠它找 resources/runtime-bridge/runtime-bridge（rpi 边件）。
+    PIFORGE_RESOURCES_PATH: process.resourcesPath,
   };
 }
 

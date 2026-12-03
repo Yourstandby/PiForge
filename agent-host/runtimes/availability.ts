@@ -107,6 +107,17 @@ export function resolveRpiBridgeBinary(options: RpiResolveOptions = {}): string 
   return resolveBridgeBinaryCandidates(options)[0] ?? null;
 }
 
+/**
+ * Host 进程里的默认查找：打包后靠 `PIFORGE_RESOURCES_PATH`（Electron 主进程注入），
+ * 开发时靠 cargo 的 target/release 或 PATH。
+ */
+export function resolveRpiBridgeBinaryForHost(env: Record<string, string | undefined> = process.env): string | null {
+  return resolveRpiBridgeBinary({
+    env,
+    resourcesPath: env.PIFORGE_RESOURCES_PATH?.trim() || null,
+  });
+}
+
 /** 只用到 execFile 的一个子集：够窄，测试才能给个纯函数。 */
 export type ExecFileLike = (
   file: string,
