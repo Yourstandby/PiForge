@@ -88,6 +88,7 @@
     "check:pi-updates": "node scripts/check-pi-updates.mjs",
     "dist": "npm run build:static && npm run build:standalone && npm run prune:standalone && npm run build:electron && node scripts/build-rust-bridge.mjs && npm run build:rust-core && npm run icons && node scripts/check-app-icon.mjs && node scripts/build-installer.mjs && node scripts/smoke-packaged-layout.mjs && node scripts/smoke-packaged-static.mjs && node scripts/smoke-packaged-standalone.mjs",
     "build:agent-host": "node scripts/build-agent-host.mjs",
+    "build:rpi": "node scripts/build-rpi.mjs",
     "build:rust-bridge": "cargo build --release --offline --target-dir rust-bridge/target --manifest-path rust-bridge/Cargo.toml",
     "build:rust-core": "cargo build --release --offline --target-dir rust-core/target --manifest-path rust-core/Cargo.toml",
     "prune:standalone": "node scripts/prune-standalone-modules.mjs .next/standalone",
