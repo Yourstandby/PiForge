@@ -78,6 +78,15 @@ extraResources:
   # ⚠️ 不能整棵删：codemode 沙箱要 quickjs-wasi/quickjs.wasm，pi-tui 终端渲染要
   # 原生 prebuild，图片缩放要 sharp 的 .node。删多了的后果是"Host 起得来、RPC 全通，
   # 一用 codemode 就 ENOENT"——这个坑已经踩过一次。
+  - from: .next/standalone/node_modules
+    to: standalone/node_modules
+    filter:
+      - "**/*"
+      - "!**/*.d.ts"
+      - "!**/*.d.mts"
+      - "!**/*.map"
+      - "!**/CHANGELOG*"
+      - "!**/*.md"
       - "!@types/**"
   - from: node_modules/electron-updater
     to: app/node_modules/electron-updater
