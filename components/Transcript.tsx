@@ -37,6 +37,7 @@ import {
 } from "@/lib/file-links";
 import { useToolStall } from "@/hooks/useWatchdogStatus";
 import { useWatchdogSessionId } from "./watchdog/WatchdogProvider";
+import { resolveNestedToolStatus } from "@/lib/nested-tool-status";
 import {
   groupProcessBlocks,
   isThinkingLive,
@@ -969,7 +970,7 @@ function NestedToolRow({
   const { t } = useI18n();
   const children = tree.get(call.id) ?? [];
   const live = executions?.[call.id];
-  const status = live?.status ?? call.status;
+  const status = resolveNestedToolStatus(call.status, live?.status);
   const duration = formatDuration(live?.durationMs ?? call.durationMs);
   const output = live?.output?.trim() ?? "";
   const args = call.arguments ? toolSummary(call.arguments) : call.argumentsBytes ? `${call.argumentsBytes} bytes` : "";
