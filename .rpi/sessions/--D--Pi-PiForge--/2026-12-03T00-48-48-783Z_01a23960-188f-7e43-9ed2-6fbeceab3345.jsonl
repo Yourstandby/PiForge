@@ -1,3 +1,0 @@
-{"kind":"header","version":4,"id":"01a23960-188f-7e43-9ed2-6fbeceab3345","createdAt":1796258928783,"cwd":"D:\\Pi\\PiForge","progressFormat":"assistant-progress-v1"}
-{"kind":"record","type":"operation_started","id":"01a23960-18a4-7be2-b73f-b65d33131e00","seq":1,"lane":"main","timestamp":1796258928804,"sourceLeafId":null,"intent":{"kind":"run","originalPrompt":[{"kind":"user","role":"user","content":"say hi","timestamp":1796258928804}],"initialMessages":[]}}
-{"kind":"entry","lane":"main","type":"message","id":"01a23960-18a4-7be2-b73f-b66f8a475b56","seq":2,"parentId":null,"timestamp":1796258928804,"message":{"kind":"user","role":"user","content":"say hi","timestamp":1796258928804}}

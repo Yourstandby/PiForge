@@ -32,6 +32,9 @@
 
 # rust-bridge 的构建产物（源码在 rust-bridge/src，产物不进仓库）
 /rust-bridge/target/
+
+# rpi 会话落盘目录（本地运行时数据）
+/.rpi/
 /agent-host/dist/
 /agent-host/bundle/
 /release/
@@ -107,3 +110,6 @@ tmp/
 .fast/
 /release-sizecheck/
 .pi-tasks/
+
+# rpi 运行期数据（会话日志 / 租约 / 临时 home），不进仓库
+/.rpi/
