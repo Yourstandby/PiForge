@@ -197,7 +197,7 @@ export function Workbench() {
   const [modelsVersion, setModelsVersion] = useState(0);
   // Sidebar refetch trigger (fork / delete / new session).
   const [sessionsVersion, setSessionsVersion] = useState(0);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [settingsModal, setSettingsModal] = useState<SettingsModal>(null);
   // 底栏徽章（SystemStatusMenu）只管展示，真正选版本在设置页：用事件请它开。
   useEffect(() => {
@@ -364,6 +364,27 @@ export function Workbench() {
     tabsRef.current = deduped;
     setTabs(deduped);
   }, []);
+
+  /**
+   * 切换界面语言后重新推导标签标题。
+   *
+   * `ChatTab.title` 是创建那一刻用当时的 `t` 算好存下的字符串；而
+   * I18nProvider 首帧 `locale = DEFAULT_LOCALE("en")`，要等挂载后的 effect
+   * 读到 localStorage 才切到 zh-CN。于是首屏建出来的标签标题被永久写成
+   * "New session" / "Untitled session"，面包屑上就不再跟着语言走。
+   */
+  useEffect(() => {
+    const next = tabsRef.current.map((tab) => {
+      // 只重算「占位标题」（没有会话 / 会话还没有名字和首句）。
+      // 已用会话名或首句的标题保持原样：tab.session 里可能是旧的会话快照，
+      // 重算会把后台自动命名的结果倒回去。
+      const session = tab.session;
+      if (session && (session.name?.trim() || session.firstMessage?.trim())) return tab;
+      const title = session ? t("workbench.untitledSession") : t("workbench.newSessionTitle");
+      return title === tab.title ? tab : { ...tab, title };
+    });
+    if (next.some((tab, index) => tab !== tabsRef.current[index])) commitTabs(next);
+  }, [locale, t, commitTabs]);
 
   const activateTab = useCallback((key: string) => {
     activeKeyRef.current = key;
