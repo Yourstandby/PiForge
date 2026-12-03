@@ -1806,14 +1806,20 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           return;
         }
         const requestedId = readOptionalString(params, "sessionId");
+        const resumePath = readOptionalString(params, "resumePath");
         // handleRequest 是同步的：异步工作必须自带 catch，否则失败只会留下
         // 一个永远不回响应的请求（客户端的 30s 超时比错误信息难读得多）。
         void (async () => {
           const view = await createRpiSession({
             cwd,
             ...(requestedId ? { sessionId: requestedId } : {}),
+            ...(resumePath ? { resumePath } : {}),
           });
-          result(state, frame.id, { sessionId: view.sessionId, piBaseline: view.piBaseline });
+          result(state, frame.id, {
+            sessionId: view.sessionId,
+            piBaseline: view.piBaseline,
+            path: view.path,
+          });
         })().catch((error: unknown) => {
           fail(state, frame.id, "RPI_START_FAILED", errorText(error));
         });

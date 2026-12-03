@@ -85,3 +85,32 @@ GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
 - `scripts/lib/pack-lock.mjs` 给 `release/` 加互斥锁并清 unpacked 目录，所有打包入口
   统一经 `scripts/build-installer.mjs`；
 - 别在 electron-builder 跑完前中断，也别并发往 `release/` 写。
+
+## rpi ↔ pi 会话互通（v3 兼容层）
+
+pi（TS SDK）写**v3** 会话 jsonl：头是 `{"type":"session","version":3,...}`，条目是
+`{"type":"message"|"model_change"|...,"id","parentId","timestamp":"ISO","message":{...}}`。
+rpi 写 **v4**：头 `{"kind":"header","version":4,"createdAt":ms}`，条目 `{"kind":"entry","lane":"main","seq":n,...}`，
+每条 mutation（entry / fact / lane）都必须带 `seq`。
+
+两边不能直接互读，所以在 **RPiForge（pi-rust 的本地 fork）** 里加了只读兼容层
+`crates/rpi-cli/src/legacy_session.rs`，挂在 `session.rs::session_metadata_at`：
+
+- 发现 v3 文件 → 转成兄弟文件 `<stem>.pi-compat.jsonl`（先写 .tmp 再改名），打开那份；
+- **原文件一个字都不改**，pi 继续读自己那份；rpi 的新轮次追加到兼容文件里；
+- 因此是「接着聊」而不是「同一份文件互相写」：两边的后续内容各写各的，不会自动合并。
+
+实测必须的三条映射（少一条 v4 解码器就整份拒绝）：
+
+1. 每条 mutation 都要 `seq`（entry / fact / lane 都算）；
+2. `message.kind` 用 snake_case：`user` / `assistant` / `tool_result`（pi 写 `toolResult`）；
+3. `stopReason` 要小写（pi 写 `toolUse`，v4 只认 `tooluse`）。
+
+PiForge 侧入口：`rpi.create` 的 `resumePath`（contract → host → `/api/rpi/sessions` →
+`ensureRpiSession`），发送时把当前会话的 pi 文件路径交出去（`use-session-commands.ts`）。
+验证：`node tmp/probe-interop.mjs` 打开一份真实 v3 会话，`get_state` 返回
+`messageCount: 274`、`get_messages` 首条 role 正确。
+
+构建注意：本机 `CARGO_TARGET_DIR` 被全局指到 `…\cargo-target-decknote`，
+`npm run build:rpi` 会显式传 `--target-dir`；手工 `cargo build` 出来的 exe 不在
+`target/release` 下，别拷错。

@@ -99,6 +99,11 @@ function resolveRpiTransportPaths(): { binaryPath: string; bridgePath: string | 
 export interface CreateRpiSessionOptions {
   cwd: string;
   sessionId?: string;
+  /**
+   * 接回已有会话文件（例如 pi 写下的 v3 会话）。给了就优先用它，
+   * 不再只按 id 找 rpi 自己的落盘文件 —— 这是底座之间"接着聊"的入口。
+   */
+  resumePath?: string | null;
   /** 测试注入点：直接给一个 host。 */
   host?: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
 }
@@ -163,7 +168,9 @@ export async function createRpiSession(
       rpiSessionDir: join(agentDir, "rpi-sessions"),
       // 重新打开同一场对话：id 固定 + 有落盘文件就接回去，否则就是新会话。
       rpiSessionId: sessionId,
-      rpiResumePath: findRpiSessionFile(join(agentDir, "rpi-sessions"), sessionId),
+      // 明确的接回目标优先（例如 pi 写下的 v3 会话文件）；否则按 id 找 rpi 自己的落盘文件。
+      rpiResumePath:
+        options.resumePath ?? findRpiSessionFile(join(agentDir, "rpi-sessions"), sessionId),
       rpiEnv: { ...process.env, ...buildRpiConfigEnv(agentDir), ...credentials.env },
     });
   }

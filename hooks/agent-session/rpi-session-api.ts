@@ -33,7 +33,7 @@ async function readError(response: Response): Promise<string> {
 
 /** 幂等：同一个 sessionId 再来一次，Host 会返回既有会话。 */
 export async function ensureRpiSession(
-  options: { cwd: string; sessionId?: string | null },
+  options: { cwd: string; sessionId?: string | null; resumePath?: string | null },
   deps: RpiApiDeps = {},
 ): Promise<RpiSessionHandle> {
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -43,6 +43,8 @@ export async function ensureRpiSession(
     body: JSON.stringify({
       cwd: options.cwd,
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      // 已有会话文件（pi 的 jsonl 也算）：让 rpi 接着这份历史聊。
+      ...(options.resumePath ? { resumePath: options.resumePath } : {}),
     }),
   });
   if (!response.ok) throw new Error(await readError(response));

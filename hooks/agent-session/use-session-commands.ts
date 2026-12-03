@@ -406,6 +406,11 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           const handle = await ensureRpiSession({
             cwd,
             sessionId: commandTarget.kind === "new" ? null : commandTarget.sessionId,
+            /**
+             * 已有会话：把 pi 的 session 文件交出去，rpi 会把它当历史接上
+             * （v3 → v4 的兼容转换在 rpi 侧完成，原文件不动）。
+             */
+            resumePath: commandTarget.kind === "new" ? null : sessionFilePath,
           });
           sessionIdRef.current = handle.sessionId;
           connectRpiEvents?.(handle.sessionId);

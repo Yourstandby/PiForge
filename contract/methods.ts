@@ -305,7 +305,7 @@ export interface AgentHostMethods {
 
   // ---- rpi 底座会话（Rust 核心，一条子进程一场会话）----
   "rpi.create": {
-    params: { cwd: string; sessionId?: string };
+    params: { cwd: string; sessionId?: string; resumePath?: string };
     result: { sessionId: string; piBaseline: string | null; path: string | null };
   };
   "rpi.send": {
