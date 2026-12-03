@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { createAgentRuntimeHost, type AgentRuntimeSession } from "./runtimes/index.ts";
 import { readTextDelta, type RpiEventFrame } from "./runtimes/rpi-protocol.ts";
+import { RpiEventMapper } from "./rpi-agent-events.ts";
 import { resolveRpiBinary, resolveRpiBridgeBinary } from "./runtimes/availability.ts";
 import type { RpiSessionView } from "../contract/domains/rpi.ts";
 import { getAgentDir } from "./agent-dir.ts";
@@ -30,6 +31,8 @@ interface RpiSessionRecord {
   running: boolean;
   host: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
   session: AgentRuntimeSession;
+  /** 上游帧 → 桌面事件词汇的有状态映射（累加缓冲跟着会话走）。 */
+  mapper: RpiEventMapper;
   unsubscribe: () => void;
   events: BufferedEvent[];
   seq: number;
@@ -115,13 +118,14 @@ export async function createRpiSession(options: CreateRpiSessionOptions): Promis
     running: false,
     host,
     session,
+    mapper: new RpiEventMapper(),
     unsubscribe: () => {},
     events: [],
     seq: 0,
     dropped: 0,
   };
   record.unsubscribe = session.onEvent((frame) => {
-    pushEvent(record, mapRpiFrameToEvent(frame));
+    for (const event of record.mapper.push(frame)) pushEvent(record, event);
   });
   sessions.set(sessionId, record);
   return toView(record);
@@ -139,9 +143,14 @@ export async function sendRpiMessage(sessionId: string, text: string): Promise<{
   const record = require(sessionId);
   if (!text.trim()) throw new RpiSessionError("NOT_WIRED", "消息为空");
   record.running = true;
+  // 前端靠 agent_start 进入 running 阶段：必须在 prompt 之前就发出去，
+  // 否则第一段增量会落在一个还没开始的流上。
+  for (const event of record.mapper.begin()) pushEvent(record, event);
   try {
     await record.session.sendPrompt(text);
   } finally {
+    // 无论成功失败都要收尾：卡在 running 的界面比报错更难查。
+    for (const event of record.mapper.settle()) pushEvent(record, event);
     record.running = false;
   }
   return { ok: true };
