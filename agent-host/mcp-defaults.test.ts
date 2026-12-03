@@ -5,10 +5,44 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   SEEDED_FLAG,
+  applyCoreExposureForMode,
   ensureRecommendedMcpServer,
   hasCoreMcpServer,
   resolveCoreMcpBinary,
 } from "./mcp-defaults.ts";
+
+/** 造一个最小的 LoadedMcpConfig：只关心 name/config.exposure。 */
+function loaded(servers: Array<{ name: string; exposure?: string }>) {
+  return {
+    servers: servers.map((entry) => ({
+      name: entry.name,
+      source: "test",
+      config: { command: "x", ...(entry.exposure ? { exposure: entry.exposure } : {}) },
+    })),
+    errors: [],
+  } as unknown as Parameters<typeof applyCoreExposureForMode>[0];
+}
+
+test("applyCoreExposureForMode: on 模式原样返回，不动用户配好的暴露方式", () => {
+  const config = loaded([{ name: "piforge-core", exposure: "direct" }]);
+  assert.equal(applyCoreExposureForMode(config, "on"), config);
+});
+
+test("applyCoreExposureForMode: only 模式把侧件改成 codemode（脚本仍可调）", () => {
+  const config = loaded([
+    { name: "piforge-core", exposure: "direct" },
+    { name: "other", exposure: "direct" },
+  ]);
+  const result = applyCoreExposureForMode(config, "only");
+  const byName = new Map(result.servers.map((entry) => [entry.name, entry]));
+  assert.equal((byName.get("piforge-core")!.config as { exposure?: string }).exposure, "codemode");
+  // 别的 server 一律不碰：用户自己配的暴露方式不该被我们的特例带跑。
+  assert.equal((byName.get("other")!.config as { exposure?: string }).exposure, "direct");
+  // codemode 暴露会让 SDK 需要 codemode 工具，显式打开。
+  assert.equal(result.autoEnableCodemode, true);
+  // 不改原对象。
+  assert.equal((config.servers[0]!.config as { exposure?: string }).exposure, "direct");
+});
 
 function withAgentDir(run: (agentDir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "piforge-mcp-defaults-"));

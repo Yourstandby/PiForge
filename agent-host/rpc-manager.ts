@@ -83,7 +83,7 @@ import { describeContextBudget } from "./context-budget.ts";
 import { auxToolAvailability } from "./aux-models.ts";
 import { loadDesktopMcpConfig, readMcpConfig } from "../lib/mcp-config.ts";
 import { desktopRustCoreGuidanceInlineExtension } from "./desktop-rust-core-guidance-extension.ts";
-import { hasCoreMcpServer } from "./mcp-defaults.ts";
+import { applyCoreExposureForMode, hasCoreMcpServer } from "./mcp-defaults.ts";
 import { findLastAgentMode } from "./agent-mode-persistence.ts";
 import { applyPendingSessionLeaf } from "./session-branch-state.ts";
 import {
@@ -1537,7 +1537,18 @@ export async function startRpcSession(
       extensionFactories: [
         createCodemodeExtension(codemodeOptions),
         createToolSearchExtension(),
-        createMcpExtension({ loadConfig: (ctx) => loadDesktopMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted()) }),
+        /**
+         * `only` 模式下把侧件的暴露方式换成 `codemode`：SDK 只让脚本调
+         * `codemode`/`deferred` 与当前 active 的 `direct` 工具，而 `only` 模式
+         * 恰好不声明任何工具 —— 不换的话侧件在脚本里也调不到。
+         */
+        createMcpExtension({
+          loadConfig: (ctx) =>
+            applyCoreExposureForMode(
+              loadDesktopMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted()),
+              desktop.codemodeMode ?? "on",
+            ),
+        }),
         desktopApprovalInlineExtension(modeRef),
         // tool_search 结果必须只含可调用的 wire name（旧注册名会让模型调不通）。
         desktopToolSearchAlignmentInlineExtension(),
