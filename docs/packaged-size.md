@@ -26,15 +26,25 @@ Electron 本体（exe 239 MB + 运行时 DLL/数据 ~60 MB）就已经 ≈ 300 M
 2. **locales 裁剪**：`electronLanguages: [en-US, zh-CN]`（55 个语言包 → 2 个）。
 3. **可选 GPU 裁剪**：`PIFORGE_SLIM_GPU=1 npm run pack`（`scripts/after-pack-slim.mjs`）去掉上面那 32 MB，代价是 WebGPU/DirectML 不可用。默认**不删**——打包产物要和开发一致。
 
-## 预期效果
+## 实测效果（在**副本**上验证，不动正在运行的安装目录）
+
+做法：把 `release/win-unpacked` 整份拷到 `D:/Pi/tools/pack-check`，在副本上跑
+`prune-standalone-modules.mjs`，再跑 `smoke-packaged-layout.mjs --exe <副本>` 并启动 Host。
 
 | 配置 | unpacked | 相对基线 |
 | --- | --- | --- |
-| 现状 | 460 MB | — |
-| 白名单裁剪（默认） | ≈ 354 MB | −23% |
-| 再加 `PIFORGE_SLIM_GPU=1` | ≈ 322 MB | −30% |
+| 基线 | 460 MB | — |
+| 白名单裁剪（默认，已接进 pack/dist） | **354 MB**（实测） | −23% |
+| 再加 `PIFORGE_SLIM_GPU=1` | ≈ 322 MB（−32 MB 的三份 GPU 编译库） | −30% |
 
-NSIS 安装包按 `compression: maximum` 约再压一半左右；具体数字以 `npm run pack` 后的产物为准。
+验证结果：`smoke-packaged-layout: PASS`（app.asar 68 个文件 SHA256 全过、静态直出资源齐全、
+`quickjs-wasi/quickjs.wasm` 在、`next` 已缺席）；副本里的 Host 能启动到 listen，
+说明裁剪没有砍到运行期需要的东西。
+
+`@earendil-works/pi-tui/native` 里其它平台的 prebuild 只有 260 KB，不值得为它写平台分支。
+
+NSIS 安装包按 `compression: maximum` 通常再压一半左右；安装包自身的数字要以
+完整 `npm run dist` 的产物为准（本表只量到 unpacked）。
 
 ## 未做（需要单独决策）
 

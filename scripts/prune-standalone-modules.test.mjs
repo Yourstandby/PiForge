@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pruneStandaloneModules from "./prune-standalone-modules.mjs";
@@ -42,6 +42,14 @@ test("白名单外的包整棵删掉，白名单内的文件留下", () => {
       assert.ok(result.removedBytes > 0);
     },
   );
+});
+
+test("打包链里确实接上了裁剪（否则 109MB 死重会悄悄回到包里）", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const script of ["pack", "dist"]) {
+    assert.match(pkg.scripts[script], /npm run prune:standalone/, `${script} 缺少 prune:standalone`);
+  }
+  assert.match(pkg.scripts["prune:standalone"], /prune-standalone-modules\.mjs/);
 });
 
 test("没有 node_modules 时是 no-op，不抛", () => {
