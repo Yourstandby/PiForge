@@ -98,7 +98,10 @@ fn initialize_and_list_tools() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, ["search_text", "list_files", "repo_stats"]);
+    assert_eq!(
+        names,
+        ["search_text", "list_files", "repo_stats", "dir_stats", "session_search"],
+    );
 }
 
 #[test]
@@ -177,6 +180,114 @@ fn list_files_and_repo_stats_agree() {
     assert_eq!(stats["files"].as_u64(), Some(files.len() as u64));
     assert!(stats["bytes"].as_u64().unwrap_or(0) > 0);
     assert!(stats["byExtension"].as_array().is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn write_session(path: &std::path::Path, cwd: &str, messages: &[(&str, &str)]) {
+    let mut lines: Vec<String> = vec![json!({
+        "type": "session",
+        "version": 3,
+        "id": "sess-1",
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "cwd": cwd,
+    })
+    .to_string()];
+    for (role, text) in messages {
+        lines.push(
+            json!({
+                "type": "message",
+                "id": "m",
+                "timestamp": "2026-01-01T00:00:01.000Z",
+                "message": { "role": role, "content": text },
+            })
+            .to_string(),
+        );
+    }
+    std::fs::write(path, lines.join("\n")).expect("write session");
+}
+
+fn fixture_sessions() -> PathBuf {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!("piforge-sessions-{unique}"));
+    let project = root.join("--D--demo--");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    write_session(
+        &project.join("a.jsonl"),
+        "D:\\demo",
+        &[
+            ("user", "帮我看一下 rpi 的握手"),
+            ("assistant", "rpi 的 ready 帧带 supportedCommands"),
+            ("user", "无关内容"),
+        ],
+    );
+    write_session(&project.join("b.jsonl"), "D:\\other", &[("user", "nothing here")]);
+    root
+}
+
+#[test]
+fn session_search_matches_messages_with_role_filter() {
+    let root = fixture_sessions();
+    let mut server = Server::start();
+    server.call("initialize", json!({}));
+
+    let all = server.call_tool("session_search", json!({ "pattern": "rpi", "root": root }));
+    let matches = all["matches"].as_array().expect("matches");
+    assert_eq!(matches.len(), 2);
+    assert_eq!(all["sessionsScanned"].as_u64(), Some(2));
+    let roles: Vec<&str> = matches.iter().filter_map(|entry| entry["role"].as_str()).collect();
+    assert_eq!(roles, vec!["user", "assistant"]);
+    assert_eq!(matches[0]["sessionId"], "sess-1");
+    assert!(matches[0]["cwd"].as_str().unwrap_or("").contains("demo"));
+
+    let only_user = server.call_tool(
+        "session_search",
+        json!({ "pattern": "rpi", "root": root, "role": "user" }),
+    );
+    assert_eq!(only_user["matches"].as_array().map(|m| m.len()), Some(1));
+
+    // 字面量模式："rpi." 不该因为 . 是通配而命中 "rpi 的"。
+    let literal = server.call_tool(
+        "session_search",
+        json!({ "pattern": "rpi.", "root": root, "regex": false }),
+    );
+    assert_eq!(literal["matches"].as_array().map(|m| m.len()), Some(0));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dir_stats_aggregates_by_depth() {
+    let root = fixture_repo();
+    std::fs::create_dir_all(root.join("deep/nested")).expect("mkdir");
+    std::fs::write(root.join("deep/nested/big.ts"), "x".repeat(2048)).expect("write");
+    let mut server = Server::start();
+    server.call("initialize", json!({}));
+
+    let depth1 = server.call_tool("dir_stats", json!({ "root": root, "depth": 1 }));
+    let names: Vec<&str> = depth1["dirs"]
+        .as_array()
+        .expect("dirs")
+        .iter()
+        .filter_map(|entry| entry["dir"].as_str())
+        .collect();
+    assert!(names.contains(&"src"), "{names:?}");
+    // vendor/ 被 .gitignore 排除，deep 在 depth=1 下应该独立成项。
+    assert!(!names.iter().any(|name| name.starts_with("vendor")), "{names:?}");
+    assert!(names.contains(&"deep"), "{names:?}");
+    assert!(depth1["totalBytes"].as_u64().unwrap_or(0) >= 2048);
+
+    let depth2 = server.call_tool("dir_stats", json!({ "root": root, "depth": 2 }));
+    let nested: Vec<&str> = depth2["dirs"]
+        .as_array()
+        .expect("dirs")
+        .iter()
+        .filter_map(|entry| entry["dir"].as_str())
+        .collect();
+    assert!(nested.contains(&"deep/nested"), "{nested:?}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

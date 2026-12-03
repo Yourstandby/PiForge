@@ -17,8 +17,13 @@ PiForge 本来就是 MCP 客户端，注册一条配置就能用；rpi 那边也
 | `search_text` | 按 .gitignore 规则递归搜索（正则或字面量），返回 文件/行号/列/预览 |
 | `list_files` | 同规则的路径枚举 |
 | `repo_stats` | 文件数 / 字节数 / 按扩展名分布（索引与预算的底） |
+| `dir_stats` | 按目录汇总体积与文件数（默认深度 2），找体积大头 / 判断扫描范围 |
+| `session_search` | 跨会话搜索 pi 的 JSONL 记录，返回 会话id/项目/角色/预览 |
 
-三个工具都是**只读**、不联网、不写盘；权限与授权留在 Host 侧。
+所有工具都是**只读**、不联网、不写盘；权限与授权留在 Host 侧。
+
+`session_search` 默认根目录是 `~/.pi/agent/sessions`，认 `PI_CODING_AGENT_DIR`；
+逐行用前缀过滤后再解析 JSON，实测 206 个会话 546 ms。
 
 ## 注册到 PiForge
 

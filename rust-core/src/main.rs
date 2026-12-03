@@ -107,6 +107,35 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": { "root": { "type": "string" } }
             }
         }),
+        json!({
+            "name": "dir_stats",
+            "description": "按目录汇总体积与文件数（默认深度 2），用来判断扫描范围/找体积大头。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string" },
+                    "depth": { "type": "integer", "description": "目录深度，默认 2" },
+                    "maxEntries": { "type": "integer", "description": "最多返回多少个目录，默认 40" }
+                }
+            }
+        }),
+        json!({
+            "name": "session_search",
+            "description": "在 pi 的会话记录（JSONL）里跨会话搜索文本，返回 会话id/项目/角色/预览。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pattern": { "type": "string" },
+                    "root": { "type": "string", "description": "会话根目录，默认 ~/.pi/agent/sessions" },
+                    "regex": { "type": "boolean" },
+                    "caseSensitive": { "type": "boolean" },
+                    "role": { "type": "string", "description": "只看某个角色（user/assistant）" },
+                    "maxResults": { "type": "integer" },
+                    "maxSessions": { "type": "integer", "description": "最多扫多少个会话文件，默认 400" }
+                },
+                "required": ["pattern"]
+            }
+        }),
     ]
 }
 
@@ -118,6 +147,8 @@ fn call_tool(params: &Value) -> Result<Value, String> {
         "search_text" => search_text(&args)?,
         "list_files" => list_files(&args)?,
         "repo_stats" => repo_stats(&args)?,
+        "dir_stats" => dir_stats(&args)?,
+        "session_search" => session_search(&args)?,
         other => return Err(format!("未知工具：{other}")),
     };
     let mut result = body;
@@ -317,6 +348,194 @@ fn list_files(args: &Value) -> Result<Value, String> {
         files.push(relative);
     }
     Ok(json!({ "files": files, "truncated": truncated, "root": root.to_string_lossy() }))
+}
+
+/** 按目录汇总（默认深度 2）：回答"体积大头在哪"，避免盲目遍历整棵树。 */
+fn dir_stats(args: &Value) -> Result<Value, String> {
+    use std::collections::BTreeMap;
+    let root = root_of(args);
+    let depth = args.get("depth").and_then(Value::as_u64).map(|value| value.clamp(1, 8) as usize).unwrap_or(2);
+    let max_entries = args
+        .get("maxEntries")
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1, 500) as usize)
+        .unwrap_or(40);
+
+    let mut by_dir: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    for entry in build_walker(&root).build().flatten() {
+        if !entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+        let mut parts: Vec<String> = relative
+            .parent()
+            .map(|parent| {
+                parent
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        parts.truncate(depth);
+        let key = if parts.is_empty() { ".".to_string() } else { parts.join("/") };
+        let slot = by_dir.entry(key).or_insert((0, 0));
+        slot.0 += 1;
+        slot.1 += metadata.len();
+    }
+
+    let mut rows: Vec<(String, (u64, u64))> = by_dir.into_iter().collect();
+    rows.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+    let total: u64 = rows.iter().map(|(_, (_, size))| size).sum();
+    let dirs: Vec<Value> = rows
+        .into_iter()
+        .take(max_entries)
+        .map(|(dir, (files, bytes))| json!({ "dir": dir, "files": files, "bytes": bytes }))
+        .collect();
+    Ok(json!({ "dirs": dirs, "totalBytes": total, "depth": depth, "root": root.to_string_lossy() }))
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/** 会话根目录：显式 root > ~/.pi/agent/sessions。 */
+fn sessions_root(args: &Value) -> Result<PathBuf, String> {
+    if let Some(root) = args.get("root").and_then(Value::as_str) {
+        if !root.trim().is_empty() {
+            return Ok(PathBuf::from(root));
+        }
+    }
+    // 和 TS 侧的 getAgentDir() 对齐：允许 PI_CODING_AGENT_DIR 改写 agent home。
+    if let Some(agent_dir) = std::env::var_os("PI_CODING_AGENT_DIR") {
+        let path = PathBuf::from(agent_dir);
+        if !path.as_os_str().is_empty() {
+            return Ok(path.join("sessions"));
+        }
+    }
+    let home = home_dir().ok_or("拿不到用户目录，请显式传 root")?;
+    Ok(home.join(".pi").join("agent").join("sessions"))
+}
+
+/** 把一条 message 的 content 摊成纯文本（字符串或 text 块数组）。 */
+fn message_text(message: &Value) -> Option<(&str, String)> {
+    let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+    let content = message.get("content")?;
+    if let Some(text) = content.as_str() {
+        return Some((role, text.to_string()));
+    }
+    let blocks = content.as_array()?;
+    let mut text = String::new();
+    for block in blocks {
+        if block.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(piece) = block.get("text").and_then(Value::as_str) {
+                text.push_str(piece);
+                text.push('\n');
+            }
+        }
+    }
+    Some((role, text))
+}
+
+/**
+ * 跨会话搜索：pi 的会话是 JSONL，一行一条。逐行解析太慢，先用前缀过滤
+ * （只有 type=message 的行才进 serde_json），大目录也能保持毫秒级。
+ */
+fn session_search(args: &Value) -> Result<Value, String> {
+    let pattern = args.get("pattern").and_then(Value::as_str).ok_or("缺少 pattern")?;
+    if pattern.chars().count() > MAX_PATTERN_CHARS {
+        return Err(format!("pattern 超过 {MAX_PATTERN_CHARS} 字符"));
+    }
+    let literal = args.get("regex").and_then(Value::as_bool) == Some(false);
+    let case_sensitive = args.get("caseSensitive").and_then(Value::as_bool).unwrap_or(false);
+    let role_filter = args.get("role").and_then(Value::as_str).map(|value| value.to_lowercase());
+    let max_results = max_results_of(args);
+    let max_sessions = args
+        .get("maxSessions")
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1, 5_000) as usize)
+        .unwrap_or(400);
+    let root = sessions_root(args)?;
+
+    let source = if literal { regex::escape(pattern) } else { pattern.to_string() };
+    let regex = RegexBuilder::new(&source)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|error| format!("正则无效：{error}"))?;
+
+    let mut results = Vec::new();
+    let mut sessions_scanned = 0u64;
+    let mut truncated = false;
+
+    // 会话文件是两层：sessions/<项目目录>/<时间戳>_<id>.jsonl，用 walker 一次遍历。
+    for entry in build_walker(&root).build().flatten() {
+        if sessions_scanned as usize >= max_sessions {
+            truncated = true;
+            break;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(path) else { continue };
+        sessions_scanned += 1;
+        let mut session_id: Option<String> = None;
+        let mut cwd: Option<String> = None;
+        for line in content.lines() {
+            if results.len() as u64 >= max_results {
+                truncated = true;
+                break;
+            }
+            let trimmed = line.trim_start();
+            // 用"包含"而不是"以…开头"判类型：上游是紧凑 JSON 且 type 在前，但
+            // serde_json::json! 生成的键是排序过的（cwd 在 type 前面），
+            // 依赖顺序的判据会把别人的合法会话文件整份漏掉。
+            if trimmed.contains("\"type\":\"session\"") {
+                // 会话头：只为拿 id / cwd 展示用。
+                if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                    session_id = value.get("id").and_then(Value::as_str).map(str::to_string);
+                    cwd = value.get("cwd").and_then(Value::as_str).map(str::to_string);
+                }
+                continue;
+            }
+            if !trimmed.contains("\"type\":\"message\"") {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(trimmed) else { continue };
+            let Some(message) = value.get("message") else { continue };
+            let Some((role, text)) = message_text(message) else { continue };
+            if let Some(filter) = &role_filter {
+                if role.to_lowercase() != *filter {
+                    continue;
+                }
+            }
+            if let Some(found) = regex.find(&text) {
+                let start = text[..found.start()].rfind('\n').map(|index| index + 1).unwrap_or(0);
+                let preview: String = text[start..].chars().take(MAX_PREVIEW_CHARS).collect();
+                results.push(json!({
+                    "sessionId": session_id,
+                    "cwd": cwd,
+                    "role": role,
+                    "timestamp": value.get("timestamp"),
+                    "column": found.start() - start + 1,
+                    "text": preview,
+                    "path": path.to_string_lossy(),
+                }));
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    Ok(json!({
+        "matches": results,
+        "sessionsScanned": sessions_scanned,
+        "truncated": truncated,
+        "root": root.to_string_lossy(),
+    }))
 }
 
 fn repo_stats(args: &Value) -> Result<Value, String> {
