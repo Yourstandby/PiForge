@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupProcessBlocks } from "./transcript-process.ts";
+import { groupProcessBlocks, isThinkingLive, lastBlockIsText } from "./transcript-process.ts";
 
 const thinking = (text: string) => ({ kind: "thinking" as const, thinking: { text } });
 const tool = (name: string) => ({
@@ -48,4 +48,45 @@ test("只有思考、没有工具时也保留该组", () => {
 
 test("空输入不产生分组", () => {
   assert.deepEqual(groupProcessBlocks([]), []);
+});
+test("思考后面已经挂了工具调用 → 不再显示「思考中」", () => {
+  // 复现：pi 把「思考 + 工具调用」存成同一条消息，message_end 之后工具还在跑，
+  // live 依旧 true，但思考早就结束了 —— 标题不能一直转圈。
+  assert.equal(
+    isThinkingLive({
+      live: true,
+      finalStarted: false,
+      trailingText: false,
+      hasLaterGroup: false,
+      hasTools: true,
+    }),
+    false,
+  );
+});
+
+test("还在流的最后一段思考才是「思考中」", () => {
+  assert.equal(
+    isThinkingLive({
+      live: true,
+      finalStarted: false,
+      trailingText: false,
+      hasLaterGroup: false,
+      hasTools: false,
+    }),
+    true,
+  );
+});
+
+test("后续还有过程组 / 正文已接管 / 已开始最终回复 / 会话已结束 都不算思考中", () => {
+  const base = { live: true, finalStarted: false, trailingText: false, hasLaterGroup: false, hasTools: false };
+  assert.equal(isThinkingLive({ ...base, hasLaterGroup: true }), false);
+  assert.equal(isThinkingLive({ ...base, trailingText: true }), false);
+  assert.equal(isThinkingLive({ ...base, finalStarted: true }), false);
+  assert.equal(isThinkingLive({ ...base, live: false }), false);
+});
+
+test("lastBlockIsText：最后一个块是文字才算正文接管", () => {
+  assert.equal(lastBlockIsText([{ kind: "thinking" }, { kind: "text" }]), true);
+  assert.equal(lastBlockIsText([{ kind: "text" }, { kind: "tool" }]), false);
+  assert.equal(lastBlockIsText([]), false);
 });

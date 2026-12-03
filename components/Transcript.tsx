@@ -39,6 +39,8 @@ import { useToolStall } from "@/hooks/useWatchdogStatus";
 import { useWatchdogSessionId } from "./watchdog/WatchdogProvider";
 import {
   groupProcessBlocks,
+  isThinkingLive,
+  lastBlockIsText,
   type ProcessBlock,
   type RoundProcess,
   type RoundProcessGroup,
@@ -1849,8 +1851,7 @@ function ToolCardStack({
 function ToolsSection({
   items,
   nestedExecutions,
-  live,
-  finalStarted,
+  running,
   tokensPerSecond,
   currencySymbol,
   liveOutputs,
@@ -1859,9 +1860,8 @@ function ToolsSection({
 }: {
   items: Array<{ block: Extract<TurnBlock, { kind: "tool" }>; usage?: AssistantMessage["usage"] }>;
   nestedExecutions?: Record<string, NestedExecutionView>;
-  live: boolean;
-  /** 已经开始输出最终 Markdown 文字 → 立刻自动收起。 */
-  finalStarted: boolean;
+  /** 工具还在执行（已经开始写最终回复 / 正文接管时传 false）→ 展开 + 转圈。 */
+  running: boolean;
   tokensPerSecond?: number;
   currencySymbol: string;
   liveOutputs?: Record<string, string>;
@@ -1870,9 +1870,8 @@ function ToolsSection({
   stateKey?: string;
 }) {
   const { t } = useI18n();
-  const running = live && !finalStarted;
   // 执行中优先"强制展开"，只有非执行态才回落到用户上次的 sticky 选择
-  const [open, setOpen] = useState(() => (live && !finalStarted ? true : readStickyOpen(stateKey) ?? false));
+  const [open, setOpen] = useState(() => (running ? true : readStickyOpen(stateKey) ?? false));
   /** 用户手动点过就锁住，自动折叠不再覆盖。 */
   const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
   const toggle = () => {
@@ -1897,8 +1896,8 @@ function ToolsSection({
   useEffect(() => {
     // 执行中展开；开始写最终回复时立刻收起（用户手动干预过则不覆盖）
     if (userToggledRef.current) return;
-    setOpen(live && !finalStarted);
-  }, [live, finalStarted]);
+    setOpen(running);
+  }, [running]);
 
   const counts = items.reduce<Record<string, number>>((acc, item) => {
     acc[item.block.name] = (acc[item.block.name] ?? 0) + 1;
@@ -2007,8 +2006,8 @@ function ToolsSection({
  */
 function ProcessGroupRow({
   group,
-  live,
-  finalStarted,
+  running,
+  thinkingLive,
   tokensPerSecond,
   currencySymbol,
   nestedExecutions,
@@ -2020,8 +2019,10 @@ function ProcessGroupRow({
   forkingEntryId,
 }: {
   group: RoundProcessGroup;
-  live: boolean;
-  finalStarted: boolean;
+  /** 本轮过程还在跑（工具执行中）；只影响工具卡片，不影响思考标题。 */
+  running: boolean;
+  /** 这段思考还在流式输出：已进入执行/正文阶段的不再显示「思考中…」。 */
+  thinkingLive: boolean;
   tokensPerSecond?: number;
   currencySymbol: string;
   nestedExecutions?: Record<string, NestedExecutionView>;
@@ -2032,16 +2033,13 @@ function ProcessGroupRow({
   onFork?: (entryId: string) => void;
   forkingEntryId?: string | null;
 }) {
-  const running = live && !finalStarted;
-
   // 没有前置思考：保持原来的「工具」一栏（一行摘要 `已执行 N 个操作 (bash x2)`）。
   if (!group.thinking) {
     return (
       <ToolsSection
         items={group.tools}
         nestedExecutions={nestedExecutions}
-        live={live}
-        finalStarted={finalStarted}
+        running={running}
         tokensPerSecond={tokensPerSecond}
         currencySymbol={currencySymbol}
         liveOutputs={liveOutputs}
@@ -2071,7 +2069,7 @@ function ProcessGroupRow({
     <>
       <ThinkingSection
         items={[group.thinking]}
-        live={live && !finalStarted}
+        live={thinkingLive}
         tokensPerSecond={tokensPerSecond}
         currencySymbol={currencySymbol}
         stateKey={stateKey ? `${stateKey}:think` : undefined}
@@ -2214,6 +2212,10 @@ function AssistantBlocks({
       .slice(finalTextIndex + 1)
       .some((block) => block.kind === "tool" || block.kind === "thinking");
   const finalStarted = (finalTextIndex >= 0 && !textTailHasProcess) || laterTurnStarted;
+  /** 正文已经接管（最后一个块是文字）→ 上面的思考/工具都不再算进行中。 */
+  const trailingText = lastBlockIsText(blocks);
+  /** 过程仍在跑：还 live、还没开始最终回复、正文也没接管。 */
+  const processRunning = live && !finalStarted && !trailingText;
   const interimText = blocks.filter(
     (block, index) => block.kind === "text" && index !== finalTextIndex,
   );
@@ -2225,8 +2227,14 @@ function AssistantBlocks({
           <ProcessGroupRow
             key={`process-${index}`}
             group={group}
-            live={live}
-            finalStarted={finalStarted}
+            running={processRunning}
+            thinkingLive={isThinkingLive({
+              live,
+              finalStarted,
+              trailingText,
+              hasLaterGroup: index < groups.length - 1,
+              hasTools: group.tools.length > 0,
+            })}
             tokensPerSecond={tokensPerSecond}
             currencySymbol={currencySymbol}
             nestedExecutions={nestedExecutions}
