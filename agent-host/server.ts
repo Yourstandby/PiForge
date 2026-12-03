@@ -49,6 +49,7 @@ import {
   createRpiSession,
   listRpiSessions,
   readRpiEvents,
+  readRpiMessages,
   sendRpiMessage,
 } from "./rpi-sessions.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
@@ -1861,6 +1862,22 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           })
           .catch((error: unknown) => {
             fail(state, frame.id, "RPI_CLOSE_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.messages": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        const limit = typeof params.limit === "number" ? params.limit : undefined;
+        void readRpiMessages(sessionId, limit)
+          .then((response) => {
+            result(state, frame.id, response ?? { messages: [] });
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_MESSAGES_FAILED", errorText(error));
           });
         return;
       }

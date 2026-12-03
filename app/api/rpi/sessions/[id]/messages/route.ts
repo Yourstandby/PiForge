@@ -7,9 +7,36 @@
 import { NextResponse } from "../../../../../../lib/next-server-shim.ts";
 import { getAgentHostClient } from "../../../../../../lib/agent-host-client.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../../../lib/api-error.ts";
-import { RPI_SEND_CALL_TIMEOUT_MS } from "../../../../../../contract/rpi-deadlines.ts";
+import {
+  RPI_CONTROL_CALL_TIMEOUT_MS,
+  RPI_SEND_CALL_TIMEOUT_MS,
+} from "../../../../../../contract/rpi-deadlines.ts";
 
 export const dynamic = "force-dynamic";
+
+/** 取已提交的消息：重新打开会话时补历史（rpi 没有进程内历史，只有落盘 + get_messages）。 */
+export async function GET(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const requestId = getRequestId(req);
+  try {
+    const url = new URL(req.url);
+    const rawLimit = Number(url.searchParams.get("limit") ?? "");
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 500) : undefined;
+    const client = getAgentHostClient();
+    const result = await client.call(
+      "rpi.messages",
+      limit === undefined ? { sessionId: id } : { sessionId: id, limit },
+      { timeoutMs: RPI_CONTROL_CALL_TIMEOUT_MS, signal: req.signal },
+    );
+    return NextResponse.json(result, { headers: { "x-request-id": requestId } });
+  } catch (error) {
+    logApiError({ route: "/api/rpi/sessions/[id]/messages", method: "GET", requestId, error });
+    return jsonError(req, 500, errorMessage(error));
+  }
+}
 
 export async function POST(
   req: Request,

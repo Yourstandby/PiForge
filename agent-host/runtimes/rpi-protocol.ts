@@ -24,6 +24,10 @@ export const RPI_MODE_RPC_ARGS = ["--rpc-message-updates", "snapshot", "--mode",
 export interface RpiArgsOptions {
   /** 会话落盘目录；不给就由 rpi 自己决定（会写进 <cwd>/.rpi/sessions）。 */
   sessionDir?: string | null;
+  /** 固定会话 id（`--session-id`）：重新打开时靠它找回落盘文件。 */
+  sessionId?: string | null;
+  /** 接回已有会话（`--session <path>`）：必须位于 sessionDir 之下。 */
+  resumePath?: string | null;
 }
 
 /**
@@ -36,6 +40,13 @@ export interface RpiArgsOptions {
 export function buildRpiModeArgs(options: RpiArgsOptions = {}): string[] {
   const args: string[] = [...RPI_MODE_RPC_ARGS];
   if (options.sessionDir) args.push("--session-dir", options.sessionDir);
+  /**
+   * 会话要能被重新打开：id 固定下来（`--session-id`），下次按 id 找到落盘文件
+   * 再用 `--session <path>` 接回去。实测 `--session` 只认 --session-dir 下面的
+   * 文件，且只认 rpi 自己的格式（pi 的 v3 jsonl 读不了，见 docs/agents-notes.md）。
+   */
+  if (options.sessionId) args.push("--session-id", options.sessionId);
+  if (options.resumePath) args.push("--session", options.resumePath);
   return args;
 }
 

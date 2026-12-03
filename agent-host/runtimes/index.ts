@@ -40,6 +40,9 @@ export interface AgentRuntimeFactoryOptions {
   rpiEnv?: NodeJS.ProcessEnv;
   /** rpi 的会话落盘目录；不给会写进 <cwd>/.rpi/sessions。 */
   rpiSessionDir?: string | null;
+  /** 固定会话 id + 已落盘的会话文件：重新打开同一场 rpi 对话时接回去。 */
+  rpiSessionId?: string | null;
+  rpiResumePath?: string | null;
   cwd: string;
 }
 
@@ -68,6 +71,8 @@ export function createAgentRuntimeHost(
     cwd: options.cwd,
     env: options.rpiEnv,
     sessionDir: options.rpiSessionDir ?? null,
+    sessionId: options.rpiSessionId ?? null,
+    resumePath: options.rpiResumePath ?? null,
   });
 }
 

@@ -11,10 +11,14 @@
 export interface RpiSessionHandle {
   sessionId: string;
   piBaseline: string | null;
+  /** 会话落盘文件；重新打开时 Host 靠它接回同一场对话。 */
+  path: string | null;
 }
 
 export interface RpiApiDeps {
   fetchImpl?: typeof fetch;
+  /** 调用方放弃时传进来，别让请求挂在没有消费者的路径上。 */
+  signal?: AbortSignal;
 }
 
 async function readError(response: Response): Promise<string> {
@@ -42,13 +46,18 @@ export async function ensureRpiSession(
     }),
   });
   if (!response.ok) throw new Error(await readError(response));
-  const payload = (await response.json()) as { sessionId?: unknown; piBaseline?: unknown };
+  const payload = (await response.json()) as {
+    sessionId?: unknown;
+    piBaseline?: unknown;
+    path?: unknown;
+  };
   if (typeof payload.sessionId !== "string" || !payload.sessionId) {
     throw new Error("Host 没有返回 rpi 会话 id");
   }
   return {
     sessionId: payload.sessionId,
     piBaseline: typeof payload.piBaseline === "string" ? payload.piBaseline : null,
+    path: typeof payload.path === "string" && payload.path ? payload.path : null,
   };
 }
 
@@ -64,6 +73,22 @@ export async function sendRpiPrompt(
     body: JSON.stringify({ text }),
   });
   if (!response.ok) throw new Error(await readError(response));
+}
+
+/** 已提交的消息：重新打开会话时补历史（rpi 只有落盘 + get_messages，没有 pi 的 session 文件读取）。 */
+export async function fetchRpiMessages(
+  sessionId: string,
+  options: { limit?: number } = {},
+  deps: RpiApiDeps = {},
+): Promise<unknown> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const query = options.limit ? `?limit=${options.limit}` : "";
+  const response = await fetchImpl(
+    `/api/rpi/sessions/${encodeURIComponent(sessionId)}/messages${query}`,
+    { signal: deps.signal },
+  );
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
 }
 
 export async function abortRpiSession(sessionId: string, deps: RpiApiDeps = {}): Promise<void> {

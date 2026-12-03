@@ -22,6 +22,7 @@ import {
   describeRpiStartupFailure,
 } from "./runtimes/rpi-credentials.ts";
 import { join } from "node:path";
+import { readdirSync } from "node:fs";
 
 /** 每个会话最多留这么多事件；超了丢最旧的，读取方会看到 `lagged`。 */
 const EVENT_BUFFER_LIMIT = 2_000;
@@ -43,6 +44,8 @@ interface RpiSessionRecord {
   /** 已物化过的 entryId：`session_entry_committed` 只带 id，正文得回来取一次。 */
   seenEntries: Set<string>;
   unsubscribe: () => void;
+  /** 会话落盘文件；接回时用它，没落盘就是 null。 */
+  filePath: string | null;
   events: BufferedEvent[];
   seq: number;
   /** 从开头被丢掉的条数，用来说明"你来晚了"。 */
@@ -158,6 +161,9 @@ export async function createRpiSession(
       rpiBridgePath: paths.bridgePath,
       rpiJournalPath: paths.bridgePath ? join(agentDir, "rpi-sessions", `${sessionId}.jsonl`) : null,
       rpiSessionDir: join(agentDir, "rpi-sessions"),
+      // 重新打开同一场对话：id 固定 + 有落盘文件就接回去，否则就是新会话。
+      rpiSessionId: sessionId,
+      rpiResumePath: findRpiSessionFile(join(agentDir, "rpi-sessions"), sessionId),
       rpiEnv: { ...process.env, ...buildRpiConfigEnv(agentDir), ...credentials.env },
     });
   }
@@ -187,6 +193,7 @@ export async function createRpiSession(
     sessionId,
     cwd: options.cwd,
     createdAt: Date.now(),
+    filePath: findRpiSessionFile(join(getAgentDir(), "rpi-sessions"), sessionId),
     running: false,
     host,
     session,
@@ -255,6 +262,41 @@ function lastMessageOf(page: unknown): Record<string, unknown> | null {
     }
   }
   return pick(record.message) ?? pick(record);
+}
+
+/**
+ * 在 sessionDir 下按会话 id 找落盘文件（rpi 的文件名是 `<时间戳>_<id>.jsonl`，
+ * 按 cwd 分子目录）。找不到就是新会话，不猜。
+ */
+export function findRpiSessionFile(sessionRoot: string, sessionId: string): string | null {
+  if (!sessionId) return null;
+  const dirs = [sessionRoot];
+  try {
+    for (const entry of readdirSync(sessionRoot, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(join(sessionRoot, entry.name));
+    }
+  } catch {
+    return null;
+  }
+  for (const dir of dirs) {
+    try {
+      const matches = readdirSync(dir).filter(
+        (name) => name.endsWith(`_${sessionId}.jsonl`) && !name.includes(".progress."),
+      );
+      if (matches.length > 0) return join(dir, matches[matches.length - 1]!);
+    } catch {
+      // 子目录不可读：继续下一个。
+    }
+  }
+  return null;
+}
+
+/** 已提交的消息（供重新打开会话时补历史）。 */
+export async function readRpiMessages(sessionId: string, limit = 200): Promise<unknown> {
+  const record = require(sessionId);
+  const fetchMessages = record.session.getMessages;
+  if (!fetchMessages) return { messages: [] };
+  return fetchMessages.call(record.session, limit);
 }
 
 function require(sessionId: string): RpiSessionRecord {
@@ -356,6 +398,7 @@ function toView(record: RpiSessionRecord): RpiSessionView {
     cwd: record.cwd,
     createdAt: record.createdAt,
     running: record.running,
+    path: record.filePath,
     piBaseline: record.host instanceof Object && "piBaseline" in record.host
       ? (record.host as { piBaseline?: string }).piBaseline ?? null
       : null,
