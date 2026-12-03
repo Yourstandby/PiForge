@@ -8,7 +8,7 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
 import { RPI_PI_BASELINE } from "./rpi-protocol.ts";
 
@@ -18,6 +18,9 @@ const ENV_KEYS = ["PI_RPI_BINARY", "RPI_BINARY_PATH"] as const;
 /** 打包后随包附带的目录（electron-builder extraResources）。 */
 const RESOURCE_SUBDIRS = ["rpi", join("bin", "rpi")];
 
+/** resources 根最多探这么多层，避免把整条盘符路径都拼一遍。 */
+const MAX_ROOT_CANDIDATES = 4;
+
 const VERSION_TIMEOUT_MS = 5_000;
 
 export interface RpiResolveOptions {
@@ -26,6 +29,8 @@ export interface RpiResolveOptions {
   resourcesPath?: string | null;
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
+  /** 覆盖 `process.execPath`（测试用）：打包后它的同级 resources/ 就是 rpi 的家。 */
+  execPath?: string;
 }
 
 function binaryNames(platform: NodeJS.Platform): string[] {
@@ -50,6 +55,40 @@ export function findOnPath(
   return null;
 }
 
+/**
+ * 列出可能的 resources 根目录（去重、按优先级）。
+ *
+ * 只认 `PIFORGE_RESOURCES_PATH` 太脆：那个变量只有 Electron 主进程 spawn 的子进程才有，
+ * 一旦 Host 换了启动方式（utility / ELECTRON_RUN_AS_NODE / 单独跑 index.js 排障），
+ * 变量就丢了，rpi 明明躺在 resources/rpi 里也会被判定「未安装」。
+ * 所以这里补两条**不依赖注入**的推导：二进制自己所在的 resources 目录，
+ * 以及显式传入的 resourcesPath（路由层会从 env 取）。
+ */
+export function resolveResourceRoots(options: RpiResolveOptions = {}): string[] {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const roots: string[] = [];
+  const push = (root: string | null | undefined): void => {
+    const trimmed = root?.trim();
+    if (!trimmed) return;
+    if (roots.includes(trimmed)) return;
+    if (roots.length >= MAX_ROOT_CANDIDATES) return;
+    roots.push(trimmed);
+  };
+
+  push(env.PIFORGE_RESOURCES_PATH);
+  push(options.resourcesPath ?? null);
+  const electronResources = (process as { resourcesPath?: unknown }).resourcesPath;
+  if (typeof electronResources === "string") push(electronResources);
+  if (execPath) {
+    const dir = dirname(execPath);
+    // Windows/Linux：<app>/PiForge.exe + resources/；macOS：<App>.app/Contents/MacOS + ../Resources。
+    push(platform === "darwin" ? join(dir, "..", "Resources") : join(dir, "resources"));
+  }
+  return roots;
+}
+
 /** 按优先级列出候选路径（只列存在的）。 */
 export function resolveRpiBinaryCandidates(options: RpiResolveOptions = {}): string[] {
   const env = options.env ?? process.env;
@@ -64,10 +103,10 @@ export function resolveRpiBinaryCandidates(options: RpiResolveOptions = {}): str
   };
 
   for (const key of ENV_KEYS) push(env[key]?.trim());
-  if (options.resourcesPath) {
+  for (const root of resolveResourceRoots(options)) {
     for (const subdir of RESOURCE_SUBDIRS) {
       for (const name of binaryNames(platform)) {
-        push(join(options.resourcesPath, subdir, name));
+        push(join(root, subdir, name));
       }
     }
   }
@@ -96,8 +135,8 @@ export function resolveBridgeBinaryCandidates(options: RpiResolveOptions = {}): 
     found.push(candidate);
   };
   push(env.PI_RPI_BRIDGE?.trim());
-  if (options.resourcesPath) {
-    for (const name of names) push(join(options.resourcesPath, "runtime-bridge", name));
+  for (const root of resolveResourceRoots(options)) {
+    for (const name of names) push(join(root, "runtime-bridge", name));
   }
   for (const name of names) push(findOnPath(name, env.PATH ?? env.Path, platform, exists));
   return found;

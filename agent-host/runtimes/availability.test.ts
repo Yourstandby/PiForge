@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   findOnPath,
   probeRpiRuntime,
+  resolveResourceRoots,
   resolveRpiBinaryCandidates,
   resolveRpiBridgeBinaryForHost,
 } from "./availability.ts";
@@ -31,6 +32,44 @@ test("resolveRpiBinaryCandidates: 环境变量优先于 resources 与 PATH", () 
     exists: (path) => path === envPath || path === resourcePath || path === pathHit,
   });
   assert.deepEqual(found, [envPath, resourcePath, pathHit]);
+});
+
+test("resolveResourceRoots: 没有 PIFORGE_RESOURCES_PATH 也能从二进制位置推出 resources", () => {
+  // 真实事故：Host 换了启动方式后 env 丢了，rpi 明明在 resources/rpi 里却被判「未安装」。
+  const execPath = join("app", "PiForge.exe");
+  const roots = resolveResourceRoots({ env: {}, platform: "win32", execPath });
+  assert.deepEqual(roots, [join("app", "resources")]);
+  // 同一份逻辑在 macOS 上是 Contents/Resources。
+  const macRoots = resolveResourceRoots({
+    env: {},
+    platform: "darwin",
+    execPath: join("App.app", "Contents", "MacOS", "PiForge"),
+  });
+  assert.deepEqual(macRoots, [join("App.app", "Contents", "Resources")]);
+});
+
+test("resolveResourceRoots: env 注入的根排第一，且去重", () => {
+  const execPath = join("app", "PiForge.exe");
+  const resourcesRoot = join("app", "resources");
+  const roots = resolveResourceRoots({
+    env: { PIFORGE_RESOURCES_PATH: resourcesRoot },
+    resourcesPath: resourcesRoot,
+    platform: "win32",
+    execPath,
+  });
+  assert.deepEqual(roots, [resourcesRoot]);
+});
+
+test("resolveRpiBinaryCandidates: 只靠 execPath 也能找到打包的 rpi", () => {
+  const execPath = join("app", "PiForge.exe");
+  const hit = join("app", "resources", "rpi", "rpi.exe");
+  const found = resolveRpiBinaryCandidates({
+    env: {},
+    platform: "win32",
+    execPath,
+    exists: (path) => path === hit,
+  });
+  assert.deepEqual(found, [hit]);
 });
 
 test("resolveRpiBinaryCandidates: 一个都找不到就是空数组", () => {
