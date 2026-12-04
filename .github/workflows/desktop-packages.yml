@@ -73,6 +73,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # rust-core 用 `cargo build --release --offline`（package.json 的 build:rust-core）。
+      # runner 上的 cargo 注册表缓存是冷的，离线解析直接报 “no matching package named ignore”。
+      # 打包前先按 Cargo.lock 抓一遍依赖，把缓存填上，保留离线构建。
+      - name: Fetch Rust crates for the offline rust-core build
+        shell: bash
+        run: cargo fetch --locked --manifest-path rust-core/Cargo.toml
+
       - name: Build installer
         shell: bash
         run: ${{ matrix.dist_prefix }} npm run ${{ matrix.dist_script }}
