@@ -36,6 +36,7 @@ import {
 } from "./agent-guards.ts";
 import { childToolSummary, resolveChildTools } from "./tool-grants.ts";
 import { buildSubagentSystemPrompt, resolveSubagentPromptVariant } from "./subagent-prompt.ts";
+import { bindBoardScope } from "./board-scope.ts";
 import {
   advanceProgress,
   checkProgressBudget,
@@ -273,11 +274,12 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       systemPrompt: record.systemPrompt?.trim() || fleetSystemPrompt(record.cwd, record.tools),
     });
     await resourceLoader.reload();
+    const sessionManager = SessionManager.inMemory(record.cwd);
     const { session } = await createHostAgentSession({
       cwd: record.cwd,
       agentDir,
       modelRuntime: await getSharedAuxRuntime(),
-      sessionManager: SessionManager.inMemory(record.cwd),
+      sessionManager,
       resourceLoader,
       ...(record.model ? { model: record.model } : {}),
       ...(record.thinkingLevel ? { thinkingLevel: record.thinkingLevel } : {}),
@@ -288,6 +290,12 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       return;
     }
     record.session = session;
+    // 黑板接线：舰队 Agent 写进发起它的会话那块黑板（角色 fleet，名字沿用面板名）。
+    bindBoardScope(sessionManager.getSessionId(), {
+      root: record.view.parentSessionId,
+      role: "fleet",
+      name: record.view.name,
+    });
     if (record.view.status === "starting") setStatus(record, "running");
     notifyHerdr();
 

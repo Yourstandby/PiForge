@@ -71,6 +71,7 @@ test("已配对两端握手成功，请求-应答走通，能力取交集", asyn
         "fabric.task.v1",
         "fabric.artifact.v1",
         "fabric.continue.v1",
+        "fabric.board.v1",
       ]);
       const result = (await link.call("task.echo", { value: "hello" })) as Record<string, unknown>;
       assert.deepEqual(result, { echo: "hello", method: "task.echo" });

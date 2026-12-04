@@ -163,6 +163,8 @@ export type PairResult =
   | { ok: true; peer: FabricPeer; sas: string }
   | { ok: false; code: string; reason: string };
 
+import { mergeIntoLocalBoard, readLocalBoardTail } from "./board-bridge.ts";
+
 export class FabricService {
   readonly identity: FabricIdentity;
   readonly dispatcher: FabricDispatcher;
@@ -207,6 +209,12 @@ export class FabricService {
       now: options.now,
       // 任务结束时主动推给发起方；没连上就返回 false（对方下次对账再收尾）。
       notify: (nodeId, frame) => this.listener?.publish(nodeId, frame) ?? false,
+      /**
+       * 黑板交接：派活时带走本机会话黑板的尾部，交付时把对端声明并回来。
+       * 两边走同一份 CollabBoard —— 面板里看到的就是并入后的结果。
+       */
+      readBoard: (sessionId) => readLocalBoardTail(options.agentDir, sessionId),
+      mergeBoard: (sessionId, entries) => mergeIntoLocalBoard(options.agentDir, sessionId, entries),
       // 台账变化 → 面板立刻重拉。宿主侧再节流成一条事件广播。
       ...(options.onTasksChanged ? { onTasksChanged: options.onTasksChanged } : {}),
     });

@@ -19,6 +19,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Loader2, Users } from "lucide-react";
 import type { HerdrAgentView } from "@/contract/domains/herdr";
 import type { SubagentView } from "@/contract/domains/subagents";
+import { BoardTimeline } from "./BoardTimeline";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -350,6 +351,7 @@ export function AgentRailPanel({
           <p className="px-1 text-[10px] text-[#9CA3AF]">{t("rail.hiddenGroups", { count: hiddenGroups })}</p>
         )}
       </div>
+      <BoardTimeline sessionId={activeSessionId} />
     </div>
   );
 }

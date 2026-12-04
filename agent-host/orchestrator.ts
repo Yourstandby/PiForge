@@ -36,6 +36,8 @@ import type {
   OrchestratorWorkerMessage,
 } from "./orchestrator-protocol.ts";
 import { mergeOrchestratorBranch, MergeBackError, type MergeBackResult } from "./orchestrator-merge.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
 import type { GitRunner } from "../lib/git-worktree.ts";
 
 const MAX_WORKERS = 4;
@@ -47,6 +49,11 @@ export interface WorkerHandle {
   pid: number | null;
   /** Request termination of the whole worker tree. */
   kill: () => void;
+  /**
+   * Host → worker 的单向通道：黑板的应答从这里回传。
+   * 缺省表示该实现只能收不能发，黑板请求会立刻以错误收场（不会让 worker 空等）。
+   */
+  send?: (message: OrchestratorWorkerMessage) => void;
 }
 
 export interface WorkerLaunchHandlers {
@@ -359,7 +366,9 @@ function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchH
         PIFORGE_TASK_ID: config.taskId,
         PIFORGE_TASK_CWD: config.parentCwd ?? config.cwd,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      // stdin 必须开着：黑板是「worker 发请求 → Host 分 seq → 回结果」的单向问答，
+      // 没有回传通道 worker 就只能干等到超时。
+      stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",
     });
@@ -367,6 +376,14 @@ function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchH
     rmSync(configPath, { force: true });
     throw error;
   }
+
+  const send = (message: OrchestratorWorkerMessage): void => {
+    try {
+      child.stdin?.write(`${JSON.stringify(message)}\n`);
+    } catch {
+      // worker 已经走了：应答直接丢弃，等待方会按超时收场。
+    }
+  };
 
   let buffer = "";
   child.stdout?.setEncoding("utf8");
@@ -404,6 +421,7 @@ function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchH
         void terminateProcessTree({ pid: child.pid, force: false }).catch(() => child.kill());
       }
     },
+    send,
   };
 }
 
@@ -514,6 +532,10 @@ export async function spawnOrchestratorTask(
       parentSessionId: record.view.parentSessionId,
       parentTaskId: record.view.parentTaskId,
       allowBash: record.view.allowBash,
+      board: {
+        sessionId: record.view.parentSessionId,
+        author: { id, name: record.view.name, role: "worker" },
+      },
     };
 
     record.handle = launch(config, {
@@ -532,6 +554,55 @@ export async function spawnOrchestratorTask(
         if (message.type === "tool") {
           updateTool(record, message.call);
           notify(record);
+          return;
+        }
+        if (message.type === "board") {
+          /**
+           * 黑板请求：**Host 是唯一的 seq 权威**。worker 自己写同一个 JSONL 也能追加成功，
+           * 但两个进程各自数 seq 必然撞号，撞号之后 "since=N" 就没有确定含义了。
+           * 所以 worker 只发请求，Host 执行并回结果。
+           */
+          const reply = (frame: OrchestratorWorkerMessage) => {
+            try {
+              record.handle?.send?.(frame);
+            } catch {
+              // 迟到的应答：worker 已经退出，丢掉。
+            }
+          };
+          const boardConfig = config.board;
+          if (!boardConfig) {
+            reply({
+              type: "board-result",
+              requestId: message.requestId,
+              ok: false,
+              error: "board is not wired for this worker",
+            });
+            return;
+          }
+          void runBoardAction(
+            getCollabBoard(getAgentDir(), boardConfig.sessionId),
+            { board: boardConfig.sessionId, role: "worker", name: boardConfig.author.name },
+            boardConfig.author.id,
+            { action: message.op, ...(message.input as Omit<BoardActionInput, "action">) },
+          )
+            .then((result) => {
+              reply({
+                type: "board-result",
+                requestId: message.requestId,
+                ok: true,
+                text: result.text,
+                head: result.details.head,
+                entries: result.details.entries,
+              });
+            })
+            .catch((error: unknown) => {
+              reply({
+                type: "board-result",
+                requestId: message.requestId,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
           return;
         }
         if (message.type === "finished") {
