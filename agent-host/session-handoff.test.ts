@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHandoff, readHandoffSource } from "./session-handoff.ts";
+import { createHandoff, readHandoffRecord, readHandoffSource } from "./session-handoff.ts";
 
 function at<T>(items: readonly T[], index: number): T {
   const item = items[index];
@@ -138,6 +138,43 @@ test("createHandoff: 目标 pi 写进 sessions/<slug>/，侧栏据此能列出",
     assert.match(result.sessionId, /^[0-9a-f-]{36}$/);
     const header = at(parseJsonl(readFileSync(result.path, "utf8")), 0);
     assert.equal(header.cwd, "D:/proj");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("readHandoffRecord: 转交来的会话读得到记录，普通会话返回 null", () => {
+  const root = mkdtempSync(join(tmpdir(), "piforge-handoff-"));
+  try {
+    const agentDir = join(root, "agent");
+    const result = createHandoff({
+      sourcePath: v3File(root),
+      sourceSessionId: "old",
+      cwd: "D:/p",
+      targetRuntime: "rpi",
+      agentDir,
+    });
+    const record = readHandoffRecord(agentDir, result.sessionId);
+    assert.ok(record);
+    assert.equal(record.toSessionId, result.sessionId);
+    assert.equal(record.fromSessionId, "old");
+    assert.equal(record.turns, 3);
+
+    assert.equal(readHandoffRecord(agentDir, "nope"), null);
+    assert.equal(readHandoffRecord(agentDir, ""), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("readHandoffRecord: 记录损坏时返回 null，不抛错", () => {
+  const root = mkdtempSync(join(tmpdir(), "piforge-handoff-"));
+  try {
+    const agentDir = join(root, "agent");
+    const dir = join(agentDir, "handoffs");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "rpi-bad.record.json"), "{ 半截", "utf8");
+    assert.equal(readHandoffRecord(agentDir, "rpi-bad"), null);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

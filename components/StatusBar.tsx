@@ -106,6 +106,8 @@ interface Props {
   onHandoff?: () => void;
   /** 目标基座名，用于按钮提示。 */
   handoffTarget?: string | null;
+  /** 转交标记文案（这场会话由别的基座转交来时给出）。 */
+  handoffBadge?: string | null;
   onModelChange: (provider: string, modelId: string) => void;
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: readonly string[] | null;
@@ -350,6 +352,7 @@ export function StatusBar({
   autoRouting = false,
   onHandoff,
   handoffTarget = null,
+  handoffBadge = null,
   onModelChange,
   thinkingLevel,
   availableThinkingLevels,
@@ -402,6 +405,21 @@ export function StatusBar({
               <span className={`truncate ${compact ? "max-w-[72px]" : "max-w-[140px]"}`}>
                 {projectName}
               </span>
+            </span>
+          )}
+          {handoffBadge && (
+            <span
+              title={handoffBadge}
+              style={{
+                display: "flex", alignItems: "center", gap: 4, flexShrink: 0,
+                padding: "0 6px", height: "var(--control-height)",
+                borderRadius: "var(--radius-control)",
+                border: "1px dashed var(--border)",
+                color: "var(--text-dim)", fontSize: 10,
+              }}
+            >
+              <ArrowLeftRight size={10} strokeWidth={1.8} aria-hidden="true" />
+              <span className="truncate max-w-[120px]">{handoffBadge}</span>
             </span>
           )}
           {onHandoff && (
