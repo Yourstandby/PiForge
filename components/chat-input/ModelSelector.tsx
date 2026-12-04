@@ -12,6 +12,8 @@ interface ModelSelectorProps {
   modelNames?: Record<string, string>;
   modelList?: { id: string; name: string; provider: string; input?: string[] }[];
   onModelChange?: (provider: string, modelId: string) => void;
+  /** 这一场会话是否真的开着 Auto 路由：决定按钮上显示 Auto 还是真实模型。 */
+  autoRouting?: boolean;
   /** 底部工具栏收窄时只给模型名更小的宽度上限。 */
   compact?: boolean;
 }
@@ -22,6 +24,7 @@ export function ModelSelector({
   modelNames,
   modelList,
   onModelChange,
+  autoRouting = false,
   compact = false,
 }: ModelSelectorProps) {
   const { t } = useI18n();
@@ -57,9 +60,15 @@ export function ModelSelector({
     else modelsByProvider.push({ provider: opt.provider, options: [opt] });
   }
 
-  const currentName = model
-    ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
-    : modelOptions.length > 0 ? modelOptions[0].name : null;
+  /** 列表里第一个真实模型：模型信息缺失时的兜底，绝不是 Auto。 */
+  const fallbackOption = modelOptions.find((o) => o.provider !== "auto") ?? null;
+  // Auto 只有在这一场会话真的开了自动路由时才是当前项。以前 model 为空
+  // （rpi 会话不上报模型）就退回列表首项 = Auto，用户看到的是「模型自己变了」。
+  const currentName = autoRouting
+    ? "Auto"
+    : model
+      ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
+      : (fallbackOption?.name ?? null);
 
   useDismissOnOutsideClick(dropdownRef, modelDropdownOpen, () => setModelDropdownOpen(false));
 
@@ -131,7 +140,10 @@ export function ModelSelector({
                   </div>
                 )}
                 {group.options.map((opt) => {
-                  const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
+                  const isActive =
+                    opt.provider === "auto"
+                      ? autoRouting
+                      : !autoRouting && opt.modelId === model?.modelId && opt.provider === model?.provider;
                   return (
                     <button
                       key={`${opt.provider}:${opt.modelId}`}

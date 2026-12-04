@@ -261,6 +261,12 @@ fn upstream_type(op: &str) -> Option<&'static str> {
         "send" => Some("prompt"),
         "abort" => Some("abort"),
         "state" => Some("get_state"),
+        // 这几条以前没映射：打包版走边件时 get_messages 直接回「未知 op」，
+        // 于是重开 rpi 会话只剩空转录，set_model 也无从落地。
+        "get_messages" => Some("get_messages"),
+        "set_model" => Some("set_model"),
+        "set_thinking_level" => Some("set_thinking_level"),
+        "get_available_models" => Some("get_available_models"),
         "compact" => Some("compact"),
         "ping" => Some("ping"),
         "stop" => Some("stop"),
@@ -285,6 +291,22 @@ fn forward_command(stdin: &mut ChildStdin, command: &Value) -> Result<(), String
     if upstream == "prompt" {
         let message = command.get("message").and_then(Value::as_str).unwrap_or("");
         frame.insert("message".to_string(), json!(message));
+    }
+    // 参数名与上游帧字段一一对应的命令：原样透传，桥不去逐条理解语义。
+    for key in [
+        "provider",
+        "modelId",
+        "model",
+        "limit",
+        "level",
+        "thinkingLevel",
+        "tools",
+    ] {
+        if let Some(value) = command.get(key) {
+            if !value.is_null() {
+                frame.insert(key.to_string(), value.clone());
+            }
+        }
     }
     let line = serde_json::to_string(&Value::Object(frame)).map_err(|error| error.to_string())?;
     writeln!(stdin, "{line}").map_err(|error| format!("写 rpi stdin 失败：{error}"))?;

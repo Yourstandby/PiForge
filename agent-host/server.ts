@@ -51,6 +51,7 @@ import {
   readRpiEvents,
   readRpiMessages,
   sendRpiMessage,
+  setRpiSessionModel,
 } from "./rpi-sessions.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
 import { ensureRecommendedMcpServer } from "./mcp-defaults.ts";
@@ -1884,6 +1885,23 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           })
           .catch((error: unknown) => {
             fail(state, frame.id, "RPI_MESSAGES_FAILED", errorText(error));
+          });
+        return;
+      }
+      case "rpi.set_model": {
+        const sessionId = readString(params, "sessionId");
+        const modelId = readString(params, "modelId");
+        if (!sessionId || !modelId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and modelId are required");
+          return;
+        }
+        const provider = readOptionalString(params, "provider") ?? null;
+        void setRpiSessionModel(sessionId, provider, modelId)
+          .then((response) => {
+            result(state, frame.id, response);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_SET_MODEL_FAILED", errorText(error));
           });
         return;
       }

@@ -37,6 +37,8 @@ interface RpiSessionRecord {
   cwd: string;
   createdAt: number;
   running: boolean;
+  /** 上游报的当前模型；还没握手成功时为 null。 */
+  model: { provider: string | null; modelId: string } | null;
   host: Awaited<ReturnType<typeof createAgentRuntimeHost>>;
   session: AgentRuntimeSession;
   /** 上游帧 → 桌面事件词汇的有状态映射（累加缓冲跟着会话走）。 */
@@ -200,6 +202,7 @@ export async function createRpiSession(
     sessionId,
     cwd: options.cwd,
     createdAt: Date.now(),
+    model: null,
     filePath: findRpiSessionFile(join(getAgentDir(), "rpi-sessions"), sessionId),
     running: false,
     host,
@@ -218,6 +221,15 @@ export async function createRpiSession(
     if (frame.type === "session_entry_committed") void materializeCommittedEntry(record, frame);
     for (const event of record.mapper.push(frame)) pushEvent(record, event);
   });
+  // 上游状态里带当前模型（get_state 的 modelId/provider）。不拿它当初值，
+  // 前端就没有任何模型信息可用，模型选择器只能退回显示「Auto」。
+  try {
+    const state = await session.getState?.();
+    const selected = readModelFromState(state);
+    if (selected) record.model = selected;
+  } catch {
+    // 拿不到状态不该让建会话失败：下次切模型时再补。
+  }
   sessions.set(sessionId, record);
   return toView(record);
 }
@@ -355,6 +367,43 @@ export async function abortRpiSession(sessionId: string): Promise<{ ok: true }> 
   return { ok: true };
 }
 
+/**
+ * 切 rpi 会话的模型（上游 `set_model`）。
+ *
+ * 以前这条走的是 `agent.command`，而 Host 只在自己的 pi 会话表里查 id ——
+ * rpi 会话不在那张表里，于是每次都是「切换模型失败」。
+ */
+export async function setRpiSessionModel(
+  sessionId: string,
+  provider: string | null,
+  modelId: string,
+): Promise<{ provider: string | null; modelId: string }> {
+  const record = require(sessionId);
+  const setModel = record.session.setModel;
+  if (!setModel) {
+    throw new RpiSessionError("NOT_WIRED", "该 rpi 会话不支持切换模型");
+  }
+  if (!modelId.trim()) {
+    throw new RpiSessionError("NOT_WIRED", "modelId 不能为空");
+  }
+  const selected = await setModel.call(record.session, provider, modelId);
+  record.model = selected;
+  return selected;
+}
+
+/** 从 `get_state` 里宽松地取当前模型：字段名上游改过，几种都认。 */
+export function readModelFromState(
+  state: unknown,
+): { provider: string | null; modelId: string } | null {
+  if (!state || typeof state !== "object") return null;
+  const record = state as Record<string, unknown>;
+  const rawId = record.modelId ?? record.model ?? record.id;
+  const modelId = typeof rawId === "string" && rawId.trim() ? rawId : null;
+  if (!modelId) return null;
+  const rawProvider = record.provider ?? record.providerId;
+  return { provider: typeof rawProvider === "string" && rawProvider.trim() ? rawProvider : null, modelId };
+}
+
 export async function closeRpiSession(sessionId: string): Promise<{ ok: true }> {
   const record = sessions.get(sessionId);
   if (!record) return { ok: true };
@@ -406,6 +455,7 @@ function toView(record: RpiSessionRecord): RpiSessionView {
     createdAt: record.createdAt,
     running: record.running,
     path: record.filePath,
+    model: record.model,
     piBaseline: record.host instanceof Object && "piBaseline" in record.host
       ? (record.host as { piBaseline?: string }).piBaseline ?? null
       : null,

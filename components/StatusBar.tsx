@@ -99,6 +99,8 @@ interface Props {
   model: { provider: string; modelId: string } | null;
   modelNames?: Record<string, string>;
   modelList?: { id: string; name: string; provider: string; input?: string[] }[];
+  /** Auto 路由是否生效；缺省 false（显示真实模型）。 */
+  autoRouting?: boolean;
   onModelChange: (provider: string, modelId: string) => void;
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: readonly string[] | null;
@@ -340,6 +342,7 @@ export function StatusBar({
   model,
   modelNames,
   modelList,
+  autoRouting = false,
   onModelChange,
   thinkingLevel,
   availableThinkingLevels,
@@ -399,6 +402,7 @@ export function StatusBar({
             model={model}
             modelNames={modelNames}
             modelList={modelList}
+            autoRouting={autoRouting}
             compact={compact}
             onModelChange={onModelChange}
           />

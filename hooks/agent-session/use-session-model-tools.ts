@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { setRpiSessionModel } from "./rpi-session-api.ts";
+import type { AgentRuntimeId } from "@/lib/agent-runtimes";
 import {
   getPresetFromTools,
   PRESET_NONE,
@@ -18,25 +20,46 @@ import {
 } from "@/lib/model-routing";
 import type { SceneName } from "@/lib/scene-profiles";
 
-const AUTO_MODEL_STORAGE_KEY = "piforge.autoModel";
+/**
+ * Auto 路由的持久化键。
+ *
+ * 以前是**一个全局键**（piforge.autoModel）：点过一次 Auto，之后每个会话——
+ * 包括新开的会话——都跟着 Auto，用户侧看到的就是「模型自己变成 auto 了」。
+ * 现在按会话落盘，新会话期间的那次选择在会话真正建出来之后一次性移交过去。
+ */
+const AUTO_MODEL_STORAGE_PREFIX = "piforge.autoModel";
+const PENDING_AUTO_KEY = `${AUTO_MODEL_STORAGE_PREFIX}.pending`;
 
-function initialAutoRouting(): boolean {
+function autoRoutingKey(sessionId: string | null): string {
+  return sessionId ? `${AUTO_MODEL_STORAGE_PREFIX}.${sessionId}` : PENDING_AUTO_KEY;
+}
+
+function readAutoRouting(sessionId: string | null): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(AUTO_MODEL_STORAGE_KEY) === "1";
+    return window.localStorage.getItem(autoRoutingKey(sessionId)) === "1";
   } catch {
     return false;
   }
 }
 
-function persistAutoRouting(enabled: boolean): void {
+function persistAutoRouting(sessionId: string | null, enabled: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    if (enabled) window.localStorage.setItem(AUTO_MODEL_STORAGE_KEY, "1");
-    else window.localStorage.removeItem(AUTO_MODEL_STORAGE_KEY);
+    const key = autoRoutingKey(sessionId);
+    if (enabled) window.localStorage.setItem(key, "1");
+    else window.localStorage.removeItem(key);
   } catch {
     // Private mode / storage disabled: selection still works for this session.
   }
+}
+
+/** 新会话期间选的 Auto，等会话 id 出来后移交给它（只做一次）。 */
+function promotePendingAutoRouting(sessionId: string): boolean {
+  if (!readAutoRouting(null)) return false;
+  persistAutoRouting(sessionId, true);
+  persistAutoRouting(null, false);
+  return true;
 }
 
 type ModelListItem = { id: string; name: string; provider: string; input?: string[] };
@@ -91,6 +114,11 @@ export type UseSessionModelToolsOptions = {
   sessionIdRef: React.MutableRefObject<string | null>;
   /** 切换模型失败时的可见提示（以前只 console.error，界面毫无反馈）。 */
   onModelChangeError?: (message: string) => void;
+  /**
+   * 当前会话的底座。rpi 会话不在 Host 的 pi 会话表里，`agent.command` 的
+   * `set_model` 永远找不到它 —— 必须走 /api/rpi/sessions/[id]/model。
+   */
+  agentRuntime?: AgentRuntimeId;
 };
 
 export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
@@ -99,6 +127,7 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
     modelsRefreshKey,
     sessionIdRef,
     onModelChangeError,
+    agentRuntime = "pi",
   } = opts;
 
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
@@ -121,7 +150,8 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
     provider: string;
     modelId: string;
   } | null>(null);
-  const [autoRouting, setAutoRouting] = useState<boolean>(initialAutoRouting);
+  // 默认关闭：Auto 只能由用户在这一场会话里显式选择，不从存储里「继承」到别的会话。
+  const [autoRouting, setAutoRouting] = useState<boolean>(false);
   const [autoTargets, setAutoTargets] = useState<AutoRoutingTargets>({
     fast: null,
     strong: null,
@@ -136,6 +166,8 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
   }>({ activeScene: "normal", model: null });
 
   const loadTools = useCallback(async (sid: string) => {
+    // 这一场会话上次是不是选了 Auto：只认它自己的键，新会话的先补进来。
+    setAutoRouting(readAutoRouting(sid) || promotePendingAutoRouting(sid));
     try {
       const tools = await sendAgentCommand<ToolEntry[]>(sid, { type: "get_tools" });
       if (tools && sessionIdRef.current === sid) {
@@ -150,29 +182,36 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
     async (provider: string, modelId: string) => {
       // "Auto" is a desktop-only pseudo model: routing happens per prompt, so
       // there is no provider/model to send to pi here.
+      const sid = sessionIdRef.current;
       if (provider === "auto") {
         setAutoRouting(true);
-        persistAutoRouting(true);
+        persistAutoRouting(sid, true);
         return;
       }
       setAutoRouting(false);
-      persistAutoRouting(false);
-      const sid = sessionIdRef.current;
+      persistAutoRouting(sid, false);
       if (!sid) {
         setNewSessionModelState({ provider, modelId });
         return;
       }
       try {
+        if (agentRuntime === "rpi") {
+          // rpi 会话归 Host 的 rpi 注册表管，set_model 走它自己的路由。
+          const applied = await setRpiSessionModel(sid, provider, modelId);
+          setCurrentModelOverride({ provider: applied.provider ?? provider, modelId: applied.modelId });
+          return;
+        }
         await sendAgentCommand(sid, { type: "set_model", provider, modelId });
         setCurrentModelOverride({ provider, modelId });
       } catch (e) {
         console.error("Failed to set model:", e);
         // 静默失败就是「点了没反应」：必须让用户看到原因（Provider 地址不通、
         // 模型未注册等），否则会一直以为是自己没点中。
-        onModelChangeError?.(`切换模型失败：${e instanceof Error ? e.message : String(e)}`);
+        const suffix = agentRuntime === "rpi" ? "（rpi 底座）" : "";
+        onModelChangeError?.(`切换模型失败${suffix}：${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [sessionIdRef, onModelChangeError]
+    [sessionIdRef, onModelChangeError, agentRuntime]
   );
 
   /** Pick fast/strong for one prompt (used by handleSend when Auto is active). */
