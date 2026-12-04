@@ -42,6 +42,15 @@ export interface AgentRuntimeStatus {
   piBaseline?: string | null;
 }
 
+/**
+ * 从会话 id 反推底座：rpi 会话的 id 由 Host 用 `rpi-<uuid>` 固定下来
+ * （`--session-id`），所以前缀是可靠信号。认不出就返回 null（交给上层默认值）。
+ */
+export function inferAgentRuntimeFromSessionId(id: string | null | undefined): AgentRuntimeId | null {
+  if (typeof id !== "string") return null;
+  return id.startsWith("rpi-") ? "rpi" : null;
+}
+
 /** 换底座要重启：pi 跑在本进程内，rpi 是绑着会话的长驻子进程。 */
 export function requiresHostRestart(current: AgentRuntimeId, next: AgentRuntimeId): boolean {
   return current !== next;

@@ -5,6 +5,7 @@ import {
   closeRpiSession,
   ensureRpiSession,
   openRpiEventStream,
+  setRpiSessionModel,
   sendRpiPrompt,
 } from "./rpi-session-api.ts";
 
@@ -24,7 +25,7 @@ test("ensureRpiSession: POST 到 /api/rpi/sessions，带上 cwd 与可选 sessio
   }) as unknown as typeof fetch;
 
   const handle = await ensureRpiSession({ cwd: "/tmp/p", sessionId: "keep-me" }, { fetchImpl });
-  assert.deepEqual(handle, { sessionId: "rpi-1", piBaseline: "1.2.0", path: null });
+  assert.deepEqual(handle, { sessionId: "rpi-1", piBaseline: "1.2.0", path: null, model: null });
   assert.equal(calls[0]!.url, "/api/rpi/sessions");
   assert.equal(calls[0]!.init?.method, "POST");
   assert.deepEqual(JSON.parse(String(calls[0]!.init?.body)), { cwd: "/tmp/p", sessionId: "keep-me" });
@@ -40,6 +41,34 @@ test("ensureRpiSession: POST 到 /api/rpi/sessions，带上 cwd 与可选 sessio
     sessionId: "s1",
     resumePath: "/tmp/p/s1.jsonl",
   });
+});
+
+test("ensureRpiSession: 带上 Host 报的当前模型（选择器据此显示真实模型）", async () => {
+  const fetchImpl = (async () =>
+    jsonResponse({
+      sessionId: "rpi-1",
+      piBaseline: "1.2.0",
+      model: { provider: "openai", modelId: "gpt-5" },
+    })) as unknown as typeof fetch;
+  const handle = await ensureRpiSession({ cwd: "/tmp/p" }, { fetchImpl });
+  assert.deepEqual(handle.model, { provider: "openai", modelId: "gpt-5" });
+});
+
+test("setRpiSessionModel: POST 到 /model，带上 provider/modelId", async () => {
+  const calls: Array<{ url: string; method?: string; body?: string }> = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, method: init?.method, body: init?.body as string | undefined });
+    return jsonResponse({ provider: "openai", modelId: "gpt-5" });
+  }) as unknown as typeof fetch;
+  const applied = await setRpiSessionModel("rpi-1", "openai", "gpt-5", { fetchImpl });
+  assert.deepEqual(applied, { provider: "openai", modelId: "gpt-5" });
+  assert.equal(calls[0]!.url, "/api/rpi/sessions/rpi-1/model");
+  assert.equal(calls[0]!.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0]!.body)), { provider: "openai", modelId: "gpt-5" });
+
+  // 没有 provider 就只发 modelId（上游 provider 可选）。
+  await setRpiSessionModel("rpi-1", null, "gpt-5", { fetchImpl });
+  assert.deepEqual(JSON.parse(String(calls[1]!.body)), { modelId: "gpt-5" });
 });
 
 test("ensureRpiSession: Host 报错时把错误信息当异常抛出", async () => {

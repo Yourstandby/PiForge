@@ -12,7 +12,13 @@
  */
 import type { AgentRuntimeId } from "../../lib/agent-runtimes.ts";
 
-export type RuntimeCapability = "sdk-session" | "prompt" | "abort" | "events";
+export type RuntimeCapability = "sdk-session" | "prompt" | "abort" | "events" | "model";
+
+/** 切模型的结果：上游可能把 provider 归一化过，以它回的为准。 */
+export interface RuntimeModelSelection {
+  provider: string | null;
+  modelId: string;
+}
 
 /** 中性事件：rpi 原样透传上游帧，字段由上游定义。 */
 export interface AgentRuntimeEvent {
@@ -38,6 +44,16 @@ export interface AgentRuntimeSession {
    * 正文要回来取；pi 的会话对象自带历史，这条留空。
    */
   getMessages?(limit?: number): Promise<unknown>;
+  /**
+   * 上游自己的状态快照（rpi 的 get_state：当前模型、思考档位、叶子、队列）。
+   * pi 的会话对象自带这些，留空。
+   */
+  getState?(): Promise<unknown>;
+  /**
+   * 切模型。没有这条能力的底座会抛 RuntimeCapabilityError，
+   * 调用方据此给出可读提示，而不是发一条永远没人处理的命令。
+   */
+  setModel?(provider: string | null, modelId: string): Promise<RuntimeModelSelection>;
   dispose(): Promise<void>;
 }
 

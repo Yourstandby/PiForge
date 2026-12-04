@@ -324,6 +324,11 @@ export interface AgentHostMethods {
     params: Record<string, never>;
     result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
   };
+  /** 切 rpi 会话的模型（上游 set_model：立刻生效，不重启进程）。 */
+  "rpi.set_model": {
+    params: { sessionId: string; modelId: string; provider?: string | null };
+    result: { provider: string | null; modelId: string };
+  };
   /** 已提交的消息：重新打开会话时补历史（rpi 只能问上游 get_messages）。 */
   "rpi.messages": {
     params: { sessionId: string; limit?: number };

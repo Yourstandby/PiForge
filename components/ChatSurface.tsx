@@ -1983,6 +1983,7 @@ function ChatSession({
       model={currentModel}
       modelNames={chat.modelNames}
       modelList={chat.modelList}
+      autoRouting={chat.autoRouting}
       onModelChange={chat.handleModelChange}
       thinkingLevel={chat.thinkingLevel as ThinkingLevel}
       availableThinkingLevels={availableThinkingLevels}

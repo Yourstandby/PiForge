@@ -8,6 +8,7 @@ import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { getAgentHostClient } from "../../../../lib/agent-host-client.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
 import { RPI_CREATE_CALL_TIMEOUT_MS } from "../../../../contract/rpi-deadlines.ts";
+import { invalidateRpiSessionIndex } from "../../../../lib/rpi-session-index.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,8 @@ export async function POST(req: Request) {
       // 不再默默占着一个 pending，等宿主 30s 后才由超时收尾。
       { timeoutMs: RPI_CREATE_CALL_TIMEOUT_MS, signal: req.signal },
     );
+    // 刚建好的会话要立刻能出现在侧栏：索引带 10s TTL，不主动失效就得等一轮刷新。
+    invalidateRpiSessionIndex();
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     logApiError({ route: "/api/rpi/sessions", method: "POST", requestId, error });

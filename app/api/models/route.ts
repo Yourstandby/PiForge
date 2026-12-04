@@ -7,7 +7,28 @@ import { sceneModel } from "../../../lib/scene-profiles.ts";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * 结果缓存：createPiRuntime() 实测首次 545ms、预热后约 130ms，而模型列表
+ * 会在开新标签 / 刷新窗口时被重复请求。短 TTL 把重复请求压到 ~0ms；
+ * 改模型配置后前端会 bump modelsRefreshKey 并重取，最多多等 5s 的旧值。
+ */
+const MODELS_CACHE_TTL_MS = 5_000;
+let cachedModels: { at: number; body: ModelsPayload } | null = null;
+
+interface ModelsPayload {
+  models: Record<string, string>;
+  modelList: { id: string; name: string; provider: string; input?: string[] }[];
+  defaultModel: { provider: string; modelId: string } | null;
+  thinkingLevels: Record<string, string[]>;
+  thinkingLevelMaps: Record<string, Record<string, string | null>>;
+  autoRouting: { fast: { provider: string; modelId: string } | null; strong: { provider: string; modelId: string } | null };
+  activeScene: string;
+}
+
 export async function GET() {
+  if (cachedModels && Date.now() - cachedModels.at < MODELS_CACHE_TTL_MS) {
+    return Response.json(cachedModels.body);
+  }
   const nameMap = new Map<string, string>();
   let modelList: { id: string; name: string; provider: string; input?: string[] }[] = [];
   let defaultModel: { provider: string; modelId: string } | null = null;
@@ -69,7 +90,7 @@ export async function GET() {
     }
   } catch { /* return empty */ }
 
-  return Response.json({
+  const body: ModelsPayload = {
     models: Object.fromEntries(nameMap),
     modelList,
     defaultModel,
@@ -78,5 +99,8 @@ export async function GET() {
     autoRouting,
     // 私密场景下前端据此把活跃会话也切过去，而不是只有新会话才换模型。
     activeScene: readDesktopSettings(getAgentDir()).activeScene ?? "normal",
-  });
+  };
+  // 读不到模型时不缓存：那多半是配置暂时坏了，不能把空列表钉住 5s。
+  if (modelList.length > 0) cachedModels = { at: Date.now(), body };
+  return Response.json(body);
 }

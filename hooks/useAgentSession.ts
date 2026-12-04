@@ -9,6 +9,7 @@ import {
   useMemo,
 } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
+import { inferAgentRuntimeFromSessionId, type AgentRuntimeId } from "@/lib/agent-runtimes";
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
@@ -181,7 +182,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   // 标签级选择优先，没选过就跟随设置页的全局默认，再没有就是 pi。
   const defaultAgentRuntime = useDefaultAgentRuntime();
-  const [tabAgentRuntime] = useTabAgentRuntime(session?.id ?? null, defaultAgentRuntime);
+  /**
+   * 会话自己声明的底座优先于全局默认：rpi 会话（id 前缀 rpi-，或列表里带着
+   * runtime 标记）在老标签/深链里也必须连回 rpi，不能因为设置页默认 pi 就换底座。
+   */
+  const sessionRuntime: AgentRuntimeId | null =
+    ((session as { runtime?: AgentRuntimeId } | null | undefined)?.runtime ?? null) ??
+    inferAgentRuntimeFromSessionId(session?.id ?? null);
+  const [tabAgentRuntime] = useTabAgentRuntime(
+    session?.id ?? null,
+    sessionRuntime ?? defaultAgentRuntime,
+  );
   const agentRuntime = agentRuntimeProp ?? tabAgentRuntime;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -496,6 +507,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isNew,
     modelsRefreshKey,
     sessionIdRef,
+    agentRuntime,
     // 与发送失败共用同一条 toast 通道：切模型失败同样不能静默。
     onModelChangeError: onPromptError,
   });
@@ -1191,7 +1203,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       })
       .catch(() => {});
 
-    loadSessionFromApi(sid, true, true).then((loaded) => {
+    // rpi 会话没有 pi 的 jsonl：不去问 /api/sessions/<id>，那里只会 404
+    // （历史由下面的 ensureRpiSession + rpi.messages 补）。
+    const piLoad: Promise<Awaited<ReturnType<typeof loadSessionFromApi>> | null> =
+      agentRuntime === "rpi" ? Promise.resolve(null) : loadSessionFromApi(sid, true, true);
+    piLoad.then((loaded) => {
       if (cancelled) return;
       const patch = loadedAgentStatePatch({
         agentState: loaded?.agentState ?? null,
@@ -1228,6 +1244,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         .then(async (handle) => {
           if (cancelled) return;
           connectRpiEvents(handle.sessionId);
+          // 上游报的当前模型：补上它选择器才显示真实模型，而不是空白/Auto。
+          if (handle.model?.provider) {
+            modelTools.setCurrentModelOverride({
+              provider: handle.model.provider,
+              modelId: handle.model.modelId,
+            });
+          }
           const page = (await fetchRpiMessages(handle.sessionId, { limit: 200 })) as {
             messages?: Array<{ message?: AgentMessage; id?: string }>;
           };
@@ -1348,6 +1371,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loading,
     error,
     messages,
+    /** Auto 路由只在用户显式选过的那一场会话里为真（见 useSessionModelTools）。 */
+    autoRouting,
     entryIds,
     branches,
     streamState,

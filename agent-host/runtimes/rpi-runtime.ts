@@ -17,6 +17,7 @@ import {
   type AgentRuntimeHost,
   type AgentRuntimeSession,
   type RuntimeCapability,
+  type RuntimeModelSelection,
 } from "./agent-runtime.ts";
 import { RpiClient } from "./rpi-client.ts";
 import { RpiBridgeClient, type RpiBridgeClientOptions } from "./rpi-bridge-client.ts";
@@ -26,6 +27,9 @@ const RPI_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapabili
   "prompt",
   "abort",
   "events",
+  // 上游 protocol.rs 有 set_model（{"type":"set_model","modelId":…,"provider":…}），
+  // 所以「切模型」对 rpi 是原生能力，不该被当成不支持。
+  "model",
 ]);
 
 /**
@@ -38,6 +42,7 @@ export interface RpiTransport {
   send(text: string): Promise<void>;
   abort(): Promise<void>;
   getState(): Promise<unknown>;
+  setModel(provider: string | null, modelId: string): Promise<RuntimeModelSelection>;
   /** 已提交的消息（`session_entry_committed` 只有 entryId，正文得回来取）。 */
   getMessages(limit?: number): Promise<unknown>;
   onEvent(listener: (event: AgentRuntimeEvent) => void): () => void;
@@ -83,6 +88,11 @@ export function createDirectTransport(options: {
       await client.request("abort");
     },
     getState: () => client.request("get_state"),
+    setModel: (provider, modelId) =>
+      client.request(
+        "set_model",
+        provider ? { modelId, provider } : { modelId },
+      ) as Promise<RuntimeModelSelection>,
     getMessages: (limit?: number) =>
       client.request("get_messages", typeof limit === "number" ? { limit } : {}),
     onEvent: (listener) => client.onEvent((frame) => listener(frame)),
@@ -105,6 +115,11 @@ export function createBridgeTransport(options: RpiBridgeClientOptions): RpiTrans
       await client.request("abort");
     },
     getState: () => client.request("state"),
+    setModel: (provider, modelId) =>
+      client.request(
+        "set_model",
+        provider ? { modelId, provider } : { modelId },
+      ) as Promise<RuntimeModelSelection>,
     getMessages: (limit?: number) =>
       client.request("get_messages", typeof limit === "number" ? { limit } : {}),
     onEvent: (listener) => client.onEvent((frame) => listener(frame)),
@@ -163,6 +178,18 @@ class RpiRuntimeSession implements AgentRuntimeSession {
 
   getMessages(limit?: number): Promise<unknown> {
     return this.transport.getMessages(limit);
+  }
+
+  getState(): Promise<unknown> {
+    return this.transport.getState();
+  }
+
+  async setModel(provider: string | null, modelId: string): Promise<RuntimeModelSelection> {
+    const result = await this.transport.setModel(provider, modelId);
+    return {
+      provider: typeof result?.provider === "string" ? result.provider : (provider ?? null),
+      modelId: typeof result?.modelId === "string" ? result.modelId : modelId,
+    };
   }
 
   async dispose(): Promise<void> {

@@ -114,3 +114,47 @@ PiForge 侧入口：`rpi.create` 的 `resumePath`（contract → host → `/api/
 构建注意：本机 `CARGO_TARGET_DIR` 被全局指到 `…\cargo-target-decknote`，
 `npm run build:rpi` 会显式传 `--target-dir`；手工 `cargo build` 出来的 exe 不在
 `target/release` 下，别拷错。
+
+### 反向回写：rpi 说的话 pi 也能读到
+
+读兼容之外还有一半：rpi 追加到 `<stem>.pi-compat.jsonl` 的条目，会同步写一份 **pi v3**
+到原始会话文件末尾（`crates/rpi-harness/src/session/jsonl/legacy_mirror.rs`，钩在
+`append_encoded_bytes` —— 所有写入的唯一漏斗，批量写也在里面）。
+
+只在 `kind:"entry"` 的行上工作；`record` / `lane` / `fact` 在 v3 里没有对应物，跳过。
+
+两条必须遵守的规则（都踩过）：
+
+1. **parentId 要重连**。v4 的链条里有 rpi 自己的条目 id，那些在 v3 文件里根本不存在，
+   照抄就成了孤儿节点，pi 从叶子回溯会断。镜像时改成「上一条写出去的条目」，首个条目
+   接文件里最后一条真实 id。
+2. **枚举要还原 camelCase**：`tool_result` → `toolResult`，`stopreason` 小写 → pi 的写法。
+   同时去掉 `kind`/`lane`/`seq` 这层 v4 外壳，`message.kind` 还原成 `role`。
+
+实测（真跑一轮对话）：pi 的 v3 文件 359 → 361 行，新增 user「只回四个字：镜像测试完了」
+与紧随其后的 assistant；用 pi 自己的加载器验证：
+
+```
+SessionManager.open(file) → entries 360 / context messages 355
+上下文最后一条 user = "只回四个字：镜像测试完了"   // 包含 rpi 写入的句子
+```
+
+失败一律静默：镜像不是主链路，写不进去只丢镜像，绝不让会话写入失败。
+
+## 分支生命周期：squash 合并之后别再往同一条分支堆提交
+
+PR 被 squash 合并后，main 上多出来的是**一个新的压缩提交**，和分支上的原提交没有
+祖先关系。分支再推，同一批文件就变成「双方都改过」—— 每次合并冲突同样几处，越拖越
+难解（本仓库真实踩过：PR #85 合并后又堆了 94 个提交，再开 PR 直接 10 个文件冲突）。
+
+规则：
+
+- 一条分支的生命周期到它的 PR 被合并为止。之后从最新 main 开新分支
+  （`git switch -c fix/xxx origin/main`），不要复用旧分支继续推。
+- 已经复用的：先 `git fetch origin && git merge origin/main` 解一次，再推。
+  解冲突前先确认方向 —— `git diff --numstat origin/main HEAD -- <文件>`：
+  全是「新增、零删除」说明本分支是超集，冲突处取本分支即可；反过来要逐个看。
+- 推之前跑 `npm run check:mergeable`（pre-push 钩子已自动跑）。它用
+  `git merge-tree --write-tree` 算一棵合并树，不碰工作区、不留合并状态。
+- 跳过：`git push --no-verify` 或 `SKIP_MERGEABLE_CHECK=1`。CI 的
+  `.github/workflows/mergeable.yml` 在 PR 上跑同一脚本，冲突会变成一条红色检查项。

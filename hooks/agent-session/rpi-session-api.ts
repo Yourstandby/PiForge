@@ -16,6 +16,8 @@ export interface RpiSessionHandle {
   piBaseline: string | null;
   /** 会话落盘文件；重新打开时 Host 靠它接回同一场对话。 */
   path: string | null;
+  /** 会话当前模型（上游 get_state）；不知道时为 null。 */
+  model: { provider: string | null; modelId: string } | null;
 }
 
 export interface RpiApiDeps {
@@ -64,14 +66,49 @@ export async function ensureRpiSession(
     sessionId?: unknown;
     piBaseline?: unknown;
     path?: unknown;
+    model?: { provider?: unknown; modelId?: unknown } | null;
   };
   if (typeof payload.sessionId !== "string" || !payload.sessionId) {
     throw new Error("Host 没有返回 rpi 会话 id");
   }
+  const rawModel = payload.model ?? null;
+  const model =
+    rawModel && typeof rawModel.modelId === "string" && rawModel.modelId.trim()
+      ? {
+          provider: typeof rawModel.provider === "string" ? rawModel.provider : null,
+          modelId: rawModel.modelId,
+        }
+      : null;
   return {
     sessionId: payload.sessionId,
     piBaseline: typeof payload.piBaseline === "string" ? payload.piBaseline : null,
     path: typeof payload.path === "string" && payload.path ? payload.path : null,
+    model,
+  };
+}
+
+/** 切这一场 rpi 会话的模型（上游 set_model：立刻生效，不重启进程）。 */
+export async function setRpiSessionModel(
+  sessionId: string,
+  provider: string | null,
+  modelId: string,
+  deps: RpiApiDeps = {},
+): Promise<{ provider: string | null; modelId: string }> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const response = await fetchImpl(
+    `/api/rpi/sessions/${encodeURIComponent(sessionId)}/model`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(provider ? { provider, modelId } : { modelId }),
+      signal: deps.signal,
+    },
+  );
+  if (!response.ok) throw new Error(await readError(response));
+  const payload = (await response.json()) as { provider?: unknown; modelId?: unknown };
+  return {
+    provider: typeof payload.provider === "string" ? payload.provider : (provider ?? null),
+    modelId: typeof payload.modelId === "string" ? payload.modelId : modelId,
   };
 }
 
