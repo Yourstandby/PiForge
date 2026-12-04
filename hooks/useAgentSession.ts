@@ -9,25 +9,11 @@ import {
   useMemo,
 } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
-import { inferAgentRuntimeFromSessionId, runtimeFeatures, type AgentRuntimeId } from "@/lib/agent-runtimes";
-import {
-  fetchHandoffOrigin,
-  requestHandoff,
-  type HandoffOrigin,
-} from "./agent-session/session-handoff-api.ts";
+
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
-import {
-  resolveAgentRuntimeForSend,
-  useDefaultAgentRuntime,
-  useTabAgentRuntime,
-} from "./useTabAgentRuntime.ts";
-import {
-  ensureRpiSession,
-  fetchRpiMessages,
-  openRpiEventStream,
-} from "./agent-session/rpi-session-api.ts";
+
 import {
   applyPlanCall,
   isPlanSettled,
@@ -161,11 +147,6 @@ export interface UseAgentSessionOptions {
   active?: boolean;
   /** 发送失败时的提示回调（宿主 / 网络错误），避免“输入没反应”。 */
   onPromptError?: (message: string, context?: PromptErrorContext) => void;
-  /**
-   * 覆盖本会话用的底座。省略时按标签选择读（useTabAgentRuntime，标签键 = 会话 id），
-   * 与会话头那个协作开关同一套状态来源，不从父组件层层传。
-   */
-  agentRuntime?: import("../lib/agent-runtimes.ts").AgentRuntimeId;
 }
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
@@ -183,23 +164,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onSessionRenamed,
     active = true,
     onPromptError,
-    agentRuntime: agentRuntimeProp,
   } = opts;
-
-  // 标签级选择优先，没选过就跟随设置页的全局默认，再没有就是 pi。
-  const defaultAgentRuntime = useDefaultAgentRuntime();
-  /**
-   * 会话自己声明的底座优先于全局默认：rpi 会话（id 前缀 rpi-，或列表里带着
-   * runtime 标记）在老标签/深链里也必须连回 rpi，不能因为设置页默认 pi 就换底座。
-   */
-  const sessionRuntime: AgentRuntimeId | null =
-    ((session as { runtime?: AgentRuntimeId } | null | undefined)?.runtime ?? null) ??
-    inferAgentRuntimeFromSessionId(session?.id ?? null);
-  const [tabAgentRuntime] = useTabAgentRuntime(
-    session?.id ?? null,
-    sessionRuntime ?? defaultAgentRuntime,
-  );
-  const agentRuntime = agentRuntimeProp ?? tabAgentRuntime;
 
   const isNew = session === null && newSessionCwd !== null;
 
@@ -522,7 +487,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isNew,
     modelsRefreshKey,
     sessionIdRef,
-    agentRuntime,
     // 与发送失败共用同一条 toast 通道：切模型失败同样不能静默。
     onModelChangeError: onPromptError,
   });
@@ -911,85 +875,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   );
   handleAgentEventRef.current = handleAgentEvent;
 
-  /**
-   * rpi 事件流：与 pi 走同一个 reducer（`handleAgentEvent`），只是来源换成
-   * `/api/rpi/sessions/[id]/events`。帧形状已在 Host 侧对齐，所以这里没有
-   * 第二套转录逻辑 —— 重发/切会话前先关旧流，避免两路事件叠加。
-   */
-  const rpiStreamRef = useRef<{ close(): void } | null>(null);
-  const connectRpiEvents = useCallback(
-    (sid: string) => {
-      rpiStreamRef.current?.close();
-      rpiStreamRef.current = openRpiEventStream(
-        sid,
-        (event) => handleAgentEventRef.current?.(event as Parameters<typeof applyAgentEvent>[0]),
-        { onError: (message) => onPromptError?.(message) },
-      );
-    },
-    [onPromptError],
-  );
-  useEffect(() => {
-    return () => {
-      rpiStreamRef.current?.close();
-      rpiStreamRef.current = null;
-    };
-  }, []);
-
-  /**
-   * 换基座继续聊：断点转交（canonical 转录 → 目标基座的开场文件）。
-   * 旧会话只读、新会话新 id；失败走既有的提示通道，不静默。
-   */
-  const handleHandoff = useCallback(
-    async (target: AgentRuntimeId) => {
-      if (!session) return null;
-      const cwd = session.cwd ?? newSessionCwd ?? "";
-      try {
-        const result = await requestHandoff(session.id, { runtime: target, cwd });
-        onSessionCreated?.({
-          path: result.path,
-          id: result.sessionId,
-          cwd,
-          created: new Date().toISOString(),
-          modified: new Date().toISOString(),
-          messageCount: result.turns,
-          firstMessage: session.firstMessage ?? "",
-          runtime: result.runtime,
-        });
-        return result;
-      } catch (error) {
-        onPromptError?.(
-          "换基座失败：" + (error instanceof Error ? error.message : String(error)),
-        );
-        return null;
-      }
-    },
-    [session, newSessionCwd, onSessionCreated, onPromptError],
-  );
-
-  /**
-   * 转交标记：这场会话是不是由别的基座转交来的。
-   * 没有它用户只看到一段眼熟的历史，不知道那是复制出来的、也不知道裁过几段。
-   */
-  const [handoffOrigin, setHandoffOrigin] = useState<HandoffOrigin | null>(null);
-  useEffect(() => {
-    const sid = session?.id;
-    if (!sid) {
-      setHandoffOrigin(null);
-      return;
-    }
-    let cancelled = false;
-    void fetchHandoffOrigin(sid)
-      .then((origin) => {
-        if (!cancelled) setHandoffOrigin(origin);
-      })
-      .catch(() => {
-        // 读不到标记不影响会话本身。
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.id]);
-
   const commands = useSessionCommands({
     session,
     newSessionCwd,
@@ -1006,12 +891,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     newSessionModel,
     sessionIdRef,
     sessionFilePath: data?.filePath ?? null,
-    agentRuntime,
-    // 显式传了 prop 就以它为准；否则发送时问一次真实底座（首屏异步未就绪的兜底）。
-    resolveAgentRuntime: agentRuntimeProp
-      ? undefined
-      : () => resolveAgentRuntimeForSend(session?.id ?? null),
-    connectRpiEvents,
     pendingScrollToUserRef,
     setMessages,
     setEntryIds,
@@ -1282,10 +1161,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       })
       .catch(() => {});
 
-    // rpi 会话没有 pi 的 jsonl：不去问 /api/sessions/<id>，那里只会 404
-    // （历史由下面的 ensureRpiSession + rpi.messages 补）。
     const piLoad: Promise<Awaited<ReturnType<typeof loadSessionFromApi>> | null> =
-      agentRuntime === "rpi" ? Promise.resolve(null) : loadSessionFromApi(sid, true, true);
+      loadSessionFromApi(sid, true, true);
     piLoad.then((loaded) => {
       if (cancelled) return;
       const patch = loadedAgentStatePatch({
@@ -1309,45 +1186,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadedQueue) acceptFollowUpQueue(loadedQueue);
     });
 
-    /**
-     * rpi 底座：会话历史不在 pi 的 jsonl 里，只能问 Host 的 rpi.messages。
-     * 同时把会话接回（resumePath = 当前会话文件），并挂上事件流 —— 否则重开
-     * 会话只有空转录 + 「正在思考」，本轮内容永远补不回来。
-     */
-    if (agentRuntime === "rpi") {
-      void ensureRpiSession({
-        cwd: session.cwd ?? newSessionCwd ?? "",
-        sessionId: session.id,
-        resumePath: session.path || null,
-      })
-        .then(async (handle) => {
-          if (cancelled) return;
-          connectRpiEvents(handle.sessionId);
-          // 上游报的当前模型：补上它选择器才显示真实模型，而不是空白/Auto。
-          if (handle.model?.provider) {
-            modelTools.setCurrentModelOverride({
-              provider: handle.model.provider,
-              modelId: handle.model.modelId,
-            });
-          }
-          const page = (await fetchRpiMessages(handle.sessionId, { limit: 200 })) as {
-            messages?: Array<{ message?: AgentMessage; id?: string }>;
-          };
-          if (cancelled) return;
-          const entries = Array.isArray(page?.messages) ? page.messages : [];
-          if (entries.length === 0) return; // 没历史就让 pi 那条路的结果留着
-          setMessages(entries.map((entry) => entry.message ?? (entry as unknown as AgentMessage)));
-          setEntryIds(entries.map((entry) => entry.id ?? ""));
-        })
-        .catch((error: unknown) => {
-          if (cancelled) return;
-          onPromptError?.(error instanceof Error ? error.message : String(error));
-        });
-    }
-
-    return () => {
-      cancelled = true;
-    };
     // useState setters are reference-stable but exhaustive-deps
     // doesn't recognize them as such; deps is intentionally
     // [session?.id] only.
@@ -1453,10 +1291,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     /** Auto 路由只在用户显式选过的那一场会话里为真（见 useSessionModelTools）。 */
     autoRouting,
     /** 当前会话的底座与已接通能力：UI 按它降级，而不是每处写特判。 */
-    agentRuntime,
-    runtimeFeatures: runtimeFeatures(agentRuntime),
-    handleHandoff,
-    handoffOrigin,
     entryIds,
     branches,
     streamState,

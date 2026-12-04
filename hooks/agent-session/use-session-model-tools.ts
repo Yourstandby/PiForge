@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
-import { setRpiSessionModel } from "./rpi-session-api.ts";
-import type { AgentRuntimeId } from "@/lib/agent-runtimes";
 import {
   getPresetFromTools,
   PRESET_NONE,
@@ -114,11 +112,6 @@ export type UseSessionModelToolsOptions = {
   sessionIdRef: React.MutableRefObject<string | null>;
   /** 切换模型失败时的可见提示（以前只 console.error，界面毫无反馈）。 */
   onModelChangeError?: (message: string) => void;
-  /**
-   * 当前会话的底座。rpi 会话不在 Host 的 pi 会话表里，`agent.command` 的
-   * `set_model` 永远找不到它 —— 必须走 /api/rpi/sessions/[id]/model。
-   */
-  agentRuntime?: AgentRuntimeId;
 };
 
 export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
@@ -127,7 +120,6 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
     modelsRefreshKey,
     sessionIdRef,
     onModelChangeError,
-    agentRuntime = "pi",
   } = opts;
 
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
@@ -195,23 +187,16 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
         return;
       }
       try {
-        if (agentRuntime === "rpi") {
-          // rpi 会话归 Host 的 rpi 注册表管，set_model 走它自己的路由。
-          const applied = await setRpiSessionModel(sid, provider, modelId);
-          setCurrentModelOverride({ provider: applied.provider ?? provider, modelId: applied.modelId });
-          return;
-        }
         await sendAgentCommand(sid, { type: "set_model", provider, modelId });
         setCurrentModelOverride({ provider, modelId });
       } catch (e) {
         console.error("Failed to set model:", e);
         // 静默失败就是「点了没反应」：必须让用户看到原因（Provider 地址不通、
         // 模型未注册等），否则会一直以为是自己没点中。
-        const suffix = agentRuntime === "rpi" ? "（rpi 底座）" : "";
-        onModelChangeError?.(`切换模型失败${suffix}：${e instanceof Error ? e.message : String(e)}`);
+        onModelChangeError?.(`切换模型失败：${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [sessionIdRef, onModelChangeError, agentRuntime]
+    [sessionIdRef, onModelChangeError]
   );
 
   /** Pick fast/strong for one prompt (used by handleSend when Auto is active). */

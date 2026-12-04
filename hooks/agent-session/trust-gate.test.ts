@@ -6,7 +6,6 @@ import { readFileSync } from "node:fs";
  * 项目需要信任时**必须弹卡片** —— 这三条链路以前都是静默的：
  * 1. 旧会话发 prompt（冷路径 409 只剩一句 "HTTP 409"）；
  * 2. 事件流被闸门挡住（EventSource 读不到 409 的 body，只表现为断流重连）；
- * 3. rpi 底座建会话（/api/rpi/sessions 压根没有闸门）。
  */
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -20,29 +19,6 @@ test("旧会话发 prompt 时 409 交给信任卡片，而不是直接抛 HTTP 4
   assert.ok(start > 0, "找不到旧会话分支");
   assert.ok(has(block, "sendAgentCommand("), "旧会话分支必须走 sendAgentCommand");
   assert.ok(has(block, "promptTrust,"), "必须把 promptTrust 传给 sendAgentCommand");
-});
-
-test("rpi 建会话也走同一条闸门", () => {
-  const src = read("./use-session-commands.ts");
-  const start = src.indexOf("const handle = await ensureRpiSession(");
-  assert.ok(start > 0, "找不到 ensureRpiSession 调用");
-  const call = src.slice(start, src.indexOf(");", start));
-  assert.ok(has(call, "{ promptTrust }"), "建 rpi 会话必须带 promptTrust");
-  assert.ok(
-    has(read("./rpi-session-api.ts"), "ensureTrustThenFetch(url, init, deps.promptTrust, fetchImpl)"),
-    "rpi-session-api 必须走 ensureTrustThenFetch",
-  );
-});
-
-test("/api/rpi/sessions 在起会话之前评估信任，需要时回 409 payload", () => {
-  const src = read("../../app/api/rpi/sessions/route.ts");
-  const postIdx = src.indexOf("export async function POST");
-  const gateIdx = src.indexOf('client.call("trust.evaluate"', postIdx);
-  const createIdx = src.indexOf('"rpi.create"', postIdx);
-  assert.ok(postIdx > 0, "找不到 POST");
-  assert.ok(gateIdx > postIdx, "POST 必须评估信任");
-  assert.ok(createIdx > gateIdx, "闸门必须早于 rpi.create");
-  assert.ok(has(src, "status: 409"), "需要信任时必须回 409");
 });
 
 test("事件流断流时探一次闸门，需要信任就把 payload 交给 UI", () => {

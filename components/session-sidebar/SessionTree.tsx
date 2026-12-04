@@ -80,6 +80,7 @@ function SessionItem({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const cancelRenameRef = useRef(false);
   const title = sessionTitle(session);
+  const sessionEndpoint = "/api/sessions/" + encodeURIComponent(session.id);
   const menuOpen = menuPos !== null;
   /** 看门狗状态灯（只读）：卡死 = 红色呼吸，运行中 = 蓝色静态，空闲/已完成不显示。 */
   const statusDot = useSessionStatusDot(session.id, t);
@@ -118,7 +119,7 @@ function SessionItem({
     closeDeleteConfirm();
     setDeleting(true);
     try {
-      await apiJson("/api/sessions/" + encodeURIComponent(session.id), { method: "DELETE" }, { fallback: t("common.failed") });
+      await apiJson(sessionEndpoint, { method: "DELETE" }, { fallback: t("common.failed") });
       onSessionDeleted?.(session.id);
     } catch (error) {
       setDeleting(false);

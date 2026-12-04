@@ -469,9 +469,9 @@ function ChatSession({
    * 能力门控：底座没接通的功能不出现在界面上，而不是给一个点了没反应的按钮
    * （见 lib/agent-runtimes.ts 的 RUNTIME_FEATURES）。
    */
-  const supportsCompaction = chat.runtimeFeatures.includes("compaction");
-  const supportsBranch = chat.runtimeFeatures.includes("branch");
-  const supportsThinking = chat.runtimeFeatures.includes("thinking");
+  const supportsCompaction = true;
+  const supportsBranch = true;
+  const supportsThinking = true;
   const canCompact =
     supportsCompaction && Boolean(session?.id) && !chat.agentRunning && !chat.isCompacting;
 
@@ -1994,20 +1994,6 @@ function ChatSession({
       modelNames={chat.modelNames}
       modelList={chat.modelList}
       autoRouting={chat.autoRouting}
-      onHandoff={() => void chat.handleHandoff(chat.agentRuntime === "rpi" ? "pi" : "rpi")}
-      handoffTarget={chat.agentRuntime === "rpi" ? "pi" : "rpi"}
-      handoffBadge={
-        chat.handoffOrigin
-          ? "由 " +
-            chat.handoffOrigin.fromRuntime +
-            " 转交 · 保留 " +
-            chat.handoffOrigin.turns +
-            " 段" +
-            (chat.handoffOrigin.droppedTurns > 0
-              ? "（省略 " + chat.handoffOrigin.droppedTurns + " 段）"
-              : "")
-          : null
-      }
       onModelChange={chat.handleModelChange}
       thinkingLevel={chat.thinkingLevel as ThinkingLevel}
       availableThinkingLevels={availableThinkingLevels}

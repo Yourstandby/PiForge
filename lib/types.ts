@@ -216,8 +216,8 @@ export interface SessionInfo {
   modified: string;
   messageCount: number;
   firstMessage: string;
-  /** 会话属于哪个底座；缺省 pi。rpi 会话的历史在 rpi 自己的 v4 jsonl 里。 */
-  runtime?: "pi" | "rpi";
+  /** 会话属于哪个底座；现在只有 pi（字段保留给旧的会话记录）。 */
+  runtime?: "pi";
   parentSessionId?: string; // set if this session was forked from another
   leafEntryId?: string;
 }

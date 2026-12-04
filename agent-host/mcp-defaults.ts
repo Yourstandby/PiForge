@@ -7,7 +7,7 @@
  *   2. 没扫过且条目缺失、二进制在 → 补上，写标记；
  *   3. 没扫过但二进制不在 → 只写标记（免得以后装了二进制又「悄悄」冒出个新 server）。
  *
- * 路径解析顺序：env → 打包 resources → 开发树。和 availability.ts 找 rpi 同一思路。
+ * 路径解析顺序：env → 打包 resources → 开发树。
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
