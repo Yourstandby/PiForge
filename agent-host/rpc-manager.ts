@@ -72,6 +72,7 @@ import { desktopImageInlineExtension } from "./desktop-image-extension.ts";
 import { desktopDecisionInlineExtension } from "./desktop-decision-extension.ts";
 import { desktopToolOutputInlineExtension } from "./desktop-tool-output-extension.ts";
 import { desktopSubagentInlineExtension } from "./desktop-subagent-extension.ts";
+import { desktopBoardInlineExtension } from "./desktop-board-extension.ts";
 import { desktopFabricInlineExtension } from "./desktop-fabric-extension.ts";
 import { desktopHerdrInlineExtension } from "./desktop-herdr-extension.ts";
 import { desktopPluginInlineExtension } from "./desktop-plugin-extension.ts";
@@ -1696,6 +1697,7 @@ export async function startRpcSession(
         desktopDecisionInlineExtension(),
         desktopToolOutputInlineExtension(),
         desktopSubagentInlineExtension(),
+        desktopBoardInlineExtension(),
         desktopFabricInlineExtension(),
         desktopHerdrInlineExtension(),
         desktopPluginInlineExtension(),
