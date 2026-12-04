@@ -303,78 +303,6 @@ export interface AgentHostMethods {
     result: { updated: number };
   };
 
-  // ---- rpi 底座会话（Rust 核心，一条子进程一场会话）----
-  "rpi.create": {
-    params: { cwd: string; sessionId?: string; resumePath?: string };
-    result: { sessionId: string; piBaseline: string | null; path: string | null };
-  };
-  "rpi.send": {
-    params: { sessionId: string; text: string };
-    result: { ok: true };
-  };
-  "rpi.abort": {
-    params: { sessionId: string };
-    result: { ok: true };
-  };
-  "rpi.close": {
-    /** deleteFile：侧栏删除会话时连落盘文件一起清掉，否则下次刷新又冒出来。 */
-    params: { sessionId: string; deleteFile?: boolean };
-    result: { ok: true };
-  };
-  "rpi.list": {
-    params: Record<string, never>;
-    result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
-  };
-  /**
-   * rpi 自己的模型目录。pi 与 rpi 是两份目录（id 不通用），选择器必须问这一条，
-   * 否则用户选到的每个模型在 rpi 会话里都是 `unknown model`。
-   */
-  "rpi.models": {
-    params: { refresh?: boolean };
-    result: {
-      models: Array<{
-        provider: string;
-        id: string;
-        name: string;
-        contextWindow: number | null;
-        maxTokens: number | null;
-        thinking: boolean;
-        images: boolean;
-      }>;
-      fetchedAt: number;
-    };
-  };
-  /**
-   * 换基座继续聊：把源会话归一化成 canonical 转录，写成目标基座的开场文件，
-   * 旧会话只读、新会话新 id。
-   */
-  "session.handoff": {
-    params: {
-      cwd: string;
-      sourcePath: string;
-      runtime: "pi" | "rpi";
-      sourceSessionId?: string | null;
-      limitTurns?: number;
-    };
-    result: {
-      sessionId: string;
-      path: string;
-      recordPath: string;
-      runtime: "pi" | "rpi";
-      turns: number;
-      droppedTurns: number;
-    };
-  };
-  /** 切 rpi 会话的模型（上游 set_model：立刻生效，不重启进程）。 */
-  "rpi.set_model": {
-    params: { sessionId: string; modelId: string; provider?: string | null };
-    result: { provider: string | null; modelId: string };
-  };
-  /** 已提交的消息：重新打开会话时补历史（rpi 只能问上游 get_messages）。 */
-  "rpi.messages": {
-    params: { sessionId: string; limit?: number };
-    result: unknown;
-  };
   /** 直接调一个 MCP 工具（Host 自身功能复用侧件时用，不经过模型）。 */
   "mcp.callTool": {
     params: {
@@ -385,20 +313,6 @@ export interface AgentHostMethods {
     };
     result: { content: unknown; isError: boolean };
   };
-  /**
-   * 事件按 seq 续读：SSE 路由断了重连时从 lastSeq+1 接着拿。
-   * 用它而不是订阅机制，是因为 rpi 会话的事件本来就带完整 seq，
-   * 再加一套 subscription/slow-subscriber 只会多一份状态。
-   */
-  "rpi.events": {
-    params: { sessionId: string; afterSeq?: number };
-    result: {
-      events: Array<{ seq: number; event: Record<string, unknown> }>;
-      seq: number;
-      lagged: boolean;
-    };
-  };
-
   // ---- MCP management (connections and OAuth live only in the host) ----
   "mcp.probe": {
     params: {
@@ -851,13 +765,6 @@ export const IMPLEMENTED_HOST_METHODS = [
   "agent.unsubscribe",
   "agent.reloadResources",
   "agent.updateCodemode",
-  "rpi.create",
-  "rpi.send",
-  "rpi.abort",
-  "rpi.close",
-  "rpi.list",
-  "rpi.events",
-  "rpi.models",
   "mcp.callTool",
   "mcp.probe",
   "mcp.resources",
