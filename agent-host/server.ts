@@ -53,6 +53,7 @@ import {
   sendRpiMessage,
   setRpiSessionModel,
 } from "./rpi-sessions.ts";
+import { listRpiModels } from "./rpi-models.ts";
 import { createHandoff } from "./session-handoff.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
 import { ensureRecommendedMcpServer } from "./mcp-defaults.ts";
@@ -1864,7 +1865,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
           return;
         }
-        void closeRpiSession(sessionId)
+        void closeRpiSession(sessionId, { deleteFile: params.deleteFile === true })
           .then((response) => {
             result(state, frame.id, response);
           })
@@ -1908,6 +1909,16 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
       case "rpi.list": {
         result(state, frame.id, { sessions: listRpiSessions() });
+        return;
+      }
+      case "rpi.models": {
+        void listRpiModels({ refresh: params.refresh === true })
+          .then((catalog) => {
+            result(state, frame.id, catalog);
+          })
+          .catch((error: unknown) => {
+            fail(state, frame.id, "RPI_MODELS_FAILED", errorText(error));
+          });
         return;
       }
       case "rpi.events": {

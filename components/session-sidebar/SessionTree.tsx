@@ -80,6 +80,14 @@ function SessionItem({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const cancelRenameRef = useRef(false);
   const title = sessionTitle(session);
+  /**
+   * rpi 会话不在 pi 的 sessions 表里：改名/删除打到 /api/sessions/<id> 只会拿到
+   * 404 "Session not found"（侧栏那行红字就是它）。删除必须走 rpi 自己的路由，
+   * 改名/分支/克隆/导出 rpi 上游没有对应能力，干脆不给按钮。
+   */
+  const isRpi = session.runtime === "rpi";
+  const sessionEndpoint =
+    (isRpi ? "/api/rpi/sessions/" : "/api/sessions/") + encodeURIComponent(session.id);
   const menuOpen = menuPos !== null;
   /** 看门狗状态灯（只读）：卡死 = 红色呼吸，运行中 = 蓝色静态，空闲/已完成不显示。 */
   const statusDot = useSessionStatusDot(session.id, t);
@@ -118,7 +126,7 @@ function SessionItem({
     closeDeleteConfirm();
     setDeleting(true);
     try {
-      await apiJson("/api/sessions/" + encodeURIComponent(session.id), { method: "DELETE" }, { fallback: t("common.failed") });
+      await apiJson(sessionEndpoint, { method: "DELETE" }, { fallback: t("common.failed") });
       onSessionDeleted?.(session.id);
     } catch (error) {
       setDeleting(false);
@@ -127,14 +135,15 @@ function SessionItem({
   };
 
   const actions = [
-    ...(onBranchSession ? [{ label: t("sidebar.branchSession"), icon: "branch" as const, run: () => onBranchSession(session) }] : []),
-    ...(onCloneSession ? [{ label: t("sidebar.cloneSession"), icon: "copy" as const, run: () => onCloneSession(session) }] : []),
-    ...(onExportSession ? [{ label: t("sidebar.exportSession"), icon: "download" as const, run: () => onExportSession(session) }] : []),
-    { label: t("sidebar.renameSession"), icon: "pencil" as const, run: () => {
+    ...(!isRpi && onBranchSession ? [{ label: t("sidebar.branchSession"), icon: "branch" as const, run: () => onBranchSession(session) }] : []),
+    ...(!isRpi && onCloneSession ? [{ label: t("sidebar.cloneSession"), icon: "copy" as const, run: () => onCloneSession(session) }] : []),
+    ...(!isRpi && onExportSession ? [{ label: t("sidebar.exportSession"), icon: "download" as const, run: () => onExportSession(session) }] : []),
+    // 改名要写 rpi 的 v4 header，上游没有对应 RPC：给了按钮就是给了个必然失败的入口。
+    ...(isRpi ? [] : [{ label: t("sidebar.renameSession"), icon: "pencil" as const, run: () => {
       cancelRenameRef.current = false;
       setRenameValue(session.name ?? "");
       setRenaming(true);
-    } },
+    } }]),
     { label: t("sidebar.deleteAction"), icon: "trash" as const, run: () => openDeleteConfirm() },
   ];
   const openDeleteConfirm = () => {

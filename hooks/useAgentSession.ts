@@ -1315,6 +1315,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
      * 会话只有空转录 + 「正在思考」，本轮内容永远补不回来。
      */
     if (agentRuntime === "rpi") {
+      /**
+       * 只有"已经有内容"的会话才值得现在接回。空标签立刻 ensureRpiSession 会
+       * 在 <agentDir>/rpi-sessions 落一个只有 header 的文件：用户点几次新标签，
+       * 侧栏就多几行 "(no messages)"（索引已过滤历史空壳，这里堵住新的）。
+       * 首条消息发送时 use-session-commands 的 rpi 分支会再建，功能不受影响。
+       */
+      const hasHistory = (session.messageCount ?? 0) > 0 || Boolean(session.path);
+      if (!hasHistory) {
+        return () => {
+          cancelled = true;
+        };
+      }
       void ensureRpiSession({
         cwd: session.cwd ?? newSessionCwd ?? "",
         sessionId: session.id,

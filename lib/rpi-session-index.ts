@@ -150,6 +150,8 @@ export async function readRpiSessionInfoFromDisk(
   let header: { id?: string; cwd?: string; createdAt?: number } | null = null;
   let firstMessage = "";
   let userMessageCount = 0;
+  /** 任何 message entry（含 assistant）：用来判定"只有 header 的空壳"。 */
+  let messageEntries = 0;
 
   const stream = createReadStream(ref.path, { encoding: "utf8" });
   const reader = createInterface({ input: stream, crlfDelay: Infinity });
@@ -166,7 +168,12 @@ export async function readRpiSessionInfoFromDisk(
         };
         continue;
       }
-      if (!ENTRY_RE.test(line) || !USER_RE.test(line)) continue;
+      if (!ENTRY_RE.test(line)) continue;
+      // 非 user 的 entry 只计数，不必 JSON.parse（空壳判定要看总数）。
+      if (!USER_RE.test(line)) {
+        messageEntries += 1;
+        continue;
+      }
       let entry: Record<string, unknown>;
       try {
         entry = JSON.parse(line) as Record<string, unknown>;
@@ -174,6 +181,7 @@ export async function readRpiSessionInfoFromDisk(
         continue; // 半写入的行：跳过
       }
       if (entry.type !== "message") continue;
+      messageEntries += 1;
       const message = entry.message;
       if (!message || typeof message !== "object") continue;
       const record = message as Record<string, unknown>;
@@ -189,6 +197,11 @@ export async function readRpiSessionInfoFromDisk(
   }
 
   if (!header) return null;
+  /**
+   * 只有 header、一条 entry 都没有：换基座失败 / 连续开标签留下的空壳。
+   * 它们永远不会有内容，却会在侧栏里显示成 "(no messages)" 一直占位。
+   */
+  if (messageEntries === 0) return null;
   const id = header.id ?? basename(ref.path).replace(/^.*_/, "").replace(/\.jsonl$/, "");
   if (!id) return null;
   return {

@@ -317,12 +317,32 @@ export interface AgentHostMethods {
     result: { ok: true };
   };
   "rpi.close": {
-    params: { sessionId: string };
+    /** deleteFile：侧栏删除会话时连落盘文件一起清掉，否则下次刷新又冒出来。 */
+    params: { sessionId: string; deleteFile?: boolean };
     result: { ok: true };
   };
   "rpi.list": {
     params: Record<string, never>;
     result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
+  };
+  /**
+   * rpi 自己的模型目录。pi 与 rpi 是两份目录（id 不通用），选择器必须问这一条，
+   * 否则用户选到的每个模型在 rpi 会话里都是 `unknown model`。
+   */
+  "rpi.models": {
+    params: { refresh?: boolean };
+    result: {
+      models: Array<{
+        provider: string;
+        id: string;
+        name: string;
+        contextWindow: number | null;
+        maxTokens: number | null;
+        thinking: boolean;
+        images: boolean;
+      }>;
+      fetchedAt: number;
+    };
   };
   /**
    * 换基座继续聊：把源会话归一化成 canonical 转录，写成目标基座的开场文件，
@@ -837,6 +857,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "rpi.close",
   "rpi.list",
   "rpi.events",
+  "rpi.models",
   "mcp.callTool",
   "mcp.probe",
   "mcp.resources",

@@ -81,11 +81,14 @@ export class RpiEventMapper {
     }
 
     if (frame.type === "session_entry_committed") {
-      const entry = frame.entry;
-      const committed = pickMessage(entry) ?? pickMessage(frame);
-      if (!committed) return [];
+      /**
+       * 这条**不在这里发 message_end**：宿主自己会用 get_messages 物化
+       * （rpi-sessions.ts 的 materializeCommittedEntry）。两边都发，前端就把同一条
+       * 回答追加两次 —— 截图里「同一条回答出现两遍、本轮算成 2 次请求」正是这个。
+       * 帧里即使带着 entry 正文也不发：正文归宿主那一份，单一来源。
+       */
       this.sawDeltaOnlyStream = false;
-      return [{ type: "message_end", message: committed }];
+      return [];
     }
 
     if (frame.type === "agent_start") {

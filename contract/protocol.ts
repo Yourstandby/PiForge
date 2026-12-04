@@ -77,6 +77,8 @@ export type HostErrorCode =
   /** rpi 底座：进程/握手/命令失败，各自带上下文 message。 */
   | "RPI_START_FAILED"
   | "RPI_SEND_FAILED"
+  /** rpi 模型目录读不出来（二进制缺失 / --list-models 失败）。 */
+  | "RPI_MODELS_FAILED"
   | "RPI_MESSAGES_FAILED"
   | "RPI_SET_MODEL_FAILED"
   | "HANDOFF_FAILED"

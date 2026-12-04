@@ -62,18 +62,26 @@ test("快照模式的 settle 什么都不补：正文已经由 update 交付过"
   assert.deepEqual(mapper.settle(), []);
 });
 
-test("session_entry_committed 认 entry/message 两种嵌套，映射成 message_end", () => {
+test("session_entry_committed 不在这里发 message_end：正文归宿主物化那一份", () => {
+  // 曾经这里也映射成 message_end，而宿主（rpi-sessions.ts 的
+  // materializeCommittedEntry）会用 get_messages 再发一次 → 前端同一条回答
+  // 追加两遍，本轮用量也算成两次请求。
   const mapper = new RpiEventMapper();
-  const direct = mapper.push({
-    type: "session_entry_committed",
-    entry: { kind: "assistant", content: [{ type: "text", text: "好" }] },
-  });
-  assert.deepEqual(direct.map((event) => event.type), ["message_end"]);
-  const nested = mapper.push({
-    type: "session_entry_committed",
-    entry: { message: { role: "user", content: "hi" } },
-  });
-  assert.deepEqual((nested[0]!.message as { role: string }).role, "user");
+  assert.deepEqual(
+    mapper.push({
+      type: "session_entry_committed",
+      entry: { kind: "assistant", content: [{ type: "text", text: "好" }] },
+      entryId: "e1",
+    }),
+    [],
+  );
+  assert.deepEqual(
+    mapper.push({
+      type: "session_entry_committed",
+      entry: { message: { role: "user", content: "hi" } },
+    }),
+    [],
+  );
 });
 
 test("error 帧变成 agent_error，其余帧原样透传", () => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { setRpiSessionModel } from "./rpi-session-api.ts";
+import { fetchRpiModelCatalog } from "./rpi-models-api.ts";
 import type { AgentRuntimeId } from "@/lib/agent-runtimes";
 import {
   getPresetFromTools,
@@ -309,10 +310,30 @@ export function useSessionModelTools(opts: UseSessionModelToolsOptions) {
         }
       }
     });
+    /**
+     * rpi 底座：目录换成 rpi 自己的。
+     *
+     * 这两份目录的 id 不通用 —— 拿 pi 的 `deepseek-flash` 去 set_model，rpi 只会
+     * 回一句 unknown model。选择器里先别给 rpi 根本没有的选项。
+     * 取不到目录（二进制没装、超时）就保持 pi 的列表：至少不会更差。
+     */
+    if (agentRuntime === "rpi") {
+      void fetchRpiModelCatalog().then((models) => {
+        if (cancelled || !models || models.length === 0) return;
+        setModelList(models.map((m) => ({ id: m.id, name: m.name, provider: m.provider })));
+        setModelNames(
+          Object.fromEntries(models.map((m) => [`${m.provider}:${m.id}`, m.name])),
+        );
+        if (isNew) {
+          const first = models[0]!;
+          setNewSessionModelState({ provider: first.provider, modelId: first.id });
+        }
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [isNew, modelsRefreshKey]);
+  }, [isNew, modelsRefreshKey, agentRuntime]);
 
   return {
     modelNames,

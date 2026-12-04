@@ -23,6 +23,8 @@ import {
 } from "./runtimes/rpi-credentials.ts";
 import { join } from "node:path";
 import { readdirSync } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { invalidateRpiSessionIndex } from "../lib/rpi-session-index.ts";
 
 /** 每个会话最多留这么多事件；超了丢最旧的，读取方会看到 `lagged`。 */
 const EVENT_BUFFER_LIMIT = 2_000;
@@ -404,9 +406,29 @@ export function readModelFromState(
   return { provider: typeof rawProvider === "string" && rawProvider.trim() ? rawProvider : null, modelId };
 }
 
-export async function closeRpiSession(sessionId: string): Promise<{ ok: true }> {
+/** 会话文件旁边的伴生文件：不留下来，下次扫描会当成半写入的残留。 */
+const SESSION_SIDECAR_SUFFIXES = [".lock", ".progress.jsonl"] as const;
+
+async function removeRpiSessionFiles(filePath: string | null): Promise<void> {
+  if (!filePath) return;
+  for (const suffix of ["", ...SESSION_SIDECAR_SUFFIXES]) {
+    await unlink(`${filePath}${suffix}`).catch(() => {});
+  }
+  invalidateRpiSessionIndex();
+}
+
+export async function closeRpiSession(
+  sessionId: string,
+  options: { deleteFile?: boolean } = {},
+): Promise<{ ok: true }> {
   const record = sessions.get(sessionId);
-  if (!record) return { ok: true };
+  if (!record) {
+    // 进程已经不在了也可能只是"关一个没跑起来的会话"：删除文件是幂等的。
+    if (options.deleteFile) {
+      await removeRpiSessionFiles(findRpiSessionFile(join(getAgentDir(), "rpi-sessions"), sessionId));
+    }
+    return { ok: true };
+  }
   sessions.delete(sessionId);
   record.unsubscribe();
   try {
@@ -415,6 +437,12 @@ export async function closeRpiSession(sessionId: string): Promise<{ ok: true }> 
     // 会话已经结束：关掉即可。
   }
   await record.host.dispose();
+  // 侧栏删除：文件不删掉，下一次索引扫描它又回来了（用户以为删除没生效）。
+  if (options.deleteFile) {
+    await removeRpiSessionFiles(
+      record.filePath ?? findRpiSessionFile(join(getAgentDir(), "rpi-sessions"), sessionId),
+    );
+  }
   return { ok: true };
 }
 
