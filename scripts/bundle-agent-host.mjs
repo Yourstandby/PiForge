@@ -27,8 +27,18 @@ import { buildDirs } from "./lib/build-dirs.mjs";
 const projectRoot = process.cwd();
 const dirs = buildDirs(projectRoot);
 const entry = path.join(dirs.agentHostDist, "agent-host", "index.js");
+/**
+ * orchestrator 的 worker 也是「bundle 旁边的兄弟文件」：host 侧用
+ * `new URL("./orchestrator-worker.js", import.meta.url)` 定位（见 orchestrator.ts
+ * 的 defaultLaunch）。bundle 之后 import.meta.url 是 host.mjs，
+ * 所以这个入口必须单独打一份放在同一目录 —— 否则 spawn 出来的子进程立刻
+ * MODULE_NOT_FOUND 退出，表现是「spawn 成功、状态秒变 stopped/crashed、
+ * report 里只有一段 Cannot find module」。
+ */
+const workerEntry = path.join(dirs.agentHostDist, "agent-host", "orchestrator-worker.js");
 const outDir = dirs.agentHostBundle;
 const outfile = path.join(outDir, "host.mjs");
+const workerOutfile = path.join(outDir, "orchestrator-worker.js");
 
 /** SDK 里通过 `new URL(..., import.meta.url)` 定位的资源文件（打包后必须并排放）。 */
 const runtimeAssets = [
@@ -51,17 +61,17 @@ const runtimeAssets = [
   ["node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/codemode-worker.js", "codemode-worker.js"],
 ];
 
-if (!existsSync(entry)) {
-  console.error(`bundle-agent-host: missing ${entry} (run npm run build:agent-host)`);
-  process.exit(1);
+for (const required of [entry, workerEntry]) {
+  if (!existsSync(required)) {
+    console.error(`bundle-agent-host: missing ${required} (run npm run build:agent-host)`);
+    process.exit(1);
+  }
 }
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-const result = await build({
-  entryPoints: [entry],
-  outfile,
+const shared = {
   bundle: true,
   platform: "node",
   format: "esm",
@@ -101,23 +111,30 @@ const result = await build({
       'import { fileURLToPath as __piforgeFileURLToPath } from "node:url"; const __dirname = __piforgeFileURLToPath(new URL(".", import.meta.url));',
     ].join("\n"),
   },
-});
+};
 
-const source = readFileSync(outfile, "utf8");
+const result = await build({ ...shared, entryPoints: [entry], outfile });
+const workerResult = await build({ ...shared, entryPoints: [workerEntry], outfile: workerOutfile });
+
 // 只关心"真的会去磁盘找文件"的 bare specifier：node 内建模块（带不带 node: 前缀）不算。
 const builtins = new Set(builtinModules);
-const leftover = [...source.matchAll(/^\s*(?:import|export)\s[^;]*?from\s*"([^"]+)"/gmu)]
-  .map((match) => match[1])
-  .filter((specifier) => !specifier.startsWith(".") && !specifier.startsWith("file:"))
-  .filter((specifier) => !specifier.startsWith("node:"))
-  .filter((specifier) => !builtins.has(specifier))
-  .filter((specifier) => !specifier.startsWith("data:") && !specifier.startsWith("bun:"));
-if (leftover.length > 0) {
-  console.error(
-    `bundle-agent-host: 仍有未内联的依赖 import（会把 ESM 图拉回来）：${[...new Set(leftover)].slice(0, 5).join(", ")}`,
-  );
-  process.exit(1);
+function assertNoLeftoverImports(file) {
+  const source = readFileSync(file, "utf8");
+  const leftover = [...source.matchAll(/^\s*(?:import|export)\s[^;]*?from\s*"([^"]+)"/gmu)]
+    .map((match) => match[1])
+    .filter((specifier) => !specifier.startsWith(".") && !specifier.startsWith("file:"))
+    .filter((specifier) => !specifier.startsWith("node:"))
+    .filter((specifier) => !builtins.has(specifier))
+    .filter((specifier) => !specifier.startsWith("data:") && !specifier.startsWith("bun:"));
+  if (leftover.length > 0) {
+    console.error(
+      `bundle-agent-host: ${path.basename(file)} 仍有未内联的依赖 import（会把 ESM 图拉回来）：${[...new Set(leftover)].slice(0, 5).join(", ")}`,
+    );
+    process.exit(1);
+  }
 }
+assertNoLeftoverImports(outfile);
+assertNoLeftoverImports(workerOutfile);
 
 const copied = [];
 for (const [from, to] of runtimeAssets) {
@@ -127,9 +144,39 @@ for (const [from, to] of runtimeAssets) {
   copied.push(to);
 }
 
-const inputs = Object.keys(result.metafile.outputs[path.relative(projectRoot, outfile).split(path.sep).join("/")]?.inputs ?? result.metafile.inputs);
-const sizeMb = (statSync(outfile).size / 1048576).toFixed(1);
+/**
+ * 自检：bundle 里每一处 `new URL("./x.js", import.meta.url)` 引的兄弟文件都必须真的
+ * 落在 bundle 目录里。这条是 0.13.x「orchestrator 全坏」的根因守卫 —— 当时
+ * host.mjs 里有这行，但打包脚本只 copy 了 codemode/image-resize 两个 worker，
+ * spawn 出来的子进程直接 MODULE_NOT_FOUND。
+ */
+function assertSiblingAssets(file) {
+  const source = readFileSync(file, "utf8");
+  const referenced = new Set(
+    [...source.matchAll(/new URL\("\.\/([\w.@-]+\.(?:m?js|wasm))", import\.meta\.url\)/gu)].map((match) => match[1]),
+  );
+  referenced.delete(path.basename(file));
+  const missing = [...referenced].filter((name) => !existsSync(path.join(outDir, name)));
+  if (missing.length > 0) {
+    console.error(
+      `bundle-agent-host: ${path.basename(file)} 用 import.meta.url 定位的兄弟文件没打进来：${missing.join(", ")}`,
+    );
+    console.error("  修法：在 bundle-agent-host.mjs 里把它加进 runtimeAssets 或单独 build 一个入口。");
+    process.exit(1);
+  }
+  return [...referenced];
+}
+const siblings = new Set([...assertSiblingAssets(outfile), ...assertSiblingAssets(workerOutfile)]);
+
+function summarize(file, buildResult) {
+  const key = path.relative(projectRoot, file).split(path.sep).join("/");
+  const inputs = Object.keys(buildResult.metafile.outputs[key]?.inputs ?? buildResult.metafile.inputs);
+  return `${inputs.length} modules → ${key} (${(statSync(file).size / 1048576).toFixed(1)} MB)`;
+}
+const hostLine = summarize(outfile, result);
+const workerLine = summarize(workerOutfile, workerResult);
 console.log(
-  `bundle-agent-host: ${inputs.length} modules → agent-host/bundle/host.mjs (${sizeMb} MB)` +
-    (copied.length ? ` + assets: ${copied.join(", ")}` : ""),
+  `bundle-agent-host: ${hostLine} + ${workerLine}` +
+    (copied.length ? ` + assets: ${copied.join(", ")}` : "") +
+    (siblings.size ? ` + siblings: ${[...siblings].join(", ")}` : ""),
 );
