@@ -51,6 +51,7 @@
     "task:check": "node scripts/task-contract.mjs validate",
     "task:merge": "node scripts/task-merge.mjs",
     "setup:hooks": "node scripts/install-hooks.mjs",
+    "check:mergeable": "node scripts/check-mergeable.mjs",
     "session:bundle": "node scripts/session-bundle.mjs create",
     "session:bundle:inspect": "node scripts/session-bundle.mjs inspect",
     "checkpoint": "node scripts/session-checkpoint.mjs create",

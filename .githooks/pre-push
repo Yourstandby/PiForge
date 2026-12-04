@@ -1,0 +1,22 @@
+#!/bin/sh
+# 推送前先跑一次「和 base 合得上吗」。
+#
+# PR 因为冲突变红，往往是推的时候就已经知道了：在这里当场拦下，比等 GitHub 上
+# 堆了十几天的冲突好处理得多。跳过方式：git push --no-verify，
+# 或 SKIP_MERGEABLE_CHECK=1 git push。
+if [ "${SKIP_MERGEABLE_CHECK:-0}" = "1" ]; then
+  exit 0
+fi
+
+root=$(git rev-parse --show-toplevel) || exit 0
+if [ ! -f "$root/scripts/check-mergeable.mjs" ]; then
+  exit 0
+fi
+
+node "$root/scripts/check-mergeable.mjs" --quiet
+status=$?
+if [ $status -ne 0 ]; then
+  echo "pre-push: 分支与 base 有冲突，先 git merge origin/main 再推（--no-verify 可跳过）" >&2
+  exit 1
+fi
+exit 0

@@ -140,3 +140,21 @@ SessionManager.open(file) → entries 360 / context messages 355
 ```
 
 失败一律静默：镜像不是主链路，写不进去只丢镜像，绝不让会话写入失败。
+
+## 分支生命周期：squash 合并之后别再往同一条分支堆提交
+
+PR 被 squash 合并后，main 上多出来的是**一个新的压缩提交**，和分支上的原提交没有
+祖先关系。分支再推，同一批文件就变成「双方都改过」—— 每次合并冲突同样几处，越拖越
+难解（本仓库真实踩过：PR #85 合并后又堆了 94 个提交，再开 PR 直接 10 个文件冲突）。
+
+规则：
+
+- 一条分支的生命周期到它的 PR 被合并为止。之后从最新 main 开新分支
+  （`git switch -c fix/xxx origin/main`），不要复用旧分支继续推。
+- 已经复用的：先 `git fetch origin && git merge origin/main` 解一次，再推。
+  解冲突前先确认方向 —— `git diff --numstat origin/main HEAD -- <文件>`：
+  全是「新增、零删除」说明本分支是超集，冲突处取本分支即可；反过来要逐个看。
+- 推之前跑 `npm run check:mergeable`（pre-push 钩子已自动跑）。它用
+  `git merge-tree --write-tree` 算一棵合并树，不碰工作区、不留合并状态。
+- 跳过：`git push --no-verify` 或 `SKIP_MERGEABLE_CHECK=1`。CI 的
+  `.github/workflows/mergeable.yml` 在 PR 上跑同一脚本，冲突会变成一条红色检查项。
