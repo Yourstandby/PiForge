@@ -1203,7 +1203,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       })
       .catch(() => {});
 
-    loadSessionFromApi(sid, true, true).then((loaded) => {
+    // rpi 会话没有 pi 的 jsonl：不去问 /api/sessions/<id>，那里只会 404
+    // （历史由下面的 ensureRpiSession + rpi.messages 补）。
+    const piLoad: Promise<Awaited<ReturnType<typeof loadSessionFromApi>> | null> =
+      agentRuntime === "rpi" ? Promise.resolve(null) : loadSessionFromApi(sid, true, true);
+    piLoad.then((loaded) => {
       if (cancelled) return;
       const patch = loadedAgentStatePatch({
         agentState: loaded?.agentState ?? null,

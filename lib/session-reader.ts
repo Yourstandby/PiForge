@@ -7,6 +7,11 @@ import { JSONL_WORKER_THRESHOLD_BYTES, parseJsonlFileInWorker } from "./jsonl-wo
 import { scanSessionDirInWorker } from "./session-scan-worker.ts";
 import { readFile, readdir, stat } from "fs/promises";
 import { basename, dirname, join } from "node:path";
+import {
+  getRpiSessionIndex,
+  readRpiSessionInfoCached,
+  type RpiSessionFileRef,
+} from "./rpi-session-index.ts";
 import { tmpdir } from "node:os";
 import { createReadStream } from "fs";
 import { createInterface } from "node:readline";
@@ -245,6 +250,33 @@ export async function getSessionIndex(options?: { force?: boolean }): Promise<Se
 }
 
 /**
+ * 索引合并：pi 的 v3 会话 + rpi 的 v4 会话。
+ *
+ * 两个索引各自带 10s TTL，这里只做一次合并排序 —— 几百条的内存排序是微秒级，
+ * 比起分别扫两遍磁盘可以忽略。`runtime` 让分页窗口知道该用哪套解析器，
+ * 也让侧栏把会话交回给正确的底座。
+ */
+export type CombinedSessionFileRef = SessionFileRef & { runtime: "pi" | "rpi" };
+
+async function getCombinedIndex(): Promise<CombinedSessionFileRef[]> {
+  const [piFiles, rpiFiles] = await Promise.all([
+    getSessionIndex(),
+    getRpiSessionIndex(join(getAgentDir(), "rpi-sessions")).catch(
+      (): RpiSessionFileRef[] => [],
+    ),
+  ]);
+  if (rpiFiles.length === 0) {
+    return piFiles.map((file) => ({ ...file, runtime: "pi" as const }));
+  }
+  const combined: CombinedSessionFileRef[] = [
+    ...piFiles.map((file) => ({ ...file, runtime: "pi" as const })),
+    ...rpiFiles.map((file) => ({ ...file, runtime: "rpi" as const })),
+  ];
+  combined.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return combined;
+}
+
+/**
  * 后台临时会话（spawn_agent / 探针用的 `%TEMP%/piforge-probe…` 之类）会随任务
  * 创建、删除；它们一旦混进会话列表，侧栏就会多出一个「项目」再消失，看起来
  * 像列表在跳。这些不是用户的真实会话，直接不进列表。
@@ -417,10 +449,12 @@ export async function listSessionsPage(options?: {
 }): Promise<SessionListPage> {
   const limit = Math.min(Math.max(1, Math.trunc(options?.limit ?? SESSION_PAGE_SIZE)), 200);
   const offset = Math.max(0, Math.trunc(options?.offset ?? 0));
-  const files = await getSessionIndex();
+  const files = await getCombinedIndex();
   const window = files.slice(offset, offset + limit);
   const infos = await mapWithLimit(window, INFO_READ_CONCURRENCY, (file) =>
-    readSessionInfoCached(file).catch(() => null),
+    (file.runtime === "rpi" ? readRpiSessionInfoCached(file) : readSessionInfoCached(file)).catch(
+      () => null,
+    ),
   );
   let sessions = infos.filter(
     (info): info is SessionInfo => info !== null && !isScratchSessionCwd(info.cwd),
@@ -444,7 +478,12 @@ export async function listSessionsPage(options?: {
   }
 
   // 打开会话只需 id → 路径，这里顺手把本页写进路径缓存。
-  for (const session of sessions) cacheSessionPath(session.id, session.path);
+  // rpi 会话不进这个缓存：它没有 pi 的 jsonl，写进去会让 /api/sessions/<id>
+  // 拿着 v4 文件去按 v3 解析，最后报一个看不懂的解析错。
+  for (const session of sessions) {
+    if (session.runtime === "rpi") continue;
+    cacheSessionPath(session.id, session.path);
+  }
 
   return { sessions, total: files.length, hasMore: cursor < files.length, nextOffset: cursor };
 }
