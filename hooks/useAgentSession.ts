@@ -54,6 +54,7 @@ import {
 import {
   sessionScopedResetPatch,
   loadedAgentStatePatch,
+  shouldResetForSessionChange,
   type ThinkingLevelOption,
 } from "./agent-session/session-lifecycle-reset";
 import { useSessionModelTools } from "./agent-session/use-session-model-tools";
@@ -435,6 +436,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+  /**
+   * 本次发送自己建出来的会话 id。新对话首发时 session prop 会从 null 换成宿主
+   * 返回的真实 id，这一刻**不是**切会话：下面的作用域 effect 见到这个 id 就
+   * 跳过整段重置，否则乐观气泡和 running 状态会被清掉，界面白一下再回填。
+   */
+  const adoptedSessionIdRef = useRef<string | null>(null);
+  const markSessionAdopted = useCallback((sessionId: string) => {
+    adoptedSessionIdRef.current = sessionId;
+  }, []);
 
   /**
    * 信任卡片。同一个项目可能有两条链路同时撞上 trust 闸门（发送请求 + 事件流
@@ -959,6 +969,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadContext,
     connectEvents,
     onSessionCreated,
+    markSessionAdopted,
     onSessionForked,
     onNewSession,
     onFollowUpQueueSnapshot: acceptFollowUpQueue,
@@ -1158,6 +1169,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = session.id;
     sessionIdRef.current = sid;
     let cancelled = false;
+
+    // 自己刚建出来的会话：只登记，不重置（见 shouldResetForSessionChange）。
+    const adopted = !shouldResetForSessionChange({
+      nextSessionId: sid,
+      adoptedSessionId: adoptedSessionIdRef.current,
+    });
+    adoptedSessionIdRef.current = null;
+    if (adopted) return () => { cancelled = true; };
 
     const reset = sessionScopedResetPatch();
     setData(null);

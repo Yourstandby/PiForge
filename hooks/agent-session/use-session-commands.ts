@@ -103,6 +103,12 @@ export type UseSessionCommandsOptions = {
   /** 打开 rpi 事件流（由 useAgentSession 提供，接进同一个 reducer）。 */
   connectRpiEvents?: (sid: string) => void;
   onSessionCreated?: (session: SessionInfo) => void;
+  /**
+   * 登记「这个 id 是本次发送自己建出来的」。会话 id 换人时 useAgentSession 的
+   * 作用域 effect 靠它区分「切会话」和「同一个回合换 id」，避免把还在飞的气泡
+   * 和 running 状态一起清空（见 shouldResetForSessionChange）。
+   */
+  markSessionAdopted?: (sessionId: string) => void;
   onSessionForked?: (newSessionId: string) => void;
   onNewSession?: () => void;
   onFollowUpQueueSnapshot: (snapshot: FollowUpQueueSnapshot) => void;
@@ -182,6 +188,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     resolveAgentRuntime,
     connectRpiEvents,
     onSessionCreated,
+    markSessionAdopted,
     onSessionForked,
     onNewSession,
     onFollowUpQueueSnapshot,
@@ -421,6 +428,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           // rpi 会话没有 pi 的 session 文件（path 为空），但侧栏/标签仍要登记，
           // 否则新会话发完第一句仍停在旧标签上，看起来像"没切底座"。
           if (commandTarget.kind === "new") {
+            markSessionAdopted?.(handle.sessionId);
             const now = new Date().toISOString();
             onSessionCreated?.({
               id: handle.sessionId,
@@ -479,6 +487,9 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           const realId = result.sessionId;
           sessionIdRef.current = realId;
           connectEvents(realId);
+          // 先登记再回调：onSessionCreated 会让 session prop 立刻换 id，
+          // 顺序反了 effect 就当成「切会话」把这一轮清掉。
+          markSessionAdopted?.(realId);
           onSessionCreated?.({
             id: realId,
             path: "",
@@ -550,6 +561,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       contextChars,
       connectEvents,
       onSessionCreated,
+      markSessionAdopted,
       onNewSession,
       pendingScrollToUserRef,
       setMessages,
