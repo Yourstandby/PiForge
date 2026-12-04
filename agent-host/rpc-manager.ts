@@ -169,7 +169,7 @@ export class AgentSessionWrapper {
   /** 队列兜底重排的定时器（同一时刻只留一个）。 */
   private queuedDispatchTimer: ReturnType<typeof setTimeout> | null = null;
   /** 兜底重排的当前退避间隔（撞上「忙」就翻倍，真派发时复位）。 */
-  private queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
+  private queuedDispatchRetryDelayMs = 3_000; // = AgentSessionWrapper.queuedDispatchRetryDelayMs
   /**
    * `agent_end` → `agent_settled` 之间不允许无限期挂起。
    * 正常情况下两个事件前后脚到达；只要 settled 丢失（扩展抛错、压缩卡住、
