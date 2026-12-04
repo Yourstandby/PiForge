@@ -19,4 +19,9 @@ export interface RpiSessionView {
    * 有了它，重新打开同一场对话才能接回去（`--session <path>`）。
    */
   path: string | null;
+  /**
+   * 上游 get_state 报的当前模型。rpi 会话没有 pi 的会话对象，模型只能从这里来 ——
+   * 缺了它界面就会退回「Auto」，切模型也无从显示。
+   */
+  model: { provider: string | null; modelId: string } | null;
 }
