@@ -9,6 +9,9 @@
 
 ### 改了什么
 
+- **彻底移除 rpi（Rust 核心）底座。** 它原本是设置里一个可选的第二底座：两份模型目录永远对不齐（每次选模型都只得到 `unknown model`），rpi 会话在侧栏里显示 `Session not found`，每场会话多一条子进程也不划算。删掉的东西：`agent-host/rpi-*`、`agent-host/runtimes/rpi-*` 与整个 `runtimes/` 抽象、`/api/rpi/**`、`/api/runtimes`、换基座转交（`session.handoff`、`lib/session-handoff`）、`lib/rpi-session-index`、`lib/session-reader` 里的 rpi 索引合并、`desktop-settings` 的 `agentRuntime`、打包里的 rpi/runtime-bridge `extraResources`、`scripts/build-rpi.mjs`、`scripts/build-rust-bridge.mjs` 与 `rust-bridge` crate。`pi`（进程内 SDK）重新成为唯一底座，与引入开关之前完全一致；用户可见的默认行为没有变化。
+
+
 - **`smoke-packaged-layout` 现在连 `resources/app.asar` 本体一起验**，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 `package.json` 能解析且它的 `main` 在归档里真的存在。
 - 新增 `scripts/lib/packaged-asar-integrity.mjs`（带 11 个 `node --test` 用例），PASS 行会打印校验了多少个文件。
 - **Windows / macOS 的 asar 不再放 `build/icon.png`**（只有 Linux 通过 `linux.files` 加回来，`electron/app-icon.ts` 在 linux 才读 png）；win 读 `icon.ico`、mac 读 `icon.icns`。

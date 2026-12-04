@@ -13,7 +13,6 @@ import {
   type AgentMode,
   type ToolPreset,
 } from "./approval-policy.ts";
-import { isAgentRuntimeId, type AgentRuntimeId } from "./agent-runtimes.ts";
 import {
   isSceneName,
   SCENE_MODEL_LANES,
@@ -142,11 +141,6 @@ export interface DesktopSettings {
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
   sceneProfiles?: SceneProfiles;
-  /**
-   * 会话跑在哪个底座上：`pi`（进程内 TS SDK，默认）或 `rpi`（Rust 核心，
-   * 长驻子进程）。缺省 = pi，与引入这个字段之前的行为一致；改动需重启生效。
-   */
-  agentRuntime?: AgentRuntimeId;
 }
 
 const DESKTOP_SETTINGS_FILENAME = "desktop-settings.json";
@@ -272,7 +266,6 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.taskContractGateEnabled === "boolean") {
     result.taskContractGateEnabled = obj.taskContractGateEnabled;
   }
-  if (isAgentRuntimeId(obj.agentRuntime)) result.agentRuntime = obj.agentRuntime;
   if (isSceneName(obj.activeScene)) result.activeScene = obj.activeScene;
   const sceneProfiles = mergeSceneProfiles(obj.sceneProfiles);
   if (sceneProfiles) result.sceneProfiles = sceneProfiles;
@@ -380,9 +373,6 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
   }
   if (obj.activeScene !== undefined && !isSceneName(obj.activeScene)) {
     return "activeScene must be normal | private";
-  }
-  if (obj.agentRuntime !== undefined && !isAgentRuntimeId(obj.agentRuntime)) {
-    return "agentRuntime must be pi | rpi";
   }
   if (obj.sceneProfiles !== undefined) {
     if (!obj.sceneProfiles || typeof obj.sceneProfiles !== "object" || Array.isArray(obj.sceneProfiles)) {

@@ -86,61 +86,13 @@ GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
   统一经 `scripts/build-installer.mjs`；
 - 别在 electron-builder 跑完前中断，也别并发往 `release/` 写。
 
-## rpi ↔ pi 会话互通（v3 兼容层）
+## 已放弃：rpi（Rust 核心）底座
 
-pi（TS SDK）写**v3** 会话 jsonl：头是 `{"type":"session","version":3,...}`，条目是
-`{"type":"message"|"model_change"|...,"id","parentId","timestamp":"ISO","message":{...}}`。
-rpi 写 **v4**：头 `{"kind":"header","version":4,"createdAt":ms}`，条目 `{"kind":"entry","lane":"main","seq":n,...}`，
-每条 mutation（entry / fact / lane）都必须带 `seq`。
-
-两边不能直接互读，所以在 **RPiForge（pi-rust 的本地 fork）** 里加了只读兼容层
-`crates/rpi-cli/src/legacy_session.rs`，挂在 `session.rs::session_metadata_at`：
-
-- 发现 v3 文件 → 转成兄弟文件 `<stem>.pi-compat.jsonl`（先写 .tmp 再改名），打开那份；
-- **原文件一个字都不改**，pi 继续读自己那份；rpi 的新轮次追加到兼容文件里；
-- 因此是「接着聊」而不是「同一份文件互相写」：两边的后续内容各写各的，不会自动合并。
-
-实测必须的三条映射（少一条 v4 解码器就整份拒绝）：
-
-1. 每条 mutation 都要 `seq`（entry / fact / lane 都算）；
-2. `message.kind` 用 snake_case：`user` / `assistant` / `tool_result`（pi 写 `toolResult`）；
-3. `stopReason` 要小写（pi 写 `toolUse`，v4 只认 `tooluse`）。
-
-PiForge 侧入口：`rpi.create` 的 `resumePath`（contract → host → `/api/rpi/sessions` →
-`ensureRpiSession`），发送时把当前会话的 pi 文件路径交出去（`use-session-commands.ts`）。
-验证：`node tmp/probe-interop.mjs` 打开一份真实 v3 会话，`get_state` 返回
-`messageCount: 274`、`get_messages` 首条 role 正确。
-
-构建注意：本机 `CARGO_TARGET_DIR` 被全局指到 `…\cargo-target-decknote`，
-`npm run build:rpi` 会显式传 `--target-dir`；手工 `cargo build` 出来的 exe 不在
-`target/release` 下，别拷错。
-
-### 反向回写：rpi 说的话 pi 也能读到
-
-读兼容之外还有一半：rpi 追加到 `<stem>.pi-compat.jsonl` 的条目，会同步写一份 **pi v3**
-到原始会话文件末尾（`crates/rpi-harness/src/session/jsonl/legacy_mirror.rs`，钩在
-`append_encoded_bytes` —— 所有写入的唯一漏斗，批量写也在里面）。
-
-只在 `kind:"entry"` 的行上工作；`record` / `lane` / `fact` 在 v3 里没有对应物，跳过。
-
-两条必须遵守的规则（都踩过）：
-
-1. **parentId 要重连**。v4 的链条里有 rpi 自己的条目 id，那些在 v3 文件里根本不存在，
-   照抄就成了孤儿节点，pi 从叶子回溯会断。镜像时改成「上一条写出去的条目」，首个条目
-   接文件里最后一条真实 id。
-2. **枚举要还原 camelCase**：`tool_result` → `toolResult`，`stopreason` 小写 → pi 的写法。
-   同时去掉 `kind`/`lane`/`seq` 这层 v4 外壳，`message.kind` 还原成 `role`。
-
-实测（真跑一轮对话）：pi 的 v3 文件 359 → 361 行，新增 user「只回四个字：镜像测试完了」
-与紧随其后的 assistant；用 pi 自己的加载器验证：
-
-```
-SessionManager.open(file) → entries 360 / context messages 355
-上下文最后一条 user = "只回四个字：镜像测试完了"   // 包含 rpi 写入的句子
-```
-
-失败一律静默：镜像不是主链路，写不进去只丢镜像，绝不让会话写入失败。
-
+这一节原来记录 rpi ↔ pi 的会话互通（v4 头、`resumePath` 兼容层、镜像回写、
+`build-rpi` 从 `../pi-rust` 找源码等）。2026-12-04 决定不再引入第二个底座，
+相关代码（agent-host/rpi-*、runtimes/rpi-*、/api/rpi/*、换基座转交、rust-bridge）
+已全部删除，设置里的 `agentRuntime` 字段也一并去掉。需要翻旧实现看 git 历史：
+`git show 2a8aaa5:docs/agents-notes.md`。
 ## 分支生命周期：squash 合并之后别再往同一条分支堆提交
 
 PR 被 squash 合并后，main 上多出来的是**一个新的压缩提交**，和分支上的原提交没有

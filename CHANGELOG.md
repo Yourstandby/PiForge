@@ -8,6 +8,9 @@ Entries are organized around "what changed / did any default change / how to use
 
 ### What changed
 
+- **Removed the rpi (Rust core) base entirely.** It was an opt-in second agent runtime behind a settings switch; the two model catalogs never lined up (every pick ended in `unknown model`), rpi sessions showed up in the sidebar with `Session not found`, and one extra subprocess per session was not worth it. Gone: `agent-host/rpi-*`, `agent-host/runtimes/rpi-*` plus the whole `runtimes/` abstraction, `/api/rpi/**`, `/api/runtimes`, session handoff (`session.handoff`, `lib/session-handoff`), `lib/rpi-session-index`, the rpi index merge in `lib/session-reader`, `agentRuntime` in `desktop-settings`, the rpi/runtime-bridge `extraResources` entries, `scripts/build-rpi.mjs`, `scripts/build-rust-bridge.mjs` and the `rust-bridge` crate. `pi` (the in-process SDK) is again the only runtime, exactly as before the switch existed; no user-visible default changed.
+
+
 - **`smoke-packaged-layout` now verifies `resources/app.asar` itself, not just the directory layout.** It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms `package.json` parses and its `main` really exists in the archive.
 - New module `scripts/lib/packaged-asar-integrity.mjs` (plus `node --test` coverage, 11 cases) and a `PASS` line that prints how many files were verified.
 - **The Windows/macOS asar no longer ships `build/icon.png`** (`linux.files` adds it back for Linux only, where `electron/app-icon.ts` reads it). Windows uses `icon.ico`, macOS uses `icon.icns`.

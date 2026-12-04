@@ -60,22 +60,6 @@ extraResources:
     filter:
       - "piforge-core-mcp.exe"
       - "piforge-core-mcp"
-  # rpi 本体（agent 底座的第二条路）：来自外部仓库 pi-rust 的 crates/rpi-cli，
-  # 由 scripts/build-rpi.mjs 编到 build/rpi/。**这是可选项**：没有它设置页的
-  # 「Rust 核心」置灰，pi 底座不受影响。探测顺序见 agent-host/runtimes/availability.ts
-  # （环境变量 > resources/rpi|bin/rpi > PATH）。
-  - from: build/rpi
-    to: rpi
-    filter:
-      - "rpi.exe"
-      - "rpi"
-  # Rust 边件：rpi 底座的进程/背压/帧上限/事件落盘都在这条边上（rust-bridge/README.md）。
-  # 允许缺失：没有它 rpi 仍能直连跑，只是少了这些保护；有它才走边件。
-  - from: rust-bridge/target/release
-    to: runtime-bridge
-    filter:
-      - "runtime-bridge.exe"
-      - "runtime-bridge"
   # Agent Host：稳定入口 + 编译后的 contract/lib。
   # 运行时依赖（Pi SDK、pi-mcp、typebox…）来自下面的 standalone/node_modules。
   - from: .next/standalone/agent-host

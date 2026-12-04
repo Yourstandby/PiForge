@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
-import type { AgentRuntimeId } from "@/lib/agent-runtimes";
 import {
   getPresetFromTools,
   PRESET_NONE,
