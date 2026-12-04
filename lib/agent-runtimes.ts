@@ -25,6 +25,51 @@ export function resolveAgentRuntimeId(raw: unknown): AgentRuntimeId {
   return isAgentRuntimeId(raw) ? raw : DEFAULT_AGENT_RUNTIME;
 }
 
+/**
+ * 基座能力：**这张表说的是「本仓库已经接通了什么」，不是上游有什么。**
+ *
+ * rpi 上游其实有 compact / set_thinking_level / set_active_tools / navigate，
+ * 但 Host 的适配层只接了 prompt / abort / events / model —— 表里写"有"而实际
+ * 跑不通，比写"没有"更坏：UI 会给用户一个点下去就报错的按钮。
+ *
+ * 约定：能力不足时 UI 降级（灰掉并说明原因），不是静默失败，也不是每处再写一遍
+ * `runtime === "rpi"` 的特判。
+ */
+export type RuntimeFeature =
+  | "prompt"
+  | "abort"
+  | "model"
+  | "thinking"
+  | "tools"
+  | "compaction"
+  | "branch"
+  | "extensions"
+  | "codemode";
+
+/** 底座 → 已接通的能力。加新基座 = 加一行数据。 */
+export const RUNTIME_FEATURES: Record<AgentRuntimeId, readonly RuntimeFeature[]> = {
+  pi: [
+    "prompt",
+    "abort",
+    "model",
+    "thinking",
+    "tools",
+    "compaction",
+    "branch",
+    "extensions",
+    "codemode",
+  ],
+  rpi: ["prompt", "abort", "model"],
+};
+
+export function runtimeFeatures(id: AgentRuntimeId): readonly RuntimeFeature[] {
+  return RUNTIME_FEATURES[id] ?? [];
+}
+
+export function hasRuntimeFeature(id: AgentRuntimeId, feature: RuntimeFeature): boolean {
+  return runtimeFeatures(id).includes(feature);
+}
+
 /** 某个底座当前的可用性快照（/api/runtimes 的返回单元）。 */
 export interface AgentRuntimeStatus {
   id: AgentRuntimeId;
@@ -35,6 +80,8 @@ export interface AgentRuntimeStatus {
   binaryPath: string | null;
   /** 不可用原因，直接给设置页展示。 */
   unavailableReason?: string;
+  /** 已接通的能力（见 RUNTIME_FEATURES）：UI 按它显示或降级。 */
+  features: RuntimeFeature[];
   /**
    * rpi 的 RPC 协议自报兼容的 Pi 基线版本（上游 protocol.rs 的 PI_BASELINE）。
    * pi 底座没有这个字段 —— 它自己就是 Pi。

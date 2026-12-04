@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Volume2,
   VolumeX,
+  ArrowLeftRight,
 } from "lucide-react";
 import { ModelSelector } from "./chat-input/ModelSelector";
 import { getThinkingLevelsForModel } from "./chat-input/thinking-levels";
@@ -101,6 +102,10 @@ interface Props {
   modelList?: { id: string; name: string; provider: string; input?: string[] }[];
   /** Auto 路由是否生效；缺省 false（显示真实模型）。 */
   autoRouting?: boolean;
+  /** 换基座继续聊（断点转交）；不传就不显示入口。 */
+  onHandoff?: () => void;
+  /** 目标基座名，用于按钮提示。 */
+  handoffTarget?: string | null;
   onModelChange: (provider: string, modelId: string) => void;
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: readonly string[] | null;
@@ -343,6 +348,8 @@ export function StatusBar({
   modelNames,
   modelList,
   autoRouting = false,
+  onHandoff,
+  handoffTarget = null,
   onModelChange,
   thinkingLevel,
   availableThinkingLevels,
@@ -396,6 +403,24 @@ export function StatusBar({
                 {projectName}
               </span>
             </span>
+          )}
+          {onHandoff && (
+            <button
+              onClick={onHandoff}
+              disabled={isStreaming}
+              title={handoffTarget ? "换基座继续聊（" + handoffTarget + "）" : "换基座继续聊"}
+              aria-label={handoffTarget ? "换基座继续聊（" + handoffTarget + "）" : "换基座继续聊"}
+              style={{
+                display: "flex", alignItems: "center", justifyContent: "center",
+                height: "var(--control-height)", width: 22, flexShrink: 0,
+                background: "none", border: "none", borderRadius: "var(--radius-control)",
+                color: "var(--text-muted)", cursor: isStreaming ? "not-allowed" : "pointer",
+                opacity: isStreaming ? 0.5 : 1,
+              }}
+              className={isStreaming ? "" : "hover:bg-[var(--bg-hover)] hover:text-[var(--text)] active:scale-95 transition-[background-color,color,transform] duration-150"}
+            >
+              <ArrowLeftRight size={12} strokeWidth={1.8} aria-hidden="true" />
+            </button>
           )}
           <ModelSelector
             isStreaming={isStreaming}

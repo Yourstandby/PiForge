@@ -53,6 +53,7 @@ import {
   sendRpiMessage,
   setRpiSessionModel,
 } from "./rpi-sessions.ts";
+import { createHandoff } from "./session-handoff.ts";
 import { ensureRecommendedPiSettings } from "./settings-defaults.ts";
 import { ensureRecommendedMcpServer } from "./mcp-defaults.ts";
 import { isCodemodeMaxWorkers, isCodemodeMode } from "../lib/desktop-settings.ts";
@@ -1921,6 +1922,28 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           return;
         }
         result(state, frame.id, readRpiEvents(sessionId, typeof afterSeq === "number" ? afterSeq : 0));
+        return;
+      }
+      case "session.handoff": {
+        const cwd = readString(params, "cwd");
+        const sourcePath = readString(params, "sourcePath");
+        const runtime = params.runtime === "rpi" ? "rpi" : params.runtime === "pi" ? "pi" : null;
+        if (!cwd || !sourcePath || !runtime) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd, sourcePath and runtime are required");
+          return;
+        }
+        try {
+          const handoff = createHandoff({
+            cwd,
+            sourcePath,
+            targetRuntime: runtime,
+            sourceSessionId: readOptionalString(params, "sourceSessionId") ?? null,
+            ...(typeof params.limitTurns === "number" ? { limitTurns: params.limitTurns } : {}),
+          });
+          result(state, frame.id, handoff);
+        } catch (error) {
+          fail(state, frame.id, "HANDOFF_FAILED", errorText(error));
+        }
         return;
       }
       case "agent.reloadResources": {

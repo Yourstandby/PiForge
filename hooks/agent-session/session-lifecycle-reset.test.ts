@@ -3,7 +3,27 @@ import assert from "node:assert/strict";
 import {
   sessionScopedResetPatch,
   loadedAgentStatePatch,
+  shouldResetForSessionChange,
 } from "./session-lifecycle-reset.ts";
+
+test("shouldResetForSessionChange keeps the in-flight turn when adopting our own new session id", () => {
+  // 新对话首发：sessionIdRef 已指向宿主返回的真实 id → 不当成切会话。
+  assert.equal(
+    shouldResetForSessionChange({ nextSessionId: "s-real", adoptedSessionId: "s-real" }),
+    false,
+  );
+});
+
+test("shouldResetForSessionChange resets on a real session switch", () => {
+  assert.equal(
+    shouldResetForSessionChange({ nextSessionId: "s-b", adoptedSessionId: null }),
+    true,
+  );
+  assert.equal(
+    shouldResetForSessionChange({ nextSessionId: "s-b", adoptedSessionId: "s-a" }),
+    true,
+  );
+});
 
 test("sessionScopedResetPatch clears session-scoped fields to safe defaults", () => {
   const p = sessionScopedResetPatch();

@@ -40,6 +40,23 @@ export function sessionScopedResetPatch(): SessionScopedResetPatch {
   };
 }
 
+/**
+ * 会话 id 变了，要不要走「切会话」的全量重置？
+ *
+ * 新对话的首发消息会让会话 id 从「临时态（null）」换成宿主建出来的真实 id，
+ * 这条路径**不是**切换会话：乐观气泡、running 状态、reducer 里刚到的首批 delta
+ * 都属于同一个回合。在 id 换人那一刻重置，界面会先被清成一片空白（发送时
+ * 「白一下」的卡顿），而且 running=false 会让宿主明明还在跑、前端却当成空闲。
+ * 所以由发送方在接管宿主 id 时登记一次，effect 见到同一个 id 就只登记不重置。
+ */
+export function shouldResetForSessionChange(input: {
+  nextSessionId: string;
+  /** 本次会话 id 是自己刚发出的那条消息建出来的（发送方登记）。 */
+  adoptedSessionId: string | null;
+}): boolean {
+  return input.adoptedSessionId !== input.nextSessionId;
+}
+
 export type LoadedAgentStateInput = {
   agentState?: {
     running?: boolean;

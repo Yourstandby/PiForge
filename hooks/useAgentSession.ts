@@ -9,7 +9,8 @@ import {
   useMemo,
 } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
-import { inferAgentRuntimeFromSessionId, type AgentRuntimeId } from "@/lib/agent-runtimes";
+import { inferAgentRuntimeFromSessionId, runtimeFeatures, type AgentRuntimeId } from "@/lib/agent-runtimes";
+import { requestHandoff } from "./agent-session/session-handoff-api.ts";
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
@@ -54,6 +55,7 @@ import {
 import {
   sessionScopedResetPatch,
   loadedAgentStatePatch,
+  shouldResetForSessionChange,
   type ThinkingLevelOption,
 } from "./agent-session/session-lifecycle-reset";
 import { useSessionModelTools } from "./agent-session/use-session-model-tools";
@@ -435,6 +437,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+  /**
+   * 本次发送自己建出来的会话 id。新对话首发时 session prop 会从 null 换成宿主
+   * 返回的真实 id，这一刻**不是**切会话：下面的作用域 effect 见到这个 id 就
+   * 跳过整段重置，否则乐观气泡和 running 状态会被清掉，界面白一下再回填。
+   */
+  const adoptedSessionIdRef = useRef<string | null>(null);
+  const markSessionAdopted = useCallback((sessionId: string) => {
+    adoptedSessionIdRef.current = sessionId;
+  }, []);
 
   /**
    * 信任卡片。同一个项目可能有两条链路同时撞上 trust 闸门（发送请求 + 事件流
@@ -920,6 +931,37 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
   }, []);
 
+  /**
+   * 换基座继续聊：断点转交（canonical 转录 → 目标基座的开场文件）。
+   * 旧会话只读、新会话新 id；失败走既有的提示通道，不静默。
+   */
+  const handleHandoff = useCallback(
+    async (target: AgentRuntimeId) => {
+      if (!session) return null;
+      const cwd = session.cwd ?? newSessionCwd ?? "";
+      try {
+        const result = await requestHandoff(session.id, { runtime: target, cwd });
+        onSessionCreated?.({
+          path: result.path,
+          id: result.sessionId,
+          cwd,
+          created: new Date().toISOString(),
+          modified: new Date().toISOString(),
+          messageCount: result.turns,
+          firstMessage: session.firstMessage ?? "",
+          runtime: result.runtime,
+        });
+        return result;
+      } catch (error) {
+        onPromptError?.(
+          "换基座失败：" + (error instanceof Error ? error.message : String(error)),
+        );
+        return null;
+      }
+    },
+    [session, newSessionCwd, onSessionCreated, onPromptError],
+  );
+
   const commands = useSessionCommands({
     session,
     newSessionCwd,
@@ -959,6 +1001,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadContext,
     connectEvents,
     onSessionCreated,
+    markSessionAdopted,
     onSessionForked,
     onNewSession,
     onFollowUpQueueSnapshot: acceptFollowUpQueue,
@@ -1158,6 +1201,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = session.id;
     sessionIdRef.current = sid;
     let cancelled = false;
+
+    // 自己刚建出来的会话：只登记，不重置（见 shouldResetForSessionChange）。
+    const adopted = !shouldResetForSessionChange({
+      nextSessionId: sid,
+      adoptedSessionId: adoptedSessionIdRef.current,
+    });
+    adoptedSessionIdRef.current = null;
+    if (adopted) return () => { cancelled = true; };
 
     const reset = sessionScopedResetPatch();
     setData(null);
@@ -1373,6 +1424,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     messages,
     /** Auto 路由只在用户显式选过的那一场会话里为真（见 useSessionModelTools）。 */
     autoRouting,
+    /** 当前会话的底座与已接通能力：UI 按它降级，而不是每处写特判。 */
+    agentRuntime,
+    runtimeFeatures: runtimeFeatures(agentRuntime),
+    handleHandoff,
     entryIds,
     branches,
     streamState,

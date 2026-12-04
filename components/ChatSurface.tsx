@@ -465,7 +465,15 @@ function ChatSession({
     return () => clearTimeout(timer);
   }, [compactToast]);
 
-  const canCompact = Boolean(session?.id) && !chat.agentRunning && !chat.isCompacting;
+  /**
+   * 能力门控：底座没接通的功能不出现在界面上，而不是给一个点了没反应的按钮
+   * （见 lib/agent-runtimes.ts 的 RUNTIME_FEATURES）。
+   */
+  const supportsCompaction = chat.runtimeFeatures.includes("compaction");
+  const supportsBranch = chat.runtimeFeatures.includes("branch");
+  const supportsThinking = chat.runtimeFeatures.includes("thinking");
+  const canCompact =
+    supportsCompaction && Boolean(session?.id) && !chat.agentRunning && !chat.isCompacting;
 
   /**
    * 上下文提醒（自动压缩已下线）：只剩提醒 + 手动压缩。
@@ -561,9 +569,11 @@ function ChatSession({
       setCompactToast({ ok: false, text: t("chat.compactFailed", { error: outcome.error }) });
     }
   }, [chat]);
-  const availableThinkingLevels = currentModel
-    ? (chat.modelThinkingLevels[`${currentModel.provider}:${currentModel.modelId}`] ?? null)
-    : null;
+  const availableThinkingLevels = !supportsThinking
+    ? (["auto"] as string[])
+    : currentModel
+      ? (chat.modelThinkingLevels[`${currentModel.provider}:${currentModel.modelId}`] ?? null)
+      : null;
 
   const branchSwitchMap = useMemo(
     () => buildBranchSwitchMap(chat.branches?.nodes ?? []),
@@ -1984,6 +1994,8 @@ function ChatSession({
       modelNames={chat.modelNames}
       modelList={chat.modelList}
       autoRouting={chat.autoRouting}
+      onHandoff={() => void chat.handleHandoff(chat.agentRuntime === "rpi" ? "pi" : "rpi")}
+      handoffTarget={chat.agentRuntime === "rpi" ? "pi" : "rpi"}
       onModelChange={chat.handleModelChange}
       thinkingLevel={chat.thinkingLevel as ThinkingLevel}
       availableThinkingLevels={availableThinkingLevels}
@@ -2080,7 +2092,7 @@ function ChatSession({
         onRespond={chat.handleExtensionUiRespond}
       />
 
-      {showTranscript && session && (
+      {showTranscript && session && supportsBranch && (
         <BranchNavigator
           tree={navigatorTree}
           activeLeafId={chat.branches?.leafId ?? branchLeafId}

@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AgentRuntimeId, AgentRuntimeStatus } from "@/lib/agent-runtimes";
 import { setCachedDefaultAgentRuntime } from "../hooks/useTabAgentRuntime.ts";
+import { runtimeFeatures } from "@/lib/agent-runtimes";
 import { useI18n } from "./I18nProvider";
 
 interface RuntimesResponse {
@@ -77,7 +78,7 @@ export function AgentRuntimePicker() {
 
   const pendingRestart = data != null && selected !== data.default;
   const options: AgentRuntimeStatus[] = data?.runtimes ?? [
-    { id: "pi", available: true, version: null, binaryPath: null },
+    { id: "pi", available: true, version: null, binaryPath: null, features: [...runtimeFeatures("pi")] },
   ];
 
   return (
