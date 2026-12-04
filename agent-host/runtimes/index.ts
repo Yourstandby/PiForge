@@ -5,7 +5,12 @@
  * 当前版本只负责「选谁」与「谁可选」。宁可先交付一个诚实的注册表，也不要
  * 半接的运行时让会话在某些路径上悄悄走错底座。
  */
-import { AGENT_RUNTIME_IDS, type AgentRuntimeId, type AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
+import {
+  AGENT_RUNTIME_IDS,
+  runtimeFeatures,
+  type AgentRuntimeId,
+  type AgentRuntimeStatus,
+} from "../../lib/agent-runtimes.ts";
 import { probeRpiRuntime, type ProbeRpiOptions } from "./availability.ts";
 import { createPiRuntimeHost } from "./pi-runtime.ts";
 import { createBridgeRpiRuntimeHost, createDirectRpiRuntimeHost } from "./rpi-runtime.ts";
@@ -81,7 +86,13 @@ export { resolveAgentRuntimeId } from "../../lib/agent-runtimes.ts";
 
 /** pi 走进程内 SDK，没有独立二进制，版本跟随桌面自身（/api/settings 里有）。 */
 export function piRuntimeStatus(): AgentRuntimeStatus {
-  return { id: "pi", available: true, version: null, binaryPath: null };
+  return {
+    id: "pi",
+    available: true,
+    version: null,
+    binaryPath: null,
+    features: [...runtimeFeatures("pi")],
+  };
 }
 
 export interface ListRuntimesOptions extends ProbeRpiOptions {

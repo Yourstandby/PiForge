@@ -9,7 +9,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
+import { runtimeFeatures, type AgentRuntimeStatus } from "../../lib/agent-runtimes.ts";
 import { RPI_PI_BASELINE } from "./rpi-protocol.ts";
 
 /** 用户显式指定的路径优先级最高（开发时指向 cargo target 里的二进制）。 */
@@ -255,6 +255,7 @@ export async function probeRpiRuntime(options: ProbeRpiOptions = {}): Promise<Ag
       binaryPath: null,
       unavailableReason: "未找到 rpi 可执行文件（设置 PI_RPI_BINARY 或安装 rpi）",
       piBaseline: RPI_PI_BASELINE,
+      features: [...runtimeFeatures("rpi")],
     };
   }
   const run = options.execFileImpl ?? defaultExecFile;
@@ -276,6 +277,7 @@ export async function probeRpiRuntime(options: ProbeRpiOptions = {}): Promise<Ag
       binaryPath,
       unavailableReason: "rpi --version 没有返回版本号",
       piBaseline: RPI_PI_BASELINE,
+      features: [...runtimeFeatures("rpi")],
     };
   }
   return {
@@ -284,5 +286,6 @@ export async function probeRpiRuntime(options: ProbeRpiOptions = {}): Promise<Ag
     version,
     binaryPath,
     piBaseline: RPI_PI_BASELINE,
+    features: [...runtimeFeatures("rpi")],
   };
 }

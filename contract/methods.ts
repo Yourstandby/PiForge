@@ -324,6 +324,27 @@ export interface AgentHostMethods {
     params: Record<string, never>;
     result: { sessions: import("./domains/rpi.ts").RpiSessionView[] };
   };
+  /**
+   * 换基座继续聊：把源会话归一化成 canonical 转录，写成目标基座的开场文件，
+   * 旧会话只读、新会话新 id。
+   */
+  "session.handoff": {
+    params: {
+      cwd: string;
+      sourcePath: string;
+      runtime: "pi" | "rpi";
+      sourceSessionId?: string | null;
+      limitTurns?: number;
+    };
+    result: {
+      sessionId: string;
+      path: string;
+      recordPath: string;
+      runtime: "pi" | "rpi";
+      turns: number;
+      droppedTurns: number;
+    };
+  };
   /** 切 rpi 会话的模型（上游 set_model：立刻生效，不重启进程）。 */
   "rpi.set_model": {
     params: { sessionId: string; modelId: string; provider?: string | null };
