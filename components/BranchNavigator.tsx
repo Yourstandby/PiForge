@@ -263,6 +263,46 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
   const [openInternal, setOpenInternal] = useState(false);
   const open = openProp !== undefined ? openProp : openInternal;
   const btnRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  /**
+   * 开合的唯一入口：受控（`open` + `onToggle`）时通知父组件，非受控时自己切。
+   * 以前非受控分支到处直接调 `setOpenInternal`，面板打开后既不能点外面收、
+   * 也不能按 Esc 收、选中分支也不收 —— 只能回去戳那条 20px 高的「分支」标题，
+   * 用户的感觉就是「点了收不起来」。
+   */
+  const requestOpen = useCallback(
+    (next: boolean) => {
+      if (openProp !== undefined) {
+        if (next !== openProp) onToggle?.();
+        return;
+      }
+      setOpenInternal(next);
+    },
+    [onToggle, openProp],
+  );
+
+  // 点面板外面 / 按 Esc 收起：面板展开后会盖住消息区，必须有第二条退出路径。
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      // 标题按钮自己负责 toggle，这里再收一次会被紧随的 click 又打开。
+      if (btnRef.current?.contains(target)) return;
+      requestOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") requestOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, requestOpen]);
   /**
    * 分支蒸馏：切分支前把被放弃的分支摘要成一条 `branch_summary` 接到目标位置，
    * 于是"两条路都跑过、只留一条"的探索不会白花，也不用把两段对话硬拼进上下文。
@@ -330,8 +370,10 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
   const handleSelect = useCallback((id: string) => {
     // 蒸馏期间禁止再切：Host 侧 navigateTree 也会拒绝并发导航。
     if (distilling) return;
+    // 选完就收起面板：以前选完它还杵在那儿，看着像「点了没反应 / 收不起来」。
+    const close = () => requestOpen(false);
     if (!distill || id === activeLeafId) {
-      void onLeafChange(id);
+      void Promise.resolve(onLeafChange(id)).finally(close);
       return;
     }
     setDistillNote(null);
@@ -342,8 +384,11 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
         else if (outcome?.summarySkipped === "nothing-to-summarize") setDistillNote(t("branch.distillNothing"));
         else if (outcome?.summarized) setDistillNote(t("branch.distillDone"));
       })
-      .finally(() => setDistilling(false));
-  }, [activeLeafId, distill, distilling, onLeafChange, t]);
+      .finally(() => {
+        setDistilling(false);
+        close();
+      });
+  }, [activeLeafId, distill, distilling, onLeafChange, requestOpen, t]);
 
   const noBranchReason = !hasSession
     ? t("branch.noActiveSession")
@@ -377,8 +422,9 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
       <div style={{ height: "100%", display: "flex", alignItems: "stretch" }}>
         <button
           ref={btnRef}
-          onClick={() => onToggle ? onToggle() : setOpenInternal((v) => !v)}
+          onClick={() => requestOpen(!open)}
           aria-label={t("branch.toggle")}
+          aria-expanded={open}
           style={{
             display: "flex",
             alignItems: "center",
@@ -402,7 +448,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
           <span>{t("branch.branches")}</span>
         </button>
         {open && dropdownPos && (
-          <div className="t-dropdown is-open material-popover" data-origin="top-left" style={{
+          <div ref={panelRef} className="t-dropdown is-open material-popover" data-origin="top-left" style={{
             position: "fixed",
             top: dropdownPos.top,
             left: dropdownPos.left,
@@ -420,7 +466,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
                   <button
                     onClick={() => {
                       onBranch();
-                      if (!inline) setOpenInternal(false);
+                      requestOpen(false);
                     }}
                     title={t("branch.create")}
                     className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-control border border-border bg-bg-elevated text-text hover:bg-bg-hover hover:border-focus-ring cursor-pointer transition-all"
@@ -438,7 +484,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
                   <button
                     onClick={() => {
                       onClone();
-                      if (!inline) setOpenInternal(false);
+                      requestOpen(false);
                     }}
                     title={t("branch.clone")}
                     className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-control border border-border bg-bg-elevated text-text hover:bg-bg-hover hover:border-focus-ring cursor-pointer transition-all"
@@ -497,7 +543,11 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
     >
       {/* Header toggle */}
       <button
-        onClick={() => setOpenInternal((v) => !v)}
+        ref={btnRef}
+        type="button"
+        onClick={() => requestOpen(!open)}
+        aria-label={t("branch.toggle")}
+        aria-expanded={open}
         style={{
           display: "flex",
           alignItems: "center",
@@ -519,7 +569,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
 
       {/* Tree panel - opens directly under the header button */}
       {open && (
-        <div className="t-dropdown is-open material-popover" data-origin="top-left" style={{
+        <div ref={panelRef} className="t-dropdown is-open material-popover" data-origin="top-left" style={{
           position: "absolute",
           top: "calc(100% + 4px)",
           left: 4,
@@ -542,7 +592,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
                 <button
                   onClick={() => {
                     onBranch();
-                    setOpenInternal(false);
+                    requestOpen(false);
                   }}
                   title={t("branch.create")}
                   className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-control border border-border bg-bg-elevated text-text hover:bg-bg-hover hover:border-focus-ring cursor-pointer transition-all"
@@ -560,7 +610,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, on
                 <button
                   onClick={() => {
                     onClone();
-                    setOpenInternal(false);
+                    requestOpen(false);
                   }}
                   title={t("branch.clone")}
                   className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-control border border-border bg-bg-elevated text-text hover:bg-bg-hover hover:border-focus-ring cursor-pointer transition-all"
