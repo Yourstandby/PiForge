@@ -103,11 +103,10 @@ interface Props {
   /** Auto 路由是否生效；缺省 false（显示真实模型）。 */
   autoRouting?: boolean;
   /** 换基座继续聊（断点转交）；不传就不显示入口。 */
-  onHandoff?: () => void;
+
   /** 目标基座名，用于按钮提示。 */
-  handoffTarget?: string | null;
+
   /** 转交标记文案（这场会话由别的基座转交来时给出）。 */
-  handoffBadge?: string | null;
   onModelChange: (provider: string, modelId: string) => void;
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: readonly string[] | null;
@@ -350,9 +349,6 @@ export function StatusBar({
   modelNames,
   modelList,
   autoRouting = false,
-  onHandoff,
-  handoffTarget = null,
-  handoffBadge = null,
   onModelChange,
   thinkingLevel,
   availableThinkingLevels,
@@ -406,39 +402,6 @@ export function StatusBar({
                 {projectName}
               </span>
             </span>
-          )}
-          {handoffBadge && (
-            <span
-              title={handoffBadge}
-              style={{
-                display: "flex", alignItems: "center", gap: 4, flexShrink: 0,
-                padding: "0 6px", height: "var(--control-height)",
-                borderRadius: "var(--radius-control)",
-                border: "1px dashed var(--border)",
-                color: "var(--text-dim)", fontSize: 10,
-              }}
-            >
-              <ArrowLeftRight size={10} strokeWidth={1.8} aria-hidden="true" />
-              <span className="truncate max-w-[120px]">{handoffBadge}</span>
-            </span>
-          )}
-          {onHandoff && (
-            <button
-              onClick={onHandoff}
-              disabled={isStreaming}
-              title={handoffTarget ? "换基座继续聊（" + handoffTarget + "）" : "换基座继续聊"}
-              aria-label={handoffTarget ? "换基座继续聊（" + handoffTarget + "）" : "换基座继续聊"}
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                height: "var(--control-height)", width: 22, flexShrink: 0,
-                background: "none", border: "none", borderRadius: "var(--radius-control)",
-                color: "var(--text-muted)", cursor: isStreaming ? "not-allowed" : "pointer",
-                opacity: isStreaming ? 0.5 : 1,
-              }}
-              className={isStreaming ? "" : "hover:bg-[var(--bg-hover)] hover:text-[var(--text)] active:scale-95 transition-[background-color,color,transform] duration-150"}
-            >
-              <ArrowLeftRight size={12} strokeWidth={1.8} aria-hidden="true" />
-            </button>
           )}
           <ModelSelector
             isStreaming={isStreaming}
