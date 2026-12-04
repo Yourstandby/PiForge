@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.5 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.13.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -87,17 +87,18 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ---
 
-## 最新版本 v0.12.5
+## 最新版本 v0.13.0
 
-主题：**Pi 核心 1.6.0 → 1.7.0，并接住它带来的那处破坏性变更 —— 单一「缓存未命中提示」开关拆成四条独立通知。**
+主题：**工作台自己变轻、也变难发坏了 —— 安装体积少 143 MB，文件树第一次展开从 2365 ms 降到 11 ms，打包后的 `app.asar` 逐文件验过，坏包再也不会在 CI 里全绿。**
 
-- **Pi 核心 1.7.0**（`pi-ai` / `pi-coding-agent` / `pi-mcp` 同版本锁定），仍只经 `sdk-adapter.ts` 一个接缝使用。
-- **设置 → 显示变成四个通知开关**（缓存未命中 / 缓存预热 / 压缩开销 / 推理丢弃）；仍在发旧单字段的客户端会按上游规则迁移到四条。
-- **Windows：bash 子进程不再活过应用** —— 关掉控制台或终端标签时按 `SIGHUP` 收尾并等 `taskkill`，`Ctrl+Break` 正常退出；bash 工具也能找到装在 Program Files 之外的 Git for Windows，不再误用 WSL 启动器。
-- **更少卡顿、更多自动重试**：不再每 chunk 重扫未完成行（带图片的消息、多 MB 的 MCP 事件），回报字符串 request id 的 MCP 服务器不再超时，更多临时失败会自动重试。
-- **`models.json` 写错会以 diagnostics 报出**，约 12 万条以上历史的会话恢复可加载，bash 截断输出会说明为何存不下来。
+- **安装体积 600 MB → 457 MB（−24%）**：Electron locales 55 → 2、只被 README 引用的 16 MB `pi.gif` 不再进静态产物、`standalone/node_modules` 去掉 `.d.ts` / sourcemap / changelog / `@types`、`compression: maximum`。
+- **文件树第一次展开 2365 ms → 11 ms**（几千项目录 632 ms → 17 ms）：`/api/files` 首请求不再实例化整个 Pi SDK，roots 缓存 5 秒 → 30 秒且 `realpath` 并行，`list` 用一次 `readdir(withFileTypes)` 取代逐条目 `stat`；Agent 一轮结束后文件树还会自己刷新。
+- **ANSI 渲染快 1.9 倍**：单次线性扫描取代正则加 `split/map/join`，4 MB 日志 250–272 ms → 118–136 ms，并与旧实现做过对拍。
+- **坏 `app.asar` 再也发不出去**：`smoke-packaged-layout` 逐条目校验（SHA256、路径白名单、真 PNG/ICO/ICNS 魔数），`build/icon.png` 退出 Windows / macOS 归档，所有打包入口对 `release/` 上互斥锁。
+- **Agent 流不会再永久静默**，队列里的**「立即发送」**恢复响应，**分支面板**点外面 / `Esc` / 选中即收。
+- **rpi 第二底座移除** —— 进程内 `pi` SDK 重新是唯一底座。
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.5.md](./docs/releases/v0.12.5.md)
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.13.0.md](./docs/releases/v0.13.0.md)
 
 ---
 

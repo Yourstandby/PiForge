@@ -4,11 +4,21 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
-## Unreleased
+## v0.13.0 — Lighter install, faster file tree, and a broken package cannot ship
 
 ### What changed
 
 - **Removed the rpi (Rust core) base entirely.** It was an opt-in second agent runtime behind a settings switch; the two model catalogs never lined up (every pick ended in `unknown model`), rpi sessions showed up in the sidebar with `Session not found`, and one extra subprocess per session was not worth it. Gone: `agent-host/rpi-*`, `agent-host/runtimes/rpi-*` plus the whole `runtimes/` abstraction, `/api/rpi/**`, `/api/runtimes`, session handoff (`session.handoff`, `lib/session-handoff`), `lib/rpi-session-index`, the rpi index merge in `lib/session-reader`, `agentRuntime` in `desktop-settings`, the rpi/runtime-bridge `extraResources` entries, `scripts/build-rpi.mjs`, `scripts/build-rust-bridge.mjs` and the `rust-bridge` crate. `pi` (the in-process SDK) is again the only runtime, exactly as before the switch existed; no user-visible default changed.
+
+- **Install size 600 MB → 457 MB (−143 MB, −24%)** measured on `release/win-unpacked`: Electron locales 55 → 2 (`en-US` / `zh-CN`, 47 MB), the README-only 16 MB `pi.gif` out of the static export, `.d.ts` / sourcemaps / changelogs / `@types` out of `standalone/node_modules` (190 MB → 108 MB), and `compression: maximum`. `lib/electron-builder-config.test.mjs` asserts all four so they cannot drift back.
+- **ANSI rendering 1.9× faster**: `lib/ansi.ts` is one linear scan now — no regex plus `split/map/join` in `normalizeTerminalText`, no `exec` of a CSI regex per ESC in `parseAnsi`. A 4 MB synthetic log goes 250–272 ms → 118–136 ms, with a 90k-case differential against the previous implementation showing zero semantic drift.
+- **File tree first expand 2365 ms → 11 ms** (a several-thousand-entry directory 632 ms → 17 ms): `/api/files` no longer instantiates the whole Pi SDK through `allowed-roots.ts` (new `agent-dir.ts` / `session-cwds.ts` read the session header instead, cold start 1285 ms → 14 ms), the roots cache TTL goes 5 s → 30 s with parallel `realpath`, and `list` does one `readdir(withFileTypes)` instead of a `stat` per entry. On top of that: host prewarm after connect, a 5 s directory cache, one-level idle prefetch and an expand skeleton.
+- **The file tree refreshes when an agent turn ends**, so a file the agent just wrote shows up without a manual reload.
+- **Agent streams can no longer go permanently silent**: a failed frame write used to drop the subscription after the watermark had already advanced past that message, and a non-empty `hostSubscriptionId` stopped the client from ever rebuilding. Delivery failures now throw, `session-events` advances the watermark only after a successful `deliver`, `agent.keepAlive` reports `streamSeq` / `lastDeliveredSeq` / `running`, and the client health-checks every 10 s and rebuilds with an explicit `fromSeq` (15 s cooldown). `lib/agent-subscription-health.ts` covers the predicate with 5 cases.
+- **Queued "send now" works again**: a `draggable` row armed a drag on a 1–2 px jitter from an inline icon button, so the browser cancelled the click; arming now follows the pointerdown hit target (never buttons or inputs). `handleExpediteFollowUp` throws instead of returning silently, and `expedite_follow_up` re-promotes the message to the head of the queue instead of leaving it dropped when the host rolls back.
+- **The branch panel closes**: capture-phase `pointerdown` outside, `Esc`, and picking or distilling a branch all collapse it; both headers carry `aria-expanded`; `components/branch-navigator.surface.test.ts` pins the four exit paths.
+- **New repo-side pieces, neither bundled into the installers**: `pi-extensions/bg-task` (background tasks as a Pi extension — read-only ×4 in parallel, writing tasks in their own worktree merged serially, done → one line ≈18 token) and `collab-fabric` (A→B→A over a 36-byte shared-memory pointer with UDP name discovery, pure-std Rust).
+
 
 
 - **`smoke-packaged-layout` now verifies `resources/app.asar` itself, not just the directory layout.** It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms `package.json` parses and its `main` really exists in the archive.
@@ -16,7 +26,6 @@ Entries are organized around "what changed / did any default change / how to use
 - **The Windows/macOS asar no longer ships `build/icon.png`** (`linux.files` adds it back for Linux only, where `electron/app-icon.ts` reads it). Windows uses `icon.ico`, macOS uses `icon.icns`.
 - **The asar check also validates paths and image magic**: entries outside `package.json` / `build/` / `electron/` are reported (a platform `files` list made only of negations makes electron-builder prepend `**/*`, which packed the whole repo into a 2.4 GB asar), and `build/icon.*` must start with real PNG/ICO/ICNS magic.
 - **All packaging entry points now go through `scripts/build-installer.mjs`** (`pack`, `pack:mac`, `dist`, `dist:mac`), which takes a lock on `release/` and deletes the previous unpacked output first — two overlapping builds can no longer write the same `app.asar`.
-- **`build-rpi` finds the pi-rust source itself**: `$PI_RPI_SOURCE`, then `../pi-rust`, then any sibling directory (one level deep) containing `crates/rpi-cli/Cargo.toml`.
 
 ### Why
 
