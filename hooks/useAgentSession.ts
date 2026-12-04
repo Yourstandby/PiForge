@@ -1067,17 +1067,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   const handleExpediteFollowUp = useCallback(
     async (id: string) => {
-      if (followUpQueueBusy) return;
+      // 每条提前返回都必须有可见的理由：静默 return 在界面上等于「点了没反应」。
+      if (followUpQueueBusy) {
+        throw new Error("队列正在处理上一条操作，稍后再点一次");
+      }
       const previous = followUpQueueRef.current;
-      if (!previous.items.some((item) => item.id === id)) return;
+      if (!previous.items.some((item) => item.id === id)) {
+        // 本地快照和宿主已经分叉（消息早被派发/删掉）：先对齐，再说清楚。
+        const staleSid = sessionIdRef.current;
+        if (staleSid) await resyncFollowUpQueue(staleSid, previous);
+        throw new Error("这条排队消息已经不在队列里，请重新排队");
+      }
+      const sid = sessionIdRef.current;
+      if (!sid) throw new Error("会话还没就绪，稍后再试");
       const optimistic: FollowUpQueueSnapshot = {
         revision: previous.revision,
         items: previous.items.filter((item) => item.id !== id),
       };
       followUpQueueRef.current = optimistic;
       setFollowUpQueue(optimistic);
-      const sid = sessionIdRef.current;
-      if (!sid) return;
       setFollowUpQueueBusy(true);
       try {
         const snapshot = await sendAgentCommand<FollowUpQueueSnapshot>(sid, {
