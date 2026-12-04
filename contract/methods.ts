@@ -487,6 +487,23 @@ export interface AgentHostMethods {
     result: { ok: boolean };
   };
 
+  // ---- collab board (多 agent 共用黑板；子会话/舰队/worker 都折到父会话) ----
+  "board.read": {
+    params: { sessionId: string; since?: number; limit?: number };
+    result: {
+      sessionId: string;
+      head: number;
+      entries: Array<{
+        seq: number;
+        at: number;
+        author: { id: string; name: string; role: string };
+        kind: string;
+        text: string;
+        refs?: string[];
+      }>;
+    };
+  };
+
   // ---- fleet agent profiles (persistent, manually managed) ----
   "fleet.list": {
     params: Record<string, never>;
@@ -790,6 +807,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "herdr.list",
   "herdr.spawn",
   "herdr.stop",
+  "board.read",
   "fleet.list",
   "fleet.save",
   "fleet.delete",

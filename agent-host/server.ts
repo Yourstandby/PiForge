@@ -25,6 +25,8 @@ import { parseClientFrame } from "../contract/guards.ts";
 import { buildApiRequest, dispatchApiRequest } from "./api-router.ts";
 import { hostPhase } from "./host-phases.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { resolveBoardScope } from "./board-scope.ts";
 import type { HostHealth } from "../contract/methods.ts";
 import type { McpConnectionConfig } from "../contract/domains/mcp.ts";
 import type { DecisionQuestion } from "../contract/domains/aux-models.ts";
@@ -2105,6 +2107,22 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
       case "herdr.list": {
         result(state, frame.id, { agents: listHerdrAgents() });
+        return;
+      }
+      /**
+       * 协作黑板（多 agent 共用）。面板按 activeSessionId 拉最近一页；子会话 / 舰队 /
+       * worker 的写入都折到父会话那块黑板上，所以这里只认会话 id，不认 agent id。
+       */
+      case "board.read": {
+        const sessionId = readString(params, "sessionId");
+        if (!sessionId) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId is required");
+          return;
+        }
+        const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+        const since = typeof params.since === "number" ? params.since : undefined;
+        const limit = typeof params.limit === "number" ? params.limit : undefined;
+        result(state, frame.id, board.read({ ...(since !== undefined ? { since } : {}), ...(limit !== undefined ? { limit } : {}) }));
         return;
       }
       /**
