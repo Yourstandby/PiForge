@@ -469,9 +469,9 @@ function ChatSession({
    * 能力门控：底座没接通的功能不出现在界面上，而不是给一个点了没反应的按钮
    * （见 lib/agent-runtimes.ts 的 RUNTIME_FEATURES）。
    */
-  const supportsCompaction = chat.runtimeFeatures.includes("compaction");
-  const supportsBranch = chat.runtimeFeatures.includes("branch");
-  const supportsThinking = chat.runtimeFeatures.includes("thinking");
+  const supportsCompaction = true;
+  const supportsBranch = true;
+  const supportsThinking = true;
   const canCompact =
     supportsCompaction && Boolean(session?.id) && !chat.agentRunning && !chat.isCompacting;
 
