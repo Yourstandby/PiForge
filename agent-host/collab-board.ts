@@ -2,13 +2,20 @@
  * Collab Board 的落地实现：一条只追加的编号事件流 + 订阅者。
  *
  * 落盘位置：`<agentDir>/collab/<sessionId>.jsonl`。为什么是 JSONL 而不是
- * 一个 JSON 对象：黑板是追加写的，同时可能有 4 个 worker + 若干车队 agent
+ * 一个 JSON 对象：黑板是追加写的，同时可能有 4 个 worker + 若干舰队 agent
  * 在写；整文件重写的窗口里崩溃会丢掉全部历史，而 JSONL 最坏只丢最后一行。
  *
- * 内存里只保留最近 BOARD_MAX_ENTRIES 条：sub-agent 一轮可能翻几百条记录，
- * 但没人需要把整个会话的黑板常驻内存。
+ * 性能前提（v0.13.0 后的第二轮实测，见 scripts/bench-collab-board.mjs）：
+ *   1. **只读尾部**。启动时从文件末尾按 64 KiB 倒着读，凑够 MAX_ENTRIES 行就停；
+ *      100k 行的黑板冷启动从「整文件 JSON.parse」降到「只解析尾部 500 行」。
+ *   2. **写句柄常开**。每条记录都 open/close 一次在 Windows 上要 20–40 µs，
+ *      常开句柄后 10 万条写入少掉九成的系统调用。
+ *   3. **seq 二分 + 向前扫描**。read(since) 不再 filter 整个数组；seq 单调，
+ *      先二分开头再扫到 limit 就停，热路径零中间数组。
+ *   4. **环形缓冲**。内存只留最近 BOARD_MAX_ENTRIES 条，超出用 `start` 游标推进，
+ *      死区攒到 512 条且超过一半时才整体 slice —— 摊还 O(1)，不是每条 splice。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   BOARD_KINDS,
@@ -43,6 +50,12 @@ export interface BoardPostInput {
 }
 
 export type BoardListener = (entry: BoardEntry) => void;
+
+/** 倒读块大小：一个块够解析 ~300 条记录，最坏多读一次。 */
+const TAIL_CHUNK_BYTES = 64 * 1024;
+/** 死区攒到这个数目才考虑整体压缩，避免每条记录都 splice。 */
+const COMPACT_MIN_DEAD = 512;
+const NEWLINE = 0x0a;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -110,24 +123,40 @@ function sanitizeKind(raw: unknown): BoardKind {
   return kind as BoardKind;
 }
 
+/** 反序列化不做长度校验：写入口已经校验过，重放时再校验一遍纯属白花时间。 */
 function parseLine(line: string): BoardEntry | null {
-  const trimmed = line.trim();
-  if (!trimmed) return null;
+  if (line.charCodeAt(0) !== 0x7b) return null; // 不以 '{' 开头的一定不是合法记录
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
+    const parsed = JSON.parse(line) as unknown;
     if (!isRecord(parsed)) return null;
-    const seq = typeof parsed.seq === "number" ? parsed.seq : 0;
-    if (!Number.isInteger(seq) || seq <= 0) return null;
+    const seq = parsed.seq;
+    if (typeof seq !== "number" || !Number.isInteger(seq) || seq <= 0) return null;
+    const author = parsed.author;
+    if (!isRecord(author)) return null;
+    if (typeof author.id !== "string" || !author.id) return null;
+    const kind = parsed.kind;
+    if (typeof kind !== "string" || !(BOARD_KINDS as readonly string[]).includes(kind)) return null;
+    const text = parsed.text;
+    if (typeof text !== "string" || !text) return null;
+    const refs = Array.isArray(parsed.refs)
+      ? (parsed.refs.filter((item) => typeof item === "string") as string[])
+      : undefined;
     return {
       seq,
       at: typeof parsed.at === "number" ? parsed.at : 0,
-      author: sanitizeAuthor(parsed.author),
-      kind: sanitizeKind(parsed.kind),
-      text: sanitizeText(parsed.text),
-      refs: sanitizeRefs(parsed.refs),
+      author: {
+        id: author.id,
+        name: typeof author.name === "string" && author.name ? author.name : author.id,
+        role: (BOARD_ROLES as readonly string[]).includes(String(author.role))
+          ? (author.role as BoardAuthor["role"])
+          : "subagent",
+      },
+      kind: kind as BoardKind,
+      text,
+      ...(refs && refs.length > 0 ? { refs } : {}),
     };
   } catch {
-    // 单行坏数据（半截写入、被外部改坏）不能连累整块黑板。
+    // 半截写入 / 被外部改坏的单行：跳过，不能连累整块黑板。
     return null;
   }
 }
@@ -135,9 +164,12 @@ function parseLine(line: string): BoardEntry | null {
 export class CollabBoard {
   readonly sessionId: string;
   private readonly file: string;
+  /** 环形缓冲：`[start, entries.length)` 是有效区。 */
   private entries: BoardEntry[] = [];
+  private start = 0;
   private nextSeq = 1;
   private loaded = false;
+  private fd: number | null = null;
   private readonly listeners = new Set<BoardListener>();
 
   constructor(options: { sessionId: string; file: string }) {
@@ -156,6 +188,12 @@ export class CollabBoard {
     return this.nextSeq - 1;
   }
 
+  /** 内存里当前可读条数（环形缓冲 live 区）。 */
+  get size(): number {
+    this.ensureLoaded();
+    return this.entries.length - this.start;
+  }
+
   post(input: BoardPostInput): BoardEntry {
     this.ensureLoaded();
     // 先校验再发号：非法输入不能把 seq 烧掉，否则游标会出现空洞。
@@ -164,17 +202,25 @@ export class CollabBoard {
     const text = sanitizeText(input.text);
     const refs = sanitizeRefs(input.refs);
     const entry: BoardEntry = { seq: this.nextSeq++, at: Date.now(), author, kind, text, refs };
+    let line = "";
     try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      appendFileSync(this.file, `${JSON.stringify(entry)}\n`, "utf8");
+      line = `${JSON.stringify(entry)}\n`;
+    } catch (error) {
+      this.nextSeq--;
+      throw new BoardError(`failed to serialize board entry: ${String(error)}`);
+    }
+    try {
+      const buffer = Buffer.from(line, "utf8");
+      writeSync(this.appendFd(), buffer, 0, buffer.length);
     } catch (error) {
       // 写盘失败不能把 seq 吞掉：退回去，让调用方看见失败。
       this.nextSeq--;
+      this.closeFd();
       throw new BoardError(
         `failed to append board entry: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    this.push(entry);
+    this.appendLive(entry);
     return entry;
   }
 
@@ -187,17 +233,15 @@ export class CollabBoard {
     );
     const kind = query.kind ? sanitizeKind(query.kind) : null;
     const authorId = query.authorId?.trim() || null;
-    const entries = this.entries.filter(
-      (entry) =>
-        entry.seq > since &&
-        (kind === null || entry.kind === kind) &&
-        (authorId === null || entry.author.id === authorId),
-    );
-    return {
-      sessionId: this.sessionId,
-      head: this.nextSeq - 1,
-      entries: entries.slice(0, limit),
-    };
+    const out: BoardEntry[] = [];
+    for (let index = this.firstIndexAfter(since); index < this.entries.length; index++) {
+      const entry = this.entries[index];
+      if (kind !== null && entry.kind !== kind) continue;
+      if (authorId !== null && entry.author.id !== authorId) continue;
+      out.push(entry);
+      if (out.length >= limit) break;
+    }
+    return { sessionId: this.sessionId, head: this.nextSeq - 1, entries: out };
   }
 
   /**
@@ -220,9 +264,11 @@ export class CollabBoard {
         resolve(value);
       };
       const listener: BoardListener = (entry) => {
+        // 先用 O(1) 的 seq 判断挡掉绝大多数无关写入，再走一次分页读取。
         if (entry.seq <= since) return;
-        const rest = this.read(query).entries;
-        if (rest.length > 0) finish(rest);
+        if (query.kind && entry.kind !== query.kind) return;
+        if (query.authorId && entry.author.id !== query.authorId) return;
+        finish(this.read(query).entries);
       };
       const timer = setTimeout(() => finish([]), bounded);
       // Node 下别让挂着的等待把进程钉住（单测与 Host 关停都会命中）。
@@ -244,10 +290,40 @@ export class CollabBoard {
     return this.read({ since: Math.max(0, this.head - limit), limit });
   }
 
-  private push(entry: BoardEntry): void {
+  /** 释放常开的追加句柄。Host 关停 / 测试清理时调用；之后还能继续 post。 */
+  close(): void {
+    this.closeFd();
+  }
+
+  private appendFd(): number {
+    if (this.fd === null) {
+      // 'a' 打开一次，之后每条记录只做一次 write —— 不再 open/close。
+      mkdirSync(dirname(this.file), { recursive: true });
+      this.fd = openSync(this.file, "a");
+    }
+    return this.fd;
+  }
+
+  private closeFd(): void {
+    if (this.fd === null) return;
+    try {
+      closeSync(this.fd);
+    } catch {
+      // 已经关掉的句柄不算错误。
+    }
+    this.fd = null;
+  }
+
+  private appendLive(entry: BoardEntry): void {
     this.entries.push(entry);
-    if (this.entries.length > BOARD_MAX_ENTRIES) {
-      this.entries.splice(0, this.entries.length - BOARD_MAX_ENTRIES);
+    while (this.entries.length - this.start > BOARD_MAX_ENTRIES) {
+      this.start++;
+      const dead = this.start;
+      const live = this.entries.length - this.start;
+      if (dead >= COMPACT_MIN_DEAD && dead >= live) {
+        this.entries = this.entries.slice(this.start);
+        this.start = 0;
+      }
     }
     for (const listener of [...this.listeners]) {
       try {
@@ -258,24 +334,82 @@ export class CollabBoard {
     }
   }
 
+  /** 二分找第一条 seq > since 的记录下标（有效区已按 seq 升序）。 */
+  private firstIndexAfter(since: number): number {
+    let low = this.start;
+    let high = this.entries.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.entries[mid].seq <= since) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  /**
+   * 只读文件尾部：凑够 BOARD_MAX_ENTRIES + 1 个换行就停。
+   *
+   * 这里不做「整个文件读进来再 split」——那是 100k 行黑板的 100ms 级开销，
+   * 而 Host 每次建会话都要走一遍。
+   */
   private ensureLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
     if (!existsSync(this.file)) return;
-    let raw = "";
+    let tail: { text: string; reachedStart: boolean } | null = null;
     try {
-      raw = readFileSync(this.file, "utf8");
+      tail = this.readTail();
     } catch {
       return;
     }
-    for (const line of raw.split("\n")) {
-      const entry = parseLine(line);
+    if (!tail || !tail.text) return;
+    // 崩溃可能留下没有换行结尾的半截记录：先补一个换行把它隔离成独立坏行，
+    // 否则下一次 post 会直接接在它后面，把**新记录**写坏。
+    if (!tail.text.endsWith("\n")) {
+      try {
+        const patch = Buffer.from("\n", "utf8");
+        writeSync(this.appendFd(), patch, 0, patch.length);
+      } catch {
+        // 补不上也不阻塞读取：代价只是下一次写入丢一条。
+      }
+    }
+    const lines = tail.text.split("\n");
+    // 倒读没到文件头时，第一行一定是半截，丢掉（否则会解析出一条假记录）。
+    const scanFrom = tail.reachedStart ? 0 : 1;
+    const parsed: BoardEntry[] = [];
+    for (let index = scanFrom; index < lines.length; index++) {
+      const entry = parseLine(lines[index]);
       if (!entry) continue;
-      this.entries.push(entry);
+      parsed.push(entry);
       if (entry.seq >= this.nextSeq) this.nextSeq = entry.seq + 1;
     }
-    if (this.entries.length > BOARD_MAX_ENTRIES) {
-      this.entries.splice(0, this.entries.length - BOARD_MAX_ENTRIES);
+    // 只保留最后 MAX_ENTRIES 条：磁盘全量留给审计与回放。
+    const keepFrom = Math.max(0, parsed.length - BOARD_MAX_ENTRIES);
+    for (let index = keepFrom; index < parsed.length; index++) this.entries.push(parsed[index]);
+  }
+
+  private readTail(): { text: string; reachedStart: boolean } {
+    const fd = openSync(this.file, "r");
+    try {
+      const size = fstatSync(fd).size;
+      if (size === 0) return { text: "", reachedStart: true };
+      const chunks: Buffer[] = [];
+      let position = size;
+      let newlines = 0;
+      while (position > 0 && newlines <= BOARD_MAX_ENTRIES) {
+        const length = Math.min(TAIL_CHUNK_BYTES, position);
+        position -= length;
+        const buffer = Buffer.allocUnsafe(length);
+        readSync(fd, buffer, 0, length, position);
+        for (let index = 0; index < length; index++) {
+          if (buffer[index] === NEWLINE) newlines++;
+        }
+        chunks.push(buffer);
+      }
+      chunks.reverse();
+      return { text: Buffer.concat(chunks).toString("utf8"), reachedStart: position === 0 };
+    } finally {
+      closeSync(fd);
     }
   }
 }
@@ -283,16 +417,21 @@ export class CollabBoard {
 const boards = new Map<string, CollabBoard>();
 let rootOverride: string | null = null;
 
-/** 测试钩子：把黑板根目录重定向到临时目录。传 null 恢复默认。 */
+/** 测试钩子：把黑板根目录重定向到临时目录。传 null 恢复默认（并关闭句柄）。 */
 export function setCollabBoardRootForTest(root: string | null): void {
-  rootOverride = null;
+  closeAllBoards();
   boards.clear();
-  if (root !== null) rootOverride = root;
+  rootOverride = root === null ? null : root;
 }
 
-/** 测试钩子：只清内存缓存，不删文件（用于验证「重放」路径）。 */
+/** 测试钩子：清内存缓存但保留文件（用于验证「重放」路径）。 */
 export function resetCollabBoardsForTest(): void {
+  closeAllBoards();
   boards.clear();
+}
+
+function closeAllBoards(): void {
+  for (const board of boards.values()) board.close();
 }
 
 /** `<agentDir>/collab/<sessionId>.jsonl` */

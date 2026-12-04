@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -179,6 +179,78 @@ test("subscribe 收到新记录，waitFor 命中即返回，超时返回空数�
     off();
     board.post({ author: parent, kind: "note", text: "三" });
     assert.deepEqual(seen, [1, 2]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("倒读尾部：600 条记录重放后只留最后 500 条，head 仍然正确", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-1");
+    for (let i = 0; i < 600; i++) board.post({ author: parent, kind: "note", text: `第 ${i} 条` });
+    resetCollabBoardsForTest();
+    const replayed = getCollabBoard("/tmp/agent", "session-1");
+    assert.equal(replayed.head, 600);
+    assert.equal(replayed.size, BOARD_MAX_ENTRIES);
+    const page = replayed.read({ since: 0, limit: BOARD_MAX_PAGE });
+    assert.equal(page.entries.length, BOARD_MAX_PAGE);
+    assert.equal(page.entries[0].seq, 101);
+    assert.equal(page.entries.at(-1)?.seq, 300);
+    const tailPage = replayed.read({ since: 599, limit: 10 });
+    assert.deepEqual(tailPage.entries.map((e) => e.seq), [600]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("跨 64 KiB 块的记录拼接正确（一块装不下时不能解析出半条）", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-1");
+    const filler = "x".repeat(2_000);
+    for (let i = 0; i < 120; i++) board.post({ author: parent, kind: "note", text: `${i}:${filler}` });
+    const bytes = readFileSync(board.path).byteLength;
+    assert.ok(bytes > 64 * 1024, `文件应当跨块，实际 ${bytes} 字节`);
+    resetCollabBoardsForTest();
+    const replayed = getCollabBoard("/tmp/agent", "session-1");
+    assert.equal(replayed.size, 120);
+    assert.equal(replayed.head, 120);
+    assert.ok(replayed.read({ since: 119, limit: 1 }).entries[0].text.startsWith("119:"));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("末尾半截行（崩溃留下的）被跳过，seq 不会被复用", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-1");
+    board.post({ author: parent, kind: "note", text: "一" });
+    board.post({ author: parent, kind: "note", text: "二" });
+    board.close();
+    appendFileSync(board.path, '{"seq":3,"at":1,"author":{"id":"x","name":"x","role":"subagent"},"kind":"no', "utf8");
+    resetCollabBoardsForTest();
+    const replayed = getCollabBoard("/tmp/agent", "session-1");
+    assert.equal(replayed.head, 2);
+    assert.equal(replayed.post({ author: parent, kind: "note", text: "三" }).seq, 3);
+    resetCollabBoardsForTest();
+    const again = getCollabBoard("/tmp/agent", "session-1");
+    assert.deepEqual(again.read({ since: 0, limit: 10 }).entries.map((e) => e.seq), [1, 2, 3]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("close() 之后还能继续 post（Host 关停后重启同一实例）", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-1");
+    board.post({ author: parent, kind: "note", text: "一" });
+    board.close();
+    board.post({ author: parent, kind: "note", text: "二" });
+    assert.equal(board.head, 2);
+    assert.equal(readFileSync(board.path, "utf8").trim().split("\n").length, 2);
   } finally {
     env.cleanup();
   }
