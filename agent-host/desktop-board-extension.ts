@@ -14,6 +14,7 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
+import { getRemoteBoardTransport } from "./board-transport.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { getCollabBoard } from "./collab-board.ts";
 
@@ -66,6 +67,37 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const sessionId = ctx.sessionManager.getSessionId();
+        /**
+         * worker 进程：黑板不在本地（seq 只有 Host 能分配），整段转给 Host。
+         * 这里刻意不碰本地 CollabBoard —— 在 worker 里开一份都等于开一块孤岛。
+         */
+        const remote = getRemoteBoardTransport();
+        if (remote) {
+          const { action, ...input } = params as BoardActionInput & { action: string };
+          try {
+            const result = await remote({
+              op: action as "post" | "read" | "wait",
+              input: input as Record<string, unknown>,
+            });
+            return {
+              content: [{ type: "text" as const, text: result.text }],
+              details: {
+                kind: "board",
+                action,
+                sessionId,
+                head: result.head,
+                entries: result.entries,
+                role: "worker",
+              },
+            };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return {
+              content: [{ type: "text" as const, text: `board error: ${message}` }],
+              details: { kind: "board", action, sessionId, head: 0, entries: [], role: "worker", error: message },
+            };
+          }
+        }
         const scope = resolveBoardScope(sessionId);
         const board = getCollabBoard(getAgentDir(), scope.board);
         try {

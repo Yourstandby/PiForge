@@ -1,4 +1,5 @@
 /** JSON-lines protocol between the Host orchestrator and its worker process. */
+import type { BoardEntry } from "../contract/domains/board.ts";
 import type {
   SubagentToolCallView,
   SubagentVerification,
@@ -24,6 +25,14 @@ export interface OrchestratorWorkerConfig {
    * 所以命令执行必须由调用方显式申请，而不是默认打开。
    */
   allowBash?: boolean;
+  /**
+   * 黑板接线：worker 进程自己写不了这块黑板（seq 只能有一个权威，见
+   * board-transport.ts），所以它带着 Host 的会话 id 过来，所有读写都回传 Host。
+   */
+  board?: {
+    sessionId: string;
+    author: { id: string; name: string; role: "worker" };
+  };
 }
 
 export type OrchestratorWorkerMessage =
@@ -41,4 +50,21 @@ export type OrchestratorWorkerMessage =
       usage?: import("../contract/domains/orchestrator.ts").OrchestratorUsage;
       error?: string;
     }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** worker → Host：一次黑板调用（seq 由 Host 分配，worker 只领结果）。 */
+  | {
+      type: "board";
+      requestId: string;
+      op: "post" | "read" | "wait";
+      input: Record<string, unknown>;
+    }
+  /** Host → worker：黑板调用结果。 */
+  | {
+      type: "board-result";
+      requestId: string;
+      ok: boolean;
+      text?: string;
+      head?: number;
+      entries?: BoardEntry[];
+      error?: string;
+    };

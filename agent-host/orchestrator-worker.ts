@@ -22,6 +22,9 @@ import type {
   OrchestratorWorkerMessage,
 } from "./orchestrator-protocol.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
+import { desktopBoardInlineExtension } from "./desktop-board-extension.ts";
+import { setRemoteBoardTransport } from "./board-transport.ts";
+import { WorkerBoardClient } from "./worker-board-client.ts";
 
 /**
  * Worker 默认工具集：**不含 `bash`**。
@@ -30,7 +33,7 @@ import { checkSubagentVerification } from "./subagent-verification.ts";
  * 围栏 —— 一个 `cd ..` 就能改到主干或别的 worktree。所以默认只给读写与检索，
  * 需要跑命令时由 spawn 调用方显式申请 `allowBash`。
  */
-export const WORKER_TOOLS: readonly string[] = ["read", "write", "edit", "grep", "find", "ls"];
+export const WORKER_TOOLS: readonly string[] = ["board", "read", "write", "edit", "grep", "find", "ls"];
 export const WORKER_TOOLS_WITH_BASH: readonly string[] = [...WORKER_TOOLS, "bash"];
 
 export function resolveWorkerTools(allowBash: boolean | undefined): string[] {
@@ -95,6 +98,32 @@ async function main(): Promise<void> {
   const toolCalls: SubagentToolCallView[] = [];
   let output = "";
 
+  /**
+   * 黑板：worker 自己算不出 seq（会和别的 worker 撞号），所以所有调用都发回 Host。
+   * stdin 上收 Host 的应答，stdout 上发请求 —— 和进度上报共用同一条 JSONL 协议。
+   */
+  const boardClient = new WorkerBoardClient(emit);
+  if (config.board) setRemoteBoardTransport((call) => boardClient.request(call.op, call.input));
+  process.stdin.setEncoding("utf8");
+  let stdinBuffer = "";
+  process.stdin.on("data", (chunk: string) => {
+    stdinBuffer += chunk;
+    let index = stdinBuffer.indexOf("\n");
+    while (index >= 0) {
+      const line = stdinBuffer.slice(0, index).trim();
+      stdinBuffer = stdinBuffer.slice(index + 1);
+      if (line) {
+        try {
+          const frame = JSON.parse(line) as OrchestratorWorkerMessage;
+          if (frame.type === "board-result") boardClient.settle(frame);
+        } catch {
+          // 坏行（半截写入 / Host 版本不一致）：忽略，等待中的请求会按超时收场。
+        }
+      }
+      index = stdinBuffer.indexOf("\n");
+    }
+  });
+
   const resourceLoader = new DefaultResourceLoader({
     cwd: config.cwd,
     agentDir,
@@ -103,6 +132,8 @@ async function main(): Promise<void> {
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
+    // worker 没有 Host 那一整套桌面扩展，但要自己带上黑板工具。
+    extensionFactories: [desktopBoardInlineExtension()],
   });
   await resourceLoader.reload();
 
@@ -194,6 +225,7 @@ async function main(): Promise<void> {
       error: message,
     });
   } finally {
+    boardClient.rejectAll("worker finished before the board replied");
     try {
       session.dispose();
     } catch {
