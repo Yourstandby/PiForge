@@ -46,6 +46,9 @@ test("packaging and release scripts call build:static + build:standalone", () =>
     // static 必须在 standalone 之前，而且 mac 也要跑（漏了 out/ 时 electron-builder
     // 会直接报 `file source doesn't exist from=…/out`，v0.9.1 的 macOS 就是这么红的）。
     assert.match(pkg.scripts[script], /^npm run build:static && npm run build:standalone &&/);
+    // 漏了 prune，mac 包里就会留下 standalone/node_modules/next，
+    // smoke-packaged-layout 随即报「打包产物不完整」（v0.13.0 的 macOS job 就是这么红的）。
+    assert.match(pkg.scripts[script], /npm run prune:standalone/);
     assert.match(pkg.scripts[script], /scripts\/smoke-packaged-static\.mjs/);
   }
   // 所有打包入口都必须走 scripts/build-installer.mjs：它负责 NSIS Job Object 补丁、
