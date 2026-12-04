@@ -32,21 +32,15 @@ const BoardParams = Type.Object({
   action: Type.Union([Type.Literal("post"), Type.Literal("read"), Type.Literal("wait")], {
     description: "post = 写一条；read = 取 since 之后的新记录；wait = 阻塞等到有新记录或超时。",
   }),
-  text: Type.Optional(Type.String({ description: "action=post：正文（≤4000 字符）" })),
+  text: Type.Optional(Type.String({ description: "action=post：正文（≤4000）" })),
   kind: Type.Optional(
-    Type.Union(KIND_LITERALS, {
-      description: "claim=我要改这块 / note=进展 / question=提问 / answer=回答 / artifact=产出",
-    }),
+    Type.Union(KIND_LITERALS, { description: "claim/note/question/answer/artifact" }),
   ),
-  refs: Type.Optional(
-    Type.Array(Type.String(), { description: "外部锚点：仓库路径、commit、任务 id（≤20 条）" }),
-  ),
-  since: Type.Optional(
-    Type.Number({ description: "read/wait：只返回 seq 大于它的记录；轮询时传上次拿到的 head" }),
-  ),
-  limit: Type.Optional(Type.Number({ description: "read：最多返回多少条（默认 50，上限 200）" })),
-  timeoutMs: Type.Optional(Type.Number({ description: "wait：最长阻塞毫秒（默认 30000，上限 120000）" })),
-  authorId: Type.Optional(Type.String({ description: "read/wait：只看某个作者" })),
+  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit/任务 id（≤20）" })),
+  since: Type.Optional(Type.Number({ description: "read/wait：只返回 seq > since（传上次的 head）" })),
+  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50，上限 200）" })),
+  timeoutMs: Type.Optional(Type.Number({ description: "wait：毫秒（默认 30000）" })),
+  authorId: Type.Optional(Type.String({ description: "read/wait：只看某作者" })),
 });
 
 export function createDesktopBoardFactory(): ExtensionFactory {
@@ -54,15 +48,10 @@ export function createDesktopBoardFactory(): ExtensionFactory {
     pi.registerTool({
       name: BOARD_TOOL_NAME,
       label: "Collab Board",
-      description:
-        "Shared append-only board for every agent on this task. Post claims before editing shared files, " +
-        "read what siblings already posted, or wait for a reply. Cheap: one line per entry.",
-      promptSnippet: "Read/write the shared board so sibling agents see your claims",
-      promptGuidelines: [
-        "Post a claim with refs before touching a file another agent may also be editing.",
-        "Read with the head you already saw; do not re-read the whole board every turn.",
-        "Do not use the board to chat; one line per fact, and put details in the task report.",
-      ],
+      // 声明每轮都要重发：描述压到一行，指导只留一句（省下的是前缀缓存读的几百 token）。
+      description: "Shared append-only board: claim a file before editing it, read siblings' claims, wait for a reply.",
+      promptSnippet: "Claim shared files on the board so sibling agents see you",
+      promptGuidelines: ["Claim before editing a file a sibling may also touch; one line per fact."],
       parameters: BoardParams,
       defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

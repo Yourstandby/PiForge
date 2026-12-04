@@ -154,6 +154,10 @@ export function createDesktopFabricFactory(): ExtensionFactory {
             workspaceHint,
             // 默认保留会话：复杂任务跑完还能「再改一下」，不必重新派。
             continuable: true,
+            // 黑板归属从 ctx 取：让模型自报就等于允许它把别人的黑板内容带出去。
+            ...(ctx?.sessionManager?.getSessionId
+              ? { boardSession: ctx.sessionManager.getSessionId() }
+              : {}),
           });
           if (result.ok === false) {
             return {

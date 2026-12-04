@@ -22,6 +22,11 @@ export const FABRIC_FEATURES = [
    * 发起方必须能在**派活之前**就知道「这台机器续不了」，而不是派完才发现。
    */
   "fabric.continue.v1",
+  /**
+   * 协作黑板交接：派活时带本机黑板的最近声明，交付时回传对端自己的声明。
+   * 老对端没有这一位就不带字段 —— 任务语义完全不变（纯文本任务）。
+   */
+  "fabric.board.v1",
 ] as const;
 
 export type FabricFeature = (typeof FABRIC_FEATURES)[number];
@@ -86,6 +91,47 @@ export const FABRIC_SESSION_MAX_MESSAGES = 120;
  * 用同一个阈值会在第二轮就把正常工作打断，所以放宽到这个值。
  */
 export const FABRIC_SESSION_CONTEXT_TOKENS = 60_000;
+
+/**
+ * 跨机黑板条目：**只用于展示与提醒，不是权限凭据**。
+ *
+ * seq 属于产生它的那台机器；并入对端时由接收方重新分配，所以两端的 seq 不可比。
+ */
+export interface FabricBoardEntry {
+  seq: number;
+  kind: string;
+  /** `role/name`：对端自报身份，无法在本机验证。 */
+  author: string;
+  text: string;
+}
+
+/** 一次交接最多带多少条：黑板是提醒，不是任务上下文。 */
+export const FABRIC_BOARD_HANDOFF_MAX = 20;
+/** 单条正文上限（字符）：跨机帧要小，细节留给任务说明。 */
+export const FABRIC_BOARD_TEXT_MAX = 300;
+
+/** 清洗对端传来的黑板条目：坏数据一律丢弃，绝不让它污染本机黑板。 */
+export function sanitizeBoardHandoff(raw: unknown): FabricBoardEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: FabricBoardEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const text = typeof record.text === "string" ? record.text.trim() : "";
+    if (!text) continue;
+    const author = typeof record.author === "string" && record.author.trim() ? record.author.trim() : "remote/unknown";
+    const kind = typeof record.kind === "string" && record.kind.trim() ? record.kind.trim() : "note";
+    const seq = typeof record.seq === "number" && Number.isFinite(record.seq) ? Math.floor(record.seq) : 0;
+    entries.push({
+      seq,
+      kind: kind.slice(0, 24),
+      author: author.slice(0, 60),
+      text: text.length > FABRIC_BOARD_TEXT_MAX ? `${text.slice(0, FABRIC_BOARD_TEXT_MAX - 1)}…` : text,
+    });
+    if (entries.length >= FABRIC_BOARD_HANDOFF_MAX) break;
+  }
+  return entries;
+}
 
 /** 已配对机器（也是 $HOME/.pi/agent/fabric/peers.json 的落盘形状）。 */
 export interface FabricPeer {

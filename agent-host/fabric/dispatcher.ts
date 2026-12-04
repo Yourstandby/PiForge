@@ -13,7 +13,10 @@ import {
   type FabricFeature,
   type FabricGrant,
   type FabricPeer,
+  sanitizeBoardHandoff,
+  type FabricBoardEntry,
 } from "../../contract/domains/fabric.ts";
+import { boardPromptPrefix, remoteBoardTail } from "./board-bridge.ts";
 import {
   ArtifactStore,
   isArtifactRef,
@@ -68,6 +71,8 @@ export interface FabricRemoteResult {
   diff?: Buffer | null;
   /** 续跑会话 id；一次性任务为 null。 */
   sessionId?: string | null;
+  /** 远端 agent 这一轮留下的黑板声明（发起方据此并入本机黑板，作者标 remote）。 */
+  boardEntries?: FabricBoardEntry[];
 }
 
 /** B 侧真正干活的那段代码；接 spawnSubagent 还是别的执行器由调用方决定。 */
@@ -88,6 +93,8 @@ export interface FabricRemoteRunner {
     continuable?: boolean;
     /** 续跑会话 id（continuable 时必填，16 位 hex）。 */
     sessionId?: string;
+    /** 发起方机器上的黑板快照：让远端先看见「谁占了什么」再动手。 */
+    boardSnapshot?: FabricBoardEntry[];
   }): Promise<FabricRemoteResult>;
   /**
    * 续跑：在同一个会话（工作区 + 消息快照）上再跑一轮。
@@ -134,6 +141,13 @@ export interface FabricDispatcherOptions {
    * 面板靠它立刻重拉快照——之前只有 15 秒轮询，点完「派出」右侧面板要等十几秒才动。
    */
   onTasksChanged?: () => void;
+  /**
+   * A 侧：读本机会话的黑板尾部，随任务带给对端。
+   * 缺省 = 不带快照（对端老版本、或本机没接线），任务语义不变。
+   */
+  readBoard?: (sessionId: string) => FabricBoardEntry[];
+  /** A 侧：把对端回传的声明并入本机会话的黑板。 */
+  mergeBoard?: (sessionId: string, entries: FabricBoardEntry[]) => number;
 }
 
 export interface SubmitInput {
@@ -151,6 +165,11 @@ export interface SubmitInput {
    * 对端不支持 fabric.continue.v1 时自动降级成一次性任务（不会派失败）。
    */
   continuable?: boolean;
+  /**
+   * 发起方会话 id：决定「带哪块黑板过去」。缺省 = 这次派活不共享黑板。
+   * 派活方（dispatch_remote）从 ctx 取，不让模型自报 —— 报错就会把别人的黑板内容带出去。
+   */
+  boardSession?: string;
 }
 
 export type SubmitResult =
@@ -198,6 +217,8 @@ export function sanitizeLabels(raw: unknown): string[] {
 
 export class FabricDispatcher {
   readonly artifacts: ArtifactStore;
+  /** 派出任务的「黑板归属」：task_done 回来时按它并入本机黑板。 */
+  private readonly boardSessionByTask = new Map<string, string>();
   readonly outbound: TaskLedger;
   readonly inbound: TaskLedger;
   private readonly options: FabricDispatcherOptions;
@@ -409,6 +430,16 @@ export class FabricDispatcher {
           data: input.input.toString("base64"),
         });
       }
+      /**
+       * 黑板交接（单向快照 + 交付回传）：只在对端声明了 fabric.board.v1 时才带，
+       * 老对端收到未知字段会原样忽略，但少发一个字段就少一次版本风险。
+       */
+      const boardSession = input.boardSession?.trim() ?? "";
+      const boardSnapshot =
+        boardSession && peer.features.includes("fabric.board.v1") && this.options.readBoard
+          ? sanitizeBoardHandoff(this.options.readBoard(boardSession))
+          : [];
+      if (boardSession) this.boardSessionByTask.set(taskId, boardSession);
       await link.call("task.submit", {
         taskId,
         prompt: input.prompt,
@@ -417,6 +448,7 @@ export class FabricDispatcher {
         workspaceHint: input.workspaceHint ?? "",
         inputRef,
         ...(sessionId ? { continuable: true, sessionId } : {}),
+        ...(boardSnapshot.length > 0 ? { boardSnapshot } : {}),
       });
       // 对端可能在我们收到应答之前就跑完并推了 task_done（本地任务只有几十毫秒），
       // 所以这里只能「往前推」：已经是终态就不要再改，否则会把 done 覆盖成 accepted。
@@ -569,6 +601,19 @@ export class FabricDispatcher {
         },
         this.now(),
       );
+      // 对端回传的黑板声明：本机重新分配 seq（跨机 seq 不可比），作者标 remote。
+      const boardSession = this.boardSessionByTask.get(taskId);
+      if (boardSession) {
+        this.boardSessionByTask.delete(taskId);
+        const entries = sanitizeBoardHandoff(frame.boardEntries);
+        if (entries.length > 0) {
+          try {
+            this.options.mergeBoard?.(boardSession, entries);
+          } catch {
+            // 并板失败不能影响任务终态：报告与 diff 才是交付物。
+          }
+        }
+      }
       this.recordOutcome(taskId, true);
       this.changed();
       return;
@@ -715,6 +760,8 @@ export class FabricDispatcher {
     const grant = caller.grants;
     const tools = FABRIC_TOOLS_BY_GRANT[grant];
     const inputRef = params.inputRef && typeof params.inputRef === "object" ? (params.inputRef as ArtifactRef) : null;
+    // 对端带来的黑板快照：只做展示（拼进 prompt），绝不当成本机的状态。
+    const boardSnapshot = sanitizeBoardHandoff(params.boardSnapshot);
     // 续跑：发起方给了 sessionId 且自己声明能续，才保留工作区。
     const sessionId =
       params.continuable === true && typeof params.sessionId === "string" && /^[0-9a-f]{16}$/.test(params.sessionId)
@@ -743,7 +790,8 @@ export class FabricDispatcher {
         const input = inputRef ? this.artifacts.read(inputRef) : null;
         return runner.run({
           taskId,
-          prompt,
+          // 快照只拼进这一轮的任务文本：面板与台账里留的是原始 prompt。
+          prompt: boardSnapshot.length > 0 ? `${boardPromptPrefix(boardSnapshot)}${prompt}` : prompt,
           workspaceHint: record.workspaceHint,
           grant,
           tools,
@@ -834,6 +882,10 @@ export class FabricDispatcher {
           exitCode: result.exitCode ?? 0,
           resultRef,
           diffRef,
+          // 远端 agent 在自己机器上写的声明：随交付一并回传，发起方并入它的黑板。
+          ...(this.options.readBoard
+            ? { boardEntries: remoteBoardTail(this.options.agentDir, taskId) }
+            : {}),
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

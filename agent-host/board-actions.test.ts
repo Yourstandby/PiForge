@@ -114,6 +114,28 @@ test("post / read / wait 的返回文案与 details", async () => {
   }
 });
 
+test("board 的声明足够小：常驻工具每轮都要重发，膨胀就是每轮多付一次", () => {
+  const tools: Array<Record<string, unknown>> = [];
+  const pi = { registerTool: (definition: never) => tools.push(definition) } as unknown as ExtensionAPI;
+  createDesktopBoardFactory()(pi);
+  const definition = tools.find((candidate) => candidate.name === BOARD_TOOL_NAME);
+  assert.ok(definition);
+  const declaration = JSON.stringify({
+    name: definition.name,
+    description: definition.description,
+    promptSnippet: definition.promptSnippet,
+    promptGuidelines: definition.promptGuidelines,
+    parameters: definition.parameters,
+  });
+  const budget = 1_800;
+  assert.ok(
+    declaration.length <= budget,
+    `board 声明 ${declaration.length} 字符，超出预算 ${budget}（每轮都进前缀，改小不要改大）`,
+  );
+  const guidelines = definition.promptGuidelines as unknown[] | undefined;
+  assert.ok((guidelines?.length ?? 0) <= 1, "指导语最多一句：多一句就多一份每轮成本");
+});
+
 test("board 工具执行时按 ctx 的会话 id 定位黑板（父子共享同一块）", async () => {
   const env = setup();
   try {
