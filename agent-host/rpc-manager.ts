@@ -1195,11 +1195,37 @@ export class AgentSessionWrapper {
         if (streaming) {
           try {
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
+            this.queuedDispatchRetries = 0;
             return this.followUpQueue.snapshot();
           } catch (error) {
-            // steer 失败多半是循环刚好收尾：继续走下面的「直接开新一轮」。
-            this.emitAgentError(error instanceof Error ? error.message : String(error));
+            // steer 失败多半是循环刚好收尾；只有**确实空闲**才落到下面开新一轮，
+            // 还在跑就把失败明说出来，不能塞回队列装作没发生。
+            let stillStreaming = false;
+            try {
+              stillStreaming = this.inner.isStreaming;
+            } catch {
+              stillStreaming = false;
+            }
+            if (stillStreaming) {
+              this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
+              throw error;
+            }
           }
+        }
+        // 这一轮的 agent_end 还在路上：settled 之后会自动派发队首。
+        // 把它提到队首 = 收尾后立刻发，既不跟收尾抢 runStartedAt，也不会让
+        // 消息永远停在队列里（以前这里直接开 prompt，被拒收后就成了死队列）。
+        if (this.pendingAgentEnd) {
+          const front = this.followUpQueue.restoreFront(item);
+          this.emitFollowUpQueue(front);
+          this.queuedDispatchRetries = 0;
+          return front;
+        }
+        // 真空闲才开新一轮，而且要和 `case "prompt"` 撞同一道闸门：判空闲的
+        // 一瞬间流可能又起来了，这里拒收会明确报错，而不是让消息悄悄回队列。
+        if (!(await this.recoverStuckStream())) {
+          this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
+          throw new Error("Session is streaming");
         }
         try {
           await this._binding.catch(() => undefined);
@@ -1208,12 +1234,23 @@ export class AgentSessionWrapper {
           this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
           throw error;
         }
+        this.suppressQueuedDispatchOnSettled = false;
+        this.runStartedAt = Date.now();
         // prompt 是后台跑的（不能 await 到整轮结束才回命令响应），
-        // 但它**拒绝**了就说明这一轮根本没起来：按原位置放回队列，别把消息吃掉。
-        void this.inner.prompt(item.message, images).catch((error) => {
-          this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
-          this.emitAgentError(error instanceof Error ? error.message : String(error));
-        });
+        // 但它**拒绝**了就说明这一轮根本没起来：按原位置放回队列 + 明确报错 +
+        // 有限重试，别让用户的这条消息在队列里无声地待到天荒地老。
+        void this.inner.prompt(item.message, images).then(
+          () => {
+            this.queuedDispatchRetries = 0;
+          },
+          (error) => {
+            this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
+            this.emitAgentError(
+              `立即发送失败：${error instanceof Error ? error.message : String(error)}（消息已放回队列）`,
+            );
+            this.scheduleQueuedDispatchRetry();
+          },
+        );
         return this.followUpQueue.snapshot();
       }
 

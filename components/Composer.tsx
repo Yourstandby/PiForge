@@ -231,6 +231,14 @@ export function Composer({
   const [suggestions, setSuggestions] = useState<FileSuggestion[]>([]);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [draggingQueueId, setDraggingQueueId] = useState<string | null>(null);
+  /**
+   * 队列行本身是 `draggable` 的，但行内还有一排小图标按钮（编辑 / 立即发送 /
+   * 上移 / 删除）。在可拖拽元素上按下鼠标再抖 1~2px 就会触发 `dragstart`，
+   * 浏览器随即**取消 click** —— 用户看到的就是「点立即发送完全没反应」。
+   * 所以拖动只在「按下点不在按钮 / 输入框上」时才武装。
+   */
+  const [queueDragArmed, setQueueDragArmed] = useState(false);
+  const queueDragArmedRef = useRef(false);
   const [caret, setCaret] = useState(0);
   const [slashSkills, setSlashSkills] = useState<SlashSkill[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -723,8 +731,22 @@ export function Composer({
           {queuedFollowUps.map((item, index) => (
             <div
               key={item.id}
-              draggable={Boolean(onReorderFollowUps) && !queueBusy}
+              draggable={Boolean(onReorderFollowUps) && !queueBusy && queueDragArmed}
+              onPointerDown={(event) => {
+                const target = event.target as HTMLElement | null;
+                const onControl = Boolean(
+                  target?.closest?.("button, input, textarea, select, a"),
+                );
+                queueDragArmedRef.current = !onControl;
+                setQueueDragArmed(!onControl);
+              }}
               onDragStart={(event) => {
+                // 兜底：某些路径（键盘触发、程序化 dragstart）拿不到 pointerdown，
+                // 这时仍按「不在按钮上」的结论决定拖不拖，别让点击被吃掉。
+                if (!queueDragArmedRef.current) {
+                  event.preventDefault();
+                  return;
+                }
                 setDraggingQueueId(item.id);
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("application/x-piforge-follow-up", item.id);
@@ -737,7 +759,11 @@ export function Composer({
                 event.preventDefault();
                 dropQueueItem(item.id);
               }}
-              onDragEnd={() => setDraggingQueueId(null)}
+              onDragEnd={() => {
+                setDraggingQueueId(null);
+                queueDragArmedRef.current = false;
+                setQueueDragArmed(false);
+              }}
               className={`flex items-center gap-1.5 rounded-md bg-[#F5F7FA] px-2 py-1 text-[11px] text-ink-muted transition-opacity ${
                 draggingQueueId === item.id ? "opacity-40" : ""
               }`}

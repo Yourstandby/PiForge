@@ -975,6 +975,107 @@ test("a queued follow-up that fails to expedite returns to its original slot", a
   await w.destroy();
 });
 
+test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把消息放回原位", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const inner = makeStubInner({
+    isStreaming: true,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    steer: async () => {
+      throw new Error("steer boom");
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  const first = (await w.send({ type: "follow_up", message: "try now" })) as {
+    revision: number;
+    items: Array<{ id: string }>;
+  };
+
+  // 以前这里只 emitAgentError 然后继续走 prompt，消息被静默放回队列 ——
+  // 界面上就是「点了立即发送毫无反应」。现在命令必须失败，前端才有 toast。
+  await assert.rejects(
+    () =>
+      w.send({
+        type: "expedite_follow_up",
+        id: first.items[0].id,
+        expectedRevision: first.revision,
+      }),
+    /steer boom/,
+  );
+
+  const lastQueueEvent = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(
+    lastQueueEvent?.items?.map((item) => item.message),
+    ["try now"],
+    "失败的立即发送要把消息放回原位置",
+  );
+
+  await w.destroy();
+});
+
+test("上一轮的 agent_end 还没收尾时，立即发送把消息提到队首等收尾派发", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const inner = makeStubInner({
+    isStreaming: true,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async () => {},
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  const first = (await w.send({ type: "follow_up", message: "later" })) as {
+    revision: number;
+    items: Array<{ id: string }>;
+  };
+  const second = (await w.send({ type: "follow_up", message: "me next" })) as {
+    revision: number;
+    items: Array<{ id: string }>;
+  };
+  assert.ok(first.items.length === 1);
+
+  // 这一轮的 agent_end 已在路上（pendingAgentEnd），循环却已经空闲：
+  // 此时开新 prompt 会被拒收并让队列卡死，正确动作是提到队首等 settled 派发。
+  const emit = emitInner as ((event: unknown) => void) | null;
+  assert.ok(emit);
+  emit({ type: "agent_end", messages: [] });
+  (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+
+  const snapshot = (await w.send({
+    type: "expedite_follow_up",
+    id: second.items[1].id,
+    expectedRevision: second.revision,
+  })) as { items: Array<{ message: string }> };
+
+  assert.deepEqual(
+    snapshot.items.map((item) => item.message),
+    ["me next", "later"],
+    "立即发送的那条要排到队首",
+  );
+
+  await w.destroy();
+});
+
 test("agent_error reaches every listener even if an earlier listener throws", async () => {
   const events: unknown[] = [];
   const inner = makeStubInner({

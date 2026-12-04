@@ -91,6 +91,24 @@ test("排队消息能立即发送：Composer 按钮 → hook → 宿主 expedite
   assert.equal(/\brestoreAt\(/.test(queue), true);
 });
 
+test("队列行是 draggable 时，行内按钮的点击不能被拖动吃掉", () => {
+  const src = read("components/Composer.tsx");
+  // 可拖拽元素上按下鼠标再抖 1~2px 会触发 dragstart，浏览器随即取消 click：
+  // 立即发送 / 删除这些小图标按钮会「点了完全没反应」。
+  assert.equal(src.includes("const [queueDragArmed, setQueueDragArmed]"), true);
+  assert.equal(
+    src.includes("draggable={Boolean(onReorderFollowUps) && !queueBusy && queueDragArmed}"),
+    true,
+    "拖动必须按「按下点是否在控件上」武装",
+  );
+  assert.equal(src.includes('closest?.("button, input, textarea, select, a")'), true);
+  assert.equal(
+    src.includes("if (!queueDragArmedRef.current) {"),
+    true,
+    "dragstart 要兜底放弃拖动",
+  );
+});
+
 test("排到队首有独立按钮（不用连点上移）", () => {
   const src = read("components/Composer.tsx");
   assert.equal(src.includes("moveQueueItem(item.id, 0)"), true);
