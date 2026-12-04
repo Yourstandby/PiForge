@@ -10,10 +10,16 @@ Entries are organized around "what changed / did any default change / how to use
 
 - **`smoke-packaged-layout` now verifies `resources/app.asar` itself, not just the directory layout.** It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms `package.json` parses and its `main` really exists in the archive.
 - New module `scripts/lib/packaged-asar-integrity.mjs` (plus `node --test` coverage, 11 cases) and a `PASS` line that prints how many files were verified.
+- **The Windows/macOS asar no longer ships `build/icon.png`** (`linux.files` adds it back for Linux only, where `electron/app-icon.ts` reads it). Windows uses `icon.ico`, macOS uses `icon.icns`.
+- **The asar check also validates paths and image magic**: entries outside `package.json` / `build/` / `electron/` are reported (a platform `files` list made only of negations makes electron-builder prepend `**/*`, which packed the whole repo into a 2.4 GB asar), and `build/icon.*` must start with real PNG/ICO/ICNS magic.
+- **All packaging entry points now go through `scripts/build-installer.mjs`** (`pack`, `pack:mac`, `dist`, `dist:mac`), which takes a lock on `release/` and deletes the previous unpacked output first — two overlapping builds can no longer write the same `app.asar`.
+- **`build-rpi` finds the pi-rust source itself**: `$PI_RPI_SOURCE`, then `../pi-rust`, then any sibling directory (one level deep) containing `crates/rpi-cli/Cargo.toml`.
 
 ### Why
 
-A package built on 2026-12-01 shipped with a corrupt `app.asar`: 66 of 68 entries failed their recorded SHA256 while every length matched, because the data region had shifted by 22204 bytes. Electron therefore read a garbage `package.json` and exited **before `main.js` ran a single line** — double-clicking did nothing, no window, not one byte in `logs/main.log`, and nothing in the Windows event log. The layout smoke test was fully green, so the bad package looked fine to CI. Wiping `release/win-unpacked` and repacking fixed it; the likely trigger is an interrupted or overlapping `electron-builder` run writing into the same `release/win-unpacked`.
+A package built on 2026-12-01 shipped with a corrupt `app.asar`: 66 of 68 entries failed their recorded SHA256 while every length matched, because the data region had shifted by 22204 bytes. Electron therefore read a garbage `package.json` and exited **before `main.js` ran a single line** — double-clicking did nothing, no window, not one byte in `logs/main.log`, and nothing in the Windows event log. The layout smoke test was fully green, so the bad package looked fine to CI.
+
+The real trigger turned out to be the endpoint-protection driver on the build machine: it encrypts large `.png` files **in place, asynchronously**, ~10–20 s after they are written (a `%TSD-Header-###%` prefix, padded to 4096 bytes). `app.asar` is written "crawl/stat first, read contents later", so `build/icon.png` grew by 4480 bytes *between* those two steps and every following entry shifted — the same 22204-vs-4480-byte class of corruption. Shipping an icon the OS encrypts at rest is unfixable from the build side, so the png is simply not part of the Windows/macOS archive anymore, and the integrity check now also proves the icons are real images instead of stable-length ciphertext.
 
 ## v0.12.5 — Pi core 1.7.0, and the notices it split apart
 
