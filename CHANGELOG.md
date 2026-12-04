@@ -21,6 +21,8 @@ Entries are organized around "what changed / did any default change / how to use
 
 
 
+- **`dist:mac` / `pack:mac` now run `npm run prune:standalone`**, like `dist` / `pack` already did. Without it the macOS app kept `standalone/node_modules/next` and `smoke-packaged-layout` failed with "打包产物不完整" — the check that `next` must be gone was added to the smoke later than the four packaging entry points, so only the mac path was still wrong.
+- **The packaging workflow runs `cargo fetch --locked --manifest-path rust-core/Cargo.toml` before `npm run dist`.** `build:rust-core` builds with `--offline`, and a runner's cargo registry cache is cold, so the brand-new `rust-core` crate failed with `error: no matching package named ignore found` on both Windows and Linux until the cache was pre-filled.
 - **`smoke-packaged-layout` now verifies `resources/app.asar` itself, not just the directory layout.** It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms `package.json` parses and its `main` really exists in the archive.
 - New module `scripts/lib/packaged-asar-integrity.mjs` (plus `node --test` coverage, 11 cases) and a `PASS` line that prints how many files were verified.
 - **The Windows/macOS asar no longer ships `build/icon.png`** (`linux.files` adds it back for Linux only, where `electron/app-icon.ts` reads it). Windows uses `icon.ico`, macOS uses `icon.icns`.
