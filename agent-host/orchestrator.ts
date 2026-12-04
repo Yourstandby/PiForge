@@ -315,12 +315,36 @@ function defaultWorktreeRoot(): string {
   return join(homedir(), ".pi", "orchestrator-worktrees");
 }
 
+/**
+ * worker 入口跟 Host 自己是同一个目录（靠 `import.meta.url` 定位）。
+ *
+ * 单独抽出来是因为它**必须能在 spawn 之前检查**：打包时漏了这个兄弟文件，
+ * 过去的表现是「spawn 成功 → 子进程秒退 → 状态成 crashed/stopped，report 里
+ * 只有一段 Cannot find module」，用户完全看不出是安装缺件。
+ */
+export function resolveOrchestratorWorkerEntry(): string {
+  return fileURLToPath(new URL("./orchestrator-worker.js", import.meta.url));
+}
+
+/**
+ * 预检：返回缺失说明，或 null 表示入口在。
+ *
+ * 源码树里跑测试时只有 `orchestrator-worker.ts`（没有 .js），这种情况放行，
+ * 真正启动时用的是调用方注入的 launchWorker。
+ */
+export function checkOrchestratorWorkerEntry(entry = resolveOrchestratorWorkerEntry()): string | null {
+  if (existsSync(entry)) return null;
+  const sourceSibling = entry.replace(/\.js$/, ".ts");
+  if (existsSync(sourceSibling)) return null;
+  return `orchestrator worker entry is missing: ${entry} (rebuild with \`npm run build:agent-host\`; packaged installs need a reinstall)`;
+}
+
 function defaultLaunch(config: OrchestratorWorkerConfig, handlers: WorkerLaunchHandlers): WorkerHandle {
   const runDir = join(getAgentDir(), "orchestrator");
   mkdirSync(runDir, { recursive: true });
   const configPath = join(runDir, `${config.taskId}.json`);
   writeFileSync(configPath, JSON.stringify(config), { encoding: "utf8", mode: 0o600 });
-  const workerEntry = fileURLToPath(new URL("./orchestrator-worker.js", import.meta.url));
+  const workerEntry = resolveOrchestratorWorkerEntry();
   let child: ChildProcess;
   try {
     child = spawn(process.execPath, [workerEntry], {
@@ -392,6 +416,11 @@ export async function spawnOrchestratorTask(
   if (!input.parentSessionId?.trim()) throw new OrchestratorError("E_INVALID_PARAMS", "parentSessionId is required");
   if (activeCount() >= MAX_WORKERS) {
     throw new OrchestratorError("E_LIMIT", `At most ${MAX_WORKERS} workers can run at once`);
+  }
+  // 先看 worker 入口在不在，再动 Git：缺件时不该留下一个没人跑的工作树。
+  if (!deps.launchWorker) {
+    const missing = checkOrchestratorWorkerEntry();
+    if (missing) throw new OrchestratorError("E_WORKER", missing);
   }
 
   const id = randomUUID();

@@ -69,6 +69,13 @@ const checks = [
     file: path.join(resourcesDir, "standalone", "agent-host", "image-resize-worker.js"),
     mustExist: true,
   },
+  // 0.13.x 漏了 orchestrator-worker.js：Host 起得来、编排面板能看到 worker，
+  // 但子进程一 spawn 就 MODULE_NOT_FOUND 秒退（状态 stopped，report 只有 stderr）。
+  {
+    label: "orchestrator worker（Host bundle 旁）",
+    file: path.join(resourcesDir, "standalone", "agent-host", "orchestrator-worker.js"),
+    mustExist: true,
+  },
   {
     label: "photon wasm（Host bundle 旁）",
     file: path.join(resourcesDir, "standalone", "agent-host", "photon_rs_bg.wasm"),
