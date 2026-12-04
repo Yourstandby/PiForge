@@ -1451,13 +1451,6 @@ export async function startRpcSession(
     const agentDir = getAgentDir();
     const desktop = readDesktopSettings(agentDir);
     /**
-     * 这里只负责 pi 底座。rpi 有自己的一条链路（`/api/rpi/sessions/*` →
-     * `agent-host/rpi-sessions.ts`），发送侧按标签的底座选择走哪一条
-     * （见 `use-session-commands.ts` 的 agentRuntime 分支）。
-     *
-     * 所以不要再在这里加"设置选了 rpi 就抛错"的闸门：打开一个已有 pi 会话
-     * 是完全正常的，全局设置只是**新会话的默认值**，不是把存量会话锁死。
-     */    /**
      * 按需域：环境变量 > 设置项 `onDemandDomains` > 默认（shell）。
      * 解析结果写进 domain-tools 的运行期状态，声明/合成/棘轮都用同一份。
      */

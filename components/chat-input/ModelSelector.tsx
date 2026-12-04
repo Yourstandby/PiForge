@@ -62,8 +62,8 @@ export function ModelSelector({
 
   /** 列表里第一个真实模型：模型信息缺失时的兜底，绝不是 Auto。 */
   const fallbackOption = modelOptions.find((o) => o.provider !== "auto") ?? null;
-  // Auto 只有在这一场会话真的开了自动路由时才是当前项。以前 model 为空
-  // （rpi 会话不上报模型）就退回列表首项 = Auto，用户看到的是「模型自己变了」。
+  // Auto 只有在这一场会话真的开了自动路由时才是当前项：model 为空就退回列表
+  // 首项，用户会看到「模型自己变了」。
   const currentName = autoRouting
     ? "Auto"
     : model
