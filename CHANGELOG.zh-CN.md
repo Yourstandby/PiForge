@@ -21,6 +21,8 @@
 - **仓库侧新增（不进安装包）**：`pi-extensions/bg-task`（纯 Pi 扩展形态的后台任务 —— 只读 4 路并行，写文件任务进独立 worktree 串行合并，完成只回流一行约 18 token）与 `collab-fabric`（共享内存 36 字节指针的 A→B→A 闭环 + UDP 名称发现，纯 std Rust）。
 
 
+- **`dist:mac` / `pack:mac` 补上 `npm run prune:standalone`**（`dist` / `pack` 本来就有）。漏了它，macOS 包里会留下 `standalone/node_modules/next`，`smoke-packaged-layout` 直接报「打包产物不完整」—— 「next 必须已裁掉」这条检查晚于四个打包入口出现，只有 mac 那条一直是错的。
+- **打包工作流在 `npm run dist` 前先跑 `cargo fetch --locked --manifest-path rust-core/Cargo.toml`。** `build:rust-core` 用 `--offline` 构建，而 runner 的 cargo 注册表缓存是冷的，新加的 `rust-core` 因此在 Windows / Linux 都报 `error: no matching package named ignore found`，先把缓存填上才能离线构建。
 - **`smoke-packaged-layout` 现在连 `resources/app.asar` 本体一起验**，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 `package.json` 能解析且它的 `main` 在归档里真的存在。
 - 新增 `scripts/lib/packaged-asar-integrity.mjs`（带 11 个 `node --test` 用例），PASS 行会打印校验了多少个文件。
 - **Windows / macOS 的 asar 不再放 `build/icon.png`**（只有 Linux 通过 `linux.files` 加回来，`electron/app-icon.ts` 在 linux 才读 png）；win 读 `icon.ico`、mac 读 `icon.icns`。
