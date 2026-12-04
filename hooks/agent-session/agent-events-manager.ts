@@ -146,10 +146,25 @@ export class AgentEventsManager {
   private lastSeq = 0;
   /** lastSeq 属于哪个会话；换会话必须清零，序号是按会话递增的。 */
   private lastSeqSid: string | null = null;
+  /**
+   * 「宿主刚把排队消息取走、新一轮还没到」的宽限窗口（截止时间戳）。
+   *
+   * 排队的后续消息由宿主在上一轮 agent_end→agent_settled 之后派发：这段时间
+   * 渲染进程手里 agentRunning 已经是 false（agent_end 早就收到了），可新一轮的
+   * agent_start 还没到。以前 onerror 只认 agentRunning —— 这个窗口里一断流就直接
+   * disconnect 且不再重连，排队那一条的 agent_start / 增量全部落空：界面上就是
+   * 「排队的消息发出去了，对话没有后续」，刷新才好。
+   */
+  private expectingRunUntil = 0;
+  /** 最近一次看到队列快照时的条数，用来识别「宿主把某条取走了」。 */
+  private lastQueueLength = 0;
 
   constructor(reconnectDelay = 1000) {
     this.reconnectDelay = reconnectDelay;
   }
+
+  /** 宿主取走排队消息后，等新一轮 agent_start 的宽限时长。 */
+  static queueDispatchGraceMs = 120_000;
 
   private setStatus(newStatus: ConnectionStatus) {
     this.status = newStatus;
@@ -260,6 +275,8 @@ export class AgentEventsManager {
     if (this.lastSeqSid !== sid) {
       this.lastSeq = 0;
       this.lastSeqSid = sid;
+      this.lastQueueLength = 0;
+      this.expectingRunUntil = 0;
     }
     const base = `/api/agent/${encodeURIComponent(sid)}/events`;
     const es = new EventSource(
@@ -281,6 +298,7 @@ export class AgentEventsManager {
         this.lastRealEventAt = Date.now();
         const seq = Number(e.lastEventId);
         if (Number.isFinite(seq) && seq > 0) this.lastSeq = seq;
+        this.noteQueueDispatchExpectation(event);
         // 开发期流式诊断：确认 SSE 是"一小块一小块"到达的。
         // F12 → Network → EventStream 应能与这里的日志一一对应。
         if (process.env.NODE_ENV !== "production" && event.type === "message_update") {
@@ -304,7 +322,10 @@ export class AgentEventsManager {
 
     es.onerror = () => {
       if (this.eventSource !== es) return;
-      if (!this.agentRunning) {
+      // 队列刚被宿主取走的那一小段里，真正的一轮马上就要开始：此时断流不能
+      // 当成「空闲所以不用重连」，否则排队消息的后续就永远收不到了。
+      const expectingRun = Date.now() < this.expectingRunUntil;
+      if (!this.agentRunning && !expectingRun) {
         this.disconnect();
         this.setStatus("disconnected");
         return;
@@ -325,11 +346,33 @@ export class AgentEventsManager {
       );
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;
-        if (this.agentRunning && this.sid) {
+        // 同一个宽限窗口在重连落点也要认：排队消息刚被宿主取走时 agentRunning
+        // 仍是 false，只看它就会把刚排上的这次重连又放弃掉。
+        const stillExpectingRun = Date.now() < this.expectingRunUntil;
+        if ((this.agentRunning || stillExpectingRun) && this.sid) {
           this.connect(this.sid, false);
         }
       }, delay);
     };
+  }
+
+  /**
+   * 队列条数变少 = 宿主把那条取走并开始新一轮。
+   *
+   * agent_start 抵达之前都算「马上有事发生」，记一个宽限窗口给 onerror 用。
+   * 一到 agent_start 就提前作废：真在跑的时候本来就走重连分支。
+   */
+  private noteQueueDispatchExpectation(event: AgentEvent) {
+    if (event.type === "agent_start") {
+      this.expectingRunUntil = 0;
+      return;
+    }
+    if (event.type !== "follow_up_queue_update") return;
+    const items = Array.isArray(event.items) ? event.items.length : 0;
+    if (items < this.lastQueueLength) {
+      this.expectingRunUntil = Date.now() + AgentEventsManager.queueDispatchGraceMs;
+    }
+    this.lastQueueLength = items;
   }
 
   disconnect() {
@@ -351,5 +394,7 @@ export class AgentEventsManager {
     this.lastSeqSid = null;
     this.handleAgentEvent = null;
     this.lastRealEventAt = 0;
+    this.expectingRunUntil = 0;
+    this.lastQueueLength = 0;
     this.setStatus("disconnected");
   }}

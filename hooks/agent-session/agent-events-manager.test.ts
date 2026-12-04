@@ -196,6 +196,40 @@ describe("AgentEventsManager", () => {
     }
   });
 
+  test("排队消息被宿主取走后的断流仍要重连（否则排队的对话永远没有后续）", () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const manager = new AgentEventsManager(10);
+      // 上一轮的 agent_end 已经收到 → 渲染进程认为空闲；宿主刚把排队的那条取走，
+      // 新一轮的 agent_start 还没到。这个窗口里断流必须重连。
+      manager.setAgentRunning(false);
+      manager.connect("session-123");
+      const es1 = MockEventSource.instances[0];
+
+      const twoItems = [
+        { id: "a", message: "A", attachmentCount: 0, createdAt: 1 },
+        { id: "b", message: "B", attachmentCount: 0, createdAt: 2 },
+      ];
+      es1.onmessage!({
+        data: JSON.stringify({ type: "follow_up_queue_update", revision: 1, items: twoItems }),
+      });
+      es1.onmessage!({
+        data: JSON.stringify({ type: "follow_up_queue_update", revision: 2, items: [twoItems[1]] }),
+      });
+
+      es1.onerror!();
+
+      assert.equal(es1.closed, true);
+      assert.equal(manager.getStatus(), "connecting", "不能当成空闲直接放弃重连");
+
+      mock.timers.tick(15);
+      assert.equal(MockEventSource.instances.length, 2, "排队那一条的增量还要收得到");
+      manager.cleanup();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
   test("connect expectRunning=true reconnects on an early onerror without a prior setAgentRunning (M4)", () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {

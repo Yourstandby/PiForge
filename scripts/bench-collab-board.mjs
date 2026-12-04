@@ -2,14 +2,13 @@
 /**
  * Collab Board 热路径基准：v1（第一版写法）vs v2（当前实现）。
  *
- * 两类实现都在同一个文件上跑同一批语义操作，数字可以直接对比：
- *   - v1：每次 post 都 appendFileSync（open/close 一手一脚），冷启动把整个
- *         文件读进来逐行 JSON.parse，read 用 filter + slice 扫全量；
- *   - v2：常开写句柄、倒读 64 KiB 块只解析尾部 500 行、seq 二分 + 提前 break。
+ * 每个场景跑 5 轮取中位数（单轮噪声在 Windows 上能差 30%），
+ * 另加两行「下限探针」，把 post 的成本拆成 系统调用 与 序列化 两块 ——
+ * 这样能看出还剩多少可压，而不是笼统地说「更快了」。
  *
- * 用法：node scripts/bench-collab-board.mjs [--entries 100000]
+ * 用法：node scripts/bench-collab-board.mjs [--entries 100000] [--posts 5000] [--reads 20000]
  */
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -24,6 +23,7 @@ const argOf = (name, fallback) => {
 const COLD_ENTRIES = argOf("--entries", 100_000);
 const POST_ROUNDS = argOf("--posts", 5_000);
 const READ_ROUNDS = argOf("--reads", 20_000);
+const ROUNDS = 5;
 
 const author = { id: "bench", name: "bench", role: "parent" };
 
@@ -38,7 +38,6 @@ class NaiveBoard {
   load() {
     if (this.loaded) return;
     this.loaded = true;
-    if (!readFileSync) return;
     let raw = "";
     try {
       raw = readFileSync(this.file, "utf8");
@@ -71,57 +70,74 @@ class NaiveBoard {
   }
   read(since, limit) {
     this.load();
-    return this.entries
-      .filter((entry) => entry.seq > since)
-      .slice(0, Math.min(BOARD_MAX_PAGE, limit));
+    return this.entries.filter((entry) => entry.seq > since).slice(0, Math.min(BOARD_MAX_PAGE, limit));
   }
 }
 
-function time(name, fn) {
+const fmt = (ms) => (ms >= 100 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(2)} ms`);
+const perOp = (ms, ops) => `${((ms * 1000) / ops).toFixed(2)} µs/次`;
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+};
+
+function timed(fn) {
   const started = performance.now();
-  const extra = fn();
-  return { name, ms: performance.now() - started, extra };
+  fn();
+  return performance.now() - started;
 }
 
-function fmt(ms) {
-  return ms >= 100 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(2)} ms`;
+async function medianOf(fn) {
+  const samples = [];
+  for (let round = 0; round < ROUNDS; round++) samples.push(await fn(round));
+  return median(samples);
 }
 
 const root = mkdtempSync(join(tmpdir(), "pi-bench-board-"));
 const rows = [];
 try {
-  // 1. 热路径写入：常开句柄 vs 每次 open/close。
   const writeRoot = join(root, "write");
   mkdirSync(writeRoot, { recursive: true });
-  const v2 = new CollabBoard({ sessionId: "bench", file: join(writeRoot, "v2.jsonl") });
-  const v1 = new NaiveBoard(join(writeRoot, "v1.jsonl"));
-  const postV2 = time("post", () => {
-    for (let i = 0; i < POST_ROUNDS; i++) {
-      v2.post({ author, kind: "note", text: `第 ${i} 条：lib/ansi.ts 已被占用` });
-    }
-  });
-  const postV1 = time("post", () => {
-    for (let i = 0; i < POST_ROUNDS; i++) v1.post(`第 ${i} 条：lib/ansi.ts 已被占用`);
-  });
-  v2.close();
+  const textOf = (i) => `第 ${i} 条：lib/ansi.ts 已被占用`;
 
-  // 2. 热路径读取：二分 + 提前 break vs filter 全量。
-  const readV2 = time("read", () => {
-    let sum = 0;
-    for (let i = 0; i < READ_ROUNDS; i++) {
-      sum += v2.read({ since: i % 600, limit: 20 }).entries.length;
-    }
-    return sum;
+  // 写入：每轮换新文件，避免把上一轮的数据算进本次加载。
+  const postV2 = await medianOf((round) => {
+    const board = new CollabBoard({ sessionId: "bench", file: join(writeRoot, `v2-${round}.jsonl`) });
+    const ms = timed(() => {
+      for (let i = 0; i < POST_ROUNDS; i++) board.post({ author, kind: "note", text: textOf(i) });
+    });
+    board.close();
+    return ms;
   });
-  const readV1 = time("read", () => {
-    let sum = 0;
-    for (let i = 0; i < READ_ROUNDS; i++) {
-      sum += v1.read(i % 600, 20).length;
-    }
-    return sum;
+  const postV1 = await medianOf((round) => {
+    const board = new NaiveBoard(join(writeRoot, `v1-${round}.jsonl`));
+    return timed(() => {
+      for (let i = 0; i < POST_ROUNDS; i++) board.post(textOf(i));
+    });
   });
 
-  // 3. 冷启动：COLD_ENTRIES 行的真实文件，只看解析尾部的收益。
+  // 读取：同一块预热好的黑板，翻页位置在 0..600 里滚动。
+  const readBoard = new CollabBoard({ sessionId: "bench", file: join(writeRoot, "read.jsonl") });
+  for (let i = 0; i < 800; i++) readBoard.post({ author, kind: "note", text: textOf(i) });
+  const naiveReadBoard = new NaiveBoard(join(writeRoot, "read-naive.jsonl"));
+  for (let i = 0; i < 800; i++) naiveReadBoard.post(textOf(i));
+
+  const readV2 = await medianOf(() =>
+    timed(() => {
+      let sum = 0;
+      for (let i = 0; i < READ_ROUNDS; i++) sum += readBoard.read({ since: i % 600, limit: 20 }).entries.length;
+      return sum;
+    }),
+  );
+  const readV1 = await medianOf(() =>
+    timed(() => {
+      let sum = 0;
+      for (let i = 0; i < READ_ROUNDS; i++) sum += naiveReadBoard.read(i % 600, 20).length;
+      return sum;
+    }),
+  );
+
+  // 冷启动：COLD_ENTRIES 行的真实文件，只看解析尾部的收益。
   const coldFile = join(writeRoot, "cold.jsonl");
   const lines = [];
   for (let i = 1; i <= COLD_ENTRIES; i++) {
@@ -137,47 +153,83 @@ try {
   }
   writeFileSync(coldFile, lines.join("\n") + "\n", "utf8");
   const coldBytes = readFileSync(coldFile).byteLength;
-  const coldV2 = time("load", () => {
+  let coldHead = 0;
+  const coldV2 = await medianOf(() => {
+    const started = performance.now();
     const board = new CollabBoard({ sessionId: "cold", file: coldFile });
-    const page = board.read({ since: 0, limit: 20 });
+    board.read({ since: 0, limit: 20 });
+    coldHead = board.head;
     board.close();
-    return page;
+    return performance.now() - started;
   });
-  const coldV1 = time("load", () => {
+  const coldV1 = await medianOf(() => {
     const board = new NaiveBoard(coldFile);
+    const started = performance.now();
     board.load();
-    return board.read(0, 20);
+    board.read(0, 20);
+    return performance.now() - started;
   });
-  const coldHeadV2 = coldV2.extra.head;
+
+  // 下限探针：把 post 拆成「系统调用」与「序列化」两块，看还剩多少可压。
+  const prebuilt = [];
+  for (let i = 0; i < POST_ROUNDS; i++) {
+    prebuilt.push(
+      JSON.stringify({ seq: i + 1, at: Date.now(), author, kind: "note", text: textOf(i) }) + "\n",
+    );
+  }
+  const syscallOnly = await medianOf((round) => {
+    const file = join(writeRoot, `probe-${round}.jsonl`);
+    const fd = openSync(file, "a");
+    try {
+      return timed(() => {
+        for (let i = 0; i < POST_ROUNDS; i++) writeSync(fd, prebuilt[i], null, "utf8");
+      });
+    } finally {
+      closeSync(fd);
+    }
+  });
+  const serializeOnly = await medianOf(() =>
+    timed(() => {
+      for (let i = 0; i < POST_ROUNDS; i++) {
+        JSON.stringify({ seq: i + 1, at: Date.now(), author, kind: "note", text: textOf(i) });
+      }
+    }),
+  );
 
   rows.push({
     metric: `写入 ${POST_ROUNDS} 条（热路径）`,
-    v1: `${fmt(postV1.ms)} · ${Math.round(POST_ROUNDS / (postV1.ms / 1000))} 条/s`,
-    v2: `${fmt(postV2.ms)} · ${Math.round(POST_ROUNDS / (postV2.ms / 1000))} 条/s`,
-    gain: `${(postV1.ms / postV2.ms).toFixed(2)}×`,
+    v1: `${fmt(postV1)} · ${Math.round(POST_ROUNDS / (postV1 / 1000))} 条/s`,
+    v2: `${fmt(postV2)} · ${Math.round(POST_ROUNDS / (postV2 / 1000))} 条/s`,
+    gain: `${(postV1 / postV2).toFixed(1)}×`,
   });
   rows.push({
     metric: `读取 ${READ_ROUNDS} 次 read(since,20)`,
-    v1: `${fmt(readV1.ms)} · ${((readV1.ms * 1000) / READ_ROUNDS).toFixed(2)} µs/次`,
-    v2: `${fmt(readV2.ms)} · ${((readV2.ms * 1000) / READ_ROUNDS).toFixed(2)} µs/次`,
-    gain: `${(readV1.ms / readV2.ms).toFixed(2)}×`,
+    v1: `${fmt(readV1)} · ${perOp(readV1, READ_ROUNDS)}`,
+    v2: `${fmt(readV2)} · ${perOp(readV2, READ_ROUNDS)}`,
+    gain: `${(readV1 / readV2).toFixed(1)}×`,
   });
   rows.push({
-    metric: `冷启动加载 ${COLD_ENTRIES.toLocaleString()} 行 / ${(coldBytes / 1048576).toFixed(1)} MB`,
-    v1: fmt(coldV1.ms),
-    v2: fmt(coldV2.ms),
-    gain: `${(coldV1.ms / coldV2.ms).toFixed(1)}×`,
+    metric: `冷启动 ${COLD_ENTRIES.toLocaleString()} 行 / ${(coldBytes / 1048576).toFixed(1)} MB`,
+    v1: fmt(coldV1),
+    v2: fmt(coldV2),
+    gain: `${(coldV1 / coldV2).toFixed(1)}×`,
   });
 
-  console.log("Collab Board 热路径基准（同一份数据、同样的调用语义）\n");
+  console.log(`Collab Board 热路径基准（每项 ${ROUNDS} 轮取中位数，同一份数据、同一批语义）\n`);
   const widths = [40, 30, 30, 8];
-  const header = ["场景", "v1 第一版", "v2 当前实现", "提升"];
-  console.log(header.map((cell, i) => cell.padEnd(widths[i])).join(""));
+  console.log(["场景", "v1 第一版", "v2 当前实现", "提升"].map((cell, i) => cell.padEnd(widths[i])).join(""));
   console.log(widths.map((width) => "-".repeat(width)).join(" "));
   for (const row of rows) {
     console.log([row.metric, row.v1, row.v2, row.gain].map((cell, i) => cell.padEnd(widths[i])).join(""));
   }
-  console.log(`\n冷启动 head 校验：${coldHeadV2}（应为 ${COLD_ENTRIES}）`);
+  console.log(`\n成本拆解（同一批 ${POST_ROUNDS} 条，仅作下限参考）`);
+  console.log(`  纯 writeSync（行已预构建）  ${fmt(syscallOnly)}`);
+  console.log(`  纯 JSON.stringify           ${fmt(serializeOnly)}`);
+  console.log(`  完整 post                   ${fmt(postV2)}`);
+  console.log(
+    `  → 系统调用占 ${((syscallOnly / postV2) * 100).toFixed(0)}%，序列化占 ${((serializeOnly / postV2) * 100).toFixed(0)}%`,
+  );
+  console.log(`\n冷启动 head 校验：${coldHead}（应为 ${COLD_ENTRIES}）`);
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

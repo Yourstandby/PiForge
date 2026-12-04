@@ -1076,6 +1076,106 @@ test("上一轮的 agent_end 还没收尾时，立即发送把消息提到队首
   await w.destroy();
 });
 
+test("abort 之后再排队：settled 依然会派发这条消息（不留死队列）", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const prompts: string[] = [];
+  const inner = makeStubInner({
+    isStreaming: true,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message) => {
+      prompts.push(message);
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  w.start();
+  const emit = (event: unknown) => {
+    const listener = emitInner as ((value: unknown) => void) | null;
+    assert.ok(listener);
+    listener(event);
+  };
+
+  // 用户终止这一轮：宿主会挂上「settled 时别抢跑」的标记。
+  await w.send({ type: "abort" });
+  const queued = (await w.send({ type: "follow_up", message: "after abort" })) as {
+    items: Array<{ message: string }>;
+  };
+  assert.equal(queued.items.length, 1);
+
+  emit({ type: "agent_end", messages: [] });
+  (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+  emit({ type: "agent_settled" });
+  await flushMicrotasks();
+
+  assert.deepEqual(prompts, ["after abort"], "终止时挂的标记不许把后来排的这条吞掉");
+  await w.destroy();
+});
+
+test("兜底重排撞上仍在流式只重新排队，空闲后照样派发（消息不晾死）", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    let emitInner: ((event: unknown) => void) | null = null;
+    const prompts: string[] = [];
+    let attempts = 0;
+    const inner = makeStubInner({
+      isStreaming: true,
+      sessionManager: {
+        getBranch: () => [],
+        getHeader: () => ({ cwd: "D:/project" }),
+      },
+      subscribe: (cb) => {
+        emitInner = cb;
+        return () => {};
+      },
+      prompt: async (message) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("Session is streaming");
+        prompts.push(message);
+      },
+    });
+    const w = new AgentSessionWrapper(inner);
+    w.onEvent(() => {});
+    w.start();
+    const emit = (event: unknown) => {
+      const listener = emitInner as ((value: unknown) => void) | null;
+      assert.ok(listener);
+      listener(event);
+    };
+
+    emit({ type: "agent_end", messages: [] });
+    const queued = (await w.send({ type: "follow_up", message: "keep me" })) as {
+      items: Array<{ message: string }>;
+    };
+    assert.equal(queued.items.length, 1);
+
+    (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+    emit({ type: "agent_settled" });
+    await flushMicrotasks();
+    // 这一次派发被宿主拒收：消息必须回到队列，并安排好兜底重排。
+    assert.deepEqual(prompts, []);
+
+    // 兜底重排到点时这一轮又跑起来了：只重新排队，不计失败次数、也不放弃。
+    (inner as unknown as { isStreaming: boolean }).isStreaming = true;
+    mock.timers.tick(AgentSessionWrapper.queuedDispatchRetryDelayMs);
+    assert.deepEqual(prompts, []);
+
+    (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+    mock.timers.tick(AgentSessionWrapper.maxQueuedDispatchRetryDelayMs);
+    await flushMicrotasks();
+
+    assert.deepEqual(prompts, ["keep me"], "空闲后兜底重排必须真的把这条发出去");
+    await w.destroy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test("agent_error reaches every listener even if an earlier listener throws", async () => {
   const events: unknown[] = [];
   const inner = makeStubInner({

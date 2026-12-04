@@ -165,6 +165,10 @@ export class AgentSessionWrapper {
    */
   private pendingUserEchoes: PendingUserEcho[] = [];
   private queuedDispatchRetries = 0;
+  /** 队列兜底重排的定时器（同一时刻只留一个）。 */
+  private queuedDispatchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 兜底重排的当前退避间隔（撞上「忙」就翻倍，真派发时复位）。 */
+  private queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
   /**
    * `agent_end` → `agent_settled` 之间不允许无限期挂起。
    * 正常情况下两个事件前后脚到达；只要 settled 丢失（扩展抛错、压缩卡住、
@@ -187,6 +191,9 @@ export class AgentSessionWrapper {
   private prewarm: PrewarmResult | null = null;
   /** 静默多久判定 settled 丢失。测试里会调小。 */
   static settleSilenceMs = 20_000;
+  /** 排队消息兜底重排的起始间隔与上限（撞上「忙」就指数退避）。 */
+  static queuedDispatchRetryDelayMs = 3_000;
+  static maxQueuedDispatchRetryDelayMs = 15_000;
   /**
    * 放弃一轮之后的「迟到事件」窗口截止时间。
    *
@@ -466,26 +473,56 @@ export class AgentSessionWrapper {
     this.scheduleQueuedDispatchRetry();
   }
 
-  /** 队列派发失败后的有限重试（最多 2 次，3s 一次），避免压住消息又不成死循环。 */
+  /**
+   * 队列兜底重排。
+   *
+   * 以前这里只认「失败次数」：撞上「还在跑 / 等 settled」也照样计次，连撞两次就
+   * 永久罢手 —— 排队的消息于是无限期停在队列里，界面上就是「发出去了，没有后续」。
+   * 现在两种情形分开算：
+   *   - 忙（还在跑 / 等收尾）不算失败，只重新排一次队等它空闲（指数退避）；
+   *   - 真的派发失败才计次（最多 2 次），避免压住消息又不成死循环。
+   */
   private scheduleQueuedDispatchRetry(): void {
+    if (this.queuedDispatchTimer) return;
     if (this.queuedDispatchRetries >= 2) return;
-    this.queuedDispatchRetries += 1;
     const timer = setTimeout(() => {
-      if (this.followUpQueue.snapshot().items.length === 0) return;
-      if (this.pendingAgentEnd) return;
+      this.queuedDispatchTimer = null;
+      if (!this._alive) return;
+      if (this.followUpQueue.snapshot().items.length === 0) {
+        this.queuedDispatchRetries = 0;
+        return;
+      }
       let streaming = true;
       try {
         streaming = this.inner.isStreaming;
       } catch {
         streaming = false;
       }
-      if (streaming) return;
+      if (streaming || this.pendingAgentEnd) {
+        this.queuedDispatchRetryDelayMs = Math.min(
+          AgentSessionWrapper.maxQueuedDispatchRetryDelayMs,
+          this.queuedDispatchRetryDelayMs * 2,
+        );
+        this.scheduleQueuedDispatchRetry();
+        return;
+      }
+      this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
+      this.queuedDispatchRetries += 1;
       this.dispatchNextFollowUp(null);
-    }, 3000);
+    }, this.queuedDispatchRetryDelayMs);
     (timer as { unref?: () => void }).unref?.();
+    this.queuedDispatchTimer = timer;
+  }
+
+  private clearQueuedDispatchRetry(): void {
+    if (!this.queuedDispatchTimer) return;
+    clearTimeout(this.queuedDispatchTimer);
+    this.queuedDispatchTimer = null;
   }
 
   private dispatchNextFollowUp(completedEvent: AgentEvent | null): FollowUpQueueSnapshot {
+    // 真的派发了：兜底重排的定时器必须收掉，否则它稍后再跑一遍会重复开轮。
+    this.clearQueuedDispatchRetry();
     const claimed = this.followUpQueue.shift();
     // 上一轮的 agent_end 必须先进前端，再开下一轮。
     // 以前只在「队列为空」时才 emit，于是一旦队列非空，agent_end 就永久丢失：
@@ -614,6 +651,9 @@ export class AgentSessionWrapper {
     if (this.suppressQueuedDispatchOnSettled) {
       this.suppressQueuedDispatchOnSettled = false;
       if (completedEvent) this.emitEvent(completedEvent);
+      // 「自己 abort 的那一轮收尾时不抢跑」仍然成立，但队列不能因此搁浅：
+      // 还有排队消息就交给兜底重排，等这一轮彻底安静下来再派发。
+      if (this.followUpQueue.snapshot().items.length > 0) this.scheduleQueuedDispatchRetry();
       return;
     }
 
@@ -1135,6 +1175,11 @@ export class AgentSessionWrapper {
           images: followImages?.length ? followImages : undefined,
           createdAt: Date.now(),
         });
+        // 用户既然又排了一条，就说明这一轮之后还要继续：abort 留下的
+        // 「settled 时别派发」标记必须清掉，否则这条永远等不到派发。
+        this.suppressQueuedDispatchOnSettled = false;
+        this.queuedDispatchRetries = 0;
+        this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
         this.emitFollowUpQueue(snapshot);
 
         // The renderer can still think a run is active while its final SSE
@@ -1344,6 +1389,7 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     this.stopSettleWatchdog();
+    this.clearQueuedDispatchRetry();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     // Unsubscribe BEFORE aborting. abort() emits terminal events (agent_end,
     // agent_error, …) as it tears down the loop; with the SSE listener still

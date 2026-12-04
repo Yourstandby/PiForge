@@ -51,6 +51,7 @@ import {
   type ProgressState,
 } from "./progress-guard.ts";
 import { resolveChildSessionDir } from "./session-isolation.ts";
+import { bindBoardScope } from "./board-scope.ts";
 
 const MAX_RUNNING = 4;
 const MAX_FINISHED = 20;
@@ -422,6 +423,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       tools: grants.tools,
     });
     record.session = session;
+    /**
+     * 黑板接线：子会话的写入落到**父会话**那块黑板上，作者身份保留自己的名字。
+     * 少了这一行，四个并行子 agent 会各写一份自己的黑板 —— 看着在协作，其实互相瞎。
+     */
+    bindBoardScope(sessionManager.getSessionId(), {
+      root: input.parentSessionId,
+      role: "subagent",
+      name: input.name,
+    });
 
     /**
      * 进度上报的进程内节流（300ms）：跨机还有 dispatcher 的 2 秒节流，

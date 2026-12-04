@@ -15,7 +15,7 @@
  *   4. **环形缓冲**。内存只留最近 BOARD_MAX_ENTRIES 条，超出用 `start` 游标推进，
  *      死区攒到 512 条且超过一半时才整体 slice —— 摊还 O(1)，不是每条 splice。
  */
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   BOARD_KINDS,
@@ -210,8 +210,8 @@ export class CollabBoard {
       throw new BoardError(`failed to serialize board entry: ${String(error)}`);
     }
     try {
-      const buffer = Buffer.from(line, "utf8");
-      writeSync(this.appendFd(), buffer, 0, buffer.length);
+      // 直接写字符串：省掉每条记录的 Buffer 分配（writeSync 内部本就按 UTF-8 编码）。
+      writeSync(this.appendFd(), line, null, "utf8");
     } catch (error) {
       // 写盘失败不能把 seq 吞掉：退回去，让调用方看见失败。
       this.nextSeq--;
@@ -325,7 +325,9 @@ export class CollabBoard {
         this.start = 0;
       }
     }
-    for (const listener of [...this.listeners]) {
+    // 没有任何订阅者时（最常见）直接返回：不为空集合每写一条就拷一次数组。
+    if (this.listeners.size === 0) return;
+    for (const listener of this.listeners) {
       try {
         listener(entry);
       } catch {
@@ -355,7 +357,7 @@ export class CollabBoard {
   private ensureLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
-    if (!existsSync(this.file)) return;
+    // 不做 existsSync 预检：白多一次 stat，open 失败在外层统一兜住。
     let tail: { text: string; reachedStart: boolean } | null = null;
     try {
       tail = this.readTail();
@@ -367,8 +369,7 @@ export class CollabBoard {
     // 否则下一次 post 会直接接在它后面，把**新记录**写坏。
     if (!tail.text.endsWith("\n")) {
       try {
-        const patch = Buffer.from("\n", "utf8");
-        writeSync(this.appendFd(), patch, 0, patch.length);
+        writeSync(this.appendFd(), "\n", null, "utf8");
       } catch {
         // 补不上也不阻塞读取：代价只是下一次写入丢一条。
       }
