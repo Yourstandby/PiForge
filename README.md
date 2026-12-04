@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
 
-v0.12.5 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.13.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -81,17 +81,18 @@ The main agent writes code; sub-agents only read and research, each with an isol
 
 ---
 
-## Latest release v0.12.5
+## Latest release v0.13.0
 
-Theme: **Pi core moves 1.6.0 → 1.7.0, and the one breaking change it brings — a single "cache miss notices" switch becoming four separate notices — is followed through the settings UI.**
+Theme: **the workbench itself gets lighter and harder to ship broken — 143 MB off the install, the file tree's first expand from 2365 ms to 11 ms, and the packaged `app.asar` verified file by file so a corrupt build can no longer look green in CI.**
 
-- **Pi core 1.7.0** (`pi-ai` / `pi-coding-agent` / `pi-mcp`, pinned together), still reached through the single `sdk-adapter.ts` seam.
-- **Settings → Display now has four notice switches** (cache misses / cache warming / compaction costs / reasoning drops); a client still sending the old single field is migrated to all four, exactly as upstream does.
-- **Windows: bash children no longer outlive the app** — closing the console or a terminal tab handles `SIGHUP` and waits for `taskkill`, and `Ctrl+Break` shuts down cleanly. The bash tool also finds Git for Windows outside Program Files instead of using the WSL launcher.
-- **Fewer stalls, more automatic retries**: incomplete lines are no longer rescanned per chunk (messages with images, multi-MB MCP events), MCP servers echoing string request IDs stop timing out, and more transient provider failures are retried.
-- **`models.json` typos surface as diagnostics**, huge sessions (~120k entries since the last compaction) load again, and the bash tool says why truncated output could not be saved.
+- **Install size 600 MB → 457 MB (−24%)**: Electron locales 55 → 2, the README-only 16 MB `pi.gif` dropped from the static export, `.d.ts` / sourcemaps / changelogs / `@types` pruned from `standalone/node_modules`, `compression: maximum`.
+- **File tree first expand 2365 ms → 11 ms** (a several-thousand-entry directory 632 ms → 17 ms): `/api/files` stops instantiating the whole Pi SDK on first hit, roots caching goes 5 s → 30 s with parallel `realpath`, and `list` uses one `readdir(withFileTypes)` instead of a `stat` per entry. The tree also refreshes itself when an agent turn ends.
+- **ANSI rendering 1.9× faster**: one linear scan instead of regex + `split/map/join` per call, 4 MB log 250–272 ms → 118–136 ms, differential-tested against the old implementation.
+- **A corrupt `app.asar` cannot ship again**: `smoke-packaged-layout` now verifies the archive entry by entry (SHA256, path allow-list, real PNG/ICO/ICNS magic), `build/icon.png` leaves the Windows/macOS archive, and every packaging entry point takes a lock on `release/`.
+- **Agent streams can no longer go permanently silent**, queued **"send now"** responds again, and the **branch panel** closes on outside click, `Esc` or a selection.
+- **The rpi second runtime is gone** — `pi` (the in-process SDK) is the only base again.
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.12.5.md](./docs/releases/v0.12.5.md)
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.13.0.md](./docs/releases/v0.13.0.md)
 
 ---
 

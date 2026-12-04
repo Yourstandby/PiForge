@@ -43,7 +43,7 @@
 
 Windows 安装包当前未代码签名，Release Notes 必须披露 SmartScreen 提示。GitHub Actions 打的 macOS 包同样未签名、未公证，Release Notes 必须披露 Gatekeeper 提示。Linux 的 `.deb` 安装包通过 electron-updater 的 `DebUpdater` 自动更新：应用内下载新 `.deb` 后经 `dpkg -i` 或 `apt --allow-unauthenticated` 安装，安装时需要 root 授权提示。下载完整性由 `latest-linux.yml` 的 SHA512 校验（与 Windows NSIS 相同），但 `.deb` 本身未做 debsig，系统包管理器不会再验包签名。自动更新依赖 Release 资产中的 `latest-linux.yml`，漏传则 Linux 端收不到更新。Release Notes 必须披露未签名 deb 与 root 安装。
 
-截至 2026-11-29：最新桌面 GitHub Release 是 [`v0.12.5`](https://github.com/Yourstandby/PiForge/releases/tag/v0.12.5)（Pi 核心 1.7.0，上一个公开版本为 `v0.12.4`），包含 Windows NSIS（`PiForge-Setup-0.12.5.exe`，157.01 MB）+ ZIP、macOS Universal DMG（289.06 MB）+ ZIP、Linux `amd64` deb（148.03 MB）及三份 `latest*.yml`（version 均为 0.12.5，各带 88 字符 SHA512），共 12 个资产 + `SHA256SUMS.txt`，tag `v0.12.5` 指向 squash 合并提交 `8554e49`（PR #75）。`v0.11.3` / `v0.11.4` 只在本地打过 tag、从未推送，其内容合并进 `v0.12.0` 发布；发布前务必确认本地未推送的旧 tag 不会连带推送。Issue / PR 约定见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+截至 2026-12-04：最新桌面 GitHub Release 是 [`v0.13.0`](https://github.com/Yourstandby/PiForge/releases/tag/v0.13.0)（Pi 核心 1.7.0，上一个公开版本为 `v0.12.5`），资产由 tag 触发的 `desktop-packages.yml` 生成（Windows NSIS + ZIP、macOS Universal DMG + ZIP、Linux `amd64` deb，三份 `latest*.yml` 的 version 均为 0.13.0，共 12 个资产 + `SHA256SUMS.txt`）。发布后请回填各产物体积与 tag 指向的提交。`v0.11.3` / `v0.11.4` 只在本地打过 tag、从未推送，其内容合并进 `v0.12.0` 发布；发布前务必确认本地未推送的旧 tag 不会连带推送。Issue / PR 约定见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
 ## npm Release
 

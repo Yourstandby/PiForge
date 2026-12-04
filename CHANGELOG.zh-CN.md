@@ -5,11 +5,20 @@
 迁移条目按「改了什么 / 默认行为变没变 / 开关怎么用」组织。详细数据见 `docs/measurements/`
 （三个口径：记录型 provider、真实 deepseek 会话、重复场景 A/B，三者不要混读）。
 
-## Unreleased
+## v0.13.0 — 装得更轻、文件树更快，坏包发不出去
 
 ### 改了什么
 
 - **彻底移除 rpi（Rust 核心）底座。** 它原本是设置里一个可选的第二底座：两份模型目录永远对不齐（每次选模型都只得到 `unknown model`），rpi 会话在侧栏里显示 `Session not found`，每场会话多一条子进程也不划算。删掉的东西：`agent-host/rpi-*`、`agent-host/runtimes/rpi-*` 与整个 `runtimes/` 抽象、`/api/rpi/**`、`/api/runtimes`、换基座转交（`session.handoff`、`lib/session-handoff`）、`lib/rpi-session-index`、`lib/session-reader` 里的 rpi 索引合并、`desktop-settings` 的 `agentRuntime`、打包里的 rpi/runtime-bridge `extraResources`、`scripts/build-rpi.mjs`、`scripts/build-rust-bridge.mjs` 与 `rust-bridge` crate。`pi`（进程内 SDK）重新成为唯一底座，与引入开关之前完全一致；用户可见的默认行为没有变化。
+
+- **安装体积 600 MB → 457 MB（−143 MB，−24%）**，`release/win-unpacked` 实测：Electron locales 55 → 2（`en-US` / `zh-CN`，省 47 MB）、只被 README 引用的 16 MB `pi.gif` 不进静态产物、`standalone/node_modules` 去掉 `.d.ts` / sourcemap / changelog / `@types`（190 MB → 108 MB）、`compression: maximum`。`lib/electron-builder-config.test.mjs` 对这四条下了断言。
+- **ANSI 渲染快 1.9 倍**：`lib/ansi.ts` 改成单次线性扫描 —— `normalizeTerminalText` 不再用正则加 `split/map/join`，`parseAnsi` 不再每遇一个 ESC 就 `exec` 一次 CSI 正则。4 MB 合成日志 250–272 ms → 118–136 ms，与旧实现 9 万次对拍零语义差异。
+- **文件树第一次展开 2365 ms → 11 ms**（几千项目录 632 ms → 17 ms）：`/api/files` 首请求不再经 `allowed-roots.ts` 实例化整个 Pi SDK（新增 `agent-dir.ts` / `session-cwds.ts` 改读 session header，冷启动 1285 ms → 14 ms），roots 缓存 TTL 5 秒 → 30 秒且 `realpath` 并行，`list` 用一次 `readdir(withFileTypes)` 取代逐条目 `stat`。配套 host 预热、5 秒目录缓存、idle 预取一级子目录与展开骨架。
+- **Agent 一轮结束后文件树自己刷新**，刚写出的文件不必再手动重新加载。
+- **Agent 流不会再永久静默**：写帧失败时之前只摘订阅、静默返回，而水位已推进过那条消息；客户端又因 `hostSubscriptionId` 非空永不重建订阅。现在投递失败会抛错，`session-events` 只在 `deliver` 成功后才推进水位，`agent.keepAlive` 回传 `streamSeq` / `lastDeliveredSeq` / `running`，客户端每 10 秒体检一次并在 host 流跑在前面时带显式 `fromSeq` 重建（15 秒冷却去抖）。`lib/agent-subscription-health.ts` 以 5 个用例覆盖该判定。
+- **队列里的「立即发送」恢复响应**：`draggable` 的行让行内小图标按钮上 1–2 px 抖动就触发 `dragstart`，浏览器随即取消 `click`；现在按 pointerdown 落点武装（按钮/输入框不武装）。`handleExpediteFollowUp` 改为抛错而不是静默返回，`expedite_follow_up` 在宿主回滚时把消息提到队首而不是丢下不管。
+- **分支面板能收起了**：捕获阶段 `pointerdown` 点外面、`Esc`、选中或蒸馏分支都会收起；两个标题按钮补 `aria-expanded`；`components/branch-navigator.surface.test.ts` 钉死四条退出路径。
+- **仓库侧新增（不进安装包）**：`pi-extensions/bg-task`（纯 Pi 扩展形态的后台任务 —— 只读 4 路并行，写文件任务进独立 worktree 串行合并，完成只回流一行约 18 token）与 `collab-fabric`（共享内存 36 字节指针的 A→B→A 闭环 + UDP 名称发现，纯 std Rust）。
 
 
 - **`smoke-packaged-layout` 现在连 `resources/app.asar` 本体一起验**，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 `package.json` 能解析且它的 `main` 在归档里真的存在。
@@ -17,7 +26,6 @@
 - **Windows / macOS 的 asar 不再放 `build/icon.png`**（只有 Linux 通过 `linux.files` 加回来，`electron/app-icon.ts` 在 linux 才读 png）；win 读 `icon.ico`、mac 读 `icon.icns`。
 - **asar 校验加了两条**：路径只允许 `package.json` / `build/` / `electron/`（平台 `files` 只写否定项时 electron-builder 会 prepend `**/*`，整个仓库被塞进 asar，实测 2.4 GB）；`build/icon.*` 必须带真的 PNG/ICO/ICNS 魔数。
 - **所有打包入口都经 `scripts/build-installer.mjs`**（`pack` / `pack:mac` / `dist` / `dist:mac`）：它对 `release/` 上互斥锁，并先清掉上次的 unpacked 目录 —— 两个构建不能再同时写同一个 `app.asar`。
-- **`build:rpi` 自己找源码**：`$PI_RPI_SOURCE` → `../pi-rust` → 兄弟目录（含下一层）里任何带 `crates/rpi-cli/Cargo.toml` 的目录。
 
 ### 为什么
 

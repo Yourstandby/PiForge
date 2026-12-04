@@ -1,6 +1,6 @@
 {
   "name": "piforge",
-  "version": "0.12.5",
+  "version": "0.13.0",
   "description": "PiForge — multi-session desktop workbench for the Pi coding agent: built-in browser, terminal, Git panel and plan mode.",
   "license": "MIT",
   "author": "PiForge",
