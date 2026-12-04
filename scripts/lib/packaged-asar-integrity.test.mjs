@@ -171,3 +171,40 @@ test("truncated archive header fails without throwing", (t) => {
   assert.equal(result.ok, false);
   assert.match(result.problems.join("\n"), /asar/);
 });
+
+/**
+ * 端点加密（`%TSD-Header-###%` 前缀）后的 icon.png 长度稳定、哈希自洽，
+ * 但 Electron 解不出来。这种包必须红，否则窗口图标静默变默认图标。
+ */
+test("an encrypted icon.png is rejected even when hashes match", (t) => {
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("payload"),
+  ]);
+  const stamped = Buffer.concat([Buffer.from("%TSD-Header-###%"), Buffer.alloc(64), png]);
+  const result = checkPackagedAsarIntegrity(
+    writeAsar(t, buildAsar([...goodEntries(), ["build/icon.png", stamped]])),
+  );
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.details.notImages, ["build/icon.png"]);
+  assert.match(result.problems.join("\n"), /build\/icon\.png 不是有效图像/);
+});
+
+test("a clean icon.png passes the image-magic check", (t) => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+  const result = checkPackagedAsarIntegrity(
+    writeAsar(t, buildAsar([...goodEntries(), ["build/icon.png", png]])),
+  );
+  assert.equal(result.ok, true, result.problems.join("\n"));
+  assert.deepEqual(result.details.notImages, []);
+});
+
+test("repo paths leaking into the archive are reported", (t) => {
+  // electron-builder 平台 `files` 只写否定项时会 prepend `**/*`，整个仓库进包
+  // （实测 2.4 GB）——长度/哈希都自洽，只有路径集合能看出来。
+  const entries = [...goodEntries(), [".next/standalone/server.js", "leaked"]];
+  const result = checkPackagedAsarIntegrity(writeAsar(t, buildAsar(entries)));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.details.unexpected, [".next/standalone/server.js"]);
+  assert.match(result.problems.join("\n"), /混进了不该进包的路径/);
+});

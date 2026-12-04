@@ -80,17 +80,33 @@ if (!packagedOutput) {
 const hostEntry = join(packagedOutput.standaloneDir, "agent-host", "index.js");
 const hostServer = join(packagedOutput.standaloneDir, "agent-host", "agent-host", "index.js");
 const hostPackage = join(packagedOutput.standaloneDir, "agent-host", "package.json");
-const piSdk = join(packagedOutput.standaloneDir, "node_modules", "@earendil-works", "pi-coding-agent", "package.json");
+/**
+ * Host 本体：esbuild 单文件 bundle（Pi SDK / pi-mcp / typebox 全内联）。
+ *
+ * 这里**不再**断言 `node_modules/@earendil-works/pi-coding-agent/package.json`：
+ * `scripts/prune-standalone-modules.mjs` 的白名单只留“按路径读文件”的几项
+ * （quickjs-wasi/quickjs.wasm、pi-tui/native、sharp），SDK 整棵是死重。
+ * SDK 在打包版里能不能用，下面真跑一遍 Extension UI Bridge 才是判据。
+ */
+const hostBundle = join(packagedOutput.standaloneDir, "agent-host", "host.mjs");
+const prunedSdk = join(packagedOutput.standaloneDir, "node_modules", "@earendil-works", "pi-coding-agent");
 for (const [label, file] of [
   ["agent-host entry", hostEntry],
   ["agent-host server", hostServer],
   ["agent-host package.json", hostPackage],
-  ["pi SDK runtime", piSdk],
+  ["agent-host bundle (host.mjs)", hostBundle],
 ]) {
   if (!existsSync(file)) {
     console.error(`smoke-packaged-standalone: missing ${label}: ${file}`);
     process.exit(1);
   }
+}
+if (existsSync(prunedSdk)) {
+  console.error(
+    `smoke-packaged-standalone: Pi SDK 整棵又进了包：${prunedSdk}\n` +
+      "  pruned 白名单只应保留 quickjs-wasi/quickjs.wasm、pi-tui/native、sharp（见 scripts/prune-standalone-modules.mjs）",
+  );
+  process.exit(1);
 }
 console.log("smoke-packaged-standalone: agent-host runtime present");
 

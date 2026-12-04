@@ -11,10 +11,16 @@
 
 - **`smoke-packaged-layout` 现在连 `resources/app.asar` 本体一起验**，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 `package.json` 能解析且它的 `main` 在归档里真的存在。
 - 新增 `scripts/lib/packaged-asar-integrity.mjs`（带 11 个 `node --test` 用例），PASS 行会打印校验了多少个文件。
+- **Windows / macOS 的 asar 不再放 `build/icon.png`**（只有 Linux 通过 `linux.files` 加回来，`electron/app-icon.ts` 在 linux 才读 png）；win 读 `icon.ico`、mac 读 `icon.icns`。
+- **asar 校验加了两条**：路径只允许 `package.json` / `build/` / `electron/`（平台 `files` 只写否定项时 electron-builder 会 prepend `**/*`，整个仓库被塞进 asar，实测 2.4 GB）；`build/icon.*` 必须带真的 PNG/ICO/ICNS 魔数。
+- **所有打包入口都经 `scripts/build-installer.mjs`**（`pack` / `pack:mac` / `dist` / `dist:mac`）：它对 `release/` 上互斥锁，并先清掉上次的 unpacked 目录 —— 两个构建不能再同时写同一个 `app.asar`。
+- **`build:rpi` 自己找源码**：`$PI_RPI_SOURCE` → `../pi-rust` → 兄弟目录（含下一层）里任何带 `crates/rpi-cli/Cargo.toml` 的目录。
 
 ### 为什么
 
-2026-12-01 打出来一个坏包：68 个文件里 66 个 SHA256 与归档头对不上，长度却全对（数据区整体错位 22204 字节）。Electron 于是读到垃圾 `package.json`，**在 `main.js` 跑第一行之前就退出** —— 双击没反应、不弹窗、`logs/main.log` 一个字不写、Windows 事件日志也干净。布局冒烟当时全绿，所以 CI 看不出坏。清掉 `release/win-unpacked` 重打即恢复；最可能的诱因是 `electron-builder` 被打断、或两个构建同时往同一个 `release/win-unpacked` 写。
+2026-12-01 打出来一个坏包：68 个文件里 66 个 SHA256 与归档头对不上，长度却全对（数据区整体错位 22204 字节）。Electron 于是读到垃圾 `package.json`，**在 `main.js` 跑第一行之前就退出** —— 双击没反应、不弹窗、`logs/main.log` 一个字不写、Windows 事件日志也干净。布局冒烟当时全绿，所以 CI 看不出坏。
+
+真凶是构建机上的端点保护驱动：它会在写盘 **10–20 秒后异步**把大 `.png` 原地加密（`%TSD-Header-###%` 头、按 4096 对齐）。而 `app.asar` 是「先 crawl/stat、后读内容」——`build/icon.png` 恰好在这两步之间长胖 4480 字节，后面的条目整体错位（与 22204 字节那次同一类）。操作系统加密的文件没法在构建侧“修好”，所以 png 干脆不进 Windows/macOS 的归档；同时校验再加一条：图标必须是真图像，而不是长度稳定的密文。
 
 ## v0.12.5 — Pi 核心升到 1.7.0，接住它拆开的通知开关
 

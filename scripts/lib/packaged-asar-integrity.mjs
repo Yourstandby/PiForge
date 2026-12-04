@@ -23,6 +23,26 @@ import path from "node:path";
 /** asar 归档文件名（electron-builder `asar: true` 的产物）。 */
 export const APP_ASAR_FILENAME = "app.asar";
 
+/**
+ * 归档里的品牌图标必须是**真图像**，不能是端点加密后的密文。
+ *
+ * 本机端点保护会在写盘若干秒后把大 `.png` 原地加密（加 `%TSD-Header-###%` 头），
+ * 这种文件如果整块进了归档，哈希是自洽的（写头的时候读到的已经是密文），
+ * 长度校验也全过，但运行时 `nativeImage` 解不出来 —— 窗口图标静默变默认。
+ * 所以这里额外看魔数。
+ */
+const IMAGE_MAGIC = {
+  "build/icon.png": [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+  "build/icon.ico": [Buffer.from([0x00, 0x00, 0x01, 0x00])],
+  "build/icon.icns": [Buffer.from("icns", "latin1")],
+};
+
+function looksLikeImage(file, content) {
+  const magics = IMAGE_MAGIC[file];
+  if (!magics) return true;
+  return magics.some((magic) => content.length >= magic.length && content.subarray(0, magic.length).equals(magic));
+}
+
 /** 目标平台之间只有这一处分叉：macOS 在 `Contents/Resources`，见 smoke-target.mjs。 */
 export function appAsarPathFor(resourcesDir) {
   return path.join(resourcesDir, APP_ASAR_FILENAME);
@@ -101,6 +121,8 @@ function sha256(buffer) {
  *     skipped: string[],
  *     mismatched: string[],
  *     outOfBounds: string[],
+ *     notImages: string[],
+ *     unexpected: string[],
  *     packageJson: "ok" | "missing" | "broken",
  *     mainEntry: string | null,
  *   },
@@ -114,6 +136,8 @@ export function checkPackagedAsarIntegrity(asarPath) {
     skipped: [],
     mismatched: [],
     outOfBounds: [],
+    notImages: [],
+    unexpected: [],
     packageJson: "missing",
     mainEntry: null,
   };
@@ -201,9 +225,24 @@ export function checkPackagedAsarIntegrity(asarPath) {
       }
     } catch {
       details.packageJson = "broken";
-      const head = pkg.subarray(0, 40).toString("utf8").replace(/\s+/g, " ");
+      const head = pkg.subarray(0, 40).toString("utf8").replace(/s+/g, " ");
       problems.push(`app.asar 的 package.json 不是合法 JSON（开头是 "${head}…"）：Electron 会在 main.js 之前退出`);
     }
+  }
+
+  // 归档里只应该有 package.json + 图标 + 编译后的 electron/。
+  // 快照校验：electron-builder 的平台 `files` 只写否定项时会 prepend `**/*`，
+  // 整个仓库（.next / tmp / node_modules …）都被塞进 asar（实测 2.4 GB）。
+  // 那一步长度/哈希都自洽，只有“哪些路径进去了”能看出来。
+  for (const [file] of entries) {
+    if (file === "package.json" || file.startsWith("build/") || file.startsWith("electron/")) continue;
+    details.unexpected.push(file);
+  }
+  if (details.unexpected.length > 0) {
+    problems.push(
+      `app.asar 里混进了不该进包的路径（例如 ${details.unexpected[0]}，共 ${details.unexpected.length} 个）` +
+        "：检查 electron-builder.yml 的 files / 平台 files（只有否定项会 prepend **/*）",
+    );
   }
 
   if (details.outOfBounds.length > 0) {
@@ -217,6 +256,16 @@ export function checkPackagedAsarIntegrity(asarPath) {
     problems.push(
       `app.asar 有 ${details.mismatched.length}/${checked} 个文件的 SHA256 与归档头不一致（例如 ${details.mismatched[0]}）` +
         "：内容被改写过，表现为双击没反应/闪退且不写 logs/main.log",
+    );
+  }
+  // 图标是唯一"哈希自洽也不等于可用"的条目：端点加密后的密文长度稳定，
+  // 但 nativeImage 解不出来（窗口图标静默回落默认图标）。
+  for (const [file, content] of contents) {
+    if (looksLikeImage(file, content)) continue;
+    details.notImages.push(file);
+    problems.push(
+      `app.asar 的 ${file} 不是有效图像（开头是 "${content.subarray(0, 16).toString("latin1").replace(/[\x00-\x1f\x7f-\uffff]/g, ".")}"）` +
+        "：多半是端点加密把它改成了密文，重跑 npm run icons 后重打；Windows/macOS 的 asar 不该带 build/icon.png",
     );
   }
 

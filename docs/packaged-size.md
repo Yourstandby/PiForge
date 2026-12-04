@@ -49,9 +49,12 @@ Electron 本体（exe 239 MB + 运行时 DLL/数据 ~60 MB）就已经 ≈ 300 M
 基线没留安装包产物，按 357→140.5 MB（39%）的压缩比估算：未裁剪时约 165 MB，
 即这次裁掉的是安装包体积的约 **39%**；要精确基线得再完整构建一次未裁剪版本。
 
-验证结果：`smoke-packaged-layout: PASS`（app.asar 68 个文件 SHA256 全过、静态直出资源齐全、
+验证结果：`smoke-packaged-layout: PASS`（app.asar 67 个文件 SHA256 全过、静态直出资源齐全、
 `quickjs-wasi/quickjs.wasm` 在、`next` 已缺席）；副本里的 Host 能启动到 listen，
 说明裁剪没有砍到运行期需要的东西。
+
+> 文件数从 68 变 67：`build/icon.png` 不再进 Windows/macOS 的 asar（构建机的端点加密会在
+> asar crawl/读取之间把它原地加密，见 `electron-builder.yml` 的 `files` 注释）。
 
 `@earendil-works/pi-tui/native` 里其它平台的 prebuild 只有 260 KB，不值得为它写平台分支。
 

@@ -48,9 +48,20 @@ test("packaging and release scripts call build:static + build:standalone", () =>
     assert.match(pkg.scripts[script], /^npm run build:static && npm run build:standalone &&/);
     assert.match(pkg.scripts[script], /scripts\/smoke-packaged-static\.mjs/);
   }
+  // 所有打包入口都必须走 scripts/build-installer.mjs：它负责 NSIS Job Object 补丁、
+  // 打包锁（防两个 electron-builder 同时写 release/ 把 app.asar 写坏）和清掉上次的
+  // unpacked 产物。直接 `npx electron-builder` 会绕过这三件事。
+  for (const scriptName of ["pack", "pack:mac", "dist", "dist:mac"]) {
+    assert.match(
+      pkg.scripts[scriptName],
+      /node scripts\/build-installer\.mjs/,
+      `scripts.${scriptName} 必须经 scripts/build-installer.mjs 调 electron-builder（打包锁 + 清产物）`
+    );
+    assert.doesNotMatch(pkg.scripts[scriptName], /npx electron-builder/);
+  }
   assert.match(
     pkg.scripts.pack,
-    /electron-builder.+&& node scripts\/smoke-packaged-static\.mjs/
+    /build-installer\.mjs --dir && node scripts\/smoke-packaged-layout\.mjs && node scripts\/smoke-packaged-static\.mjs/
   );
   // dist uses the NSIS launcher (preloads the Windows Job Object workaround)
   // and still finishes with the packaged smoke.
@@ -59,8 +70,8 @@ test("packaging and release scripts call build:static + build:standalone", () =>
   // 跑过，于是 v0.9.2 起的 bundle 扩展回归在 Windows / Linux 上一直是绿的。
   assert.match(pkg.scripts.dist, /&& node scripts\/smoke-packaged-standalone\.mjs$/);
   assert.match(pkg.scripts.pack, /&& node scripts\/smoke-packaged-standalone\.mjs$/);
-  assert.match(pkg.scripts["pack:mac"], /electron-builder --mac --universal --dir/);
-  assert.match(pkg.scripts["dist:mac"], /electron-builder --mac --universal --publish never/);
+  assert.match(pkg.scripts["pack:mac"], /build-installer\.mjs --mac --universal --dir/);
+  assert.match(pkg.scripts["dist:mac"], /build-installer\.mjs --mac --universal/);
   for (const scriptName of ["pack:mac", "dist:mac"]) {
     assert.match(pkg.scripts[scriptName], /&& node scripts\/smoke-packaged-standalone\.mjs$/);
   }
