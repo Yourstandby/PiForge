@@ -4,7 +4,7 @@
  *
  * 只读源文件（谁的文件谁负责），只在目标基座自己的目录里写新文件。
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "./agent-dir.ts";
 import { encodeSessionDirName } from "./agent-sessions.ts";
@@ -14,6 +14,7 @@ import {
   handoffFileName,
   newHandoffSessionId,
   renderHandoffSessionJsonl,
+  type HandoffRecord,
   type HandoffTurn,
 } from "../lib/session-handoff.ts";
 
@@ -89,6 +90,26 @@ export function readHandoffSource(path: string): HandoffTurn[] {
     pushTurn(turns, String(message.role ?? ""), message.content);
   }
   return turns;
+}
+
+/**
+ * 读回一场会话的转交记录（没有就是 null）。
+ *
+ * 界面据此在会话上标一句「由 X 转交 · 保留 N 段」：没有这个标记，
+ * 用户切过去只看到一段眼熟的历史，不知道它是复制出来的、也不知道裁过。
+ */
+export function readHandoffRecord(agentDir: string, sessionId: string): HandoffRecord | null {
+  if (!sessionId.trim()) return null;
+  const path = join(agentDir, "handoffs", sessionId + ".record.json");
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as HandoffRecord;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.toSessionId !== sessionId) return null;
+    return parsed;
+  } catch {
+    return null; // 半写入 / 损坏：当作没有标记，不影响会话本身
+  }
 }
 
 export interface CreateHandoffOptions {

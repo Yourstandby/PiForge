@@ -14,6 +14,7 @@ import { getRpiSessionIndex, readRpiSessionInfoCached } from "../../../../../lib
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { RPI_CREATE_CALL_TIMEOUT_MS } from "../../../../../contract/rpi-deadlines.ts";
+import { readHandoffRecord } from "../../../../../agent-host/session-handoff.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,22 @@ async function resolveSourcePath(sessionId: string): Promise<string | null> {
     if (info?.id === sessionId) return ref.path;
   }
   return resolveSessionPath(sessionId).catch(() => null);
+}
+
+/** GET：这场会话是不是转交来的（界面据此显示标记）。 */
+export async function GET(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const requestId = getRequestId(req);
+  try {
+    const record = readHandoffRecord(getAgentDir(), id);
+    return NextResponse.json({ record }, { headers: { "x-request-id": requestId } });
+  } catch (error) {
+    logApiError({ route: "/api/sessions/[id]/handoff", method: "GET", requestId, error });
+    return jsonError(req, 500, errorMessage(error));
+  }
 }
 
 export async function POST(

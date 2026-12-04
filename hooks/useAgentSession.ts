@@ -10,7 +10,11 @@ import {
 } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, UserMessage } from "@/lib/types";
 import { inferAgentRuntimeFromSessionId, runtimeFeatures, type AgentRuntimeId } from "@/lib/agent-runtimes";
-import { requestHandoff } from "./agent-session/session-handoff-api.ts";
+import {
+  fetchHandoffOrigin,
+  requestHandoff,
+  type HandoffOrigin,
+} from "./agent-session/session-handoff-api.ts";
 import type { FollowUpQueueSnapshot } from "@/lib/follow-up-queue";
 import type { PrefixAuditView } from "@/lib/token-guard";
 import { formatCodemodeProgressFromResult } from "@/lib/codemode-progress";
@@ -962,6 +966,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [session, newSessionCwd, onSessionCreated, onPromptError],
   );
 
+  /**
+   * 转交标记：这场会话是不是由别的基座转交来的。
+   * 没有它用户只看到一段眼熟的历史，不知道那是复制出来的、也不知道裁过几段。
+   */
+  const [handoffOrigin, setHandoffOrigin] = useState<HandoffOrigin | null>(null);
+  useEffect(() => {
+    const sid = session?.id;
+    if (!sid) {
+      setHandoffOrigin(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchHandoffOrigin(sid)
+      .then((origin) => {
+        if (!cancelled) setHandoffOrigin(origin);
+      })
+      .catch(() => {
+        // 读不到标记不影响会话本身。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.id]);
+
   const commands = useSessionCommands({
     session,
     newSessionCwd,
@@ -1428,6 +1456,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentRuntime,
     runtimeFeatures: runtimeFeatures(agentRuntime),
     handleHandoff,
+    handoffOrigin,
     entryIds,
     branches,
     streamState,
