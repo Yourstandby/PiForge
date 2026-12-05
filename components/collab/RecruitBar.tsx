@@ -19,7 +19,7 @@ const POLICY_KEY = "piforge.collab.recruitPolicy";
 const LIMITS = { perParent: 2, global: 9 } as const;
 
 type Policy = "ask" | "auto" | "off";
-interface PendingRecruit {
+export interface PendingRecruit {
   id: string;
   name: string;
   task: string;
@@ -41,17 +41,23 @@ export function RecruitBar({
   sessionId,
   cwd,
   agents,
+  pending,
+  onPendingChange,
+  onSpawn,
 }: {
   sessionId: string;
   cwd: string | null;
   agents: readonly CollabAgent[];
+  /** 待批准卡放在上层（泳道里也要画），这里只负责排队/移除。 */
+  pending: readonly PendingRecruit[];
+  onPendingChange: (next: PendingRecruit[]) => void;
+  onSpawn: (target: { name: string; task: string }) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [policy, setPolicy] = useState<Policy>(readPolicy);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [task, setTask] = useState("");
-  const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,11 +81,11 @@ export function RecruitBar({
       if (!first) return;
       if (key === "a") {
         event.preventDefault();
-        setPending((previous) => previous.filter((row) => row.id !== first.id));
-        void spawn({ name: first.name, task: first.task });
+        onPendingChange(pending.filter((row) => row.id !== first.id));
+        void onSpawn({ name: first.name, task: first.task });
       } else if (key === "r") {
         event.preventDefault();
-        setPending((previous) => previous.filter((row) => row.id !== first.id));
+        onPendingChange(pending.filter((row) => row.id !== first.id));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -99,48 +105,20 @@ export function RecruitBar({
           ? t("collab.recruit.offHint")
           : null;
 
-  const spawn = async (target: { name: string; task: string }) => {
-    if (!cwd) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/subagents", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          action: "spawn",
-          sessionId,
-          cwd,
-          name: target.name,
-          task: target.task,
-        }),
-      });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
-      setTask("");
-      setName("");
-      setOpen(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const submit = () => {
     const cleanName = name.trim() || `agent-${children.length + 1}`;
     const cleanTask = task.trim();
     if (!cleanTask) return;
     if (policy === "ask") {
-      setPending((previous) => [
-        ...previous,
-        { id: `${Date.now()}-${previous.length}`, name: cleanName, task: cleanTask },
+      onPendingChange([
+        ...pending,
+        { id: `${Date.now()}-${pending.length}`, name: cleanName, task: cleanTask },
       ]);
       setTask("");
       setOpen(false);
       return;
     }
-    void spawn({ name: cleanName, task: cleanTask });
+    void onSpawn({ name: cleanName, task: cleanTask });
   };
 
   return (
@@ -209,44 +187,6 @@ export function RecruitBar({
         </div>
       )}
 
-      {pending.length > 0 && (
-        <ul className="mt-1.5 space-y-1">
-          {pending.map((item) => (
-            <li
-              key={item.id}
-              className="rounded-[8px] border border-dashed border-[#DDE3EC] bg-white px-2 py-1"
-            >
-              <p className="flex items-center gap-1.5 text-[10.5px] text-[#4B5563]">
-                <span className="min-w-0 truncate font-medium text-[#0F1729]">{item.name}</span>
-                <span className="shrink-0 rounded-[4px] bg-[#FDF1E3] px-1 font-mono text-[9px] leading-4 text-[#8A4008]">
-                  {t("collab.recruit.pending")}
-                </span>
-              </p>
-              <p className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-[#8A93A3]">{item.task}</p>
-              <div className="mt-1 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPending((previous) => previous.filter((row) => row.id !== item.id));
-                    void spawn({ name: item.name, task: item.task });
-                  }}
-                  disabled={busy}
-                  className="h-5 rounded-[6px] bg-[#15803D] px-1.5 text-[10px] leading-none text-white transition-colors hover:bg-[#12682F] disabled:opacity-50"
-                >
-                  {t("collab.recruit.approve")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPending((previous) => previous.filter((row) => row.id !== item.id))}
-                  className="h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#6B7280] transition-colors hover:bg-[#F7F8FA]"
-                >
-                  {t("collab.recruit.reject")}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

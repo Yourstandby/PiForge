@@ -21,6 +21,7 @@ import {
   type GateConditionId,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
+import type { PendingRecruit } from "./RecruitBar";
 import { AgentAvatar } from "./AgentAvatar";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
@@ -300,6 +301,11 @@ export function CollabBoard({
   onGateFix,
   onGateRelease,
   onZoom,
+  pending = [],
+  onApprovePending,
+  onRejectPending,
+  live,
+  onToggleLive,
 }: {
   view: CollabView;
   now: number;
@@ -310,6 +316,11 @@ export function CollabBoard({
   onGateFix?: () => void;
   onGateRelease?: () => void;
   onZoom?: (agentId: string) => void;
+  pending?: readonly PendingRecruit[];
+  onApprovePending?: (item: PendingRecruit) => void;
+  onRejectPending?: (item: PendingRecruit) => void;
+  live?: boolean;
+  onToggleLive?: () => void;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -372,6 +383,26 @@ export function CollabBoard({
             </span>
           ))}
         </span>
+        <span className="hidden shrink-0 font-mono text-[9px] text-[#9AA3B0] md:inline">
+          {t("collab.board.stats", {
+            files: view.stats.files,
+            open: view.stats.openQuestions,
+            fail: view.stats.failedTools,
+          })}
+        </span>
+        {onToggleLive && (
+          <button
+            type="button"
+            onClick={onToggleLive}
+            aria-pressed={live}
+            className={`ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[10px] leading-none transition-colors ${
+              live ? "bg-[#E9F6EE] text-[#15803D]" : "text-[#8A93A3] hover:bg-[#F2F3F6]"
+            }`}
+          >
+            <i aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+            {live ? t("collab.live.on") : t("collab.live.off")}
+          </button>
+        )}
         {error && <span className="min-w-0 truncate text-[10px] text-[#B45309]">{error}</span>}
         {onExpand && (
           <button
@@ -441,6 +472,44 @@ export function CollabBoard({
                     onHover={setHovered}
                     {...(onZoom ? { onZoom } : {})}
                   />
+                </div>
+              ))}
+              {pending.map((item) => (
+                <div key={item.id} className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[26px] top-4 h-px w-[26px] bg-[#D8DEE8]"
+                  />
+                  <div className="rounded-[11px] border border-dashed border-[#DDE3EC] bg-white/80 p-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="min-w-0 truncate text-[13px] font-semibold text-[#0F1729]">{item.name}</span>
+                      <span className="shrink-0 rounded-[4px] bg-[#FDF1E3] px-1 font-mono text-[9px] leading-4 text-[#8A4008]">
+                        {t("collab.recruit.pending")}
+                      </span>
+                      <span className="ml-auto shrink-0 font-mono text-[9px] text-[#9AA3B0]">—</span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-[#8A93A3]">{item.task}</p>
+                    <div className="mt-1 flex items-center gap-1">
+                      {onApprovePending && (
+                        <button
+                          type="button"
+                          onClick={() => onApprovePending(item)}
+                          className="h-5 rounded-[6px] bg-[#15803D] px-1.5 text-[10px] leading-none text-white transition-colors hover:bg-[#12682F]"
+                        >
+                          {t("collab.recruit.approve")}
+                        </button>
+                      )}
+                      {onRejectPending && (
+                        <button
+                          type="button"
+                          onClick={() => onRejectPending(item)}
+                          className="h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#6B7280] transition-colors hover:bg-[#F7F8FA]"
+                        >
+                          {t("collab.recruit.reject")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>

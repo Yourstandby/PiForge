@@ -109,6 +109,15 @@ export interface CollabHandoff {
   to: string;
 }
 
+export interface CollabStats {
+  /** 黑板上出现过的不同文件锚点数。 */
+  files: number;
+  /** 还没人答的提问数。 */
+  openQuestions: number;
+  /** 失败的工具调用数。 */
+  failedTools: number;
+}
+
 export interface CollabView {
   /** DFS 序：主 Agent 在前，子级按启动时间排；渲染顺序即数组顺序。 */
   agents: CollabAgent[];
@@ -118,6 +127,7 @@ export interface CollabView {
   handoffs: CollabHandoff[];
   gate: CollabGate;
   counts: CollabCounts;
+  stats: CollabStats;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -471,6 +481,11 @@ export function buildView(input: CollabViewInput): CollabView {
     groups: groupStream(visible),
     handoffs,
     gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    stats: {
+      files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
+      openQuestions,
+      failedTools: stream.filter((item) => item.kind === "tool" && item.tone === "fail").length,
+    },
     counts: {
       total: children.length,
       active: running.length,

@@ -44,8 +44,8 @@ const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as cons
 
 const FILTERS = [
   { id: "all", key: "collab.filter.all" },
-  { id: "task", key: "collab.filter.task" },
-  { id: "tool", key: "collab.filter.tool" },
+  { id: "blocked", key: "collab.filter.blocked" },
+  { id: "pending", key: "collab.filter.pending" },
 ] as const;
 type FilterId = (typeof FILTERS)[number]["id"];
 
@@ -54,9 +54,10 @@ function clock(at: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-function itemMatches(item: CollabStreamItem, filter: FilterId): boolean {
-  if (filter === "tool") return item.kind === "tool";
-  if (filter === "task") return item.kind === "recruit" || (item.kind === "board" && item.boardKind !== "note");
+function itemMatches(item: CollabStreamItem, filter: FilterId, blockedAuthors: ReadonlySet<string>): boolean {
+  if (filter === "blocked") {
+    return item.boardKind === "question" || blockedAuthors.has(item.authorId);
+  }
   return true;
 }
 
@@ -103,6 +104,22 @@ function Block({ item }: { item: CollabStreamItem }) {
 
   const kind = item.boardKind ?? "note";
   const user = item.role === "user";
+  /* 黑板里带换行的 artifact 当作代码块画：文件名取 refs[0]，语言取扩展名。 */
+  if (kind === "artifact" && item.text.includes("\n")) {
+    const file = item.refs?.[0] ?? "artifact";
+    const lang = (file.split(".").pop() ?? "txt").toUpperCase();
+    return (
+      <div className="overflow-hidden rounded-[8px] border border-[#EDF0F5] bg-white">
+        <div className="flex items-center justify-between gap-2 border-b border-[#F3F5F8] px-2 py-1 font-mono text-[9px] text-[#8A93A3]">
+          <span className="min-w-0 truncate">{file}</span>
+          <span className="shrink-0">{lang}</span>
+        </div>
+        <pre className="max-h-56 overflow-auto px-2 py-1 font-mono text-[10.5px] leading-[1.72] text-[#3F4757]">
+          {item.text}
+        </pre>
+      </div>
+    );
+  }
   return (
     <div className={user ? "rounded-[7px] bg-[#F7F8FE] px-1.5 py-1" : ""}>
       <p className="text-[13px] leading-[1.7] break-words text-[#3F4757]">
@@ -138,6 +155,10 @@ export function TaskThread({
   posting,
   postError,
   error,
+  title,
+  summary,
+  pending,
+  blockedAuthors,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -146,14 +167,20 @@ export function TaskThread({
   posting: boolean;
   postError: string | null;
   error: string | null;
+  title?: string;
+  summary?: string;
+  pending?: readonly { id: string; name: string; task: string }[];
+  blockedAuthors?: readonly string[];
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardKind>("note");
 
+  const blocked = new Set(blockedAuthors ?? []);
+  const pendingRows = filter === "pending" ? (pending ?? []) : [];
   const visible = groups
-    .map((group) => ({ ...group, items: group.items.filter((item) => itemMatches(item, filter)) }))
+    .map((group) => ({ ...group, items: group.items.filter((item) => itemMatches(item, filter, blocked)) }))
     .filter((group) => group.items.length > 0);
   const lastCount = visible[visible.length - 1]?.items.length ?? 0;
 
@@ -172,9 +199,12 @@ export function TaskThread({
 
   return (
     <section className="flex h-full min-w-0 flex-col">
-      <header className="flex h-9 shrink-0 items-center gap-1.5 border-b border-[#E8EAEE] px-3">
-        <h2 className="text-[11px] font-medium text-[#374151]">{t("collab.thread")}</h2>
-        <div className="ml-2 flex items-center gap-0.5">
+      <header className="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-[#E8EAEE] px-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[12.5px] font-semibold text-[#0F1729]">{title ?? t("collab.thread")}</h2>
+          {summary && <p className="mt-0.5 truncate font-mono text-[9px] text-[#9AA3B0]">{summary}</p>}
+        </div>
+        <div className="ml-2 flex shrink-0 items-center gap-0.5">
           {FILTERS.map((option) => (
             <button
               key={option.id}
@@ -194,8 +224,8 @@ export function TaskThread({
         {error && <span className="ml-auto min-w-0 truncate text-[10px] text-[#B45309]">{error}</span>}
       </header>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-        {visible.length === 0 ? (
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {visible.length === 0 && pendingRows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
             <p className="text-[12px] font-medium text-[#5A6272]">{t("collab.emptyStream")}</p>
             <p className="text-[11px] leading-5 text-[#9AA3B0]">{t("collab.emptyStreamHint")}</p>
@@ -223,6 +253,17 @@ export function TaskThread({
                 </div>
               </li>
             ))}
+            {pendingRows.map((row) => (
+              <li key={row.id} className="rounded-[9px] border border-dashed border-[#DDE3EC] bg-white px-2 py-1.5">
+                <p className="flex items-center gap-1.5 text-[11px] text-[#4B5563]">
+                  <span className="min-w-0 truncate font-medium text-[#0F1729]">{row.name}</span>
+                  <span className="shrink-0 rounded-[4px] bg-[#FDF1E3] px-1 font-mono text-[9px] leading-4 text-[#8A4008]">
+                    {t("collab.recruit.pending")}
+                  </span>
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-[#8A93A3]">{row.task}</p>
+              </li>
+            ))}
           </ul>
         )}
       </div>
@@ -232,7 +273,7 @@ export function TaskThread({
           event.preventDefault();
           submit();
         }}
-        className="shrink-0 border-t border-[#E8EAEE] bg-white px-3 py-2"
+        className="shrink-0 border-t border-[#E8EAEE] bg-white px-4 py-2.5"
       >
         <div className="rounded-[10px] border border-[#E1E6EE] bg-white px-2 py-1.5 focus-within:border-[#C7CBF5] focus-within:ring-[3px] focus-within:ring-[rgba(79,70,229,.12)]">
           <textarea

@@ -18,7 +18,7 @@ import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { CollabWorkspace } from "./CollabWorkspace";
 import { AgentAvatar } from "./AgentAvatar";
-import { RecruitBar } from "./RecruitBar";
+import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
 export function CollabSurface({
@@ -64,7 +64,9 @@ function SurfaceLive({
   onExit?: () => void;
 }) {
   const { t } = useI18n();
-  const { view, now, error, post } = useCollabWorkspace(sessionId);
+  const [live, setLive] = useState(true);
+  const { view, now, error, post } = useCollabWorkspace(sessionId, !live);
+  const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [capsOpen, setCapsOpen] = useState(false);
@@ -79,7 +81,7 @@ function SurfaceLive({
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
   const stack = view.agents.slice(0, 6);
   const extra = view.agents.length - stack.length;
-  const live = view.counts.active > 0;
+  const runningNow = view.counts.active > 0;
 
   const zoomed = zoomId ? view.byId[zoomId] ?? null : null;
   const gateFix = () => {
@@ -87,6 +89,16 @@ function SurfaceLive({
     send(`${t("collab.gate.fixPrefix")} ${items}`, "question");
   };
   const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
+
+  const spawnRecruit = async (target: { name: string; task: string }) => {
+    const response = await fetch("/api/subagents", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "spawn", sessionId, cwd, name: target.name, task: target.task }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+  };
 
   const send = (text: string, kind: BoardKind) => {
     setPosting(true);
@@ -123,9 +135,9 @@ function SurfaceLive({
           <i
             aria-hidden="true"
             className="h-1.5 w-1.5 rounded-full"
-            style={{ background: live ? "#15803D" : "#9AA3B0" }}
+            style={{ background: runningNow ? "#15803D" : "#9AA3B0" }}
           />
-          {live ? t("collab.runState.running") : t("collab.runState.paused")}
+          {runningNow ? t("collab.runState.running") : t("collab.runState.paused")}
         </span>
         <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[#F4F5F7] px-2 py-0.5 text-[10px] text-[#5A6272] xl:inline-flex">
           {t("collab.countActive", { count: view.counts.active })} ·{" "}
@@ -185,6 +197,14 @@ function SurfaceLive({
             posting={posting}
             postError={postError}
             error={error}
+            title={parent.name}
+            summary={t("collab.summary", {
+              agents: view.counts.total,
+              running: view.counts.working,
+              blocked: view.counts.blocked,
+            })}
+            pending={pending}
+            blockedAuthors={view.agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
           />
         </div>
         <div
@@ -201,9 +221,24 @@ function SurfaceLive({
               onZoom={setZoomId}
               onGateFix={gateFix}
               onGateRelease={gateRelease}
+              pending={pending}
+              onApprovePending={(item) => {
+                setPending((previous) => previous.filter((row) => row.id !== item.id));
+                void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
+              }}
+              onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
+              live={live}
+              onToggleLive={() => setLive((value) => !value)}
             />
           </div>
-          <RecruitBar sessionId={sessionId} cwd={cwd} agents={view.agents} />
+          <RecruitBar
+            sessionId={sessionId}
+            cwd={cwd}
+            agents={view.agents}
+            pending={pending}
+            onPendingChange={setPending}
+            onSpawn={spawnRecruit}
+          />
         </div>
       </div>
 

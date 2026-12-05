@@ -34,7 +34,7 @@ export interface CollabWorkspaceData {
   post: (text: string, kind: BoardKind) => Promise<BoardEntry | undefined>;
 }
 
-export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
+export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
   const [subagents, setSubagents] = useState<SubagentView[]>([]);
   const [fleet, setFleet] = useState<HerdrAgentView[]>([]);
   const [board, setBoard] = useState<BoardEntry[]>([]);
@@ -114,15 +114,17 @@ export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
       }
     };
     void load();
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void load();
-    }, POLL_MS);
+    const timer = paused
+      ? null
+      : setInterval(() => {
+          if (typeof document !== "undefined" && document.hidden) return;
+          void load();
+        }, POLL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, paused]);
 
   /** 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。 */
   const running = useMemo(
