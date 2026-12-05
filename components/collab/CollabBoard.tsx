@@ -19,6 +19,7 @@ import {
   type CollabStatus,
   type CollabView,
   type GateConditionId,
+  type CollabTask,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
@@ -63,6 +64,7 @@ function NodeCard({
   onZoom,
   hovered = false,
   onHover,
+  tasks = [],
 }: {
   agent: CollabAgent;
   now: number;
@@ -71,6 +73,7 @@ function NodeCard({
   onZoom?: (agentId: string) => void;
   hovered?: boolean;
   onHover?: (agentId: string | null) => void;
+  tasks?: readonly CollabTask[];
 }) {
   const { t } = useI18n();
   const archived = agent.state === "archived";
@@ -129,7 +132,14 @@ function NodeCard({
             </span>
           )}
           <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
-            {agent.placeholder || agent.progress === 0 ? "—" : t("collab.progress", { pct: agent.progress })}
+            {agent.seat === "parent"
+              ? t("collab.detail.checklistCount", {
+                  done: tasks.filter((task) => task.done).length,
+                  total: tasks.length,
+                })
+              : agent.placeholder || agent.progress === 0
+                ? "—"
+                : t("collab.progress", { pct: agent.progress })}
           </span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5">
@@ -140,9 +150,21 @@ function NodeCard({
           </span>
         </span>
         {agent.seat === "parent" && (
-          <span className="mt-0.5 block truncate font-mono text-[9px] text-[#9AA3B0]">
-            fan-out · {agent.children.length} tracks
-          </span>
+          <>
+            <span className="mt-0.5 block truncate font-mono text-[9px] text-[#9AA3B0]">
+              fan-out · {agent.children.length} tracks
+            </span>
+            {tasks.length > 0 && (
+              <span className="mt-1 block h-[3px] overflow-hidden rounded-full bg-[#F0F2F6]">
+                <span
+                  className="block h-full rounded-full bg-[#4F46E5] transition-[width] duration-500"
+                  style={{
+                    width: `${Math.round((tasks.filter((task) => task.done).length / tasks.length) * 100)}%`,
+                  }}
+                />
+              </span>
+            )}
+          </>
         )}
         {!archived && !agent.placeholder && (
           <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-[#F0F2F6]">
@@ -425,6 +447,7 @@ export function CollabBoard({
             onSelect={onSelect}
             hovered={hovered === parent.id}
             onHover={setHovered}
+            tasks={view.tasks}
             {...(onZoom ? { onZoom } : {})}
           />
 
@@ -470,6 +493,7 @@ export function CollabBoard({
                     onSelect={onSelect}
                     hovered={hovered === child.id}
                     onHover={setHovered}
+                    tasks={view.tasks}
                     {...(onZoom ? { onZoom } : {})}
                   />
                 </div>

@@ -159,3 +159,24 @@ test("头像与时长派生稳定", () => {
   assert.equal(formatDuration(61_000), "1m01s");
   assert.equal(formatDuration(3_700_000), "1h01m");
 });
+
+test("交付清单：task 声明 + 同 ref 的 artifact 收口", () => {
+  const author = { id: "a1", name: "A1", role: "parent" as const };
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      { seq: 1, at: 1, kind: "task", text: "CLI 参数", refs: ["task:cli"], author },
+      { seq: 2, at: 2, kind: "artifact", text: "done", refs: ["task:cli"], author },
+      { seq: 3, at: 3, kind: "task", text: "文档", refs: ["task:docs"], author },
+    ],
+  });
+  assert.deepEqual(
+    view.tasks.map((task) => [task.id, task.label, task.done]),
+    [
+      ["cli", "CLI 参数", true],
+      ["docs", "文档", false],
+    ],
+  );
+});

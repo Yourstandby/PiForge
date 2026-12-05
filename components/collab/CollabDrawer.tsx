@@ -69,6 +69,7 @@ export function CollabDrawer({
   stream,
   now,
   gate,
+  tasks = [],
   onClose,
   onOpenSession,
   onLocate,
@@ -78,6 +79,8 @@ export function CollabDrawer({
   stream: readonly CollabStreamItem[];
   now: number;
   gate?: CollabGate;
+  /** 交付清单（黑板 `task:` 声明 + artifact 收口）。 */
+  tasks?: readonly { id: string; label: string; done: boolean }[];
   onClose: () => void;
   onOpenSession?: (sessionId: string) => void;
   /** 点血缘里的名字：跳到那个节点。 */
@@ -268,6 +271,17 @@ export function CollabDrawer({
                 </li>
               ))}
             </ul>
+            {tasks.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5 border-t border-[#F3F5F8] pt-1.5">
+                {tasks.map((task) => (
+                  <li key={task.id} className="flex items-baseline gap-1.5 text-[11px]">
+                    <span style={{ color: task.done ? "#15803D" : "#9AA3B0" }}>{task.done ? "✓" : "·"}</span>
+                    <span className={task.done ? "text-[#5A6272] line-through" : "text-[#374151]"}>{task.label}</span>
+                    <span className="ml-auto font-mono text-[9px] text-[#9AA3B0]">{task.id}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="mt-1 text-[10px] leading-4 text-[#9AA3B0]">{t("collab.detail.capsHint")}</p>
           </section>
         )}

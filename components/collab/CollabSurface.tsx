@@ -255,6 +255,7 @@ function SurfaceLive({
           stream={view.stream.filter((item) => item.authorId === selected.id)}
           now={now}
           gate={view.gate}
+          tasks={view.tasks}
           onClose={() => setSelectedId(null)}
           onLocate={(agentId) => setSelectedId(agentId)}
           {...(onOpenSession ? { onOpenSession } : {})}

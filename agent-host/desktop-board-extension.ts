@@ -26,6 +26,7 @@ const KIND_LITERALS = [
   Type.Literal("question"),
   Type.Literal("answer"),
   Type.Literal("artifact"),
+  Type.Literal("task"),
 ];
 
 const BoardParams = Type.Object({

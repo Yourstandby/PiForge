@@ -109,6 +109,13 @@ export interface CollabHandoff {
   to: string;
 }
 
+/** 交付清单的一行：`task:<id>` 声明，同 ref 的 artifact 收口。 */
+export interface CollabTask {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
 export interface CollabStats {
   /** 黑板上出现过的不同文件锚点数。 */
   files: number;
@@ -128,6 +135,7 @@ export interface CollabView {
   gate: CollabGate;
   counts: CollabCounts;
   stats: CollabStats;
+  tasks: CollabTask[];
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -161,6 +169,7 @@ export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
   answer: "#2F7A55",
   question: "#9A6B1F",
   artifact: "#4B5563",
+  task: "#4F46E5",
   note: "#6B7280",
 };
 
@@ -474,7 +483,29 @@ export function buildView(input: CollabViewInput): CollabView {
   ];
   const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
 
+  /* 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。 */
+  const declared = new Map<string, string>();
+  for (const entry of input.board) {
+    if (entry.kind !== "task") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
+    }
+  }
+  const delivered = new Set<string>();
+  for (const entry of input.board) {
+    if (entry.kind !== "artifact") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:")) delivered.add(ref.slice(5));
+    }
+  }
+  const tasks: CollabTask[] = [...declared].map(([id, label]) => ({
+    id,
+    label,
+    done: delivered.has(id),
+  }));
+
   return {
+    tasks,
     agents,
     byId,
     stream: visible,
