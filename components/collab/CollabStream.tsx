@@ -99,11 +99,13 @@ export function CollabStream({
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  // 同一组里又来了新行时 length 不变，所以要盯最后一组的 items 数。
+  const lastCount = groups[groups.length - 1]?.items.length ?? 0;
   useEffect(() => {
     const node = scrollRef.current;
     if (!node || !follow) return;
     node.scrollTop = node.scrollHeight;
-  }, [groups.length, follow]);
+  }, [groups.length, lastCount, follow]);
 
   return (
     <section className="flex h-full min-w-0 flex-col">

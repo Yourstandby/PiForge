@@ -341,7 +341,8 @@ export function buildView(input: CollabViewInput): CollabView {
   const parentId = `session:${sessionId}`;
   const parent: CollabAgent = {
     id: parentId,
-    name: input.sessionTitle?.trim() || parentId,
+    /** 没有标题时用会话 id 前 8 位：比 "session:xxx" 短，也比"未命名"诚实。 */
+    name: input.sessionTitle?.trim() || sessionId.slice(0, 8),
     seat: "parent",
     parentId: null,
     depth: 0,
