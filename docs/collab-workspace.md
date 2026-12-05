@@ -129,3 +129,4 @@ public/collab/*.webp                15 张 256px 立绘，共 117KB（原 2.9MB�
   如果以后觉得重复，可以把 Agent rail 的订阅抽成共享 store。
 - 深色主题沿用 `app/globals.css` 里对字面色值的既有重映射，没有单独一套暗色材质。
 - 抽屉是非模态（`aria-label` + Esc），不做焦点陷阱：它不遮住左侧流水，边看边点更顺手。
+\n## 一比一复刻：分三步\n\nTailwind 近似收敛不到设计稿（间距、阴影、--av-k、mono meta 字距都是手调的）。要完全一致只有一条路：搬设计稿的 CSS + 搬它的 DOM 结构，不重画。\n\n1. CSS（已完成）：components/collab/collab.css 由 PiForge_UI/App.jsx 的 CSS 原文导出，每条选择器加 .pf-collab 前缀避免撞名（463 处）。设计稿改这里，不维护第二份。\n2. 外壳（待做）：CollabSurface 换成 div.app > header.top + div.split，注入该 CSS，root 加 data-motion。\n3. 内部（待做）：左栏 .chat（.msg/.msg-body/.code/.tool）、右栏 .board（.slot/.node/.gate/.archived/.recruit）、.drawer，逐个把 Tailwind 类名换成设计稿类名；数据仍走 buildView。\n
