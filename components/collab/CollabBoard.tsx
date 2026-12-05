@@ -100,7 +100,7 @@ function NodeCard({
             </span>
           )}
           <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
-            {agent.placeholder ? "—" : `${agent.progress}%`} · {duration}
+            {agent.placeholder || agent.progress === 0 ? "—" : `${agent.progress}%`} · {duration}
           </span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5">
@@ -110,6 +110,11 @@ function NodeCard({
             {agent.placeholder && agent.role ? agent.role : agent.task || "—"}
           </span>
         </span>
+        {agent.seat === "parent" && (
+          <span className="mt-0.5 block truncate font-mono text-[9px] text-[#9AA3B0]">
+            fan-out · {agent.children.length} tracks
+          </span>
+        )}
         {!archived && !agent.placeholder && (
           <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-[#F0F2F6]">
             <span
@@ -285,6 +290,13 @@ export function CollabBoard({
             <div className="relative ml-[30px] space-y-2 border-l border-[#E1E6EE] pl-[26px] pt-2">
               {children.map((child) => (
                 <div key={child.id} className="relative">
+                  {/* 交接标签：设计稿里挂在连线上的那几个小字（spec / brief / impl / gate）。 */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[26px] -top-[7px] w-[26px] truncate text-right font-mono text-[8px] uppercase tracking-wide text-[#BFC6D2]"
+                  >
+                    {child.inbound ?? "recruit"}
+                  </span>
                   {/* 交接线：颜色来自这个子 Agent 的实时状态，与卡片同一份数据。 */}
                   <span
                     aria-hidden="true"

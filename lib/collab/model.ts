@@ -49,6 +49,8 @@ export interface CollabAgent {
   placeholder?: boolean;
   /** 席位职责（副标题），只有默认席位带。 */
   role?: string;
+  /** 交接标签：子卡左侧那行小字（spec / brief / impl / gate / recruit）。 */
+  inbound?: string;
 }
 
 export type StreamTone = "ok" | "fail" | "running" | "info";
@@ -378,6 +380,7 @@ export function buildView(input: CollabViewInput): CollabView {
       children: [],
       placeholder: true,
       role: seat.role,
+      inbound: seat.inbound,
     });
   }
   const parent: CollabAgent = {

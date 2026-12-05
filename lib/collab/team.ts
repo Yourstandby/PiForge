@@ -12,13 +12,15 @@ export interface TeamSeat {
   role: string;
   /** 默认任务说明：接活之前显示"待分配"的语义，不是进行中的活。 */
   task: string;
+  /** 交接标签（设计稿里挂在子卡左侧的那几个小字）。 */
+  inbound: string;
   illusId: string;
   hue: string;
 }
 
 export const TEAM_SEATS: readonly TeamSeat[] = [
-  { id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", illusId: "deepseek", hue: "#4D6BFE" },
-  { id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", illusId: "gemini", hue: "#4285F4" },
-  { id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", illusId: "glm", hue: "#0F62FE" },
-  { id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", illusId: "grok", hue: "#111827" },
+  { id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec", illusId: "deepseek", hue: "#4D6BFE" },
+  { id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", inbound: "brief", illusId: "gemini", hue: "#4285F4" },
+  { id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", inbound: "impl", illusId: "glm", hue: "#0F62FE" },
+  { id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", inbound: "gate", illusId: "grok", hue: "#111827" },
 ];

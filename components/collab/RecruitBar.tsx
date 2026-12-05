@@ -59,7 +59,8 @@ export function RecruitBar({
     window.localStorage.setItem(POLICY_KEY, policy);
   }, [policy]);
 
-  const children = agents.filter((agent) => agent.seat !== "parent");
+  /** 席位占位不是"在跑的 Agent"：它们不占名额，也不该出现在计数里。 */
+  const children = agents.filter((agent) => agent.seat !== "parent" && !agent.placeholder);
   const activeChildren = children.filter((agent) => agent.state === "active");
   const blockedReason = !cwd
     ? t("collab.recruit.noCwd")

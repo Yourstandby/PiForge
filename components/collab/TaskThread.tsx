@@ -92,11 +92,7 @@ function Block({ item }: { item: CollabStreamItem }) {
   const kind = item.boardKind ?? "note";
   const user = item.role === "user";
   return (
-    <div
-      className={`mt-1 rounded-[9px] border px-2 py-1.5 ${
-        user ? "border-[#E4E7FB] bg-[#F7F8FE]" : "border-[#EDF0F5] bg-white"
-      }`}
-    >
+    <div className={`mt-1 first:mt-0 ${user ? "rounded-[7px] bg-[#F7F8FE] px-1.5 py-1" : ""}`}>
       <p className="text-[12px] leading-[1.7] break-words text-[#3F4757]">
         <span
           className="mr-1.5 inline-block rounded-[5px] px-1 align-baseline font-mono text-[9px] uppercase tracking-wide"
@@ -197,8 +193,8 @@ export function TaskThread({
             {visible.map((group) => (
               <li key={group.key} className="flex gap-2">
                 <AgentAvatar avatar={avatarForId(group.authorId)} status="idle" size={26} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+                <div className="min-w-0 flex-1 overflow-hidden rounded-[10px] border border-[#EDF0F5] bg-white shadow-[0_1px_2px_rgba(16,24,40,.04)]">
+                  <div className="flex items-center gap-1.5 border-b border-[#F3F5F8] px-2 py-1">
                     <span className="max-w-[45%] truncate text-[11.5px] font-medium text-[#374151]">
                       {group.authorName}
                     </span>
@@ -209,9 +205,11 @@ export function TaskThread({
                       {clock(group.at)}
                     </span>
                   </div>
-                  {group.items.map((item) => (
-                    <Block key={item.id} item={item} />
-                  ))}
+                  <div className="px-2 py-1.5">
+                    {group.items.map((item) => (
+                      <Block key={item.id} item={item} />
+                    ))}
+                  </div>
                 </div>
               </li>
             ))}
