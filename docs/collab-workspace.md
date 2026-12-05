@@ -1,0 +1,64 @@
+# 协作工作台（Collab Workspace）
+
+一个会话的整块协作画布：**左栏协作流水 + 右栏任务流（单泳道）**。设计稿在
+`PiForge_UI/`（已冻结，只当设计参照，不再在那里开发）。
+
+## 入口与形态
+
+- 覆盖式全屏（`z-60`，portal 到 `document.body`），入口是右栏 Agents 面板标题行的
+  「工作台 / Board」按钮，`Esc` 关闭。
+- 为什么不做成右栏标签：55/45 双栏 + 纵向泳道至少需要 ~900px，塞进 380px 的右栏
+  两栏都会变形；覆盖层不动用户已有布局（会话、文件都还在原处）。
+- <1024px 自动降级单列（流水在上、任务流在下）。
+
+## 数据来源（全部真实，无示例数据）
+
+| 视图字段 | 来源 | 派生方式 |
+|---|---|---|
+| 子 Agent 节点 | `/api/subagents/events`（SSE 快照） | 只收 `parentSessionId === sessionId` |
+| 舰队 Agent 节点 | `/api/fleet/events`（SSE 快照） | 同上 |
+| 主 Agent 节点 | 合成，id = `session:<id>` | 状态取子级聚合（blocked > working > thinking > idle）；进度 = 已归档且已校验的子级占比 |
+| 状态色 | `subagent.status` + `herdr.status/activity` | running+有运行中工具 → working；running 无工具 → thinking；完成未校验 / 失败 → blocked；完成已校验 → idle |
+| 进度 | 工具调用完成比 | 终态直接 100；活动态 = 已完成工具/总工具 × 92（上限不显示假 100%） |
+| 流水 | `/api/board?since=<head>` 3 秒增量 + 每个 Agent 的 `toolCalls` | 合成一条时间线，按 `at` 排序；同作者 2 分钟内并组 |
+| 交接总线 | 主 → 子各一条 | 连线段颜色取该子 Agent 的实时状态（同一份数据画卡片和画线） |
+| 放行 gate | 派生（泳道终点） | 4 个条件：全部子 Agent 通过校验 / 黑板有 artifact / 无未决提问（question 与 answer 配对抵消）/ 无运行中子 Agent |
+| 归档行 | `state === "archived"` | 终态（completed/failed/cancelled、stopped/crashed/exited）收成一行，展开可见 |
+| 抽屉 | 节点字段 + 该作者的黑板行 + 工具调用 | 只展示真实字段；`停止` 走 Host 已有 `/api/subagents` / `/api/fleet` 的 `stop`（两次点击确认） |
+
+## 刻意没做的（设计稿里有、契约里没有）
+
+- **技能/MCP 授权面、招募策略与名额、交付清单勾选**：当前 `board / subagents / fleet`
+  三份契约没有对应字段，也没有写入接口。为了不出现「点得动但没反应」的假按钮，这一版
+  不做；等后端补上（例如 board 增加 `grant` 类记录、subagents 增加 spawn 代理）再落地。
+- 头像的"模型身份"：真实数据里没有模型名，所以立绘按 `id` 做 FNV-1a 稳定派生，
+  只当身份图形用，**不冒充"这是某个模型"**。
+
+## 文件
+
+```
+lib/collab/model.ts                 视图模型与全部派生（纯函数，无 React）
+lib/collab/model.test.ts            7 条派生规则测试
+hooks/useCollabWorkspace.ts         数据层：两条 SSE + board 游标轮询 + 条件秒表
+components/collab/AgentAvatar.tsx   立绘头像（圆角矩形竖幅 + 主色光晕 + 状态点）
+components/collab/CollabStream.tsx  左栏流水
+components/collab/CollabBoard.tsx   右栏任务流 + gate + 归档行
+components/collab/CollabDrawer.tsx  覆盖式抽屉（唯一写操作：停止）
+components/collab/CollabWorkspace.tsx  外壳：portal、键盘、响应式
+public/collab/*.webp                15 张 256px 立绘，共 117KB（原 2.9MB）
+```
+
+## 验证
+
+- `node --test lib/collab/model.test.ts` → 7/7
+- `npx tsc --noEmit` → 干净
+- `npx eslint components/collab hooks/useCollabWorkspace.ts lib/collab ...` → 0 error
+  （AgentRailPanel 里 4 条 warning 是改动前就有的 `exhaustive-deps`）
+- 未做：真机窗口里跑一轮真实协作会话（需要 Agent Host 真的有子 Agent 在跑）。
+
+## 已知限制
+
+- 工作台打开期间会再开两条 SSE（subagents / fleet）—— 只在覆盖层挂载时存在，关闭即销毁；
+  如果以后觉得重复，可以把 Agent rail 的订阅抽成共享 store。
+- 深色主题沿用 `app/globals.css` 里对字面色值的既有重映射，没有单独一套暗色材质。
+- 抽屉是非模态（`aria-label` + Esc），不做焦点陷阱：它不遮住左侧流水，边看边点更顺手。

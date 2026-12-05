@@ -1698,3 +1698,16 @@ html[data-window-hidden="true"] *::after {
 :root[data-theme="dark"] {
   scrollbar-color: rgb(120 132 148 / 0.5) transparent;
 }
+
+/* 协作工作台：立绘轻微呼吸。只有 transform，reduced-motion 下完全静止。
+   幅度按 CSS px 给：20px 头像与 40px 抽屉头像是同一段位移，不随尺寸放大。 */
+@keyframes collab-bob {
+  0%, 100% { transform: translateY(-0.7px); }
+  50% { transform: translateY(0.7px); }
+}
+.collab-bob {
+  animation: collab-bob 5.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .collab-bob { animation: none; }
+}

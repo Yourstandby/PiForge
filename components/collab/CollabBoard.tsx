@@ -1,0 +1,284 @@
+"use client";
+
+/**
+ * 右栏：任务流。
+ *
+ * 一条纵向泳道，DFS 序渲染，所以交接线在结构上不可能交叉 —— 不靠坐标计算。
+ * 连线颜色由子 Agent 的实时状态派生：同一份状态既画卡片也画线，两处不会说两套话。
+ *
+ * 泳道终点是放行 gate（显式终端节点）：没通过的条件逐条列出来，不留一块
+ * 空白让人猜"是不是卡住了"。
+ */
+import { useState } from "react";
+import type { TranslationKey } from "@/lib/i18n";
+import {
+  STATUS_COLOR,
+  formatDuration,
+  type CollabAgent,
+  type CollabGate,
+  type CollabStatus,
+  type CollabView,
+  type GateConditionId,
+} from "@/lib/collab/model";
+import { useI18n } from "../I18nProvider";
+import { AgentAvatar } from "./AgentAvatar";
+
+const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
+  working: "collab.status.working",
+  blocked: "collab.status.blocked",
+  thinking: "collab.status.thinking",
+  idle: "collab.status.idle",
+};
+
+const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
+  verify: "collab.gate.verify",
+  deliver: "collab.gate.deliver",
+  quiet: "collab.gate.quiet",
+  idle: "collab.gate.idle",
+};
+
+function StatusDot({ status }: { status: CollabStatus }) {
+  const { t } = useI18n();
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[10px]" style={{ color: STATUS_COLOR[status] }}>
+      <i aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: STATUS_COLOR[status] }} />
+      {t(STATUS_KEY[status])}
+    </span>
+  );
+}
+
+function NodeCard({
+  agent,
+  now,
+  selected,
+  onSelect,
+}: {
+  agent: CollabAgent;
+  now: number;
+  selected: boolean;
+  onSelect: (agentId: string) => void;
+}) {
+  const { t } = useI18n();
+  const archived = agent.state === "archived";
+  const duration = formatDuration((agent.endedAt ?? now) - agent.startedAt);
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(agent.id)}
+      aria-pressed={selected}
+      className={`group relative flex w-full items-start gap-2 rounded-[11px] border bg-white p-2 text-left transition-shadow ${
+        selected
+          ? "border-[#C7CBF5] shadow-[0_1px_2px_rgba(16,24,40,.06),0_6px_20px_-12px_rgba(16,24,40,.28)]"
+          : "border-[#E8EAEE] shadow-[0_1px_2px_rgba(16,24,40,.06)] hover:border-[#D8DCE4]"
+      }`}
+    >
+      <AgentAvatar avatar={agent.avatar} status={agent.status} size={34} dim={archived} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="min-w-0 truncate text-[12.5px] font-semibold text-[#0F1729]">{agent.name}</span>
+          {agent.seat === "fleet" && (
+            <span className="shrink-0 rounded-[4px] border border-[#E3E7ED] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
+              {t("collab.seat.fleet")}
+            </span>
+          )}
+          {agent.unverified && (
+            <span
+              title={t("collab.verify.failedHint")}
+              className="shrink-0 rounded-[4px] border border-[#F3DCB6] bg-[#FDF6EA] px-1 text-[9px] leading-4 text-[#B45309]"
+            >
+              {t("collab.unverified")}
+            </span>
+          )}
+          <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">{duration}</span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5">
+          <StatusDot status={agent.status} />
+          <span className="text-[10px] text-[#C1C7D2]">·</span>
+          <span className="min-w-0 truncate text-[10px] text-[#6B7280]">{agent.task || "—"}</span>
+        </span>
+        {!archived && (
+          <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-[#F0F2F6]">
+            <span
+              className="block h-full rounded-full transition-[width] duration-500"
+              style={{ width: `${agent.progress}%`, background: STATUS_COLOR[agent.status] }}
+            />
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function GateCard({ gate }: { gate: CollabGate }) {
+  const { t } = useI18n();
+  const open = gate.state === "open";
+  const passed = gate.conditions.filter((condition) => condition.pass).length;
+  return (
+    <section
+      className="rounded-[11px] border p-2"
+      style={{
+        borderColor: open ? "#CDE7D8" : "#EFE2CC",
+        background: open ? "#F5FBF7" : "#FDF9F1",
+      }}
+    >
+      <header className="flex items-center gap-1.5">
+        <span className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">gate</span>
+        <span className="text-[11.5px] font-semibold" style={{ color: open ? "#15803D" : "#B45309" }}>
+          {open ? t("collab.gate.open") : t("collab.gate.blocked")}
+        </span>
+        <span className="ml-auto tabular-nums font-mono text-[9px] text-[#9AA3B0]">
+          {passed}/{gate.conditions.length}
+        </span>
+      </header>
+      <ul className="mt-1 space-y-0.5">
+        {gate.conditions.map((condition) => (
+          <li key={condition.id} className="flex items-baseline gap-1.5 text-[10.5px]">
+            <span aria-hidden="true" style={{ color: condition.pass ? "#15803D" : "#B45309" }}>
+              {condition.pass ? "✓" : "·"}
+            </span>
+            <span className={condition.pass ? "text-[#5A6272]" : "text-[#8A4008]"}>
+              {t(CONDITION_KEY[condition.id])}
+            </span>
+            <span className="ml-auto tabular-nums font-mono text-[9px] text-[#9AA3B0]">{condition.value}</span>
+          </li>
+        ))}
+      </ul>
+      {!open && (
+        <p className="mt-1 text-[10px] leading-4 text-[#B45309]">
+          {t("collab.gate.blockedBy", {
+            items: gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · "),
+          })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ArchivedRow({
+  agents,
+  now,
+  selectedId,
+  onSelect,
+}: {
+  agents: readonly CollabAgent[];
+  now: number;
+  selectedId: string | null;
+  onSelect: (agentId: string) => void;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section className="rounded-[11px] border border-dashed border-[#DDE3EC] bg-[#FBFBFD]">
+      <button
+        type="button"
+        onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-[11px] text-[#6B7280] hover:text-[#374151]"
+      >
+        <span className="min-w-0 truncate">{t("collab.archivedRow", { count: agents.length })}</span>
+        <span className="ml-auto shrink-0 font-mono text-[9px] text-[#9AA3B0]">{expanded ? "−" : "+"}</span>
+      </button>
+      {expanded && (
+        <ul className="space-y-0.5 px-2 pb-1.5">
+          {agents.map((agent) => (
+            <li key={agent.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(agent.id)}
+                aria-pressed={selectedId === agent.id}
+                className={`flex w-full items-center gap-1.5 rounded-[7px] px-1 py-0.5 text-left text-[11px] hover:bg-white ${
+                  selectedId === agent.id ? "bg-white" : ""
+                }`}
+              >
+                <AgentAvatar avatar={agent.avatar} status={agent.status} size={18} dim />
+                <span className="min-w-0 truncate text-[#4B5563]">{agent.name}</span>
+                <StatusDot status={agent.status} />
+                <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
+                  {formatDuration((agent.endedAt ?? now) - agent.startedAt)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function CollabBoard({
+  view,
+  now,
+  selectedId,
+  onSelect,
+}: {
+  view: CollabView;
+  now: number;
+  selectedId: string | null;
+  onSelect: (agentId: string) => void;
+}) {
+  const { t } = useI18n();
+  const parent = view.agents[0]!;
+  const children = view.agents.slice(1);
+  const active = children.filter((agent) => agent.state === "active");
+  const archived = children.filter((agent) => agent.state === "archived");
+
+  return (
+    <section className="flex h-full min-w-0 flex-col">
+      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-[#E8EAEE] px-3">
+        <h2 className="text-[11px] font-medium text-[#374151]">{t("collab.board")}</h2>
+        <span className="rounded-full bg-[#F2F3F6] px-1.5 font-mono text-[9px] leading-4 text-[#6B7280]">
+          {t("collab.countActive", { count: active.length })}
+        </span>
+        {archived.length > 0 && (
+          <span className="rounded-full bg-[#F2F3F6] px-1.5 font-mono text-[9px] leading-4 text-[#6B7280]">
+            {t("collab.countArchived", { count: archived.length })}
+          </span>
+        )}
+        {view.counts.unverified > 0 && (
+          <span className="rounded-full bg-[#FDF1E3] px-1.5 font-mono text-[9px] leading-4 text-[#8A4008]">
+            {t("collab.unverifiedCount", { count: view.counts.unverified })}
+          </span>
+        )}
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        <div className="relative">
+          <NodeCard agent={parent} now={now} selected={selectedId === parent.id} onSelect={onSelect} />
+
+          {children.length === 0 ? (
+            <div className="mt-2 rounded-[11px] border border-dashed border-[#DDE3EC] px-2 py-3 text-center">
+              <p className="text-[11px] font-medium text-[#5A6272]">{t("collab.emptyBoard")}</p>
+              <p className="mt-0.5 text-[10px] leading-4 text-[#9AA3B0]">{t("collab.emptyBoardHint")}</p>
+            </div>
+          ) : (
+            <div className="relative ml-[30px] space-y-2 border-l border-[#E1E6EE] pl-[26px] pt-2">
+              {children.map((child) => (
+                <div key={child.id} className="relative">
+                  {/* 交接线：颜色来自这个子 Agent 的实时状态，与卡片同一份数据。 */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[26px] top-4 h-px w-[26px]"
+                    style={{ background: STATUS_COLOR[child.status] }}
+                  />
+                  <NodeCard agent={child} now={now} selected={selectedId === child.id} onSelect={onSelect} />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {children.length > 0 && (
+            <div className="mt-2 pl-[56px]">
+              <GateCard gate={view.gate} />
+            </div>
+          )}
+
+          {archived.length > 0 && (
+            <div className="mt-2">
+              <ArchivedRow agents={archived} now={now} selectedId={selectedId} onSelect={onSelect} />
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

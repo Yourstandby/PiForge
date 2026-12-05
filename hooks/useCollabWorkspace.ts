@@ -1,0 +1,154 @@
+"use client";
+
+/**
+ * 协作工作台的数据层。
+ *
+ * 三份真源，各自用最便宜的方式拿：
+ *   - 子 Agent / 舰队 Agent：Host 的 SSE 广播（与 Agent rail 同一条通道，不新增轮询）；
+ *   - 黑板：3 秒轮询 `/api/board`，用 head seq 当游标只取增量（不是页码）；
+ *   - 1 秒"现在"：只在真有运行中的 Agent 时才跳，窗口隐藏时不叫醒渲染进程。
+ *
+ * 面板本身不再算状态：所有派生都在 lib/collab/model.ts 里做一次。
+ */
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { BoardEntry } from "@contract/domains/board";
+import type { HerdrAgentView } from "@contract/domains/herdr";
+import type { SubagentView } from "@contract/domains/subagents";
+import { buildView } from "@/lib/collab/model";
+import {
+  sessionTitleSnapshot,
+  sessionTitlesVersion,
+  subscribeSessionTitles,
+} from "@/lib/session-titles";
+
+const POLL_MS = 3_000;
+/** 黑板是只追加日志；面板只留最近 400 条，再往前的靠翻页找回来。 */
+const MAX_BOARD = 400;
+
+export interface CollabWorkspaceData {
+  view: ReturnType<typeof buildView>;
+  board: BoardEntry[];
+  now: number;
+  error: string | null;
+}
+
+export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
+  const [subagents, setSubagents] = useState<SubagentView[]>([]);
+  const [fleet, setFleet] = useState<HerdrAgentView[]>([]);
+  const [board, setBoard] = useState<BoardEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
+
+  const sessionTitle = useMemo(() => {
+    // titlesVersion 是订阅信号：缓存变了它就变，用它当 memo 的钥匙。
+    void titlesVersion;
+    return sessionTitleSnapshot()[sessionId];
+  }, [sessionId, titlesVersion]);
+
+  /** 子 Agent：只吃推送，不额外发请求。 */
+  useEffect(() => {
+    setSubagents([]);
+    const source = new EventSource("/api/subagents/events");
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { type?: string; agents?: SubagentView[] };
+        if (data.type !== "subagents" || !data.agents) return;
+        setSubagents(data.agents);
+        setError(null);
+      } catch {
+        /* 坏帧忽略：下一帧就是完整快照 */
+      }
+    };
+    source.onerror = () => setError("channel");
+    return () => source.close();
+  }, []);
+
+  /** 舰队 Agent：与 Agent rail 共用一个广播。 */
+  useEffect(() => {
+    setFleet([]);
+    const source = new EventSource("/api/fleet/events");
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { type?: string; agents?: HerdrAgentView[] };
+        if (data.type !== "fleet" || !data.agents) return;
+        setFleet(data.agents);
+      } catch {
+        /* 同上 */
+      }
+    };
+    return () => source.close();
+  }, []);
+
+  /** 黑板：首屏取最近一页，之后按 head 增量拉，seq 去重。 */
+  useEffect(() => {
+    setBoard([]);
+    setError(null);
+    let cancelled = false;
+    let head = 0;
+    const load = async () => {
+      try {
+        const query = new URLSearchParams({ sessionId, limit: "100" });
+        if (head > 0) query.set("since", String(head));
+        const response = await fetch(`/api/board?${query.toString()}`, { cache: "no-store" });
+        const data = (await response.json()) as {
+          head?: number;
+          entries?: BoardEntry[];
+          error?: string;
+        };
+        if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+        if (cancelled) return;
+        if (typeof data.head === "number") head = data.head;
+        const incoming = data.entries ?? [];
+        if (incoming.length > 0) {
+          setBoard((previous) => {
+            const seen = new Set(previous.map((entry) => entry.seq));
+            const merged = previous.concat(incoming.filter((entry) => !seen.has(entry.seq)));
+            return merged.length > MAX_BOARD ? merged.slice(-MAX_BOARD) : merged;
+          });
+        }
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    };
+    void load();
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load();
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [sessionId]);
+
+  /** 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。 */
+  const running = useMemo(
+    () =>
+      subagents.some((agent) => agent.status === "running") ||
+      fleet.some((agent) => agent.status === "running" || agent.status === "starting"),
+    [subagents, fleet],
+  );
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setNow(Date.now());
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  const view = useMemo(
+    () =>
+      buildView({
+        sessionId,
+        ...(sessionTitle ? { sessionTitle } : {}),
+        subagents,
+        fleet,
+        board,
+      }),
+    [sessionId, sessionTitle, subagents, fleet, board],
+  );
+
+  return { view, board, now, error };
+}
