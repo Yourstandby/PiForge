@@ -1346,6 +1346,21 @@ ${fenced}`
               );
             })}
 
+            {/* 协作模式：中间这一栏直接切成「聊天 | 任务流」，不是往右栏塞一块面板。
+                文件面板让位（宽度归 0），点聊天里的文件会自动切回单 Agent。 */}
+            {collabSurface && (
+              <div className="flex min-h-0 w-[42%] max-w-[640px] min-w-[300px] shrink-0">
+                <CollabSurface
+                  sessionId={activeTab?.session?.id ?? null}
+                  onOpenSession={openSessionById}
+                  onExit={() => handleCollaborationChange("single")}
+                  onSuggestPrompt={(text) => {
+                    if (!activeKey) return;
+                    setDrafts((previous) => ({ ...previous, [activeKey]: text }));
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -1376,11 +1391,9 @@ ${fenced}`
           style={{
             width: compact
               ? compactRightPanelWidth
-              : !rightPanelOpen
-                ? 0
-                : collabSurface
-                  ? "min(46vw, 860px)"
-                  : rightPanelWidth,
+              : rightPanelOpen && !collabSurface
+                ? rightPanelWidth
+                : 0,
           }}
           aria-hidden={!rightPanelOpen}
         >
@@ -1401,21 +1414,8 @@ ${fenced}`
           {/* 内部固定宽度：折叠/展开只裁剪外层，内容不逐帧重排 → 过渡流畅。 */}
           <div
             className="h-full"
-            style={{
-              width: compact ? compactRightPanelWidth : collabSurface ? "min(46vw, 860px)" : rightPanelWidth,
-            }}
+            style={{ width: compact ? compactRightPanelWidth : rightPanelWidth }}
           >
-            {collabSurface ? (
-              <CollabSurface
-                sessionId={activeTab?.session?.id ?? null}
-                onOpenSession={openSessionById}
-                onExit={() => handleCollaborationChange("single")}
-                onSuggestPrompt={(text) => {
-                  if (!activeKey) return;
-                  setDrafts((previous) => ({ ...previous, [activeKey]: text }));
-                }}
-              />
-            ) : (
             <RightPanelPane
               cwd={activeCwd}
               sessionId={activeTab?.session?.id ?? null}
@@ -1432,7 +1432,6 @@ ${fenced}`
               onOpenSession={openSessionById}
               onAgentDone={handleAgentDone}
             />
-            )}
           </div>
         </div>
       </div>
