@@ -38,14 +38,12 @@ function readPolicy(): Policy {
 }
 
 export function RecruitBar({
-  sessionId,
   cwd,
   agents,
   pending,
   onPendingChange,
   onSpawn,
 }: {
-  sessionId: string;
   cwd: string | null;
   agents: readonly CollabAgent[];
   /** 待批准卡放在上层（泳道里也要画），这里只负责排队/移除。 */
@@ -82,7 +80,7 @@ export function RecruitBar({
       if (key === "a") {
         event.preventDefault();
         onPendingChange(pending.filter((row) => row.id !== first.id));
-        void onSpawn({ name: first.name, task: first.task });
+        void run({ name: first.name, task: first.task });
       } else if (key === "r") {
         event.preventDefault();
         onPendingChange(pending.filter((row) => row.id !== first.id));
@@ -105,6 +103,19 @@ export function RecruitBar({
           ? t("collab.recruit.offHint")
           : null;
 
+  /** 派发统一走这里：busy/error 只在本组件显示，真正的请求在上层。 */
+  const run = async (target: { name: string; task: string }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSpawn(target);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = () => {
     const cleanName = name.trim() || `agent-${children.length + 1}`;
     const cleanTask = task.trim();
@@ -118,7 +129,7 @@ export function RecruitBar({
       setOpen(false);
       return;
     }
-    void onSpawn({ name: cleanName, task: cleanTask });
+    void run({ name: cleanName, task: cleanTask });
   };
 
   return (

@@ -232,7 +232,6 @@ function SurfaceLive({
             />
           </div>
           <RecruitBar
-            sessionId={sessionId}
             cwd={cwd}
             agents={view.agents}
             pending={pending}
