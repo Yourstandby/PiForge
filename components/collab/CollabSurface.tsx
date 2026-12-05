@@ -111,49 +111,41 @@ function SurfaceLive({
   };
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col border-l border-[#E8EAEE] bg-white">
-      <header className="flex h-[46px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className="grid h-5 w-5 place-items-center rounded-[6px] bg-[#4F46E5] text-[10px] font-bold text-white"
-          >
-            P
+    <div className="pf-collab h-full min-h-0">
+      <div className="app" data-motion="idle">
+      <header className="top">
+        <span className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="12" height="12">
+              <path d="M8 1.6 14 5v6l-6 3.4L2 11V5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+              <path d="M8 8v6.4M8 8l6-3M8 8 2 5" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" opacity="0.55" />
+            </svg>
           </span>
-          <span className="text-[12px] font-semibold text-[#0F1729]">{t("collab.workspace")}</span>
+          <span className="brand-name">PiForge</span>
         </span>
-        <nav aria-label={t("collab.workspace")} className="flex min-w-0 items-center gap-1 text-[11px]">
+        <nav className="crumbs" aria-label={t("collab.workspace")}>
           {projectName && (
             <>
-              <span className="shrink-0 rounded-[5px] bg-[#F2F3F6] px-1.5 py-0.5 text-[#6B7280]">{projectName}</span>
-              <span aria-hidden="true" className="text-[#C1C7D2]">›</span>
+              <span className="crumb">{projectName}</span>
+              <span className="crumb-sep" aria-hidden="true">›</span>
             </>
           )}
-          <span className="min-w-0 max-w-[180px] truncate text-[#6B7280]">{parent.name}</span>
+          <span className="crumb">{parent.name}</span>
         </nav>
-        <span className="flex shrink-0 items-center gap-1 text-[10px] text-[#6B7280]">
-          <i
-            aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full"
-            style={{ background: runningNow ? "#15803D" : "#9AA3B0" }}
-          />
+        <span className="run-state">
+          <i aria-hidden="true" data-live={runningNow ? "true" : "false"} />
           {runningNow ? t("collab.runState.running") : t("collab.runState.paused")}
         </span>
-        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[#F4F5F7] px-2 py-0.5 text-[10px] text-[#5A6272] xl:inline-flex">
-          {t("collab.countActive", { count: view.counts.active })} ·{" "}
-          {t("collab.countArchived", { count: view.counts.archived })}
+        <span className="demo-badge">{t("collab.workspace")}</span>
+        <span className="stack" aria-label={t("collab.onStage")}>
+          {stack.map((agent) => (
+            <span key={agent.id} className="stack-av">
+              <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
+            </span>
+          ))}
+          {extra > 0 && <span className="stack-more">+{extra}</span>}
         </span>
-        {stack.length > 0 && (
-          <span className="ml-auto hidden shrink-0 items-center gap-0.5 lg:flex" aria-label={t("collab.onStage")}>
-            {stack.map((agent) => (
-              <span key={agent.id} className="-ml-1 first:ml-0 rounded-full ring-2 ring-white">
-                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
-              </span>
-            ))}
-            {extra > 0 && <span className="ml-1 font-mono text-[9px] text-[#9AA3B0]">+{extra}</span>}
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 lg:ml-2">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCapsOpen((value) => !value)}
@@ -305,6 +297,7 @@ function SurfaceLive({
           {...(onOpenSession ? { onOpenSession } : {})}
         />
       )}
+      </div>
     </div>
   );
 }
