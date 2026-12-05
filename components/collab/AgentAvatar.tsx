@@ -1,6 +1,12 @@
 "use client";
 
+import { useMemo, useSyncExternalStore } from "react";
 import { STATUS_COLOR, type CollabAvatar, type CollabStatus } from "@/lib/collab/model";
+import {
+  avatarVersion,
+  resolveAvatar,
+  subscribeAvatarOverrides,
+} from "@/lib/collab/avatar-store";
 
 /**
  * 头像：15 张模型拟人立绘，按 id 稳定派生。
@@ -14,12 +20,21 @@ export function AgentAvatar({
   status,
   size = 32,
   dim = false,
+  id,
 }: {
   avatar: CollabAvatar;
   status: CollabStatus;
   size?: number;
   dim?: boolean;
+  /** 有 id 才会去查本机头像覆盖。 */
+  id?: string;
 }) {
+  const version = useSyncExternalStore(subscribeAvatarOverrides, avatarVersion, () => 0);
+  const resolved = useMemo(
+    () => (id ? resolveAvatar(id, avatar) : avatar),
+    // version 是订阅信号：覆盖变了它就变。
+    [id, avatar, version],
+  );
   const width = Math.max(16, Math.round(size * 0.8));
   return (
     <span
@@ -29,11 +44,11 @@ export function AgentAvatar({
     >
       <span
         className="pointer-events-none absolute bottom-[3%] left-1/2 h-[13%] w-[58%] -translate-x-1/2 rounded-full blur-[2px]"
-        style={{ background: avatar.hue, opacity: 0.22 }}
+        style={{ background: resolved.hue, opacity: 0.22 }}
       />
       {/* eslint-disable-next-line @next/next/no-img-element -- 固定 256px webp，next/image 的优化器在这里只多一层 IPC */}
       <img
-        src={`/collab/${avatar.illusId}.webp`}
+        src={`/collab/${resolved.illusId}.webp`}
         alt=""
         width={width}
         height={size}

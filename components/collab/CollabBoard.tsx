@@ -37,6 +37,13 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   idle: "collab.gate.idle",
 };
 
+const CONDITION_HINT: Record<GateConditionId, TranslationKey> = {
+  verify: "collab.gate.verifyHint",
+  deliver: "collab.gate.deliverHint",
+  quiet: "collab.gate.quietHint",
+  idle: "collab.gate.idleHint",
+};
+
 function StatusDot({ status }: { status: CollabStatus }) {
   const { t } = useI18n();
   return (
@@ -52,11 +59,13 @@ function NodeCard({
   now,
   selected,
   onSelect,
+  onZoom,
 }: {
   agent: CollabAgent;
   now: number;
   selected: boolean;
   onSelect: (agentId: string) => void;
+  onZoom?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const archived = agent.state === "archived";
@@ -72,10 +81,19 @@ function NodeCard({
           : "border-[#E8EAEE] shadow-[0_1px_2px_rgba(16,24,40,.06)] hover:border-[#D8DCE4]"
       }`}
     >
-      <AgentAvatar avatar={agent.avatar} status={agent.status} size={34} dim={archived} />
+      <span
+        onDoubleClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onZoom?.(agent.id);
+        }}
+        title={agent.name}
+      >
+        <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={36} dim={archived} />
+      </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-[12.5px] font-semibold text-[#0F1729]">{agent.name}</span>
+          <span className="min-w-0 truncate text-[13px] font-semibold text-[#0F1729]">{agent.name}</span>
           {agent.seat === "parent" && (
             <span className="shrink-0 rounded-[4px] bg-[#EEF0FE] px-1 font-mono text-[9px] leading-4 text-[#4F46E5]">
               {t("collab.seat.main")}
@@ -128,7 +146,15 @@ function NodeCard({
   );
 }
 
-function GateCard({ gate }: { gate: CollabGate }) {
+function GateCard({
+  gate,
+  onFix,
+  onRelease,
+}: {
+  gate: CollabGate;
+  onFix?: () => void;
+  onRelease?: () => void;
+}) {
   const { t } = useI18n();
   const open = gate.state === "open";
   const passed = gate.conditions.filter((condition) => condition.pass).length;
@@ -155,7 +181,10 @@ function GateCard({ gate }: { gate: CollabGate }) {
             <span aria-hidden="true" style={{ color: condition.pass ? "#15803D" : "#B45309" }}>
               {condition.pass ? "✓" : "·"}
             </span>
-            <span className={condition.pass ? "text-[#5A6272]" : "text-[#8A4008]"}>
+            <span
+              className={condition.pass ? "text-[#5A6272]" : "text-[#8A4008]"}
+              title={t(CONDITION_HINT[condition.id])}
+            >
               {t(CONDITION_KEY[condition.id])}
             </span>
             <span className="ml-auto tabular-nums font-mono text-[9px] text-[#9AA3B0]">{condition.value}</span>
@@ -169,6 +198,27 @@ function GateCard({ gate }: { gate: CollabGate }) {
           })}
         </p>
       )}
+      <div className="mt-1.5 flex items-center gap-1.5">
+        {!open && onFix && (
+          <button
+            type="button"
+            onClick={onFix}
+            className="h-5 rounded-[6px] border border-[#E7CFA8] bg-white px-1.5 text-[10px] leading-none text-[#8A4008] transition-colors hover:bg-[#FDF1E3]"
+          >
+            {t("collab.gate.fix")}
+          </button>
+        )}
+        {open && onRelease && (
+          <button
+            type="button"
+            onClick={onRelease}
+            className="h-5 rounded-[6px] bg-[#15803D] px-1.5 text-[10px] leading-none text-white transition-colors hover:bg-[#12682F]"
+          >
+            {t("collab.gate.release")}
+          </button>
+        )}
+        <span className="ml-auto text-[9px] leading-4 text-[#9AA3B0]">{t("collab.gate.hint")}</span>
+      </div>
     </section>
   );
 }
@@ -209,7 +259,7 @@ function ArchivedRow({
                   selectedId === agent.id ? "bg-white" : ""
                 }`}
               >
-                <AgentAvatar avatar={agent.avatar} status={agent.status} size={18} dim />
+                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={18} dim />
                 <span className="min-w-0 truncate text-[#4B5563]">{agent.name}</span>
                 <StatusDot status={agent.status} />
                 <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
@@ -231,6 +281,9 @@ export function CollabBoard({
   onSelect,
   error,
   onExpand,
+  onGateFix,
+  onGateRelease,
+  onZoom,
 }: {
   view: CollabView;
   now: number;
@@ -238,6 +291,9 @@ export function CollabBoard({
   onSelect: (agentId: string) => void;
   error?: string | null;
   onExpand?: () => void;
+  onGateFix?: () => void;
+  onGateRelease?: () => void;
+  onZoom?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -246,6 +302,9 @@ export function CollabBoard({
   const real = children.filter((agent) => !agent.placeholder);
   const active = real.filter((agent) => agent.state === "active");
   const archived = real.filter((agent) => agent.state === "archived");
+  /** 只看：按实时状态过滤泳道，默认全部。 */
+  const [only, setOnly] = useState<"all" | "working" | "blocked">("all");
+  const shown = only === "all" ? children : children.filter((child) => child.status === only);
 
   return (
     <section className="flex h-full min-w-0 flex-col">
@@ -264,6 +323,29 @@ export function CollabBoard({
             {t("collab.unverifiedCount", { count: view.counts.unverified })}
           </span>
         )}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {(["all", "working", "blocked"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setOnly(option)}
+              aria-pressed={only === option}
+              className={`h-5 rounded-[6px] px-1.5 text-[10px] leading-none transition-colors ${
+                only === option
+                  ? "bg-[#EEF0FE] text-[#4F46E5]"
+                  : "text-[#8A93A3] hover:bg-[#F2F3F6] hover:text-[#4B5563]"
+              }`}
+            >
+              {t(
+                option === "all"
+                  ? "collab.board.filterAll"
+                  : option === "working"
+                    ? "collab.board.filterWorking"
+                    : "collab.board.filterBlocked",
+              )}
+            </button>
+          ))}
+        </div>
         {error && <span className="min-w-0 truncate text-[10px] text-[#B45309]">{error}</span>}
         {onExpand && (
           <button
@@ -279,7 +361,23 @@ export function CollabBoard({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         <div className="relative">
-          <NodeCard agent={parent} now={now} selected={selectedId === parent.id} onSelect={onSelect} />
+          <NodeCard
+            agent={parent}
+            now={now}
+            selected={selectedId === parent.id}
+            onSelect={onSelect}
+            {...(onZoom ? { onZoom } : {})}
+          />
+
+          {children.length > 0 && (
+            <div className="ml-[30px] mt-1 flex items-center gap-1.5" aria-hidden="true">
+              <span className="h-3 w-px bg-[#E1E6EE]" />
+              <span className="shrink-0 font-mono text-[8px] uppercase tracking-[0.06em] text-[#BFC6D2]">
+                fan-out · {children.length} tracks
+              </span>
+              <span className="h-px min-w-4 flex-1 bg-[#E1E6EE]" />
+            </div>
+          )}
 
           {real.length === 0 && children.length === 0 ? (
             <div className="mt-2 rounded-[11px] border border-dashed border-[#DDE3EC] px-2 py-3 text-center">
@@ -288,7 +386,7 @@ export function CollabBoard({
             </div>
           ) : (
             <div className="relative ml-[30px] space-y-2 border-l border-[#E1E6EE] pl-[26px] pt-2">
-              {children.map((child) => (
+              {shown.map((child) => (
                 <div key={child.id} className="relative">
                   {/* 交接标签：设计稿里挂在连线上的那几个小字（spec / brief / impl / gate）。 */}
                   <span
@@ -303,7 +401,13 @@ export function CollabBoard({
                     className="absolute -left-[26px] top-4 h-px w-[26px]"
                     style={{ background: STATUS_COLOR[child.status] }}
                   />
-                  <NodeCard agent={child} now={now} selected={selectedId === child.id} onSelect={onSelect} />
+                  <NodeCard
+                    agent={child}
+                    now={now}
+                    selected={selectedId === child.id}
+                    onSelect={onSelect}
+                    {...(onZoom ? { onZoom } : {})}
+                  />
                 </div>
               ))}
             </div>
@@ -311,7 +415,11 @@ export function CollabBoard({
 
           {children.length > 0 && (
             <div className="mt-2 pl-[56px]">
-              <GateCard gate={view.gate} />
+              <GateCard
+                gate={view.gate}
+                {...(onGateFix ? { onFix: onGateFix } : {})}
+                {...(onGateRelease ? { onRelease: onGateRelease } : {})}
+              />
             </div>
           )}
 

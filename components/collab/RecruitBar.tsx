@@ -59,6 +59,33 @@ export function RecruitBar({
     window.localStorage.setItem(POLICY_KEY, policy);
   }, [policy]);
 
+  /** 画布快捷键（设计稿的 A/R/N）：输入框里不接管。 */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "n" && !blockedReason) {
+        event.preventDefault();
+        setOpen(true);
+        return;
+      }
+      const first = pending[0];
+      if (!first) return;
+      if (key === "a") {
+        event.preventDefault();
+        setPending((previous) => previous.filter((row) => row.id !== first.id));
+        void spawn({ name: first.name, task: first.task });
+      } else if (key === "r") {
+        event.preventDefault();
+        setPending((previous) => previous.filter((row) => row.id !== first.id));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   /** 席位占位不是"在跑的 Agent"：它们不占名额，也不该出现在计数里。 */
   const children = agents.filter((agent) => agent.seat !== "parent" && !agent.placeholder);
   const activeChildren = children.filter((agent) => agent.state === "active");

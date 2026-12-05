@@ -143,7 +143,7 @@ export function CollabStream({
           <ul className="space-y-2.5">
             {groups.map((group) => (
               <li key={group.key} className="flex gap-2">
-                <AgentAvatar avatar={avatarForId(group.authorId)} status="idle" size={20} />
+                <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status="idle" size={20} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <button

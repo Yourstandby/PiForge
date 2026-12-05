@@ -71,6 +71,7 @@ function SurfaceLive({
   const [filter, setFilter] = useState<FilterId>("all");
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
+  const [zoomId, setZoomId] = useState<string | null>(null);
 
   const selected = selectedId ? view.byId[selectedId] ?? null : null;
   const children = view.agents.slice(1);
@@ -79,6 +80,13 @@ function SurfaceLive({
   const stack = view.agents.slice(0, 6);
   const extra = view.agents.length - stack.length;
   const live = view.counts.active > 0;
+
+  const zoomed = zoomId ? view.byId[zoomId] ?? null : null;
+  const gateFix = () => {
+    const items = view.gate.blockedBy.map((id) => t(`collab.gate.${id}` as never)).join(" · ");
+    send(`${t("collab.gate.fixPrefix")} ${items}`, "question");
+  };
+  const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
 
   const send = (text: string, kind: BoardKind) => {
     setPosting(true);
@@ -127,7 +135,7 @@ function SurfaceLive({
           <span className="ml-auto hidden shrink-0 items-center gap-0.5 lg:flex" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
               <span key={agent.id} className="-ml-1 first:ml-0 rounded-full ring-2 ring-white">
-                <AgentAvatar avatar={agent.avatar} status={agent.status} size={20} />
+                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
               </span>
             ))}
             {extra > 0 && <span className="ml-1 font-mono text-[9px] text-[#9AA3B0]">+{extra}</span>}
@@ -185,6 +193,9 @@ function SurfaceLive({
               now={now}
               selectedId={selectedId}
               onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
+              onZoom={setZoomId}
+              onGateFix={gateFix}
+              onGateRelease={gateRelease}
             />
           </div>
           <RecruitBar sessionId={sessionId} cwd={cwd} agents={view.agents} />
@@ -202,12 +213,39 @@ function SurfaceLive({
           agents={children}
           stream={view.stream.filter((item) => item.authorId === selected.id)}
           now={now}
+          gate={view.gate}
           onClose={() => setSelectedId(null)}
+          onLocate={(agentId) => setSelectedId(agentId)}
           {...(onOpenSession ? { onOpenSession } : {})}
         />
       )}
 
       {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
+
+      {zoomed && (
+        <div
+          role="dialog"
+          aria-label={`${t("collab.zoom.title")} ${zoomed.name}`}
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[rgba(15,23,41,.28)]"
+          onClick={() => setZoomId(null)}
+        >
+          <div
+            className="flex flex-col items-center gap-2 rounded-[16px] border border-[#E1E6EE] bg-white p-4 shadow-[0_24px_60px_-30px_rgba(16,24,40,.5)]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <AgentAvatar id={zoomed.id} avatar={zoomed.avatar} status={zoomed.status} size={220} />
+            <p className="text-[13px] font-semibold text-[#0F1729]">{zoomed.name}</p>
+            <p className="font-mono text-[10px] text-[#9AA3B0]">{zoomed.role ?? zoomed.task}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setZoomId(null)}
+            className="rounded-[7px] bg-white/90 px-2 py-1 text-[11px] text-[#374151] hover:bg-white"
+          >
+            {t("common.close")}
+          </button>
+        </div>
+      )}
 
       {expanded && (
         <CollabWorkspace

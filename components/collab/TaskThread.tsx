@@ -93,7 +93,7 @@ function Block({ item }: { item: CollabStreamItem }) {
   const user = item.role === "user";
   return (
     <div className={`mt-1 first:mt-0 ${user ? "rounded-[7px] bg-[#F7F8FE] px-1.5 py-1" : ""}`}>
-      <p className="text-[12px] leading-[1.7] break-words text-[#3F4757]">
+      <p className="text-[13px] leading-[1.7] break-words text-[#3F4757]">
         <span
           className="mr-1.5 inline-block rounded-[5px] px-1 align-baseline font-mono text-[9px] uppercase tracking-wide"
           style={{ color: BOARD_KIND_COLOR[kind], background: "rgba(15,23,41,.04)" }}
@@ -192,10 +192,10 @@ export function TaskThread({
           <ul className="space-y-3">
             {visible.map((group) => (
               <li key={group.key} className="flex gap-2">
-                <AgentAvatar avatar={avatarForId(group.authorId)} status="idle" size={26} />
+                <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status="idle" size={26} />
                 <div className="min-w-0 flex-1 overflow-hidden rounded-[10px] border border-[#EDF0F5] bg-white shadow-[0_1px_2px_rgba(16,24,40,.04)]">
                   <div className="flex items-center gap-1.5 border-b border-[#F3F5F8] px-2 py-1">
-                    <span className="max-w-[45%] truncate text-[11.5px] font-medium text-[#374151]">
+                    <span className="max-w-[45%] truncate text-[12px] font-medium text-[#374151]">
                       {group.authorName}
                     </span>
                     <span className="shrink-0 rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">

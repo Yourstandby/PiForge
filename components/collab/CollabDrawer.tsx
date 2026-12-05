@@ -11,13 +11,17 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
+import { ILLUS } from "@/lib/collab/model";
+import { resolveAvatar, setAvatarOverride } from "@/lib/collab/avatar-store";
 import {
   BOARD_KIND_COLOR,
   STATUS_COLOR,
   formatDuration,
   type CollabAgent,
+  type CollabGate,
   type CollabStatus,
   type CollabStreamItem,
+  type GateConditionId,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
@@ -33,6 +37,13 @@ const SEAT_KEY: Record<CollabAgent["seat"], TranslationKey> = {
   parent: "collab.seat.parent",
   subagent: "collab.seat.subagent",
   fleet: "collab.seat.fleet",
+};
+
+const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
+  verify: "collab.gate.verify",
+  deliver: "collab.gate.deliver",
+  quiet: "collab.gate.quiet",
+  idle: "collab.gate.idle",
 };
 
 const KIND_KEY: Record<string, TranslationKey> = {
@@ -57,15 +68,20 @@ export function CollabDrawer({
   agents,
   stream,
   now,
+  gate,
   onClose,
   onOpenSession,
+  onLocate,
 }: {
   agent: CollabAgent;
   agents: readonly CollabAgent[];
   stream: readonly CollabStreamItem[];
   now: number;
+  gate?: CollabGate;
   onClose: () => void;
   onOpenSession?: (sessionId: string) => void;
+  /** 点血缘里的名字：跳到那个节点。 */
+  onLocate?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const [confirmStop, setConfirmStop] = useState(false);
@@ -112,7 +128,7 @@ export function CollabDrawer({
       className="absolute inset-y-0 right-0 z-20 flex w-[360px] max-w-full flex-col border-l border-[#E1E6EE] bg-white shadow-[-16px_0_34px_-22px_rgba(16,24,40,.34)]"
     >
       <header className="flex shrink-0 items-start gap-2 border-b border-[#E8EAEE] px-3 py-2.5">
-        <AgentAvatar avatar={agent.avatar} status={agent.status} size={40} dim={agent.state === "archived"} />
+        <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={40} dim={agent.state === "archived"} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h3 className="min-w-0 truncate text-[12.5px] font-semibold text-[#0F1729]">{agent.name}</h3>
@@ -162,6 +178,43 @@ export function CollabDrawer({
         <section className="mb-3">
           <div className="mb-1 flex items-center gap-1.5">
             <h4 className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
+              {t("collab.avatar.title")}
+            </h4>
+            <button
+              type="button"
+              onClick={() => setAvatarOverride(agent.id, null)}
+              className="ml-auto text-[10px] text-[#4F46E5] hover:underline"
+            >
+              {t("collab.avatar.reset")}
+            </button>
+          </div>
+          <ul className="grid grid-cols-5 gap-1">
+            {ILLUS.map((item) => {
+              const current = resolveAvatar(agent.id, agent.avatar).illusId === item.id;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarOverride(agent.id, item.id)}
+                    title={item.id}
+                    aria-pressed={current}
+                    className={`block w-full rounded-[6px] border p-0.5 transition-colors ${
+                      current ? "border-[#C7CBF5] bg-[#F7F8FE]" : "border-[#EDF0F5] hover:bg-[#F7F8FA]"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element -- 15 张固定 256px webp */}
+                    <img src={`/collab/${item.id}.webp`} alt="" className="h-8 w-full object-contain object-bottom" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-1 text-[10px] leading-4 text-[#9AA3B0]">{t("collab.avatar.hint")}</p>
+        </section>
+
+        <section className="mb-3">
+          <div className="mb-1 flex items-center gap-1.5">
+            <h4 className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
               {t("collab.verify.title")}
             </h4>
             <span
@@ -180,6 +233,45 @@ export function CollabDrawer({
           </p>
         </section>
 
+        <section className="mb-3">
+          <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
+            {t("collab.detail.lineage")}
+          </h4>
+          {agent.seat === "parent" ? (
+            <p className="text-[11px] text-[#5A6272]">{t("collab.detail.root")}</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onLocate?.(agent.parentId ?? "")}
+              className="text-[11px] text-[#4F46E5] hover:underline"
+            >
+              ↳ {t("collab.seat.main")}
+            </button>
+          )}
+        </section>
+
+        {agent.seat === "parent" && gate && (
+          <section className="mb-3">
+            <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
+              {t("collab.detail.delivery")}
+            </h4>
+            <ul className="space-y-0.5">
+              {gate.conditions.map((condition) => (
+                <li key={condition.id} className="flex items-baseline gap-1.5 text-[11px]">
+                  <span style={{ color: condition.pass ? "#15803D" : "#B45309" }}>
+                    {condition.pass ? "✓" : "·"}
+                  </span>
+                  <span className={condition.pass ? "text-[#5A6272]" : "text-[#8A4008]"}>
+                    {t(CONDITION_KEY[condition.id])}
+                  </span>
+                  <span className="ml-auto font-mono text-[9px] text-[#9AA3B0]">{condition.value}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-[10px] leading-4 text-[#9AA3B0]">{t("collab.detail.capsHint")}</p>
+          </section>
+        )}
+
         {agent.seat === "parent" && (
           <section className="mb-3">
             <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
@@ -191,7 +283,7 @@ export function CollabDrawer({
               <ul className="space-y-1">
                 {agents.map((child) => (
                   <li key={child.id} className="flex items-center gap-1.5 text-[11px]">
-                    <AgentAvatar avatar={child.avatar} status={child.status} size={18} dim={child.state === "archived"} />
+                    <AgentAvatar id={child.id} avatar={child.avatar} status={child.status} size={18} dim={child.state === "archived"} />
                     <span className="min-w-0 truncate text-[#374151]">{child.name}</span>
                     <span className="ml-auto shrink-0" style={{ color: STATUS_COLOR[child.status] }}>
                       {t(STATUS_KEY[child.status])}
