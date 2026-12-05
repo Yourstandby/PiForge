@@ -17,6 +17,7 @@ import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { CollabWorkspace } from "./CollabWorkspace";
+import { AgentAvatar } from "./AgentAvatar";
 import { RecruitBar } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
@@ -74,6 +75,10 @@ function SurfaceLive({
   const selected = selectedId ? view.byId[selectedId] ?? null : null;
   const children = view.agents.slice(1);
   const parent = view.agents[0]!;
+  const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
+  const stack = view.agents.slice(0, 6);
+  const extra = view.agents.length - stack.length;
+  const live = view.counts.active > 0;
 
   const send = (text: string, kind: BoardKind) => {
     setPosting(true);
@@ -87,25 +92,48 @@ function SurfaceLive({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col border-l border-[#E8EAEE] bg-white">
-      <header className="flex h-[42px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
-        <span
-          aria-hidden="true"
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] bg-[#4F46E5] text-[10px] font-bold text-white"
-        >
-          P
+      <header className="flex h-[46px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
+        <span className="flex shrink-0 items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="grid h-5 w-5 place-items-center rounded-[6px] bg-[#4F46E5] text-[10px] font-bold text-white"
+          >
+            P
+          </span>
+          <span className="text-[12px] font-semibold text-[#0F1729]">{t("collab.workspace")}</span>
         </span>
-        <span className="shrink-0 text-[12px] font-semibold text-[#0F1729]">{t("collab.workspace")}</span>
-        <span className="min-w-0 max-w-[36%] truncate text-[11px] text-[#9AA3B0]">{parent.name}</span>
-        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[#F4F5F7] px-2 py-0.5 text-[10px] text-[#5A6272] xl:inline-flex">
+        <nav aria-label={t("collab.workspace")} className="flex min-w-0 items-center gap-1 text-[11px]">
+          {projectName && (
+            <>
+              <span className="shrink-0 rounded-[5px] bg-[#F2F3F6] px-1.5 py-0.5 text-[#6B7280]">{projectName}</span>
+              <span aria-hidden="true" className="text-[#C1C7D2]">›</span>
+            </>
+          )}
+          <span className="min-w-0 max-w-[180px] truncate text-[#6B7280]">{parent.name}</span>
+        </nav>
+        <span className="flex shrink-0 items-center gap-1 text-[10px] text-[#6B7280]">
           <i
             aria-hidden="true"
             className="h-1.5 w-1.5 rounded-full"
-            style={{ background: view.counts.active > 0 ? "#15803D" : "#9AA3B0" }}
+            style={{ background: live ? "#15803D" : "#9AA3B0" }}
           />
+          {live ? t("collab.runState.running") : t("collab.runState.paused")}
+        </span>
+        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[#F4F5F7] px-2 py-0.5 text-[10px] text-[#5A6272] xl:inline-flex">
           {t("collab.countActive", { count: view.counts.active })} ·{" "}
           {t("collab.countArchived", { count: view.counts.archived })}
         </span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {stack.length > 0 && (
+          <span className="ml-auto hidden shrink-0 items-center gap-0.5 lg:flex" aria-label={t("collab.onStage")}>
+            {stack.map((agent) => (
+              <span key={agent.id} className="-ml-1 first:ml-0 rounded-full ring-2 ring-white">
+                <AgentAvatar avatar={agent.avatar} status={agent.status} size={20} />
+              </span>
+            ))}
+            {extra > 0 && <span className="ml-1 font-mono text-[9px] text-[#9AA3B0]">+{extra}</span>}
+          </span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 lg:ml-2">
           <button
             type="button"
             onClick={() => setCapsOpen((value) => !value)}
@@ -151,7 +179,6 @@ function SurfaceLive({
           />
         </div>
         <div className="flex min-w-0 flex-[45] flex-col">
-          <RecruitBar sessionId={sessionId} cwd={cwd} agents={view.agents} />
           <div className="min-h-0 flex-1">
             <CollabBoard
               view={view}
@@ -160,8 +187,14 @@ function SurfaceLive({
               onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             />
           </div>
+          <RecruitBar sessionId={sessionId} cwd={cwd} agents={view.agents} />
         </div>
       </div>
+
+      <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
+        <span className="truncate">{t("collab.footer.keys")}</span>
+        <span className="ml-auto shrink-0">{parent.name} · {t("collab.thread")}</span>
+      </footer>
 
       {selected && (
         <CollabDrawer

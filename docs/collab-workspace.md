@@ -21,6 +21,17 @@
   协作界面盖住，点了等于没反应。协作界面是监视器，不是编辑器。
 - 抽屉在两种形态里是同一个组件，选中态各自持有。
 
+## 默认团队（4 个席位 + 主 Agent）
+
+设计稿里在场的那 5 个人：主 Agent（会话本身）+ **Coder / UI / QA / Ops** 四个席位，立绘分别
+是 DeepSeek / Gemini / GLM / Grok（`lib/collab/team.ts`）。
+
+- 席位卡 `placeholder: true`：状态一律 idle、进度不显示、不参与计数 / 流水 / gate —— 它们
+  是"还没派活的位子"，不是假装在干活的 Agent。
+- 真实子 Agent 同名即接管（派了个叫 `QA` 的，QA 席位卡就被真实节点替换）；席位数固定 4，
+  真实子 Agent 够了就不再补位。
+- 单测里 `buildView({ team: false })` 不画席位，面板调用时传 `team: true`。
+
 ## 界面构成（协作模式）
 
 ```

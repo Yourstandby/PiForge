@@ -10,6 +10,7 @@
 import type { BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -44,6 +45,10 @@ export interface CollabAgent {
   sessionId: string;
   avatar: CollabAvatar;
   children: string[];
+  /** 默认团队的席位占位：不是真实 Agent，不参与计数/流水/gate。 */
+  placeholder?: boolean;
+  /** 席位职责（副标题），只有默认席位带。 */
+  role?: string;
 }
 
 export type StreamTone = "ok" | "fail" | "running" | "info";
@@ -272,6 +277,8 @@ export interface CollabViewInput {
   board: readonly BoardEntry[];
   /** 流里最多留多少条：黑板本身是日志，面板只需要看得见的那一段。 */
   streamLimit?: number;
+  /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
+  team?: boolean;
 }
 
 export function buildView(input: CollabViewInput): CollabView {
@@ -339,6 +346,40 @@ export function buildView(input: CollabViewInput): CollabView {
   children.sort((left, right) => left.startedAt - right.startedAt || (left.id < right.id ? -1 : 1));
 
   const parentId = `session:${sessionId}`;
+  /**
+   * 默认席位：设计稿里在场的那 4 个 worker。它们只是"还没派活的位子"，所以单独放在
+   * `seats` 里 —— 计数、流水、gate 全部只认真实子 Agent，占位卡不制造事实。
+   * 真实子 Agent 同名即接管（比如真的派了一个叫 QA 的），席位卡就消失。
+   */
+  const seats: CollabAgent[] = [];
+  const takenNames = new Set(children.map((child) => child.name.toLowerCase()));
+  for (const seat of input.team ? TEAM_SEATS : []) {
+    if (children.length + seats.length >= TEAM_SEATS.length) break;
+    if (takenNames.has(seat.name.toLowerCase())) continue;
+    seats.push({
+      id: `seat:${seat.id}`,
+      name: seat.name,
+      seat: "subagent",
+      parentId,
+      depth: 1,
+      status: "idle",
+      state: "active",
+      task: seat.task,
+      startedAt: 0,
+      endedAt: null,
+      progress: 0,
+      turns: 0,
+      verified: false,
+      unverified: false,
+      toolTotal: 0,
+      toolDone: 0,
+      sessionId,
+      avatar: { illusId: seat.illusId, hue: seat.hue },
+      children: [],
+      placeholder: true,
+      role: seat.role,
+    });
+  }
   const parent: CollabAgent = {
     id: parentId,
     /** 没有标题时用会话 id 前 8 位：比 "session:xxx" 短，也比"未命名"诚实。 */
@@ -361,15 +402,15 @@ export function buildView(input: CollabViewInput): CollabView {
     toolDone: children.reduce((sum, child) => sum + child.toolDone, 0),
     sessionId,
     avatar: avatarForId(parentId),
-    children: children.map((child) => child.id),
+    children: [...children, ...seats].map((child) => child.id),
   };
   if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
 
-  const agents = [parent, ...children];
+  const agents = [parent, ...children, ...seats];
   const byId: Record<string, CollabAgent> = {};
   for (const agent of agents) byId[agent.id] = agent;
 
-  const handoffs: CollabHandoff[] = children.map((child) => ({ from: parentId, to: child.id }));
+  const handoffs: CollabHandoff[] = [...children, ...seats].map((child) => ({ from: parentId, to: child.id }));
 
   const stream: CollabStreamItem[] = [];
   // 派生记录：谁派的、什么时候派的，进流水而不是只躺在任务流里。

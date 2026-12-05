@@ -173,6 +173,7 @@ export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
         subagents,
         fleet,
         board,
+        team: true,
       }),
     [sessionId, sessionTitle, subagents, fleet, board],
   );

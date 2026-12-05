@@ -76,6 +76,16 @@ function NodeCard({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="min-w-0 truncate text-[12.5px] font-semibold text-[#0F1729]">{agent.name}</span>
+          {agent.seat === "parent" && (
+            <span className="shrink-0 rounded-[4px] bg-[#EEF0FE] px-1 font-mono text-[9px] leading-4 text-[#4F46E5]">
+              {t("collab.seat.main")}
+            </span>
+          )}
+          {agent.placeholder && (
+            <span className="shrink-0 rounded-[4px] border border-dashed border-[#DDE3EC] px-1 font-mono text-[9px] leading-4 text-[#8A93A3]">
+              {t("collab.seat.default")}
+            </span>
+          )}
           {agent.seat === "fleet" && (
             <span className="shrink-0 rounded-[4px] border border-[#E3E7ED] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
               {t("collab.seat.fleet")}
@@ -89,14 +99,18 @@ function NodeCard({
               {t("collab.unverified")}
             </span>
           )}
-          <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">{duration}</span>
+          <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
+            {agent.placeholder ? "—" : `${agent.progress}%`} · {duration}
+          </span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5">
           <StatusDot status={agent.status} />
           <span className="text-[10px] text-[#C1C7D2]">·</span>
-          <span className="min-w-0 truncate text-[10px] text-[#6B7280]">{agent.task || "—"}</span>
+          <span className="min-w-0 truncate text-[10px] text-[#6B7280]">
+            {agent.placeholder && agent.role ? agent.role : agent.task || "—"}
+          </span>
         </span>
-        {!archived && (
+        {!archived && !agent.placeholder && (
           <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-[#F0F2F6]">
             <span
               className="block h-full rounded-full transition-[width] duration-500"
@@ -223,8 +237,10 @@ export function CollabBoard({
   const { t } = useI18n();
   const parent = view.agents[0]!;
   const children = view.agents.slice(1);
-  const active = children.filter((agent) => agent.state === "active");
-  const archived = children.filter((agent) => agent.state === "archived");
+  /** 默认席位只画卡，不参与"运行/归档"这些事实计数。 */
+  const real = children.filter((agent) => !agent.placeholder);
+  const active = real.filter((agent) => agent.state === "active");
+  const archived = real.filter((agent) => agent.state === "archived");
 
   return (
     <section className="flex h-full min-w-0 flex-col">
@@ -260,7 +276,7 @@ export function CollabBoard({
         <div className="relative">
           <NodeCard agent={parent} now={now} selected={selectedId === parent.id} onSelect={onSelect} />
 
-          {children.length === 0 ? (
+          {real.length === 0 && children.length === 0 ? (
             <div className="mt-2 rounded-[11px] border border-dashed border-[#DDE3EC] px-2 py-3 text-center">
               <p className="text-[11px] font-medium text-[#5A6272]">{t("collab.emptyBoard")}</p>
               <p className="mt-0.5 text-[10px] leading-4 text-[#9AA3B0]">{t("collab.emptyBoardHint")}</p>
