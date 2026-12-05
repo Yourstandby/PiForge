@@ -19,6 +19,7 @@ import {
   formatDuration,
   type CollabAgent,
   type CollabGate,
+  type CollabCap,
   type CollabStatus,
   type CollabStreamItem,
   type GateConditionId,
@@ -70,6 +71,8 @@ export function CollabDrawer({
   now,
   gate,
   tasks = [],
+  caps = [],
+  onGrant,
   onClose,
   onOpenSession,
   onLocate,
@@ -81,6 +84,9 @@ export function CollabDrawer({
   gate?: CollabGate;
   /** 交付清单（黑板 `task:` 声明 + artifact 收口）。 */
   tasks?: readonly { id: string; label: string; done: boolean }[];
+  caps?: readonly CollabCap[];
+  /** 授权/撤销：往黑板写一条 grant 记录（追加，不删行）。 */
+  onGrant?: (cap: CollabCap, granted: boolean) => void;
   onClose: () => void;
   onOpenSession?: (sessionId: string) => void;
   /** 点血缘里的名字：跳到那个节点。 */
@@ -330,6 +336,39 @@ export function CollabDrawer({
             </ul>
           </section>
         )}
+
+        <section className="mb-3">
+          <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">
+            {t("collab.caps.agentTitle")}
+          </h4>
+          {caps.length === 0 ? (
+            <p className="text-[11px] text-[#9AA3B0]">{t("collab.caps.emptyAgent")}</p>
+          ) : (
+            <ul className="space-y-0.5">
+              {caps.map((cap) => (
+                <li key={`${cap.kind}:${cap.id}`} className="flex items-center gap-1.5 text-[11px]">
+                  <span className="rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
+                    {cap.kind}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[#374151]">{cap.label}</span>
+                  {onGrant && (
+                    <button
+                      type="button"
+                      onClick={() => onGrant(cap, !cap.granted)}
+                      className={`h-5 shrink-0 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors ${
+                        cap.granted
+                          ? "border-[#E1E6EE] text-[#8A93A3] hover:bg-[#F7F8FA]"
+                          : "border-[#CDE7D8] bg-[#F5FBF7] text-[#15803D] hover:bg-[#E9F6EE]"
+                      }`}
+                    >
+                      {cap.granted ? t("collab.caps.revoke") : t("collab.caps.grant")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <section>
           <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">

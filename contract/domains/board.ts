@@ -16,7 +16,7 @@
  */
 
 /** 一条黑板记录的类别。注意这是给人和 agent 读的语义标签，不驱动权限。 */
-export const BOARD_KINDS = ["note", "claim", "question", "answer", "artifact", "task"] as const;
+export const BOARD_KINDS = ["note", "claim", "question", "answer", "artifact", "task", "grant"] as const;
 export type BoardKind = (typeof BOARD_KINDS)[number];
 
 /** 作者角色：决定了 UI 上的图标与「能不能被叫醒」，不改变写权限。 */

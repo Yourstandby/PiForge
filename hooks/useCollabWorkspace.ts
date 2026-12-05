@@ -31,7 +31,7 @@ export interface CollabWorkspaceData {
   now: number;
   error: string | null;
   /** 人往黑板写一条：POST /api/board，返回的 entry 立刻并进本地页。 */
-  post: (text: string, kind: BoardKind) => Promise<BoardEntry | undefined>;
+  post: (text: string, kind: BoardKind, refs?: string[]) => Promise<BoardEntry | undefined>;
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
@@ -143,11 +143,11 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   }, [running]);
 
   const post = useCallback(
-    async (text: string, kind: BoardKind) => {
+    async (text: string, kind: BoardKind, refs?: string[]) => {
       const response = await fetch("/api/board", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, text, kind }),
+        body: JSON.stringify({ sessionId, text, kind, ...(refs ? { refs } : {}) }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         entry?: BoardEntry;

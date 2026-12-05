@@ -34,6 +34,7 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
   answer: "collab.kind.answer",
   artifact: "collab.kind.artifact",
   task: "collab.kind.task",
+  grant: "collab.kind.grant",
 };
 
 const TONE_COLOR = { ok: "#15803D", fail: "#B42318", running: "#1D4ED8", info: "#6B7280" } as const;

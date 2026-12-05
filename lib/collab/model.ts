@@ -116,6 +116,24 @@ export interface CollabTask {
   done: boolean;
 }
 
+export type CapKind = "skill" | "mcp";
+
+/**
+ * 单个 Agent 的能力面条目。
+ *
+ * 来源是黑板上的 `grant` 记录，ref 约定：
+ *   `cap:<agentId>:<skill|mcp>:<capId>`        授予
+ *   `cap:<agentId>:<skill|mcp>:<capId>` + `revoke`  撤销
+ * 只追加：同一个 key 以最后一条为准，撤销是"再写一条"，不是删行。
+ */
+export interface CollabCap {
+  agentId: string;
+  kind: CapKind;
+  id: string;
+  label: string;
+  granted: boolean;
+}
+
 export interface CollabStats {
   /** 黑板上出现过的不同文件锚点数。 */
   files: number;
@@ -136,6 +154,8 @@ export interface CollabView {
   counts: CollabCounts;
   stats: CollabStats;
   tasks: CollabTask[];
+  /** 按 agentId 分组的授权面。 */
+  caps: Record<string, CollabCap[]>;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -170,6 +190,7 @@ export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
   question: "#9A6B1F",
   artifact: "#4B5563",
   task: "#4F46E5",
+  grant: "#0F766E",
   note: "#6B7280",
 };
 
@@ -504,8 +525,36 @@ export function buildView(input: CollabViewInput): CollabView {
     done: delivered.has(id),
   }));
 
+  /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
+  const capByKey = new Map<string, CollabCap>();
+  for (const entry of input.board) {
+    if (entry.kind !== "grant") continue;
+    const refs = entry.refs ?? [];
+    const revoked = refs.includes("revoke");
+    for (const ref of refs) {
+      const parts = ref.split(":");
+      if (parts[0] !== "cap" || parts.length < 4) continue;
+      const kind = parts[2];
+      if (kind !== "skill" && kind !== "mcp") continue;
+      const id = parts.slice(3).join(":");
+      const key = `${parts[1]}|${kind}|${id}`;
+      capByKey.set(key, {
+        agentId: parts[1]!,
+        kind,
+        id,
+        label: entry.text || id,
+        granted: !revoked,
+      });
+    }
+  }
+  const caps: Record<string, CollabCap[]> = {};
+  for (const cap of capByKey.values()) {
+    (caps[cap.agentId] = caps[cap.agentId] ?? []).push(cap);
+  }
+
   return {
     tasks,
+    caps,
     agents,
     byId,
     stream: visible,

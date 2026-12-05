@@ -256,6 +256,15 @@ function SurfaceLive({
           now={now}
           gate={view.gate}
           tasks={view.tasks}
+          caps={view.caps[selected.id] ?? []}
+          onGrant={(cap, granted) => {
+            const ref = `cap:${cap.agentId}:${cap.kind}:${cap.id}`;
+            void post(
+              `${granted ? "授予" : "撤销"} ${cap.kind} ${cap.id} · ${selected.name}`,
+              "grant",
+              granted ? [ref] : [ref, "revoke"],
+            ).catch(() => undefined);
+          }}
           onClose={() => setSelectedId(null)}
           onLocate={(agentId) => setSelectedId(agentId)}
           {...(onOpenSession ? { onOpenSession } : {})}

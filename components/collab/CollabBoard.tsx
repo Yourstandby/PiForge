@@ -20,6 +20,7 @@ import {
   type CollabView,
   type GateConditionId,
   type CollabTask,
+  type CollabCap,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
@@ -65,6 +66,7 @@ function NodeCard({
   hovered = false,
   onHover,
   tasks = [],
+  caps = [],
 }: {
   agent: CollabAgent;
   now: number;
@@ -74,6 +76,7 @@ function NodeCard({
   hovered?: boolean;
   onHover?: (agentId: string | null) => void;
   tasks?: readonly CollabTask[];
+  caps?: readonly CollabCap[];
 }) {
   const { t } = useI18n();
   const archived = agent.state === "archived";
@@ -111,6 +114,14 @@ function NodeCard({
           {agent.seat === "parent" && (
             <span className="shrink-0 rounded-[4px] bg-[#EEF0FE] px-1 font-mono text-[9px] leading-4 text-[#4F46E5]">
               {t("collab.seat.main")}
+            </span>
+          )}
+          {caps.length > 0 && (
+            <span className="shrink-0 rounded-[4px] border border-[#E3E7ED] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
+              {t("collab.caps.badge", {
+                skills: caps.filter((cap) => cap.kind === "skill" && cap.granted).length,
+                mcp: caps.filter((cap) => cap.kind === "mcp" && cap.granted).length,
+              })}
             </span>
           )}
           {agent.placeholder && (
@@ -448,6 +459,7 @@ export function CollabBoard({
             hovered={hovered === parent.id}
             onHover={setHovered}
             tasks={view.tasks}
+            caps={view.caps[parent.id] ?? []}
             {...(onZoom ? { onZoom } : {})}
           />
 
@@ -494,6 +506,7 @@ export function CollabBoard({
                     hovered={hovered === child.id}
                     onHover={setHovered}
                     tasks={view.tasks}
+                    caps={view.caps[child.id] ?? []}
                     {...(onZoom ? { onZoom } : {})}
                   />
                 </div>
