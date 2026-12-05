@@ -30,6 +30,17 @@
 | 归档行 | `state === "archived"` | 终态（completed/failed/cancelled、stopped/crashed/exited）收成一行，展开可见 |
 | 抽屉 | 节点字段 + 该作者的黑板行 + 工具调用 | 只展示真实字段；`停止` 走 Host 已有 `/api/subagents` / `/api/fleet` 的 `stop`（两次点击确认） |
 
+## 协作开关到底管什么（现状要说清）
+
+- **界面层**：开关 → 右栏协作标签（已接）：切到「协作」就打开右栏并落到这块板上。
+- **Agent 层**：开关**不影响**模型行为。原因：`board` 工具在 `desktop-board-extension`
+  里 `defaultActive: true`，子 Agent / 舰队的黑板作用域 `board-scope` 也已经常开；
+  `desktop-collab-guidance-extension` 注入的是"同一项目并行多会话"的协作协议，
+  和这个开关不是一个概念（它管的是不踩别人的文件，不是拆分任务）。
+- 要让「单 Agent = 不许派生」真正成立，需要动 Host：把 `collab` 做成会话模式维度
+  （工具集 gating + 一段"拆分子任务"的 prompt 附加项 + 模式持久化）。那是契约改动，
+  不在这版 UI 的范围里，代码里也没有假装它已经生效。
+
 ## 刻意没做的（设计稿里有、契约里没有）
 
 - **技能/MCP 授权面、招募策略与名额、交付清单勾选**：当前 `board / subagents / fleet`
