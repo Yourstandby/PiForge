@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { BoardEntry } from "@contract/domains/board";
+import type { SubagentView } from "@contract/domains/subagents";
+import { avatarForId, buildView, formatDuration, groupStream } from "./model.ts";
+
+function subagent(overrides: Partial<SubagentView> & { id: string; name: string }): SubagentView {
+  return {
+    task: "task",
+    parentSessionId: "s1",
+    status: "running",
+    startedAt: 1_000,
+    endedAt: null,
+    durationMs: 0,
+    output: "",
+    toolCalls: [],
+    ...overrides,
+  };
+}
+
+function entry(seq: number, kind: BoardEntry["kind"], at: number, text = "t"): BoardEntry {
+  return { seq, at, kind, text, author: { id: "a1", name: "A1", role: "subagent" } };
+}
+
+test("buildView 把主 Agent 放第一位，子级按启动时间排", () => {
+  const view = buildView({
+    sessionId: "s1",
+    sessionTitle: "重构鉴权",
+    subagents: [
+      subagent({ id: "b", name: "B", startedAt: 2_000 }),
+      subagent({ id: "a", name: "A", startedAt: 1_000 }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.agents.map((agent) => agent.name), ["重构鉴权", "A", "B"]);
+  assert.equal(view.agents[0]!.id, "session:s1");
+  assert.equal(view.agents[0]!.children.length, 2);
+  assert.deepEqual(view.handoffs, [
+    { from: "session:s1", to: "a" },
+    { from: "session:s1", to: "b" },
+  ]);
+});
+
+test("只收本会话派生的 agent，别的会话不串台", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({ id: "a", name: "A" }),
+      subagent({ id: "x", name: "X", parentSessionId: "s2" }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.agents.map((agent) => agent.id), ["session:s1", "a"]);
+});
+
+test("状态与归档：运行中带工具是 working，完成未校验是 blocked + unverified", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "run",
+        name: "run",
+        toolCalls: [{ id: "t1", name: "bash", status: "running", startedAt: 1, endedAt: null }],
+      }),
+      subagent({
+        id: "done",
+        name: "done",
+        status: "completed",
+        endedAt: 5_000,
+        verification: { verified: false, checkedAt: 5_000, reason: "no tests", evidence: [] },
+      }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  const run = view.byId["run"]!;
+  const done = view.byId["done"]!;
+  assert.equal(run.status, "working");
+  assert.equal(run.state, "active");
+  assert.equal(done.status, "blocked");
+  assert.equal(done.state, "archived");
+  assert.equal(done.unverified, true);
+  assert.equal(done.progress, 100);
+  // 主 Agent 被 blocked 的子级拉成 blocked —— 这正是需要人看的那一格。
+  assert.equal(view.agents[0]!.status, "blocked");
+  assert.deepEqual(
+    { total: view.counts.total, active: view.counts.active, archived: view.counts.archived, unverified: view.counts.unverified },
+    { total: 2, active: 1, archived: 1, unverified: 1 },
+  );
+});
+
+test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () => {
+  const blocked = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "a", name: "A" })],
+    fleet: [],
+    board: [entry(1, "question", 1_000)],
+  });
+  assert.equal(blocked.gate.state, "blocked");
+  assert.deepEqual(blocked.gate.blockedBy, ["verify", "deliver", "quiet", "idle"]);
+
+  const open = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "a",
+        name: "A",
+        status: "completed",
+        endedAt: 2_000,
+        verification: { verified: true, checkedAt: 2_000, reason: "ok", evidence: [] },
+      }),
+    ],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000), entry(2, "question", 1_100), entry(3, "answer", 1_200)],
+  });
+  assert.equal(open.gate.state, "open");
+  assert.deepEqual(open.gate.blockedBy, []);
+});
+
+test("流按时间排，黑板与工具调用都在；同作者 2 分钟内并组", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "a",
+        name: "A",
+        toolCalls: [
+          { id: "t1", name: "bash", status: "ok", startedAt: 3_000, endedAt: 3_100, detail: "npm test" },
+        ],
+      }),
+    ],
+    fleet: [],
+    board: [entry(1, "claim", 1_000, "改 auth.ts"), entry(2, "answer", 2_000, "收到")],
+  });
+  assert.deepEqual(view.stream.map((item) => item.kind), ["board", "board", "tool"]);
+  assert.equal(view.stream[2]!.detail, "npm test");
+  assert.equal(view.stream[2]!.tone, "ok");
+  // 黑板作者是 a1、工具调用作者是 a：两个头像两行，但黑板那两行并成一组。
+  assert.equal(view.groups.length, 2);
+  assert.equal(view.groups[0]!.items.length, 2);
+});
+
+test("groupStream 超过间隔会重新起头", () => {
+  const groups = groupStream([
+    { id: "1", at: 0, kind: "board", authorId: "x", authorName: "X", role: "subagent", text: "", tone: "info" },
+    { id: "2", at: 200_000, kind: "board", authorId: "x", authorName: "X", role: "subagent", text: "", tone: "info" },
+  ]);
+  assert.equal(groups.length, 2);
+});
+
+test("头像与时长派生稳定", () => {
+  assert.deepEqual(avatarForId("agent-42"), avatarForId("agent-42"));
+  assert.match(avatarForId("").illusId, /^[a-z]+$/);
+  assert.equal(formatDuration(59_000), "59s");
+  assert.equal(formatDuration(61_000), "1m01s");
+  assert.equal(formatDuration(3_700_000), "1h01m");
+});

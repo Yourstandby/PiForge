@@ -1,0 +1,424 @@
+/**
+ * 协作工作台：把真实数据压成一份可渲染的视图模型。
+ *
+ * 面板不直接吃后端契约（board / subagents / fleet），也不自己再算一遍状态：
+ * 状态色、进度、总线连线、放行 gate 都在这里派生一次，两个栏位读同一份结果。
+ *
+ * 只使用有来源的字段。设计稿里的「授权面 / 招募名额 / 交付清单勾选」在当前
+ * 契约里没有落点，这里不编造 —— 宁可少一块面板，也不要一个假按钮。
+ */
+import type { BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
+import type { HerdrAgentView } from "@contract/domains/herdr";
+import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+
+export type CollabSeat = "parent" | "subagent" | "fleet";
+/** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
+export type CollabStatus = "working" | "blocked" | "thinking" | "idle";
+export type CollabState = "active" | "archived";
+
+export interface CollabAvatar {
+  /** public/collab/<illusId>.webp —— 15 张模型拟人立绘，按 id 稳定派生。 */
+  illusId: string;
+  hue: string;
+}
+
+export interface CollabAgent {
+  id: string;
+  name: string;
+  seat: CollabSeat;
+  parentId: string | null;
+  depth: number;
+  status: CollabStatus;
+  state: CollabState;
+  task: string;
+  startedAt: number;
+  endedAt: number | null;
+  /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
+  progress: number;
+  turns: number;
+  verified: boolean;
+  unverified: boolean;
+  error?: string;
+  toolTotal: number;
+  toolDone: number;
+  sessionId: string;
+  avatar: CollabAvatar;
+  children: string[];
+}
+
+export type StreamTone = "ok" | "fail" | "running" | "info";
+
+export interface CollabStreamItem {
+  id: string;
+  at: number;
+  kind: "board" | "tool";
+  authorId: string;
+  authorName: string;
+  role: BoardRole;
+  boardKind?: BoardKind;
+  /** 正文：黑板是原文，工具是一行命令摘要。 */
+  text: string;
+  detail?: string;
+  tone: StreamTone;
+  refs?: readonly string[];
+}
+
+export interface StreamGroup {
+  key: string;
+  authorId: string;
+  authorName: string;
+  role: BoardRole;
+  at: number;
+  items: CollabStreamItem[];
+}
+
+export type GateConditionId = "verify" | "deliver" | "quiet" | "idle";
+
+export interface CollabGateCondition {
+  id: GateConditionId;
+  pass: boolean;
+  /** 计数或原因的机器可读片段，文案由组件按 i18n 拼。 */
+  value: string;
+}
+
+export interface CollabGate {
+  state: "open" | "blocked";
+  conditions: CollabGateCondition[];
+  /** 未通过的条件 id，按条件顺序；gate 卡直接照它写「阻塞于」。 */
+  blockedBy: GateConditionId[];
+}
+
+export interface CollabCounts {
+  total: number;
+  active: number;
+  archived: number;
+  working: number;
+  blocked: number;
+  unverified: number;
+}
+
+export interface CollabHandoff {
+  from: string;
+  to: string;
+}
+
+export interface CollabView {
+  /** DFS 序：主 Agent 在前，子级按启动时间排；渲染顺序即数组顺序。 */
+  agents: CollabAgent[];
+  byId: Record<string, CollabAgent>;
+  stream: CollabStreamItem[];
+  groups: StreamGroup[];
+  handoffs: CollabHandoff[];
+  gate: CollabGate;
+  counts: CollabCounts;
+}
+
+/** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
+export const ILLUS: ReadonlyArray<{ id: string; hue: string }> = [
+  { id: "claude", hue: "#C15F3C" },
+  { id: "gpt", hue: "#10A37F" },
+  { id: "gemini", hue: "#4285F4" },
+  { id: "deepseek", hue: "#4D6BFE" },
+  { id: "qwen", hue: "#615CED" },
+  { id: "kimi", hue: "#1F2937" },
+  { id: "glm", hue: "#0F62FE" },
+  { id: "grok", hue: "#111827" },
+  { id: "llama", hue: "#0866FF" },
+  { id: "mistral", hue: "#FF7000" },
+  { id: "minimax", hue: "#E5484D" },
+  { id: "seed", hue: "#3B82F6" },
+  { id: "wenxin", hue: "#2932E1" },
+  { id: "perplexity", hue: "#20808D" },
+  { id: "jev", hue: "#6B7280" },
+];
+
+export const STATUS_COLOR: Record<CollabStatus, string> = {
+  working: "#15803D",
+  blocked: "#B45309",
+  thinking: "#1D4ED8",
+  idle: "#9AA3B0",
+};
+
+export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
+  claim: "#2F7A55",
+  answer: "#2F7A55",
+  question: "#9A6B1F",
+  artifact: "#4B5563",
+  note: "#6B7280",
+};
+
+const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
+const FLEET_TERMINAL = new Set(["stopped", "crashed", "exited"]);
+
+/** 32 位 FNV-1a：同一个 id 永远同一张立绘，刷新/换栏位都不跳脸。 */
+function hash32(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+export function avatarForId(id: string): CollabAvatar {
+  const item = ILLUS[hash32(id || "agent") % ILLUS.length]!;
+  return { illusId: item.id, hue: item.hue };
+}
+
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m${String(total % 60).padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+/** 工具调用完成比；终态直接 100，免得上限卡在 87% 让卡片看起来永远做不完。 */
+function toolProgress(calls: readonly SubagentToolCallView[], terminal: boolean): number {
+  if (terminal) return 100;
+  if (calls.length === 0) return 0;
+  const done = calls.filter((call) => call.status !== "running").length;
+  return Math.round((done / calls.length) * 92);
+}
+
+function subagentStatus(view: SubagentView): CollabStatus {
+  if (view.status === "running") {
+    return view.toolCalls.some((call) => call.status === "running") ? "working" : "thinking";
+  }
+  if (view.status === "completed") return view.verification?.verified ? "idle" : "blocked";
+  return "blocked";
+}
+
+function fleetStatus(view: HerdrAgentView): CollabStatus {
+  if (view.status === "running" || view.status === "starting" || view.status === "stopping") {
+    return view.activity === "working" ? "working" : "thinking";
+  }
+  return view.verified && view.status !== "crashed" ? "idle" : "blocked";
+}
+
+function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
+  if (children.some((child) => child.status === "blocked")) return "blocked";
+  if (children.some((child) => child.status === "working")) return "working";
+  if (children.some((child) => child.status === "thinking")) return "thinking";
+  return "idle";
+}
+
+function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
+  const tone: StreamTone =
+    call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
+  return {
+    id: `tool:${agent.id}:${call.id}`,
+    at: call.startedAt,
+    kind: "tool",
+    authorId: agent.id,
+    authorName: agent.name,
+    role: agent.seat === "fleet" ? "fleet" : "subagent",
+    text: call.name,
+    ...(call.detail ? { detail: call.detail } : {}),
+    tone,
+  };
+}
+
+function boardItem(entry: BoardEntry): CollabStreamItem {
+  const tone: StreamTone =
+    entry.kind === "question" ? "info" : entry.kind === "answer" || entry.kind === "claim" ? "ok" : "info";
+  return {
+    id: `board:${entry.seq}`,
+    at: entry.at,
+    kind: "board",
+    authorId: entry.author.id,
+    authorName: entry.author.name,
+    role: entry.author.role,
+    boardKind: entry.kind,
+    text: entry.text,
+    tone,
+    ...(entry.refs ? { refs: entry.refs } : {}),
+  };
+}
+
+const BY_TIME = (left: CollabStreamItem, right: CollabStreamItem): number =>
+  left.at - right.at || (left.id < right.id ? -1 : 1);
+
+/** 同一作者连续 2 分钟内的话并成一组：一个头像 + 多行，避免每行一个气泡。 */
+export function groupStream(
+  items: readonly CollabStreamItem[],
+  gapMs = 120_000,
+): StreamGroup[] {
+  const groups: StreamGroup[] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (last && last.authorId === item.authorId && item.at - last.at <= gapMs) {
+      last.items.push(item);
+      last.at = item.at;
+      continue;
+    }
+    groups.push({
+      key: item.id,
+      authorId: item.authorId,
+      authorName: item.authorName,
+      role: item.role,
+      at: item.at,
+      items: [item],
+    });
+  }
+  return groups;
+}
+
+export interface CollabViewInput {
+  sessionId: string;
+  sessionTitle?: string;
+  subagents: readonly SubagentView[];
+  fleet: readonly HerdrAgentView[];
+  board: readonly BoardEntry[];
+  /** 流里最多留多少条：黑板本身是日志，面板只需要看得见的那一段。 */
+  streamLimit?: number;
+}
+
+export function buildView(input: CollabViewInput): CollabView {
+  const { sessionId } = input;
+  const children: CollabAgent[] = [];
+
+  for (const view of input.subagents) {
+    if (view.parentSessionId !== sessionId) continue;
+    const archived = SUBAGENT_TERMINAL.has(view.status);
+    const done = view.toolCalls.filter((call) => call.status !== "running").length;
+    const verified = Boolean(view.verification?.verified);
+    children.push({
+      id: view.id,
+      name: view.name,
+      seat: "subagent",
+      parentId: `session:${sessionId}`,
+      depth: 1,
+      status: subagentStatus(view),
+      state: archived ? "archived" : "active",
+      task: view.task,
+      startedAt: view.startedAt,
+      endedAt: view.endedAt,
+      progress: toolProgress(view.toolCalls, archived),
+      turns: view.toolCalls.length,
+      verified,
+      unverified: archived && !verified,
+      ...(view.error ? { error: view.error } : {}),
+      toolTotal: view.toolCalls.length,
+      toolDone: done,
+      sessionId,
+      avatar: avatarForId(view.id),
+      children: [],
+    });
+  }
+
+  for (const view of input.fleet) {
+    if (view.parentSessionId !== sessionId) continue;
+    const archived = FLEET_TERMINAL.has(view.status);
+    const done = view.toolCalls.filter((call) => call.status !== "running").length;
+    const verified = Boolean(view.verified);
+    children.push({
+      id: view.id,
+      name: view.name,
+      seat: "fleet",
+      parentId: `session:${sessionId}`,
+      depth: 1,
+      status: fleetStatus(view),
+      state: archived ? "archived" : "active",
+      task: view.task,
+      startedAt: view.startedAt,
+      endedAt: view.endedAt ?? view.finishedAt,
+      progress: toolProgress(view.toolCalls, archived),
+      turns: view.turns,
+      verified,
+      unverified: archived && !verified,
+      ...(view.error ? { error: view.error } : {}),
+      toolTotal: view.toolCalls.length,
+      toolDone: done,
+      sessionId,
+      avatar: avatarForId(view.id),
+      children: [],
+    });
+  }
+
+  children.sort((left, right) => left.startedAt - right.startedAt || (left.id < right.id ? -1 : 1));
+
+  const parentId = `session:${sessionId}`;
+  const parent: CollabAgent = {
+    id: parentId,
+    name: input.sessionTitle?.trim() || parentId,
+    seat: "parent",
+    parentId: null,
+    depth: 0,
+    status: aggregateStatus(children),
+    state: "active",
+    task: "",
+    startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
+    endedAt: null,
+    progress: children.length === 0
+      ? 0
+      : Math.round((children.filter((child) => child.state === "archived" && child.verified).length / children.length) * 100),
+    turns: children.length,
+    verified: children.length > 0 && children.every((child) => child.verified),
+    unverified: children.some((child) => child.unverified),
+    toolTotal: children.reduce((sum, child) => sum + child.toolTotal, 0),
+    toolDone: children.reduce((sum, child) => sum + child.toolDone, 0),
+    sessionId,
+    avatar: avatarForId(parentId),
+    children: children.map((child) => child.id),
+  };
+  if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
+
+  const agents = [parent, ...children];
+  const byId: Record<string, CollabAgent> = {};
+  for (const agent of agents) byId[agent.id] = agent;
+
+  const handoffs: CollabHandoff[] = children.map((child) => ({ from: parentId, to: child.id }));
+
+  const stream: CollabStreamItem[] = [];
+  for (const entry of input.board) stream.push(boardItem(entry));
+  for (const agent of children) {
+    const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
+  }
+  stream.sort(BY_TIME);
+  const limit = input.streamLimit ?? 240;
+  const visible = stream.slice(-limit);
+
+  const archived = children.filter((child) => child.state === "archived");
+  const running = children.filter((child) => child.state === "active");
+  const unverified = children.filter((child) => child.unverified);
+  const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+
+  /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
+  let openQuestions = 0;
+  for (const entry of input.board) {
+    if (entry.kind === "question") openQuestions += 1;
+    else if (entry.kind === "answer" && openQuestions > 0) openQuestions -= 1;
+  }
+
+  const verifyPass = children.length > 0 && archived.length === children.length && unverified.length === 0;
+  const conditions: CollabGateCondition[] = [
+    {
+      id: "verify",
+      pass: verifyPass,
+      value: `${children.filter((child) => child.verified).length}/${children.length}`,
+    },
+    { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
+    { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
+    { id: "idle", pass: running.length === 0, value: String(running.length) },
+  ];
+  const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
+
+  return {
+    agents,
+    byId,
+    stream: visible,
+    groups: groupStream(visible),
+    handoffs,
+    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    counts: {
+      total: children.length,
+      active: running.length,
+      archived: archived.length,
+      working: children.filter((child) => child.status === "working").length,
+      blocked: children.filter((child) => child.status === "blocked").length,
+      unverified: unverified.length,
+    },
+  };
+}
