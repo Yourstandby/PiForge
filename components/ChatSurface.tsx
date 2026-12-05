@@ -18,6 +18,16 @@ import { PlanProgressCard } from "./PlanProgressCard";
 import { evaluateStreamHealth, type StreamHealth } from "@/hooks/agent-session/stream-health";
 import { promptErrorText, retryActionLabel } from "@/hooks/agent-session/session-busy";
 import { useSessionSplitHint } from "@/hooks/useSessionSplitHint";
+
+/** 分支树签名：内容没变就不 setState —— 断掉 effect → setState → render 的环。 */
+function branchSignature(nodes: readonly SessionTreeNode[]): string {
+  return nodes
+    .map(
+      (node) =>
+        `${node.entry?.id ?? ""}~${node.label ?? ""}~${node.leafId ?? ""}~${branchSignature(node.children)}`,
+    )
+    .join("|");
+}
 import { useSessionScope } from "@/hooks/useSessionScope";
 import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
@@ -227,15 +237,27 @@ function ChatSession({
     targetEntryId?: string;
   }>({ isOpen: false, mode: "branch" });
 
+  /**
+   * 分支树同步：**同内容不 setState**。
+   *
+   * `useAgentSession` 那个 effect 的依赖是 `data?.tree` 与 `commands.handleLeafChange`，
+   * 两者每次渲染都可能是新引用 —— 只要这里无条件 setState，就会
+   * effect → setState → render → effect 无限循环（"Maximum update depth exceeded"，
+   * 开发版控制台刷满红字）。按签名比对后 bail，环就断了。
+   */
+  const branchSignatureRef = useRef("");
   const handleBranchDataChange = useCallback(
     (
       tree: SessionTreeNode[],
       activeLeafId: string | null,
       onLeafChange: (leafId: string | null) => void,
     ) => {
-      setBranchTree(tree);
-      setBranchLeafId(activeLeafId);
       branchLeafChangeRef.current = onLeafChange;
+      setBranchLeafId((current) => (current === activeLeafId ? current : activeLeafId));
+      const signature = branchSignature(tree);
+      if (signature === branchSignatureRef.current) return;
+      branchSignatureRef.current = signature;
+      setBranchTree(tree);
     },
     [],
   );
