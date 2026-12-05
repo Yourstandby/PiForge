@@ -36,7 +36,7 @@ export function CollabSurface({
   const { t } = useI18n();
   if (!sessionId) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-1 border-l border-[#E8EAEE] bg-white px-4 text-center">
+      <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-[#E8EAEE] bg-white px-4 text-center">
         <p className="text-[11.5px] font-medium text-[#5A6272]">{t("collab.noSession")}</p>
         <p className="text-[10.5px] leading-4 text-[#9AA3B0]">{t("collab.noSessionHint")}</p>
       </div>
@@ -91,7 +91,7 @@ function SurfaceLive({
   };
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col border-l border-[#E8EAEE] bg-white">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col border-l border-[#E8EAEE] bg-white">
       <header className="flex h-[46px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
         <span className="flex shrink-0 items-center gap-1.5">
           <span
