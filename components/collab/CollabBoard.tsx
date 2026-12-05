@@ -210,11 +210,15 @@ export function CollabBoard({
   now,
   selectedId,
   onSelect,
+  error,
+  onExpand,
 }: {
   view: CollabView;
   now: number;
   selectedId: string | null;
   onSelect: (agentId: string) => void;
+  error?: string | null;
+  onExpand?: () => void;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -238,6 +242,17 @@ export function CollabBoard({
           <span className="rounded-full bg-[#FDF1E3] px-1.5 font-mono text-[9px] leading-4 text-[#8A4008]">
             {t("collab.unverifiedCount", { count: view.counts.unverified })}
           </span>
+        )}
+        {error && <span className="min-w-0 truncate text-[10px] text-[#B45309]">{error}</span>}
+        {onExpand && (
+          <button
+            type="button"
+            onClick={onExpand}
+            title={t("collab.expandHint")}
+            className="ml-auto h-5 shrink-0 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6] hover:text-[#1F2937]"
+          >
+            {t("collab.expand")}
+          </button>
         )}
       </header>
 

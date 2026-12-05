@@ -20,7 +20,6 @@ import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Loader2, Users } from "
 import type { HerdrAgentView } from "@/contract/domains/herdr";
 import type { SubagentView } from "@/contract/domains/subagents";
 import { BoardTimeline } from "./BoardTimeline";
-import { CollabWorkspace } from "./collab/CollabWorkspace";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -212,8 +211,6 @@ export function AgentRailPanel({
   const [subagents, setSubagents] = useState<SubagentView[]>([]);
   const [fleet, setFleet] = useState<HerdrAgentView[]>([]);
   const [error, setError] = useState<string | null>(null);
-  /** 协作工作台是覆盖层：开关只在 rail 上，布局不动。 */
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   /** 会话标题来自侧栏登记的缓存（零额外请求）。 */
   const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
@@ -337,19 +334,7 @@ export function AgentRailPanel({
       <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-[#6B7280]">
         <span className="font-medium text-[#374151]">Agents</span>
         <span className="text-[#9CA3AF]">{summary || t("rail.empty")}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {error && <span className="max-w-[45%] truncate text-[#B45309]">{error}</span>}
-          {activeSessionId && (
-            <button
-              type="button"
-              onClick={() => setWorkspaceOpen(true)}
-              title={t("collab.open")}
-              className="rounded-md border border-[#E1E6EE] px-1.5 py-0.5 text-[10px] text-[#4B5563] transition-colors hover:bg-[#F2F3F6] hover:text-[#1F2937]"
-            >
-              {t("collab.workspaceShort")}
-            </button>
-          )}
-        </span>
+        {error && <span className="ml-auto max-w-[45%] truncate text-[#B45309]">{error}</span>}
       </div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 pb-2">
         {groups.length === 0 && (
@@ -367,16 +352,6 @@ export function AgentRailPanel({
         )}
       </div>
       <BoardTimeline sessionId={activeSessionId} />
-      {workspaceOpen && activeSessionId && (
-        <CollabWorkspace
-          sessionId={activeSessionId}
-          onClose={() => setWorkspaceOpen(false)}
-          onOpenSession={(id) => {
-            setWorkspaceOpen(false);
-            onOpenSession(id);
-          }}
-        />
-      )}
     </div>
   );
 }

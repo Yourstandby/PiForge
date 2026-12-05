@@ -170,7 +170,15 @@ export function Workbench() {
   const [collabEnabled, setCollabEnabled] = useTabCollaboration(activeKey);
   const collabMode: CollaborationMode = collabEnabled ? "collab" : "single";
   const handleCollaborationChange = useCallback(
-    (next: CollaborationMode) => setCollabEnabled(next === "collab"),
+    (next: CollaborationMode) => {
+      setCollabEnabled(next === "collab");
+      // 协作模式就是协作界面：打开右栏并切到「协作」标签。
+      // 走既有的 piforge:panel-tab 事件，不往 FilePanel 里再加一条特例通道。
+      if (next === "collab") {
+        setRightPanelOpen(true);
+        window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: "collab" }));
+      }
+    },
     [setCollabEnabled],
   );
   // Composer drafts per tab key; persisted to localStorage by draftKey.
@@ -1402,6 +1410,8 @@ ${fenced}`
               onCollapse={handleRightPanelCollapse}
               onOpenSession={openSessionById}
               onAgentDone={handleAgentDone}
+              collaboration={collabMode}
+              onCollaborationChange={handleCollaborationChange}
             />
           </div>
         </div>
