@@ -174,8 +174,9 @@ function SurfaceLive({
         </span>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-[55] flex-col border-r border-[#E8EAEE]">
+      {/* 窄屏（<1024px）降级单列：流水在上、任务流在下，抽屉仍覆盖在右侧。 */}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-[45%] min-w-0 flex-[55] flex-col border-b border-[#E8EAEE] lg:min-h-0 lg:border-b-0 lg:border-r">
           <TaskThread
             groups={view.groups}
             filter={filter}
@@ -186,7 +187,11 @@ function SurfaceLive({
             error={error}
           />
         </div>
-        <div className="flex min-w-0 flex-[45] flex-col">
+        <div
+          className={`flex min-h-0 min-w-0 flex-[45] flex-col transition-[padding] duration-200 ${
+            selected ? "lg:pr-[360px]" : ""
+          }`}
+        >
           <div className="min-h-0 flex-1">
             <CollabBoard
               view={view}

@@ -60,12 +60,16 @@ function NodeCard({
   selected,
   onSelect,
   onZoom,
+  hovered = false,
+  onHover,
 }: {
   agent: CollabAgent;
   now: number;
   selected: boolean;
   onSelect: (agentId: string) => void;
   onZoom?: (agentId: string) => void;
+  hovered?: boolean;
+  onHover?: (agentId: string | null) => void;
 }) {
   const { t } = useI18n();
   const archived = agent.state === "archived";
@@ -75,10 +79,16 @@ function NodeCard({
       type="button"
       onClick={() => onSelect(agent.id)}
       aria-pressed={selected}
+      onMouseEnter={() => onHover?.(agent.id)}
+      onMouseLeave={() => onHover?.(null)}
+      onFocus={() => onHover?.(agent.id)}
+      onBlur={() => onHover?.(null)}
       className={`group relative flex w-full items-start gap-2 rounded-[11px] border bg-white p-2 text-left transition-shadow ${
         selected
           ? "border-[#C7CBF5] shadow-[0_1px_2px_rgba(16,24,40,.06),0_6px_20px_-12px_rgba(16,24,40,.28)]"
-          : "border-[#E8EAEE] shadow-[0_1px_2px_rgba(16,24,40,.06)] hover:border-[#D8DCE4]"
+          : hovered
+            ? "border-[#D5D9E2] shadow-[0_1px_2px_rgba(16,24,40,.06),0_4px_14px_-10px_rgba(16,24,40,.24)]"
+            : "border-[#E8EAEE] shadow-[0_1px_2px_rgba(16,24,40,.06)] hover:border-[#D8DCE4]"
       }`}
     >
       <span
@@ -304,6 +314,8 @@ export function CollabBoard({
   const archived = real.filter((agent) => agent.state === "archived");
   /** 只看：按实时状态过滤泳道，默认全部。 */
   const [only, setOnly] = useState<"all" | "working" | "blocked">("all");
+  /** 悬停联动：悬停一张卡时，其它轨的连线退到后面。 */
+  const [hovered, setHovered] = useState<string | null>(null);
   const shown = only === "all" ? children : children.filter((child) => child.status === only);
 
   return (
@@ -366,6 +378,8 @@ export function CollabBoard({
             now={now}
             selected={selectedId === parent.id}
             onSelect={onSelect}
+            hovered={hovered === parent.id}
+            onHover={setHovered}
             {...(onZoom ? { onZoom } : {})}
           />
 
@@ -398,14 +412,19 @@ export function CollabBoard({
                   {/* 交接线：颜色来自这个子 Agent 的实时状态，与卡片同一份数据。 */}
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[26px] top-4 h-px w-[26px]"
-                    style={{ background: STATUS_COLOR[child.status] }}
+                    className="absolute -left-[26px] top-4 h-px w-[26px] transition-opacity"
+                    style={{
+                      background: STATUS_COLOR[child.status],
+                      opacity: hovered && hovered !== child.id ? 0.3 : 1,
+                    }}
                   />
                   <NodeCard
                     agent={child}
                     now={now}
                     selected={selectedId === child.id}
                     onSelect={onSelect}
+                    hovered={hovered === child.id}
+                    onHover={setHovered}
                     {...(onZoom ? { onZoom } : {})}
                   />
                 </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { STATUS_COLOR, type CollabAvatar, type CollabStatus } from "@/lib/collab/model";
 import {
   avatarVersion,
@@ -29,12 +29,9 @@ export function AgentAvatar({
   /** 有 id 才会去查本机头像覆盖。 */
   id?: string;
 }) {
-  const version = useSyncExternalStore(subscribeAvatarOverrides, avatarVersion, () => 0);
-  const resolved = useMemo(
-    () => (id ? resolveAvatar(id, avatar) : avatar),
-    // version 是订阅信号：覆盖变了它就变。
-    [id, avatar, version],
-  );
+  // 订阅本机头像覆盖：覆盖一变，这个组件就重画（version 只当订阅信号）。
+  useSyncExternalStore(subscribeAvatarOverrides, avatarVersion, () => 0);
+  const resolved = id ? resolveAvatar(id, avatar) : avatar;
   const width = Math.max(16, Math.round(size * 0.8));
   return (
     <span
