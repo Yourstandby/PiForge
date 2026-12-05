@@ -64,13 +64,25 @@ function Block({ item }: { item: CollabStreamItem }) {
   const { t } = useI18n();
   if (item.kind === "tool") {
     return (
-      <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-[11px] leading-[1.7] text-[#3F4757]">
+      <div className="flex items-center gap-2 rounded-[8px] border border-[#EDF0F5] bg-white px-2 py-1 font-mono text-[10.5px] leading-5">
         <span className="shrink-0" style={{ color: TONE_COLOR[item.tone] }}>
           {TONE_MARK[item.tone]}
         </span>
         <span className="shrink-0 text-[#0F1729]">{item.text}</span>
-        {item.detail && <span className="min-w-0 truncate text-[#8A93A3]">{item.detail}</span>}
-      </p>
+        {item.detail && <span className="min-w-0 flex-1 truncate text-[#8A93A3]">{item.detail}</span>}
+        <span
+          className="ml-auto shrink-0 rounded-[4px] px-1 text-[9px] leading-4"
+          style={
+            item.tone === "fail"
+              ? { color: "#B42318", background: "#FDF3F2" }
+              : item.tone === "running"
+                ? { color: "#1D4ED8", background: "#EAF0FE" }
+                : { color: "#15803D", background: "#E9F6EE" }
+          }
+        >
+          {t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+        </span>
+      </div>
     );
   }
 
@@ -92,7 +104,7 @@ function Block({ item }: { item: CollabStreamItem }) {
   const kind = item.boardKind ?? "note";
   const user = item.role === "user";
   return (
-    <div className={`mt-1 first:mt-0 ${user ? "rounded-[7px] bg-[#F7F8FE] px-1.5 py-1" : ""}`}>
+    <div className={user ? "rounded-[7px] bg-[#F7F8FE] px-1.5 py-1" : ""}>
       <p className="text-[13px] leading-[1.7] break-words text-[#3F4757]">
         <span
           className="mr-1.5 inline-block rounded-[5px] px-1 align-baseline font-mono text-[9px] uppercase tracking-wide"
@@ -191,21 +203,19 @@ export function TaskThread({
         ) : (
           <ul className="space-y-3">
             {visible.map((group) => (
-              <li key={group.key} className="flex gap-2">
-                <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status="idle" size={26} />
-                <div className="min-w-0 flex-1 overflow-hidden rounded-[10px] border border-[#EDF0F5] bg-white shadow-[0_1px_2px_rgba(16,24,40,.04)]">
-                  <div className="flex items-center gap-1.5 border-b border-[#F3F5F8] px-2 py-1">
-                    <span className="max-w-[45%] truncate text-[12px] font-medium text-[#374151]">
+              <li key={group.key} className="flex gap-2.5">
+                <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status="idle" size={30} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="max-w-[45%] truncate text-[12.5px] font-semibold text-[#0F1729]">
                       {group.authorName}
                     </span>
-                    <span className="shrink-0 rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
-                      {t(ROLE_KEY[group.role])}
-                    </span>
+                    <span className="shrink-0 text-[10.5px] text-[#8A93A3]">{t(ROLE_KEY[group.role])}</span>
                     <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
                       {clock(group.at)}
                     </span>
                   </div>
-                  <div className="px-2 py-1.5">
+                  <div className="mt-1 space-y-1">
                     {group.items.map((item) => (
                       <Block key={item.id} item={item} />
                     ))}

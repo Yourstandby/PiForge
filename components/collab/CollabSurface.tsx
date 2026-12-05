@@ -208,8 +208,10 @@ function SurfaceLive({
       </div>
 
       <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
-        <span className="truncate">{t("collab.footer.keys")}</span>
-        <span className="ml-auto shrink-0">{parent.name} · {t("collab.thread")}</span>
+        <span className="truncate">{t("collab.footer.ops")}</span>
+        <span className="ml-auto shrink-0">
+          {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
+        </span>
       </footer>
 
       {selected && (

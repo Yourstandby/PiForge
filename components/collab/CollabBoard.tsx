@@ -128,7 +128,7 @@ function NodeCard({
             </span>
           )}
           <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
-            {agent.placeholder || agent.progress === 0 ? "—" : `${agent.progress}%`} · {duration}
+            {agent.placeholder || agent.progress === 0 ? "—" : t("collab.progress", { pct: agent.progress })}
           </span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5">
@@ -151,6 +151,12 @@ function NodeCard({
             />
           </span>
         )}
+        <span className="mt-1 flex items-center gap-1.5">
+          <span className="shrink-0 text-[10px]" style={{ color: STATUS_COLOR[agent.status] }}>
+            {t(STATUS_KEY[agent.status])}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">{duration}</span>
+        </span>
       </span>
     </button>
   );
@@ -185,7 +191,7 @@ function GateCard({
           {passed}/{gate.conditions.length}
         </span>
       </header>
-      <ul className="mt-1 space-y-0.5">
+      <ul className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
         {gate.conditions.map((condition) => (
           <li key={condition.id} className="flex items-baseline gap-1.5 text-[10.5px]">
             <span aria-hidden="true" style={{ color: condition.pass ? "#15803D" : "#B45309" }}>
@@ -319,11 +325,11 @@ export function CollabBoard({
   const shown = only === "all" ? children : children.filter((child) => child.status === only);
 
   return (
-    <section className="flex h-full min-w-0 flex-col">
+    <section className="flex h-full min-w-0 flex-col bg-[#FBFBFD]">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-[#E8EAEE] px-3">
         <h2 className="text-[11px] font-medium text-[#374151]">{t("collab.board")}</h2>
-        <span className="rounded-full bg-[#F2F3F6] px-1.5 font-mono text-[9px] leading-4 text-[#6B7280]">
-          {t("collab.countActive", { count: active.length })}
+        <span className="font-mono text-[9px] leading-4 text-[#8A93A3]">
+          {t("collab.board.nodes", { nodes: view.agents.length, active: active.length })}
         </span>
         {archived.length > 0 && (
           <span className="rounded-full bg-[#F2F3F6] px-1.5 font-mono text-[9px] leading-4 text-[#6B7280]">
@@ -358,6 +364,14 @@ export function CollabBoard({
             </button>
           ))}
         </div>
+        <span className="hidden shrink-0 items-center gap-2 pl-1 xl:flex">
+          {(["working", "blocked", "thinking", "idle"] as const).map((key) => (
+            <span key={key} className="inline-flex items-center gap-1 text-[9px] text-[#6B7280]">
+              <i aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: STATUS_COLOR[key] }} />
+              {t(STATUS_KEY[key])}
+            </span>
+          ))}
+        </span>
         {error && <span className="min-w-0 truncate text-[10px] text-[#B45309]">{error}</span>}
         {onExpand && (
           <button
