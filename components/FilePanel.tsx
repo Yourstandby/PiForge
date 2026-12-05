@@ -32,7 +32,6 @@ import { FabricPanel } from "./FabricPanel";
 import { PluginPanel } from "./PluginPanel";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { WatchdogPanel, WatchdogTabBadge } from "./watchdog/WatchdogPanel";
-import { CollabPane } from "./collab/CollabPane";
 
 
 type PanelTab =
@@ -42,7 +41,6 @@ type PanelTab =
   | "processes"
   | "terminal"
   | "monitor"
-  | "collab"
   | "agents"
   | "fleet"
   | "fabric"
@@ -58,7 +56,6 @@ const PANEL_TABS = [
   { id: "browser" as const, labelKey: "tab.browser" as const, Icon: Globe },
   { id: "processes" as const, labelKey: "tab.processes" as const, Icon: Terminal },
   { id: "terminal" as const, labelKey: "tab.terminal" as const, Icon: SquareTerminal },
-  { id: "collab" as const, labelKey: "tab.collab" as const, Icon: Bot },
   { id: "monitor" as const, labelKey: "tab.monitor" as const, Icon: Radar },
   { id: "fleet" as const, labelKey: "tab.fleet" as const, Icon: Users },
   { id: "fabric" as const, labelKey: "tab.fabric" as const, Icon: Server },
@@ -86,8 +83,6 @@ export function FilePanel({
   sessionId,
   onOpenSession,
   onAgentDone,
-  collaboration = "single",
-  onCollaborationChange,
 }: {
   cwd: string | null;
   openFile: FloatingFileTarget | null;
@@ -111,9 +106,6 @@ export function FilePanel({
   onOpenSession?: (sessionId: string) => void;
   /** 子 Agent 进入终态：交给 Workbench 弹右下角完成卡片。 */
   onAgentDone?: (event: AgentRailDoneEvent) => void;
-  /** 标签栏右端的协作开关：协作界面跟着它走，而不是各开各的入口。 */
-  collaboration?: "single" | "collab";
-  onCollaborationChange?: (next: "single" | "collab") => void;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<PanelTab>("files");
@@ -212,14 +204,6 @@ export function FilePanel({
     window.addEventListener("piforge:agents-open", revealAgents);
     return () => window.removeEventListener("piforge:agents-open", revealAgents);
   }, []);
-
-  /** 打开协作模式就把面板切到协作标签；只在开关真的翻转时抢一次，不在挂载时抢。 */
-  const collabRef = useRef(collaboration);
-  useEffect(() => {
-    const previous = collabRef.current;
-    collabRef.current = collaboration;
-    if (previous !== collaboration && collaboration === "collab") setTab("collab");
-  }, [collaboration]);
 
   // 左侧边栏底部工具栏（插件 / Agents）通过这个事件切换面板标签。
   useEffect(() => {
@@ -449,17 +433,6 @@ export function FilePanel({
               {...(onOpenFile ? { onOpenFile } : {})}
             />
             <ProcessPanel />
-          </div>
-        )}
-
-        {tab === "collab" && (
-          <div className="h-full min-h-0">
-            <CollabPane
-              sessionId={sessionId ?? null}
-              enabled={collaboration === "collab"}
-              {...(onCollaborationChange ? { onEnable: () => onCollaborationChange("collab") } : {})}
-              {...(onOpenSession ? { onOpenSession } : {})}
-            />
           </div>
         )}
 

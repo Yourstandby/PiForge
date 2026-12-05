@@ -15,6 +15,7 @@ import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCol
 import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
+import { CollabSurface } from "./collab/CollabSurface";
 import { FilePanel } from "./FilePanel";
 import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
@@ -169,15 +170,16 @@ export function Workbench() {
    */
   const [collabEnabled, setCollabEnabled] = useTabCollaboration(activeKey);
   const collabMode: CollaborationMode = collabEnabled ? "collab" : "single";
+  /** 协作模式 = 右半边整块换成协作界面（不是多开一个标签）。 */
+  const collabSurface = collabMode === "collab";
+  /** 给稳定回调读最新值：打开文件时要判断"当前是不是协作界面"。 */
+  const collabSurfaceRef = useRef(collabSurface);
+  collabSurfaceRef.current = collabSurface;
   const handleCollaborationChange = useCallback(
     (next: CollaborationMode) => {
       setCollabEnabled(next === "collab");
-      // 协作模式就是协作界面：打开右栏并切到「协作」标签。
-      // 走既有的 piforge:panel-tab 事件，不往 FilePanel 里再加一条特例通道。
-      if (next === "collab") {
-        setRightPanelOpen(true);
-        window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: "collab" }));
-      }
+      // 切到协作时把面板展开：界面已经在那儿了，不该还要人再点一次。
+      if (next === "collab") setRightPanelOpen(true);
     },
     [setCollabEnabled],
   );
@@ -548,17 +550,21 @@ export function Workbench() {
   // ------------------------------------------------------------------ files
   const handleOpenFile = useCallback(
     (filePath: string, fileName: string, line?: number) => {
+      // 协作界面是监视器，不是编辑器：要从聊天里打开文件，先回单 Agent 视图，
+      // 否则文件浮层被协作界面盖住，点了等于没反应。
+      if (collabSurfaceRef.current) setCollabEnabled(false);
       // 文件优先：右栏收起时也要立刻展开，否则点了看不到任何东西。
       setRightPanelOpen(true);
       setOpenFile({ filePath, fileName, line });
     },
-    [],
+    [setCollabEnabled],
   );
 
   const handleOpenDiff = useCallback((filePath: string, fileName: string) => {
+    if (collabSurfaceRef.current) setCollabEnabled(false);
     setRightPanelOpen(true);
     setOpenFile({ filePath, fileName, diff: true });
-  }, []);
+  }, [setCollabEnabled]);
 
   // The status bar's Git button focuses the right panel's Git tab.
   const handleOpenGitDiff = useCallback(() => {
@@ -1370,13 +1376,15 @@ ${fenced}`
           style={{
             width: compact
               ? compactRightPanelWidth
-              : rightPanelOpen
-                ? rightPanelWidth
-                : 0,
+              : !rightPanelOpen
+                ? 0
+                : collabSurface
+                  ? "min(46vw, 860px)"
+                  : rightPanelWidth,
           }}
           aria-hidden={!rightPanelOpen}
         >
-          {rightPanelOpen && !compact && (
+          {rightPanelOpen && !compact && !collabSurface && (
             <div
               role="separator"
               aria-orientation="vertical"
@@ -1393,8 +1401,21 @@ ${fenced}`
           {/* 内部固定宽度：折叠/展开只裁剪外层，内容不逐帧重排 → 过渡流畅。 */}
           <div
             className="h-full"
-            style={{ width: compact ? compactRightPanelWidth : rightPanelWidth }}
+            style={{
+              width: compact ? compactRightPanelWidth : collabSurface ? "min(46vw, 860px)" : rightPanelWidth,
+            }}
           >
+            {collabSurface ? (
+              <CollabSurface
+                sessionId={activeTab?.session?.id ?? null}
+                onOpenSession={openSessionById}
+                onExit={() => handleCollaborationChange("single")}
+                onSuggestPrompt={(text) => {
+                  if (!activeKey) return;
+                  setDrafts((previous) => ({ ...previous, [activeKey]: text }));
+                }}
+              />
+            ) : (
             <RightPanelPane
               cwd={activeCwd}
               sessionId={activeTab?.session?.id ?? null}
@@ -1410,9 +1431,8 @@ ${fenced}`
               onCollapse={handleRightPanelCollapse}
               onOpenSession={openSessionById}
               onAgentDone={handleAgentDone}
-              collaboration={collabMode}
-              onCollaborationChange={handleCollaborationChange}
             />
+            )}
           </div>
         </div>
       </div>
