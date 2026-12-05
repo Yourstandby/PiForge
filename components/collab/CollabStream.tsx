@@ -24,6 +24,7 @@ const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   fleet: "collab.role.fleet",
   worker: "collab.role.worker",
   remote: "collab.role.remote",
+  user: "collab.role.user",
 };
 
 const KIND_KEY: Record<BoardKind, TranslationKey> = {

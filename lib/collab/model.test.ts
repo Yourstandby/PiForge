@@ -126,6 +126,7 @@ test("流按时间排，黑板与工具调用都在；同作者 2 分钟内并�
       subagent({
         id: "a",
         name: "A",
+        startedAt: 2_500,
         toolCalls: [
           { id: "t1", name: "bash", status: "ok", startedAt: 3_000, endedAt: 3_100, detail: "npm test" },
         ],
@@ -134,11 +135,12 @@ test("流按时间排，黑板与工具调用都在；同作者 2 分钟内并�
     fleet: [],
     board: [entry(1, "claim", 1_000, "改 auth.ts"), entry(2, "answer", 2_000, "收到")],
   });
-  assert.deepEqual(view.stream.map((item) => item.kind), ["board", "board", "tool"]);
-  assert.equal(view.stream[2]!.detail, "npm test");
-  assert.equal(view.stream[2]!.tone, "ok");
-  // 黑板作者是 a1、工具调用作者是 a：两个头像两行，但黑板那两行并成一组。
-  assert.equal(view.groups.length, 2);
+  assert.deepEqual(view.stream.map((item) => item.kind), ["board", "board", "recruit", "tool"]);
+  assert.equal(view.stream[3]!.detail, "npm test");
+  assert.equal(view.stream[3]!.tone, "ok");
+  // 派生记录挂在主 Agent 名下；黑板作者 a1、工具调用作者 a 各一组。
+  assert.equal(view.stream[2]!.authorId, "session:s1");
+  assert.equal(view.groups.length, 3);
   assert.equal(view.groups[0]!.items.length, 2);
 });
 

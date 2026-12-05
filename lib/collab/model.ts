@@ -51,7 +51,7 @@ export type StreamTone = "ok" | "fail" | "running" | "info";
 export interface CollabStreamItem {
   id: string;
   at: number;
-  kind: "board" | "tool";
+  kind: "board" | "tool" | "recruit";
   authorId: string;
   authorName: string;
   role: BoardRole;
@@ -372,6 +372,20 @@ export function buildView(input: CollabViewInput): CollabView {
   const handoffs: CollabHandoff[] = children.map((child) => ({ from: parentId, to: child.id }));
 
   const stream: CollabStreamItem[] = [];
+  // 派生记录：谁派的、什么时候派的，进流水而不是只躺在任务流里。
+  for (const agent of children) {
+    stream.push({
+      id: `recruit:${agent.id}`,
+      at: agent.startedAt,
+      kind: "recruit",
+      authorId: parentId,
+      authorName: parent.name,
+      role: "parent",
+      text: agent.name,
+      detail: agent.seat === "fleet" ? "fleet" : "sub",
+      tone: agent.state === "active" ? "running" : "info",
+    });
+  }
   for (const entry of input.board) stream.push(boardItem(entry));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);

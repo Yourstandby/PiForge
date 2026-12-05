@@ -84,3 +84,31 @@ test("POST /api/subagents stops a child and validates input", async () => {
     stub.restore();
   }
 });
+
+test("POST /api/subagents spawns a child from the panel", async () => {
+  const stub = stubClient(() => ({ started: true }));
+  try {
+    const res = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "spawn", sessionId: "s1", cwd: "/repo", name: "perf", task: "measure" }),
+      }),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(stub.calls[0]?.method, "subagents.spawn");
+    assert.deepEqual(stub.calls[0]?.params, { sessionId: "s1", cwd: "/repo", name: "perf", task: "measure" });
+
+    const missing = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "spawn", sessionId: "s1" }),
+      }),
+    );
+    assert.equal(missing.status, 400);
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+  }
+});

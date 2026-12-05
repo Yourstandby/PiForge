@@ -3,32 +3,34 @@
 /**
  * 协作界面（整块）：点标签栏右端的「协作」就切到这里。
  *
- * 左栏仍是真实聊天（ChatSurface），这一块是它的右半边 —— 顶栏、单泳道任务流、
- * 放行 gate、归档行、抽屉，以及底部那条「让主 Agent 拆任务」的提示。
- *
- * 为什么左栏不复刻原型那套聊天气泡：产品里已经有一份真的聊天（代码块/终端/工具
- * 卡片都在 Transcript 里），再画一套等于两套聊天。原型左栏的语义就是"agent 说话"，
- * 这里直接用真的那份。
+ * 两栏 = 设计稿的两栏：
+ *   左：任务分配 / 汇报面板（`TaskThread`）—— 人往黑板派任务，agent 在板上认领/汇报；
+ *   右：任务流（单泳道 + 放行 gate + 归档行）+ 招募条。
+ * 主聊天在这块界面里是收起的：它讲的是「人 ↔ 主 Agent」的对话，和这里的协作流水不是
+ * 一回事。切回「单 Agent」立刻回到主聊天。
  */
 import { useState } from "react";
+import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { useI18n } from "../I18nProvider";
+import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { CollabWorkspace } from "./CollabWorkspace";
+import { RecruitBar } from "./RecruitBar";
+import { TaskThread, type FilterId } from "./TaskThread";
 
 export function CollabSurface({
   sessionId,
+  cwd,
   onOpenSession,
   onExit,
-  onSuggestPrompt,
 }: {
   sessionId: string | null;
+  cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   /** 切回「单 Agent」：与标签栏那个开关共用一条状态链路。 */
   onExit?: () => void;
-  /** 往左侧输入框预填一段拆分指令 —— 预填，不代替用户发出去。 */
-  onSuggestPrompt?: (text: string) => void;
 }) {
   const { t } = useI18n();
   if (!sessionId) {
@@ -42,32 +44,46 @@ export function CollabSurface({
   return (
     <SurfaceLive
       sessionId={sessionId}
+      cwd={cwd}
       {...(onOpenSession ? { onOpenSession } : {})}
       {...(onExit ? { onExit } : {})}
-      {...(onSuggestPrompt ? { onSuggestPrompt } : {})}
     />
   );
 }
 
 function SurfaceLive({
   sessionId,
+  cwd,
   onOpenSession,
   onExit,
-  onSuggestPrompt,
 }: {
   sessionId: string;
+  cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   onExit?: () => void;
-  onSuggestPrompt?: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const { view, now, error } = useCollabWorkspace(sessionId);
+  const { view, now, error, post } = useCollabWorkspace(sessionId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [capsOpen, setCapsOpen] = useState(false);
+  const [filter, setFilter] = useState<FilterId>("all");
+  const [posting, setPosting] = useState(false);
+  const [postError, setPostError] = useState<string | null>(null);
+
   const selected = selectedId ? view.byId[selectedId] ?? null : null;
   const children = view.agents.slice(1);
   const parent = view.agents[0]!;
-  const live = view.counts.active > 0;
+
+  const send = (text: string, kind: BoardKind) => {
+    setPosting(true);
+    setPostError(null);
+    void post(text, kind)
+      .catch((cause: unknown) => {
+        setPostError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => setPosting(false));
+  };
 
   return (
     <div className="relative flex h-full min-h-0 flex-col border-l border-[#E8EAEE] bg-white">
@@ -84,12 +100,24 @@ function SurfaceLive({
           <i
             aria-hidden="true"
             className="h-1.5 w-1.5 rounded-full"
-            style={{ background: live ? "#15803D" : "#9AA3B0" }}
+            style={{ background: view.counts.active > 0 ? "#15803D" : "#9AA3B0" }}
           />
           {t("collab.countActive", { count: view.counts.active })} ·{" "}
           {t("collab.countArchived", { count: view.counts.archived })}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCapsOpen((value) => !value)}
+            aria-pressed={capsOpen}
+            className={`h-5 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors ${
+              capsOpen
+                ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
+                : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]"
+            }`}
+          >
+            {t("collab.caps.button")}
+          </button>
           <button
             type="button"
             onClick={() => setExpanded(true)}
@@ -110,28 +138,30 @@ function SurfaceLive({
         </span>
       </header>
 
-      <div className="min-h-0 flex-1">
-        <CollabBoard
-          view={view}
-          now={now}
-          selectedId={selectedId}
-          onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
-          {...(error ? { error } : {})}
-        />
-      </div>
-
-      {onSuggestPrompt && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-[#FBFBFD] px-3 py-2">
-          <span className="min-w-0 flex-1 text-[10px] leading-4 text-[#6B7280]">{t("collab.suggestHint")}</span>
-          <button
-            type="button"
-            onClick={() => onSuggestPrompt(t("collab.suggestPrompt"))}
-            className="h-6 shrink-0 rounded-[7px] border border-[#DDE3EC] bg-white px-2 text-[10.5px] text-[#374151] transition-colors hover:border-[#C7CBF5] hover:text-[#4F46E5]"
-          >
-            {t("collab.suggest")}
-          </button>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-[55] flex-col border-r border-[#E8EAEE]">
+          <TaskThread
+            groups={view.groups}
+            filter={filter}
+            onFilterChange={setFilter}
+            onPost={send}
+            posting={posting}
+            postError={postError}
+            error={error}
+          />
         </div>
-      )}
+        <div className="flex min-w-0 flex-[45] flex-col">
+          <RecruitBar sessionId={sessionId} cwd={cwd} agents={view.agents} />
+          <div className="min-h-0 flex-1">
+            <CollabBoard
+              view={view}
+              now={now}
+              selectedId={selectedId}
+              onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
+            />
+          </div>
+        </div>
+      </div>
 
       {selected && (
         <CollabDrawer
@@ -143,6 +173,8 @@ function SurfaceLive({
           {...(onOpenSession ? { onOpenSession } : {})}
         />
       )}
+
+      {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 
       {expanded && (
         <CollabWorkspace

@@ -20,7 +20,7 @@ export const BOARD_KINDS = ["note", "claim", "question", "answer", "artifact"] a
 export type BoardKind = (typeof BOARD_KINDS)[number];
 
 /** 作者角色：决定了 UI 上的图标与「能不能被叫醒」，不改变写权限。 */
-export const BOARD_ROLES = ["parent", "subagent", "fleet", "worker", "remote"] as const;
+export const BOARD_ROLES = ["parent", "subagent", "fleet", "worker", "remote", "user"] as const;
 export type BoardRole = (typeof BOARD_ROLES)[number];
 
 export interface BoardAuthor {

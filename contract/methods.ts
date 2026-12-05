@@ -398,6 +398,11 @@ export interface AgentHostMethods {
     params: { id: string };
     result: { ok: boolean };
   };
+  /** 人从面板派一个子 Agent（不 await 完成，进度走 subagents SSE）。 */
+  "subagents.spawn": {
+    params: { sessionId: string; cwd: string; name: string; task: string };
+    result: { started: boolean };
+  };
 
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
@@ -501,6 +506,22 @@ export interface AgentHostMethods {
         text: string;
         refs?: string[];
       }>;
+    };
+  };
+
+  /** 人从面板往黑板写一条；作者角色由 Host 写成 user。 */
+  "board.post": {
+    params: { sessionId: string; text: string; kind?: string; refs?: string[]; name?: string };
+    result: {
+      entry: {
+        seq: number;
+        at: number;
+        author: { id: string; name: string; role: string };
+        kind: string;
+        text: string;
+        refs?: string[];
+      };
+      head: number;
     };
   };
 
@@ -799,6 +820,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "decision.classify",
   "subagents.list",
   "subagents.stop",
+  "subagents.spawn",
   "env.probe",
   "toolOutput.read",
   "sessions.getBranches",
@@ -808,6 +830,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "herdr.spawn",
   "herdr.stop",
   "board.read",
+  "board.post",
   "fleet.list",
   "fleet.save",
   "fleet.delete",

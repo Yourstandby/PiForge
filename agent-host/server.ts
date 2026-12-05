@@ -134,6 +134,7 @@ import {
   onSubagentsChange,
   stopAllSubagents,
   stopSubagent,
+  spawnSubagent,
 } from "./subagents.ts";
 import type { SubagentLifecycleEvent } from "../contract/domains/subagents.ts";
 import {
@@ -2105,6 +2106,27 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         result(state, frame.id, { ok: stopSubagent(id) });
         return;
       }
+      /**
+       * 面板「招募」：由人派一个子 Agent。
+       *
+       * 刻意不 await —— 一个子 Agent 可能跑几分钟，面板靠 `subagents` 的 SSE 看进度；
+       * 阻塞在这里只会让 UI 转圈。启动失败（名字空、工具授权不足）走 fail 让面板能显示原因。
+       */
+      case "subagents.spawn": {
+        const sessionId = readString(params, "sessionId");
+        const cwd = readString(params, "cwd");
+        const name = readString(params, "name");
+        const task = readString(params, "task");
+        if (!sessionId || !cwd || !name || !task) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId, cwd, name and task are required");
+          return;
+        }
+        void spawnSubagent({ name, task, cwd, parentSessionId: sessionId }).catch((error) => {
+          console.error("[subagents.spawn]", errorText(error));
+        });
+        result(state, frame.id, { started: true });
+        return;
+      }
       case "herdr.list": {
         result(state, frame.id, { agents: listHerdrAgents() });
         return;
@@ -2123,6 +2145,37 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         const since = typeof params.since === "number" ? params.since : undefined;
         const limit = typeof params.limit === "number" ? params.limit : undefined;
         result(state, frame.id, board.read({ ...(since !== undefined ? { since } : {}), ...(limit !== undefined ? { limit } : {}) }));
+        return;
+      }
+      /**
+       * 人从面板写黑板（分配任务 / 答复 / 认领）。
+       *
+       * 作者身份由 Host 写死成 role=user：模型不能冒充人，人也别冒充模型。
+       * kind / text / refs 的校验全部交给 CollabBoard（它是唯一真源）。
+       */
+      case "board.post": {
+        const sessionId = readString(params, "sessionId");
+        const text = readString(params, "text");
+        if (!sessionId || !text) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and text are required");
+          return;
+        }
+        try {
+          const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+          const entry = board.post({
+            author: {
+              id: "user:local",
+              name: readString(params, "name") || "You",
+              role: "user",
+            },
+            kind: (typeof params.kind === "string" ? params.kind : "note") as never,
+            text,
+            ...(Array.isArray(params.refs) ? { refs: params.refs.map((ref) => String(ref)) } : {}),
+          });
+          result(state, frame.id, { entry, head: board.head });
+        } catch (error) {
+          fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
+        }
         return;
       }
       /**

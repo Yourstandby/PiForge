@@ -1322,7 +1322,9 @@ ${fenced}`
                 <div
                   key={tab.key}
                   aria-hidden={!visible}
-                  className={visible ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
+                  /* 协作模式把主聊天收起但不卸载：draft、流、滚动位置都要留着。
+                     切回单 Agent 立刻回来。 */
+                  className={visible && !collabSurface ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
                 >
                   <ChatPane
                     session={tab.session}
@@ -1349,15 +1351,12 @@ ${fenced}`
             {/* 协作模式：中间这一栏直接切成「聊天 | 任务流」，不是往右栏塞一块面板。
                 文件面板让位（宽度归 0），点聊天里的文件会自动切回单 Agent。 */}
             {collabSurface && (
-              <div className="flex min-h-0 w-[42%] max-w-[640px] min-w-[300px] shrink-0">
+              <div className="flex min-h-0 min-w-0 flex-1">
                 <CollabSurface
                   sessionId={activeTab?.session?.id ?? null}
+                  cwd={activeCwd}
                   onOpenSession={openSessionById}
                   onExit={() => handleCollaborationChange("single")}
-                  onSuggestPrompt={(text) => {
-                    if (!activeKey) return;
-                    setDrafts((previous) => ({ ...previous, [activeKey]: text }));
-                  }}
                 />
               </div>
             )}

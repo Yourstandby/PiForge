@@ -10,8 +10,8 @@
  *
  * 面板本身不再算状态：所有派生都在 lib/collab/model.ts 里做一次。
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { BoardEntry } from "@contract/domains/board";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { BoardEntry, BoardKind } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
 import { buildView } from "@/lib/collab/model";
@@ -30,6 +30,8 @@ export interface CollabWorkspaceData {
   board: BoardEntry[];
   now: number;
   error: string | null;
+  /** 人往黑板写一条：POST /api/board，返回的 entry 立刻并进本地页。 */
+  post: (text: string, kind: BoardKind) => Promise<BoardEntry | undefined>;
 }
 
 export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
@@ -138,6 +140,31 @@ export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
     return () => clearInterval(timer);
   }, [running]);
 
+  const post = useCallback(
+    async (text: string, kind: BoardKind) => {
+      const response = await fetch("/api/board", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, text, kind }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        entry?: BoardEntry;
+        error?: string;
+      };
+      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+      const entry = data.entry;
+      if (entry) {
+        setBoard((previous) =>
+          previous.some((row) => row.seq === entry.seq)
+            ? previous
+            : previous.concat([entry]).slice(-MAX_BOARD),
+        );
+      }
+      return entry;
+    },
+    [sessionId],
+  );
+
   const view = useMemo(
     () =>
       buildView({
@@ -150,5 +177,5 @@ export function useCollabWorkspace(sessionId: string): CollabWorkspaceData {
     [sessionId, sessionTitle, subagents, fleet, board],
   );
 
-  return { view, board, now, error };
+  return { view, board, now, error, post };
 }
