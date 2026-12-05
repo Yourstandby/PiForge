@@ -178,9 +178,8 @@ function SurfaceLive({
         </span>
       </header>
 
-      {/* 窄屏（<1024px）降级单列：流水在上、任务流在下，抽屉仍覆盖在右侧。 */}
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex min-h-[45%] min-w-0 flex-[55] flex-col border-b border-[#E8EAEE] lg:min-h-0 lg:border-b-0 lg:border-r">
+      <div className="split">
+        <div className="chat">
           <TaskThread
             groups={view.groups}
             filter={filter}
