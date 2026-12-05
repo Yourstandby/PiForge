@@ -198,13 +198,7 @@ function SurfaceLive({
             blockedAuthors={view.agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
           />
         </div>
-        <div
-          className={`flex min-h-0 min-w-0 flex-[45] flex-col transition-[padding] duration-200 ${
-            selected ? "lg:pr-[360px]" : ""
-          }`}
-        >
-          <div className="min-h-0 flex-1">
-            <CollabBoard
+        <CollabBoard
               view={view}
               now={now}
               selectedId={selectedId}
@@ -220,16 +214,16 @@ function SurfaceLive({
               onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
               live={live}
               onToggleLive={() => setLive((value) => !value)}
+              recruit={
+                <RecruitBar
+                  cwd={cwd}
+                  agents={view.agents}
+                  pending={pending}
+                  onPendingChange={setPending}
+                  onSpawn={spawnRecruit}
+                />
+              }
             />
-          </div>
-          <RecruitBar
-            cwd={cwd}
-            agents={view.agents}
-            pending={pending}
-            onPendingChange={setPending}
-            onSpawn={spawnRecruit}
-          />
-        </div>
       </div>
 
       <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
