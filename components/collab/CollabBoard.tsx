@@ -322,6 +322,7 @@ export function CollabBoard({
   live,
   onToggleLive,
   recruit,
+  drawer,
 }: {
   view: CollabView;
   now: number;
@@ -337,6 +338,8 @@ export function CollabBoard({
   onToggleLive?: () => void;
   /** 招募条：设计稿里它长在 board-body 的最上面。 */
   recruit?: React.ReactNode;
+  /** 详情抽屉与它的遮罩：设计稿里它们挂在 .board 内，绝对定位相对板面。 */
+  drawer?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -486,6 +489,8 @@ export function CollabBoard({
         </span>
         <span className="foot-meta">{t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}</span>
       </footer>
+
+      {drawer}
     </section>
   );
 }

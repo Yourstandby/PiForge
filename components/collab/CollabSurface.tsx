@@ -179,8 +179,7 @@ function SurfaceLive({
       </header>
 
       <div className="split">
-        <div className="chat">
-          <TaskThread
+        <TaskThread
             groups={view.groups}
             filter={filter}
             onFilterChange={setFilter}
@@ -197,7 +196,6 @@ function SurfaceLive({
             pending={pending}
             blockedAuthors={view.agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
           />
-        </div>
         <CollabBoard
               view={view}
               now={now}
@@ -214,6 +212,33 @@ function SurfaceLive({
               onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
               live={live}
               onToggleLive={() => setLive((value) => !value)}
+              drawer={
+                selected && (
+                  <>
+                    <div className="dr-scrim" onClick={() => setSelectedId(null)} aria-hidden="true" />
+                    <CollabDrawer
+                      agent={selected}
+                      agents={children}
+                      stream={view.stream.filter((item) => item.authorId === selected.id)}
+                      now={now}
+                      gate={view.gate}
+                      tasks={view.tasks}
+                      caps={view.caps[selected.id] ?? []}
+                      onGrant={(cap, granted) => {
+                        const ref = `cap:${cap.agentId}:${cap.kind}:${cap.id}`;
+                        void post(
+                          `${granted ? "授予" : "撤销"} ${cap.kind} ${cap.id} · ${selected.name}`,
+                          "grant",
+                          granted ? [ref] : [ref, "revoke"],
+                        ).catch(() => undefined);
+                      }}
+                      onClose={() => setSelectedId(null)}
+                      onLocate={(agentId) => setSelectedId(agentId)}
+                      {...(onOpenSession ? { onOpenSession } : {})}
+                    />
+                  </>
+                )
+              }
               recruit={
                 <RecruitBar
                   cwd={cwd}
@@ -233,28 +258,7 @@ function SurfaceLive({
         </span>
       </footer>
 
-      {selected && (
-        <CollabDrawer
-          agent={selected}
-          agents={children}
-          stream={view.stream.filter((item) => item.authorId === selected.id)}
-          now={now}
-          gate={view.gate}
-          tasks={view.tasks}
-          caps={view.caps[selected.id] ?? []}
-          onGrant={(cap, granted) => {
-            const ref = `cap:${cap.agentId}:${cap.kind}:${cap.id}`;
-            void post(
-              `${granted ? "授予" : "撤销"} ${cap.kind} ${cap.id} · ${selected.name}`,
-              "grant",
-              granted ? [ref] : [ref, "revoke"],
-            ).catch(() => undefined);
-          }}
-          onClose={() => setSelectedId(null)}
-          onLocate={(agentId) => setSelectedId(agentId)}
-          {...(onOpenSession ? { onOpenSession } : {})}
-        />
-      )}
+
 
       {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 
