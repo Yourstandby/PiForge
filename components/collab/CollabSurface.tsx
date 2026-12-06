@@ -37,7 +37,6 @@ import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
-import { CollabWorkspace } from "./CollabWorkspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
@@ -105,7 +104,6 @@ function SurfaceLive({
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [capsOpen, setCapsOpen] = useState(false);
   const [filter, setFilter] = useState<FilterId>("all");
   const [posting, setPosting] = useState(false);
@@ -435,14 +433,6 @@ function SurfaceLive({
             >
               {t("collab.caps.button")}
             </button>
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              title={t("collab.expandHint")}
-              className="h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6] hover:text-[#1F2937]"
-            >
-              {t("collab.expand")}
-            </button>
             {onExit && (
               <button
                 type="button"
@@ -617,13 +607,6 @@ function SurfaceLive({
           </div>
         )}
 
-        {expanded && (
-          <CollabWorkspace
-            sessionId={sessionId}
-            onClose={() => setExpanded(false)}
-            {...(onOpenSession ? { onOpenSession } : {})}
-          />
-        )}
       </div>
     </div>
   );
