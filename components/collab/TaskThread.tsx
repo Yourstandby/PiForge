@@ -15,6 +15,7 @@ import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type Board
 import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
+  type CollabAvatar,
   boardItemShape,
   shortRef,
   shortName,
@@ -261,6 +262,7 @@ export function TaskThread({
   noticeAction,
   cwd,
   sessionId,
+  avatars,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -277,6 +279,12 @@ export function TaskThread({
   /** 看板 / 任务流里选中的 Agent：他的消息整行高亮（设计稿 .msg[data-target="true"]）。 */
   selectedId?: string | null;
   blockedAuthors?: readonly string[];
+  /**
+   * 作者 id → 立绘。左栏（CollabStream）用的是 agent.avatar，右侧任务流以前自己用
+   * avatarForId(authorId) 现算 —— 同一个人在两边会长得不一样。这里改为由调用方
+   * 传同一份 view.agents，缺省才回落到现算（老测试、独立渲染的场景不必都改）。
+   */
+  avatars?: Readonly<Record<string, CollabAvatar>>;
   /** 点头像旁的名字：在任务流板上打开这个节点。 */
   onPick?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -445,7 +453,7 @@ export function TaskThread({
               {leading && (
                 <AgentAvatar
                   id={authorId}
-                  avatar={avatarForId(authorId)}
+                  avatar={avatars?.[authorId] ?? avatarForId(authorId)}
                   status={flagged ? "blocked" : "idle"}
                   size={26}
                 />

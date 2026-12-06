@@ -22,6 +22,7 @@ import {
   capPoolFor,
   defaultCaps,
   type CollabAgent,
+  type CollabAvatar,
   type CollabCap,
   type CollabTask,
 } from "@/lib/collab/model";
@@ -178,7 +179,11 @@ function SurfaceLive({
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
   );
   const byId: Record<string, CollabAgent> = {};
-  for (const agent of agents) byId[agent.id] = agent;
+  const avatarsById: Record<string, CollabAvatar> = {};
+  for (const agent of agents) {
+    byId[agent.id] = agent;
+    avatarsById[agent.id] = agent.avatar;
+  }
   const boardView = { ...view, agents, byId };
 
   const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
@@ -473,6 +478,8 @@ function SurfaceLive({
             pending={pending}
             selectedId={selectedId}
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
+            /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
+            avatars={avatarsById}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
             noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
