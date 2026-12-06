@@ -46,6 +46,8 @@ export interface WorkerTaskTextInput {
   feedback?: readonly string[];
   /** 本项目已经完成的任务结论（只读事实）。别写成"要改什么"，那是 feedback 的活。 */
   knowledge?: readonly string[];
+  /** 匹配到的仓库技能（名字 + 路径）。正文让 worker 自己 read。 */
+  skills?: readonly string[];
   /** 机器验收用的命令。写进文本是为了让模型知道自己在跟谁对齐，不是让它改。 */
   verifyCommands?: readonly string[];
   /** 换脑时旧进度的取证分支：`wip/<taskId>/attempt-N`。 */
@@ -144,6 +146,12 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
   if (knowledge.length > 0) {
     lines.push("");
     lines.push(...knowledge);
+  }
+
+  const skills = (input.skills ?? []).filter((line) => line.trim().length > 0);
+  if (skills.length > 0) {
+    lines.push("");
+    lines.push(...skills);
   }
 
   const commands = (input.verifyCommands ?? []).filter((command) => command.trim().length > 0);

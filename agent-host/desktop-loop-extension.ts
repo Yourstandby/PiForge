@@ -16,6 +16,9 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { loadProjectPlan } from "./project-plan.ts";
 import { decideLoopTask } from "./loop-decide.ts";
+import { runHooks, hookPointForEvent } from "./loop-hooks.ts";
+import { finishIteration, startIteration } from "./loop-iteration.ts";
+import { classifyLoopIntent, renderIntent } from "./loop-intent.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { loopEventToBoard } from "./loop-board.ts";
@@ -33,6 +36,10 @@ export const LOOP_APPROVE_TOOL_NAME = "loop_approve";
 
 export const LOOP_REJECT_TOOL_NAME = "loop_reject";
 
+export const ITERATION_START_TOOL_NAME = "iteration_start";
+
+export const LOOP_NEXT_TOOL_NAME = "loop_next";
+
 /** 与输出风格同一注入机制（promptGuidelines 是提示词稳定尾段，前缀缓存不抖）。 */
 export const LOOP_GUIDELINES: readonly string[] = [
   "## 自动 loop（loop_run 工具）",
@@ -41,7 +48,22 @@ export const LOOP_GUIDELINES: readonly string[] = [
   "- 停下来只有五种正当理由：complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed。",
   "- awaiting-approval = 有任务等人看产物：用 loop_approve 批准，或 loop_reject 带上要改什么（然后重跑 loop_run 续上）。",
   "- 不要用它替代普通对话式协作：三五个文件的活直接干，比开 loop 快。",
+  "- 一轮跑完要接着做新需求：先 loop_next 判断这句属于「继续修」还是「开新迭代」，再调 iteration_start（会归档上一轮的计划和契约）。",
+  "- .pi/hooks.json 里配的命令会在 loop.start / task.dispatch / task.verified / task.blocked / loop.stop 执行；默认不阻塞，坏了只记录。",
 ];
+
+const IterationStartParams = Type.Object({
+  requirement: Type.String({ description: "这一轮要做什么（写进迭代账本，给下一轮看）" }),
+  inheritance: Type.Optional(
+    Type.Union([Type.Literal("partial"), Type.Literal("full"), Type.Literal("none")], {
+      description: "partial（默认）只继承事实；full 在上一轮成果上继续；none 不继承",
+    }),
+  ),
+});
+
+const LoopNextParams = Type.Object({
+  text: Type.String({ description: "人刚刚说的话" }),
+});
 
 const ApprovalParams = Type.Object({
   taskId: Type.String({ description: "挂起等待批复的任务 id" }),
@@ -234,6 +256,9 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           };
         }
 
+        // 阶段 hook 排队：loop 不等非阻塞 hook，但退出前一定把结果收齐。
+        const hookQueue: Array<Promise<unknown>> = [];
+        hookQueue.push(runHooks(ctx.cwd, "loop.start", { env: { PI_HOOK_POINT: "loop.start" } }));
         // 事件流同时投到协作黑板：人是在看板上接手 loop 的，不是去翻 JSON。
         const sessionId = ctx.sessionManager.getSessionId();
         const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
@@ -254,10 +279,29 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
             } catch {
               // 黑板只是观测面：写不进去不能反过来影响调度。
             }
+            const point = hookPointForEvent(event);
+            if (point) {
+              hookQueue.push(
+                runHooks(ctx.cwd, point, {
+                  env: {
+                    PI_HOOK_POINT: point,
+                    PI_LOOP_EVENT: event.type,
+                    ...("taskId" in event && typeof event.taskId === "string" ? { PI_TASK_ID: event.taskId } : {}),
+                  },
+                }),
+              );
+            }
           },
           ...(params.maxTicks === undefined ? {} : { maxTicks: params.maxTicks }),
           ...(params.maxParallel === undefined ? {} : { maxParallel: params.maxParallel }),
           ...(params.splitEnabled === undefined ? {} : { splitEnabled: params.splitEnabled }),
+        });
+        await Promise.allSettled(hookQueue);
+        // 迭代账本：这一轮怎么结束的、下一轮继承什么，都靠这条记录。
+        finishIteration(ctx.cwd, {
+          outcome: result.outcome,
+          verified: result.summary.verified,
+          total: result.summary.total,
         });
         const summary = summarizeLoopResult(result);
         return {
@@ -269,6 +313,56 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
             ].join("\n"),
           ),
           details: { kind: "loop", ok: result.outcome === "complete", ...summary },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: ITERATION_START_TOOL_NAME,
+      label: "开新迭代",
+      description:
+        "归档上一轮的计划与契约到 .pi/iterations/<id>/，记进迭代账本，并按继承方式把上一轮结论写进知识线。之后要重新 plan_create。",
+      parameters: IterationStartParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const started = startIteration(ctx.cwd, {
+          requirement: params.requirement,
+          ...(params.inheritance ? { inheritance: params.inheritance } : {}),
+        });
+        if (!started.ok) {
+          return {
+            content: textOf(started.reason),
+            details: { kind: "iteration-start", ok: false, error: started.code },
+          };
+        }
+        return {
+          content: textOf(
+            [
+              "已开迭代 " + started.record.id + "：" + started.record.requirement,
+              started.archived.length > 0 ? "已归档：" + started.archived.join(", ") : "（上一轮没有计划可归档）",
+              started.inheritedKnowledge > 0
+                ? "继承方式 " + started.record.inheritance + "：上一轮结论已写进知识线。"
+                : "继承方式 none：知识线不继承。",
+              "下一步：plan_create 写这一轮的计划。",
+            ].join("\n"),
+          ),
+          details: { kind: "iteration-start", ok: true, id: started.record.id, archived: started.archived },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_NEXT_TOOL_NAME,
+      label: "判断下一步",
+      description:
+        "一轮 loop 跑完后，判断人这句话属于继续修（reopen-task）/ 开新迭代（start-iteration）/ 答疑 / 需要澄清。规则判定，可复现。",
+      parameters: LoopNextParams,
+      defaultActive: false,
+      async execute(_toolCallId, params) {
+        const result = classifyLoopIntent(params.text);
+        return {
+          content: textOf(renderIntent(result)),
+          details: { kind: "loop-next", ok: true, ...result },
         };
       },
     });

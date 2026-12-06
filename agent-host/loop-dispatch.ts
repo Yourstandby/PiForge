@@ -117,6 +117,7 @@ export function createLoopDispatch(
       splitFrom: node.splitFrom,
       ...(context.feedback && context.feedback.length > 0 ? { feedback: context.feedback } : {}),
       ...(context.knowledge && context.knowledge.length > 0 ? { knowledge: context.knowledge } : {}),
+      ...(context.skills && context.skills.length > 0 ? { skills: context.skills } : {}),
       ...(deps.tailChars === undefined ? {} : { maxTailChars: deps.tailChars }),
     });
 

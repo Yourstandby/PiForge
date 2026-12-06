@@ -45,6 +45,8 @@ import { checkArtifacts, loadArtifactSpecs, type ArtifactSpec } from "./artifact
 import { pendingApprovals, pendingApprovalTaskIds, requestApproval, requiresHumanApproval, wasApproved } from "./approval-gate.ts";
 import { loadGotoRule } from "./contract-extras.ts";
 import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
+import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
+import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
   consumePendingFeedback,
@@ -93,6 +95,8 @@ export interface DispatchContext {
   feedback?: readonly string[];
   /** 本项目已完成任务的结论（只读事实），已渲染成段落。 */
   knowledge?: readonly string[];
+  /** 匹配到的仓库技能（名字 + 路径）。 */
+  skills?: readonly string[];
 }
 
 export interface SplitRequest {
@@ -127,6 +131,8 @@ export interface LoopDriverDeps {
   review?: (input: ReviewInput) => Promise<ReviewVerdict>;
   /** 评审最多打回几轮。默认 MAX_REVIEW_ROUNDS。 */
   maxReviewRounds?: number;
+  /** 技能根目录之一（`<agentDir>/skills`）。不给就只扫仓库内的 .pi/skills 与 .agents/skills。 */
+  agentDir?: string;
   /** 计划文件所在仓库根。默认 deps.cwd。 */
   planRoot?: string;
   now?: () => number;
@@ -415,6 +421,10 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   /** 同一次 run 里每个任务回退过几次。跨 run 不累计：新一次 run 是新的判断窗口。 */
   const gotoDepth = new Map<string, number>();
   const failuresByTask = new Map<string, FailureNote[]>();
+  // 上一轮 run 的失败原文还在任务目录里（session.jsonl）：接着用，别让 worker 从零猜。
+  for (const [taskId, notes] of seedFailures(deps.cwd, plan.nodes.map((node) => node.taskId))) {
+    if (notes.length > 0) failuresByTask.set(taskId, notes);
+  }
   const rememberFailure = (taskId: string, note: FailureNote): void => {
     const list = failuresByTask.get(taskId) ?? [];
     list.push(note);
@@ -614,12 +624,25 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       // 反馈账本只在派活时读一次，派出去就标已喂：重复喂等于让 worker 围着同一句话转圈。
       const feedback = renderFeedback(pendingFeedback(deps.cwd, taskId));
       const knowledge = renderKnowledge(loadKnowledge(deps.cwd));
+      // 技能按这次任务的 brief 匹配：挂错技能比不挂更贵，所以匹配不上就空着。
+      const briefForSkills = loadTaskContract(deps.cwd, taskId);
+      const skills = renderSkills(
+        matchSkills(briefForSkills.ok ? briefForSkills.brief : "", allSkills(deps.cwd, deps.agentDir)),
+      );
+      appendSessionRecord(deps.cwd, taskId, {
+        event: "dispatch",
+        attempt: attemptNow,
+        retryMode,
+        ...(feedback.length > 0 ? { feedback } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
+      });
       const dispatched = await deps.dispatch(current, {
         retryMode,
         failures: failuresByTask.get(taskId) ?? [],
         capabilities: capabilitiesOf(taskId),
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(knowledge.length > 0 ? { knowledge } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
       });
       if (feedback.length > 0) consumePendingFeedback(deps.cwd, taskId);
       plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
@@ -758,6 +781,14 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           ok: finalVerdict.ok,
           fingerprint: finalVerdict.fingerprint,
           commands: commands.commands.length,
+        });
+        // 会话史跨 run 存活：下一次运行同一条任务时，失败原文和指纹都还在。
+        appendSessionRecord(deps.cwd, taskId, {
+          event: "verify",
+          attempt: attemptNow,
+          ok: finalVerdict.ok,
+          fingerprint: finalVerdict.fingerprint,
+          tail: outputTailOf(verdict.outcomes),
         });
         /**
          * 验收红也可能是缺能力（没权限跑那条命令、缺 MCP 的 lint）。同样先补再派，
