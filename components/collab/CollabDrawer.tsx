@@ -92,6 +92,7 @@ export function CollabDrawer({
   onAttach,
   onDetach,
   onUploadAvatar,
+  onPin,
   onZoom,
   onClose,
   onOpenSession,
@@ -122,6 +123,8 @@ export function CollabDrawer({
   onAttach?: (cap: CollabCap) => void;
   onDetach?: (cap: CollabCap) => void;
   onUploadAvatar?: (dataUrl: string) => void;
+  /** 钉住保留开关：写回 Host 的 resident，钉住的终态记录不会被自动回收。 */
+  onPin?: (agent: CollabAgent, pinned: boolean) => void;
   onZoom?: () => void;
   onClose: () => void;
   onOpenSession?: (sessionId: string) => void;
@@ -134,6 +137,9 @@ export function CollabDrawer({
   const [stopError, setStopError] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /** 开关先乐观翻转，Host 拒绝时再翻回来 —— 点一下要立刻有反馈。 */
+  const [pinned, setPinned] = useState(Boolean(agent.resident));
+  const [pinError, setPinError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -141,7 +147,24 @@ export function CollabDrawer({
     setConfirmStop(false);
     setStopError(null);
     setPicker(false);
+    setPinned(Boolean(agent.resident));
+    setPinError(null);
   }, [agent.id]);
+
+  /* Host 那边的值变了（别的面板钉的、或者被淘汰掉），跟着走。 */
+  useEffect(() => {
+    setPinned(Boolean(agent.resident));
+  }, [agent.resident]);
+
+  const togglePin = () => {
+    const next = !pinned;
+    setPinned(next);
+    setPinError(null);
+    Promise.resolve(onPin?.(agent, next)).catch((cause: unknown) => {
+      setPinned(!next);
+      setPinError(cause instanceof Error ? cause.message : String(cause));
+    });
+  };
 
   const tools = stream.filter((item) => item.kind === "tool").slice(-8).reverse();
   const lines = stream.filter((item) => item.kind === "board").slice(-6).reverse();
@@ -605,6 +628,20 @@ export function CollabDrawer({
             )}
           </>
         )}
+        {agent.seat !== "parent" && onPin && (
+          <button
+            type="button"
+            className={pinned ? "btn-primary" : "btn-ghost"}
+            onClick={togglePin}
+            title={
+              pinned
+                ? "已钉住：这条记录的明细不会被自动回收；再点一下取消"
+                : "钉住保留：终态后明细不被自动回收（默认只按时间淘汰）"
+            }
+          >
+            {pinned ? "已钉住" : "钉住"}
+          </button>
+        )}
         {agent.seat !== "parent" && agent.state === "active" && (
           <button
             type="button"
@@ -614,6 +651,11 @@ export function CollabDrawer({
           >
             {stopping ? t("collab.stopping") : confirmStop ? t("collab.stopConfirm") : t("collab.stop")}
           </button>
+        )}
+        {pinError && (
+          <span className="pk-err" style={{ margin: 0 }}>
+            钉住失败：{pinError}
+          </span>
         )}
         {stopError && (
           <span className="pk-err" style={{ margin: 0 }}>

@@ -398,6 +398,16 @@ export interface AgentHostMethods {
     params: { id: string };
     result: { ok: boolean };
   };
+  /** 回收一条已收尾子 Agent 的明细（运行中的会被拒绝）。 */
+  "subagents.reclaim": {
+    params: { id: string };
+    result: { ok: boolean };
+  };
+  /** 钉住保留：只有 resident 的终态记录不参与自动回收。 */
+  "subagents.resident": {
+    params: { id: string; resident: boolean };
+    result: { ok: boolean };
+  };
   /** 人从面板派一个子 Agent（不 await 完成，进度走 subagents SSE）。 */
   "subagents.spawn": {
     params: { sessionId: string; cwd: string; name: string; task: string };
@@ -858,6 +868,8 @@ export const IMPLEMENTED_HOST_METHODS = [
   "subagents.list",
   "subagents.stop",
   "subagents.spawn",
+  "subagents.reclaim",
+  "subagents.resident",
   "env.probe",
   "toolOutput.read",
   "sessions.getBranches",

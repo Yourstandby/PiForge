@@ -994,6 +994,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         });
       }
       /**
+       * 卡住/翻轮的子 Agent → 转成一条 question，进主 Agent 的待办。
+       *
+       * 以前它只更新 gate 的 verify，条件就永久红着等人来点 —— 而真正的判断权在
+       * 主 Agent 手里（它知道上下文，能决定重跑、换打法还是自己接手）。这里把
+       * "需要人/主 Agent 拿主意"显式写进黑板：主 Agent 下次读板就会看到它。
+       * 只在真的没干完时写，成功收工不写，免得把正常的报告也变成待办。
+       */
+      if (!ok) {
+        const reason = (record.guardTrip ?? "failed") as GuardTrip | "failed";
+        board.post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: "question",
+          text: record.view.name + " 需要你判断：" + summarize(summary || "没跑完", 60),
+          summary: "需判断 · " + record.view.name + " · " + reason,
+          detail: summary || undefined,
+          refs: ["subagent:" + record.view.id, "need-help"],
+        });
+      }
+      /**
        * 收口交付清单：artifact + 同一个 task:<id> ref，前端据此把那一行勾上。
        * 只有真跑完（ok）才勾：失败/取消的交付品不该显得"已交付"。
        */

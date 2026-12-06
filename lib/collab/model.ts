@@ -59,6 +59,13 @@ export interface CollabAgent {
   inbound?: string;
   /** 席位固定能力（CAP_POOL id）：默认席位一入场就带着这些授权。 */
   capIds?: readonly string[];
+  /**
+   * 钉住保留：只有它为 true 的终态记录不受自动回收（明细不会被 trim 掉）。
+   * 来源是 Host 的 SubagentView.resident；面板开关写回去。缺省 = 可淘汰。
+   */
+  resident?: boolean;
+  /** 已回收：明细（工具调用/思考/输出尾巴）已经放掉，只剩结论。 */
+  reclaimed?: boolean;
 }
 
 export type StreamTone = "ok" | "fail" | "running" | "info";
@@ -584,6 +591,8 @@ export function buildView(input: CollabViewInput): CollabView {
       turns: view.toolCalls.length,
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(view.resident ? { resident: true } : {}),
+      ...(view.reclaimed ? { reclaimed: true } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
