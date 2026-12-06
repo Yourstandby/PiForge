@@ -28,7 +28,7 @@ import { filesFromDataTransfer, hasFileDrag, toBoardAttachments } from "@/lib/co
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
-import { StreamLine } from "./StreamLine";
+import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -185,14 +185,14 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   }
 
   if (shape === "note") {
-    /* 叙事行（note / answer / question）是真正的「回复」，按主对话的排版渲染；
-       短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
+    /* 叙事行（note / answer / question）是真正的「回复」：交给 MarkdownView 渲染，
+       和主对话同一套插件 + 同一套 .markdown-body 排版（段落、列表、标题、行内代码、
+       代码块、折叠渐隐）。之前这里是把原文塞进 <p class="msg-text"> 再 pre-wrap ——
+       模型的换行被当成段落，段距=行距，编号藏在标点里，四百字就是一面字墙。
+       颜色仍由 .note 继承（data-tone 只决定边框与文字色）。 */
     return (
       <div className="note" data-tone={tone}>
-        {/* StreamLine 自带 p.msg-text：颜色由 .note 继承，不要被 --ink-2 压掉。
-            这里刻意不传 summary：note/answer 是真正的「回复」，摘要只是提醒这条讲什么，
-            拿它顶替正文会被硬切在 20 字，读起来像回答缺了一截。 */}
-        <StreamLine text={item.text} />
+        <MarkdownView text={item.text} />
       </div>
     );
   }
@@ -209,9 +209,9 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   const refs = visibleRefs(item.refs);
   return (
     <>
-      {/* 同样不传 summary：这里是「回复 + 附加信息（assign / refs）」的行，
-          summary 一旦优先，正文又被 20 字摘要顶掉，看着像回答没说完。 */}
-      <StreamLine text={item.text} />
+      {/* 「回复 + 附加信息（assign / refs）」的行：正文同样走 MarkdownView，
+          不传 summary —— 摘要一旦优先，正文又被 20 字顶掉，看着像回答没说完。 */}
+      <MarkdownView text={item.text} />
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">
           {item.assign.map((row) => (
