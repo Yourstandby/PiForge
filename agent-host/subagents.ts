@@ -53,6 +53,7 @@ import {
   type ProgressState,
 } from "./progress-guard.ts";
 import { resolveChildSessionDir } from "./session-isolation.ts";
+import { closeChildWorkspace, openChildWorkspace, type ChildWorkspace } from "./subagent-worktree.ts";
 import { bindBoardScope } from "./board-scope.ts";
 
 const MAX_RUNNING = 4;
@@ -284,8 +285,13 @@ export interface SpawnSubagentInput {
   maxTurns?: number | null;
   /** 超时覆盖：跨机任务必须 >= 派活方 deadline，否则长任务必被 15 分钟误杀。 */
   timeoutMs?: number;
-  /** 上下文熔断阈值覆盖（续跑带历史，沿用 10k 会在第二轮就打断）。 */
+  /** 上下文熔断阈值覆盖（续跑带历史，沿用默认 24k 会在第二轮就打断）。 */
   contextBudgetTokens?: number;
+  /**
+   * 工作区隔离。缺省：子 agent 拿到 write/edit/bash 时用 `worktree`（每个子 agent
+   * 一份独立工作树），否则 `shared`。并行改文件必须隔离，否则兄弟之间互相覆盖。
+   */
+  isolate?: "worktree" | "shared";
   /**
    * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
    * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
@@ -351,7 +357,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
   const id = `subagent-${randomUUID().slice(0, 12)}`;
   const abort = new AbortController();
-  /** 轮数上限：可配置（默认 6）+ 空转阀（连续 5 轮无进展）优先。 */
+  /**
+   * 工作区：能干活的子 agent（write/edit/bash）默认拿一份独立 git worktree。
+   * 隔离失败会在 workspace.note 里说明原因，并退回父目录继续跑 —— 不因为
+   * 「没有 git」就把整个任务拒掉。
+   */
+  const writeCapable = grants.tools.some((tool) => tool === "write" || tool === "edit" || tool === "bash");
+  /** 收尾时填充：working tree 里的改动（unified diff），随报告回传父 agent。 */
+  let worktreePatch = "";
+  /** 轮数上限：可配置（默认 12）+ 空转阀（连续 5 轮无进展）优先。 */
   const turnLimit = resolveSubagentMaxTurns(process.env);
   const timeoutMs = input.timeoutMs ?? SUBAGENT_TIMEOUT_MS;
   const record: SubagentRecord = {
@@ -381,6 +395,18 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     progressThisTurn: false,
   };
   records.set(id, record);
+  /**
+   * 先登记 record 再开工作区：并发上限是靠「已登记的 record 数」判的，一旦把
+   * await 插到 records.set 之前，5 个并行 spawn 会同时看到 0 在跑 → 上限失效。
+   * 代价是面板卡片先以父 cwd 出现，随后被覆盖成真实工作树路径。
+   */
+  const workspace: ChildWorkspace = await openChildWorkspace({
+    cwd: input.cwd,
+    id,
+    isolate: input.isolate ?? (writeCapable ? "worktree" : "shared"),
+  });
+  const workCwd = workspace.cwd;
+  record.view.cwd = workCwd;
   notify({ type: "subagent_started", agent: snapshotView(record), timestamp: Date.now() });
 
   const onParentAbort = () => {
@@ -411,14 +437,14 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       console.log(`[subagent] session isolation: ${isolation.reason}`);
     }
     const resourceLoader = new DefaultResourceLoader({
-      cwd: input.cwd,
+      cwd: workCwd,
       agentDir,
       noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: childSystemPrompt(input.cwd, grants),
+      systemPrompt: childSystemPrompt(workCwd, grants),
     });
     await resourceLoader.reload();
 
@@ -427,13 +453,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
      * 续跑的关键一步：**先**把上一轮的消息写进 session manager，再建会话。
      * 顺序反了（先建会话后 append）在部分实现里会让新消息拿不到这些历史。
      */
-    const sessionManager = SessionManager.inMemory(input.cwd);
+    const sessionManager = SessionManager.inMemory(workCwd);
     for (const message of input.history ?? []) {
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
     }
     const { session } = await createHostAgentSession({
-      cwd: input.cwd,
+      cwd: workCwd,
       agentDir,
       modelRuntime: runtime,
       sessionManager,
@@ -657,6 +683,16 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       // Session already gone.
     }
     record.session = null;
+    /**
+     * 收尾顺序：先 dispose 会话（放开工作树里的文件句柄），再收 diff、再回收工作树。
+     * 反过来在 Windows 上会撞「文件被占用」，补丁直接丢。
+     */
+    try {
+      worktreePatch = await closeChildWorkspace(workspace);
+    } catch (error) {
+      worktreePatch =
+        "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
+    }
     record.view.verification = checkSubagentVerification({
       output: record.view.output,
       toolCalls: record.view.toolCalls,
@@ -684,6 +720,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   }
 
   const agent = snapshotView(record);
+  /**
+   * 隔离说明与补丁跟着结果一起回父 agent：父 agent 才知道改动在哪、要不要 git apply。
+   * 这两段故意不走 condenseReport 的 1200 字符预算，否则 diff 会被摘要吃掉。
+   */
+  const workspaceBlock = worktreePatch
+    ? `\n\n${workspace.note}\n\n${worktreePatch}`
+    : `\n\n${workspace.note}`;
   if (ok) {
     /**
      * 省钱阀门三：回给主 Agent 的永远是极简摘要（原始输出只在面板里）。
@@ -701,7 +744,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
 ${report.text}
 
-${verificationLine}`,
+${verificationLine}${workspaceBlock}`,
       messages: finalMessages,
     };
   }
@@ -719,7 +762,7 @@ ${verificationLine}`,
       lastAction: lastEffectiveAction(record.view.toolCalls),
       reason,
       timedOut: record.timedOut,
-    }),
+    }) + workspaceBlock,
     error: reason,
   };
 }

@@ -172,6 +172,27 @@ test("spawnSubagent validates inputs and the concurrency limit", { timeout: 3000
   }
 });
 
+test("non-git cwd falls back to a shared workspace instead of failing the spawn", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-isolation-fallback", ["done"]);
+    const result = await spawnSubagent({
+      name: "fallback",
+      task: "Just answer.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+      tools: ["read"],
+      availableTools: ["read"],
+    });
+    assert.equal(result.ok, true, "非 git 目录不该让派活失败");
+    // 写权限的子 agent 默认要 worktree；拿不到就明说退回共享目录，而不是静默。
+    assert.match(result.text, /Isolation: (shared working tree|unavailable)/);
+  } finally {
+    await env.cleanup();
+  }
+});
+
 test("stopSubagent marks an unknown or finished child as not running", async () => {
   assert.equal(stopSubagent("does-not-exist"), false);
   assert.deepEqual(listSubagents(), []);

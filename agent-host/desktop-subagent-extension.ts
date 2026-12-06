@@ -34,6 +34,12 @@ const SpawnAgentParams = Type.Object({
         "Extra tools the child must be able to use (e.g. [\"bash\"]). The child already inherits your active tools plus bash/read/write/edit, so only list what you need additionally. Recursion/UI tools are never granted.",
     }),
   ),
+  isolate: Type.Optional(
+    Type.Union([Type.Literal("worktree"), Type.Literal("shared")], {
+      description:
+        "Where the child works. worktree (default when the child can write files) = private git worktree, edits come back as a diff. shared = the parent's tree — only for read-only research, parallel writers collide there.",
+    }),
+  ),
 });
 
 function summaryOfTask(task: string): string {
@@ -48,13 +54,16 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
       label: "Spawn Sub-agent",
       description:
         "Delegate one independent task to a sub-agent with its own context. " +
-        "The sub-agent inherits your active tools (always including bash/read/write/edit) and can run commands, read and edit files, but never spawn further agents. " +
+        "The sub-agent inherits your active tools (bash/read/write/edit) and runs in its own git worktree, " +
+        "so its edits come back as a diff you apply yourself; it can never spawn further agents. " +
         "Its concise report comes back as this tool's result. Spawn several in one turn for independent areas; " +
         "do not use it for work you can finish with one or two tool calls.",
-      promptSnippet: "Delegate a read-only research task to an isolated sub-agent",
+      promptSnippet: "Delegate an independent task to a sub-agent in its own worktree",
       promptGuidelines: [
         "Write each taskPrompt as a standalone brief: the sub-agent does not see the main conversation.",
-        "Use spawn_agent for parallel, independent investigations; keep the number small (2–4).",
+        "Use spawn_agent for parallel, independent investigations or self-contained fixes; keep the number small (2–4).",
+        "Multi-file refactors that must be verified end-to-end belong to an orchestrator worker (own worktree + mergeable branch), not to sub-agents.",
+        "Long follow-up work belongs to a persistent fleet agent (herdr_spawn) that can be resumed; spawn_agent is one-shot.",
         "After the sub-agents return, synthesise their reports yourself; do not delegate the final answer.",
       ],
       parameters: SpawnAgentParams,
@@ -68,6 +77,7 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             cwd: ctx.cwd,
             parentSessionId: ctx.sessionManager.getSessionId(),
             ...(params.tools && params.tools.length > 0 ? { tools: [...params.tools] } : {}),
+            ...(params.isolate ? { isolate: params.isolate } : {}),
             parentActiveTools: pi.getActiveTools(),
             availableTools: pi.getAllTools().map((tool) => tool.name),
             ...(ctx.model ? { model: ctx.model as Model<string> } : {}),
