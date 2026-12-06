@@ -266,3 +266,45 @@ test("sessionId 被清洗成安全文件名，不能穿透目录", () => {
     env.cleanup();
   }
 });
+
+test("派活明细：assign 落盘后可原样读回，缺 seat/task 一律拒绝", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-assign");
+    const entry = board.post({
+      author: parent,
+      kind: "note",
+      text: "按阻塞关系分两波：先铺地基，再并行实现。",
+      assign: [
+        { seat: "Coder", task: "铺地基：契约 + 数据层", files: ["contract/domains/board.ts"] },
+        { seat: "UI", task: "消息里画派活卡片" },
+      ],
+    });
+    assert.deepEqual(entry.assign, [
+      { seat: "Coder", task: "铺地基：契约 + 数据层", files: ["contract/domains/board.ts"] },
+      { seat: "UI", task: "消息里画派活卡片" },
+    ]);
+    /* 重开同一块黑板：JSONL 回放后 assign 不能丢。 */
+    resetCollabBoardsForTest();
+    const reread = getCollabBoard("/tmp/agent", "session-assign").read({ since: 0 }).entries;
+    assert.deepEqual(reread[0]?.assign, entry.assign);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("assign 不合法时整条记录报错，不会烧掉 seq", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-assign-bad");
+    assert.throws(() => board.post({ author: parent, kind: "note", text: "x", assign: [{ seat: "", task: "y" }] }), BoardError);
+    assert.throws(() => board.post({ author: parent, kind: "note", text: "x", assign: [{ seat: "Coder" }] }), BoardError);
+    assert.throws(() => board.post({ author: parent, kind: "note", text: "x", assign: "Coder" }), BoardError);
+    assert.equal(board.head, 0, "非法输入不能烧掉 seq");
+    /* 空数组 = 没写，不算非法。 */
+    const ok = board.post({ author: parent, kind: "note", text: "y", assign: [] });
+    assert.equal(ok.assign, undefined);
+  } finally {
+    env.cleanup();
+  }
+});

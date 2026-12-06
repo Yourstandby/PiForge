@@ -204,6 +204,19 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
       <div className="msg-text">
         <MarkdownView text={item.text} collapseAt={560} />
       </div>
+      {item.assign && item.assign.length > 0 && (
+        <ul className="assign">
+          {item.assign.map((row) => (
+            <li className="assign-row" key={row.seat + "\u0000" + row.task}>
+              <span className="assign-seat">{row.seat}</span>
+              <span className="assign-task">{row.task}</span>
+              {row.files && row.files.length > 0 && (
+                <span className="assign-files">{row.files.slice(0, 3).join(" · ")}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {refs.length > 0 && (
         <div className="record">
           {refs.slice(0, 2).map((ref) => (

@@ -19,6 +19,10 @@ import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from "
 import { dirname, join } from "node:path";
 import {
   BOARD_KINDS,
+  BOARD_MAX_ASSIGN,
+  BOARD_MAX_ASSIGN_FILES,
+  BOARD_MAX_ASSIGN_SEAT_CHARS,
+  BOARD_MAX_ASSIGN_TASK_CHARS,
   BOARD_MAX_AUTHOR_ID_CHARS,
   BOARD_MAX_AUTHOR_NAME_CHARS,
   BOARD_MAX_ENTRIES,
@@ -28,6 +32,7 @@ import {
   BOARD_MAX_TEXT_CHARS,
   BOARD_MAX_WAIT_MS,
   BOARD_ROLES,
+  type BoardAssignment,
   type BoardAuthor,
   type BoardEntry,
   type BoardKind,
@@ -47,6 +52,8 @@ export interface BoardPostInput {
   kind: BoardKind;
   text: string;
   refs?: string[];
+  /** 派活明细：谁做什么。缺省不带 —— 叙事记录不需要它。 */
+  assign?: unknown;
 }
 
 export type BoardListener = (entry: BoardEntry) => void;
@@ -115,12 +122,64 @@ function sanitizeRefs(raw: unknown): string[] | undefined {
   return refs.length > 0 ? refs : undefined;
 }
 
+/**
+ * 派活明细。刻意严格：seat/task 缺一不可，任何一条不合法就整条记录报错 ——
+ * 半截分配比没有分配更糟（读者会以为那是全部）。
+ */
+function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new BoardError("assign must be an array");
+  if (raw.length === 0) return undefined;
+  if (raw.length > BOARD_MAX_ASSIGN) {
+    throw new BoardError(`assign must be at most ${BOARD_MAX_ASSIGN} items`);
+  }
+  const items = raw.map((item, index) => {
+    if (!isRecord(item)) throw new BoardError(`assign[${index}] must be an object`);
+    const seat = typeof item.seat === "string" ? item.seat.trim() : "";
+    const task = typeof item.task === "string" ? item.task.trim() : "";
+    if (!seat) throw new BoardError(`assign[${index}].seat is required`);
+    if (!task) throw new BoardError(`assign[${index}].task is required`);
+    if (seat.length > BOARD_MAX_ASSIGN_SEAT_CHARS) {
+      throw new BoardError(`assign[${index}].seat must be at most ${BOARD_MAX_ASSIGN_SEAT_CHARS} characters`);
+    }
+    if (task.length > BOARD_MAX_ASSIGN_TASK_CHARS) {
+      throw new BoardError(`assign[${index}].task must be at most ${BOARD_MAX_ASSIGN_TASK_CHARS} characters`);
+    }
+    const files = Array.isArray(item.files)
+      ? item.files
+          .filter((file): file is string => typeof file === "string")
+          .map((file) => file.trim())
+          .filter(Boolean)
+          .slice(0, BOARD_MAX_ASSIGN_FILES)
+      : [];
+    return { seat, task, ...(files.length > 0 ? { files } : {}) } satisfies BoardAssignment;
+  });
+  return items;
+}
+
 function sanitizeKind(raw: unknown): BoardKind {
   const kind = String(raw);
   if (!(BOARD_KINDS as readonly string[]).includes(kind)) {
     throw new BoardError(`kind must be one of ${BOARD_KINDS.join(", ")}`);
   }
   return kind as BoardKind;
+}
+
+/** 回放时的宽容解析：形状不对的分配当没有 —— 半张卡片比没有卡片更误导人。 */
+function readAssign(raw: unknown): BoardAssignment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items: BoardAssignment[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const seat = typeof item.seat === "string" ? item.seat.trim() : "";
+    const task = typeof item.task === "string" ? item.task.trim() : "";
+    if (!seat || !task) continue;
+    const files = Array.isArray(item.files)
+      ? item.files.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+      : [];
+    items.push({ seat, task, ...(files.length > 0 ? { files } : {}) });
+  }
+  return items.length > 0 ? items : undefined;
 }
 
 /** 反序列化不做长度校验：写入口已经校验过，重放时再校验一遍纯属白花时间。 */
@@ -141,6 +200,7 @@ function parseLine(line: string): BoardEntry | null {
     const refs = Array.isArray(parsed.refs)
       ? (parsed.refs.filter((item) => typeof item === "string") as string[])
       : undefined;
+    const assign = readAssign(parsed.assign);
     return {
       seq,
       at: typeof parsed.at === "number" ? parsed.at : 0,
@@ -154,6 +214,7 @@ function parseLine(line: string): BoardEntry | null {
       kind: kind as BoardKind,
       text,
       ...(refs && refs.length > 0 ? { refs } : {}),
+      ...(assign ? { assign } : {}),
     };
   } catch {
     // 半截写入 / 被外部改坏的单行：跳过，不能连累整块黑板。
@@ -201,7 +262,16 @@ export class CollabBoard {
     const kind = sanitizeKind(input.kind);
     const text = sanitizeText(input.text);
     const refs = sanitizeRefs(input.refs);
-    const entry: BoardEntry = { seq: this.nextSeq++, at: Date.now(), author, kind, text, refs };
+    const assign = sanitizeAssign(input.assign);
+    const entry: BoardEntry = {
+      seq: this.nextSeq++,
+      at: Date.now(),
+      author,
+      kind,
+      text,
+      refs,
+      ...(assign ? { assign } : {}),
+    };
     let line = "";
     try {
       line = `${JSON.stringify(entry)}\n`;

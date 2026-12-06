@@ -31,6 +31,27 @@ export interface BoardAuthor {
   role: BoardRole;
 }
 
+/**
+ * 派活：这条记录里谁做什么。
+ *
+ * 为什么不是散文：「按改动文件集不重叠切给不同席位」这句话，人能读，UI 读不出 ——
+ * 读者还得去右边对照谁是谁。把分配写进结构化字段，面板才能画成卡片、点进去看人。
+ * 全部字段可选：不写 assign 的记录行为与以前完全一致。
+ */
+export interface BoardAssignment {
+  /** 席位名：默认席位（Coder/UI/QA/Ops）或子 agent 的显示名。 */
+  seat: string;
+  /** 这一位具体做什么，一句话。 */
+  task: string;
+  /** 这次改动落在哪些文件：判断「能不能并行」的唯一硬依据。 */
+  files?: string[];
+}
+
+export const BOARD_MAX_ASSIGN = 12;
+export const BOARD_MAX_ASSIGN_SEAT_CHARS = 60;
+export const BOARD_MAX_ASSIGN_TASK_CHARS = 300;
+export const BOARD_MAX_ASSIGN_FILES = 20;
+
 export interface BoardEntry {
   /** 单调递增，从 1 开始；跨进程/跨机器重放时按它做游标。 */
   seq: number;
@@ -40,6 +61,8 @@ export interface BoardEntry {
   text: string;
   /** 指向仓库路径、commit、任务 id 之类的外部锚点（可选）。 */
   refs?: string[];
+  /** 派活明细（可选）：谁做什么、碰哪些文件。 */
+  assign?: BoardAssignment[];
 }
 
 /** 读黑板：`since` 是「我已经看到第几条」，不是页码。 */

@@ -1874,6 +1874,21 @@ html[data-window-hidden="true"] *::after {
   font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px;
 }
 .pf-collab .msg-time { margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+/* 派活卡片：一条记录里谁做什么。席位用等宽小标，文件集靠右且不换行挤到正文上。 */
+.pf-collab .assign { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pf-collab .assign-row {
+  display: flex; align-items: baseline; gap: 7px; padding: 5px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: #fff;
+}
+.pf-collab .assign-seat {
+  flex: none; font: 9.5px/1.4 "JetBrains Mono", monospace; color: #1B44A8;
+  background: #EAF0FE; border-radius: 4px; padding: 2px 5px;
+}
+.pf-collab .assign-task { font-size: 11.5px; color: var(--ink-2); }
+.pf-collab .assign-files {
+  margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A93A2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%;
+}
 .pf-collab .msg-text { margin: 4px 0 0; font-size: 12.6px; line-height: 1.68; color: var(--ink-2); }
 .pf-collab .msg-blocks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .pf-collab .empty-note {

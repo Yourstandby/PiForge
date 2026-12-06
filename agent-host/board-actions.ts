@@ -13,6 +13,8 @@ export interface BoardActionInput {
   text?: string;
   kind?: string;
   refs?: string[];
+  /** 派活明细（post 专用）：谁做什么。结构见 contract/domains/board.ts。 */
+  assign?: unknown;
   since?: number;
   limit?: number;
   timeoutMs?: number;
@@ -35,7 +37,11 @@ export interface BoardActionResult {
 
 function formatEntry(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? ` (${entry.refs.join(", ")})` : "";
-  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}`;
+  /* 分配要跟着回显：否则下一条读板的 agent 只看得到散文，还得自己总结谁做什么。 */
+  const assign = entry.assign && entry.assign.length > 0
+    ? " {assign: " + entry.assign.map((item) => item.seat + "=" + item.task).join("; ") + "}"
+    : "";
+  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}${assign}`;
 }
 
 function formatPage(page: BoardPage): string {
@@ -66,6 +72,7 @@ export async function runBoardAction(
       kind: (input.kind ?? "note") as BoardKind,
       text: input.text ?? "",
       ...(input.refs ? { refs: input.refs } : {}),
+      ...(input.assign === undefined ? {} : { assign: input.assign }),
     });
     return {
       text: `posted ${formatEntry(entry)}`,

@@ -38,6 +38,16 @@ const BoardParams = Type.Object({
     }),
   ),
   refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit/任务 id（≤20）" })),
+  assign: Type.Optional(
+    Type.Array(
+      Type.Object({
+        seat: Type.String({ description: "席位/agent 名：Coder / UI / QA / Ops 或子 agent 显示名" }),
+        task: Type.String({ description: "这一位具体做什么，一句话" }),
+        files: Type.Optional(Type.Array(Type.String(), { description: "改动落在哪些文件：判断能否并行的硬依据" })),
+      }),
+      { description: "post：派活明细（≤12 条）。写了它，面板就会画成卡片而不是散文" },
+    ),
+  ),
   since: Type.Optional(Type.Number({ description: "read/wait：只返回 seq > since（传上次的 head）" })),
   limit: Type.Optional(Type.Number({ description: "read：条数（默认 50，上限 200）" })),
   timeoutMs: Type.Optional(Type.Number({ description: "wait：毫秒（默认 30000）" })),
