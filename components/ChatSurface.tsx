@@ -33,6 +33,14 @@ import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
 import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-view";
 import { planRetract } from "@/lib/session-retract";
+import {
+  applyCheckpointRestore,
+  captureTurnCheckpoint,
+  fetchCheckpointDiff,
+  fetchCheckpointForLeaf,
+  type CheckpointDiff,
+  type SessionCheckpointInfo,
+} from "@/lib/session-checkpoint-api";
 import { buildImagineMessage } from "@/lib/imagine-command";
 import { BranchCloneModal, type BranchCloneMode } from "./BranchCloneModal";
 import { BranchNavigator } from "./BranchNavigator";
@@ -289,7 +297,17 @@ function ChatSession({
   const [retractNotice, setRetractNotice] = useState<{
     restoreLeafId: string;
     removed: number;
+    /** 撤回落点（= 被撤消息的父 leaf）：文件回滚按它找快照。 */
+    leafId: string | null;
+    /** 这一轮拍到的快照；没有就不显示「回滚文件」（点了也没事发生）。 */
+    checkpoint: SessionCheckpointInfo | null;
   } | null>(null);
+  /** 文件回滚确认框：先 dry-run 出清单，用户看清了再动手。 */
+  const [fileRollback, setFileRollback] = useState<{
+    leafId: string | null;
+    diff: CheckpointDiff;
+  } | null>(null);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
   /** 正在撤回的那条消息：按钮转圈 + 禁用，防连点把 leaf 移两次。 */
   const [retractingEntryId, setRetractingEntryId] = useState<string | null>(null);
 
@@ -1111,14 +1129,75 @@ function ChatSession({
         const result = await handleSwitchBranch(plan.leafId);
         // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
         if (!result) return;
-        setRetractNotice({ restoreLeafId: plan.restoreLeafId, removed: plan.removed });
+        const sid = session?.id;
+        const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId) : null;
+        setRetractNotice({
+          restoreLeafId: plan.restoreLeafId,
+          removed: plan.removed,
+          leafId: plan.leafId,
+          checkpoint,
+        });
         resumeFollow();
       } finally {
         setRetractingEntryId(null);
       }
     },
-    [actionsBlocked, chat.branches, handleSwitchBranch, resumeFollow],
+    [actionsBlocked, chat.branches, handleSwitchBranch, resumeFollow, session?.id],
   );
+
+  /**
+   * 回滚文件（可选的一步，永远要用户明确确认）：
+   * 先 dry-run 出「写回哪些 / 删除哪些」，列表为空就直接说"已经一致"，
+   * 不要弹一个空确认框让人以为坏了。
+   */
+  const handleOpenFileRollback = useCallback(async () => {
+    const notice = retractNotice;
+    const sid = session?.id;
+    if (!notice || !sid) return;
+    try {
+      const diff = await fetchCheckpointDiff(sid, notice.leafId);
+      if (!diff.checkpoint) return;
+      if (diff.restore.length === 0 && diff.remove.length === 0) {
+        setCompactToast({ ok: true, info: true, text: t("chat.retractRollbackEmpty") });
+        return;
+      }
+      setFileRollback({ leafId: notice.leafId, diff });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    }
+  }, [retractNotice, session?.id, t]);
+
+  const handleConfirmFileRollback = useCallback(async () => {
+    const pending = fileRollback;
+    const sid = session?.id;
+    if (!pending || !sid) return;
+    setRollbackBusy(true);
+    try {
+      const result = await applyCheckpointRestore(sid, pending.leafId);
+      setFileRollback(null);
+      setCompactToast({
+        ok: result.failed.length === 0,
+        text: t("chat.retractRollbackDone", {
+          restored: result.restored.length,
+          removed: result.removed.length,
+        }),
+      });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      setRollbackBusy(false);
+    }
+  }, [fileRollback, session?.id, t]);
 
   /** 撤销撤回：leaf 移回被撤分支的最深叶子，等于刚才什么都没发生。 */
   const handleUndoRetract = useCallback(async () => {
@@ -2002,6 +2081,16 @@ function ChatSession({
           <span className="min-w-0 truncate" title={t("chat.retracted", { count: retractNotice.removed })}>
             {t("chat.retracted", { count: retractNotice.removed })}
           </span>
+          {retractNotice.checkpoint && (
+            <button
+              type="button"
+              onClick={() => void handleOpenFileRollback()}
+              title={t("chat.retractRollbackHint")}
+              className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#ECECEF] hover:text-ink"
+            >
+              {t("chat.retractRollbackFiles")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleUndoRetract()}
@@ -2036,6 +2125,9 @@ function ChatSession({
             if (outgoing.cancel) return;
             // 手发新消息 = 已经往前走了，撤回提示（含撤销入口）过期。
             setRetractNotice(null);
+            // 同时给工作区拍一张快照（fire-and-forget，不拖慢发送）：
+            // 只有拍了，这次撤回才可能连文件一起回滚。
+            void captureTurnCheckpoint(session?.id ?? "", chat.branches?.leafId ?? null);
             void chat.handleSend(outgoing.text, images);
           });
         }}
@@ -2388,6 +2480,66 @@ function ChatSession({
             </div>
           </div>
         </div>
+      )}
+
+      {fileRollback && (
+        <ModalSurface
+          panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-md flex-col overflow-hidden rounded-[14px]"
+          ariaLabelledBy="file-rollback-title"
+        >
+          <div className="flex flex-col gap-2 px-4 pb-3 pt-3.5">
+            <h3 id="file-rollback-title" className="text-[14px] font-semibold text-ink">
+              {t("chat.retractRollbackTitle")}
+            </h3>
+            <p className="text-[12px] leading-relaxed text-ink-muted">
+              {t("chat.retractRollbackHint")}
+            </p>
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-divider bg-[#FAFAFB] px-2.5 py-2 text-[11.5px] leading-5">
+              {fileRollback.diff.restore.length > 0 && (
+                <>
+                  <p className="font-medium text-ink-muted">
+                    {t("chat.retractRollbackRestoreList", { count: fileRollback.diff.restore.length })}
+                  </p>
+                  <ul className="mb-1.5 break-all font-mono text-[11px] text-ink-faint">
+                    {fileRollback.diff.restore.slice(0, 20).map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {fileRollback.diff.remove.length > 0 && (
+                <>
+                  <p className="font-medium text-ink-muted">
+                    {t("chat.retractRollbackRemoveList", { count: fileRollback.diff.remove.length })}
+                  </p>
+                  <ul className="break-all font-mono text-[11px] text-danger">
+                    {fileRollback.diff.remove.slice(0, 20).map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setFileRollback(null)}
+              disabled={rollbackBusy}
+              className="rounded-control border border-border px-3 py-1.5 text-[12px] text-text-muted transition-colors hover:bg-bg-hover hover:text-text disabled:opacity-50"
+            >
+              {t("chat.retractRollbackCancel")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmFileRollback()}
+              disabled={rollbackBusy}
+              className="rounded-control bg-[#C2554E] px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[#A94842] disabled:opacity-50"
+            >
+              {rollbackBusy ? t("chat.retractRollbackBusy") : t("chat.retractRollbackConfirm")}
+            </button>
+          </div>
+        </ModalSurface>
       )}
 
       <BranchCloneModal

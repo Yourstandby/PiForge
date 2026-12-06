@@ -1,0 +1,84 @@
+/**
+ * 「撤回 + 回滚文件」的客户端入口。
+ *
+ * 快照（capture）在发送消息时 fire-and-forget 地拍：拍失败、不是 git 仓库、
+ * 工作区干净都不影响发送 —— 撤回照常，只是没有「回滚文件」这一步。
+ */
+export interface SessionCheckpointInfo {
+  id: string;
+  leafId: string | null;
+  createdAt: number;
+  dirtyFiles: number;
+}
+
+export interface CheckpointDiff {
+  checkpoint: SessionCheckpointInfo | null;
+  restore: string[];
+  remove: string[];
+}
+
+export interface CheckpointRestoreResult {
+  checkpoint: SessionCheckpointInfo | null;
+  restored: string[];
+  removed: string[];
+  failed: Array<{ path: string; error: string }>;
+}
+
+function leafParam(leafId: string | null): string {
+  return leafId === null ? "root" : leafId;
+}
+
+/** 发消息前拍快照：结果无关紧要，只有失败会静默。 */
+export async function captureTurnCheckpoint(sessionId: string, leafId: string | null): Promise<void> {
+  if (!sessionId) return;
+  try {
+    await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "capture", leafId }),
+    });
+  } catch {
+    // 快照是加分项：网络/宿主抖动不该冒出任何提示。
+  }
+}
+
+/** 撤回之后问一句：这一轮有快照吗？有才给「回滚文件」入口。 */
+export async function fetchCheckpointForLeaf(
+  sessionId: string,
+  leafId: string | null,
+): Promise<SessionCheckpointInfo | null> {
+  if (!sessionId) return null;
+  try {
+    const res = await fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints?leafId=${encodeURIComponent(leafParam(leafId))}`,
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { forLeaf?: SessionCheckpointInfo | null };
+    return body.forLeaf ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function post<T>(sessionId: string, payload: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = (await res.json()) as T & { error?: string };
+  if (!res.ok || body.error) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+/** 回滚前先看清楚会写回 / 删除哪些文件。 */
+export function fetchCheckpointDiff(sessionId: string, leafId: string | null): Promise<CheckpointDiff> {
+  return post<CheckpointDiff>(sessionId, { action: "diff", leafId });
+}
+
+export function applyCheckpointRestore(
+  sessionId: string,
+  leafId: string | null,
+): Promise<CheckpointRestoreResult> {
+  return post<CheckpointRestoreResult>(sessionId, { action: "restore", leafId });
+}

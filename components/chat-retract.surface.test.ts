@@ -35,3 +35,15 @@ test("撤回 = 移 leaf（不删文件），并且提供撤销落点", () => {
   // 切会话后旧会话的 leaf 不再是撤销目标。
   assert.equal(surface.includes("setRetractNotice(null);"), true);
 });
+
+test("回滚文件：只有拍到快照才给入口，并且必须经过确认框", () => {
+  // 没有快照就别显示按钮：点了什么都不会发生的入口比没有更糟。
+  assert.equal(surface.includes("retractNotice.checkpoint &&"), true);
+  assert.equal(surface.includes("fetchCheckpointDiff("), true);
+  // 真正动文件前必须走 dry-run → 确认框 → apply 三步。
+  assert.equal(surface.includes("handleOpenFileRollback"), true);
+  assert.equal(surface.includes("handleConfirmFileRollback"), true);
+  assert.equal(surface.includes('ariaLabelledBy="file-rollback-title"'), true);
+  // 发送时拍快照（fire-and-forget），否则撤回时没有可回到的文件状态。
+  assert.equal(surface.includes("void captureTurnCheckpoint("), true);
+});
