@@ -135,9 +135,9 @@ test("double trigger: window first, then token budget", () => {
   // （模型窗口声明成 1M 时，"45% 预算"永远够不着，这就是单轮吃掉上万 token 的坑。）
   const youngCeiling = decideCompaction({
     rounds: 9,
-    tokens: 120_000,
+    tokens: 240_000,
     contextWindow: 1_000_000,
-    droppableTokens: 10_000,
+    droppableTokens: 120_000,
     sessionAgeMs: 30 * 60 * 1000,
   });
   assert.equal(youngCeiling.trigger, true);
@@ -161,8 +161,9 @@ test("double trigger: window first, then token budget", () => {
     sessionAgeMs: 30 * 60 * 1000,
   });
   assert.equal(youngOverBudget.trigger, true);
-  // 同时越过硬顶与预算时，理由是更硬的"ceiling"。
-  assert.equal(youngOverBudget.reason, "ceiling");
+  // 同时越过硬顶与预算：保留区太肥（90k 远小于硬顶×1.6）时防抖让开"硬顶"这条，
+  // 理由是预算；压与不压的结论不变，只是不拿"降不下来"当理由。
+  assert.equal(youngOverBudget.reason, "budget");
 
   // 关掉硬顶后，年轻会话仍然有"预算分支"兜底。
   const youngBudgetOnly = decideCompaction({
@@ -289,9 +290,9 @@ test("防抖：保留区太肥、这次压缩降不下来就不压", () => {
 test("硬顶随模型窗口缩放，未知窗口退回绝对上限", () => {
   // 小窗口：0.8 × 16k 才叫接近撑满。
   assert.equal(resolveContextCeiling(16_000), 12_800);
-  // 常见窗口：窗口缩放值也受成本硬顶约束（15k），不再跟着窗口一起变大。
-  assert.equal(resolveContextCeiling(100_000), MAX_CONTEXT_TOKENS);
-  // 极小窗口仍然按 0.8 缩放，比硬顶更早触发。
+  // 常见窗口：按 0.8 缩放，仍低于 120k 的绝对硬顶。
+  assert.equal(resolveContextCeiling(100_000), 80_000);
+  // 极小窗口比硬顶更早触发。
   assert.equal(resolveContextCeiling(18_000), 14_400);
   // 大窗口 / 1M 声明：被绝对上限钉住，不跟着一起膨胀。
   assert.equal(resolveContextCeiling(200_000), MAX_CONTEXT_TOKENS);

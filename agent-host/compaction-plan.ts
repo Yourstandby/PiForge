@@ -155,7 +155,7 @@ export const MIN_SESSION_AGE_FOR_WINDOW_COMPACTION_MS = 2 * 60 * 60 * 1000;
  * 这是决定「何时压缩」的策略层，只在 `PIFORGE_DESKTOP_COMPACTION=1` 时生效；
  * 默认压缩全部交给 pi 自己（`shouldCompact` / `DEFAULT_COMPACTION_SETTINGS`）。
  */
-export const MAX_CONTEXT_TOKENS = 40_000;
+export const MAX_CONTEXT_TOKENS = 120_000;
 
 /**
  * 成本硬顶（不是"窗口快满了"的保险丝，是"这一轮要花多少钱"的预算）。
@@ -236,15 +236,15 @@ export function decideCompaction(input: {
    */
   if (overCeiling && droppableRounds >= 1) {
     /**
-     * 防抖：保留区已经很肥、这次压缩降不下来时不做。
-     * 越过硬顶 1.6 倍（真有空间）才压，避免"压完还超 → 下一轮继续压"的抖动。
+     * 防抖：保留区已经很肥、这次压缩降不下来时，**不当作硬顶理由**。
+     * 注意是"不触发 ceiling"而不是"整体不压"—— 预算超限（窗口快满）仍然
+     * 应该压，那是另一条独立理由。越过硬顶 1.6 倍（真有空间）时照硬顶压。
      */
     const keepTokens = tokens === null ? 0 : Math.max(0, tokens - droppableTokens);
     const thrash =
       keepTokens >= maxContextTokens * KEEP_SIZE_GUARD_RATIO &&
       tokens < maxContextTokens * CEILING_WORTHWHILE_RATIO;
-    if (thrash) return { trigger: false, reason: null, ...base };
-    return { trigger: true, reason: "ceiling", ...base };
+    if (!thrash) return { trigger: true, reason: "ceiling", ...base };
   }
 
   if (droppableRounds >= minDropRounds && !youngSession) {
