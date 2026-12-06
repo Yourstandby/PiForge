@@ -214,6 +214,7 @@ export function TaskThread({
   filter,
   onFilterChange,
   onPost,
+  onWarm,
   posting,
   postError,
   error,
@@ -232,6 +233,8 @@ export function TaskThread({
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
   onPost: (text: string, kind: BoardKind) => void;
+  /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
+  onWarm?: () => void;
   posting: boolean;
   postError: string | null;
   error: string | null;
@@ -422,6 +425,7 @@ export function TaskThread({
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onFocus={() => onWarm?.()}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();

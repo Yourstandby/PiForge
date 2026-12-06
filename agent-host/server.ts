@@ -45,6 +45,7 @@ import {
   getRpcSessionRegistry,
   listRpcSessions,
   onRpcSessionsChanged,
+  queueDuringStart,
   requestSessionResourceReload,
   startRpcSession,
   updateSessionCodemode,
@@ -1711,6 +1712,15 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }
         const session = getRpcSession(sessionId);
         if (!session?.isAlive()) {
+          /**
+           * 冷启动窗口（ensure 正在跑）：prompt / follow_up 先入队并立刻回执，
+           * 会话一热就投。派发不等冷启动，这是「发出去了」能到 100ms 的唯一办法。
+           */
+          const deferrable = command.type === "prompt" || command.type === "follow_up";
+          if (deferrable && queueDuringStart(sessionId, command)) {
+            result(state, frame.id, { queued: true });
+            return;
+          }
           fail(state, frame.id, "SESSION_NOT_FOUND", "Session not running");
           return;
         }

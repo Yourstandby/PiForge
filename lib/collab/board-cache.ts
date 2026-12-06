@@ -13,19 +13,64 @@ export interface BoardCacheEntry {
 }
 
 const MAX_BOARD = 400;
+const STORAGE_PREFIX = "piforge.collab.board.";
 const cache = new Map<string, BoardCacheEntry>();
 
+function storage(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage;
+  } catch {
+    /* 隐私模式 / 被禁用：缓存退化成内存，不影响功能。 */
+    return null;
+  }
+}
+
 export function readBoardCache(sessionId: string): BoardCacheEntry | null {
-  return cache.get(sessionId) ?? null;
+  const hit = cache.get(sessionId);
+  if (hit) return hit;
+  /* 冷刷新（整页重载）也要能立刻出画面：内存没了就从 localStorage 捞一次。 */
+  const raw = storage()?.getItem(STORAGE_PREFIX + sessionId);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<BoardCacheEntry>;
+    if (!Array.isArray(parsed.entries)) return null;
+    const entry: BoardCacheEntry = {
+      entries: parsed.entries.slice(-MAX_BOARD) as BoardEntry[],
+      head: typeof parsed.head === "number" ? parsed.head : 0,
+    };
+    cache.set(sessionId, entry);
+    return entry;
+  } catch {
+    return null;
+  }
 }
 
 export function writeBoardCache(sessionId: string, entries: readonly BoardEntry[], head: number): void {
-  cache.set(sessionId, {
+  const entry: BoardCacheEntry = {
     entries: entries.length > MAX_BOARD ? entries.slice(-MAX_BOARD) : [...entries],
     head,
-  });
+  };
+  cache.set(sessionId, entry);
+  try {
+    storage()?.setItem(STORAGE_PREFIX + sessionId, JSON.stringify(entry));
+  } catch {
+    /* 配额满：内存缓存仍然有效，静默降级。 */
+  }
 }
 
 export function clearBoardCache(): void {
   cache.clear();
+  const store = storage();
+  if (!store) return;
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (key?.startsWith(STORAGE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) store.removeItem(key);
+  } catch {
+    /* 读不到 key 列表也不算错 */
+  }
 }

@@ -163,6 +163,8 @@ export class AgentSessionWrapper {
    */
   private _binding: Promise<void> = Promise.resolve();
   private followUpQueue = new FollowUpQueue();
+  /** 这一轮会话有没有真的说过话 —— 首轮预热据此让路，绝不和真 prompt 抢通道。 */
+  private promptStarted = false;
   private titleGenerationStarted = false;
   private pendingAgentEnd: AgentEvent | null = null;
   /**
@@ -937,6 +939,11 @@ export class AgentSessionWrapper {
     return reasoning;
   }
 
+  /** 预热是否还值得跑：已经有真人 prompt 开头了就不再补一次模型往返。 */
+  get warmStillWanted(): boolean {
+    return !this.promptStarted;
+  }
+
   /** 记录首轮预热结果（恢复会话的预热在 binding 里完成）。 */
   recordPrewarm(result: PrewarmResult): void {
     this.prewarm = result;
@@ -1045,6 +1052,7 @@ export class AgentSessionWrapper {
           return null;
         }
         this.suppressQueuedDispatchOnSettled = false;
+        this.promptStarted = true;
         this.expectUserEcho(command);
         // Name the session from its first message while the turn runs, so the
         // `session_info_changed` event lands on an open SSE stream.
@@ -1596,6 +1604,45 @@ export function requestSessionResourceReload(cwd?: string): void {
  * For new sessions (sessionFile === ""), pi generates its own id.
  * Pass toolNames to pre-configure active tools (empty array = all tools disabled).
  */
+/**
+ * 冷启动窗口里的派发队列。
+ *
+ * ensure 在跑（locks 里有这个会话）时，prompt 不该被拒成 SESSION_NOT_FOUND，
+ * 也不该让调用方等到会话热起来 —— 先入队、立刻回执，会话一热马上投递。
+ * 人感知到的只有一次 RPC 往返。
+ */
+const pendingCommands = new Map<string, Array<Record<string, unknown>>>();
+
+export function queueDuringStart(sessionId: string, command: Record<string, unknown>): boolean {
+  if (!getLocks().get(sessionId)) return false;
+  const bucket = pendingCommands.get(sessionId) ?? [];
+  bucket.push(command);
+  pendingCommands.set(sessionId, bucket);
+  return true;
+}
+
+/**
+ * rust-core 侧件探测结果缓存几秒。
+ *
+ * 这个回调在每次冷启动装载扩展时都会被问一次，答案却要读 MCP 配置文件（磁盘 IO）。
+ * 同一个 agentDir 的答案短时间内不会变，缓存住就少一次同步读。
+ */
+const rustCoreReadyCache = new Map<string, { at: number; ready: boolean }>();
+
+function rustCoreReady(agentDir: string): boolean {
+  const hit = rustCoreReadyCache.get(agentDir);
+  const now = Date.now();
+  if (hit && now - hit.at < 5_000) return hit.ready;
+  let ready = false;
+  try {
+    ready = hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+  } catch {
+    ready = false;
+  }
+  rustCoreReadyCache.set(agentDir, { at: now, ready });
+  return ready;
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -1613,11 +1660,23 @@ export async function startRpcSession(
   if (inflight) return inflight;
 
   const starting = (async () => {
+    /**
+     * 冷启动分段计时（PIFORGE_DEBUG_ENSURE=1）：ensure 要读 jsonl、装几十个扩展、
+     * 起 MCP，必须能一眼看出几十秒花在哪一段，否则只能靠猜去优化。
+     */
+    const t0 = Date.now();
+    const lap = (stage: string) => {
+      if (process.env.PIFORGE_DEBUG_ENSURE === "1") {
+        console.log("[ensure]", sessionId.slice(0, 8), stage, Date.now() - t0 + "ms");
+      }
+    };
+    lap("start");
     const {
       SessionManager,
       getAgentDir,
       DefaultResourceLoader,
     } = await import("./sdk-adapter.ts");
+    lap("sdk-import");
     const agentDir = getAgentDir();
     const desktop = readDesktopSettings(agentDir);
     /**
@@ -1633,6 +1692,7 @@ export async function startRpcSession(
     const sessionManager = sessionFile
       ? SessionManager.open(sessionFile, undefined)
       : SessionManager.create(cwd, undefined);
+    lap("jsonl-open " + (sessionManager.getEntries() as unknown[]).length + " entries");
     // A branch selected while the session was cold must be honored before the
     // first prompt appends to the transcript.
     applyPendingSessionLeaf(sessionId, sessionManager);
@@ -1706,6 +1766,14 @@ export async function startRpcSession(
          * 恰好不声明任何工具 —— 不换的话侧件在脚本里也调不到。
          */
         createMcpExtension({
+          /**
+           * 冷启动不等 MCP 握手。
+           *
+           * 上游默认 startupWaitMs = 10s：任何一个 server 握手慢，整个会话创建
+           * 就陪它等满 10 秒 —— 而这十个 server 里，第一条消息根本用不到几个。
+           * 置 0 后连接在后台继续，工具连上就增量注册；人说话的那一刻不再为它买单。
+           */
+          startupWaitMs: 0,
           loadConfig: (ctx) =>
             applyCoreExposureForMode(
               loadDesktopMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted()),
@@ -1768,7 +1836,7 @@ export async function startRpcSession(
         desktopRustCoreGuidanceInlineExtension({
           enabled: () => {
             try {
-              return hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+              return rustCoreReady(agentDir);
             } catch {
               return false;
             }
@@ -1795,6 +1863,7 @@ export async function startRpcSession(
       ],
     });
     await resourceLoader.reload();
+    lap("extensions-reload");
 
     /**
      * Windows 中文乱码修复：pi 的 bash 工具在 Windows 上走 Git Bash，
@@ -1821,6 +1890,7 @@ export async function startRpcSession(
       noTools: "builtin",
     });
 
+    lap("session-create");
     sessionForCompaction = inner as unknown as AgentSessionLike;
     // 缓存保活：把「原始设置 → 有效模式」落到会话上（桌面默认 idle）。
     const cacheWarmingMode = applyCacheWarmingPolicy(
@@ -1855,29 +1925,36 @@ export async function startRpcSession(
     // session_start (e.g. ctx.ui.input) and the caller must be able to return
     // the session id first so the renderer can show the dialog. `send`
     // (prompt path) awaits this promise.
-    wrapper.setBinding(
-      (async () => {
-        if (typeof inner.bindExtensions === "function") {
-          await inner.bindExtensions({
-            uiContext: bridge as unknown as Parameters<NonNullable<AgentSessionLike["bindExtensions"]>>[0]["uiContext"],
-            mode: "rpc",
-          });
+    const bound = (async () => {
+      if (typeof inner.bindExtensions === "function") {
+        await inner.bindExtensions({
+          uiContext: bridge as unknown as Parameters<NonNullable<AgentSessionLike["bindExtensions"]>>[0]["uiContext"],
+          mode: "rpc",
+        });
+      }
+      wrapper.applyAgentMode(agentMode);
+      lap("bound");
+    })();
+    wrapper.setBinding(bound);
+
+    /**
+     * 首轮预热**不挂在 binding 上**：binding 是每条 prompt 的必经等待点，把一次
+     * 真实模型往返塞进去，等于冷启动后的第一条消息白等一个 RTT（几十秒都可能）。
+     * 预热仍然在 applyAgentMode 落地之后跑（前缀才和真实请求一致），但它是旁路：
+     * 真 prompt 一开跑就放弃补这次热身。
+     */
+    void bound
+      .then(async () => {
+        if (cacheWarmingMode === "off" || !wrapper.warmStillWanted) return;
+        if (!hasReplayablePrefix(inner as unknown as AgentSessionLike)) return;
+        if (process.env.PIFORGE_DEBUG_ENSURE === "1") lap("prewarm-start");
+        const result = await warmPromptPrefix(inner as unknown as AgentSessionLike);
+        wrapper.recordPrewarm(result);
+        if (process.env.PIFORGE_DEBUG_CACHE === "1") {
+          console.log("[cache] prewarm", result.sent ? "sent" : "skipped", result.reason);
         }
-        wrapper.applyAgentMode(agentMode);
-        /**
-         * 首轮预热必须在**装载落定之后**：applyAgentMode 之前 `state.tools` 还是
-         * 默认集合（少 tool_search / tool_history_get），重放出的前缀与真实请求
-         * 不一致 —— 写进缓存的是另一条前缀，白付一次写入。
-         */
-        if (cacheWarmingMode !== "off" && hasReplayablePrefix(inner as unknown as AgentSessionLike)) {
-          const result = await warmPromptPrefix(inner as unknown as AgentSessionLike);
-          wrapper.recordPrewarm(result);
-          if (process.env.PIFORGE_DEBUG_CACHE === "1") {
-            console.log("[cache] prewarm", result.sent ? "sent" : "skipped", result.reason);
-          }
-        }
-      })(),
-    );
+      })
+      .catch(() => undefined);
 
     const realSessionId = inner.sessionId as string;
 
@@ -1895,6 +1972,19 @@ export async function startRpcSession(
     });
     registry.set(realSessionId, wrapper);
     notifyRpcSessionsChanged();
+
+    /* 冷启动期间排队的命令：会话一热立刻投，投递失败要报给界面，不能静默吞掉。 */
+    const queued = [
+      ...(pendingCommands.get(sessionId) ?? []),
+      ...(realSessionId === sessionId ? [] : (pendingCommands.get(realSessionId) ?? [])),
+    ];
+    pendingCommands.delete(sessionId);
+    pendingCommands.delete(realSessionId);
+    for (const command of queued) {
+      void wrapper.send(command).catch((error: unknown) => {
+        wrapper.reportError(error instanceof Error ? error.message : String(error));
+      });
+    }
 
     return { session: wrapper, realSessionId };
   })().finally(() => locks.delete(sessionId));

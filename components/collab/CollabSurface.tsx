@@ -97,7 +97,7 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, board, now, error, post, dispatchState, agentRunning } = useCollabWorkspace(sessionId, !live);
+  const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -448,6 +448,7 @@ function SurfaceLive({
             filter={filter}
             onFilterChange={setFilter}
             onPost={send}
+            onWarm={warm}
             posting={posting}
             postError={postError}
             error={error}

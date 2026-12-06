@@ -25,7 +25,6 @@ import {
 } from "@/lib/collab/live-store";
 import {
   dispatchBoardEntry,
-  probeSessionRunning,
   warmSession,
   type DispatchMode,
 } from "@/lib/collab/dispatch";
@@ -65,8 +64,10 @@ export interface CollabWorkspaceData {
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
   dispatchState: DispatchState;
-  /** Host 里这个会话有没有活进程（探活）。 */
+  /** Host 里这个会话有没有活进程（Host 推送是唯一真相，不再主动探活）。 */
   agentRunning: boolean;
+  /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
+  warm: () => void;
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
@@ -168,32 +169,23 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
    * 兜底探活：只在两个事件时刻各发一次 —— 面板挂载（首帧后）与窗口重新可见/聚焦。
    * 冷会话顺带预热（同一会话的 ensure 在 dispatch.ts 里并发去重）。
    */
+  /*
+   * 打开面板既不探活也不预热。
+   *
+   * 探活要问 Host「这个会话起没起」，答这个问题本身就得先 ensure 一整套
+   * AgentSession（读 jsonl、装几十个扩展、连 MCP），于是"只是打开一个对话"
+   * 变成"起一整套 agent"。而这块界面要的数据只有黑板和 agents 推送，
+   * 两样都是被动订阅 —— 一个字节都不需要会话是热的。
+   * 预热改由人的真实意图触发（输入框聚焦 / 真的写板），见 warm。
+   */
   useEffect(() => {
-    let cancelled = false;
-    if (paused) {
-      setAgentRunning(false);
-      return;
-    }
-    const refresh = () => {
-      if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
-      void probeSessionRunning(sessionId).then((running) => {
-        if (cancelled) return;
-        setAgentRunning(running);
-        if (!running) void warmSession(sessionId);
-      });
-    };
-    const frameHandle = requestAnimationFrame(() => setTimeout(refresh, 0));
-    const onVisible = () => {
-      if (typeof document !== "undefined" && !document.hidden) refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frameHandle);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
-    };
+    if (paused) setAgentRunning(false);
+  }, [paused]);
+
+  /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
+  const warm = useCallback(() => {
+    if (paused) return;
+    void warmSession(sessionId).catch(() => undefined);
   }, [sessionId, paused]);
 
   /** 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。 */
@@ -266,5 +258,5 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [sessionId, sessionTitle, subagents, fleet, board],
   );
 
-  return { view, board, now, error, post, dispatchState, agentRunning };
+  return { view, board, now, error, post, dispatchState, agentRunning, warm };
 }

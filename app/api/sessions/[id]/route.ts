@@ -100,16 +100,26 @@ export async function GET(
       return jsonError(req, 404, "Session not found");
     }
 
-    let hostState: Result<"sessions.state"> = { running: false };
-    try {
-      hostState = await getAgentHostClient().call("sessions.state", { sessionId: id });
-    } catch {
-      // Host down: history is still readable from disk.
-    }
-
+    const searchParams = new URL(req.url).searchParams;
     // ?light=1：首屏只要尾部窗口（读文件尾几 MB，成本与总大小无关），
     // 分支树留空，客户端随后用全量请求补齐（见 use-session-loader）。
-    const light = new URL(req.url).searchParams.get("light") === "1";
+    const light = searchParams.get("light") === "1";
+
+    /**
+     * 首屏（light）不问 Host。
+     *
+     * sessions.state 是一次 Host RPC：Host 进程没起时，这条"要不要读磁盘"的
+     * 小问题会把打开对话卡在整个 Host 启动上 —— 而运行态本来就有 agents 推送
+     * 那条流，首屏不需要同步问。
+     */
+    let hostState: Result<"sessions.state"> = { running: false };
+    if (!light || searchParams.has("includeState")) {
+      try {
+        hostState = await getAgentHostClient().call("sessions.state", { sessionId: id });
+      } catch {
+        // Host down: history is still readable from disk.
+      }
+    }
     const entries = light
       ? await getSessionEntriesTailAsync(filePath, { maxEntries: 220 })
           .then((page) => page.entries)
