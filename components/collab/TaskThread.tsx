@@ -66,7 +66,7 @@ function itemMatches(item: CollabStreamItem, filter: FilterId, blockedAuthors: R
   return true;
 }
 
-function Block({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }) {
+function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string | null; sessionId?: string | null }) {
   const { t } = useI18n();
 
   if (item.kind === "tool") {
@@ -136,7 +136,7 @@ function Block({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }) {
     return (
       <div className="note" data-tone="blocked">
         <p className="msg-text">{item.text}</p>
-        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} />
+        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
       </div>
     );
   }
@@ -226,6 +226,7 @@ export function TaskThread({
   noticeTone = "info",
   noticeAction,
   cwd,
+  sessionId,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -247,6 +248,8 @@ export function TaskThread({
   noticeAction?: { label: string; onClick: () => void } | undefined;
   /** 仓库根：人审门的批复要按 cwd 落到对应项目的 .pi 上。 */
   cwd?: string | null;
+  /** 会话 id：批复要写进这块黑板，别人才看得到"谁批的"。 */
+  sessionId?: string | null;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -376,11 +379,11 @@ export function TaskThread({
                 </header>
                 <div className="msg-blocks">
                   {item ? (
-                    <Block item={item} cwd={cwd} />
+                    <Block item={item} cwd={cwd} sessionId={sessionId} />
                   ) : tools.length === 1 ? (
-                    <Block item={tools[0]!} cwd={cwd} />
+                    <Block item={tools[0]!} cwd={cwd} sessionId={sessionId} />
                   ) : (
-                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} cwd={cwd} />} />
+                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} cwd={cwd} sessionId={sessionId} />} />
                   )}
                 </div>
               </div>

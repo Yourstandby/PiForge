@@ -2231,6 +2231,20 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", decided.code + "：" + decided.reason);
           return;
         }
+        // 批复要留痕：面板上点一下如果不进流水，别人只看到"提问消失了"。
+        const sessionId = readString(params, "sessionId");
+        if (sessionId) {
+          try {
+            const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+            board.post({
+              author: { id: "user:local", name: "You", role: "user" },
+              kind: "note",
+              text: decided.text.split("\n")[0] ?? decided.text,
+            });
+          } catch {
+            // 黑板只是观测面。
+          }
+        }
         result(state, frame.id, { ok: true, text: decided.text, taskId, decision, wasPending: decided.wasPending });
         return;
       }

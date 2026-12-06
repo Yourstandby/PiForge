@@ -10,7 +10,7 @@
  */
 import { useState } from "react";
 
-export function LoopApprovalActions({ cwd, taskId }: { cwd: string; taskId: string }) {
+export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; taskId: string; sessionId?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export function LoopApprovalActions({ cwd, taskId }: { cwd: string; taskId: stri
       const response = await fetch("/api/loop/decide", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd, taskId, decision, ...(feedback ? { feedback } : {}) }),
+        body: JSON.stringify({ cwd, taskId, decision, ...(feedback ? { feedback } : {}), ...(sessionId ? { sessionId } : {}) }),
       });
       const data = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);

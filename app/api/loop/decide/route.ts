@@ -22,6 +22,7 @@ export async function POST(req: Request) {
       taskId?: string;
       decision?: string;
       feedback?: string;
+      sessionId?: string;
     };
     const cwd = body?.cwd?.trim();
     const taskId = body?.taskId?.trim();
@@ -35,11 +36,13 @@ export async function POST(req: Request) {
     if (decision === "reject" && !feedback) {
       return jsonError(req, 400, "reject requires feedback");
     }
+    const sessionId = body?.sessionId?.trim();
     const decided = await getAgentHostClient().call("loop.decide", {
       cwd,
       taskId,
       decision,
       ...(feedback ? { feedback } : {}),
+      ...(sessionId ? { sessionId } : {}),
     });
     return NextResponse.json(decided, { headers: { "x-request-id": requestId } });
   } catch (error) {

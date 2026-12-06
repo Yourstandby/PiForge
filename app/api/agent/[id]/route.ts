@@ -2,7 +2,7 @@ import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { resolveSessionPath, getHeaderAsync } from "../../../../lib/session-reader.ts";
 import { getAgentHostClient, AgentHostError } from "../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../lib/agent-host-http.ts";
-import { jsonError } from "../../../../lib/api-error.ts";
+import { getRequestId, jsonError } from "../../../../lib/api-error.ts";
 import {
   AGENT_ENSURE_TIMEOUT_MS,
   agentCommandTimeoutMs,
@@ -49,6 +49,31 @@ export async function POST(
     const trustGate = await client.call("trust.evaluate", { cwd });
     if (trustGate.action === "prompt") {
       return NextResponse.json(trustGate.payload, { status: 409 });
+    }
+
+    /**
+     * 派发类命令（prompt / follow_up）不等 ensure：冷启动要读 jsonl、装扩展、
+     * 起 MCP，几十秒起步，而 prompt 在 Host 里本来就是 fire-and-forget。
+     * 这里先把会话在后台热起来、热完再把这条命令投进去，HTTP 立刻回 202 ——
+     * 界面上「发出去了」是毫秒级，等待只剩在 Agent 侧，不再串进人的操作路径。
+     */
+    if (body.type === "prompt" || body.type === "follow_up") {
+      const dispatchedAt = Date.now();
+      void (async () => {
+        try {
+          await client.call("agent.ensure", { sessionId: id, filePath, cwd }, { timeoutMs: AGENT_ENSURE_TIMEOUT_MS });
+          await client.call("agent.command", { sessionId: id, command: body }, { timeoutMs });
+          if (process.env.PIFORGE_DEBUG_ENSURE === "1") {
+            console.log("[dispatch] cold delivered after", Date.now() - dispatchedAt + "ms");
+          }
+        } catch (error) {
+          console.error("[dispatch] cold delivery failed:", error);
+        }
+      })();
+      return NextResponse.json(
+        { success: true, queued: true, cold: true, dispatchedAt },
+        { status: 202, headers: { "x-request-id": getRequestId(req) } },
+      );
     }
 
     await client.call("agent.ensure", { sessionId: id, filePath, cwd }, { timeoutMs: AGENT_ENSURE_TIMEOUT_MS });

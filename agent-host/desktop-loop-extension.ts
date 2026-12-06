@@ -288,6 +288,21 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
                     PI_LOOP_EVENT: event.type,
                     ...("taskId" in event && typeof event.taskId === "string" ? { PI_TASK_ID: event.taskId } : {}),
                   },
+                }).then((results) => {
+                  // hook 失败必须看得见：它不会改变调度，但"通知没发出去"是人的问题。
+                  const failed = results.filter((item) => !item.ok);
+                  if (failed.length === 0) return;
+                  try {
+                    board.post({
+                      author: { id: "loop", name: "自动 loop", role: "worker" },
+                      kind: "note",
+                      text: 
+                        "hook 失败 " + failed.length + " 条（" + point + "）：" +
+                        failed.map((item) => item.command).join("；").slice(0, 300),
+                    });
+                  } catch {
+                    // 黑板写不进去也不该影响任何事。
+                  }
                 }),
               );
             }

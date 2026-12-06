@@ -558,7 +558,7 @@ export interface AgentHostMethods {
   };
 
   "loop.decide": {
-    params: { cwd: string; taskId: string; decision: "approve" | "reject"; feedback?: string };
+    params: { cwd: string; taskId: string; decision: "approve" | "reject"; feedback?: string; sessionId?: string };
     result: { ok: boolean; text: string; taskId: string; decision: string; wasPending: boolean };
   };
 

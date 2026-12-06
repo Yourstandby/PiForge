@@ -443,6 +443,7 @@ function SurfaceLive({
         <div className="split">
           <TaskThread
             cwd={cwd}
+            sessionId={sessionId}
             groups={view.groups}
             filter={filter}
             onFilterChange={setFilter}
