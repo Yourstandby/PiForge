@@ -91,6 +91,13 @@ test("状态与归档：运行中带工具是 working，完成未校验是 block
   );
 });
 
+test("gate：没有子 Agent 时 verify 视为通过（空集不阻塞）", () => {
+  const view = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
+  // 空板仍然卡在「没有交付物」上，这是真实缺口，不是逻辑缺陷。
+  assert.deepEqual(view.gate.blockedBy, ["deliver"]);
+});
+
 test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () => {
   const blocked = buildView({
     sessionId: "s1",

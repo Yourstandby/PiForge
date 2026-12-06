@@ -161,9 +161,15 @@ function SurfaceLive({
           : null;
   const zoomed = zoomId ? byId[zoomId] ?? null : null;
 
+  /**
+   * 解除阻塞写的是指令（task），不是提问（question）。
+   *
+   * 用 question 会自锁：gate 的 quiet 条件数「未决提问」，这条指令本身就是一条
+   * question，于是按一次 gate 就多一条未决，永远打不开。
+   */
   const gateFix = () => {
     const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
-    send(t("collab.gate.fixPrefix") + " " + items, "question");
+    send(t("collab.gate.fixPrefix") + " " + items, "task");
   };
   const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
 
@@ -213,7 +219,7 @@ function SurfaceLive({
     record("释放名额 " + agent.name, "note");
   };
   const resolveAgent = (agent: CollabAgent) => {
-    record("解除阻塞 " + agent.name, "question");
+    record("解除阻塞 " + agent.name, "task");
   };
   const reassignAgent = (agent: CollabAgent) => {
     record("重新分配 " + agent.name, "note");

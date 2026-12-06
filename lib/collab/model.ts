@@ -550,7 +550,12 @@ export function buildView(input: CollabViewInput): CollabView {
     else if (entry.kind === "answer" && openQuestions > 0) openQuestions -= 1;
   }
 
-  const verifyPass = children.length > 0 && archived.length === children.length && unverified.length === 0;
+  /**
+   * 空集不算阻塞：没有子 Agent 时「全部子 Agent 通过校验」是 vacuously true。
+   * 之前的写法要求 children.length > 0，导致空板 + 刚打开面板时 gate 永远红着，
+   * 让人误以为有东西卡住。真要卡，应该由 deliver / quiet 这些有实体的条件来卡。
+   */
+  const verifyPass = unverified.length === 0 && (children.length === 0 || archived.length === children.length);
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",
