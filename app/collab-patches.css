@@ -340,3 +340,42 @@
 .pf-collab.pf-collab .msg-text ul,
 .pf-collab.pf-collab .msg-text ol { margin: 8px 0; padding-left: 20px; }
 .pf-collab.pf-collab .msg-text li + li { margin-top: 4px; }
+
+/* ── 附件缩略图 / 大图预览 ─────────────────────────────────────────────────────
+   原来只给一行「▣ 文件名」，人贴完图看不见图、也分不清贴的是哪张。
+   现在图片出 48px 缩略图，点开是可 Esc 关闭的原生 dialog。 */
+.pf-collab.pf-collab .attach-chip { position: relative; padding: 3px 6px; }
+.pf-collab.pf-collab .attach-thumb {
+  flex: 0 0 auto; width: 48px; height: 48px; padding: 0; border: 1px solid var(--line);
+  border-radius: 4px; background: var(--surface-2, #F3F4F6); overflow: hidden; cursor: zoom-in;
+  display: grid; place-items: center;
+}
+.pf-collab.pf-collab .attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pf-collab.pf-collab .attach-thumb:hover { border-color: var(--accent); }
+/* chip 变成「缩略图 + 名字竖排」，比原来的一长条好点选，也不挤占输入区。 */
+.pf-collab.pf-collab .attach-chip[data-kind="image"] { flex-direction: column; align-items: flex-start; gap: 2px; max-width: 96px; }
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-name { max-width: 84px; font-size: 9px; }
+.pf-collab.pf-collab .attach-size { display: block; font-size: 9px; color: var(--ink-faint, #9CA3AF); }
+/* 删除按钮挪到右上角当角标：原来跟在名字后面，手指头很难点到。 */
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove {
+  position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--ink, #111827); color: #fff; font-size: 11px; line-height: 1;
+  display: grid; place-items: center; border: 1px solid var(--surface, #fff);
+}
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove:hover { background: var(--danger, #B42318); }
+/* 大图预览 */
+.pf-collab.pf-collab .attach-zoom {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
+  width: auto; height: auto; max-width: 92vw; max-height: 88vh;
+  background: transparent; overflow: visible; cursor: zoom-out;
+}
+.pf-collab.pf-collab .attach-zoom::backdrop { background: rgba(15, 23, 42, 0.72); }
+.pf-collab.pf-collab .attach-zoom img {
+  display: block; max-width: 92vw; max-height: 88vh; border-radius: 6px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); cursor: default;
+}
+.pf-collab.pf-collab .attach-zoom-close {
+  position: absolute; top: -32px; right: 0; width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: rgba(255, 255, 255, 0.9); color: #111827; font-size: 16px;
+  line-height: 1; cursor: pointer; display: grid; place-items: center;
+}

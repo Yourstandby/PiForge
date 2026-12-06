@@ -318,6 +318,51 @@ export function TaskThread({
   /** 发送时正在把附件写盘：这期间禁用发送按钮，避免重复提交。 */
   const [committing, setCommitting] = useState(false);
   const [dropping, setDropping] = useState(false);
+  /**
+   * 缩略图 / 大图预览用的 blob URL。
+   *
+   * 附件此刻还在内存里（没落盘），只能用 createObjectURL 预览；
+   * URL 不会自己释放，附件增删时统一回收，否则贴几十张图会把 blob 全留在内存。
+   */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const previewsRef = useRef<Record<string, string>>({});
+  const objectUrls = useRef<string[]>([]);
+  /** 点缩略图放大看：存 key，null 就是没开。 */
+  const [zoomed, setZoomed] = useState<string | null>(null);
+
+  /** 附件 key：名字 + 字节数，同一张图重复粘贴也不会撞。 */
+  const attachKey = (item: PendingAttachment) => item.name + ":" + item.size;
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const item of attachments) {
+      if (item.kind !== "image") continue;
+      /* 同一张图别重复造 URL：只在还没有预览时创建。 */
+      const key = item.name + ":" + item.size;
+      const existing = previewsRef.current[key];
+      next[key] =
+        existing ??
+        URL.createObjectURL(new Blob([item.bytes as unknown as BlobPart], { type: item.mimeType }));
+      if (!existing) objectUrls.current.push(next[key]);
+    }
+    const keep = new Set(Object.values(next));
+    /* 已经删掉的附件，立即释放它独占的 URL。 */
+    for (const url of objectUrls.current) {
+      if (!keep.has(url)) URL.revokeObjectURL(url);
+    }
+    objectUrls.current = objectUrls.current.filter((url) => keep.has(url));
+    previewsRef.current = next;
+    setPreviews(next);
+  }, [attachments]);
+
+  /* 卸载时把剩下的 URL 一并释放（组件卸载后不会再有人 revoke）。 */
+  useEffect(
+    () => () => {
+      for (const url of objectUrls.current) URL.revokeObjectURL(url);
+      objectUrls.current = [];
+    },
+    [],
+  );
 
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
@@ -619,26 +664,44 @@ export function TaskThread({
           />
           {(attachments.length > 0 || attaching || attachError) && (
             <ul className="attach-list" aria-label={t("collab.composer.attachments")}>
-              {attachments.map((item) => (
-                <li key={item.name + ":" + item.size} className="attach-chip" data-kind={item.kind}>
-                  <span className="attach-name" title={item.name}>
-                    {item.kind === "image" ? "▣ " : "▤ "}
-                    {item.name}
-                  </span>
-                  <button
-                    type="button"
-                    className="attach-remove"
-                    aria-label={t("collab.composer.removeAttachment")}
-                    onClick={() =>
-                      setAttachments((current) =>
-                        current.filter((row) => row.name + ":" + row.size !== item.name + ":" + item.size),
-                      )
-                    }
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
+              {attachments.map((item) => {
+                const key = attachKey(item);
+                const preview = previews[key];
+                return (
+                  <li key={key} className="attach-chip" data-kind={item.kind}>
+                    {/* 图片给缩略图：点了放大看，大图预览走下面的 dialog。 */}
+                    {preview && (
+                      <button
+                        type="button"
+                        className="attach-thumb"
+                        onClick={() => setZoomed(key)}
+                        aria-label={t("collab.composer.previewAttachment")}
+                        title={item.name}
+                      >
+                        {/* 本地 blob，不走 next/image 优化。 */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={preview} alt={item.name} />
+                      </button>
+                    )}
+                    <span className="attach-name" title={item.name}>
+                      {item.kind === "image" ? "" : "▤ "}
+                      {item.name}
+                      <span className="attach-size">{Math.max(1, Math.round(item.size / 1024))} KB</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="attach-remove"
+                      aria-label={t("collab.composer.removeAttachment")}
+                      title={t("collab.composer.removeAttachment")}
+                      onClick={() =>
+                        setAttachments((current) => current.filter((row) => attachKey(row) !== key))
+                      }
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
               {attaching && <li className="attach-chip" data-kind="file">{t("collab.composer.attaching")}</li>}
               {attachError && (
                 <li className="attach-chip" data-kind="error" role="alert" title={attachError}>
@@ -646,6 +709,32 @@ export function TaskThread({
                 </li>
               )}
             </ul>
+          )}
+          {/*
+            大图预览：用原生 dialog 拿 Esc 关闭、焦点陷阱和 backdrop，
+            点背景或 × 也能关。缩略图太小，人得能看清自己贴的是哪张。
+          */}
+          {zoomed && previews[zoomed] && (
+            <dialog
+              className="attach-zoom"
+              open
+              aria-label={t("collab.composer.previewAttachment")}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setZoomed(null);
+              }}
+              onClose={() => setZoomed(null)}
+            >
+              <button
+                type="button"
+                className="attach-zoom-close"
+                aria-label={t("collab.composer.removeAttachment")}
+                onClick={() => setZoomed(null)}
+              >
+                ×
+              </button>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={previews[zoomed]} alt="" />
+            </dialog>
           )}
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
