@@ -106,6 +106,17 @@ test("超时：有限等待后报超时，不会永远挂住 UI", async () => {
   }
 });
 
+test("预热去重：同一会话并发只 ensure 一次", async () => {
+  const stub = stubFetch([{ status: 200, body: { warmed: true } }]);
+  try {
+    const results = await Promise.all([warmSession("s-dup"), warmSession("s-dup"), warmSession("s-dup")]);
+    assert.deepEqual(results, ["warm", "warm", "warm"]);
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("预热：200 = warm，409 = needs-trust", async () => {
   const ok = stubFetch([{ status: 200, body: { warmed: true } }]);
   try {

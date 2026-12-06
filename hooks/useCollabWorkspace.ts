@@ -161,13 +161,32 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         if (!cancelled) setAgentRunning(running);
       });
     };
-    /* 打开面板就预热：等真正派发时只剩一次 RPC 往返，而不是几分钟的 ensure。 */
-    void warmSession(sessionId);
+    /**
+     * 预热放到首帧之后：打开面板必须是纯读取（读 jsonl 出界面），
+     * 不能同步撞上 agent.ensure 的扩展加载。空闲时先探活，冷会话才真的预热。
+     */
+    const idle = (window as Window & {
+      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    const warmHandle = idle
+      ? idle(() => {
+          if (cancelled || document.hidden) return;
+          void probeSessionRunning(sessionId).then((running) => {
+            if (!cancelled && !running) void warmSession(sessionId);
+          });
+        }, { timeout: 1_500 })
+      : setTimeout(() => {
+          if (cancelled || document.hidden) return;
+          void probeSessionRunning(sessionId).then((running) => {
+            if (!cancelled && !running) void warmSession(sessionId);
+          });
+        }, 800);
     probe();
-    const timer = setInterval(probe, 5_000);
+    const timer = setInterval(probe, 10_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof warmHandle === "number" && !idle) clearTimeout(warmHandle);
     };
   }, [sessionId, paused]);
 

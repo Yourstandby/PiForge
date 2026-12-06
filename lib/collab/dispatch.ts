@@ -52,8 +52,24 @@ export async function probeSessionRunning(sessionId: string): Promise<boolean> {
   }
 }
 
+/**
+ * 同一会话只 ensure 一次：面板重挂载、切栏、多次触发都不会重复加载。
+ * 失败不缓存 —— 信任/冷启动是可恢复的状态。
+ */
+const warmInflight = new Map<string, Promise<"warm" | "needs-trust" | "error">>();
+
 /** 预热：让 Host 建好这个会话的 RpcSession；冷启动的几秒钟花在这里，不花在派发上。 */
-export async function warmSession(sessionId: string): Promise<"warm" | "needs-trust" | "error"> {
+export function warmSession(sessionId: string): Promise<"warm" | "needs-trust" | "error"> {
+  const existing = warmInflight.get(sessionId);
+  if (existing) return existing;
+  const task = warmOnce(sessionId).finally(() => {
+    warmInflight.delete(sessionId);
+  });
+  warmInflight.set(sessionId, task);
+  return task;
+}
+
+async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "error"> {
   try {
     const outcome = await withTimeout(async (signal) => {
       const response = await fetch("/api/agent/" + encodeURIComponent(sessionId) + "/warm", {
