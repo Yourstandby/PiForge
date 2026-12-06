@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
+import { LoopIterationBar } from "./LoopIterationBar";
 import {
   CAP_POOL,
   STATUS_COLOR,
@@ -391,6 +392,7 @@ function SurfaceLive({
             )}
             <span className="crumb">{parent.name}</span>
           </nav>
+          <LoopIterationBar cwd={cwd} />
           <span className="run-state">
             <i aria-hidden="true" data-live={runningNow && live ? "true" : "false"} />
             {runningNow && live ? t("collab.runState.running") : t("collab.runState.paused")}

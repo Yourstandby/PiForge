@@ -32,7 +32,8 @@ test("配置解析：字符串简写、blocking、非法命令跳过", () => {
     );
     const config = loadHooks(dir);
     assert.equal(config["task.verified"]?.length, 2);
-    assert.equal(config["task.verified"]?.[1].blocking, true);
+    const second = config["task.verified"]?.[1];
+    assert.equal(typeof second === "object" ? second.blocking : undefined, true);
     assert.equal(config["loop.stop"], undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });

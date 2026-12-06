@@ -529,6 +529,34 @@ export interface AgentHostMethods {
    * 人审门批复（协作面板的按钮走这条）。Host 是 .pi 的唯一写者，UI 只发决定。
    * 拒绝却没给 feedback 时 Host 直接报错 —— 没有理由的打回等于让 worker 再猜一次。
    */
+  /** loop 的只读快照：迭代账本 + 每任务最近一轮（含匹配到的技能名）。 */
+  "loop.status": {
+    params: { cwd: string };
+    result: {
+      iteration: {
+        current: {
+          id: string;
+          requirement: string;
+          startedAt: number;
+          finishedAt: number | null;
+          outcome: string | null;
+          verified: number;
+          total: number;
+          inheritance: string;
+        } | null;
+        history: Array<{ id: string; requirement: string; outcome: string | null; verified: number; total: number }>;
+      };
+      tasks: Array<{
+        taskId: string;
+        rounds: number;
+        lastEvent: string | null;
+        lastOk: boolean | null;
+        lastFingerprint: string | null;
+        skills: string[];
+      }>;
+    };
+  };
+
   "loop.decide": {
     params: { cwd: string; taskId: string; decision: "approve" | "reject"; feedback?: string };
     result: { ok: boolean; text: string; taskId: string; decision: string; wasPending: boolean };
@@ -841,6 +869,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "board.read",
   "board.post",
   "loop.decide",
+  "loop.status",
   "fleet.list",
   "fleet.save",
   "fleet.delete",

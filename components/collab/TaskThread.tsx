@@ -22,6 +22,7 @@ import {
 } from "@/lib/collab/model";
 import { termLines } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
+import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 
@@ -65,7 +66,7 @@ function itemMatches(item: CollabStreamItem, filter: FilterId, blockedAuthors: R
   return true;
 }
 
-function Block({ item }: { item: CollabStreamItem }) {
+function Block({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }) {
   const { t } = useI18n();
 
   if (item.kind === "tool") {
@@ -125,6 +126,20 @@ function Block({ item }: { item: CollabStreamItem }) {
   }
 
   const kind = item.boardKind ?? "note";
+  /**
+   * 人审门的提问给两个按钮，其余 question 只是提问。
+   * 认 loop-board 的固定句式（`<taskId> 等你批：…`）—— 这是我们自己写上去的，
+   * 比按作者显示名猜（"自动 loop"）稳。
+   */
+  const approval = kind === "question" && cwd ? /^(\S+) 等你批/.exec(item.text) : null;
+  if (approval) {
+    return (
+      <div className="note" data-tone="blocked">
+        <p className="msg-text">{item.text}</p>
+        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} />
+      </div>
+    );
+  }
   /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
   const shape = boardItemShape(item);
   /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
@@ -361,11 +376,11 @@ export function TaskThread({
                 </header>
                 <div className="msg-blocks">
                   {item ? (
-                    <Block item={item} />
+                    <Block item={item} cwd={cwd} />
                   ) : tools.length === 1 ? (
-                    <Block item={tools[0]!} />
+                    <Block item={tools[0]!} cwd={cwd} />
                   ) : (
-                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} />} />
+                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} cwd={cwd} />} />
                   )}
                 </div>
               </div>

@@ -28,6 +28,7 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { decideLoopTask } from "./loop-decide.ts";
+import { readLoopStatus } from "./loop-status.ts";
 import type { HostHealth } from "../contract/methods.ts";
 import type { McpConnectionConfig } from "../contract/domains/mcp.ts";
 import type { DecisionQuestion } from "../contract/domains/aux-models.ts";
@@ -2231,6 +2232,19 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           return;
         }
         result(state, frame.id, { ok: true, text: decided.text, taskId, decision, wasPending: decided.wasPending });
+        return;
+      }
+      /**
+       * loop 只读快照（面板的迭代条与轮次面板）。
+       * 只读所以不校验 origin；写口才需要，见 loop.decide。
+       */
+      case "loop.status": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        result(state, frame.id, readLoopStatus(cwd));
         return;
       }
       /**
