@@ -55,11 +55,28 @@ function splitNumbering(block: string): string {
   return lead ? `${lead}\n\n${list}` : list;
 }
 
+/**
+ * Agent 常把整篇回答压成一行：句号后面紧跟 "## 改了什么" 或 "**1. 立绘不动"。
+ * markdown 只在行首认块级标记，被空格挤到句中的井号与星号一律当普通字符，
+ * 面板里就显示成一串裸星号。
+ *
+ * 只补回车、不动一个字：句末标点 / 右括号之后的 "## 标题" 与 "**1. 编号" 各起一段。
+ * 行内列表项（- / * / +）不碰 —— 那在正文里也可能只是个减号。
+ */
+const COMPRESSED_BLOCK =
+  /([。；！？，、）),.;:!?"”』」])\s*(#{2,4}\s+|\*\*[1-9]\d?\.\s+)/g;
+
+function breakBlocks(block: string): string {
+  return block.replace(COMPRESSED_BLOCK, (_match, lead: string, mark: string) => lead + "\n\n" + mark);
+}
+
 /** 幂等：已经是列表的文本再跑一次不会变样（isStructured 会拦住）。 */
 export function normalizeProse(text: string): string {
   if (!text) return text;
   return text
     .split(/(\n{2,})/)
-    .map((part) => (/^\n+$/.test(part) ? part : isStructured(part) ? part : splitNumbering(part)))
+    .map((part) =>
+      /^\n+$/.test(part) ? part : isStructured(part) ? part : breakBlocks(splitNumbering(part)),
+    )
     .join("");
 }

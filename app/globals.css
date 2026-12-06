@@ -1968,6 +1968,23 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .msg-text .markdown-body { font-size: 13px; line-height: 1.7; color: inherit; }
 .pf-collab .note .markdown-body pre,
 .pf-collab .msg-text .markdown-body pre { margin: 6px 0; }
+/* 主对话的段落间留白（14px）在 420px 宽的栏里会碎成一条条，段距收到 6px。 */
+.pf-collab .note .markdown-body p,
+.pf-collab .msg-text .markdown-body p { margin: 6px 0; }
+/* 面板里的标题只当分隔用：比正文大一号就够，别按文章的 1.6em 铺开。 */
+.pf-collab .note .markdown-body h1,
+.pf-collab .note .markdown-body h2,
+.pf-collab .note .markdown-body h3,
+.pf-collab .msg-text .markdown-body h1,
+.pf-collab .msg-text .markdown-body h2,
+.pf-collab .msg-text .markdown-body h3 {
+  font-size: 12.5px; font-weight: 600; line-height: 1.5;
+  margin: 10px 0 4px; letter-spacing: -.01em; color: var(--ink);
+}
+.pf-collab .note .markdown-body ul,
+.pf-collab .note .markdown-body ol,
+.pf-collab .msg-text .markdown-body ul,
+.pf-collab .msg-text .markdown-body ol { margin: 5px 0; padding-left: 18px; }
 .pf-collab .note .markdown-body > :first-child,
 .pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
 .pf-collab .note[data-tone="blocked"] { color: #8A4008; background: #FDF3E7; border: 1px solid #F3DFC6; }

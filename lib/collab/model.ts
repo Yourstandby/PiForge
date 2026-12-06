@@ -276,7 +276,10 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
   if (kind === "note") {
     return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
   }
-  return RECORD_KINDS.has(kind) ? "record" : "text";
+  /* claim / task 多是短句，一行 chip + 文本最省地方；一旦写成长段（换行或超长），
+     塞进那条灰行就等于把 markdown 全按纯文本显示 —— 退回正文渲染。 */
+  if (!RECORD_KINDS.has(kind)) return "text";
+  return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
 }
 
 /** 连续的同作者工具调用收成一组（设计稿把 10 条 bash 画成一行 .tool-toggle）。 */

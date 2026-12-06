@@ -396,9 +396,11 @@ export function TaskThread({
                     title={authorName}
                     onClick={() => onPick?.(authorId)}
                   >
-                    {shortName(authorName)}
+                    {shortName(authorName) || t(ROLE_KEY[role])}
                   </button>
-                  <span className="msg-role">{t(ROLE_KEY[role])}</span>
+                  {t(ROLE_KEY[role]) !== shortName(authorName) && (
+                    <span className="msg-role">{t(ROLE_KEY[role])}</span>
+                  )}
                   {flagged && (
                     <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF3E7" }}>
                       阻塞
