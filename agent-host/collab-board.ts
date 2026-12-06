@@ -261,6 +261,7 @@ export class CollabBoard {
     const author = sanitizeAuthor(input.author);
     const kind = sanitizeKind(input.kind);
     const text = sanitizeText(input.text);
+    assertDecodable("text", text);
     const refs = sanitizeRefs(input.refs);
     const assign = sanitizeAssign(input.assign);
     const entry: BoardEntry = {
@@ -506,6 +507,29 @@ function closeAllBoards(): void {
 }
 
 /** `<agentDir>/collab/<sessionId>.jsonl` */
+/**
+ * U+FFFD（�）是「字节按 UTF-8 解码失败」留下的化石。
+ *
+ * 最常见的一种：汉字先被按 GBK(cp936) 编码成字节，再被当 UTF-8 解码 ——
+ * 一个汉字两字节全非法，于是变成两个 U+FFFD，ASCII 却完好无损
+ * （聊天记录里看到的就是「◆◆◆◆3d◆◆」这种半截可读的乱码）。这是**不可逆**的：
+ * 原始字节已经丢了，任何"修复"都只能靠同一内容的干净副本。
+ *
+ * 所以闸门放在写入侧，黑板里永不出现 U+FFFD。读侧的老数据用
+ * `node scripts/board-encoding.mjs scan|repair|drop` 处理。
+ */
+const REPLACEMENT_CHAR = "\uFFFD";
+
+function assertDecodable(label: string, value: string): void {
+  const bad = value.split(REPLACEMENT_CHAR).length - 1;
+  if (bad === 0) return;
+  throw new BoardError(
+    `${label} contains ${bad} U+FFFD (undecodable byte): the payload was decoded with the wrong charset ` +
+      "(UTF-8 text read as/after GBK, or a non-UTF-8 child-process stdout). " +
+      "Re-send it as UTF-8 — U+FFFD cannot be repaired afterwards.",
+  );
+}
+
 export function collabBoardPath(agentDir: string, sessionId: string): string {
   const root = rootOverride ?? join(agentDir, "collab");
   return join(root, `${safeFileName(sessionId)}.jsonl`);
