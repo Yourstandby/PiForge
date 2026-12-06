@@ -62,6 +62,19 @@ test("seatRoster 覆盖四个席位与它们的固定能力", () => {
   assert.match(roster, /QA（回归 · 闸门 · skill playwright · MCP github\/sentry）/);
 });
 
+test("一句话提问走轻量回答：不带席位清单、不要求拆解", () => {
+  const message = buildDispatchMessage({
+    ...entry,
+    kind: "question",
+    text: "右侧的 ui 动效起来了吗？简答",
+    refs: undefined,
+  });
+  assert.match(message, /直接回答/);
+  assert.match(message, /不要拆解任务、不要 spawn_agent/);
+  assert.ok(!message.includes("默认席位"), "轻量回答不该塞席位清单");
+  assert.ok(!message.includes("assign:<coder"), "轻量回答不该塞分派协议");
+});
+
 test("没有 refs 时不写空 refs 段", () => {
   assert.ok(!buildDispatchMessage({ ...entry, refs: undefined }).includes("refs="));
 });

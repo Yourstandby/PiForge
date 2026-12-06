@@ -29,8 +29,25 @@ export function seatRoster(): string {
   ).join("；");
 }
 
+/**
+ * 一句话的问题不该按"项目"派发：带一堆席位/流程只会让模型写一段计划来回答"动效起来了吗"。
+ * 规则很简单 —— 提问，或正文很短，就走轻量回答；只有明确的长任务才展开席位与拆解。
+ */
+function isQuickAsk(entry: BoardEntry): boolean {
+  if (entry.kind === "question") return true;
+  if (entry.kind !== "note") return false;
+  return entry.text.trim().length <= 80;
+}
+
 export function buildDispatchMessage(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
+  if (isQuickAsk(entry)) {
+    return [
+      "【协作黑板】人问了一句，直接回答。",
+      "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
+      "要求：先结论（≤3 句），有必要再用 board read 取上下文；用 board post 回一条 answer。不要拆解任务、不要 spawn_agent。",
+    ].join("\n");
+  }
   return [
     "【协作黑板】人刚写了一条记录，需要你处理。",
     "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
