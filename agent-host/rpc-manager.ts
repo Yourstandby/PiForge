@@ -1824,7 +1824,12 @@ export async function startRpcSession(
             model: sessionForCompaction?.model,
             modelRuntime: sessionForCompaction?.modelRuntime as never,
           }),
-          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION === "1",
+          /**
+           * 成本硬顶默认开：`PIFORGE_DESKTOP_COMPACTION=0` 才关。
+           * 窗口触发的短会话免压（2h）与 budget 比例都不变，默认只会多触发
+           * "越过成本硬顶"这一条 —— 正是长会话成本降一个数量级的那条。
+           */
+          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION !== "0",
           log:
             process.env.PIFORGE_DEBUG_COMPACT === "1"
               ? (message, detail) => console.log(message, detail ?? "")

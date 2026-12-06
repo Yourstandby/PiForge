@@ -146,7 +146,7 @@ test("double trigger: window first, then token budget", () => {
   // 硬顶之下、预算之内、且会话年轻 → 不压（保住 prompt cache 前缀）。
   const youngSmall = decideCompaction({
     rounds: 9,
-    tokens: 30_000,
+    tokens: 12_000,
     contextWindow: 1_000_000,
     droppableTokens: 10_000,
     sessionAgeMs: 30 * 60 * 1000,
@@ -263,8 +263,10 @@ test("summary instructions demand the required sections", () => {
 test("硬顶随模型窗口缩放，未知窗口退回绝对上限", () => {
   // 小窗口：0.8 × 16k 才叫接近撑满。
   assert.equal(resolveContextCeiling(16_000), 12_800);
-  // 常见窗口：仍低于 120k 的绝对上限。
-  assert.equal(resolveContextCeiling(100_000), 80_000);
+  // 常见窗口：窗口缩放值也受成本硬顶约束（15k），不再跟着窗口一起变大。
+  assert.equal(resolveContextCeiling(100_000), MAX_CONTEXT_TOKENS);
+  // 极小窗口仍然按 0.8 缩放，比硬顶更早触发。
+  assert.equal(resolveContextCeiling(18_000), 14_400);
   // 大窗口 / 1M 声明：被绝对上限钉住，不跟着一起膨胀。
   assert.equal(resolveContextCeiling(200_000), MAX_CONTEXT_TOKENS);
   assert.equal(resolveContextCeiling(1_000_000), MAX_CONTEXT_TOKENS);

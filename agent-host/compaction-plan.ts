@@ -137,7 +137,23 @@ export const MIN_SESSION_AGE_FOR_WINDOW_COMPACTION_MS = 2 * 60 * 60 * 1000;
  * 这是决定「何时压缩」的策略层，只在 `PIFORGE_DESKTOP_COMPACTION=1` 时生效；
  * 默认压缩全部交给 pi 自己（`shouldCompact` / `DEFAULT_COMPACTION_SETTINGS`）。
  */
-export const MAX_CONTEXT_TOKENS = 120_000;
+export const MAX_CONTEXT_TOKENS = 15_000;
+
+/**
+ * 成本硬顶（不是"窗口快满了"的保险丝，是"这一轮要花多少钱"的预算）。
+ *
+ * 为什么从 120k 降到 15k：长会话的真实成本是**每轮回放整个上下文**。实测一条
+ * 4 条消息的桌面会话 contextBudget 已经 92k、单轮 cacheRead 124k —— 窗口是 1M，
+ * pi 自己的 shouldCompact 永远不触发，于是每一轮都在为几十轮前的工具输出付钱。
+ * 15k 硬顶让稳态输入落在 10k–20k 区间（约 1/8 ~ 1/10），压缩一次（1–2k 摘要）
+ * 两轮就回本；短会话只压一次还是净赚。
+ */
+function envCeiling(fallback: number): number {
+  const raw = process.env.PIFORGE_CONTEXT_CEILING_TOKENS?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 /** 硬顶随模型窗口缩放的比例：窗口都快被填满才算「快撑不住」。 */
 export const CONTEXT_CEILING_RATIO = 0.8;
 
@@ -148,8 +164,9 @@ export function resolveContextCeiling(
   contextWindow: number,
   absoluteCap: number = MAX_CONTEXT_TOKENS,
 ): number {
-  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return absoluteCap;
-  return Math.min(absoluteCap, Math.round(contextWindow * CONTEXT_CEILING_RATIO));
+  const cap = envCeiling(absoluteCap);
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return cap;
+  return Math.min(cap, Math.round(contextWindow * CONTEXT_CEILING_RATIO));
 }
 
 export function decideCompaction(input: {
