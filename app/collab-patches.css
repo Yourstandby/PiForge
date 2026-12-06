@@ -143,9 +143,11 @@
 
 @media (min-width: 1440px) {
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px); }
-  /* 版心跟着视口长，不是死在某个 ch 上：小屏仍是 66ch，1440 以后按 58vw 涨，
-       上限 92ch（再宽一行就扫不回行首了）。 */
-  .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 92ch); }
+  /* 版心：小屏仍是 66ch，1440 以后按 58vw 涨，上限 108ch。
+     上限从 92ch 提到 108ch 是为了把两侧留白砍一半 —— 58vw 在 1440 以上永远大于上限，
+     vw 那一档实际空转，最终宽度只由这个 ch 上限决定：92ch 时 1489px 窗口两侧各空
+     ~110px，108ch 后各 ~55px。想再收一档就改这个数（往下更窄、往上更宽）。 */
+  .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 108ch); }
   /* 版心是「正文」的宽度：色面给 .msg-body 加了 8px 左右 padding，盒子要放宽 16px，
      否则宽屏下拉到 1440 以后正文行宽会被纸面 padding 悄悄吃掉（窄屏那条 calc 同理）。 */
   .pf-collab.pf-collab .msg-body { max-width: calc(var(--pf-measure) + 16px); }
