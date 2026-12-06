@@ -208,7 +208,9 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   const refs = visibleRefs(item.refs);
   return (
     <>
-      <StreamLine text={item.text} summary={item.summary} />
+      {/* 同样不传 summary：这里是「回复 + 附加信息（assign / refs）」的行，
+          summary 一旦优先，正文又被 20 字摘要顶掉，看着像回答没说完。 */}
+      <StreamLine text={item.text} />
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">
           {item.assign.map((row) => (
