@@ -32,6 +32,10 @@ export function seatRoster(): string {
 /**
  * 一句话的问题不该按"项目"派发：带一堆席位/流程只会让模型写一段计划来回答"动效起来了吗"。
  * 规则很简单 —— 提问，或正文很短，就走轻量回答；只有明确的长任务才展开席位与拆解。
+ *
+ * 轻量回答只压缩"怎么答"，不冻结"能不能动手"：短命��也可能就是"帮我落实/改这个文件"。
+ * 以前这里连 spawn_agent 与改代码一起禁掉，人对 agent 说"帮我落实"时反而被这条派发文案
+ * 挡住，只能反复要求"允许改代码"。禁令现在只留回答篇幅，动手许可由人另给（见下）。
  */
 function isQuickAsk(entry: BoardEntry): boolean {
   if (entry.kind === "question") return true;
@@ -39,13 +43,28 @@ function isQuickAsk(entry: BoardEntry): boolean {
   return entry.text.trim().length <= 80;
 }
 
+/**
+ * 人是否在正文里明确放行动手（改代码 / 派子 Agent）。
+ * 有放行时不再追加"不要 spawn_agent"这类冻结条款——人以当轮消息为准。
+ */
+const GO_AHEAD =
+  /(允许|可以|直接)(改代码|改|动手|实现|落地|修)|帮我(修复|改|实现|落实|做完)|(改|修|写|实现)(一下|掉|好)?(这个|它|代码)|不要只(回答|回帖)|允许\s*(spawn|派)/;
+export function allowsWork(entry: BoardEntry): boolean {
+  return GO_AHEAD.test(entry.text);
+}
+
 export function buildDispatchMessage(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
   if (isQuickAsk(entry)) {
+    /* 短消息默认只约束篇幅，不约束手脚：问句照旧"先结论、不拆解"；一旦正文里出现
+       "帮我落实/允许改代码"这类放行词，就把禁令换成允许动手，避免人放行了还被派发文案挡住。 */
+    const askOnly = entry.kind === "question" || !allowsWork(entry);
     return [
       "【协作黑板】人问了一句，直接回答。",
       "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
-      "要求：先结论（≤3 句），有必要再用 board read 取上下文；用 board post 回一条 answer。不要拆解任务、不要 spawn_agent。",
+      askOnly
+        ? "要求：先结论（≤3 句），有必要再用 board read 取上下文；用 board post 回一条 answer。不要拆解任务、不要 spawn_agent。"
+        : "要求：先结论（≤3 句）；人要的是落地，允许改代码、允许 spawn_agent——直接动手，做完用 board post 回一条 answer 写清改了什么、提交在哪。",
     ].join("\n");
   }
   return [

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "@contract/domains/board";
-import { buildDispatchMessage, dispatchBoardEntry, seatRoster, warmSession } from "./dispatch.ts";
+import { allowsWork, buildDispatchMessage, dispatchBoardEntry, seatRoster, warmSession } from "./dispatch.ts";
 
 const entry: BoardEntry = {
   seq: 7,
@@ -74,6 +74,19 @@ test("一句话提问走轻量回答：不带席位清单、不要求拆解", ()
   assert.match(message, /不要拆解任务、不要 spawn_agent/);
   assert.ok(!message.includes("默认席位"), "轻量回答不该塞席位清单");
   assert.ok(!message.includes("assign:<coder"), "轻量回答不该塞分派协议");
+});
+
+test("正文里放行改代码时不再冻结手脚：换成允许落地的要求", () => {
+  const message = buildDispatchMessage({ ...entry, kind: "note", text: "帮我修复", refs: undefined });
+  assert.ok(!message.includes("不要 spawn_agent"), "人已放行，不该再禁 spawn_agent");
+  assert.match(message, /允许改代码/);
+  assert.match(message, /直接动手/);
+});
+
+test("没有放行词的短消息仍然只许回答", () => {
+  assert.equal(allowsWork({ ...entry, text: "动效起来了吗？简答" }), false);
+  assert.equal(allowsWork({ ...entry, text: "允许改代码" }), true);
+  assert.equal(allowsWork({ ...entry, text: "帮我落实" }), true);
 });
 
 test("没有 refs 时不写空 refs 段", () => {
