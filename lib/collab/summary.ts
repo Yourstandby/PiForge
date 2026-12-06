@@ -32,15 +32,12 @@ function strip(text: string): string {
     .trim();
 }
 
-/** 正文块最多几行 / 多少字：设计稿的正文是 2–4 行短文，老记录的整段回答得有个头。 */
-export const BODY_MAX_LINES = 4;
-export const BODY_MAX_CHARS = 240;
-
 /**
- * 把一段正文压成设计稿那种多行段落（`.msg-text`），**不折成一行**。
+ * 把一段正文压成设计稿那种多行段落（`.msg-text`），**不折成一行、也不截断**。
  *
- * 和 summarize 的区别：那个是「一句话汇报」（单行、去换行），这个保留换行、
- * 最多 4 行 —— 单行 + 省略号铺在流里每行只剩半句，右边大半是空白。
+ * 和 summarize 的区别：那个是「一句话汇报」（单行、去换行、20 字），这个保留换行和
+ * 全文 —— 折叠是渲染层的事（CSS line-clamp + 展开），在这里切字符串会让复制、
+ * 搜索、读屏都拿到半句，那是真的丢内容。单行 + 省略号铺在流里每行也只剩半句。
  */
 export function bodyOf(text: string): string {
   const lines: string[] = [];
@@ -56,8 +53,6 @@ export function bodyOf(text: string): string {
       .trim();
     if (!line) continue;
     lines.push(line);
-    if (lines.length >= BODY_MAX_LINES) break;
   }
-  const body = lines.join("\n");
-  return body.length > BODY_MAX_CHARS ? body.slice(0, BODY_MAX_CHARS) + "…" : body;
+  return lines.join("\n");
 }

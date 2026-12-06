@@ -160,3 +160,30 @@
   /* 单列堆叠时抽屉就是整屏详情页：此时不该再给面板留空，宽度全给它。 */
   .pf-collab.pf-collab .board:has(> .drawer) { padding-right: 0; }
 }
+
+/* 正文折叠：只切显示高度，全文留在 DOM 里 —— 复制、Ctrl+F、读屏都能拿到未显示的部分。
+   两份 .pf-collab 是补丁文件的既有写法：要压过设计稿的 3 类选择器。 */
+.pf-collab.pf-collab .msg-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.pf-collab.pf-collab .msg-more {
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.pf-collab.pf-collab .msg-more:hover {
+  opacity: 1;
+  text-decoration: underline;
+}

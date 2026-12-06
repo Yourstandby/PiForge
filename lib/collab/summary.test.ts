@@ -30,12 +30,13 @@ test("bodyOf 保留换行：正文块是多行段落，不是单行截断", () =
   assert.equal(body, "两个提交：f8408bc 整块搬样式\n9618d6b precommit 5/6");
 });
 
-test("bodyOf 去 markdown 记号与代码围栏，最多 4 行", () => {
+test("bodyOf 去 markdown 记号与代码围栏，正文一行不少", () => {
   const body = bodyOf("## 结论\n\n```\ncode\n```\n- **已修**：灰度脚本\n1. 第二步\n2. 第三步\n4. 第四步");
-  assert.deepEqual(body.split("\n"), ["结论", "已修：灰度脚本", "第二步", "第三步"]);
+  assert.deepEqual(body.split("\n"), ["结论", "已修：灰度脚本", "第二步", "第三步", "第四步"]);
 });
 
-test("bodyOf 超长按 240 字收尾，短文本不加省略号", () => {
+test("bodyOf 不在数据层截断：折叠交给渲染层", () => {
   assert.equal(bodyOf("已修。"), "已修。");
-  assert.ok(bodyOf("字".repeat(400)).endsWith("…"));
+  // 这里切一刀，复制/搜索/读屏拿到的就是半句；视觉折叠用 CSS line-clamp 就够。
+  assert.equal(bodyOf("字".repeat(400)).length, 400);
 });
