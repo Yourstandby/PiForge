@@ -28,6 +28,7 @@ import type {
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import { getCollabBoard } from "./collab-board.ts";
+import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
@@ -541,6 +542,22 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   record.view.cwd = workCwd;
   notify({ type: "subagent_started", agent: snapshotView(record), timestamp: Date.now() });
 
+  /**
+   * 一开场就在父会话黑板上留一行：左栏是「谁在干活」的时间轴，只写结束那一条，
+   * 人会以为整轮都是主 Agent 自己做的。正文压成一行，全文不上板 —— 过程看工具行。
+   */
+  try {
+    getCollabBoard(getAgentDir(), input.parentSessionId).post({
+      author: { id: record.view.id, name: record.view.name, role: "subagent" },
+      kind: "claim",
+      text: summarize(task, 60),
+      summary: "开始 · " + summarize(task, 28),
+      refs: ["subagent:" + record.view.id],
+    });
+  } catch {
+    /* 写板失败不影响子 Agent 启动 */
+  }
+
   const onParentAbort = () => {
     abort.abort();
     void record.session?.abort().catch(() => undefined);
@@ -838,10 +855,14 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         .trim()
         .slice(0, 4_000);
       if (summary) {
+        /* 人只读 summary 那一行；全文进 detail，抽屉里展开看。 */
+        const oneLine = summarize(summary, 39);
         getCollabBoard(getAgentDir(), input.parentSessionId).post({
           author: { id: record.view.id, name: record.view.name, role: "subagent" },
           kind: ok ? "answer" : "note",
-          text: summary,
+          text: oneLine,
+          summary: oneLine,
+          detail: summary,
           refs: ["subagent:" + record.view.id],
         });
       }

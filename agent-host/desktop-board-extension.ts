@@ -29,29 +29,31 @@ const KIND_LITERALS = BOARD_KINDS.map((kind) => Type.Literal(kind));
 
 const BoardParams = Type.Object({
   action: Type.Union([Type.Literal("post"), Type.Literal("read"), Type.Literal("wait")], {
-    description: "post = 写一条；read = 取 since 之后的新记录；wait = 阻塞等到有新记录或超时。",
+    description: "post 写一条；read 取新记录；wait 等新记录",
   }),
-  text: Type.Optional(Type.String({ description: "action=post：正文（≤4000）" })),
+  text: Type.Optional(Type.String({ description: "post：正文（≤4000）" })),
   kind: Type.Optional(
     Type.Union(KIND_LITERALS, {
-      description: "post：" + BOARD_KINDS.join(" / ") + "（默认 note，其它值一律拒绝）",
+      description: "post：" + BOARD_KINDS.join(" / ") + "（默认 note）",
     }),
   ),
-  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit/任务 id（≤20）" })),
+  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit" })),
   assign: Type.Optional(
     Type.Array(
       Type.Object({
         seat: Type.String({ description: "席位/agent 名：Coder / UI / QA / Ops 或子 agent 显示名" }),
         task: Type.String({ description: "这一位具体做什么，一句话" }),
-        files: Type.Optional(Type.Array(Type.String(), { description: "改动落在哪些文件：判断能否并行的硬依据" })),
+        files: Type.Optional(Type.Array(Type.String(), { description: "改动文件" })),
       }),
-      { description: "post：派活明细（≤12 条）。写了它，面板就会画成卡片而不是散文" },
+      { description: "post：派活明细（≤12 条）" },
     ),
   ),
-  since: Type.Optional(Type.Number({ description: "read/wait：只返回 seq > since（传上次的 head）" })),
-  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50，上限 200）" })),
+  summary: Type.Optional(Type.String({ description: "post：一行汇报（≤40 字），流只渲染它" })),
+  detail: Type.Optional(Type.String({ description: "post：全文" })),
+  since: Type.Optional(Type.Number({ description: "read/wait：seq > since（传上次 head）" })),
+  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50）" })),
   timeoutMs: Type.Optional(Type.Number({ description: "wait：毫秒（默认 30000）" })),
-  authorId: Type.Optional(Type.String({ description: "read/wait：只看某作者" })),
+  authorId: Type.Optional(Type.String({ description: "只看某作者" })),
 });
 
 export function createDesktopBoardFactory(): ExtensionFactory {
@@ -63,7 +65,7 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       /* 声明每轮都进前缀，扩写前先看 board-actions.test.ts 的字符预算。 */
       description:
         "Shared append-only board: claim before editing, read siblings' claims, wait for replies. " +
-        "另有 summary（≤40 字）与 detail（全文）；流只渲染 summary",
+        "summary 是流里唯一渲染的一行；长文放 detail",
       promptSnippet: "Claim shared files on the board so sibling agents see you",
       /* 只有一句：工具声明每轮都进前缀，多一句就是每轮多付一次（见 board-actions.test 的预算断言）。 */
       promptGuidelines: [

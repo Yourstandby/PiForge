@@ -15,6 +15,8 @@ import {
   stopSubagent,
 } from "./subagents.ts";
 import { getSharedAuxRuntime, invalidateAuxRuntime } from "./aux-models.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { getAgentDir } from "./sdk-adapter.ts";
 
 const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
@@ -83,6 +85,21 @@ test("spawnSubagent runs an isolated child and returns its final answer", { time
       assert.ok(found);
       assert.equal(found.status, "completed");
       assert.match(found.output, /sub-agent final report/);
+
+      /* 左栏时间轴：开场一条 claim、收尾一条 answer，都只留一行摘要。 */
+      const board = getCollabBoard(getAgentDir(), "parent-session");
+      const entries = board.read({ limit: 50 }).entries;
+      const claim = entries.find((entry) => entry.kind === "claim");
+      const answer = entries.find((entry) => entry.kind === "answer");
+      assert.ok(claim, "子 Agent 开场要写一条 claim");
+      assert.equal(claim.author.role, "subagent");
+      assert.equal(claim.author.name, "researcher");
+      assert.ok(claim.summary && claim.summary.length <= 40);
+      assert.ok(answer, "子 Agent 收尾要写一条 answer");
+      assert.equal(answer.author.role, "subagent");
+      assert.ok(answer.summary && answer.summary.length <= 40);
+      assert.ok(answer.text.length <= 40, "左栏只放一行，全文进 detail");
+      assert.match(answer.detail ?? "", /sub-agent final report/);
     } finally {
       off();
     }

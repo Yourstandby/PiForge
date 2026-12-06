@@ -4,7 +4,8 @@
  * 文案风格刻意压缩：黑板内容是**每一轮都要进上下文**的东西，多一行说明就多
  * 一份 token。所以只回「头部游标 + 一行一条记录」，语义靠行内标签表达。
  */
-import type { BoardEntry, BoardKind, BoardPage } from "../contract/domains/board.ts";
+import { BOARD_MAX_SUMMARY_CHARS, type BoardEntry, type BoardKind, type BoardPage } from "../contract/domains/board.ts";
+import { summarize } from "../lib/collab/summary.ts";
 import { BoardError, type CollabBoard } from "./collab-board.ts";
 import type { ResolvedBoardScope } from "./board-scope.ts";
 
@@ -71,11 +72,20 @@ export async function runBoardAction(
   });
 
   if (input.action === "post") {
+    const text = input.text ?? "";
+    /**
+     * 写方没给一句话汇报时本地兜底：左栏只渲染 summary，缺了它就是一整段
+     * 长回答铺进时间轴（主 Agent 的汇报偏多就是从这里来的）。摘要取首句，
+     * 全文仍在 text/detail 里，一个字都没丢。
+     */
+    const summary =
+      input.summary?.trim() ||
+      summarize(text, BOARD_MAX_SUMMARY_CHARS - 1);
     const entry = board.post({
       author,
       kind: (input.kind ?? "note") as BoardKind,
-      text: input.text ?? "",
-      ...(input.summary ? { summary: input.summary } : {}),
+      text,
+      ...(summary ? { summary } : {}),
       ...(input.detail ? { detail: input.detail } : {}),
       ...(input.refs ? { refs: input.refs } : {}),
       ...(input.assign === undefined ? {} : { assign: input.assign }),
