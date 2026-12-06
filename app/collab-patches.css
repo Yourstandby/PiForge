@@ -19,8 +19,8 @@
  *   - .pf-collab .msg { margin: 0 -8px }  // 设计稿: 0 -6px
  *   - .pf-collab .msg + .msg { border-top-color: transparent }  // 设计稿: #EFF1F4（整行色卡上不该再有一条横线切过去）
  *   - .pf-collab .msg-time { font: 10px/1 "JetBrains Mono", monospace }  // 设计稿: 9px/1 "JetBrains Mono", monospace
- *   - .pf-collab .msg-text { font-size: 13.2px }  // 设计稿: 12.6px
- *   - .pf-collab .msg-text { line-height: 1.75 }  // 设计稿: 1.68
+ *   - .pf-collab .msg-text { font-size: 13px }  // 设计稿: 12.6px
+ *   - .pf-collab .msg-text { line-height: 1.6 }  // 设计稿: 1.68（行距收一点、段距拉开，否则长回答是一堵字墙）
  *   - .pf-collab .rcruit { border: 1px solid var(--accent-line) }  // 设计稿: 1px solid #DDE1FB
  *   - .pf-collab .node { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto }  // 设计稿: auto minmax(0, 1fr) auto
  *   - .pf-collab .node { gap: 1px 9px }  // 设计稿: 2px 9px
@@ -69,7 +69,7 @@
 .pf-collab.pf-collab .assign-files { margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 /* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
    13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
-.pf-collab.pf-collab .msg-text { font-size: 13.2px; line-height: 1.75; }
+/* 字号/行高改由文件末尾的正文排版段统一给出（13px/1.6 + 段距）。 */
 /* 一行摘要：看板要能一眼扫完一屏，这一行只说「这条讲什么」。
    中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
    不设这两条它就整行顶出去，连版心一起被撑破。 */
@@ -325,23 +325,31 @@
    渐变用透明混色而不是混白：data-target 那层 #F3F4FF 依旧能透出来。 */
 .pf-collab.pf-collab .msg {
   --speaker: var(--pf-hue, var(--accent));
-  /* 底色只留一层「纸感」：11%→4% 的旧值整行铺下来像色块，压到 5%→1.5%。 */
+  animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+}
+/* 框只包「他说的话 + 他做的事」：头像、名字、时间全留在框外（.msg-blocks 才是正文列），
+   所以框的下沿就是最后一段文字，不再把作者行一起圈进去。
+   上下 margin 用「原 margin-top − 8」抵消 padding，文字坐标不动；
+   outline + 负 offset 画内侧发丝线，不吃盒模型，也不挤相邻行。 */
+.pf-collab.pf-collab .msg-blocks {
+  padding: 8px;
+  margin: -2px -8px -8px;
+  border-radius: 10px;
   background-image: linear-gradient(
     96deg,
     color-mix(in oklab, var(--speaker) 5%, transparent),
     color-mix(in oklab, var(--speaker) 1.5%, transparent)
   );
-  /* 框做细：1px 发丝描边（outline + 负 offset 画在内侧，不吃盒模型、不挤相邻行）。 */
   outline: 1px solid color-mix(in oklab, var(--speaker) 18%, transparent);
   outline-offset: -1px;
-  animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 }
-/* 整行都是有色卡片，设计稿那条行间分隔线（.msg + .msg 的 1px 横线）会横切卡片，撤掉。 */
+/* 整行结构里那条行间分隔线（.msg + .msg 的 1px 横线）横穿框与框之间，撤掉。 */
 .pf-collab.pf-collab .msg + .msg { border-top-color: transparent; }
-/* 续行接缝：去圆角、顶部收到 2px，色带连成一片。 */
-.pf-collab.pf-collab .msg[data-group="cont"] { border-radius: 0; }
-/* 鼠标进来整卡加深一格 —— 跟着人走的强调，不用另加描边。 */
-.pf-collab.pf-collab .msg:hover {
+/* 续行接缝：框去圆角、首尾相接，同一组连成一条色带。
+   续行的 .msg-blocks 本来没有 margin-top（0），所以上沿要 −8 才和上行接上。 */
+.pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { border-radius: 0; margin-top: -8px; }
+/* 鼠标进来框加深一格 —— 跟着人走的强调，不用另加描边。 */
+.pf-collab.pf-collab .msg:hover .msg-blocks {
   background-image: linear-gradient(
     96deg,
     color-mix(in oklab, var(--speaker) 9%, transparent),
@@ -516,3 +524,46 @@
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
 .pf-collab.pf-collab .attachment-file { font: 10px/1.4 "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; }
+
+/* ── 正文排版重排 ─────────────────────────────────────────────────────────────
+   问题：13.2px/1.75 + pre-wrap 把长回答压成一整块，段间距（9px）比行距小，
+   读起来是一堵字墙。这里按「行距收一点、段距拉开、行宽封顶、标识符等宽」重排。
+   DEVIATIONS 已登记：.msg-text 字号/行高偏离设计稿。 */
+.pf-collab.pf-collab .msg-text {
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 68ch;
+  letter-spacing: .01em;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+/* 段落：段距 1.15 倍行高，段内不再额外留白。 */
+.pf-collab.pf-collab .msg-text .msg-para { margin: 0; }
+.pf-collab.pf-collab .msg-text .msg-para + .msg-para { margin-top: 11px; }
+/* 行首是 - / * / 数字的段落当作清单项：缩进 + 悬挂，不抢段距。 */
+.pf-collab.pf-collab .msg-text .msg-para:not(:first-child) { margin-top: 6px; }
+/* 折叠：3 行，超出才出详情徽章。 */
+.pf-collab.pf-collab .msg-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+/* 标识符、数字、代码：等宽 + 淡底，中英混排时字重不跳。 */
+.pf-collab.pf-collab .msg-text code,
+.pf-collab.pf-collab .msg-text kbd,
+.pf-collab.pf-collab .note code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: .94em;
+  padding: 0 .22em;
+  border-radius: 3px;
+  background: rgba(17, 24, 39, .05);
+}
+/* 元信息（作者/角色/时间）压成脚手架层级，不与正文争注意力。 */
+.pf-collab.pf-collab .msg-head { font-size: 10px; opacity: .72; }
+.pf-collab.pf-collab .msg-body .msg-blocks { gap: 10px; }
+/* 列表与标题：留白大于行距，层级才看得出。 */
+.pf-collab.pf-collab .msg-text ul,
+.pf-collab.pf-collab .msg-text ol { margin: 8px 0; padding-left: 20px; }
+.pf-collab.pf-collab .msg-text li + li { margin-top: 4px; }

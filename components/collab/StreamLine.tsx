@@ -4,10 +4,28 @@ import { useMemo, useState } from "react";
 
 import { bodyOf } from "../../lib/collab/summary.ts";
 
-/** 折叠后显示几行。和设计稿的 2–4 行短文对齐。 */
-const CLAMP_LINES = 4;
-/** 超过这个字数才可能是 4 行以上（中文每行约 40 字）。 */
-const LONG_ENOUGH = 150;
+/** 折叠后显示几行。3 行：正面一眼看到结论，长回答交给「详情」。 */
+const CLAMP_LINES = 3;
+/** 超过这个字数才可能是 3 行以上（中文每行约 40 字）。 */
+const LONG_ENOUGH = 120;
+
+/**
+ * 正文分段：一行一段。
+ *
+ * 以前整段塞进一个 <p> 靠 white-space: pre-wrap 硬换行 —— 视觉上有换行、结构上没有
+ * 段落，段间距等于行距，长回答读起来就是"一堵字墙"。这里按空行切成真实段落，
+ * 每段再加一点段落级留白，视线才有落点。
+ */
+function paragraphsOf(body: string): string[] {
+  const byBlank = body
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (byBlank.length > 1) return byBlank;
+  /* 没有空行、但行数多的（清单式回答）：逐行成段，行首的 - / * / 数字保留。 */
+  const lines = body.split("\n").map((line) => line.trimEnd());
+  return lines.some((line) => line.trim()) ? lines : [body];
+}
 
 /**
  * 左栏一条记录的正文块（设计稿是 `<p className="msg-text">{msg.text}</p>`）。
@@ -23,13 +41,26 @@ export function StreamLine({ text, summary }: { text: string; summary?: string }
   const [open, setOpen] = useState(false);
   if (!body) return null;
 
-  const long = body.length > LONG_ENOUGH || body.split("\n").length > CLAMP_LINES;
-  if (!long) return <p className="msg-text">{body}</p>;
+  const paragraphs = useMemo(() => paragraphsOf(body), [body]);
+  const long = body.length > LONG_ENOUGH || paragraphs.length > CLAMP_LINES;
+
+  /** 段落各自成块，展开时逐段出现（不做整块滚动），读长回答有节奏。 */
+  const renderBody = (clamped: boolean) => (
+    <div className={clamped ? "msg-text is-clamped" : "msg-text is-open"}>
+      {paragraphs.map((paragraph, index) => (
+        <p key={index} className="msg-para">
+          {paragraph}
+        </p>
+      ))}
+    </div>
+  );
+
+  if (!long) return renderBody(false);
 
   const clamped = !open;
   return (
     <div className="msg-clip">
-      <p className={clamped ? "msg-text is-clamped" : "msg-text is-open"}>{body}</p>
+      {renderBody(clamped)}
       <div className="msg-actions">
         <button
           type="button"
