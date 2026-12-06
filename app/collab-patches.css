@@ -171,7 +171,8 @@
   overflow: hidden;
 }
 
-/* 展开徽章：草绿胶囊贴在正文末尾。三态都在这：悬停抬升、按下回弹、展开后箭头翻转。 */
+/* Detail 徽章：清澈翡翠绿 + 艺术体。贴在正文末尾，是这条回复「还有下文」的唯一提示。
+   绿色走青碧一路（不是土黄偏暖的草绿）：描边半透明、底色用渐变而不是平涂，才有通透感。 */
 .pf-collab.pf-collab .msg-badge-row {
   display: flex;
   margin-top: 6px;
@@ -180,16 +181,21 @@
 .pf-collab.pf-collab .msg-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 9px 2px 8px;
-  border: 1px solid rgba(124, 179, 66, 0.42);
+  gap: 6px;
+  padding: 1px 11px 2px 9px;
+  border: 1px solid rgba(64, 224, 168, 0.45);
   border-radius: 999px;
-  background: rgba(124, 179, 66, 0.13);
-  color: #a3d977;
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 1.7;
+  background: linear-gradient(180deg, rgba(64, 224, 168, 0.16), rgba(64, 224, 168, 0.055));
+  color: #4ee6b0;
+  /* 艺术体：本地衬线优先（Bodoni / Didot 是这几台机子上真能命中的），斜体 + 拉开字距。
+     中文不参与——这个词始终是 Detail / Close，走不到中文回退。 */
+  font-family: "Cormorant Garamond", "Didot", "Bodoni MT", Georgia, "Songti SC", serif;
+  font-size: 13px;
+  font-style: italic;
+  letter-spacing: 0.1em;
+  line-height: 1.6;
   cursor: pointer;
+  box-shadow: inset 0 0 12px rgba(64, 224, 168, 0.08);
   transition:
     background-color 0.16s ease,
     border-color 0.16s ease,
@@ -199,11 +205,13 @@
 }
 
 .pf-collab.pf-collab .msg-badge:hover {
-  border-color: rgba(124, 179, 66, 0.7);
-  background: rgba(124, 179, 66, 0.24);
-  color: #c3e89a;
+  border-color: rgba(64, 224, 168, 0.8);
+  background: linear-gradient(180deg, rgba(64, 224, 168, 0.28), rgba(64, 224, 168, 0.12));
+  color: #8df5d1;
   transform: translateY(-1px);
-  box-shadow: 0 2px 10px rgba(124, 179, 66, 0.2);
+  box-shadow:
+    inset 0 0 16px rgba(64, 224, 168, 0.16),
+    0 2px 14px rgba(64, 224, 168, 0.26);
 }
 
 .pf-collab.pf-collab .msg-badge:active {
@@ -212,7 +220,7 @@
 }
 
 .pf-collab.pf-collab .msg-badge:focus-visible {
-  outline: 2px solid rgba(124, 179, 66, 0.75);
+  outline: 2px solid rgba(64, 224, 168, 0.75);
   outline-offset: 2px;
 }
 
@@ -221,7 +229,8 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #8bc34a;
+  background: radial-gradient(circle, #b6ffe6 0%, #40e0a8 60%, rgba(64, 224, 168, 0.5) 100%);
+  box-shadow: 0 0 6px rgba(64, 224, 168, 0.5);
   transition: transform 0.16s ease;
 }
 
@@ -229,8 +238,14 @@
   transform: scale(1.35);
 }
 
+.pf-collab.pf-collab .msg-badge-word {
+  font-weight: 500;
+  /* 衬线斜体的小写升部容易被胶囊裁到，略微抬一下。 */
+  transform: translateY(0.2px);
+}
+
 .pf-collab.pf-collab .msg-badge-caret {
-  font-size: 9.5px;
+  font-size: 10.5px;
   line-height: 1;
   transition: transform 0.18s ease;
 }

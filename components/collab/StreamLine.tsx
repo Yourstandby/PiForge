@@ -35,10 +35,12 @@ export function StreamLine({ text, summary }: { text: string; summary?: string }
             type="button"
             className="msg-badge"
             aria-expanded={open}
+            aria-label={`${open ? "收起全文" : "展开全文"}（${body.length} 字）`}
+            title={`${open ? "收起全文" : "展开全文"}（${body.length} 字）`}
             onClick={() => setOpen((value) => !value)}
           >
             <span className="msg-badge-dot" aria-hidden="true" />
-            <span>{open ? "收起" : `展开全文 · ${body.length} 字`}</span>
+            <span className="msg-badge-word">{open ? "Close" : "Detail"}</span>
             <span className="msg-badge-caret" aria-hidden="true">
               {open ? "▴" : "▾"}
             </span>
