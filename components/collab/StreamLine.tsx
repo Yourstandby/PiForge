@@ -23,13 +23,27 @@ export function StreamLine({ text, summary }: { text: string; summary?: string }
   const [open, setOpen] = useState(false);
   if (!body) return null;
   const long = body.length > LONG_ENOUGH || body.split("\n").length > CLAMP_LINES;
+  const clamped = long && !open;
+  /* 首次渲染短回复不加 is-open：那个类带入场动画，会给每条消息都闪一下。 */
+  const cls = clamped ? "msg-text is-clamped" : open ? "msg-text is-open" : "msg-text";
   return (
     <>
-      <p className={long && !open ? "msg-text is-clamped" : "msg-text"}>{body}</p>
-      {long && !open && (
-        <button type="button" className="msg-more" onClick={() => setOpen(true)}>
-          展开全文（{body.length} 字）
-        </button>
+      <p className={cls}>{body}</p>
+      {long && (
+        <div className="msg-badge-row">
+          <button
+            type="button"
+            className="msg-badge"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="msg-badge-dot" aria-hidden="true" />
+            <span>{open ? "收起" : `展开全文 · ${body.length} 字`}</span>
+            <span className="msg-badge-caret" aria-hidden="true">
+              {open ? "▴" : "▾"}
+            </span>
+          </button>
+        </div>
       )}
     </>
   );
