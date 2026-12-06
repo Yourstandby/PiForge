@@ -630,7 +630,9 @@ export function CollabBoard({
           <kbd>↑</kbd>
           <kbd>↓</kbd> 节点 · <kbd>⏎</kbd> 打开 · <kbd>N</kbd> 招募 · <kbd>A</kbd>/<kbd>R</kbd> 批准拒绝 · <kbd>esc</kbd> 关闭
         </span>
-        <span className="foot-meta">{t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}</span>
+        {/* 这里原本还有一格「N 条轨 · N 次交接」：tracks 与 handoffs 传的是同一个数（都是
+            view.handoffs.length），同一句话里的两半永远相等，纯属重复的底栏装饰。 */}
+        <span className="foot-meta">{t("collab.footer.tracks", { tracks: view.handoffs.length })}</span>
       </footer>
 
       {drawer}
