@@ -215,7 +215,9 @@ function SurfaceLive({
         : "会话未运行，正在冷启动（首次约 1–2 分钟）…"
       : dispatchState.state === "sent"
         ? dispatchState.mode === "follow_up"
-          ? "主 Agent 正在跑，已排进下一轮"
+          ? "主 Agent 正在跑 · 这条已排队" +
+            (dispatchState.queued ? "（第 " + dispatchState.queued + " 条）" : "") +
+            "，本轮结束自动开跑"
           : "已派发 · 主 Agent 开始处理"
         : dispatchState.state === "error"
           ? dispatchState.message ?? "派发失败"

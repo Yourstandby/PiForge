@@ -112,6 +112,27 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
   }
 }
 
+/**
+ * 主 Agent 正在跑时，新消息进的是 follow_up 队列 —— 读一下排在第几位。
+ *
+ * 这条信息是"看起来没反应"的正面解药：人以为消息丢了，其实它在等这一轮结束。
+ * 读不到就返回 0（界面只说"已排队"，不编造具体位次）。
+ */
+export async function probeFollowUpDepth(sessionId: string): Promise<number> {
+  try {
+    return await withTimeout(async (signal) => {
+      const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), { cache: "no-store", signal });
+      const body = (await response.json().catch(() => ({}))) as {
+        state?: { followUpQueue?: { items?: unknown[] } };
+      };
+      const items = body.state?.followUpQueue?.items;
+      return Array.isArray(items) ? items.length : 0;
+    }, PROBE_TIMEOUT_MS);
+  } catch {
+    return 0;
+  }
+}
+
 /** 读当前思考档位（GET /api/agent/[id] 的 state.thinkingLevel），失败返回 null。 */
 export async function readThinkingLevel(sessionId: string): Promise<string | null> {
   try {

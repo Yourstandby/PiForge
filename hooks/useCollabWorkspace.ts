@@ -25,6 +25,7 @@ import {
 } from "@/lib/collab/live-store";
 import {
   dispatchBoardEntry,
+  probeFollowUpDepth,
   warmSession,
   type DispatchMode,
 } from "@/lib/collab/dispatch";
@@ -42,6 +43,8 @@ const NO_SUBSCRIBE = () => () => {};
 export interface DispatchState {
   state: "idle" | "sending" | "sent" | "error";
   mode?: DispatchMode;
+  /** follow_up 排队时排在第几位（0/缺省 = 读不到，只说"已排队"）。 */
+  queued?: number;
   message?: string;
 }
 
@@ -206,6 +209,20 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
 
   const post = useCallback(
     async (text: string, kind: BoardKind, refs?: string[], options?: { dispatch?: boolean }) => {
+      /**
+       * 同一条内容 10 秒内重复提交 → 认成同一条。
+       *
+       * 面板"没反应"时人会连点，黑板就多出几份相同的记录、队列也多几条无效的
+       * follow_up。这里直接返回已有那条：不重复写板，也不重复唤醒。
+       */
+      const normalized = text.trim();
+      if (normalized) {
+        const now = Date.now();
+        const duplicate = [...boardRef.current]
+          .reverse()
+          .find((row) => row.kind === kind && row.text.trim() === normalized && now - row.at < 10_000);
+        if (duplicate) return { entry: duplicate };
+      }
       const response = await fetch("/api/board", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -229,8 +246,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       if (options?.dispatch && entry) {
         setDispatchState({ state: "sending" });
         void dispatchBoardEntry(sessionId, entry)
-          .then((mode) => {
-            setDispatchState({ state: "sent", mode });
+          .then(async (mode) => {
+            /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
+            const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
+            setDispatchState({ state: "sent", mode, ...(queued > 0 ? { queued } : {}) });
             setAgentRunning(true);
           })
           .catch((cause: unknown) => {
