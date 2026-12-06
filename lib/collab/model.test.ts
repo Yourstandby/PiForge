@@ -187,3 +187,17 @@ test("交付清单：task 声明 + 同 ref 的 artifact 收口", () => {
     ],
   );
 });
+test("被人停掉的子 Agent 不算未通过校验，gate 的 verify 不再永久卡住", () => {
+  const view = buildView({
+    sessionId: "s1",
+    sessionTitle: "重构鉴权",
+    subagents: [subagent({ id: "u", name: "UI", status: "cancelled", endedAt: 2_000 })],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000)],
+  });
+  const verify = view.gate.conditions.find((condition) => condition.id === "verify");
+  assert.equal(verify?.pass, true);
+  const ui = view.agents[1]!;
+  assert.equal(ui.unverified, false);
+  assert.equal(ui.status, "idle");
+});

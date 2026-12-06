@@ -296,6 +296,8 @@ function subagentStatus(view: SubagentView): CollabStatus {
     return view.toolCalls.some((call) => call.status === "running") ? "working" : "thinking";
   }
   if (view.status === "completed") return view.verification?.verified ? "idle" : "blocked";
+  // 人手动停止 = 已收工，不是卡住；否则节点一直红着，gate 也永远说不清谁在挡。
+  if (view.status === "cancelled") return "idle";
   return "blocked";
 }
 
@@ -303,6 +305,7 @@ function fleetStatus(view: HerdrAgentView): CollabStatus {
   if (view.status === "running" || view.status === "starting" || view.status === "stopping") {
     return view.activity === "working" ? "working" : "thinking";
   }
+  if (view.status === "stopped") return "idle";
   return view.verified && view.status !== "crashed" ? "idle" : "blocked";
 }
 
@@ -396,6 +399,9 @@ export function buildView(input: CollabViewInput): CollabView {
     const archived = SUBAGENT_TERMINAL.has(view.status);
     const done = view.toolCalls.filter((call) => call.status !== "running").length;
     const verified = Boolean(view.verification?.verified);
+    // 被人停掉的子 Agent 没有可校验的产出，但它不是「未通过校验」的证据 ——
+    // 计入 unverified 会让 gate 永久卡死（没有任何接口能删掉已归档的 Agent）。
+    const abandoned = view.status === "cancelled";
     children.push({
       id: view.id,
       name: view.name,
@@ -410,7 +416,7 @@ export function buildView(input: CollabViewInput): CollabView {
       progress: toolProgress(view.toolCalls, archived),
       turns: view.toolCalls.length,
       verified,
-      unverified: archived && !verified,
+      unverified: archived && !verified && !abandoned,
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
@@ -425,6 +431,7 @@ export function buildView(input: CollabViewInput): CollabView {
     const archived = FLEET_TERMINAL.has(view.status);
     const done = view.toolCalls.filter((call) => call.status !== "running").length;
     const verified = Boolean(view.verified);
+    const abandoned = view.status === "stopped";
     children.push({
       id: view.id,
       name: view.name,
@@ -439,7 +446,7 @@ export function buildView(input: CollabViewInput): CollabView {
       progress: toolProgress(view.toolCalls, archived),
       turns: view.turns,
       verified,
-      unverified: archived && !verified,
+      unverified: archived && !verified && !abandoned,
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
