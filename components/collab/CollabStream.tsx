@@ -61,11 +61,6 @@ function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined 
   return undefined;
 }
 
-function clock(at: number): string {
-  const date = new Date(at);
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
 /** 附件条：图片给缩略图（点击开原图），文件给可点路径。正文里不带内容。 */
 function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
   if (items.length === 0) return null;
@@ -269,7 +264,7 @@ export function CollabStream({
                     {shortName(group.authorName)}
                   </button>
                   <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
-                  <time className="msg-time">{clock(group.at)}</time>
+                  {/* 时间戳已删：每条右侧那串 HH:MM 与顶栏的轮次/时钟重复，扫读时只添噪。 */}
                 </header>
                 <div className="msg-blocks">
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
