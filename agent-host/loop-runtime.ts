@@ -159,6 +159,8 @@ export function createOrchestratorDispatch(options: OrchestratorDispatchOptions)
       task: input.task,
       taskId: input.taskId,
       parentSessionId: options.parentSessionId,
+      // 能力契约/缺口补出来的 bash 权限，必须真的传到 spawn 上，否则账本只是纸面。
+      ...(input.allowBash ? { allowBash: true } : {}),
     });
     branches.set(view.id, view.branchName ?? null);
     return { workerId: view.id, cwd: view.cwd, branchName: view.branchName };
