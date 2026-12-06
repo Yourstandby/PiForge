@@ -46,7 +46,12 @@ import {
   type ProgressState,
 } from "./progress-guard.ts";
 
-const MAX_FLEET = 4;
+/**
+ * 舰队规模上限。协作页有 5 个固定席（Director / Coder / UI / QA / Ops），
+ * 全员常驻时 4 个槽位一定不够 —— 第 5 个直接报「Fleet is full」就是「派不出 agent」。
+ * 取 8：5 席 + 3 个机动位。真正的成本闸门是空闲休眠（IDLE_SLEEP_MS），不是这个数。
+ */
+export const MAX_FLEET = 8;
 const MAX_RETAINED = 20;
 const MAX_OUTPUT_CHARS = 30_000;
 /** 单轮超时（可被调用方覆盖）：到点 abort + 强制终止，绝不留挂在后台的 zombie。 */
@@ -116,6 +121,20 @@ const records = new Map<string, HerdrRecord>();
 
 function workingCount(): number {
   return [...records.values()].filter((record) => !isTerminalStatus(record.view.status)).length;
+}
+
+/**
+ * 回收一个「歇着的」舰队 Agent，给新派活腾槽位。
+ * 优先「空闲休眠」的（最后活动最早），其次任何已到终态的。返回 false = 全在干活。
+ */
+function reclaimRestingAgent(): boolean {
+  const resting = [...records.values()]
+    .filter((record) => isTerminalStatus(record.view.status))
+    .sort((a, b) => (a.view.endedAt ?? 0) - (b.view.endedAt ?? 0));
+  const victim = resting[0];
+  if (!victim) return false;
+  records.delete(victim.view.id);
+  return true;
 }
 
 function pruneFinished(): void {
@@ -435,7 +454,9 @@ export function spawnHerdrAgent(input: SpawnHerdrInput): HerdrAgentView {
   if (!name) throw new Error("name is required");
   // idle 唤醒（常驻配置）允许没有首轮任务；其它情况仍然要求 taskPrompt。
   if (!task && input.idle !== true) throw new Error("taskPrompt is required");
-  if (workingCount() >= MAX_FLEET) {
+  // 满了先腾「已休眠/已结束」的槽位：那些会话已经 dispose，回收不会打断任何活，
+  // 也不会丢上下文以外的东西；只有在真有 8 个在跑时才拒绝（那时确实该自己停一个）。
+  if (workingCount() >= MAX_FLEET && !reclaimRestingAgent()) {
     throw new Error(`Fleet is full (limit ${MAX_FLEET}); stop an agent before spawning another.`);
   }
   pruneFinished();

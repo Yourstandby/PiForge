@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "./sdk-adapter.ts";
 import {
+  MAX_FLEET,
   assertHerdrMessageAllowed,
   getHerdrAgent,
   listHerdrAgents,
@@ -144,11 +145,15 @@ test("Herdr stop follows stopping → stopped and cannot be stopped twice", { ti
   }
 });
 
-test("Herdr enforces the fleet limit", { timeout: 30000 }, async () => {
+test("Herdr enforces the fleet limit, but reclaims a resting slot first", { timeout: 60000 }, async () => {
   const env = setupEnv();
   try {
-    const faux = await registerFaux("herdr-fixture-limit", ["one", "two", "three", "four", "five"]);
-    const spawned = [1, 2, 3, 4].map((index) =>
+    const faux = await registerFaux(
+      "herdr-fixture-limit",
+      Array.from({ length: MAX_FLEET + 1 }, (_, index) => `r${index}`),
+    );
+    // 全员在跑时才拒绝：8 = 5 席 + 3 机动位。
+    const spawned = Array.from({ length: MAX_FLEET }, (_, index) =>
       spawnHerdrAgent({
         name: `agent-${index}`,
         task: `task ${index}`,
@@ -157,18 +162,30 @@ test("Herdr enforces the fleet limit", { timeout: 30000 }, async () => {
         model: faux.getModel(),
       }),
     );
-    assert.equal(spawned.length, 4);
+    assert.equal(spawned.length, MAX_FLEET);
     assert.throws(
       () =>
         spawnHerdrAgent({
-          name: "agent-5",
-          task: "task 5",
+          name: "agent-over",
+          task: "task over",
           cwd: env.dir,
           parentSessionId: "parent",
           model: faux.getModel(),
         }),
       /Fleet is full/,
     );
+
+    // 歇着的（已停止/休眠）槽位先回收，而不是让人手动去停一个 —— 这才是「派不出」。
+    await stopHerdrAgent(spawned[0].id);
+    const replacement = spawnHerdrAgent({
+      name: "agent-replacement",
+      task: "task replacement",
+      cwd: env.dir,
+      parentSessionId: "parent",
+      model: faux.getModel(),
+    });
+    assert.equal(replacement.name, "agent-replacement");
+    assert.ok(listHerdrAgents().some((agent) => agent.id === replacement.id), "停掉一个之后必须能继续派活");
   } finally {
     await env.cleanup();
   }
