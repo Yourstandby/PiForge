@@ -10,6 +10,7 @@
 import type { BoardAssignment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
 import { TEAM_SEATS } from "./team.ts";
 
@@ -46,6 +47,8 @@ export interface CollabAgent {
   toolTotal: number;
   toolDone: number;
   sessionId: string;
+  /** 会话身份（标题或 id 前 8 位）：名字固定之后，靠它在多对话之间区分同名席位。 */
+  sessionLabel?: string;
   avatar: CollabAvatar;
   children: string[];
   /** 默认团队的席位占位：不是真实 Agent，不参与计数/流水/gate。 */
@@ -422,6 +425,9 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamI
   };
 }
 
+/** 看起来像 id 而不是人名的串（uuid / session id / 长 hex）。 */
+const ID_LIKE = /^[0-9a-f]{8,}/i;
+
 function boardItem(entry: BoardEntry): CollabStreamItem {
   const tone: StreamTone =
     entry.kind === "question" ? "info" : entry.kind === "answer" || entry.kind === "claim" ? "ok" : "info";
@@ -430,7 +436,11 @@ function boardItem(entry: BoardEntry): CollabStreamItem {
     at: entry.at,
     kind: "board",
     authorId: entry.author.id,
-    authorName: entry.author.name,
+    /* 主 Agent 在黑板上留下的记录，作者名可能是会话 id（旧数据 / 别的入口写进来的）。
+       席位名固定，这里统一成 Director；子 Agent 的真名原样保留。 */
+    authorName: entry.author.role === "parent" && ID_LIKE.test(entry.author.name)
+      ? SESSION_SEAT_NAME
+      : entry.author.name,
     role: entry.author.role,
     boardKind: entry.kind,
     text: entry.text,
@@ -596,8 +606,9 @@ export function buildView(input: CollabViewInput): CollabView {
   const parentId = `session:${sessionId}`;
   const parent: CollabAgent = {
     id: parentId,
-    /** 没有标题时用会话 id 前 8 位：比 "session:xxx" 短，也比"未命名"诚实。 */
-    name: input.sessionTitle?.trim() || sessionId.slice(0, 8),
+    /** 席位名固定，不跟着会话走（见 lib/collab/seats.ts）。会话身份放 sessionLabel。 */
+    name: "Director",
+    sessionLabel: input.sessionTitle?.trim() || sessionId.slice(0, 8),
     seat: "parent",
     parentId: null,
     depth: 0,

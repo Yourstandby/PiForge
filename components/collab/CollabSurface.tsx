@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
+import { displayName } from "@/lib/collab/seats.ts";
 import {
   CAP_POOL,
   STATUS_COLOR,
@@ -405,7 +406,8 @@ function SurfaceLive({
                 </span>
               </>
             )}
-            <span className="crumb">{parent.name}</span>
+            {/* 席位名固定为 Director，会话身份跟在后面：多个对话并排时一眼认出是哪一个。 */}
+            <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
           <span className="flex shrink-0 items-center gap-1.5">

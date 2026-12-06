@@ -33,7 +33,8 @@ test("buildView 把主 Agent 放第一位，子级按启动时间排", () => {
     fleet: [],
     board: [],
   });
-  assert.deepEqual(view.agents.map((agent) => agent.name), ["重构鉴权", "A", "B"]);
+  assert.deepEqual(view.agents.map((agent) => agent.name), ["Director", "A", "B"]);
+  assert.equal(view.agents[0]!.sessionLabel, "重构鉴权");
   assert.equal(view.agents[0]!.id, "session:s1");
   assert.equal(view.agents[0]!.children.length, 2);
   assert.deepEqual(view.handoffs, [
