@@ -1726,16 +1726,18 @@ html[data-window-hidden="true"] *::after {
    看起来「像」但字形、字重、行距都不是设计稿那一套。 */
 .pf-collab,
 .pf-collab body {
-  background: #F9FAFB;
+  background: var(--bg);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #0F1729;
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 .pf-collab code, .pf-collab pre, .pf-collab kbd, .pf-collab .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
-.pf-collab .app {
+/* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
+   只有 .pf-collab 这一层在两条链路里都一定存在。 */
+.pf-collab {
   --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD;
   --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280;
   --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9;
@@ -1744,6 +1746,17 @@ html[data-window-hidden="true"] *::after {
   --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28);
   --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34);
   --d: 1; --rail-o: .85; --tap-o: .58;
+  /* 语义色：设计稿里散落的具体值收在这里，改名/换皮只动这一块。 */
+  --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA;
+  --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB;
+  --rule-2: #C6CDD9; --line-soft: #E9ECF2;
+  --accent-line: #DDE1FB; --accent-focus: #C3C8F7;
+  --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF;
+  --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2;
+  --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA;
+  --info-ink: #1B44A8; --info-bg: #EAF0FE;
+}
+.pf-collab .app {
   height: 100%;
   display: grid;
   grid-template-rows: 46px minmax(0, 1fr);
@@ -1753,7 +1766,7 @@ html[data-window-hidden="true"] *::after {
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
 .pf-collab.workspace-root {
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #0F1729;
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -1768,7 +1781,7 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .top {
   display: flex; align-items: center; gap: 10px;
   padding: 0 12px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
@@ -1791,11 +1804,11 @@ html[data-window-hidden="true"] *::after {
   font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
   letter-spacing: .03em; text-transform: uppercase;
 }
-.pf-collab .run-state i { width: 5px; height: 5px; border-radius: 50%; background: #9AA3B0; }
-.pf-collab .run-state i[data-live="true"] { background: #15803D; box-shadow: 0 0 0 3px rgba(21,128,61,.12); }
+.pf-collab .run-state i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
+.pf-collab .run-state i[data-live="true"] { background: var(--ok-ink); box-shadow: 0 0 0 3px rgba(21,128,61,.12); }
 .pf-collab .demo-badge {
   font: 9px/1 "JetBrains Mono", monospace; letter-spacing: .03em;
-  color: #8A4008; background: #FDF1E3; border: 1px solid #F3DFC6;
+  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-border);
   border-radius: 999px; padding: 3px 7px; white-space: nowrap;
 }
 .pf-collab .stack { display: flex; align-items: center; }
@@ -1824,7 +1837,7 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .stream-head {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 9px 12px 8px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .pf-collab .stream-title-wrap { min-width: 0; }
@@ -1834,13 +1847,13 @@ html[data-window-hidden="true"] *::after {
   display: inline-flex; align-items: center; gap: 4px;
   font: 9.5px/1 "JetBrains Mono", monospace;
   color: var(--accent); background: var(--accent-soft);
-  border: 1px solid #DDE1FB; border-radius: 999px; padding: 3px 4px 3px 7px;
+  border: 1px solid var(--accent-line); border-radius: 999px; padding: 3px 4px 3px 7px;
 }
 .pf-collab .focus-chip button {
   border: 0; background: transparent; color: inherit; cursor: pointer;
   font-size: 9px; padding: 0 2px; border-radius: 999px; line-height: 1;
 }
-.pf-collab .focus-chip button:hover { background: #DDE1FB; }
+.pf-collab .focus-chip button:hover { background: var(--accent-line); }
 .pf-collab .seg {
   display: inline-flex; margin-left: auto;
   background: var(--sunken); border: 1px solid var(--border);
@@ -1851,7 +1864,7 @@ html[data-window-hidden="true"] *::after {
   font: 10px/1 Inter, sans-serif; color: var(--ink-mut);
   padding: 4px 7px; border-radius: 5px; white-space: nowrap;
 }
-.pf-collab .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: var(--shadow-card); }
+.pf-collab .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
 .pf-collab .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .seg-xs button { font-size: 9px; padding: 3px 5px; }
 
@@ -1894,9 +1907,9 @@ html[data-window-hidden="true"] *::after {
   font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px;
 }
 /* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
-   9px 的 #8A93A2 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
+   9px 的 var(--ink-mono) 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
 .pf-collab .msg-time {
-  margin-left: auto; font: 10px/1 "JetBrains Mono", monospace; color: #6B7280;
+  margin-left: auto; font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-sub);
   opacity: .4; transition: opacity .15s ease;
 }
 .pf-collab .msg:hover .msg-time,
@@ -1906,15 +1919,15 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .assign { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .pf-collab .assign-row {
   display: flex; align-items: baseline; gap: 7px; padding: 5px 8px;
-  border: 1px solid var(--border); border-radius: 7px; background: #fff;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
 }
 .pf-collab .assign-seat {
-  flex: none; font: 9.5px/1.4 "JetBrains Mono", monospace; color: #1B44A8;
-  background: #EAF0FE; border-radius: 4px; padding: 2px 5px;
+  flex: none; font: 9.5px/1.4 "JetBrains Mono", monospace; color: var(--info-ink);
+  background: var(--info-bg); border-radius: 4px; padding: 2px 5px;
 }
 .pf-collab .assign-task { font-size: 11.5px; color: var(--ink-2); }
 .pf-collab .assign-files {
-  margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A93A2;
+  margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mono);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%;
 }
 /* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
@@ -1928,10 +1941,10 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .pf-collab .record-ref {
   font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563;
-  background: #F4F5F7; border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px;
+  background: var(--sunken); border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px;
   max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pf-collab .record-ref[data-more="true"] { color: #6B7280; background: transparent; }
+.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
 /* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
 .pf-collab [data-clipped="true"] .markdown-body {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
@@ -1940,66 +1953,66 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .empty-note {
   margin: 18px 4px; padding: 14px; text-align: center;
   font-size: 11.5px; color: var(--ink-sub);
-  border: 1px dashed var(--border-2); border-radius: 9px; background: #FCFCFD;
+  border: 1px dashed var(--border-2); border-radius: 9px; background: var(--paper);
 }
 
 /* ---------- blocks ---------- */
-.pf-collab .checklist { list-style: none; margin: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+.pf-collab .checklist { list-style: none; margin: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .pf-collab .check-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 7px; align-items: center; padding: 3px 0; }
 .pf-collab .cbox {
   display: grid; place-items: center; width: 11px; height: 11px;
-  border: 1px solid #C6CDD9; border-radius: 3px; color: #fff; background: #fff;
+  border: 1px solid var(--rule-2); border-radius: 3px; color: var(--surface); background: var(--surface);
 }
 .pf-collab .cbox[data-check="done"] { background: var(--accent); border-color: var(--accent); }
 .pf-collab .cbox[data-check="current"] { border-color: var(--accent); background: var(--accent-soft); }
 .pf-collab .cbox[data-check="current"] i { width: 4px; height: 4px; border-radius: 1px; background: var(--accent); }
 .pf-collab .check-label { font-size: 11.5px; color: var(--ink-2); }
 .pf-collab .check-row[data-check="done"] .check-label { color: var(--ink-sub); text-decoration: line-through; }
-.pf-collab .check-own { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+.pf-collab .check-own { font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .04em; }
 
-.pf-collab .code { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #FCFCFD; }
+.pf-collab .code { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--paper); }
 .pf-collab .code-head {
   display: flex; align-items: center; gap: 8px;
-  padding: 5px 9px; background: #F7F8FA; border-bottom: 1px solid var(--border);
+  padding: 5px 9px; background: var(--sunken-2); border-bottom: 1px solid var(--border);
 }
 .pf-collab .code-file { font: 9.5px/1.3 "JetBrains Mono", monospace; color: var(--ink-2); }
-.pf-collab .code-lang { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; text-transform: uppercase; }
+.pf-collab .code-lang { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); text-transform: uppercase; }
 .pf-collab .code-body { margin: 0; padding: 6px 0; overflow-x: auto; }
 .pf-collab .cl { display: grid; grid-template-columns: 24px 10px minmax(0, 1fr); font-size: 10.8px; line-height: 1.72; }
-.pf-collab .ln { color: #A6AEBB; text-align: right; padding-right: 6px; user-select: none; }
-.pf-collab .sign { color: #A6AEBB; }
-.pf-collab .cl[data-k="add"] .sign { color: #15803D; }
-.pf-collab .cl[data-k="del"] .sign { color: #B42318; }
-.pf-collab .cl[data-k="add"] .src { color: #14663A; }
-.pf-collab .cl[data-k="del"] .src { color: #8A2A22; }
+.pf-collab .ln { color: var(--ink-dim); text-align: right; padding-right: 6px; user-select: none; }
+.pf-collab .sign { color: var(--ink-dim); }
+.pf-collab .cl[data-k="add"] .sign { color: var(--ok-ink); }
+.pf-collab .cl[data-k="del"] .sign { color: var(--danger-ink); }
+.pf-collab .cl[data-k="add"] .src { color: var(--ok-ink-deep); }
+.pf-collab .cl[data-k="del"] .src { color: var(--danger-ink-deep); }
 .pf-collab .src { white-space: pre; color: var(--ink-2); padding-right: 10px; }
 
-.pf-collab .term { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #FCFCFD; }
+.pf-collab .term { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--paper); }
 .pf-collab .term-head {
   display: flex; align-items: center; gap: 8px; padding: 5px 9px;
-  background: #F7F8FA; border-bottom: 1px solid var(--border);
+  background: var(--sunken-2); border-bottom: 1px solid var(--border);
 }
 .pf-collab .term-cmd { font: 9.5px/1.3 "JetBrains Mono", monospace; color: var(--ink-2); }
-.pf-collab .term-exit { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+.pf-collab .term-exit { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 5px; }
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
-.pf-collab .seg-count { margin-left: 4px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 4px; }
+.pf-collab .seg-count { margin-left: 4px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 4px; }
 .pf-collab .term-body { display: flex; flex-direction: column; padding: 6px 9px; }
 .pf-collab .tl { font-size: 10.5px; line-height: 1.72; white-space: pre-wrap; color: var(--ink-mut); }
-.pf-collab .tl[data-k="ok"] { color: #14663A; }
-.pf-collab .tl[data-k="bad"] { color: #8A2A22; }
-.pf-collab .tl[data-k="dim"] { color: #8A93A2; }
+.pf-collab .tl[data-k="ok"] { color: var(--ok-ink-deep); }
+.pf-collab .tl[data-k="bad"] { color: var(--danger-ink-deep); }
+.pf-collab .tl[data-k="dim"] { color: var(--ink-mono); }
 
 .pf-collab .tool {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px;
-  background: #FCFCFD;
+  background: var(--paper);
 }
 .pf-collab .tool-glyph { color: var(--accent); font-size: 9px; }
 .pf-collab .tool-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink); }
 .pf-collab .tool-args { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
 .pf-collab .tool-res { margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px; }
-.pf-collab .tool-res[data-ok="true"] { color: #14663A; background: #E9F6EE; }
-.pf-collab .tool-res[data-ok="false"] { color: #8A2A22; background: #FCEBEA; }
+.pf-collab .tool-res[data-ok="true"] { color: var(--ok-ink-deep); background: var(--ok-bg); }
+.pf-collab .tool-res[data-ok="false"] { color: var(--danger-ink-deep); background: #FCEBEA; }
 
 .pf-collab .note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2); padding: 6px 9px; border-radius: 7px; background: var(--sunken); }
 /* 面板里的正文沿用主对话的 14px/1.68，只把边距收紧一点（列更窄）。 */
@@ -2026,16 +2039,16 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .msg-text .markdown-body ol { margin: 5px 0; padding-left: 18px; }
 .pf-collab .note .markdown-body > :first-child,
 .pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
-.pf-collab .note[data-tone="blocked"] { color: #8A4008; background: #FDF3E7; border: 1px solid #F3DFC6; }
-.pf-collab .note[data-tone="ok"] { color: #14663A; background: #EDF7F0; border: 1px solid #D8ECDF; }
+.pf-collab .note[data-tone="blocked"] { color: var(--warn-ink); background: #FDF3E7; border: 1px solid var(--warn-border); }
+.pf-collab .note[data-tone="ok"] { color: var(--ok-ink-deep); background: #EDF7F0; border: 1px solid var(--ok-line); }
 
 /* recruit decision card */
 .pf-collab .rcruit {
-  border: 1px solid #DDE1FB; border-radius: 9px; background: #FBFCFF;
+  border: 1px solid var(--accent-line); border-radius: 9px; background: #FBFCFF;
   padding: 7px 9px;
 }
-.pf-collab .rcruit[data-decision="approved"] { border-color: #D8ECDF; background: #F8FCF9; }
-.pf-collab .rcruit[data-decision="rejected"] { border-color: var(--border); background: #FAFAFB; }
+.pf-collab .rcruit[data-decision="approved"] { border-color: var(--ok-line); background: #F8FCF9; }
+.pf-collab .rcruit[data-decision="rejected"] { border-color: var(--border); background: var(--paper-2); }
 .pf-collab .rc-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pf-collab .rc-glyph {
   display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px;
@@ -2043,8 +2056,8 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .rc-id { font: 10.5px/1 "JetBrains Mono", monospace; color: var(--ink); }
 .pf-collab .rc-role { font-size: 10px; color: var(--ink-sub); }
-.pf-collab .rc-chip { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px; color: #8A4008; background: #FDF1E3; }
-.pf-collab .rc-chip[data-decision="approved"] { color: #14663A; background: #E9F6EE; }
+.pf-collab .rc-chip { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px; color: var(--warn-ink); background: var(--warn-bg); }
+.pf-collab .rc-chip[data-decision="approved"] { color: var(--ok-ink-deep); background: var(--ok-bg); }
 .pf-collab .rc-chip[data-decision="rejected"] { color: var(--ink-sub); background: var(--sunken); }
 .pf-collab .rc-reason { margin: 5px 0 0; font-size: 10.5px; color: var(--ink-mut); }
 .pf-collab .rc-reason code { font-size: 10px; background: var(--sunken); padding: 1px 4px; border-radius: 3px; }
@@ -2056,22 +2069,22 @@ html[data-window-hidden="true"] *::after {
   padding: 2px 5px; border-radius: 4px; color: var(--ink-sub); background: var(--sunken);
   border: 1px solid var(--border);
 }
-.pf-collab .record-kind[data-kind="release"] { color: #8A4008; background: #FDF1E3; border-color: #F3DFC6; }
-.pf-collab .record-kind[data-kind="recall"] { color: #1B44A8; background: #EAF0FE; border-color: #D8E3FB; }
+.pf-collab .record-kind[data-kind="release"] { color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border); }
+.pf-collab .record-kind[data-kind="recall"] { color: var(--info-ink); background: var(--info-bg); border-color: #D8E3FB; }
 .pf-collab .record-text { font: 9.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-mut); }
 .pf-collab .record-undo {
-  border: 1px solid var(--border-2); background: #fff; cursor: pointer;
+  border: 1px solid var(--border-2); background: var(--surface); cursor: pointer;
   font: 9px/1 Inter, sans-serif; color: var(--ink-2);
   padding: 2px 6px; border-radius: 5px;
 }
 .pf-collab .record-undo:hover { border-color: var(--accent); color: var(--accent); }
 .pf-collab .record-undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .record-done { font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .record-done { font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mono); }
 
 /* ---------- composer ---------- */
-.pf-collab .composer { padding: 8px 12px 10px; background: #fff; border-top: 1px solid var(--border); }
-.pf-collab .composer-box { border: 1px solid var(--border-2); border-radius: 10px; background: #fff; box-shadow: var(--shadow-card); }
-.pf-collab .composer-box:focus-within { border-color: #C3C8F7; box-shadow: 0 0 0 3px rgba(79,70,229,.10); }
+.pf-collab .composer { padding: 8px 12px 10px; background: var(--surface); border-top: 1px solid var(--border); }
+.pf-collab .composer-box { border: 1px solid var(--border-2); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-card); }
+.pf-collab .composer-box:focus-within { border-color: var(--accent-focus); box-shadow: 0 0 0 3px rgba(79,70,229,.10); }
 .pf-collab .composer textarea {
   display: block; width: 100%; border: 0; resize: none; background: transparent;
   padding: 8px 10px 4px; font: inherit; font-size: 12.5px; color: var(--ink);
@@ -2079,20 +2092,20 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .composer textarea::placeholder { color: #96A0B0; }
 .pf-collab .composer-row { display: flex; align-items: center; gap: 8px; padding: 0 8px 7px; }
-.pf-collab .composer-hint { font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .composer-hint { font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mono); }
 .pf-collab .btn-send {
   margin-left: auto; border: 1px solid var(--accent); background: var(--accent);
-  color: #fff; font: 10.5px/1 Inter, sans-serif; padding: 5px 11px;
+  color: var(--surface); font: 10.5px/1 Inter, sans-serif; padding: 5px 11px;
   border-radius: 6px; cursor: pointer;
 }
-.pf-collab .btn-send:disabled { background: #E6E8EE; border-color: #E0E3EA; color: #9AA3B0; cursor: not-allowed; }
+.pf-collab .btn-send:disabled { background: #E6E8EE; border-color: #E0E3EA; color: var(--ink-faint); cursor: not-allowed; }
 .pf-collab .btn-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- board ---------- */
 .pf-collab .board { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); }
 .pf-collab .board-head {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 9px 12px 8px; background: #fff; border-bottom: 1px solid var(--border);
+  padding: 9px 12px 8px; background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .pf-collab .board-title-wrap { min-width: 0; }
 .pf-collab .board-title { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; }
@@ -2102,12 +2115,12 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .legend-item i { width: 5px; height: 5px; border-radius: 50%; }
 .pf-collab .sim {
   display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid var(--border); background: #fff; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
   font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2);
   padding: 4px 7px; cursor: pointer;
 }
-.pf-collab .sim i { width: 5px; height: 5px; border-radius: 50%; background: #9AA3B0; }
-.pf-collab .sim i[data-live="true"] { background: #15803D; }
+.pf-collab .sim i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
+.pf-collab .sim i[data-live="true"] { background: var(--ok-ink); }
 .pf-collab .sim:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .pf-collab .board-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px 12px 12px; scrollbar-width: thin; }
@@ -2116,28 +2129,28 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .recruit-bar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 6px 8px; margin-bottom: 8px;
-  background: #fff; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
   box-shadow: var(--shadow-card);
 }
 .pf-collab .rb-sig { display: inline-flex; align-items: center; gap: 4px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
-.pf-collab .rb-sig i { width: 5px; height: 5px; border-radius: 50%; background: #C6CDD9; }
-.pf-collab .rb-sig[data-over="true"] { color: #8A4008; }
-.pf-collab .rb-sig[data-over="true"] i { background: #B45309; }
-.pf-collab .rb-flag { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+.pf-collab .rb-sig i { width: 5px; height: 5px; border-radius: 50%; background: var(--rule-2); }
+.pf-collab .rb-sig[data-over="true"] { color: var(--warn-ink); }
+.pf-collab .rb-sig[data-over="true"] i { background: var(--amber-ink); }
+.pf-collab .rb-flag { font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 5px; }
 .pf-collab .rb-occ { font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
 .pf-collab .rb-go {
-  border: 1px solid var(--border-2); background: #fff; color: var(--ink);
+  border: 1px solid var(--border-2); background: var(--surface); color: var(--ink);
   font: 10px/1 Inter, sans-serif; padding: 4px 8px; border-radius: 6px; cursor: pointer;
 }
 .pf-collab .rb-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.pf-collab .rb-go:disabled { color: #A6AEBB; background: #FAFAFB; cursor: not-allowed; }
+.pf-collab .rb-go:disabled { color: var(--ink-dim); background: var(--paper-2); cursor: not-allowed; }
 .pf-collab .rb-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .rb-note { flex-basis: 100%; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A4008; display: flex; align-items: center; gap: 8px; }
+.pf-collab .rb-note { flex-basis: 100%; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--warn-ink); display: flex; align-items: center; gap: 8px; }
 .pf-collab .rb-free {
-  border: 1px solid #F3DFC6; background: #FDF1E3; color: #8A4008;
+  border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn-ink);
   font: 9px/1 Inter, sans-serif; padding: 2px 6px; border-radius: 5px; cursor: pointer;
 }
-.pf-collab .rb-free:focus-visible { outline: 2px solid #B45309; outline-offset: 1px; }
+.pf-collab .rb-free:focus-visible { outline: 2px solid var(--amber-ink); outline-offset: 1px; }
 
 /* flow */
 .pf-collab .flow { padding-bottom: 4px; }
@@ -2165,7 +2178,7 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .tick {
   position: absolute; left: -35px; top: 50%; margin-top: -3px;
   width: 6px; height: 6px; border-radius: 50%;
-  background: #fff; border: 1px solid var(--rail);
+  background: var(--surface); border: 1px solid var(--rail);
   box-shadow: 0 0 0 2px var(--canvas);
 }
 .pf-collab .tap-label {
@@ -2175,8 +2188,8 @@ html[data-window-hidden="true"] *::after {
   opacity: 0; transition: opacity .14s ease; pointer-events: none;
 }
 .pf-collab .slot[data-hot="true"] .tap-label { opacity: 1; }
-.pf-collab .slot[data-hot="true"]::before, .pf-collab .slot[data-hot="true"]::after { opacity: .95; background: #8A93A2; }
-.pf-collab .slot[data-hot="true"] .tick { border-color: #8A93A2; }
+.pf-collab .slot[data-hot="true"]::before, .pf-collab .slot[data-hot="true"]::after { opacity: .95; background: var(--ink-mono); }
+.pf-collab .slot[data-hot="true"] .tick { border-color: var(--ink-mono); }
 
 .pf-collab .stem {
   position: absolute; left: -10px; top: 50%; bottom: -8px; width: 1px;
@@ -2191,14 +2204,14 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .kids .tap-label { display: none; }
 /* 边标签平时让位给卡片；只有卡住的那条支线自己冒出来，标橙 —— 一眼看见谁被挡住。 */
 .pf-collab .kids .slot[data-state="blocked"] .tap-label {
-  display: block; opacity: 1; color: #8A4008; background: #FDF1E3; border-color: #F3DFC6;
+  display: block; opacity: 1; color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border);
 }
 .pf-collab .slot[data-state="blocked"] .tick { border-color: #E5A96B; }
 
 .pf-collab .bus-end {
   display: flex; align-items: center; gap: 6px;
   margin: 10px 0 0 54px; padding-left: 0;
-  font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2;
+  font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mono);
 }
 .pf-collab .bus-end-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--rail); }
 
@@ -2206,19 +2219,19 @@ html[data-window-hidden="true"] *::after {
   margin: 10px 0 0; padding-top: 8px;
   border-top: 1px dashed var(--border-2);
 }
-.pf-collab .archived-cap { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+.pf-collab .archived-cap { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .04em; }
 .pf-collab .arow {
   display: flex; align-items: center; gap: 6px; width: 100%;
   padding: 5px 8px; margin-bottom: 4px;
-  background: #FCFCFD; border: 1px dashed var(--border-2); border-radius: 7px;
+  background: var(--paper); border: 1px dashed var(--border-2); border-radius: 7px;
   cursor: pointer; text-align: left;
 }
-.pf-collab .arow:hover { border-color: #C6CDD9; background: #fff; }
+.pf-collab .arow:hover { border-color: var(--rule-2); background: var(--surface); }
 .pf-collab .arow:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .arow-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2); }
 .pf-collab .arow-meta { font-size: 10px; color: var(--ink-sub); }
-.pf-collab .arow-tag { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
-.pf-collab .arow-go { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #A6AEBB; }
+.pf-collab .arow-tag { font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 5px; }
+.pf-collab .arow-go { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-dim); }
 
 /* avatar zoom — double click is the shortcut, the drawer button is the door */
 .pf-collab .avz { display: inline-flex; flex: none; cursor: zoom-in; border-radius: inherit; }
@@ -2234,7 +2247,7 @@ html[data-window-hidden="true"] *::after {
 @keyframes zIn { from { opacity: 0; } to { opacity: 1; } }
 .pf-collab .zbox {
   width: min(320px, 92vw);
-  background: #fff; border: 1px solid var(--border-2); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: 12px;
   box-shadow: 0 18px 48px -20px rgba(16, 24, 40, .5);
   padding: 11px 14px 10px;
 }
@@ -2260,17 +2273,17 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .z-meta { display: flex; flex-direction: column; gap: 3px; margin: 0; }
 .pf-collab .z-row { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 8px; align-items: center; }
-.pf-collab .z-row dt { margin: 0; font: 8.5px/1.4 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+.pf-collab .z-row dt { margin: 0; font: 8.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .04em; }
 .pf-collab .z-row dd { margin: 0; font-size: 10.5px; color: var(--ink-2); display: flex; align-items: center; gap: 5px; }
 .pf-collab .z-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .pf-collab .z-foot {
   margin: 9px 0 0; padding-top: 8px; border-top: 1px solid var(--border);
-  font: 8.5px/1.5 "JetBrains Mono", monospace; color: #A6AEBB;
+  font: 8.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-dim);
 }
 .pf-collab .z-foot kbd {
   font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-2);
   border: 1px solid var(--border-2); border-bottom-width: 2px; border-radius: 4px;
-  padding: 1px 4px; background: #fff;
+  padding: 1px 4px; background: var(--surface);
 }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab .zscrim { animation: none; }
@@ -2283,58 +2296,58 @@ html[data-window-hidden="true"] *::after {
   color: #7C8697; background: var(--sunken); border: 1px solid var(--border);
   padding: 1px 4px; border-radius: 4px;
 }
-.pf-collab .node-caps[data-warn="true"] { color: #8A4008; background: #FDF1E3; border-color: #F0DCC2; }
+.pf-collab .node-caps[data-warn="true"] { color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-line); }
 .pf-collab .cap-groups { display: flex; flex-direction: column; gap: 7px; }
 .pf-collab .cap-group-label {
   margin: 0 0 4px; font: 8px/1 "JetBrains Mono", monospace;
-  color: #A6AEBB; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--ink-dim); letter-spacing: .06em; text-transform: uppercase;
 }
 .pf-collab .cap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .pf-collab .cap {
   display: flex; align-items: center; gap: 6px;
   padding: 4px 6px; border-radius: 6px;
-  background: #FCFCFD; border: 1px solid var(--border);
+  background: var(--paper); border: 1px solid var(--border);
 }
 .pf-collab .cap[data-state="gated"], .pf-collab .cap[data-state="revoked"], .pf-collab .cap[data-state="suspended"] { background: var(--sunken); }
-.pf-collab .cap-glyph { flex: none; width: 10px; text-align: center; font-size: 9px; color: #A6AEBB; }
+.pf-collab .cap-glyph { flex: none; width: 10px; text-align: center; font-size: 9px; color: var(--ink-dim); }
 .pf-collab .cap[data-state="on"] .cap-glyph { color: var(--accent); }
-.pf-collab .cap[data-state="gated"] .cap-glyph { color: #B45309; }
+.pf-collab .cap[data-state="gated"] .cap-glyph { color: var(--amber-ink); }
 .pf-collab .cap-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .pf-collab .cap-id {
   font: 9.5px/1.25 "JetBrains Mono", monospace; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pf-collab .cap-sub {
-  font: 8px/1.3 "JetBrains Mono", monospace; color: #A6AEBB;
+  font: 8px/1.3 "JetBrains Mono", monospace; color: var(--ink-dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pf-collab .cap-calls { flex: none; font: 8px/1 "JetBrains Mono", monospace; color: #98A1AE; }
 .pf-collab .cap-btn {
   flex: none; cursor: pointer; font: 9px/1 Inter, sans-serif;
-  color: var(--ink-2); background: #fff; border: 1px solid var(--border-2);
+  color: var(--ink-2); background: var(--surface); border: 1px solid var(--border-2);
   padding: 3px 6px; border-radius: 5px;
 }
-.pf-collab .cap-btn[aria-pressed="true"] { color: #1B44A8; background: #EAF0FE; border-color: #C9D8FB; }
-.pf-collab .cap-btn:disabled { cursor: default; color: #A6AEBB; background: var(--sunken); border-color: var(--border); }
+.pf-collab .cap-btn[aria-pressed="true"] { color: var(--info-ink); background: var(--info-bg); border-color: #C9D8FB; }
+.pf-collab .cap-btn:disabled { cursor: default; color: var(--ink-dim); background: var(--sunken); border-color: var(--border); }
 .pf-collab .cap-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .cap-x {
   flex: none; cursor: pointer; font-size: 9px; line-height: 1;
-  color: #A6AEBB; background: transparent; border: 0; padding: 3px 4px; border-radius: 4px;
+  color: var(--ink-dim); background: transparent; border: 0; padding: 3px 4px; border-radius: 4px;
 }
-.pf-collab .cap-x:hover { color: #B42318; background: #FDECEA; }
+.pf-collab .cap-x:hover { color: var(--danger-ink); background: var(--danger-bg); }
 .pf-collab .cap-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .cap-empty { margin: 0; font-size: 9.5px; color: #A6AEBB; }
+.pf-collab .cap-empty { margin: 0; font-size: 9.5px; color: var(--ink-dim); }
 .pf-collab .cap-pool { margin-top: 7px; }
 .pf-collab .cap-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .pf-collab .cap-chip {
   display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
   font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-2);
-  background: #fff; border: 1px dashed var(--border-2); border-radius: 5px;
+  background: var(--surface); border: 1px dashed var(--border-2); border-radius: 5px;
   padding: 4px 6px;
 }
-.pf-collab .cap-chip:hover { color: var(--accent); border-color: var(--accent); background: #EEF0FE; }
+.pf-collab .cap-chip:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .pf-collab .cap-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .cap-chip-kind { font-size: 7.5px; color: #A6AEBB; letter-spacing: .04em; }
+.pf-collab .cap-chip-kind { font-size: 7.5px; color: var(--ink-dim); letter-spacing: .04em; }
 
 /* node card */
 .pf-collab .node {
@@ -2354,8 +2367,8 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .node:hover { border-color: var(--border-2); box-shadow: var(--shadow-sel); }
 .pf-collab .node:focus-visible { outline: none; box-shadow: var(--shadow-sel), 0 0 0 3px rgba(79,70,229,.16); }
-.pf-collab .node[data-selected="true"] { border-color: #C3C8F7; box-shadow: var(--shadow-sel), 0 0 0 3px rgba(79,70,229,.10); }
-.pf-collab .node[data-pending="true"] { border-style: dashed; background: #FCFCFD; }
+.pf-collab .node[data-selected="true"] { border-color: var(--accent-focus); box-shadow: var(--shadow-sel), 0 0 0 3px rgba(79,70,229,.10); }
+.pf-collab .node[data-pending="true"] { border-style: dashed; background: var(--paper); }
 .pf-collab .node[data-variant="director"] {
   grid-template-areas: "av text meta" "av hop hop" "grid grid grid";
   padding: calc(var(--d) * 9px) calc(var(--d) * 10px);
@@ -2364,7 +2377,7 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .node-dot {
   position: absolute; right: -1px; bottom: -1px;
   width: 7px; height: 7px; border-radius: 50%;
-  border: 1.5px solid #fff;
+  border: 1.5px solid var(--surface);
 }
 .pf-collab .node-text { grid-area: text; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .pf-collab .node-line { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
@@ -2374,9 +2387,9 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .node-chip {
   font: 8.5px/1 "JetBrains Mono", monospace; letter-spacing: .02em;
-  color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 4px;
+  color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 4px;
 }
-.pf-collab .node-chip[data-tone="recall"] { color: #1B44A8; background: #EAF0FE; }
+.pf-collab .node-chip[data-tone="recall"] { color: var(--info-ink); background: var(--info-bg); }
 .pf-collab .node-role {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 10px; color: var(--ink-sub);
@@ -2387,14 +2400,14 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .node-meta { grid-area: meta; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 56px; }
 .pf-collab .node-pct { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2); white-space: nowrap; }
-.pf-collab .node-pct-none { color: #A6AEBB; }
+.pf-collab .node-pct-none { color: var(--ink-dim); }
 .pf-collab .meter { display: block; width: 42px; height: 3px; border-radius: 2px; background: #EDEFF3; overflow: hidden; }
 .pf-collab .meter-wide { width: 96px; }
 .pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transition: width .32s ease; }
 .pf-collab .node-status { font: 8.5px/1 "JetBrains Mono", monospace; white-space: nowrap; letter-spacing: -.01em; }
 .pf-collab .hop {
   grid-area: hop; margin-top: 2px;
-  font: 8.5px/1.5 "JetBrains Mono", monospace; color: #8A93A2;
+  font: 8.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-mono);
   letter-spacing: .02em;
 }
 .pf-collab .dir-grid {
@@ -2412,8 +2425,8 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .board-foot {
   display: flex; align-items: center; gap: 8px;
   height: 30px; padding: 0 12px;
-  background: #fff; border-top: 1px solid var(--border);
-  font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2;
+  background: var(--surface); border-top: 1px solid var(--border);
+  font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mono);
 }
 .pf-collab .foot-keys { display: inline-flex; align-items: center; gap: 3px; }
 .pf-collab kbd {
@@ -2431,7 +2444,7 @@ html[data-window-hidden="true"] *::after {
   position: absolute; top: 0; right: 0; bottom: 0;
   width: min(366px, 94%);
   display: flex; flex-direction: column;
-  background: #fff; border-left: 1px solid var(--border);
+  background: var(--surface); border-left: 1px solid var(--border);
   box-shadow: var(--shadow-drawer); z-index: 6;
   animation: drIn .18s ease-out;
 }
@@ -2449,7 +2462,7 @@ html[data-window-hidden="true"] *::after {
   position: absolute; right: -3px; bottom: -3px;
   width: 16px; height: 16px; display: grid; place-items: center;
   border: 1px solid var(--border-2); border-radius: 50%;
-  background: #fff; color: var(--ink-2); cursor: pointer;
+  background: var(--surface); color: var(--ink-2); cursor: pointer;
   box-shadow: var(--shadow-card); padding: 0;
 }
 .pf-collab .dr-av-btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -2470,12 +2483,12 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .dr-body { flex: 1; min-height: 96px; overflow-y: auto; padding: 10px 12px 12px; scrollbar-width: thin; }
 .pf-collab .dr-grid { display: flex; flex-direction: column; gap: 6px; }
 .pf-collab .dr-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: center; }
-.pf-collab .dr-k { font: 9px/1.4 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .03em; }
+.pf-collab .dr-k { font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .03em; }
 .pf-collab .dr-v { font-size: 11px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .pf-collab .dr-v.mono { font: 10px/1.4 "JetBrains Mono", monospace; }
 .pf-collab .dr-pct { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
 .pf-collab .dr-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-.pf-collab .dr-label { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; text-transform: uppercase; }
+.pf-collab .dr-label { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .04em; text-transform: uppercase; }
 .pf-collab .dr-lineage { margin: 0; font: 9.5px/1.6 "JetBrains Mono", monospace; color: var(--ink-mut); }
 .pf-collab .dr-log {
   margin: 0; padding: 6px 8px; border-radius: 7px;
@@ -2483,67 +2496,67 @@ html[data-window-hidden="true"] *::after {
   font: 10px/1.6 "JetBrains Mono", monospace; color: var(--ink-2);
 }
 .pf-collab .dr-edges { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pf-collab .dr-empty { font-size: 10.5px; color: #8A93A2; }
+.pf-collab .dr-empty { font-size: 10.5px; color: var(--ink-mono); }
 .pf-collab .dr-edge { display: flex; align-items: center; gap: 6px; }
 .pf-collab .dr-edge-path { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2); }
-.pf-collab .dr-edge-label { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .dr-edge-label { font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); }
 .pf-collab .dr-edge-state {
   margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace;
   padding: 2px 5px; border-radius: 4px; color: var(--ink-sub); background: var(--sunken);
 }
-.pf-collab .dr-edge-state[data-state="blocked"] { color: #8A4008; background: #FDF1E3; }
-.pf-collab .dr-edge-state[data-state="active"] { color: #1B44A8; background: #EAF0FE; }
-.pf-collab .dr-edge-state[data-state="pending"] { color: #8A4008; background: #FDF1E3; }
-.pf-collab .dr-foot { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); background: #FCFCFD; flex-wrap: wrap; }
+.pf-collab .dr-edge-state[data-state="blocked"] { color: var(--warn-ink); background: var(--warn-bg); }
+.pf-collab .dr-edge-state[data-state="active"] { color: var(--info-ink); background: var(--info-bg); }
+.pf-collab .dr-edge-state[data-state="pending"] { color: var(--warn-ink); background: var(--warn-bg); }
+.pf-collab .dr-foot { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--paper); flex-wrap: wrap; }
 .pf-collab .btn-primary {
-  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--surface);
   font: 10.5px/1 Inter, sans-serif; padding: 6px 10px; border-radius: 6px; cursor: pointer;
 }
 .pf-collab .btn-primary:hover { background: #443BD4; }
 .pf-collab .btn-ghost {
-  border: 1px solid var(--border-2); background: #fff; color: var(--ink-2);
+  border: 1px solid var(--border-2); background: var(--surface); color: var(--ink-2);
   font: 10.5px/1 Inter, sans-serif; padding: 6px 10px; border-radius: 6px; cursor: pointer;
 }
-.pf-collab .btn-ghost:hover { border-color: #C6CDD9; color: var(--ink); }
+.pf-collab .btn-ghost:hover { border-color: var(--rule-2); color: var(--ink); }
 .pf-collab .btn-primary:focus-visible, .pf-collab .btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pf-collab .btn-xs { padding: 4px 8px; font-size: 10px; }
 
 /* picker */
 .pf-collab .picker {
   padding: 9px 12px 10px; border-bottom: 1px solid var(--border);
-  background: #FBFBFD;
+  background: var(--canvas);
   flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
 }
 .pf-collab .pk-head { display: flex; align-items: baseline; gap: 6px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
-.pf-collab .pk-note { margin-left: auto; color: #A6AEBB; }
+.pf-collab .pk-note { margin-left: auto; color: var(--ink-dim); }
 .pf-collab .pk-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 6px; }
 .pf-collab .pk-item {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 3px 2px; min-width: 0;
   border: 1px solid transparent; border-radius: 7px; background: transparent; cursor: pointer;
 }
-.pf-collab .pk-item:hover { border-color: var(--border-2); background: #fff; }
-.pf-collab .pk-item[aria-pressed="true"] { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 2px rgba(79,70,229,.12); }
+.pf-collab .pk-item:hover { border-color: var(--border-2); background: var(--surface); }
+.pf-collab .pk-item[aria-pressed="true"] { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 2px rgba(79,70,229,.12); }
 .pf-collab .pk-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .pk-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .pf-collab .pk-upload {
-  border: 1px solid var(--border-2); background: #fff; border-radius: 6px;
+  border: 1px solid var(--border-2); background: var(--surface); border-radius: 6px;
   font: 10px/1 Inter, sans-serif; color: var(--ink-2);
   padding: 5px 9px; cursor: pointer; position: relative; overflow: hidden;
 }
 .pf-collab .pk-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .pk-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .pf-collab .pk-reset {
-  border: 1px solid var(--border); background: #fff; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
   font: 10px/1 Inter, sans-serif; color: var(--ink-mut);
   padding: 5px 9px; cursor: pointer;
 }
 .pf-collab .pk-reset:hover { color: var(--ink); border-color: var(--border-2); }
 .pf-collab .pk-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .pk-hint { margin: 7px 0 0; font: 8.5px/1.5 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .pk-hint { margin: 7px 0 0; font: 8.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-mono); }
 .pf-collab .pk-motion { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
 .pf-collab .pk-motion .seg { margin-left: auto; }
-.pf-collab .pk-err { margin: 6px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A2A22; }
+.pf-collab .pk-err { margin: 6px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--danger-ink-deep); }
 
 /* ---------- gate: the lane's explicit terminus ---------- */
 /* Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
@@ -2558,7 +2571,7 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .gate {
   border: 1px dashed var(--border-2); border-radius: 11px;
-  background: #FCFCFD; padding: 9px 10px;
+  background: var(--paper); padding: 9px 10px;
   box-shadow: var(--shadow-card);
 }
 .pf-collab .gate[data-state="blocked"] { border-color: #E7C79B; background: #FEFAF4; }
@@ -2569,61 +2582,61 @@ html[data-window-hidden="true"] *::after {
   border-radius: 4px; background: var(--sunken); color: var(--ink-mut);
   font: 9px/1 "JetBrains Mono", monospace;
 }
-.pf-collab .gate[data-state="blocked"] .gate-glyph { background: #FDF1E3; color: #8A4008; }
-.pf-collab .gate[data-state="open"] .gate-glyph, .pf-collab .gate[data-state="ready"] .gate-glyph { background: #E9F6EE; color: #14663A; }
+.pf-collab .gate[data-state="blocked"] .gate-glyph { background: var(--warn-bg); color: var(--warn-ink); }
+.pf-collab .gate[data-state="open"] .gate-glyph, .pf-collab .gate[data-state="ready"] .gate-glyph { background: var(--ok-bg); color: var(--ok-ink-deep); }
 .pf-collab .gate-title { font-size: 11px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
 .pf-collab .gate-chip {
   margin-left: auto; padding: 2px 5px; border-radius: 4px;
   font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); background: var(--sunken);
 }
-.pf-collab .gate-chip[data-state="blocked"] { color: #8A4008; background: #FDF1E3; }
-.pf-collab .gate-chip[data-state="open"], .pf-collab .gate-chip[data-state="ready"] { color: #14663A; background: #E9F6EE; }
+.pf-collab .gate-chip[data-state="blocked"] { color: var(--warn-ink); background: var(--warn-bg); }
+.pf-collab .gate-chip[data-state="open"], .pf-collab .gate-chip[data-state="ready"] { color: var(--ok-ink-deep); background: var(--ok-bg); }
 .pf-collab .gate-conds {
   display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px;
   margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border);
 }
 .pf-collab .gate-cond { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.pf-collab .gate-cond-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #C6CDD9; }
-.pf-collab .gate-cond[data-state="ok"] .gate-cond-dot { background: #15803D; }
+.pf-collab .gate-cond-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--rule-2); }
+.pf-collab .gate-cond[data-state="ok"] .gate-cond-dot { background: var(--ok-ink); }
 .pf-collab .gate-cond[data-state="wait"] .gate-cond-dot { background: #1D4ED8; }
-.pf-collab .gate-cond[data-state="fail"] .gate-cond-dot { background: #B45309; }
+.pf-collab .gate-cond[data-state="fail"] .gate-cond-dot { background: var(--amber-ink); }
 .pf-collab .gate-cond-label {
   font-size: 9.5px; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pf-collab .gate-cond-val { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut); white-space: nowrap; }
-.pf-collab .gate-cond[data-state="fail"] .gate-cond-val { color: #8A4008; }
+.pf-collab .gate-cond[data-state="fail"] .gate-cond-val { color: var(--warn-ink); }
 .pf-collab .gate-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .pf-collab .gate-note { font: 8.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-mut); }
-.pf-collab .gate-note[data-state="blocked"] { color: #8A4008; }
+.pf-collab .gate-note[data-state="blocked"] { color: var(--warn-ink); }
 .pf-collab .gate-act { margin-left: auto; }
 .pf-collab .gate-go {
-  border: 1px solid var(--border-2); background: #fff; cursor: pointer;
+  border: 1px solid var(--border-2); background: var(--surface); cursor: pointer;
   font: 9.5px/1 Inter, sans-serif; color: var(--ink-2);
   padding: 4px 8px; border-radius: 6px;
 }
 .pf-collab .gate-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.pf-collab .gate-go:disabled { color: #A6AEBB; background: #F7F8FA; cursor: not-allowed; }
+.pf-collab .gate-go:disabled { color: var(--ink-dim); background: var(--sunken-2); cursor: not-allowed; }
 .pf-collab .gate-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab .gate[data-state="open"] .gate-go:not(:disabled), .pf-collab .gate[data-state="ready"] .gate-go:not(:disabled) { border-color: #15803D; color: #14663A; }
+.pf-collab .gate[data-state="open"] .gate-go:not(:disabled), .pf-collab .gate[data-state="ready"] .gate-go:not(:disabled) { border-color: var(--ok-ink); color: var(--ok-ink-deep); }
 
 /* ---------- card micro-furniture ---------- */
-.pf-collab .dir-glyph { flex: none; width: 9px; height: 9px; border-radius: 2px; border: 1px solid var(--border-2); background: #fff; }
-.pf-collab .dir-glyph[data-state="done"] { border-color: #15803D; background: #15803D; box-shadow: inset 0 0 0 2.5px #fff; }
+.pf-collab .dir-glyph { flex: none; width: 9px; height: 9px; border-radius: 2px; border: 1px solid var(--border-2); background: var(--surface); }
+.pf-collab .dir-glyph[data-state="done"] { border-color: var(--ok-ink); background: var(--ok-ink); box-shadow: inset 0 0 0 2.5px var(--surface); }
 /* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
    ring: same size, no fill, so done and in-progress never look alike. */
-.pf-collab .dir-glyph[data-state="now"] { border-color: var(--accent); background: #EEF0FE; box-shadow: inset 0 0 0 2px #fff; }
+.pf-collab .dir-glyph[data-state="now"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--surface); }
 .pf-collab .node-pct[data-wide="true"] { color: var(--ink-sub); }
-.pf-collab .hop-time { margin-left: 6px; color: #A6AEBB; }
+.pf-collab .hop-time { margin-left: 6px; color: var(--ink-dim); }
 .pf-collab .board-sub {
   margin: 2px 0 0; font: 8.5px/1.4 "JetBrains Mono", monospace;
   color: var(--ink-mut); letter-spacing: .02em;
 }
-.pf-collab .board-sub[data-over="true"] { color: #8A4008; }
+.pf-collab .board-sub[data-over="true"] { color: var(--warn-ink); }
 .pf-collab .board-flag {
   display: inline-flex; align-items: center; gap: 3px;
   margin-left: 6px; padding: 1px 4px; border-radius: 4px;
-  background: #FDF1E3; color: #8A4008; font: 8.5px/1.3 "JetBrains Mono", monospace;
+  background: var(--warn-bg); color: var(--warn-ink); font: 8.5px/1.3 "JetBrains Mono", monospace;
 }
 
 /* ---------- drawer delivery list ---------- */
@@ -2644,10 +2657,10 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .dr-task[data-check="done"] .dr-task-label { color: var(--ink-mut); text-decoration: line-through; }
 .pf-collab .dr-task[data-check="current"] .dr-task-label { color: var(--ink); font-weight: 500; }
-.pf-collab .dr-task-own { flex: none; font: 8.5px/1 "JetBrains Mono", monospace; color: #A6AEBB; }
+.pf-collab .dr-task-own { flex: none; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-dim); }
 .pf-collab .dr-task-lock {
   flex: none; padding: 1px 4px; border-radius: 3px;
-  background: #FDF1E3; color: #8A4008; font: 8px/1.3 "JetBrains Mono", monospace;
+  background: var(--warn-bg); color: var(--warn-ink); font: 8px/1.3 "JetBrains Mono", monospace;
 }
 
 /* ---------- avatar picker: named models ---------- */
