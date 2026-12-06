@@ -38,20 +38,6 @@ const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   user: "collab.role.user",
 };
 
-/** 菜单主区：真正日常会用的三个。 */
-const KIND_PRIMARY = ["note", "artifact", "answer"] as const;
-/** 次区：认领/提问 基本是 Agent 自己写的；人手动「提问」会直接给 gate 加一笔未决。 */
-const KIND_SECONDARY = ["question", "claim"] as const;
-
-/** 每种类型对 gate 的后果 —— 选了就写在输入框顶上，别让人靠猜。 */
-const EFFECT_KEY: Partial<Record<BoardKind, TranslationKey>> = {
-  note: "collab.composer.effect.note",
-  claim: "collab.composer.effect.claim",
-  question: "collab.composer.effect.question",
-  answer: "collab.composer.effect.answer",
-  artifact: "collab.composer.effect.artifact",
-};
-
 const KIND_KEY: Record<BoardKind, TranslationKey> = {
   note: "collab.kind.note",
   claim: "collab.kind.claim",
@@ -298,13 +284,6 @@ export function TaskThread({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardKind>("note");
-  const kindRef = useRef<HTMLDetailsElement | null>(null);
-  /** note 是常态，不值得占一条提示。 */
-  const effect = kind === "note" ? null : (EFFECT_KEY[kind] ?? null);
-  const pickKind = (next: BoardKind) => {
-    setKind(next);
-    if (kindRef.current) kindRef.current.open = false;
-  };
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
@@ -368,9 +347,6 @@ export function TaskThread({
     if (!value || posting) return;
     onPost(value, kind);
     setText("");
-    /* 提完就回到 note：否则「提问」会粘在输入框上，下一条顺手的记录
-       又给 gate 加了一笔未决。 */
-    setKind("note");
   };
 
   return (
@@ -507,60 +483,6 @@ export function TaskThread({
         }}
       >
         <div className="composer-box">
-          {/* 类型收成左上角一颗 chip：平时的输入就是「记录」，不必先选模式；
-              只有 产物 / 答复 / 提问 / 认领 才需要点开挑。 */}
-          <div className="composer-head">
-            <details
-              className="kind-pick"
-              ref={kindRef}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && kindRef.current?.open) {
-                  kindRef.current.open = false;
-                  event.stopPropagation();
-                }
-              }}
-            >
-              <summary className="kind-chip" title={t("collab.composer.kindLabel")}>
-                <i aria-hidden="true" data-kind={kind} />
-                {t(KIND_KEY[kind])}
-                <span className="kind-caret" aria-hidden="true">
-                  ▾
-                </span>
-              </summary>
-              <div className="kind-menu" role="group" aria-label={t("collab.composer.kindLabel")}>
-                {KIND_PRIMARY.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className="kind-item"
-                    aria-pressed={kind === option}
-                    onClick={() => pickKind(option)}
-                  >
-                    <span className="kind-item-name">{t(KIND_KEY[option])}</span>
-                    <span className="kind-item-note">{t(EFFECT_KEY[option]!)}</span>
-                  </button>
-                ))}
-                <span className="kind-sep">{t("collab.composer.kind.low")}</span>
-                {KIND_SECONDARY.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className="kind-item"
-                    aria-pressed={kind === option}
-                    onClick={() => pickKind(option)}
-                  >
-                    <span className="kind-item-name">{t(KIND_KEY[option])}</span>
-                    <span className="kind-item-note">{t(EFFECT_KEY[option]!)}</span>
-                  </button>
-                ))}
-              </div>
-            </details>
-            {effect && (
-              <span className="composer-effect" data-tone={kind === "question" ? "warn" : "info"}>
-                {t(effect)}
-              </span>
-            )}
-          </div>
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -576,8 +498,15 @@ export function TaskThread({
             aria-label={t("collab.composer.placeholder")}
           />
           <div className="composer-row">
-            {/* 交付 / 答复必须能从面板闭合：gate 的「交付物」「未决提问」两条只能在这里推进，
-                否则得等 Agent 自己拿到 board 工具。 */}
+            <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
+              {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
+                  否则只能等 Agent 有 board 工具时才能推进。 */}
+              {(["note", "claim", "question", "artifact", "answer"] as const).map((option) => (
+                <button key={option} type="button" onClick={() => setKind(option)} aria-pressed={kind === option}>
+                  {t(KIND_KEY[option])}
+                </button>
+              ))}
+            </div>
             {postError && (
               <span className="composer-hint" style={{ color: "#B42318" }}>
                 {postError}
