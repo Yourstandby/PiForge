@@ -58,10 +58,18 @@ import {
 } from "./progress-guard.ts";
 import { resolveChildSessionDir } from "./session-isolation.ts";
 import { closeChildWorkspace, openChildWorkspace, type ChildWorkspace } from "./subagent-worktree.ts";
-import { bindBoardScope } from "./board-scope.ts";
+import { bindBoardScope, unbindBoardScope } from "./board-scope.ts";
 /** 思考正文的有界截断：面板只画最近几段，别把整条推理搬进事件流。 */
 const THOUGHT_MAX_CHARS = 1600;
 const THOUGHTS_MAX_ITEMS = 8;
+/**
+ * 交付清单的 ref 约定：
+ * 声明写 kind:"task"，收口写 kind:"artifact"，两边都用 task:<子 Agent id>。
+ * 前端 lib/collab/model.ts 的 buildView 按这个前缀配对，别改名。
+ */
+export function deliveryRefFor(agentId: string): string {
+  return "task:" + agentId;
+}
 
 /** 从助手消息里取思考正文：内容块 type=thinking 才计入。 */
 export function thinkingTextOf(message: unknown): string {
@@ -479,6 +487,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   const writeCapable = grants.tools.some((tool) => tool === "write" || tool === "edit" || tool === "bash");
   /** 收尾时填充：working tree 里的改动（unified diff），随报告回传父 agent。 */
   let worktreePatch = "";
+  /** 子会话 id（建会话后才知道）：收尾时据此解除黑板映射。 */
+  let childSessionId = "";
   /** 轮数上限：可配置（默认 12）+ 空转阀（连续 5 轮无进展）优先。 */
   const turnLimit = resolveSubagentMaxTurns(process.env);
   /**
@@ -540,6 +550,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   });
   const workCwd = workspace.cwd;
   record.view.cwd = workCwd;
+  /** 交付清单两条记录共用的锚点（声明 task / 收口 artifact）。 */
+  const deliveryRef = deliveryRefFor(record.view.id);
   notify({ type: "subagent_started", agent: snapshotView(record), timestamp: Date.now() });
 
   /**
@@ -547,12 +559,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 人会以为整轮都是主 Agent 自己做的。正文压成一行，全文不上板 —— 过程看工具行。
    */
   try {
-    getCollabBoard(getAgentDir(), input.parentSessionId).post({
+    const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+    board.post({
       author: { id: record.view.id, name: record.view.name, role: "subagent" },
       kind: "claim",
       text: summarize(task, 60),
       summary: "开始 · " + summarize(task, 28),
       refs: ["subagent:" + record.view.id],
+    });
+    /**
+     * 交付清单的一行（Director 卡片的 dir-grid）：声明固定用 task:<id>，
+     * 收口用同 ref 的 artifact —— 前端 model.ts 只认这两条约定。
+     * 顺序不能换：先声明后收口，否则这一行永远停在未完成。
+     */
+    board.post({
+      author: { id: record.view.id, name: record.view.name, role: "subagent" },
+      kind: "task",
+      text: record.view.name + " · " + summarize(task, 32),
+      summary: summarize(task, 32),
+      refs: [deliveryRef],
     });
   } catch {
     /* 写板失败不影响子 Agent 启动 */
@@ -608,11 +633,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       tools: grants.tools,
     });
     record.session = session;
+    /** 子会话 id 要在解绑时复用，先在本地留一份。 */
+    childSessionId = sessionManager.getSessionId();
     /**
      * 黑板接线：子会话的写入落到**父会话**那块黑板上，作者身份保留自己的名字。
      * 少了这一行，四个并行子 agent 会各写一份自己的黑板 —— 看着在协作，其实互相瞎。
      */
-    bindBoardScope(sessionManager.getSessionId(), {
+    bindBoardScope(childSessionId, {
       root: input.parentSessionId,
       role: "subagent",
       name: input.name,
@@ -854,10 +881,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       const summary = (finalText || record.view.output || record.view.error || (ok ? "(no text output)" : "执行失败，无输出"))
         .trim()
         .slice(0, 4_000);
+      const board = getCollabBoard(getAgentDir(), input.parentSessionId);
       if (summary) {
         /* 人只读 summary 那一行；全文进 detail，抽屉里展开看。 */
         const oneLine = summarize(summary, 39);
-        getCollabBoard(getAgentDir(), input.parentSessionId).post({
+        board.post({
           author: { id: record.view.id, name: record.view.name, role: "subagent" },
           kind: ok ? "answer" : "note",
           text: oneLine,
@@ -866,9 +894,28 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           refs: ["subagent:" + record.view.id],
         });
       }
+      /**
+       * 收口交付清单：artifact + 同一个 task:<id> ref，前端据此把那一行勾上。
+       * 只有真跑完（ok）才勾：失败/取消的交付品不该显得"已交付"。
+       */
+      if (ok) {
+        board.post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: "artifact",
+          text: summarize(finalText || record.view.output || "(no text output)", 60),
+          summary: "交付 · " + summarize(finalText || record.view.output || "", 28),
+          refs: [deliveryRef],
+        });
+      }
     } catch {
       /* 黑板写失败不影响子 Agent 的结论与回传 */
     }
+    /**
+     * 解绑放在**所有**黑板写入之后：映射表是进程级 Map（上限 512，按插入淘汰），
+     * 不清掉的话，映射被淘汰后这个已归档的子会话若还有异步写入，会回落到
+     * board=自己的空黑板 —— 表现为「随便多出一条谁也没写的流水」。
+     */
+    unbindBoardScope(childSessionId);
     notify({ type: "subagent_finished", agent: snapshotView(record), timestamp: Date.now() });
   }
 

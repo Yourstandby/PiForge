@@ -36,7 +36,7 @@ import {
 } from "./agent-guards.ts";
 import { childToolSummary, resolveChildTools } from "./tool-grants.ts";
 import { buildSubagentSystemPrompt, resolveSubagentPromptVariant } from "./subagent-prompt.ts";
-import { bindBoardScope } from "./board-scope.ts";
+import { bindBoardScope, unbindBoardScope } from "./board-scope.ts";
 import { pushThought, thinkingTextOf, usageOf } from "./subagents.ts";
 import {
   advanceProgress,
@@ -80,6 +80,8 @@ interface HerdrRecord {
   tools: string[];
   /** 完成即退出：一次性任务（herdr_spawn）跑完这一轮就退，不常驻挂机。 */
   autoExit: boolean;
+  /** SDK 会话 id：黑板映射的键，收尾时据此解绑（常驻 Agent 会反复重绑，键随之变）。 */
+  boardSessionId?: string;
   /** 本次派发的超时；到点强制终止。 */
   turnTimeoutMs: number;
   /** 省钱阀门：单轮上下文熔断标记。 */
@@ -252,6 +254,9 @@ async function runTurn(record: HerdrRecord, text: string, timeoutMs?: number): P
       record.view.endedAt = Date.now();
       record.session?.dispose();
       record.session = null;
+      // 会话已 dispose，映射留着只会占满 512 条上限并挤掉活着的那些。
+      if (record.boardSessionId) unbindBoardScope(record.boardSessionId);
+      record.boardSessionId = undefined;
     }
     if (record.view.status === "stopping") {
       setStatus(record, "stopped");
@@ -287,12 +292,15 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       tools: record.tools.length > 0 ? record.tools : DEFAULT_CHILD_TOOLS,
     });
     if (record.view.status === "stopping" || isTerminalStatus(record.view.status)) {
+      // 唤醒后立刻被停掉：会话没绑上黑板，别留悬挂映射。
+      unbindBoardScope(sessionManager.getSessionId());
       session.dispose();
       return;
     }
     record.session = session;
+    record.boardSessionId = sessionManager.getSessionId();
     // 黑板接线：舰队 Agent 写进发起它的会话那块黑板（角色 fleet，名字沿用面板名）。
-    bindBoardScope(sessionManager.getSessionId(), {
+    bindBoardScope(record.boardSessionId, {
       root: record.view.parentSessionId,
       role: "fleet",
       name: record.view.name,
@@ -394,6 +402,8 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       // already gone
     }
     record.session = null;
+    if (record.boardSessionId) unbindBoardScope(record.boardSessionId);
+    record.boardSessionId = undefined;
     notifyHerdr();
   }
 }
@@ -583,6 +593,8 @@ export async function stopHerdrAgent(id: string, reason?: string): Promise<boole
     // already gone
   }
   record.session = null;
+  if (record.boardSessionId) unbindBoardScope(record.boardSessionId);
+  record.boardSessionId = undefined;
   setActivity(record, "idle");
   if (reason) record.view.error = reason;
   setStatus(record, "stopped");

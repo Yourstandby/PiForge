@@ -43,8 +43,19 @@ export function bindBoardScope(
   }
 }
 
+/**
+ * 解除映射。**必须**在会话最后一切黑板写入之后调用：映射表是进程级 Map，
+ * 上限 512 条按插入顺序淘汰，留着不删的话，映射被淘汰后该子会话（若 id 被复用，
+ * 或它在 dispose 之后还有异步写入）会回落到 board=自己，看起来就是"黑板里凭空
+ * 多出一条谁也没写的流水"。
+ */
 export function unbindBoardScope(sessionId: string): void {
   scopes.delete(sessionId);
+}
+
+/** 会话 id → 是否还登记着映射（收尾时判重，别重复删）。 */
+export function hasBoardScope(sessionId: string): boolean {
+  return scopes.has(sessionId);
 }
 
 export interface ResolvedBoardScope {
