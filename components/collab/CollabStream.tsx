@@ -7,7 +7,7 @@
  * 不是"它属于哪个接口"。同一作者 2 分钟内的连续行并成一组，只画一个头像。
  *
  * 排版直接复用设计稿的类名（.stream / .msg / .msg-head / .msg-text / .note /
- * .record / .tool，见 app/globals.css 与 components/collab/collab.css）：
+ * .record / .tool，见 app/globals.css 的 .pf-collab 分区）：
  * 之前这里用 Tailwind 重写了一遍同名字号，结果是「看起来像」但行高、头像尺寸、
  * 分隔线、角色标签全和设计稿差一截 —— 右栏 TaskThread 用的是类名，于是左右两栏
  * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。

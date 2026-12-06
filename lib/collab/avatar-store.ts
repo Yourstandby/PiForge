@@ -90,6 +90,54 @@ export function avatarVersion(): number {
   return version;
 }
 
+/** dataURL 可能上兆，快照里只放它的摘要：变没变要判得准，又不该每次渲染都拼一遍。 */
+const digestCache = new Map<string, string>();
+
+function digestOf(value: string): string {
+  const cached = digestCache.get(value);
+  if (cached) return cached;
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const out = (hash >>> 0).toString(36) + ":" + value.length;
+  if (digestCache.size > 32) digestCache.clear();
+  digestCache.set(value, out);
+  return out;
+}
+
+/**
+ * 本机偏好的稳定快照，给 useSyncExternalStore 用。
+ *
+ * 为什么需要它：覆盖与动效都存在 localStorage 里，服务端渲染读不到。若在 render
+ * 期直接读，服务端与客户端首帧的 img src / data-motion 就会不同 —— React 报
+ * hydration mismatch，然后整棵子树重画（立绘会闪一下）。
+ *
+ * 约定：服务端与 hydration 期用空串（= 一律回落），hydration 完成后 React 立刻
+ * 用客户端快照重算。``空串`` 因此同时表示"还没 hydrate"。
+ */
+export const AVATAR_SERVER_KEY = "";
+
+export function avatarStateKey(id: string | null): string {
+  if (typeof window === "undefined") return AVATAR_SERVER_KEY;
+  const motion = getMotionMode();
+  const override = id ? getAvatarOverride(id) : null;
+  const mark = override
+    ? override.kind === "illus"
+      ? "i:" + override.illusId
+      : "c:" + digestOf(override.dataUrl)
+    : "d";
+  return motion + "|" + mark;
+}
+
+/** 快照里的动效档位；空快照（未 hydrate）按 idle，与服务端渲染一致。 */
+export function motionFromKey(key: string): MotionMode {
+  if (!key) return "idle";
+  const motion = key.slice(0, key.indexOf("|"));
+  return motion === "off" || motion === "scripted" ? motion : "idle";
+}
+
 /** 应用覆盖：找到那张立绘的主色；自传图沿用回落立绘的主色。 */
 export function resolveAvatar(id: string, fallback: CollabAvatar): CollabAvatar {
   const override = getAvatarOverride(id);

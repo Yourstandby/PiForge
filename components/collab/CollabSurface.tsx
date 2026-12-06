@@ -11,7 +11,7 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
@@ -24,7 +24,12 @@ import {
   type CollabCap,
   type CollabTask,
 } from "@/lib/collab/model";
-import { getMotionMode, setMotionMode, type MotionMode } from "@/lib/collab/avatar-store";
+import {
+  getMotionMode,
+  setMotionMode,
+  subscribeAvatarOverrides,
+  type MotionMode,
+} from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
@@ -113,7 +118,16 @@ function SurfaceLive({
   const [releasedIds, setReleasedIds] = useState<Record<string, boolean>>({});
   const [recalls, setRecalls] = useState<Record<string, number>>({});
   const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
-  const [motionMode, setMotionModeState] = useState<MotionMode>(getMotionMode());
+  /**
+   * 动效档位同样存在 localStorage：render 期直读会让 data-motion 在服务端与
+   * 客户端首帧之间不一致（hydration mismatch）。统一走快照，服务端与首帧按
+   * idle 渲染，hydration 后 React 立刻切到真实档位。
+   */
+  const motionMode = useSyncExternalStore(
+    subscribeAvatarOverrides,
+    getMotionMode,
+    () => "idle" as MotionMode,
+  );
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
@@ -327,7 +341,6 @@ function SurfaceLive({
   };
 
   const changeMotion = (mode: MotionMode) => {
-    setMotionModeState(mode);
     setMotionMode(mode);
   };
 

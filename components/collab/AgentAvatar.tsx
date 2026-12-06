@@ -3,8 +3,9 @@
 import { useSyncExternalStore } from "react";
 import { STATUS_COLOR, type CollabAvatar, type CollabStatus } from "@/lib/collab/model";
 import {
-  avatarVersion,
-  getMotionMode,
+  AVATAR_SERVER_KEY,
+  avatarStateKey,
+  motionFromKey,
   resolveAvatar,
   subscribeAvatarOverrides,
 } from "@/lib/collab/avatar-store";
@@ -15,6 +16,10 @@ import {
  * 立绘是全身竖幅，所以框是圆角矩形（宽 = 高 × 0.8 + contain + 底部锚点），
  * 不是圆形头肩裁切 —— 圆形会把站姿的脑袋切掉。脚下的主色光晕在 20px 下
  * 是唯一的身份线索：认不出脸的时候还能认出颜色。
+ *
+ * 宽度用 `min()` 而不是写死像素：节点卡在窄列里（抽屉展开、Task Flow 被压窄）
+ * 时立绘要跟着缩，否则它把同行的名字挤到卡片外面。高度保持 size，缩放由
+ * object-contain 吸收 —— 立绘始终完整，不会被裁。
  */
 export function AgentAvatar({
   avatar,
@@ -30,16 +35,25 @@ export function AgentAvatar({
   /** 有 id 才会去查本机头像覆盖。 */
   id?: string;
 }) {
-  // 订阅本机头像覆盖：覆盖一变，这个组件就重画（version 只当订阅信号）。
-  useSyncExternalStore(subscribeAvatarOverrides, avatarVersion, () => 0);
-  const resolved = id ? resolveAvatar(id, avatar) : avatar;
-  const motion = getMotionMode();
+  /**
+   * 订阅本机头像覆盖 + 动效档位。服务端（与 hydration 首帧）拿到的是空快照，
+   * 一律按回落立绘 + idle 渲染；hydration 完成后 React 立刻切到真实快照重画。
+   * 这样 img src 与 data-motion 不会在服务端/客户端首帧之间打架。
+   */
+  const key = useSyncExternalStore(
+    subscribeAvatarOverrides,
+    () => avatarStateKey(id ?? null),
+    () => AVATAR_SERVER_KEY,
+  );
+  const hydrated = key !== AVATAR_SERVER_KEY;
+  const resolved = id && hydrated ? resolveAvatar(id, avatar) : avatar;
+  const motion = motionFromKey(key);
   const width = Math.max(16, Math.round(size * 0.8));
   return (
     <span
       aria-hidden="true"
       className={`relative inline-flex shrink-0 items-end justify-center overflow-hidden rounded-[28%] bg-[#F4F6F9] ring-1 ring-[#E3E7ED] ${dim ? "opacity-60 saturate-50" : ""}`}
-      style={{ width, height: size }}
+      style={{ width: `min(${width}px, 100%)`, height: size, maxWidth: "100%" }}
     >
       <span
         className="pointer-events-none absolute bottom-[3%] left-1/2 h-[13%] w-[58%] -translate-x-1/2 rounded-full blur-[2px]"
