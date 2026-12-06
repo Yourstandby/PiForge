@@ -352,6 +352,7 @@
 
 /* ---------- ② ③ 名字与身份：色压进墨里 ---------- */
 .pf-collab.pf-collab .msg-head .msg-name {
+  font-size: var(--pf-fs-lead);
   color: color-mix(in oklab, var(--speaker) 68%, var(--chroma-ink));
   letter-spacing: 0.002em;
 }
@@ -362,6 +363,7 @@
   outline-color: color-mix(in oklab, var(--speaker) 70%, transparent);
 }
 .pf-collab.pf-collab .msg-head .msg-role {
+  font-size: 10.5px;
   padding: 1px 5px;
   border-radius: 999px;
   color: color-mix(in oklab, var(--speaker) 48%, var(--chroma-ink));
@@ -398,13 +400,47 @@
   box-shadow: inset 2px 0 0 #D08A2C;
 }
 
-/* ---------- 工具行：色只落在左边那枚记号上 ---------- */
-.pf-collab.pf-collab .msg-blocks > .tool {
-  background-color: color-mix(in oklab, var(--speaker) 3%, #FCFCFD);
-  border-color: color-mix(in oklab, var(--speaker) 12%, var(--border));
+/* ---------- ⑤ 编辑体：三级字号 + 衬线起句 + 工具行降为脚注 ----------
+ * 原来 10–13.2px 混着用，名字、正文、工具行在视觉上等重，一屏扫下来没有节奏。
+ * 现在钉死三档，其余全部对号入座：
+ *   lead 12.4px  名字、引导（谁在说话）
+ *   body 13.2px  正文（说了什么）
+ *   meta  9.5px  工具、时间、徽标（他动了什么手）
+ * 工具行不再是每行一块白底卡片：透明底、无边框、等宽小字，只留左边一个色点
+ * 报成败 —— 「谁在说」和「他做了什么」因此分得开，一屏里不再是一排等重方框。
+ */
+.pf-collab.pf-collab {
+  --pf-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --pf-fs-lead: 12.4px;
+  --pf-fs-meta: 9.5px;
 }
-.pf-collab.pf-collab .msg-blocks > .tool .tool-glyph {
+
+/* 起句衬线：每段的第一行换衬线体，续行回 Inter —— 段落有了「起句 / 铺陈」的层次。
+   只换字族、不动字号：行盒高度仍由 1.75 决定，视觉回归的 msgTextLineHeight 不变。 */
+.pf-collab.pf-collab .msg-text::first-line {
+  font-family: var(--pf-serif);
+  letter-spacing: 0.012em;
+}
+
+/* 工具脚注：底色、边框全撤，字号降到 meta 档，色只留在失败/通过那枚小标上。 */
+.pf-collab.pf-collab .msg-blocks .tool {
+  background: transparent;
+  border-color: transparent;
+  padding: 1px 0 1px 2px;
+  gap: 5px;
+}
+.pf-collab.pf-collab .msg-blocks .tool .tool-name,
+.pf-collab.pf-collab .msg-blocks .tool .tool-args { font-size: var(--pf-fs-meta); }
+.pf-collab.pf-collab .msg-blocks .tool .tool-name { color: var(--ink-mono, #8A93A2); }
+.pf-collab.pf-collab .msg-blocks .tool .tool-args { color: #A6AEBB; }
+.pf-collab.pf-collab .msg-blocks .tool .tool-glyph {
   color: color-mix(in oklab, var(--speaker) 82%, var(--chroma-ink));
+}
+/* 成败小标：只在有语义时给底色，其余（运行中/中性）连药丸都不要。 */
+.pf-collab.pf-collab .msg-blocks .tool .tool-res {
+  font-size: 9px;
+  padding: 0 2px;
+  background: transparent;
 }
 
 /* ---------- 终端块：一屏浅色里唯一一块墨，靠它断句 ---------- */
