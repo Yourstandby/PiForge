@@ -269,6 +269,17 @@ const DEFAULT_LOG = (message: string) => {
 
 /** Coalesce chatty process/terminal output into at most ~4 events/second. */
 const BROADCAST_INTERVAL_MS = 250;
+/**
+ * 按主题的合并窗口。
+ *
+ * agents 只回答"会话在不在跑"，晚 250ms 就是状态圆点慢半拍；进程/终端那些主题
+ * 的输出是流式的，250ms 合并不是延迟而是必要的节流。100ms 足够挡掉 start/stop 抖动。
+ */
+const BROADCAST_INTERVAL_BY_TOPIC: Partial<Record<GlobalTopic, number>> = { agents: 100 };
+
+function broadcastIntervalFor(topic: GlobalTopic): number {
+  return BROADCAST_INTERVAL_BY_TOPIC[topic] ?? BROADCAST_INTERVAL_MS;
+}
 
 const GLOBAL_TOPICS: readonly GlobalTopic[] = ["processes", "terminal", "subagents", "fleet"];
 
@@ -673,7 +684,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (listenersDetached || subscribersFor(topic).length === 0) return;
     if (broadcastTimers.has(topic)) return;
     const elapsed = Date.now() - (lastBroadcastAt.get(topic) ?? 0);
-    const wait = Math.max(0, BROADCAST_INTERVAL_MS - elapsed);
+    const wait = Math.max(0, broadcastIntervalFor(topic) - elapsed);
     const timer = setTimeout(() => {
       broadcastTimers.delete(topic);
       if (closing) return;
