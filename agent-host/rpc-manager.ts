@@ -140,6 +140,12 @@ export class AgentSessionWrapper {
   private listeners: EventListener[] = [];
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 正在执行的工具数：长工具静默是合法的，watchdog 不能把它当僵尸。 */
+  private runningToolCalls = 0;
+  /** 僵尸流后台看门狗：不等下一条 prompt 才自愈。 */
+  private stuckWatchdog: ReturnType<typeof setInterval> | null = null;
+  /** 上次僵尸流恢复的时间：同一轮里避免反复 abort。 */
+  private stuckRecoveredAt = 0;
   private onDestroyCallbacks: Array<() => void> = [];
   private _alive = true;
   private _agentMode: AgentMode = DEFAULT_AGENT_MODE;
@@ -416,6 +422,10 @@ export class AgentSessionWrapper {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastAgentEventAt = Date.now();
       this.resetIdleTimer();
+      /* 工具在跑 ≠ 僵死：只要还有工具没回，静默多久都算合法。 */
+      if (event.type === "tool_execution_start") this.runningToolCalls += 1;
+      else if (event.type === "tool_execution_end") this.runningToolCalls = Math.max(0, this.runningToolCalls - 1);
+      else if (event.type === "agent_end") this.runningToolCalls = 0;
       if (this.lateEventWindowUntil > 0) {
         if (startsNewRun(event.type)) {
           // 新一轮真的开始了：窗口的意义到此为止。
@@ -458,6 +468,57 @@ export class AgentSessionWrapper {
       this.emitEvent(this.tagUserEcho(event));
     });
     this.resetIdleTimer();
+  }
+
+  /**
+   * 后台僵尸流看门狗（1s 一拍，纯本地判断，无 IO）。
+   *
+   * 以前的 recoverStuckStream 只在**下一条 prompt 到来时**才跑：一旦某轮静默断流，
+   * Host 就永久判 streaming，用户发的每条消息都被静默排队，面板表现为"压根没进展"。
+   * 这里把同一套保守判据搬进后台：
+   *   仍在 streaming + 没有待收尾的 agent_end + 没有在跑的工具 + 静默超过阈值
+   * 才 abort 并把状态清干净，让后续 prompt 能落地。
+   */
+  private startStuckWatchdog(): void {
+    if (this.stuckWatchdog) return;
+    this.stuckWatchdog = setInterval(() => {
+      let streaming = false;
+      try {
+        streaming = this.inner.isStreaming;
+      } catch {
+        streaming = false;
+      }
+      if (!streaming) return;
+      if (this.pendingAgentEnd) return;
+      if (this.runningToolCalls > 0) return;
+      /* 刚恢复过就别再打一遍：stub / isStreaming 未复位的场景会变成每秒 abort。 */
+      if (Date.now() - this.stuckRecoveredAt < 60_000) return;
+      const silentMs = Date.now() - Math.max(this.lastAgentEventAt, this.runStartedAt);
+      if (silentMs < AgentSessionWrapper.stuckSilenceMs) return;
+      console.warn(
+        "[agent-host] stuck stream watchdog; aborting",
+        this.sessionId,
+        Math.round(silentMs / 1000) + "s silent",
+      );
+      this.stuckRecoveredAt = Date.now();
+      void this.recoverStuckStream()
+        .then(() => {
+          this.emitAgentError("上一轮超过 " + Math.round(AgentSessionWrapper.stuckSilenceMs / 1000) + "s 无响应，已自动中止；可以直接重发。");
+        })
+        .catch((error) => {
+          this.stopStuckWatchdog();
+          this.emitAgentError(
+            "上一轮已卡死且宿主无法中止：" + (error instanceof Error ? error.message : String(error)),
+          );
+        });
+    }, 1_000);
+    (this.stuckWatchdog as { unref?: () => void }).unref?.();
+  }
+
+  private stopStuckWatchdog(): void {
+    if (!this.stuckWatchdog) return;
+    clearInterval(this.stuckWatchdog);
+    this.stuckWatchdog = null;
   }
 
   private emitFollowUpQueue(snapshot = this.followUpQueue.snapshot()): FollowUpQueueSnapshot {
@@ -989,6 +1050,7 @@ export class AgentSessionWrapper {
         // `session_info_changed` event lands on an open SSE stream.
         void this.maybeGenerateSessionTitle(command.message as string);
         this.runStartedAt = Date.now();
+        this.startStuckWatchdog();
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)
@@ -1390,6 +1452,7 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     this.stopSettleWatchdog();
+    this.stopStuckWatchdog();
     this.clearQueuedDispatchRetry();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     // Unsubscribe BEFORE aborting. abort() emits terminal events (agent_end,

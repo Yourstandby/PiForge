@@ -18,12 +18,14 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
+  groupTools,
   shortRef,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
+import { ToolGroup } from "./ToolGroup";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -196,9 +198,20 @@ export function CollabStream({
                   <time className="msg-time">{clock(group.at)}</time>
                 </header>
                 <div className="msg-blocks">
-                  {group.items.map((item) => (
-                    <ItemLine key={item.id} item={item} />
-                  ))}
+                  {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
+                  {groupTools(group.items).map((block) =>
+                    block.type === "item" ? (
+                      <ItemLine key={block.item.id} item={block.item} />
+                    ) : block.group.items.length === 1 ? (
+                      <ItemLine key={block.group.key} item={block.group.items[0]!} />
+                    ) : (
+                      <ToolGroup
+                        key={block.group.key}
+                        items={block.group.items}
+                        renderItem={(item) => <ItemLine item={item} />}
+                      />
+                    ),
+                  )}
                 </div>
               </div>
             </article>

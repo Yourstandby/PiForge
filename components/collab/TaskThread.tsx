@@ -23,6 +23,7 @@ import {
 import { termLines } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
+import { ToolGroup } from "./ToolGroup";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -279,7 +280,6 @@ export function TaskThread({
     });
   }
   const rows = blocks.length;
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -335,8 +335,6 @@ export function TaskThread({
           const flagged = blocked.has(authorId);
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
-          const failed = tools.filter((tool) => tool.tone === "fail").length;
-          const expanded = group ? openGroups[group.key] ?? failed > 0 : false;
           return (
             <article key={key} className="msg" data-target="false" data-agent={authorId}>
               <AgentAvatar
@@ -364,36 +362,7 @@ export function TaskThread({
                   ) : tools.length === 1 ? (
                     <Block item={tools[0]!} />
                   ) : (
-                    <>
-                      <div
-                        className="tool tool-toggle"
-                        role="button"
-                        tabIndex={0}
-                        aria-expanded={expanded}
-                        onClick={() =>
-                          setOpenGroups((previous) => ({ ...previous, [group!.key]: !expanded }))
-                        }
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter" && event.key !== " ") return;
-                          event.preventDefault();
-                          setOpenGroups((previous) => ({ ...previous, [group!.key]: !expanded }));
-                        }}
-                      >
-                        <span className="tool-glyph" aria-hidden="true">
-                          {expanded ? "▾" : "▸"}
-                        </span>
-                        <span className="tool-name">{tools.length} 个工具调用</span>
-                        <span className="tool-args">
-                          {tools[tools.length - 1]!.text}
-                        </span>
-                        {failed > 0 && (
-                          <span className="tool-res" data-ok="false">
-                            {failed} 失败
-                          </span>
-                        )}
-                      </div>
-                      {expanded && tools.map((tool) => <Block key={tool.id} item={tool} />)}
-                    </>
+                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} />} />
                   )}
                 </div>
               </div>

@@ -277,6 +277,39 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
   return RECORD_KINDS.has(kind) ? "record" : "text";
 }
 
+/** 连续的同作者工具调用收成一组（设计稿把 10 条 bash 画成一行 .tool-toggle）。 */
+export interface StreamToolGroup {
+  key: string;
+  items: CollabStreamItem[];
+}
+
+export type StreamBlock =
+  | { type: "item"; item: CollabStreamItem }
+  | { type: "tools"; group: StreamToolGroup };
+
+/**
+ * 按时间顺序把 items 切成「正文条目 / 连续工具组」。
+ *
+ * 一次 bash 连跑十几条是常态，一行一条会把"这个 Agent 到底说了什么"挤没。
+ * 左栏流水与右栏线程共用这一份切分，避免两边合并规则不一致。
+ */
+export function groupTools(items: readonly CollabStreamItem[]): StreamBlock[] {
+  const blocks: StreamBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last?.type === "tools" && last.group.items[0]!.authorId === item.authorId) {
+      last.group.items.push(item);
+      continue;
+    }
+    blocks.push({ type: "tools", group: { key: item.id, items: [item] } });
+  }
+  return blocks;
+}
+
 /**
  * 锚点只留尾巴：黑板 refs 里常见 subagent-<uuid> 这种 40 字符的 id，
  * 整串摊在正文下面就是一行噪声，看不出任何有用信息。

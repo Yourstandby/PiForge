@@ -1697,3 +1697,13 @@ test("the echo id only attaches to the matching text and is consumed once", asyn
     await w.destroy();
   }
 });
+
+
+// 僵尸流看门狗：Host 不再等“下一条 prompt”才自愈（源码级断言，避免定时器测试抖动）。
+test("后台看门狗：prompt 开轮时启动，判据排除在跑的工具且有恢复冷却", () => {
+  assert.match(source, /this\.runStartedAt = Date\.now\(\);\s*this\.startStuckWatchdog\(\);/);
+  assert.match(source, /if \(this\.runningToolCalls > 0\) return;/);
+  assert.match(source, /stuckRecoveredAt < 60_000/);
+  assert.match(source, /private stopStuckWatchdog\(\): void/);
+  assert.match(source, /tool_execution_start"\) this\.runningToolCalls \+= 1/);
+});
