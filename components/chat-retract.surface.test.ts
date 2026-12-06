@@ -1,0 +1,37 @@
+/**
+ * 结构护栏：「撤回」按钮不能被悄悄去掉或降级成"只删对话不算文件"。
+ *
+ * 钉住三件事：
+ *   1. 按钮只在用户消息上出现（撤回提问 = 连同回答/工具结果一起收回）；
+ *   2. 撤回走的是 leaf 回退（planRetract），不是物理删 JSONL；
+ *   3. 撤回后必须留一个「撤销」入口 —— 没有撤销的破坏性操作不允许上线。
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const transcript = readFileSync(join(process.cwd(), "components/Transcript.tsx"), "utf8");
+const surface = readFileSync(join(process.cwd(), "components/ChatSurface.tsx"), "utf8");
+
+test("撤回按钮只挂在用户消息上，并且跑着的时候禁用", () => {
+  assert.equal(
+    transcript.includes('turn.role === "user" && !turn.systemNote;'),
+    true,
+    "canRetract 必须限定用户消息",
+  );
+  assert.equal(transcript.includes("transcript.retractFromHere"), true);
+  assert.equal(transcript.includes("disabled={busy || retracting}"), true);
+  // memo 比较里要带上撤回回调与进行中标记，否则按钮会卡在旧状态。
+  assert.equal(transcript.includes("if (prev.onRetract !== next.onRetract) return false;"), true);
+  assert.equal(transcript.includes("if (prev.retracting !== next.retracting) return false;"), true);
+});
+
+test("撤回 = 移 leaf（不删文件），并且提供撤销落点", () => {
+  assert.equal(surface.includes("planRetract(chat.branches?.nodes ?? [], entryId)"), true);
+  assert.equal(surface.includes("restoreLeafId"), true);
+  assert.equal(surface.includes("handleUndoRetract"), true);
+  assert.equal(surface.includes('data-retract-notice="true"'), true);
+  // 切会话后旧会话的 leaf 不再是撤销目标。
+  assert.equal(surface.includes("setRetractNotice(null);"), true);
+});

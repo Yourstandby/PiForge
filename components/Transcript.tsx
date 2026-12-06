@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Wrench, X } from "lucide-react";
+import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -2749,6 +2749,10 @@ interface TurnRowProps {
   onBranch?: (entryId: string) => void | Promise<void>;
   branchSwitch?: (entryId: string) => BranchSwitchInfo | null;
   onSwitchBranch?: (leafId: string | null) => void;
+  /** 撤回这条提问及其之后的全部内容（leaf 回退，可撤销）。 */
+  onRetract?: (entryId: string) => void;
+  /** 本条的撤回请求正在路上：按钮转圈并禁用，避免连点。 */
+  retracting: boolean;
 }
 
 function TurnRowImpl({
@@ -2780,6 +2784,8 @@ function TurnRowImpl({
   onBranch,
   branchSwitch,
   onSwitchBranch,
+  onRetract,
+  retracting,
 }: TurnRowProps) {
   const { t } = useI18n();
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
@@ -2795,6 +2801,12 @@ function TurnRowImpl({
   // 系统提示不是用户的提问：从它派生/开分支没有意义。
   const canFork = Boolean(onFork && entryId) && turn.messageIndex > 0 && !turn.systemNote;
   const canBranch = Boolean(onBranch && entryId) && !turn.systemNote;
+  /**
+   * 撤回只挂在「我说的话」上：撤回一条提问 = 连它的回答、工具结果一起收回去，
+   * 语义清楚；挂在 AI 回复上会变成"就地重答"，那是另一个功能（重新生成）。
+   */
+  const canRetract =
+    Boolean(onRetract && entryId) && turn.role === "user" && !turn.systemNote;
   const switcher = entryId && branchSwitch ? branchSwitch(entryId) : null;
   /** 后面已经有新的轮次 → 本条的思考 / 工具已经结束，过程块立刻收起。 */
   const laterTurnStarted = liveTurn && !live;
@@ -2864,6 +2876,27 @@ function TurnRowImpl({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+        {canRetract && (
+          <button
+            type="button"
+            onClick={() => onRetract!(entryId!)}
+            disabled={busy || retracting}
+            title={busy ? t("transcript.busyRetract") : t("transcript.retractFromHere")}
+            aria-label={busy ? t("transcript.busyRetract") : t("transcript.retractFromHere")}
+            className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed ${
+              retracting
+                ? "text-accent opacity-100"
+                : "text-ink-faint opacity-0 hover:bg-[#FDECEC] hover:text-danger focus:opacity-100 group-hover:opacity-100 disabled:hover:bg-transparent disabled:hover:text-ink-faint"
+            }`}
+          >
+            {retracting ? (
+              <Loader2 size={11} strokeWidth={2.2} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Undo2 size={11} strokeWidth={1.9} aria-hidden="true" />
+            )}
+            {retracting ? t("transcript.retracting") : t("transcript.retract")}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onCopy(index, turnCopyText(turn))}
@@ -3027,6 +3060,8 @@ function areTurnRowPropsEqual(prev: TurnRowProps, next: TurnRowProps): boolean {
   if (prev.onCopy !== next.onCopy) return false;
   if (prev.onFork !== next.onFork) return false;
   if (prev.onBranch !== next.onBranch) return false;
+  if (prev.onRetract !== next.onRetract) return false;
+  if (prev.retracting !== next.retracting) return false;
   if (prev.branchSwitch !== next.branchSwitch) return false;
   if (prev.onSwitchBranch !== next.onSwitchBranch) return false;
 
@@ -3058,6 +3093,8 @@ export function Transcript({
   onBranch,
   branchSwitch,
   onSwitchBranch,
+  onRetract,
+  retractingEntryId,
   nestedExecutions,
   revealTurn,
   liveTurn,
@@ -3094,6 +3131,10 @@ export function Transcript({
   /** Sibling switcher info per message entry id (`1/2` arrows). */
   branchSwitch?: (entryId: string) => BranchSwitchInfo | null;
   onSwitchBranch?: (leafId: string | null) => void;
+  /** 撤回：把 leaf 移回这条提问的父节点，之后的内容全部离屏（可撤销）。 */
+  onRetract?: (entryId: string) => void;
+  /** 正在撤回的那条消息的 entry id。 */
+  retractingEntryId?: string | null;
   /** Live nested tool results captured from SSE (not persisted by pi). */
   nestedExecutions?: Record<string, NestedExecutionView>;
   /** 导航点了某个尚未挂载的轮次：先把它拉进渲染窗口，再滚动过去。 */
@@ -3659,6 +3700,8 @@ export function Transcript({
             onBranch={onBranch}
             branchSwitch={branchSwitch}
             onSwitchBranch={onSwitchBranch}
+            onRetract={onRetract}
+            retracting={Boolean(entryId) && retractingEntryId === entryId}
           />
           {planCard ? (
             <div className="mb-3 mt-1">

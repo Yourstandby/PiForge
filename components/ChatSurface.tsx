@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck, Undo2, X } from "lucide-react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ContextBudget } from "@/lib/pi-types";
 import { useAgentSession } from "@/hooks/useAgentSession";
@@ -32,6 +32,7 @@ import { useSessionScope } from "@/hooks/useSessionScope";
 import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
 import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-view";
+import { planRetract } from "@/lib/session-retract";
 import { buildImagineMessage } from "@/lib/imagine-command";
 import { BranchCloneModal, type BranchCloneMode } from "./BranchCloneModal";
 import { BranchNavigator } from "./BranchNavigator";
@@ -279,6 +280,18 @@ function ChatSession({
     images?: AttachedImage[];
     error: string;
   } | null>(null);
+  /**
+   * 刚撤回的那一段：留一条可撤销的凭据。
+   *
+   * 撤回只是把 leaf 移回被撤消息的父节点，文件里什么都没删 —— 所以「撤销」
+   * 就是把它移回这条分支的最深叶子，不需要任何备份或写盘。
+   */
+  const [retractNotice, setRetractNotice] = useState<{
+    restoreLeafId: string;
+    removed: number;
+  } | null>(null);
+  /** 正在撤回的那条消息：按钮转圈 + 禁用，防连点把 leaf 移两次。 */
+  const [retractingEntryId, setRetractingEntryId] = useState<string | null>(null);
 
   const chat = useAgentSession({
     session,
@@ -1082,6 +1095,44 @@ function ChatSession({
     needsInitialBottomRef.current = false;
     pinToBottom(scrollRef.current, 1500);
   }, [pinToBottom]);
+
+  /**
+   * 撤回（Retract）：把 leaf 移回这条提问的父节点，它以及之后的一切都从当前
+   * 分支上离屏。文件不删、不改写，所以「撤销」只是把 leaf 移回来。
+   */
+  const handleRetract = useCallback(
+    async (entryId: string) => {
+      if (actionsBlocked) return;
+      const plan = planRetract(chat.branches?.nodes ?? [], entryId);
+      // 本地乐观气泡还没有 entry id（没进会话），没有可移动的锚点。
+      if (!plan) return;
+      setRetractingEntryId(entryId);
+      try {
+        const result = await handleSwitchBranch(plan.leafId);
+        // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
+        if (!result) return;
+        setRetractNotice({ restoreLeafId: plan.restoreLeafId, removed: plan.removed });
+        resumeFollow();
+      } finally {
+        setRetractingEntryId(null);
+      }
+    },
+    [actionsBlocked, chat.branches, handleSwitchBranch, resumeFollow],
+  );
+
+  /** 撤销撤回：leaf 移回被撤分支的最深叶子，等于刚才什么都没发生。 */
+  const handleUndoRetract = useCallback(async () => {
+    const notice = retractNotice;
+    if (!notice) return;
+    setRetractNotice(null);
+    const result = await handleSwitchBranch(notice.restoreLeafId);
+    if (result) resumeFollow();
+  }, [handleSwitchBranch, resumeFollow, retractNotice]);
+
+  /** 换会话就丢掉撤回提示：撤销点指向的是上一个会话的 leaf。 */
+  useEffect(() => {
+    setRetractNotice(null);
+  }, [session?.id]);
 
   /**
    * 异步撑高（markdown 高亮、代码块、图片解码）会把"刚贴好底"的内容顶上去，
@@ -1940,6 +1991,35 @@ function ChatSession({
           <RunningToolsBadge tools={runningTools} className="order-last min-w-0" />
         </div>
       )}
+      {retractNotice && (
+        /* 撤回后立刻给一条可撤销的凭据：内容没删，只是不在当前分支上了。 */
+        <div
+          role="status"
+          data-retract-notice="true"
+          className="mb-1 flex max-w-full min-w-0 shrink-0 items-center gap-1.5 self-start rounded-lg border border-[#E7E9EE] bg-[#F7F8FA] px-2 py-1 text-[11.5px] text-ink-muted"
+        >
+          <Undo2 size={11} strokeWidth={2} className="shrink-0 text-ink-faint" aria-hidden="true" />
+          <span className="min-w-0 truncate" title={t("chat.retracted", { count: retractNotice.removed })}>
+            {t("chat.retracted", { count: retractNotice.removed })}
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleUndoRetract()}
+            className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          >
+            {t("chat.retractUndo")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRetractNotice(null)}
+            aria-label={t("chat.retractDismiss")}
+            title={t("chat.retractDismiss")}
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          >
+            <X size={11} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <Composer
         value={draft}
         onValueChange={onDraftChange}
@@ -1953,7 +2033,10 @@ function ChatSession({
           // 不管之前翻到多远（这不是自动跟随，是显式意图）。
           resumeFollow();
           void prepareOutgoing(text).then((outgoing) => {
-            if (!outgoing.cancel) void chat.handleSend(outgoing.text, images);
+            if (outgoing.cancel) return;
+            // 手发新消息 = 已经往前走了，撤回提示（含撤销入口）过期。
+            setRetractNotice(null);
+            void chat.handleSend(outgoing.text, images);
           });
         }}
         onSteer={(text, images) => {
@@ -2067,6 +2150,8 @@ function ChatSession({
         onBranch={handleBranchAt}
         branchSwitch={branchSwitchFor}
         onSwitchBranch={handleSwitchBranch}
+        onRetract={handleRetract}
+        retractingEntryId={retractingEntryId}
         // 进行中/待批准时卡片留在输入框上方，转录里就不重复渲染这一轮的冻结卡片；
         // 跑完 composer 那张消失，冻结卡片才落到该轮末尾并从此不动。
         planCardInComposer={Boolean(chat.planProgress)}
@@ -2081,6 +2166,8 @@ function ChatSession({
       actionsBlocked,
       chat.handleFork,
       chat.forkingEntryId,
+      handleRetract,
+      retractingEntryId,
       chat.nestedToolExecutions,
       chat.planProgress,
       chat.planProgressEnabled,
