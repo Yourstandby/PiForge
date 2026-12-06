@@ -19,4 +19,5 @@ export const COLLAB_GUIDELINES: readonly string[] = [
   "每完成一个可验证的小步就提交一次（`git add -A && git commit -m \"...\"`，信息写清改了什么、为什么）；提交历史是跨会话唯一可靠的共享记录，未提交的改动别人看不见。",
   "`read` 结果里可能带一行 `Note: ... by another session ...` 的署名：那说明该文件刚被别的会话改过。覆盖前先 `git diff -- <path>`，确认不会丢掉对方的工作。",
   "改动范围完全独立（不碰同一批文件）的活，交给 worktree worker（`orchestrator_spawn`）在独立工作树里跑；同一 checkout 里只留主线任务，减少互相覆盖。",
+  "派活时把分工写进黑板的 `assign`（席位 / 任务 / 文件），别只写在散文里 —— 散文里的分工只有你自己读得出来，面板读不出谁做什么。",
 ];

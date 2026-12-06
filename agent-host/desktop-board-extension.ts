@@ -62,7 +62,10 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       // 声明每轮都要重发：描述压到一行，指导只留一句（省下的是前缀缓存读的几百 token）。
       description: "Shared append-only board: claim a file before editing it, read siblings' claims, wait for a reply.",
       promptSnippet: "Claim shared files on the board so sibling agents see you",
-      promptGuidelines: ["Claim before editing a file a sibling may also touch; one line per fact."],
+      /* 只有一句：工具声明每轮都进前缀，多一句就是每轮多付一次（见 board-actions.test 的预算断言）。 */
+      promptGuidelines: [
+        "Claim before editing a file a sibling may also touch; when dispatching work, fill `assign` (seat/task/files) instead of prose.",
+      ],
       parameters: BoardParams,
       defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
