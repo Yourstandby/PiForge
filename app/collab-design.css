@@ -169,7 +169,10 @@
 .pf-collab .cbox[data-check="current"] { border-color: var(--accent); background: var(--accent-soft); }
 .pf-collab .cbox[data-check="current"] i { width: 4px; height: 4px; border-radius: 1px; background: var(--accent); }
 .pf-collab .check-label { font-size: 11.5px; color: var(--ink-2); }
-.pf-collab .check-row[data-check="done"] .check-label { color: var(--ink-sub); text-decoration: line-through; }
+/* 勾选 = 做完了，删除线 = 取消了。共用一条中横会让"做完"看起来像"被删掉"，
+   汉字还会被那条 1px 细线切碎。只有放弃（[data-dropped]）才画删除线。 */
+.pf-collab .check-row[data-check="done"] .check-label { color: var(--ink-sub); }
+.pf-collab .check-row[data-dropped="true"] .check-label { color: var(--ink-mut); text-decoration: line-through; }
 .pf-collab .check-own { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
 
 .pf-collab .code { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #FCFCFD; }
@@ -584,7 +587,8 @@
   font-size: 10px; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pf-collab .dir-task[data-check="done"] .dir-task-label { color: var(--ink-sub); text-decoration: line-through; }
+.pf-collab .dir-task[data-check="done"] .dir-task-label { color: var(--ink-sub); }
+.pf-collab .dir-task[data-dropped="true"] .dir-task-label { color: var(--ink-mut); text-decoration: line-through; }
 
 /* ---------- footer ---------- */
 .pf-collab .board-foot {
@@ -919,7 +923,8 @@
   font-size: 10.5px; color: var(--ink-2); line-height: 1.4;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pf-collab .dr-task[data-check="done"] .dr-task-label { color: var(--ink-mut); text-decoration: line-through; }
+.pf-collab .dr-task[data-check="done"] .dr-task-label { color: var(--ink-mut); }
+.pf-collab .dr-task[data-dropped="true"] .dr-task-label { color: var(--ink-mut); text-decoration: line-through; }
 .pf-collab .dr-task[data-check="current"] .dr-task-label { color: var(--ink); font-weight: 500; }
 .pf-collab .dr-task-own { flex: none; font: 8.5px/1 "JetBrains Mono", monospace; color: #A6AEBB; }
 .pf-collab .dr-task-lock {
