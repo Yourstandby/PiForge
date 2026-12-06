@@ -38,6 +38,7 @@ import {
   captureTurnCheckpoint,
   fetchCheckpointDiff,
   fetchCheckpointForLeaf,
+  undoCheckpointRestore,
   type CheckpointDiff,
   type SessionCheckpointInfo,
 } from "@/lib/session-checkpoint-api";
@@ -301,6 +302,8 @@ function ChatSession({
     leafId: string | null;
     /** 这一轮拍到的快照；没有就不显示「回滚文件」（点了也没事发生）。 */
     checkpoint: SessionCheckpointInfo | null;
+    /** 已回滚时留下的「回滚前现场」快照：有它才能撤销回滚。 */
+    rollbackUndo: SessionCheckpointInfo | null;
   } | null>(null);
   /** 文件回滚确认框：先 dry-run 出清单，用户看清了再动手。 */
   const [fileRollback, setFileRollback] = useState<{
@@ -1136,6 +1139,7 @@ function ChatSession({
           removed: plan.removed,
           leafId: plan.leafId,
           checkpoint,
+          rollbackUndo: null,
         });
         resumeFollow();
       } finally {
@@ -1180,6 +1184,10 @@ function ChatSession({
     try {
       const result = await applyCheckpointRestore(sid, pending.leafId);
       setFileRollback(null);
+      // 回滚用掉的是 turn 快照；把「回滚前现场」留在提示条上，撤销回滚从它回来。
+      setRetractNotice((prev) =>
+        prev ? { ...prev, checkpoint: null, rollbackUndo: result.undo } : prev,
+      );
       setCompactToast({
         ok: result.failed.length === 0,
         text: t("chat.retractRollbackDone", {
@@ -1198,6 +1206,34 @@ function ChatSession({
       setRollbackBusy(false);
     }
   }, [fileRollback, session?.id, t]);
+
+  /** 撤销回滚：把工作区写回「上一次回滚之前」的现场快照。 */
+  const handleUndoRollback = useCallback(async () => {
+    const undo = retractNotice?.rollbackUndo;
+    const sid = session?.id;
+    if (!sid || !undo) return;
+    setRollbackBusy(true);
+    try {
+      const result = await undoCheckpointRestore(sid, undo.id);
+      setRetractNotice((prev) => (prev ? { ...prev, rollbackUndo: null } : prev));
+      setCompactToast({
+        ok: result.failed.length === 0,
+        text: t("chat.retractRollbackUndone", {
+          restored: result.restored.length,
+          removed: result.removed.length,
+        }),
+      });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      setRollbackBusy(false);
+    }
+  }, [retractNotice?.rollbackUndo, session?.id, t]);
 
   /** 撤销撤回：leaf 移回被撤分支的最深叶子，等于刚才什么都没发生。 */
   const handleUndoRetract = useCallback(async () => {
@@ -2081,6 +2117,17 @@ function ChatSession({
           <span className="min-w-0 truncate" title={t("chat.retracted", { count: retractNotice.removed })}>
             {t("chat.retracted", { count: retractNotice.removed })}
           </span>
+          {retractNotice.rollbackUndo && (
+            <button
+              type="button"
+              onClick={() => void handleUndoRollback()}
+              disabled={rollbackBusy}
+              title={t("chat.retractRollbackUndoHint")}
+              className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-[#C2554E] shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#FDECEC] disabled:opacity-50"
+            >
+              {rollbackBusy ? t("chat.retractRollbackBusy") : t("chat.retractRollbackUndo")}
+            </button>
+          )}
           {retractNotice.checkpoint && (
             <button
               type="button"

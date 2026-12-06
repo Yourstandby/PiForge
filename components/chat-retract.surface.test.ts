@@ -47,3 +47,15 @@ test("回滚文件：只有拍到快照才给入口，并且必须经过确认�
   // 发送时拍快照（fire-and-forget），否则撤回时没有可回到的文件状态。
   assert.equal(surface.includes("void captureTurnCheckpoint("), true);
 });
+
+test("回滚可撤销：回滚前先拍现场，提示条上给「撤销回滚」", () => {
+  // 客户端只认 pre-restore 快照做撤销；turn 快照用掉后按钮就该消失。
+  assert.equal(surface.includes("undoCheckpointRestore("), true);
+  assert.equal(surface.includes("handleUndoRollback"), true);
+  assert.equal(surface.includes("rollbackUndo: result.undo"), true);
+  assert.equal(surface.includes("retractNotice.rollbackUndo &&"), true);
+  // 回滚一落地，本轮的 turn 快照就用掉了，别留一个点了没反应的入口。
+  assert.equal(surface.includes("checkpoint: null, rollbackUndo: result.undo"), true);
+});
+
+

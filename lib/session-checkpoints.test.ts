@@ -16,6 +16,7 @@ import {
   applyRestore,
   buildRestorePlan,
   captureSessionCheckpoint,
+  findCheckpointById,
   findCheckpointForLeaf,
   parseNameStatus,
   planRestore,
@@ -127,3 +128,62 @@ test("不是 git 仓库时安静地不拍", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("撤销回滚的快照不参与「按 leaf 找快照」，否则会顶掉回头撤回要用的那张", async () => {
+  const repo = makeRepo();
+  try {
+    writeFileSync(join(repo, "keep.ts"), "// turn\n");
+    const turn = await captureSessionCheckpoint({ sessionId: "sess-kind", cwd: repo, leafId: "leaf-k" });
+    assert.ok(turn);
+    const preRestore = await captureSessionCheckpoint({
+      sessionId: "sess-kind",
+      cwd: repo,
+      leafId: "leaf-k",
+      kind: "pre-restore",
+      forCheckpoint: turn.commit,
+    });
+    assert.ok(preRestore);
+    const store = readCheckpointStore("sess-kind");
+    assert.equal(findCheckpointForLeaf(store, "leaf-k")?.id, turn.id);
+    assert.equal(findCheckpointById(store, preRestore.id)?.kind, "pre-restore");
+    assert.equal(findCheckpointById(store, "ck-nope"), null);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("回滚 → 撤销回滚：先回到回合前，再回到回滚前的现场", async () => {
+  const repo = makeRepo();
+  try {
+    // 回合前
+    writeFileSync(join(repo, "keep.ts"), "// before turn\n");
+    const turn = await captureSessionCheckpoint({ sessionId: "sess-undo", cwd: repo, leafId: "leaf-u" });
+    assert.ok(turn);
+    // 这一轮模型把文件改了，还新建了一个
+    writeFileSync(join(repo, "keep.ts"), "// after turn\n");
+    writeFileSync(join(repo, "new.ts"), "// created\n");
+
+    // 回滚前先拍一张「现场」——路由里就是这么做的
+    const preRestore = await captureSessionCheckpoint({
+      sessionId: "sess-undo",
+      cwd: repo,
+      leafId: "leaf-u",
+      kind: "pre-restore",
+      forCheckpoint: turn.commit,
+    });
+    assert.ok(preRestore);
+
+    await applyRestore(repo, await planRestore(repo, turn.commit));
+    assert.equal(readFileSync(join(repo, "keep.ts"), "utf8"), "// before turn\n");
+    assert.equal(existsSync(join(repo, "new.ts")), false);
+
+    // 撤销回滚：回到回滚之前（模型改完的那个状态）
+    await applyRestore(repo, await planRestore(repo, preRestore.commit));
+    assert.equal(readFileSync(join(repo, "keep.ts"), "utf8"), "// after turn\n");
+    assert.equal(readFileSync(join(repo, "new.ts"), "utf8"), "// created\n");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+

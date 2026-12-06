@@ -25,6 +25,15 @@ export const CHECKPOINT_REF_PREFIX = "refs/piforge/checkpoints/";
 /** 每个会话留多少张快照：够撤回最近几十轮，又不至于把 refs 撑爆。 */
 const MAX_CHECKPOINTS_PER_SESSION = 60;
 
+/**
+ * 快照的两种用途：
+ *   turn        —— 发消息前拍的，撤回时回到这里（按 leaf 匹配）。
+ *   pre-restore —— 执行文件回滚**之前**拍的当前工作区，用于「撤销回滚」。
+ * 两者混在同一份 manifest 里，但按 leaf 找快照时只能用 turn，否则撤销回滚
+ * 那张会把回头撤回要用的快照顶掉。
+ */
+export type CheckpointKind = "turn" | "pre-restore";
+
 export interface SessionCheckpoint {
   id: string;
   /** 拍快照时会话停在的 leaf：撤回它的下一条消息时，这就是「回到这里」。 */
@@ -33,6 +42,10 @@ export interface SessionCheckpoint {
   createdAt: number;
   /** 当时有多少个未提交文件（0 = 工作区干净，回滚没有意义）。 */
   dirtyFiles: number;
+  /** 缺省（老 manifest 里没有这个字段）= turn。 */
+  kind: CheckpointKind;
+  /** pre-restore 专属：它拍的是「正准备回滚到哪张快照」时的工作区。 */
+  forCheckpoint?: string;
 }
 
 export interface CheckpointStore {
@@ -151,7 +164,10 @@ export async function captureSessionCheckpoint(input: {
   sessionId: string;
   cwd: string;
   leafId: string | null;
+  kind?: CheckpointKind;
+  forCheckpoint?: string;
 }): Promise<SessionCheckpoint | null> {
+  const kind = input.kind ?? "turn";
   const root = await resolveRepoRoot(input.cwd);
   if (!root) return null;
   // 工作区必须真的有改动：干净工作区拍下来等于 HEAD，回滚时无事可做。
@@ -203,6 +219,8 @@ export async function captureSessionCheckpoint(input: {
       commit: sha,
       createdAt: now,
       dirtyFiles,
+      kind,
+      ...(input.forCheckpoint ? { forCheckpoint: input.forCheckpoint } : {}),
     };
     writeStore({
       sessionId: input.sessionId,
@@ -215,13 +233,33 @@ export async function captureSessionCheckpoint(input: {
   }
 }
 
-/** 撤回这条消息时该用哪张快照：leaf 精确对上（同一 leaf 只可能有一条）。 */
+export function checkpointKind(entry: SessionCheckpoint): CheckpointKind {
+  return entry.kind === "pre-restore" ? "pre-restore" : "turn";
+}
+
+/**
+ * 撤回这条消息时该用哪张快照：leaf 精确对上，且只认 turn 快照。
+ * 「撤销回滚」拍的 pre-restore 快照同样是这个 leaf，混淆进来会让下一次撤回
+ * 回滚到"上次回滚前"的状态。
+ */
 export function findCheckpointForLeaf(
   store: CheckpointStore,
   leafId: string | null,
 ): SessionCheckpoint | null {
   for (let index = store.entries.length - 1; index >= 0; index -= 1) {
-    if (store.entries[index].leafId === leafId) return store.entries[index];
+    const entry = store.entries[index];
+    if (entry.leafId === leafId && checkpointKind(entry) === "turn") return entry;
+  }
+  return null;
+}
+
+/** 按 id 取快照（撤销回滚用）。只认这份 manifest 里登记过的 id —— 不接受外部 commit。 */
+export function findCheckpointById(
+  store: CheckpointStore,
+  id: string,
+): SessionCheckpoint | null {
+  for (let index = store.entries.length - 1; index >= 0; index -= 1) {
+    if (store.entries[index].id === id) return store.entries[index];
   }
   return null;
 }

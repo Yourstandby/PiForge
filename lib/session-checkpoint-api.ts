@@ -9,6 +9,8 @@ export interface SessionCheckpointInfo {
   leafId: string | null;
   createdAt: number;
   dirtyFiles: number;
+  /** turn = 发消息前拍的；pre-restore = 文件回滚前拍的（撤销回滚用）。 */
+  kind?: "turn" | "pre-restore";
 }
 
 export interface CheckpointDiff {
@@ -22,6 +24,8 @@ export interface CheckpointRestoreResult {
   restored: string[];
   removed: string[];
   failed: Array<{ path: string; error: string }>;
+  /** 回滚前的现场快照：有它才谈得上「撤销回滚」。 */
+  undo: SessionCheckpointInfo | null;
 }
 
 function leafParam(leafId: string | null): string {
@@ -81,4 +85,12 @@ export function applyCheckpointRestore(
   leafId: string | null,
 ): Promise<CheckpointRestoreResult> {
   return post<CheckpointRestoreResult>(sessionId, { action: "restore", leafId });
+}
+
+/** 撤销回滚：把工作区写回「上一次回滚之前」的现场快照。 */
+export function undoCheckpointRestore(
+  sessionId: string,
+  checkpointId: string,
+): Promise<CheckpointRestoreResult> {
+  return post<CheckpointRestoreResult>(sessionId, { action: "undo-restore", checkpointId });
 }

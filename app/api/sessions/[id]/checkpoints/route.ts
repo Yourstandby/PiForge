@@ -5,6 +5,8 @@ import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../
 import {
   applyRestore,
   captureSessionCheckpoint,
+  checkpointKind,
+  findCheckpointById,
   findCheckpointForLeaf,
   planRestore,
   readCheckpointStore,
@@ -35,6 +37,7 @@ function publicEntry(entry: SessionCheckpoint) {
     leafId: entry.leafId,
     createdAt: entry.createdAt,
     dirtyFiles: entry.dirtyFiles,
+    kind: checkpointKind(entry),
   };
 }
 
@@ -83,10 +86,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const body = (await req.json()) as {
       action?: string;
       leafId?: string | null;
+      checkpointId?: string;
     };
     const action = body?.action;
-    if (action !== "capture" && action !== "diff" && action !== "restore") {
-      return jsonError(req, 400, "action must be capture | diff | restore");
+    if (
+      action !== "capture" &&
+      action !== "diff" &&
+      action !== "restore" &&
+      action !== "undo-restore"
+    ) {
+      return jsonError(req, 400, "action must be capture | diff | restore | undo-restore");
     }
     const leafId =
       body.leafId === undefined || body.leafId === null || body.leafId === "root"
@@ -108,6 +117,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     const store = readCheckpointStore(id);
+
+    /* 撤销回滚：把工作区写回「回滚之前拍的那张 pre-restore」。
+       只认本会话 manifest 里登记过的 id，外部 commit 一律拿不到。 */
+    if (action === "undo-restore") {
+      const checkpointId = typeof body.checkpointId === "string" ? body.checkpointId.trim() : "";
+      if (!checkpointId) return jsonError(req, 400, "checkpointId is required");
+      const preRestore = findCheckpointById(store, checkpointId);
+      if (!preRestore || checkpointKind(preRestore) !== "pre-restore") {
+        return jsonError(req, 404, "pre-restore checkpoint not found");
+      }
+      const undoPlan = await planRestore(target.cwd, preRestore.commit);
+      const undoResult = await applyRestore(target.cwd, undoPlan);
+      return NextResponse.json(
+        {
+          checkpoint: publicEntry(preRestore),
+          restored: undoResult.restored.slice(0, PATH_SAMPLE_LIMIT),
+          removed: undoResult.removed.slice(0, PATH_SAMPLE_LIMIT),
+          failed: undoResult.failed.slice(0, PATH_SAMPLE_LIMIT),
+          undo: null,
+        },
+        { headers: { "x-request-id": requestId } },
+      );
+    }
+
     const checkpoint = findCheckpointForLeaf(store, leafId);
     if (!checkpoint) {
       return NextResponse.json(
@@ -132,6 +165,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
+    // 覆盖之前先把「现在」也拍下来：回滚这一步本身就是不可逆的，
+    // 拍到这张 pre-restore 之后，「撤销回滚」才有一份可回的去处。
+    const preRestore = await captureSessionCheckpoint({
+      sessionId: id,
+      cwd: target.cwd,
+      leafId,
+      kind: "pre-restore",
+      forCheckpoint: checkpoint.commit,
+    });
+
     const result = await applyRestore(target.cwd, plan);
     return NextResponse.json(
       {
@@ -139,6 +182,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         restored: result.restored.slice(0, PATH_SAMPLE_LIMIT),
         removed: result.removed.slice(0, PATH_SAMPLE_LIMIT),
         failed: result.failed.slice(0, PATH_SAMPLE_LIMIT),
+        undo: preRestore ? publicEntry(preRestore) : null,
       },
       { headers: { "x-request-id": requestId } },
     );
