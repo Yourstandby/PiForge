@@ -109,6 +109,8 @@ function SurfaceLive({
   const [recalls, setRecalls] = useState<Record<string, number>>({});
   const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
   const [motionMode, setMotionModeState] = useState<MotionMode>(getMotionMode());
+  /** 上一次派发过的 gate 阻塞项签名：同一组不再重复派发。 */
+  const [lastGateFix, setLastGateFix] = useState<string | null>(null);
 
   const agents: CollabAgent[] = view.agents.map((agent) =>
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
@@ -168,6 +170,11 @@ function SurfaceLive({
    * question，于是按一次 gate 就多一条未决，永远打不开。
    */
   const gateFix = () => {
+    /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
+       也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
+    const key = view.gate.blockedBy.join("|");
+    if (lastGateFix === key) return;
+    setLastGateFix(key);
     const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
     send(t("collab.gate.fixPrefix") + " " + items, "task");
   };
