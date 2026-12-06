@@ -11,6 +11,7 @@
  *   3. 冷会话走一次长超时的 prompt（冷启动成功就真的能跑），409 信任闸门给人话提示。
  */
 import type { BoardEntry } from "@contract/domains/board";
+import { TEAM_SEATS } from "./team.ts";
 
 export type DispatchMode = "prompt" | "follow_up";
 
@@ -20,12 +21,22 @@ const FOLLOW_UP_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 5_000;
 
 /** 组装给主 Agent 的派发指令：只带定位信息 + 下一步，不重复黑板原文。 */
+/** 默认席位的固定能力清单：写进每一次派发，主 Agent 才知道该把什么交给谁。 */
+export function seatRoster(): string {
+  return TEAM_SEATS.map(
+    (seat) =>
+      seat.name + "（" + seat.role + " · skill " + (seat.skills.join("/") || "无") + " · MCP " + (seat.mcp.join("/") || "无") + "）",
+  ).join("；");
+}
+
 export function buildDispatchMessage(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
   return [
     "【协作黑板】人刚写了一条记录，需要你处理。",
     "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
-    "接下来：用 board 工具 read 取上下文；把任务拆成可并行的部分；需要并行就用 spawn_agent 派生助手，并在 board 上给它们留下明确任务；每完成一步往 board post 一条记录。",
+    "默认席位（固定能力）：" + seatRoster() + "。",
+    "分派方式：要谁做，就在 board post 的 refs 里写 assign:<coder|ui|qa|ops>，面板会把该席位拉起来执行这条记录；更大的拆分再用 spawn_agent。",
+    "接下来：用 board 工具 read 取上下文；把任务拆成可并行的部分；每完成一步往 board post 一条记录。",
   ].join("\n");
 }
 

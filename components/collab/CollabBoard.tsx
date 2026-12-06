@@ -369,8 +369,8 @@ export function CollabBoard({
   const parent = view.agents[0]!;
   const all = view.agents.slice(1);
   const real = all.filter((agent) => !agent.placeholder);
-  /** 一旦有真实子 Agent，默认席位占位就退场：板上只留正在发生的事。 */
-  const rest = real.length > 0 ? real : all;
+  /** 默认席位固定在场（它们带着固定能力待命）；真实同名 Agent 会接替同一张卡。 */
+  const rest = all;
   const archived = real.filter((agent) => agent.state === "archived");
   /** 设计稿的 board-sub 阈值：失败工具或未校验就算超阈值。 */
   const over = view.stats.failedTools > 0 || view.counts.unverified > 0;

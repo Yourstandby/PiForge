@@ -16,11 +16,57 @@ export interface TeamSeat {
   inbound: string;
   illusId: string;
   hue: string;
+  /** 固定能力：席位一接活就带着这些授权，卡片上的 S/M 就是它们。 */
+  skills: readonly string[];
+  mcp: readonly string[];
 }
 
 export const TEAM_SEATS: readonly TeamSeat[] = [
-  { id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec", illusId: "deepseek", hue: "#4D6BFE" },
-  { id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", inbound: "brief", illusId: "gemini", hue: "#4285F4" },
-  { id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", inbound: "impl", illusId: "glm", hue: "#0F62FE" },
-  { id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", inbound: "gate", illusId: "grok", hue: "#111827" },
+  {
+    id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec",
+    illusId: "deepseek", hue: "#4D6BFE",
+    skills: ["ts-refactor", "git-flow"], mcp: ["filesystem"],
+  },
+  {
+    id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", inbound: "brief",
+    illusId: "gemini", hue: "#4285F4",
+    skills: ["playwright", "ts-refactor"], mcp: ["filesystem"],
+  },
+  {
+    id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", inbound: "impl",
+    illusId: "glm", hue: "#0F62FE",
+    skills: ["playwright"], mcp: ["github", "sentry"],
+  },
+  {
+    id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", inbound: "gate",
+    illusId: "grok", hue: "#111827",
+    skills: ["git-flow"], mcp: ["github", "postgres"],
+  },
 ];
+
+/** 席位 id / 名称查表。 */
+export function findSeat(value: string): TeamSeat | undefined {
+  const key = value.trim().toLowerCase();
+  return TEAM_SEATS.find((seat) => seat.id === key || seat.name.toLowerCase() === key);
+}
+
+/** 席位的固定能力声明（CAP_POOL 的 id）。 */
+export function seatCapIds(seatId: string): readonly string[] {
+  const seat = findSeat(seatId);
+  return seat ? [...seat.skills, ...seat.mcp] : [];
+}
+
+/**
+ * 派活给席位的任务书：它就是子 Agent 的第一条 prompt。
+ *
+ * 子 Agent 是"一次性任务"而不是常驻进程，所以任务书必须自含：你是谁、你带什么能力、
+ * 这次分派的是什么、做完往哪里写。否则它睁眼只有一句"等待分配任务"。
+ */
+export function seatBriefing(seat: TeamSeat, task: string): string {
+  return [
+    "你是协作面板的「" + seat.name + "」席位（" + seat.role + "）。",
+    "固定能力：skill " + (seat.skills.join(", ") || "无") + "；MCP " + (seat.mcp.join(", ") || "无") + "。",
+    "本次分派：" + (task.trim() || "阅读黑板，认领属于本席位的待办。"),
+    "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
+  ].join("\n");
+}

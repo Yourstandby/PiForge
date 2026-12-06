@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "@contract/domains/board";
-import { buildDispatchMessage, dispatchBoardEntry, warmSession } from "./dispatch.ts";
+import { buildDispatchMessage, dispatchBoardEntry, seatRoster, warmSession } from "./dispatch.ts";
 
 const entry: BoardEntry = {
   seq: 7,
@@ -51,6 +51,15 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
   assert.match(message, /refs=src\/sync\/a\.ts,src\/sync\/b\.ts/);
   assert.match(message, /board 工具/);
   assert.match(message, /spawn_agent/);
+  // 主 Agent 必须知道默认席位各自带什么能力，以及怎么把活交给它们。
+  assert.match(message, /Coder（实现 · 改造 · skill ts-refactor\/git-flow · MCP filesystem）/);
+  assert.match(message, /assign:<coder\|ui\|qa\|ops>/);
+});
+
+test("seatRoster 覆盖四个席位与它们的固定能力", () => {
+  const roster = seatRoster();
+  for (const name of ["Coder", "UI", "QA", "Ops"]) assert.ok(roster.includes(name + "（"), name);
+  assert.match(roster, /QA（回归 · 闸门 · skill playwright · MCP github\/sentry）/);
 });
 
 test("没有 refs 时不写空 refs 段", () => {

@@ -11,10 +11,11 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import {
+  CAP_POOL,
   STATUS_COLOR,
   capPoolFor,
   defaultCaps,
@@ -23,6 +24,8 @@ import {
   type CollabTask,
 } from "@/lib/collab/model";
 import { getMotionMode, setMotionMode, type MotionMode } from "@/lib/collab/avatar-store";
+import { parseSeatAssignment } from "@/lib/collab/assign";
+import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
@@ -92,7 +95,7 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, now, error, post, dispatchState, agentRunning } = useCollabWorkspace(sessionId, !live);
+  const { view, board, now, error, post, dispatchState, agentRunning } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -122,8 +125,16 @@ function SurfaceLive({
   const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
   const capsOf = (agent: CollabAgent): CollabCap[] => {
     const recorded = view.caps[agent.id];
-    const declared = recorded && recorded.length > 0 ? recorded : defaultCaps(agent.seat, agent.id);
-    return [...declared, ...(extraCaps[agent.id] ?? [])];
+    if (recorded && recorded.length > 0) return [...recorded, ...(extraCaps[agent.id] ?? [])];
+    /* 默认席位（以及接管了席位的同名真实 Agent）带固定能力声明。 */
+    const ids = agent.capIds && agent.capIds.length > 0 ? agent.capIds : findSeat(agent.name) ? seatCapIds(agent.name) : null;
+    if (ids) {
+      return ids.flatMap((id) => {
+        const decl = CAP_POOL.find((item) => item.id === id);
+        return decl ? [{ agentId: agent.id, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
+      });
+    }
+    return [...defaultCaps(agent.seat, agent.id), ...(extraCaps[agent.id] ?? [])];
   };
   const capsByAgent: Record<string, CollabCap[]> = {};
   for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);
@@ -260,6 +271,27 @@ function SurfaceLive({
     setMotionModeState(mode);
     setMotionMode(mode);
   };
+
+  /**
+   * 席位派活：黑板上一出现 assign:<seat>（或 @seat），就把该席位真的拉起来干活。
+   * 同名真实 Agent 已经在场时跳过 —— 它就是这个席位的接替者，不需要再拉一个。
+   */
+  const spawnedAssignments = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    for (const entry of board) {
+      if (spawnedAssignments.current.has(entry.seq)) continue;
+      const assignment = parseSeatAssignment(entry);
+      if (!assignment) continue;
+      spawnedAssignments.current.add(entry.seq);
+      const seat = findSeat(assignment.seatId);
+      if (!seat) continue;
+      const taken = agents.some(
+        (agent) => !agent.placeholder && agent.name.toLowerCase() === seat.name.toLowerCase(),
+      );
+      if (taken) continue;
+      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, assignment.text) }).catch(() => undefined);
+    }
+  }, [board, agents, spawnRecruit]);
 
   return (
     <div className="pf-collab h-full min-h-0">
