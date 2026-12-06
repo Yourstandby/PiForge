@@ -372,13 +372,19 @@
 .pf-collab.pf-collab .msg-head .msg-name:focus-visible {
   outline-color: color-mix(in oklab, var(--speaker) 70%, transparent);
 }
+/* 角色不再做成小药丸：单个汉字塞进一圈描边，既挤又像徽章，抢名字的注意力。
+   退回纯文字，用「·」和名字连成一行，色只淡淡的（仍是这个人的色）。 */
 .pf-collab.pf-collab .msg-head .msg-role {
   font-size: 10.5px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  color: color-mix(in oklab, var(--speaker) 48%, var(--chroma-ink));
-  background: color-mix(in oklab, var(--speaker) 8%, #fff);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--speaker) 16%, #fff);
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: color-mix(in oklab, var(--speaker) 30%, var(--ink-sub));
+}
+.pf-collab.pf-collab .msg-head .msg-role::before {
+  content: "·";
+  margin-right: 4px;
+  color: color-mix(in oklab, var(--speaker) 45%, #b6bdc9);
 }
 .pf-collab.pf-collab .msg-head .msg-time {
   margin-left: 0;
