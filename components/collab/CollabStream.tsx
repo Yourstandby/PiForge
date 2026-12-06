@@ -25,6 +25,7 @@ import {
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
+import { speakerStyle } from "@/lib/collab/palette";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
@@ -210,7 +211,13 @@ export function CollabStream({
           </p>
         ) : (
           groups.map((group) => (
-            <article key={group.key} className="msg" data-target="false" data-agent={group.authorId}>
+            <article
+              key={group.key}
+              className="msg"
+              data-target="false"
+              data-agent={group.authorId}
+              style={speakerStyle(group.authorId)}
+            >
               <AgentAvatar
                 id={group.authorId}
                 avatar={avatarForId(group.authorId)}

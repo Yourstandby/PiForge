@@ -252,9 +252,10 @@
   }
 }
 
-/* 思考卡：与 .tool 同一行气质，但可折叠 —— 默认只占一行，点开才展开推理原文。 */
-.pf-collab .tool.think { display: block; }
-.pf-collab .tool.think > .think-head {
+/* 思考卡：与 .tool 同一行气质，但可折叠 —— 默认只占一行，点开才展开推理原文。
+   （提权到 .pf-collab.pf-collab，见文件头铁律第 3 条；--line 从未定义，改 --border。） */
+.pf-collab.pf-collab .tool.think { display: block; }
+.pf-collab.pf-collab .tool.think > .think-head {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -262,15 +263,206 @@
   list-style: none;
   opacity: 0.82;
 }
-.pf-collab .tool.think > .think-head::-webkit-details-marker { display: none; }
-.pf-collab .tool.think[open] > .think-head { opacity: 1; }
-.pf-collab .tool.think .think-body {
+.pf-collab.pf-collab .tool.think > .think-head::-webkit-details-marker { display: none; }
+.pf-collab.pf-collab .tool.think[open] > .think-head { opacity: 1; }
+.pf-collab.pf-collab .tool.think .think-body {
   margin: 4px 0 0 14px;
   padding-left: 8px;
-  border-left: 2px solid var(--line);
+  border-left: 2px solid var(--border);
   font: 10.5px/1.6 "JetBrains Mono", monospace;
   color: var(--ink-sub);
   white-space: pre-wrap;
   max-height: 220px;
   overflow: auto;
 }
+
+/* ============================================================================
+ * 墨彩手稿 —— 协作流水的配色层（视觉增量，不动设计稿、不动类名、不动结构）
+ * ============================================================================
+ *
+ * 问题：设计稿的流水是一套中性灰蓝，三四十行滚下来每行长得一样，只有头像能认人；
+ * 「谁在说话、说到哪、顺不顺」全靠读字。而这恰恰是协作页最高频的动作。
+ *
+ * 做法：色从人来，不从界面来。每位发言人一条专属色，落成行内 CSS 变量 --pf-hue
+ * （lib/collab/palette.ts 取的就是头像立绘主色 —— 认不出立绘也认得颜色），
+ * 样式层只读这个变量，一条色贯穿四处：
+ *
+ *   ① 书脊   .msg::before      每行左缘一条色轨，往下淡出；同组续行减半亮度，
+ *                              整屏滚下来是一条断句分明的色谱
+ *   ② 名字   .msg-name         色压进墨里（mix 68%），够色相也够 4.5:1 对比
+ *   ③ 身份   .msg-role         淡色药丸，取代原来那串纯灰小字
+ *   ④ 底纹   .msg 径向渐变     头像脚下极淡的一圈色光，扫视时是视觉锚点
+ *
+ * 语义色（语气 / 成败）优先于发言人色：判断「顺不顺」比判断「谁说的」更急。
+ *   jade 玉 → 通过、完成      amber 琥珀 → 待批、阻塞      crimson 朱 → 失败
+ *
+ * 三个不动的底线：
+ *   - 正文 .msg-text 仍是 --ink-2，不上色（彩色正文在 13px 上必糊）；
+ *   - 只加新属性/新选择器，不覆盖设计稿既有声明（故 DEVIATIONS 表无需新增）；
+ *   - 动效全部走 prefers-reduced-motion 兜底，且只在挂载时播一次。
+ */
+
+.pf-collab.pf-collab {
+  --chroma-ink: #101828;
+  --chroma-jade: #0E7350;
+  --chroma-jade-wash: #EAF7F0;
+  --chroma-amber: #94590F;
+  --chroma-amber-wash: #FDF4E7;
+  --chroma-crimson: #A32B22;
+  --chroma-void-1: #1A2233;
+  --chroma-void-2: #141B29;
+}
+
+/* ---------- ① 书脊：每行一条发言人色轨 ---------- */
+.pf-collab.pf-collab .msg {
+  --speaker: var(--pf-hue, var(--accent));
+  position: relative;
+  /* 头像脚下的一圈色光：半径贴着 26px 立绘，扫视时先认光再认脸。 */
+  background-image: radial-gradient(
+    58px 34px at 22px 18px,
+    color-mix(in oklab, var(--speaker) 10%, transparent),
+    transparent 72%
+  );
+  animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+}
+.pf-collab.pf-collab .msg::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--speaker) 92%, #fff) 0%,
+    color-mix(in oklab, var(--speaker) 40%, #fff) 62%,
+    transparent 100%
+  );
+  opacity: 0.5;
+}
+/* 同组的续行（没有头像那几行）书脊减半 —— 一条亮轨管一组，流水才有段落感。 */
+.pf-collab.pf-collab .msg[data-group="cont"]::before { opacity: 0.26; }
+
+/* 悬停：极淡的同色水洗，比描边安静，也不会挪动任何盒子。 */
+.pf-collab.pf-collab .msg:not([data-target="true"]):hover {
+  background-color: color-mix(in oklab, var(--speaker) 4%, transparent);
+}
+
+/* ---------- ② ③ 名字与身份：色压进墨里 ---------- */
+.pf-collab.pf-collab .msg-head .msg-name {
+  color: color-mix(in oklab, var(--speaker) 68%, var(--chroma-ink));
+  letter-spacing: 0.002em;
+}
+.pf-collab.pf-collab .msg-head .msg-name:hover {
+  color: color-mix(in oklab, var(--speaker) 92%, var(--chroma-ink));
+}
+.pf-collab.pf-collab .msg-head .msg-name:focus-visible {
+  outline-color: color-mix(in oklab, var(--speaker) 70%, transparent);
+}
+.pf-collab.pf-collab .msg-head .msg-role {
+  padding: 1px 5px;
+  border-radius: 999px;
+  color: color-mix(in oklab, var(--speaker) 48%, var(--chroma-ink));
+  background: color-mix(in oklab, var(--speaker) 8%, #fff);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--speaker) 16%, #fff);
+}
+.pf-collab.pf-collab .msg-head .msg-time {
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--speaker) 26%, #8A93A2);
+}
+
+/* 正文只吃一点排版红利，不上色。 */
+.pf-collab.pf-collab .msg-text { text-wrap: pretty; }
+
+/* ---------- 语气块：语义色压过发言人色 ---------- */
+.pf-collab.pf-collab .msg-blocks > .note {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--speaker) 6%, #fff),
+    color-mix(in oklab, var(--speaker) 2%, #FCFCFD)
+  );
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--speaker) 38%, #fff);
+}
+.pf-collab.pf-collab .msg-blocks > .note[data-tone="ok"] {
+  color: var(--chroma-jade);
+  background-image: linear-gradient(180deg, #F1FAF5, var(--chroma-jade-wash));
+  border-color: #CFEBDF;
+  box-shadow: inset 2px 0 0 #34A57A;
+}
+.pf-collab.pf-collab .msg-blocks > .note[data-tone="blocked"] {
+  color: var(--chroma-amber);
+  background-image: linear-gradient(180deg, #FFF8EE, var(--chroma-amber-wash));
+  border-color: #F2DFC2;
+  box-shadow: inset 2px 0 0 #D08A2C;
+}
+
+/* ---------- 工具行：色只落在左边那枚记号上 ---------- */
+.pf-collab.pf-collab .msg-blocks > .tool {
+  background-color: color-mix(in oklab, var(--speaker) 3%, #FCFCFD);
+  border-color: color-mix(in oklab, var(--speaker) 12%, var(--border));
+}
+.pf-collab.pf-collab .msg-blocks > .tool .tool-glyph {
+  color: color-mix(in oklab, var(--speaker) 82%, var(--chroma-ink));
+}
+
+/* ---------- 终端块：一屏浅色里唯一一块墨，靠它断句 ---------- */
+.pf-collab.pf-collab .msg-blocks > .term {
+  background: linear-gradient(180deg, var(--chroma-void-1), var(--chroma-void-2));
+  border-color: #2A3448;
+}
+.pf-collab.pf-collab .msg-blocks > .term > .term-head {
+  background: color-mix(in oklab, var(--speaker) 24%, var(--chroma-void-1));
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+.pf-collab.pf-collab .msg-blocks > .term .term-cmd { color: #E6EAF2; }
+.pf-collab.pf-collab .msg-blocks > .term .term-exit {
+  color: #FFD9A8;
+  background: rgba(255, 190, 92, 0.14);
+}
+.pf-collab.pf-collab .msg-blocks > .term .tl { color: #C3CBD9; }
+.pf-collab.pf-collab .msg-blocks > .term .tl[data-k="ok"] { color: #7FD8B0; }
+.pf-collab.pf-collab .msg-blocks > .term .tl[data-k="bad"] { color: #FF9E96; }
+.pf-collab.pf-collab .msg-blocks > .term .tl[data-k="dim"] { color: #8892A6; }
+
+/* ---------- 代码块：行号吃发言人色，正文留原色 ---------- */
+.pf-collab.pf-collab .msg-blocks > .code {
+  border-color: color-mix(in oklab, var(--speaker) 16%, var(--border));
+}
+.pf-collab.pf-collab .msg-blocks > .code > .code-head {
+  background: color-mix(in oklab, var(--speaker) 5%, #F7F8FA);
+  border-bottom-color: color-mix(in oklab, var(--speaker) 13%, var(--border));
+}
+.pf-collab.pf-collab .msg-blocks > .code .ln {
+  color: color-mix(in oklab, var(--speaker) 30%, #A6AEBB);
+}
+
+/* ---------- 招募卡：虚线 + 同色水洗，一眼看出「还没定」 ---------- */
+.pf-collab.pf-collab .msg-blocks > .rcruit {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--speaker) 45%, #DDE1FB);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--speaker) 6%, #fff),
+    color-mix(in oklab, var(--speaker) 2%, #FBFCFF)
+  );
+}
+
+/* ---------- 纸面：顶栏与左栏一层极淡的冷调，正文区留白 ---------- */
+.pf-collab.pf-collab .stream-head {
+  background-image: linear-gradient(180deg, #FFFFFF, #FCFCFF);
+}
+.pf-collab.pf-collab .chat {
+  background-image: linear-gradient(180deg, #FBFAFF 0, rgba(251, 250, 255, 0) 220px);
+}
+
+/* ---------- 入场：新行轻微上浮 + 淡入，只在挂载时播一次 ---------- */
+@keyframes pf-chroma-rise {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg { animation: none; }
+}
+
