@@ -67,6 +67,24 @@ function clock(at: number): string {
 
 function ItemLine({ item }: { item: CollabStreamItem }) {
   const { t } = useI18n();
+  // 思考卡：默认折叠一行「思考过程 · N 段 · tokens · 费用」，点开看推理原文。
+  if (item.thought) {
+    const { tokens, cost, turn } = item.thought;
+    return (
+      <details className="tool think">
+        <summary className="think-head">
+          <span className="tool-glyph" aria-hidden="true">
+            ✧
+          </span>
+          <span className="tool-name">{t("collab.think.title")}</span>
+          {typeof turn === "number" && <span className="tool-args">{t("collab.think.turn", { turn })}</span>}
+          {typeof tokens === "number" && <span className="tool-args">{tokens} tokens</span>}
+          {typeof cost === "number" && cost > 0 && <span className="tool-args">¥{cost.toFixed(6)}</span>}
+        </summary>
+        <p className="think-body">{item.thought.thinking}</p>
+      </details>
+    );
+  }
   if (item.kind === "tool") {
     return (
       <div className="tool">
@@ -75,6 +93,12 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
         </span>
         <span className="tool-name">{item.text}</span>
         {item.detail && <span className="tool-args">{item.detail}</span>}
+        {typeof item.durationMs === "number" && (
+          <span className="tool-args">
+            {item.tone === "running" ? "…" : ""}
+            {item.durationMs < 1000 ? `${item.durationMs} ms` : `${(item.durationMs / 1000).toFixed(1)} s`}
+          </span>
+        )}
       </div>
     );
   }

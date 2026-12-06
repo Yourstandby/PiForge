@@ -37,6 +37,7 @@ import {
 import { childToolSummary, resolveChildTools } from "./tool-grants.ts";
 import { buildSubagentSystemPrompt, resolveSubagentPromptVariant } from "./subagent-prompt.ts";
 import { bindBoardScope } from "./board-scope.ts";
+import { pushThought, thinkingTextOf, usageOf } from "./subagents.ts";
 import {
   advanceProgress,
   checkProgressBudget,
@@ -334,6 +335,16 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
         const text = textOfContent(event.message.content).trim();
         record.lastTurnText = text || record.lastTurnText;
         appendOutput(record, text);
+        /* 思考也留在视图里：舰队 Agent 常驻，人看不到推理就只能看它'沉默'。 */
+        const thinking = thinkingTextOf(event.message);
+        if (thinking) {
+          pushThought(record, {
+            at: Date.now(),
+            turn: (record.view.toolCalls.length ?? 0) + 1,
+            thinking,
+            ...(usageOf(event.message) ? { usage: usageOf(event.message)! } : {}),
+          });
+        }
         notifyHerdr();
         return;
       }

@@ -19,6 +19,28 @@ export interface SubagentToolCallView {
   /** 结果摘录（有界）：面板把它画成终端块，不是完整日志。 */
   result?: string;
 }
+/**
+ * 一轮助手消息的思考与花费。协作流水要画「思考过程 · N 段 · tokens · 费用」那张卡，
+ * 而 SubagentView 原先只留最终文本与工具调用 —— 推理正文被丢在 Host 里，面板无从渲染。
+ *
+ * thinking 是已落定的思考正文（有界）；usage 是该轮用量。两者都可缺，
+ * 缺了渲染层就不画，不要用 0 假装「这轮没花 token」。
+ */
+export interface SubagentThoughtView {
+  at: number;
+  /** 第几轮助手消息（1 起）。 */
+  turn: number;
+  thinking: string;
+  usage?: SubagentUsageView;
+}
+
+export interface SubagentUsageView {
+  input: number;
+  cacheRead: number;
+  output: number;
+  /** 美元成本合计；没定价时可缺。 */
+  cost?: number;
+}
 
 /** Host-side check of the child's final report for test/build evidence. */
 export interface SubagentVerification {
@@ -47,6 +69,8 @@ export interface SubagentView {
   /** Incremental assistant text (tail-capped). */
   output: string;
   toolCalls: SubagentToolCallView[];
+  /** 每轮已落定的思考正文 + 用量（有界）；缺 = 这个 Agent 从没回传过。 */
+  thoughts?: SubagentThoughtView[];
   error?: string;
   /** Present after the child finishes; absent while running. */
   verification?: SubagentVerification;
@@ -61,6 +85,8 @@ export type SubagentLifecycleEvent =
       name: string;
       text: string;
       toolCall?: SubagentToolCallView;
+      /** 一轮收尾时带回的思考 + 用量：流水用它画思考卡，不必等 finished。 */
+      thought?: SubagentThoughtView;
       timestamp: number;
     }
   | { type: "subagent_finished"; agent: SubagentView; timestamp: number };

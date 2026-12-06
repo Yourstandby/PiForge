@@ -22,6 +22,7 @@ import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
   SubagentLifecycleEvent,
+  SubagentThoughtView,
   SubagentToolCallView,
   SubagentView,
 } from "../contract/domains/subagents.ts";
@@ -57,6 +58,42 @@ import {
 import { resolveChildSessionDir } from "./session-isolation.ts";
 import { closeChildWorkspace, openChildWorkspace, type ChildWorkspace } from "./subagent-worktree.ts";
 import { bindBoardScope } from "./board-scope.ts";
+/** 思考正文的有界截断：面板只画最近几段，别把整条推理搬进事件流。 */
+const THOUGHT_MAX_CHARS = 1600;
+const THOUGHTS_MAX_ITEMS = 8;
+
+/** 从助手消息里取思考正文：内容块 type=thinking 才计入。 */
+export function thinkingTextOf(message: unknown): string {
+  const content = (message as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content as Array<Record<string, unknown>>) {
+    const value = block.thinking ?? (block.type === "thinking" ? block.text : undefined);
+    if (typeof value === "string" && value.trim()) parts.push(value.trim());
+  }
+  return parts.join("\n\n").slice(-THOUGHT_MAX_CHARS);
+}
+
+/** 该轮用量 → 事件字段（缺 costing 时不塞 0 成本）。 */
+export function usageOf(message: unknown): SubagentThoughtView["usage"] {
+  const usage = (message as { usage?: { input?: number; cacheRead?: number; output?: number; cost?: { total?: number } } } | null)?.usage;
+  if (!usage) return undefined;
+  const out = {
+    input: usage.input ?? 0,
+    cacheRead: usage.cacheRead ?? 0,
+    output: usage.output ?? 0,
+  };
+  const cost = usage.cost?.total;
+  return typeof cost === "number" ? { ...out, cost } : out;
+}
+
+/** 把一轮思考并进记录（有界，去重同轮原文）。 */
+export function pushThought(record: { view: { thoughts?: SubagentThoughtView[] } }, thought: SubagentThoughtView): void {
+  const list = (record.view.thoughts ??= []);
+  list.push(thought);
+  if (list.length > THOUGHTS_MAX_ITEMS) list.splice(0, list.length - THOUGHTS_MAX_ITEMS);
+}
+
 
 const MAX_RUNNING = 4;
 const MAX_FINISHED = 20;
@@ -669,12 +706,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         const text = textOfContent(event.message.content);
         record.lastAssistantText = text.trim() || record.lastAssistantText;
         appendOutput(record, text);
-        if (text.trim()) {
+        /* 思考与用量：面板要画「思考过程 · N 段 · tokens · 费用」，这里落定后随事件带回。
+           以前只把 text 与 usage 累加在内部，流水里永远看不到推理。 */
+        const thinking = thinkingTextOf(event.message);
+        const thought: SubagentThoughtView | undefined = thinking
+          ? {
+              at: Date.now(),
+              turn: nextTurn,
+              thinking,
+              ...(usageOf(event.message) ? { usage: usageOf(event.message)! } : {}),
+            }
+          : undefined;
+        if (thought) pushThought(record, thought);
+        if (text.trim() || thought) {
           notify({
             type: "subagent_output",
             id: record.view.id,
             name: record.view.name,
             text: text.trim(),
+            ...(thought ? { thought } : {}),
             timestamp: Date.now(),
           });
         }

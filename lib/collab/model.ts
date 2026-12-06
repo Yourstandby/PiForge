@@ -9,7 +9,7 @@
  */
 import type { BoardAssignment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
-import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
 import { TEAM_SEATS } from "./team.ts";
@@ -79,6 +79,10 @@ export interface CollabStreamItem {
   detail?: string;
   /** 工具结果摘录：左栏把它画成终端块。 */
   output?: string;
+  /** 思考卡：一段推理正文 + 该轮用量（缺省 = 这条不是思考行）。 */
+  thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
+  /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
+  durationMs?: number;
   tone: StreamTone;
   refs?: readonly string[];
   /** 派活明细：谁做什么。有它时正文下面画卡片，读者不必从散文里解析分工。 */
@@ -411,6 +415,7 @@ function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
 function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
+  const ended = call.endedAt ?? (call.status === "running" ? Date.now() : null);
   return {
     id: `tool:${agent.id}:${call.id}`,
     at: call.startedAt,
@@ -421,7 +426,31 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamI
     text: call.name,
     ...(call.detail ? { detail: call.detail } : {}),
     ...(call.result ? { output: call.result } : {}),
+    ...(ended ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
     tone,
+  };
+}
+
+/** 一轮思考 → 一条可折叠的思考行（与工具行同一条时间线）。 */
+function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabStreamItem {
+  const usage = thought.usage;
+  const tokens = usage ? usage.input + usage.cacheRead + usage.output : undefined;
+  return {
+    id: `think:${agent.id}:${thought.at}:${thought.turn}`,
+    at: thought.at,
+    kind: "tool",
+    authorId: agent.id,
+    authorName: agent.name,
+    role: agent.seat === "fleet" ? "fleet" : "subagent",
+    text: "思考过程",
+    detail: thought.thinking,
+    thought: {
+      thinking: thought.thinking,
+      turn: thought.turn,
+      ...(typeof tokens === "number" ? { tokens } : {}),
+      ...(typeof usage?.cost === "number" ? { cost: usage.cost } : {}),
+    },
+    tone: "info",
   };
 }
 
@@ -657,6 +686,7 @@ export function buildView(input: CollabViewInput): CollabView {
   for (const entry of input.board) stream.push(boardItem(entry));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
+    for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
     for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
   stream.sort(BY_TIME);

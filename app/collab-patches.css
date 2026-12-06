@@ -251,3 +251,26 @@
     animation: none;
   }
 }
+
+/* 思考卡：与 .tool 同一行气质，但可折叠 —— 默认只占一行，点开才展开推理原文。 */
+.pf-collab .tool.think { display: block; }
+.pf-collab .tool.think > .think-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  opacity: 0.82;
+}
+.pf-collab .tool.think > .think-head::-webkit-details-marker { display: none; }
+.pf-collab .tool.think[open] > .think-head { opacity: 1; }
+.pf-collab .tool.think .think-body {
+  margin: 4px 0 0 14px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+  font: 10.5px/1.6 "JetBrains Mono", monospace;
+  color: var(--ink-sub);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}

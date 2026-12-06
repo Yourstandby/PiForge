@@ -30,6 +30,7 @@ import type {
   OrchestratorWorkerMessage,
 } from "./orchestrator-protocol.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
+import { thinkingTextOf } from "./subagents.ts";
 import { desktopBoardInlineExtension } from "./desktop-board-extension.ts";
 import { setRemoteBoardTransport } from "./board-transport.ts";
 import { WorkerBoardClient } from "./worker-board-client.ts";
@@ -210,9 +211,13 @@ async function main(): Promise<void> {
         usage.cost += reported.cost?.total ?? 0;
       }
       const text = textOfContent(event.message.content).trim();
+      const thinking = thinkingTextOf(event.message);
       if (text) {
         output = text;
-        emit({ type: "progress", text });
+        emit({ type: "progress", text: thinking ? thinking + "\n\n" + text : text });
+      } else if (thinking) {
+        /* 只有推理没有正文时也要上报：否则 worker 在"想"的阶段，看板一片空白。 */
+        emit({ type: "progress", text: thinking });
       }
       // 用量累加完再看闸门：这一轮的花费要算进去，否则永远差一轮才触发。
       checkBudget();
