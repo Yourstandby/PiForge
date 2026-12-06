@@ -35,7 +35,7 @@ import {
 } from "./agent-session/stream-state";
 import { useChatScroll } from "./agent-session/use-chat-scroll";
 import { useAgentEvents } from "./agent-session/use-agent-events";
-import { useSessionLoader } from "./agent-session/use-session-loader";
+import { useSessionLoader, type SessionLoadOptions } from "./agent-session/use-session-loader";
 import {
   applyAgentEvent,
   applyPhaseOp,
@@ -571,12 +571,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   );
 
   const loadSession = useCallback(
-    async (sid: string, showLoading = false, includeState = false) => {
+    async (
+      sid: string,
+      showLoading = false,
+      includeState = false,
+      options?: SessionLoadOptions
+    ) => {
       // 重载只剪掉**过期**的待对账条目，不清空：还在飞的发送（新会话首发就会
       // 触发一次重载）必须留住凭据，否则回显一到就被当成新消息追加成两条「你」。
       pendingPromptsRef.current = prunePendingUserEchoes(pendingPromptsRef.current);
       pendingSteersRef.current = prunePendingUserEchoes(pendingSteersRef.current);
-      const loaded = await loadSessionFromApi(sid, showLoading, includeState);
+      const loaded = await loadSessionFromApi(sid, showLoading, includeState, options);
       if (loaded) setCurrentModelOverride(null);
       return loaded;
     },
@@ -668,6 +673,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
 
       const result = applyAgentEvent(event);
+      /**
+       * agent_end 的重载必须让位给「事件流刚追加的那一截」：宿主正是在这一刻把
+       * 排队的消息派发进会话，读盘快照往往还没有它。否则刚出现的「你」会被抹掉，
+       * 一直等到下一轮结束才补回来。
+       */
+      const reloadKeepsLiveTail = event.type === "agent_end";
 
       if (event.type === "message_end" && event.message.role === "user") {
         /**
@@ -757,7 +768,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             onAgentEnd?.();
             break;
           case "reloadSession":
-            if (sessionIdRef.current) loadSession(sessionIdRef.current);
+            if (sessionIdRef.current) {
+              loadSession(
+                sessionIdRef.current,
+                false,
+                false,
+                reloadKeepsLiveTail ? { keepLiveTail: true } : undefined
+              );
+            }
             break;
           case "fetchAgentState":
             if (sessionIdRef.current) {

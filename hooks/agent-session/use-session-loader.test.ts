@@ -25,7 +25,8 @@ test("latestRequestStale returns true once a newer request bumps the ref (M3)", 
 // 上下文就把 messages 抹掉，界面会永久失去历史——本轮结束前没有别的重载路径。
 test("同一个会话重取到空上下文时保留已上屏的对话", () => {
   assert.match(source, /const keepShown =\s*sameSession && nextMessages\.length === 0 && shownCountRef\.current > 0/);
-  assert.match(source, /if \(!keepShown && !grewAfterFirstPaint\) \{/);
+  // agent_end 的重载还多一条「让位给事件流刚追加的那一截」（见 transcript-prefix.test.ts）。
+  assert.match(source, /if \(!keepShown && !grewAfterFirstPaint && !keepLiveTail\) \{/);
 });
 
 // 首开先读文件尾窗口上屏，全量随后补齐；补齐返回更旧/更短的快照时不能覆盖新内容。
