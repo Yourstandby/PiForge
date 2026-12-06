@@ -11,7 +11,7 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import {
@@ -116,6 +116,20 @@ function SurfaceLive({
   };
   const capsByAgent: Record<string, CollabCap[]> = {};
   for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);
+
+  /* esc 逐层关闭：先放大视图，再详情抽屉 —— 页脚与 z-foot 都这么写。 */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (zoomId) {
+        setZoomId(null);
+        return;
+      }
+      if (selectedId) setSelectedId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomId, selectedId]);
 
   const selected = selectedId ? byId[selectedId] ?? null : null;
   const children = agents.slice(1);
