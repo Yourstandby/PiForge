@@ -219,7 +219,7 @@ export function CollabStream({
           <p className="stream-meta">{groups.length}</p>
         </div>
         {error && (
-          <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF1E3" }}>
+          <span className="msg-flag" style={{ color: "var(--warn-ink)", background: "var(--warn-bg)" }}>
             {error === "channel" ? t("collab.channelLost") : t("collab.error", { error })}
           </span>
         )}

@@ -471,6 +471,7 @@ function SurfaceLive({
               blocked: view.counts.blocked,
             })}
             pending={pending}
+            selectedId={selectedId}
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
@@ -500,11 +501,23 @@ function SurfaceLive({
             onGateFix={gateFix}
             onGateRelease={gateRelease}
             pending={pending}
+            /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
+               只保留最近 8 条，避免越攒越多。 */
             onApprovePending={(item) => {
-              setPending((previous) => previous.filter((row) => row.id !== item.id));
+              setPending((previous) =>
+                previous
+                  .map((row) => (row.id === item.id ? { ...row, decision: "approved" as const } : row))
+                  .slice(-8),
+              );
               void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
             }}
-            onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
+            onRejectPending={(item) =>
+              setPending((previous) =>
+                previous
+                  .map((row) => (row.id === item.id ? { ...row, decision: "rejected" as const } : row))
+                  .slice(-8),
+              )
+            }
             live={live}
             onToggleLive={() => setLive((value) => !value)}
             decomposing={decomposeAnchor !== null && !stuck}

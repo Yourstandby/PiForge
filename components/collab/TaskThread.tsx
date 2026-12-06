@@ -253,6 +253,7 @@ export function TaskThread({
   title,
   summary,
   pending,
+  selectedId,
   blockedAuthors,
   onPick,
   notice,
@@ -272,7 +273,9 @@ export function TaskThread({
   error: string | null;
   title?: string;
   summary?: string;
-  pending?: readonly { id: string; name: string; task: string }[];
+  pending?: readonly { id: string; name: string; task: string; decision?: "pending" | "approved" | "rejected" }[];
+  /** 看板 / 任务流里选中的 Agent：他的消息整行高亮（设计稿 .msg[data-target="true"]）。 */
+  selectedId?: string | null;
   blockedAuthors?: readonly string[];
   /** 点头像旁的名字：在任务流板上打开这个节点。 */
   onPick?: (agentId: string) => void;
@@ -398,7 +401,7 @@ export function TaskThread({
           ))}
         </div>
         {error && (
-          <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF1E3" }}>
+          <span className="msg-flag" style={{ color: "var(--warn-ink)", background: "var(--warn-bg)" }}>
             {error}
           </span>
         )}
@@ -435,7 +438,7 @@ export function TaskThread({
             <article
               key={key}
               className="msg"
-              data-target="false"
+              data-target={selectedId === authorId ? "true" : "false"}
               data-agent={authorId}
               data-group={leading ? "lead" : "cont"}
             >
@@ -461,7 +464,7 @@ export function TaskThread({
                     <span className="msg-role">{t(ROLE_KEY[role])}</span>
                   )}
                   {flagged && (
-                    <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF3E7" }}>
+                    <span className="msg-flag" style={{ color: "var(--warn-ink)", background: "var(--warn-bg)" }}>
                       阻塞
                     </span>
                   )}
@@ -482,16 +485,25 @@ export function TaskThread({
         })}
 
         {pendingRows.map((row) => (
-          <article key={row.id} className="msg" data-target="false" data-agent={row.id}>
+          <article
+            key={row.id}
+            className="msg"
+            data-target={selectedId === row.id ? "true" : "false"}
+            data-agent={row.id}
+          >
             <span className="msg-body">
-              <div className="rcruit" data-decision="pending">
+              <div className="rcruit" data-decision={row.decision ?? "pending"}>
                 <div className="rc-top">
                   <span className="rc-glyph" aria-hidden="true">
                     +
                   </span>
                   <span className="rc-id">{row.name}</span>
-                  <span className="rc-chip" data-decision="pending">
-                    {t("collab.recruit.pending")}
+                  <span className="rc-chip" data-decision={row.decision ?? "pending"}>
+                    {row.decision === "approved"
+                      ? t("collab.recruit.approved")
+                      : row.decision === "rejected"
+                        ? t("collab.recruit.rejected")
+                        : t("collab.recruit.pending")}
                   </span>
                 </div>
                 <p className="rc-reason">{row.task}</p>

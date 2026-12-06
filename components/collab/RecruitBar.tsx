@@ -23,6 +23,8 @@ export interface PendingRecruit {
   id: string;
   name: string;
   task: string;
+  /** 批准/拒绝后卡片不消失，留在原地亮出结论 —— 设计稿的 approved / rejected 两态。 */
+  decision?: "pending" | "approved" | "rejected";
 }
 
 function readPolicy(): Policy {
