@@ -11,7 +11,10 @@
  * `board` 工具仍然保留给「主动记账」的场合（claim / question / artifact），
  * 那些是模型的表达意图，不能由 Host 代替。
  *
- * 防重复：这一轮里模型已经自己写过 answer（at >= 本轮开始时间）就不再镜像。
+ * 防重复：两条判据任一命中就不镜像 ——
+ *   1) 这一轮里模型已经自己写过 answer（at >= 本轮开始时间）；
+ *   2) 板子上最近几条 answer 里已有同一段话。子 Agent 手工回帖的时刻常常早于
+ *      turnStartedAt（它先想先写、Host 后收尾），只比时间戳会把同一段回答写两遍。
  * 防新增文件：会话从没用过黑板（文件不存在）就不创建 —— 打开任何普通会话不该
  * 多出黑板文件。
  */
@@ -30,6 +33,15 @@ export interface MirrorTurnAnswerInput {
   assistantText: string;
   /** 测试注入用；缺省取 getAgentDir()。 */
   agentDir?: string;
+}
+
+/** 正文比对的回看窗口：15 分钟外说过同一句话，不该再当作重复吞掉。 */
+const DEDUPE_WINDOW_MS = 15 * 60_000;
+
+/** 去空白与常见 markdown 记号后取前 60 字：同一段话换个换行、缩进也算同一条。 */
+function answerHead(value: string): string {
+  /* 标点也算噪声：同一段话重排时全角半角、句号有无都会变，但那还是同一句话。 */
+  return value.replace(/[\s#*`>，。：；、！？,.:;!?"'()（）【】\[\]]/g, "").slice(0, 60);
 }
 
 export type MirrorOutcome = "posted" | "skipped-empty" | "skipped-no-board" | "skipped-already-answered";
@@ -52,14 +64,21 @@ export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
 
     const board = getCollabBoard(agentDir, scope.board);
     const tail = board.read({ limit: 5 }).entries;
-    /* 这一轮已经写过 answer（模型自己调的 board 工具）→ 不重复。 */
-    const answeredThisTurn = tail.some(
-      (entry) => entry.kind === "answer" && entry.at >= input.turnStartedAt,
-    );
-    if (answeredThisTurn) return "skipped-already-answered";
-
     const lastSeq = tail.length > 0 ? tail[tail.length - 1]!.seq : 0;
     const capped = text.length > BOARD_MAX_TEXT_CHARS ? text.slice(0, BOARD_MAX_TEXT_CHARS) : text;
+    /*
+     * 判「这一轮已经有人写过 answer」：时间戳只是其中一条依据。
+     * 子 Agent 常在 Host 收尾之前就自己回帖，那一刻早于 turnStartedAt，
+     * 光看时间会把同一段回答写两遍 —— 所以正文相同（同一窗口内）也算。
+     */
+    const head = answerHead(capped);
+    const answeredThisTurn = tail.some(
+      (entry) =>
+        entry.kind === "answer" &&
+        (entry.at >= input.turnStartedAt ||
+          (entry.at >= input.turnStartedAt - DEDUPE_WINDOW_MS && answerHead(entry.text ?? "") === head)),
+    );
+    if (answeredThisTurn) return "skipped-already-answered";
     board.post({
       author: {
         id: "agent:" + input.sessionId,

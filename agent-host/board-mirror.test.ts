@@ -96,6 +96,33 @@ test("空回答不写板", () => {
   });
 });
 
+test("板上已有同一段话时不再镜像（时间戳早于本轮也算）", () => {
+  withBoard(() => {
+    const board = getCollabBoard(agentDir, SID);
+    board.post({
+      author: { id: "user:local", name: "You", role: "user" },
+      kind: "note",
+      text: "现在主 Agent 有多少上下文？",
+    });
+    /* 子 Agent 自己先回了一帖，时间点早于 Host 收尾计算的 turnStartedAt，
+       只比时间戳会判不出重复 —— 那正是同一条回答出现两遍的原因。 */
+    board.post({
+      author: { id: "agent:child", name: "Director", role: "subagent" },
+      kind: "answer",
+      text: "我看不到主 Agent 的上下文用量：这个用量属于主 Agent 自己的会话预算。",
+      summary: "看不到用量",
+    });
+    const outcome = mirrorTurnAnswer({
+      sessionId: SID,
+      turnStartedAt: Date.now() + 60_000,
+      assistantText: "我看不到主 Agent 的上下文用量:这个用量属于主 Agent 自己的会话预算。",
+      agentDir,
+    });
+    assert.equal(outcome, "skipped-already-answered");
+    assert.equal(board.read({ limit: 5 }).entries.length, 2);
+  });
+});
+
 test("子 Agent 的回答以子 Agent 的身份镜像到父板", () => {
   withBoard(() => {
     const parentBoard = getCollabBoard(agentDir, "parent-session");
