@@ -69,7 +69,7 @@ export const EVIDENCE_CONTRACT = [
 ].join("\n");
 
 /**
- * 上下文预算：子 Agent 单轮有硬熔断（默认 10k tokens，见 agent-guards.ts），
+ * 上下文预算：子 Agent 单轮有硬熔断（底座 24k，实际值按计划分档，见 subagent-budget.ts），
  * 而模型拿到「评审这几个文件」的第一件事就是整文件读 —— 一个大文件就能把这
  * 一轮烧穿，任务以「上下文熔断」告终，看起来却像工具报错。
  *

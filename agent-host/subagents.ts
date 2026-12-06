@@ -32,13 +32,13 @@ import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
-  resolveSubagentContextBudget,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
   resolveSubagentMaxTurns,
   type GuardTrip,
 } from "./agent-guards.ts";
+import { resolveSubagentBudget, type TaskPlanShape } from "./subagent-budget.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
 import { findSeat } from "../lib/collab/team.ts";
 import {
@@ -84,6 +84,8 @@ interface SubagentRecord {
   assistantTurns: number;
   /** 省钱阀门：最近一次观测到的上下文 token。 */
   contextTokens: number | null;
+  /** 派活时定下的上下文预算（显式 / 环境变量 / 按计划估，见 subagent-budget.ts）。 */
+  contextBudget: number;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -97,6 +99,16 @@ interface SubagentRecord {
 }
 
 const records = new Map<string, SubagentRecord>();
+
+/** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */
+function spentTokensForSession(parentSessionId: string): number {
+  let total = 0;
+  for (const record of records.values()) {
+    if (record.view.parentSessionId !== parentSessionId) continue;
+    total += record.usage.input + record.usage.output;
+  }
+  return total;
+}
 const listeners = new Set<(event?: SubagentLifecycleEvent) => void>();
 
 export function onSubagentsChange(listener: (event?: SubagentLifecycleEvent) => void): () => void {
@@ -286,8 +298,12 @@ export interface SpawnSubagentInput {
   maxTurns?: number | null;
   /** 超时覆盖：跨机任务必须 >= 派活方 deadline，否则长任务必被 15 分钟误杀。 */
   timeoutMs?: number;
-  /** 上下文熔断阈值覆盖（续跑带历史，沿用默认 24k 会在第二轮就打断）。 */
+  /** 上下文预算覆盖（最高优先级；不给就按 plan 自动估，见 subagent-budget.ts）。 */
   contextBudgetTokens?: number;
+  /** 计划形状：显式预算缺失时用它估档（steps 越多、文件越多，给的窗口越大）。 */
+  plan?: TaskPlanShape;
+  /** 当前模型窗口（派活方知道就传，不知道按 200k 兜底）。 */
+  windowTokens?: number;
   /**
    * 工作区隔离。缺省：子 agent 拿到 write/edit/bash 时用 `worktree`（每个子 agent
    * 一份独立工作树），否则 `shared`。并行改文件必须隔离，否则兄弟之间互相覆盖。
@@ -421,6 +437,19 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   let worktreePatch = "";
   /** 轮数上限：可配置（默认 12）+ 空转阀（连续 5 轮无进展）优先。 */
   const turnLimit = resolveSubagentMaxTurns(process.env);
+  /**
+   * 上下文预算：显式 > 环境变量 > 按计划自动估（见 subagent-budget.ts）。
+   * 会话总额度不够就直接拒绝派活 —— 让主 Agent 收到一句人话，而不是子 Agent
+   * 跑两轮被熔断、看起来像「模型不行」。
+   */
+  const spawnBudget = resolveSubagentBudget({
+    explicitTokens: input.contextBudgetTokens ?? null,
+    plan: input.plan ?? null,
+    windowTokens: input.windowTokens ?? null,
+    sessionSpentTokens: spentTokensForSession(input.parentSessionId),
+    env: process.env,
+  });
+  if (spawnBudget.exhausted) throw new SubagentError(spawnBudget.reason);
   const timeoutMs = input.timeoutMs ?? SUBAGENT_TIMEOUT_MS;
   const record: SubagentRecord = {
     view: {
@@ -442,7 +471,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
-    maxTurns: input.maxTurns === undefined ? turnLimit.maxTurns : input.maxTurns,
+    maxTurns:
+      input.maxTurns === undefined
+        ? turnLimit.source === "env"
+          ? turnLimit.maxTurns
+          : spawnBudget.maxTurns
+        : input.maxTurns,
+    contextBudget: spawnBudget.tokens,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
@@ -602,10 +637,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         record.contextTokens = contextTokens ?? null;
         // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
         // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
-        const breach = checkContextBreaker(
-          record.contextTokens,
-          input.contextBudgetTokens ?? resolveSubagentContextBudget().tokens,
-        );
+        const breach = checkContextBreaker(record.contextTokens, record.contextBudget);
         if (breach.breached) {
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");

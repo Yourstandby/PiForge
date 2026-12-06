@@ -40,6 +40,31 @@ const SpawnAgentParams = Type.Object({
         "Where the child works. worktree (default when the child can write files) = private git worktree, edits come back as a diff. shared = the parent's tree — only for read-only research, parallel writers collide there.",
     }),
   ),
+  // ---- 上下文预算（显式优先；不给就按计划自动估，见 subagent-budget.ts）----
+  planSteps: Type.Optional(
+    Type.Number({
+      description:
+        "How many steps your plan has for this task. Used to pick the context budget when you do not pass contextTokens: more steps/files → bigger window. Omit if unknown.",
+    }),
+  ),
+  scopeFiles: Type.Optional(
+    Type.Number({
+      description:
+        "Roughly how many files this task will read or edit. Used with planSteps to size the child's context window.",
+    }),
+  ),
+  taskKind: Type.Optional(
+    Type.Union([Type.Literal("impl"), Type.Literal("diff"), Type.Literal("sweep")], {
+      description:
+        "Task shape: impl (default) | diff (reviewing a large change) | sweep (repo-wide scan). diff/sweep get a bigger window and more turns.",
+    }),
+  ),
+  contextTokens: Type.Optional(
+    Type.Number({
+      description:
+        "Explicit context budget for the child, in tokens. Highest priority — pass it when you know the task must hold large files in view.",
+    }),
+  ),
 });
 
 function summaryOfTask(task: string): string {
@@ -78,6 +103,16 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             parentSessionId: ctx.sessionManager.getSessionId(),
             ...(params.tools && params.tools.length > 0 ? { tools: [...params.tools] } : {}),
             ...(params.isolate ? { isolate: params.isolate } : {}),
+            ...(params.contextTokens ? { contextBudgetTokens: params.contextTokens } : {}),
+            ...(params.planSteps || params.scopeFiles || params.taskKind
+              ? {
+                  plan: {
+                    ...(params.planSteps ? { steps: params.planSteps } : {}),
+                    ...(params.scopeFiles ? { files: params.scopeFiles } : {}),
+                    ...(params.taskKind ? { kind: params.taskKind } : {}),
+                  },
+                }
+              : {}),
             parentActiveTools: pi.getActiveTools(),
             availableTools: pi.getAllTools().map((tool) => tool.name),
             ...(ctx.model ? { model: ctx.model as Model<string> } : {}),
