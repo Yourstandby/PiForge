@@ -132,11 +132,10 @@ function NodeCard({
               已召回 {recalls}
             </span>
           )}
-          {agent.unverified && <span className="node-chip">{t("collab.unverified")}</span>}
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
         </span>
         <span className="node-sub">
-          <span className="node-role">{agent.role ?? (agent.placeholder ? agent.task : t(STATUS_KEY[agent.status]))}</span>
+          <span className="node-role">{agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]))}</span>
           {capTally && (
             <span
               className="node-caps"
@@ -237,8 +236,8 @@ function GateCard({
   const blockedBy = gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · ");
   const note =
     tone === "blocked"
-      ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed
-      : t("collab.gate.open");
+      ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed + " 条未达"
+      : "已放行 10% 灰度 · Ops 接管";
   return (
     <div className="gate-slot">
       <div className="gate" data-state={tone} role="group" aria-label={"Gate · 灰度准入 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
@@ -297,7 +296,7 @@ function ArchivedRow({
   const { t } = useI18n();
   return (
     <div className="archived-rows">
-      <p className="archived-cap">{t("collab.archivedRow", { count: agents.length })}</p>
+      <p className="archived-cap">回收池 · {agents.length} · 不占总线</p>
       {agents.map((agent) => (
         <button
           key={agent.id}
@@ -310,9 +309,8 @@ function ArchivedRow({
         >
           <span className="arow-dash" aria-hidden="true" />
           <span className="arow-name">{agent.name}</span>
-          <span className="arow-meta">{formatDuration((agent.endedAt ?? now) - agent.startedAt)}</span>
+          <span className="arow-meta">已归队 · {agent.toolDone} 项</span>
           {released[agent.id] && <span className="arow-tag">名额已释放</span>}
-          {agent.unverified && <span className="arow-tag">{t("collab.unverified")}</span>}
           <span className="arow-go" aria-hidden="true">
             详情
           </span>
@@ -374,12 +372,10 @@ export function CollabBoard({
   /** 一旦有真实子 Agent，默认席位占位就退场：板上只留正在发生的事。 */
   const rest = real.length > 0 ? real : all;
   const archived = real.filter((agent) => agent.state === "archived");
-  const [only, setOnly] = useState<"all" | "working" | "blocked">("all");
+  /** 设计稿的 board-sub 阈值：失败工具或未校验就算超阈值。 */
+  const over = view.stats.failedTools > 0 || view.counts.unverified > 0;
   const [hovered, setHovered] = useState<string | null>(null);
-  const shown =
-    only === "all"
-      ? rest.filter((agent) => agent.state === "active")
-      : rest.filter((agent) => agent.status === only);
+  const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
 
@@ -463,21 +459,15 @@ export function CollabBoard({
     <section className="board" aria-label={t("collab.board")}>
       <header className="board-head">
         <div className="board-title-wrap">
-          <h2 className="board-title">{t("collab.board")}</h2>
+          <h2 className="board-title">Task Flow</h2>
           <p className="board-meta">
-            {t("collab.board.nodes", { nodes: view.agents.length, active: view.counts.active })}
-            {archived.length > 0 ? " · " + t("collab.countArchived", { count: archived.length }) : ""}
+            {view.agents.length} nodes · {view.counts.active} active
+            {archived.length > 0 ? " · " + archived.length + " 归队" : ""}
           </p>
-          <p className="board-sub" data-over={view.counts.unverified > 0 ? "true" : "false"}>
+          <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
-            {t("collab.board.stats", {
-              files: view.stats.files,
-              open: view.stats.openQuestions,
-              fail: view.stats.failedTools,
-            })}
-            {view.counts.unverified > 0 && (
-              <b className="board-flag">{t("collab.unverifiedCount", { count: view.counts.unverified })}</b>
-            )}
+            {view.stats.files} files · {view.stats.openQuestions} todo · {view.stats.failedTools} fail
+            {over && <b className="board-flag">超阈值</b>}
           </p>
         </div>
         <div className="legend" aria-label="状态图例">
@@ -486,19 +476,6 @@ export function CollabBoard({
               <i style={{ background: STATUS_COLOR[key] }} />
               {t(STATUS_KEY[key])}
             </span>
-          ))}
-        </div>
-        <div className="seg seg-xs" role="group" aria-label={t("collab.board.filterAll")}>
-          {(["all", "working", "blocked"] as const).map((option) => (
-            <button key={option} type="button" aria-pressed={only === option} onClick={() => setOnly(option)}>
-              {t(
-                option === "all"
-                  ? "collab.board.filterAll"
-                  : option === "working"
-                    ? "collab.board.filterWorking"
-                    : "collab.board.filterBlocked",
-              )}
-            </button>
           ))}
         </div>
         {onToggleLive && (
@@ -564,7 +541,7 @@ export function CollabBoard({
 
           <p className="bus-end">
             <span className="bus-end-dot" aria-hidden="true" />
-            {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
+            {view.handoffs.length} tracks · {view.handoffs.length} handoffs
           </p>
 
           {archived.length > 0 && (

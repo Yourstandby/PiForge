@@ -100,7 +100,13 @@ function Block({ item }: { item: CollabStreamItem }) {
   }
 
   const kind = item.boardKind ?? "note";
-  const tone = item.tone === "fail" ? "blocked" : item.tone === "ok" ? "ok" : undefined;
+  /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
+  const tone =
+    item.tone === "fail" || kind === "question"
+      ? "blocked"
+      : item.tone === "ok" || kind === "answer"
+        ? "ok"
+        : undefined;
 
   /* 黑板里带换行的 artifact 当作代码块画：文件名取 refs[0]，语言取扩展名。 */
   if (kind === "artifact" && item.text.includes("\n")) {
@@ -129,9 +135,6 @@ function Block({ item }: { item: CollabStreamItem }) {
   return (
     <>
       <p className="note" {...(tone ? { "data-tone": tone } : {})}>
-        <b className="record-kind" data-kind={kind}>
-          {t(KIND_KEY[kind])}
-        </b>{" "}
         {item.text}
       </p>
       {item.refs && item.refs.length > 0 && (

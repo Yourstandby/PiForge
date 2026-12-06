@@ -15,20 +15,17 @@ import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adap
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
+import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { getCollabBoard } from "./collab-board.ts";
 
 export { BOARD_TOOL_NAME };
 
-const KIND_LITERALS = [
-  Type.Literal("note"),
-  Type.Literal("claim"),
-  Type.Literal("question"),
-  Type.Literal("answer"),
-  Type.Literal("artifact"),
-  Type.Literal("task"),
-  Type.Literal("grant"),
-];
+/**
+ * 从契约里的 BOARD_KINDS 派生，不再手抄一份：手抄时描述里只写了前五类，
+ * 模型就照描述传 "blocker"，被 E_INVALID_PARAMS 拒掉（而且记录不会落盘）。
+ */
+const KIND_LITERALS = BOARD_KINDS.map((kind) => Type.Literal(kind));
 
 const BoardParams = Type.Object({
   action: Type.Union([Type.Literal("post"), Type.Literal("read"), Type.Literal("wait")], {
@@ -36,7 +33,9 @@ const BoardParams = Type.Object({
   }),
   text: Type.Optional(Type.String({ description: "action=post：正文（≤4000）" })),
   kind: Type.Optional(
-    Type.Union(KIND_LITERALS, { description: "claim/note/question/answer/artifact" }),
+    Type.Union(KIND_LITERALS, {
+      description: "post：" + BOARD_KINDS.join(" / ") + "（默认 note，其它值一律拒绝）",
+    }),
   ),
   refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit/任务 id（≤20）" })),
   since: Type.Optional(Type.Number({ description: "read/wait：只返回 seq > since（传上次的 head）" })),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardEntry } from "@contract/domains/board";
 
 /**
@@ -19,26 +19,40 @@ const KIND_COLOR: Record<string, string> = {
 };
 
 const POLL_MS = 3_000;
+/** 增量缓冲留几屏就够：黑板是只追加日志，长挂不回收会一直涨。 */
+const MIN_BUFFER = 40;
 
 export function BoardTimeline({ sessionId, limit = 8 }: { sessionId: string | null; limit?: number }) {
   const [entries, setEntries] = useState<BoardEntry[]>([]);
   const [head, setHead] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * 轮询游标：下一轮只取 seq > cursor 的记录。
+   *
+   * 原来每轮都整页重取（不带 since），如果两次轮询之间新增超过 limit 条，
+   * 中间那些条目就永远进不了页面 —— 顺序对、最新也对，只是静默缺几条，
+   * 是那种没人会怀疑面板的 bug。
+   */
+  const cursorRef = useRef(0);
 
   useEffect(() => {
     if (!sessionId) {
       setEntries([]);
       setHead(0);
+      cursorRef.current = 0;
       setError(null);
       return;
     }
     let cancelled = false;
+    const bufferMax = Math.max(limit * 4, MIN_BUFFER);
+    cursorRef.current = 0;
     const load = async () => {
       try {
-        const response = await fetch(
-          `/api/board?sessionId=${encodeURIComponent(sessionId)}&limit=${limit}`,
-          { cache: "no-store" },
-        );
+        const since = cursorRef.current;
+        const query = `/api/board?sessionId=${encodeURIComponent(sessionId)}&limit=${limit}${
+          since > 0 ? `&since=${since}` : ""
+        }`;
+        const response = await fetch(query, { cache: "no-store" });
         const data = (await response.json()) as {
           head?: number;
           entries?: BoardEntry[];
@@ -46,8 +60,26 @@ export function BoardTimeline({ sessionId, limit = 8 }: { sessionId: string | nu
         };
         if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
         if (cancelled) return;
-        setEntries(data.entries ?? []);
-        setHead(data.head ?? 0);
+        const incoming = data.entries ?? [];
+        if (since === 0) {
+          setEntries(incoming.slice(-bufferMax));
+        } else if (incoming.length > 0) {
+          setEntries((prev) => {
+            const lastSeq = prev.length > 0 ? prev[prev.length - 1].seq : 0;
+            const fresh = incoming.filter((entry) => entry.seq > lastSeq);
+            if (fresh.length === 0) return prev;
+            const merged = [...prev, ...fresh];
+            return merged.length > bufferMax ? merged.slice(-bufferMax) : merged;
+          });
+        }
+        /**
+         * 游标推到「这一轮真正拿到手」的最大 seq，而不是 head：head 是黑板头部，
+         * 返回条数被 limit 截断时直接跳到 head 会跳过中间那几条（漏条目）。
+         * 落后者下一轮接着取，最多晚几秒，但一条都不会丢。
+         */
+        const lastSeq = incoming.length > 0 ? incoming[incoming.length - 1].seq : since;
+        cursorRef.current = Math.max(since, lastSeq);
+        setHead(data.head ?? cursorRef.current);
         setError(null);
       } catch (cause) {
         if (cancelled) return;

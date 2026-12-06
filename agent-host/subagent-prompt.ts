@@ -68,6 +68,26 @@ export const EVIDENCE_CONTRACT = [
   "`status: \"success\"` with no verification is treated as unverified by the dispatcher.",
 ].join("\n");
 
+/**
+ * 上下文预算：子 Agent 单轮有硬熔断（默认 10k tokens，见 agent-guards.ts），
+ * 而模型拿到「评审这几个文件」的第一件事就是整文件读 —— 一个大文件就能把这
+ * 一轮烧穿，任务以「上下文熔断」告终，看起来却像工具报错。
+ *
+ * 这条约束必须写在 system prompt 而不是每次派活时手写：同一批任务实测，
+ * 不写这条 2/2 熔断，写上之后 2/2 一次交付。代价只有十几行前缀。
+ */
+export const CONTEXT_BUDGET_CONTRACT = [
+  "## Read narrowly — your context is a hard budget",
+  "Your whole run has a small context ceiling: a few thousand tokens of tool output and you are killed",
+  "mid-task. One whole-file read of a large file is enough to trip it.",
+  "- Never dump a whole file. Use grep -n with a pattern, or sed -n with an explicit line range (A,Bp).",
+  "- Cap every command: pipe through head -40 (or tail -20 for test runs). Untruncated output is the",
+  "  single most common way a sub-agent dies mid-task.",
+  "- Prefer one narrow question over reviewing five files at once; if the task still needs breadth,",
+  "  name the file:line ranges you need instead of reading them all.",
+  "- A read-only task should finish in about 5 tool calls. Stop probing once you can answer.",
+].join("\n");
+
 export type SubagentPromptVariant = "legacy" | "contract";
 
 export const SUBAGENT_PROMPT_ENV = "PIFORGE_SUBAGENT_PROMPT";
@@ -147,6 +167,8 @@ export function buildSubagentSystemPrompt(input: SubagentPromptInput): string {
   }
   lines.push("");
   lines.push(TOOL_PHASE_EXEMPTION);
+  lines.push("");
+  lines.push(CONTEXT_BUDGET_CONTRACT);
   lines.push("");
   lines.push(PATCH_CONTRACT);
   lines.push("");

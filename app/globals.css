@@ -2692,3 +2692,11 @@ html[data-window-hidden="true"] *::after {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+
+/* 工具参数单行截断：设计稿 .tool 是一行 name + args + result，args 不换行。 */
+.pf-collab .tool-args {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
