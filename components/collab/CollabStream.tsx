@@ -40,6 +40,16 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 const TONE_COLOR = { ok: "#15803D", fail: "#B42318", running: "#1D4ED8", info: "#6B7280" } as const;
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
+/** 记录行类 kind：与正文答复分开排版（对齐 PiForge_UI/App.jsx:856 RecordLine）。 */
+const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
+
+/** note 是语气块，不是正文行（对齐 App.jsx:2583-2585 .note 及其 tone 变体）。 */
+const NOTE_TONE = {
+  info: { background: "#F4F5F7", color: "#3F4757" },
+  ok: { background: "#EDF7F0", color: "#14663A", border: "1px solid #D8ECDF" },
+  blocked: { background: "#FDF3E7", color: "#8A4008", border: "1px solid #F3DFC6" },
+} as const;
+
 function clock(at: number): string {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -59,17 +69,25 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
     );
   }
   const kind = item.boardKind ?? "note";
+  // 正文答复与设计稿对齐（App.jsx:2519 .msg-text：12.6px / 1.68 / #3F4757），
+  // 不再在正文前内联 kind 徽章 —— 设计稿里正文行是干净的一段话。
+  const noteTone = item.tone === "ok" ? NOTE_TONE.ok : item.tone === "fail" ? NOTE_TONE.blocked : NOTE_TONE.info;
   return (
     <div className="mt-1 first:mt-0.5">
-      <p className="text-[12px] leading-[1.68] break-words text-[#3F4757]">
-        <span
-          className="mr-1.5 inline-block rounded-[5px] px-1 align-baseline font-mono text-[9px] uppercase tracking-wide"
-          style={{ color: BOARD_KIND_COLOR[kind], background: "rgba(15,23,41,.04)" }}
-        >
-          {t(KIND_KEY[kind])}
-        </span>
-        {item.text}
-      </p>
+      {kind === "note" ? (
+        <p className="break-words rounded-[7px] px-[9px] py-1.5 text-[11.5px] leading-[1.6]" style={noteTone}>
+          {item.text}
+        </p>
+      ) : RECORD_KINDS.has(kind) ? (
+        <p className="flex items-baseline gap-1.5 break-words font-mono text-[9.5px] leading-[1.5]">
+          <span className="shrink-0 uppercase tracking-wide" style={{ color: BOARD_KIND_COLOR[kind] }}>
+            {t(KIND_KEY[kind])}
+          </span>
+          <span className="min-w-0 text-[#5A6272]">{item.text}</span>
+        </p>
+      ) : (
+        <p className="break-words text-[12.6px] leading-[1.68] text-[#3F4757]">{item.text}</p>
+      )}
       {item.refs && item.refs.length > 0 && (
         <ul className="mt-0.5 flex flex-wrap gap-1">
           {item.refs.slice(0, 4).map((ref) => (
