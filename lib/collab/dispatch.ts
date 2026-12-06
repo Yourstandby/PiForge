@@ -55,13 +55,19 @@ export function allowsWork(entry: BoardEntry): boolean {
 
 export function buildDispatchMessage(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
+  /* 附件只给路径：模型要看图/看文件就 read 那个路径，别指望正文里带内容。 */
+  const files =
+    entry.attachments && entry.attachments.length > 0
+      ? "\n附件（用 read 工具读，不要凭文件名猜）：" +
+        entry.attachments.map((item) => item.path).join("、")
+      : "";
   if (isQuickAsk(entry)) {
     /* 短消息默认只约束篇幅，不约束手脚：问句照旧"先结论、不拆解"；一旦正文里出现
        "帮我落实/允许改代码"这类放行词，就把禁令换成允许动手，避免人放行了还被派发文案挡住。 */
     const askOnly = entry.kind === "question" || !allowsWork(entry);
     return [
       "【协作黑板】人问了一句，直接回答。",
-      "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
+      "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
       askOnly
         /* 不再要求「用 board post 回一条 answer」：Host 一轮结束会把这轮回答镜像进板
            （board-mirror.ts），模型再回一帖就会同一条回答出现两遍。 */
@@ -70,7 +76,7 @@ export function buildDispatchMessage(entry: BoardEntry): string {
     ].join("\n");
   }
   return [
-    "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
+    "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
     "席位：" + seatRoster() + "。",
     "派活：board post 的 refs 写 assign:<coder|ui|qa|ops>；更大拆分用 spawn_agent。拆完每步回写 board。",
   ].join("\n");

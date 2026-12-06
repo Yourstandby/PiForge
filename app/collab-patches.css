@@ -50,7 +50,9 @@
    （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
    视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
-.pf-collab.pf-collab .msg-body { grid-column: 2; max-width: 66ch; }
+/* 66ch 是「正文」的宽度约定，「墨彩纸面」给 .msg-body 加了 8px 左右 padding，
+   盒子放宽 16px 抵消，正文行宽与行长保持原值（视觉回归的 msgTextWidth 也钉在这里）。 */
+.pf-collab.pf-collab .msg-body { grid-column: 2; max-width: calc(66ch + 16px); }
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
 .pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 0; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-head { display: none; }
@@ -287,11 +289,11 @@
  * （lib/collab/palette.ts 取的就是头像立绘主色 —— 认不出立绘也认得颜色），
  * 样式层只读这个变量，一条色贯穿四处：
  *
- *   ① 书脊   .msg::before      每行左缘一条色轨，往下淡出；同组续行减半亮度，
- *                              整屏滚下来是一条断句分明的色谱
+ *   ① 纸面   .msg-body 底色    内容列铺一层同一个人的极淡色面：扫一眼底色就知道
+ *                              「谁在说话」，不用读名字（这是这套配色的主载荷）
  *   ② 名字   .msg-name         色压进墨里（mix 68%），够色相也够 4.5:1 对比
  *   ③ 身份   .msg-role         淡色药丸，取代原来那串纯灰小字
- *   ④ 底纹   .msg 径向渐变     头像脚下极淡的一圈色光，扫视时是视觉锚点
+ *   ④ 时间   .msg-time         色混进灰里（mix 26%），不抢眼但同属一人
  *
  * 语义色（语气 / 成败）优先于发言人色：判断「顺不顺」比判断「谁说的」更急。
  *   jade 玉 → 通过、完成      amber 琥珀 → 待批、阻塞      crimson 朱 → 失败
@@ -313,40 +315,35 @@
   --chroma-void-2: #141B29;
 }
 
-/* ---------- ① 书脊：每行一条发言人色轨 ---------- */
+/* ---------- ① 上下文框：一张跟着人走的彩色纸面 ---------- */
+/* 边框一条都不画 —— 理由就是上面补丁层的那条注释：同一位连着说三句，三条等重的
+   横线读不出「这是一段」。改用底色分块：色相同一人，续行的纸面首尾相接，
+   整段自然并成一整条色带，段落边界靠色带断口而不是靠线。
+   padding 与负 margin 等量，正文的横坐标、行高、行宽一个像素都不动
+   （.msg-body 的 max-width 已同步 +16px 抵掉左右 padding，见上方那条规则）。 */
 .pf-collab.pf-collab .msg {
   --speaker: var(--pf-hue, var(--accent));
-  position: relative;
-  /* 头像脚下的一圈色光：半径贴着 26px 立绘，扫视时先认光再认脸。 */
-  background-image: radial-gradient(
-    58px 34px at 22px 18px,
-    color-mix(in oklab, var(--speaker) 10%, transparent),
-    transparent 72%
-  );
   animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 }
-.pf-collab.pf-collab .msg::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 999px;
+.pf-collab.pf-collab .msg-body {
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: 10px;
   background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--speaker) 92%, #fff) 0%,
-    color-mix(in oklab, var(--speaker) 40%, #fff) 62%,
-    transparent 100%
+    96deg,
+    color-mix(in oklab, var(--speaker) 13%, #ffffff),
+    color-mix(in oklab, var(--speaker) 5%, #fdfdfd)
   );
-  opacity: 0.5;
 }
-/* 同组的续行（没有头像那几行）书脊减半 —— 一条亮轨管一组，流水才有段落感。 */
-.pf-collab.pf-collab .msg[data-group="cont"]::before { opacity: 0.26; }
-
-/* 悬停：极淡的同色水洗，比描边安静，也不会挪动任何盒子。 */
-.pf-collab.pf-collab .msg:not([data-target="true"]):hover {
-  background-color: color-mix(in oklab, var(--speaker) 4%, transparent);
+/* 续行接缝抹平：去掉圆角，两行合成一整条色带。 */
+.pf-collab.pf-collab .msg[data-group="cont"] .msg-body { border-radius: 0; }
+/* 鼠标进来纸面加深一格 —— 跟着人走的强调，不用另加描边。 */
+.pf-collab.pf-collab .msg:hover .msg-body {
+  background: linear-gradient(
+    96deg,
+    color-mix(in oklab, var(--speaker) 18%, #ffffff),
+    color-mix(in oklab, var(--speaker) 9%, #fdfdfd)
+  );
 }
 
 /* ---------- ② ③ 名字与身份：色压进墨里 ---------- */
@@ -466,3 +463,17 @@
   .pf-collab.pf-collab .msg { animation: none; }
 }
 
+
+/* 协作对话框的附件/* 协作对话框的附件：贴图/拖文件后先落盘（.pi/collab-attachments），只把路径交给黑板。 */
+.pf-collab.pf-collab .composer-box textarea[data-dropping="true"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.pf-collab.pf-collab .attach-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
+.pf-collab.pf-collab .attach-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 220px;
+  padding: 2px 6px; border-radius: 4px; background: var(--surface-2, #F3F4F6);
+  font: 10px/1.4 "JetBrains Mono", monospace; color: var(--ink-sub);
+}
+.pf-collab.pf-collab .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
+.pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
+.pf-collab.pf-collab .attachment-file { font: 10px/1.4 "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; }

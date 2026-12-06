@@ -12,7 +12,7 @@
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { BoardKind } from "@contract/domains/board";
+import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
@@ -265,7 +265,7 @@ function SurfaceLive({
   };
 
   /** 人写的记录：写板 + 唤醒主 Agent（机器记录不派发）。 */
-  const send = (text: string, kind: BoardKind) => {
+  const send = (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => {
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -275,7 +275,7 @@ function SurfaceLive({
         await setThinkingLevel(sessionId, "off");
         loweredThinking.current = true;
       }
-      return post(text, kind, undefined, { dispatch: true });
+      return post(text, kind, undefined, { dispatch: true, attachments });
     })()
       .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {

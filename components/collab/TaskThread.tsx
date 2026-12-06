@@ -10,8 +10,8 @@
  * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
-import { useEffect, useRef, useState } from "react";
-import type { BoardKind, BoardRole } from "@contract/domains/board";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
@@ -25,6 +25,7 @@ import {
 import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import { speakerStyle } from "@/lib/collab/palette";
+import { filesFromDataTransfer, hasFileDrag, toBoardAttachments } from "@/lib/collab/attachment";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
@@ -264,7 +265,7 @@ export function TaskThread({
   groups: readonly StreamGroup[];
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
-  onPost: (text: string, kind: BoardKind) => void;
+  onPost: (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => void;
   /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
   onWarm?: () => void;
   posting: boolean;
@@ -290,6 +291,24 @@ export function TaskThread({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardKind>("note");
+  /* 贴进来/拖进来的图片与文件：先落地到 .pi/collab-attachments，只把路径交给黑板。 */
+  const [attachments, setAttachments] = useState<BoardAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [dropping, setDropping] = useState(false);
+
+  const takeFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (!cwd || files.length === 0) return;
+      setAttaching(true);
+      try {
+        const added = await toBoardAttachments(cwd, files);
+        if (added.length > 0) setAttachments((current) => [...current, ...added].slice(0, BOARD_MAX_ATTACHMENTS));
+      } finally {
+        setAttaching(false);
+      }
+    },
+    [cwd],
+  );
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
@@ -350,9 +369,11 @@ export function TaskThread({
 
   const submit = () => {
     const value = text.trim();
-    if (!value || posting) return;
-    onPost(value, kind);
+    /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
+    if ((!value && attachments.length === 0) || posting || attaching) return;
+    onPost(value, kind, attachments.length > 0 ? attachments : undefined);
     setText("");
+    setAttachments([]);
   };
 
   return (
@@ -494,6 +515,25 @@ export function TaskThread({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onFocus={() => onWarm?.()}
+            /* 截图直接 Ctrl+V：剪贴板里的图片走 files / items 两条路，都要取。 */
+            onPaste={(event) => {
+              const files = filesFromDataTransfer(event.clipboardData);
+              if (files.length === 0) return;
+              event.preventDefault();
+              void takeFiles(files);
+            }}
+            onDragOver={(event) => {
+              if (!hasFileDrag(event.dataTransfer)) return;
+              event.preventDefault();
+              setDropping(true);
+            }}
+            onDragLeave={() => setDropping(false)}
+            onDrop={(event) => {
+              if (!hasFileDrag(event.dataTransfer)) return;
+              event.preventDefault();
+              setDropping(false);
+              void takeFiles(filesFromDataTransfer(event.dataTransfer));
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
@@ -503,7 +543,29 @@ export function TaskThread({
             rows={2}
             placeholder={t("collab.composer.placeholder")}
             aria-label={t("collab.composer.placeholder")}
+            data-dropping={dropping ? "true" : undefined}
           />
+          {(attachments.length > 0 || attaching) && (
+            <ul className="attach-list" aria-label={t("collab.composer.attachments")}>
+              {attachments.map((item) => (
+                <li key={item.path} className="attach-chip" data-kind={item.kind}>
+                  <span className="attach-name" title={item.path}>
+                    {item.kind === "image" ? "▣ " : "▤ "}
+                    {item.name}
+                  </span>
+                  <button
+                    type="button"
+                    className="attach-remove"
+                    aria-label={t("collab.composer.removeAttachment")}
+                    onClick={() => setAttachments((current) => current.filter((row) => row.path !== item.path))}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+              {attaching && <li className="attach-chip" data-kind="file">{t("collab.composer.attaching")}</li>}
+            </ul>
+          )}
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
               {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
@@ -534,7 +596,11 @@ export function TaskThread({
               </span>
             )}
             <span className="composer-hint">{t("collab.composer.hint")}</span>
-            <button type="submit" className="btn-send" disabled={posting || text.trim().length === 0}>
+            <button
+              type="submit"
+              className="btn-send"
+              disabled={posting || attaching || (text.trim().length === 0 && attachments.length === 0)}
+            >
               {posting ? t("collab.composer.sending") : t("collab.composer.send")}
             </button>
           </div>

@@ -12,7 +12,7 @@
  * 打开面板的成本压到：一次同步读缓存 + 一次异步小请求。预热与探活都挪到首帧空闲之后。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { BoardEntry, BoardKind } from "@contract/domains/board";
+import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
 import { buildView } from "@/lib/collab/model";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import {
@@ -63,7 +63,7 @@ export interface CollabWorkspaceData {
     text: string,
     kind: BoardKind,
     refs?: string[],
-    options?: { dispatch?: boolean },
+    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
   dispatchState: DispatchState;
@@ -208,7 +208,12 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   }, [running]);
 
   const post = useCallback(
-    async (text: string, kind: BoardKind, refs?: string[], options?: { dispatch?: boolean }) => {
+    async (
+      text: string,
+      kind: BoardKind,
+      refs?: string[],
+      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
+    ) => {
       /**
        * 同一条内容 10 秒内重复提交 → 认成同一条。
        *
@@ -226,7 +231,15 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       const response = await fetch("/api/board", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, text, kind, ...(refs ? { refs } : {}) }),
+        body: JSON.stringify({
+          sessionId,
+          text,
+          kind,
+          ...(refs ? { refs } : {}),
+          ...(options?.attachments && options.attachments.length > 0
+            ? { attachments: options.attachments }
+            : {}),
+        }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         entry?: BoardEntry;

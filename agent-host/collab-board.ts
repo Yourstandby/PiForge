@@ -23,6 +23,7 @@ import {
   BOARD_MAX_ASSIGN_FILES,
   BOARD_MAX_ASSIGN_SEAT_CHARS,
   BOARD_MAX_ASSIGN_TASK_CHARS,
+  BOARD_MAX_ATTACHMENTS,
   BOARD_MAX_AUTHOR_ID_CHARS,
   BOARD_MAX_AUTHOR_NAME_CHARS,
   BOARD_MAX_ENTRIES,
@@ -34,6 +35,7 @@ import {
   BOARD_MAX_WAIT_MS,
   BOARD_ROLES,
   type BoardAssignment,
+  type BoardAttachment,
   type BoardAuthor,
   type BoardEntry,
   type BoardKind,
@@ -57,6 +59,8 @@ export interface BoardPostInput {
   /** 全文：抽屉里展开看。缺省时 text 就是全文。 */
   detail?: string;
   refs?: string[];
+  /** 人贴进来���图片/文件（只存路径，不存内容）。 */
+  attachments?: unknown;
   /** 派活明细：谁做什么。缺省不带 —— 叙事记录不需要它。 */
   assign?: unknown;
 }
@@ -150,6 +154,31 @@ function sanitizeRefs(raw: unknown): string[] | undefined {
  * 派活明细。刻意严格：seat/task 缺一不可，任何一条不合法就整条记录报错 ——
  * 半截分配比没有分配更糟（读者会以为那是全部）。
  */
+/**
+ * 附件校验：只接受 {kind, path, name, size} 四个字段，路径必须有界且不许跳出仓库，
+ * 数量上限 BOARD_MAX_ATTACHMENTS。图片与文件走同一套 —— 渲染差异在 UI 侧。
+ */
+function sanitizeAttachments(raw: unknown): BoardAttachment[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new BoardError("attachments must be an array");
+  if (raw.length === 0) return undefined;
+  if (raw.length > BOARD_MAX_ATTACHMENTS) {
+    throw new BoardError("attachments must be at most " + BOARD_MAX_ATTACHMENTS);
+  }
+  const out: BoardAttachment[] = [];
+  for (const item of raw) {
+    const record = item as Record<string, unknown> | null;
+    const path = typeof record?.path === "string" ? record.path.trim() : "";
+    if (!path) throw new BoardError("attachment.path is required");
+    if (path.includes("..")) throw new BoardError("attachment.path must stay inside the workspace");
+    const kind = record?.kind === "image" ? "image" : "file";
+    const name = typeof record?.name === "string" && record.name.trim() ? record.name.trim().slice(0, 200) : path.split(/[\\/]/).pop() ?? path;
+    const size = typeof record?.size === "number" && Number.isFinite(record.size) ? Math.max(0, Math.floor(record.size)) : undefined;
+    out.push({ kind, path: path.slice(0, 500), name, ...(size === undefined ? {} : { size }) });
+  }
+  return out;
+}
+
 function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) throw new BoardError("assign must be an array");
@@ -289,6 +318,7 @@ export class CollabBoard {
     const summary = sanitizeSummary(input.summary);
     const detail = sanitizeText(input.detail, "detail");
     const refs = sanitizeRefs(input.refs);
+    const attachments = sanitizeAttachments(input.attachments);
     const assign = sanitizeAssign(input.assign);
     const entry: BoardEntry = {
       seq: this.nextSeq++,
@@ -299,6 +329,7 @@ export class CollabBoard {
       ...(summary ? { summary } : {}),
       ...(detail ? { detail } : {}),
       refs,
+      ...(attachments ? { attachments } : {}),
       ...(assign ? { assign } : {}),
     };
     let line = "";

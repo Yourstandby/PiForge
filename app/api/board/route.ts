@@ -50,6 +50,8 @@ export async function POST(req: Request) {
       kind?: string;
       refs?: string[];
       name?: string;
+      /** [{kind, path, name, size}]：人贴的图片/文件，只传路径不传内容。 */
+      attachments?: unknown;
     };
     const sessionId = body?.sessionId?.trim();
     const text = body?.text?.trim();
@@ -60,6 +62,7 @@ export async function POST(req: Request) {
       text,
       ...(body.kind ? { kind: body.kind } : {}),
       ...(Array.isArray(body.refs) ? { refs: body.refs } : {}),
+      ...(Array.isArray(body.attachments) ? { attachments: body.attachments } : {}),
       ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
     });
     return NextResponse.json(posted, { headers: { "x-request-id": requestId } });

@@ -13,7 +13,7 @@
  * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。
  */
 import { useEffect, useRef } from "react";
-import type { BoardKind, BoardRole } from "@contract/domains/board";
+import type { BoardAttachment, BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
@@ -66,7 +66,34 @@ function clock(at: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-function ItemLine({ item }: { item: CollabStreamItem }) {
+/** 附件条：图片给缩略图（点击开原图），文件给可点路径。正文里不带内容。 */
+function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
+  if (items.length === 0) return null;
+  const href = (path: string): string => {
+    const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
+    return "/api/files/" + base.split("/").map(encodeURIComponent).join("/");
+  };
+  return (
+    <ul className="attachments">
+      {items.map((item) => (
+        <li key={item.path} className="attachment" data-kind={item.kind}>
+          {item.kind === "image" ? (
+            <a href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
+              {/* 直接走 /api/files 预览流：不额外做上传，附件已经落盘。 */}
+              <img src={href(item.path)} alt={item.name} loading="lazy" />
+            </a>
+          ) : (
+            <a className="attachment-file" href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
+              ▤ {item.name}
+            </a>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }) {
   const { t } = useI18n();
   // 思考卡：默认折叠一行「思考过程 · N 段 · tokens · 费用」，点开看推理原文。
   if (item.thought) {
@@ -124,9 +151,12 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
   const shape = boardItemShape(item);
   if (shape === "note") {
     return (
-      <p className="note" data-tone={noteTone(item.tone)}>
-        {item.text}
-      </p>
+      <>
+        <p className="note" data-tone={noteTone(item.tone)}>
+          {item.text}
+        </p>
+        <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
+      </>
     );
   }
   if (shape === "record") {
@@ -141,6 +171,7 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
   return (
     <>
       <p className="msg-text">{item.text}</p>
+      <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
       {visibleRefs(item.refs).length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1">
           {visibleRefs(item.refs).slice(0, 2).map((ref) => (
@@ -159,12 +190,15 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
 
 export function CollabStream({
   groups,
+  cwd,
   follow,
   onToggleFollow,
   error,
   onSelectAgent,
 }: {
   groups: readonly StreamGroup[];
+  /** 仓库根：附件预览要按它拼 /api/files 路径（缺省时按相对路径直读）。 */
+  cwd?: string | null;
   follow: boolean;
   onToggleFollow: () => void;
   error: string | null;
@@ -241,14 +275,14 @@ export function CollabStream({
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
                   {groupTools(group.items).map((block) =>
                     block.type === "item" ? (
-                      <ItemLine key={block.item.id} item={block.item} />
+                      <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
                     ) : block.group.items.length === 1 ? (
-                      <ItemLine key={block.group.key} item={block.group.items[0]!} />
+                      <ItemLine key={block.group.key} item={block.group.items[0]!} cwd={cwd} />
                     ) : (
                       <ToolGroup
                         key={block.group.key}
                         items={block.group.items}
-                        renderItem={(item) => <ItemLine item={item} />}
+                        renderItem={(item) => <ItemLine item={item} cwd={cwd} />}
                       />
                     ),
                   )}

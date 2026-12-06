@@ -55,6 +55,24 @@ export const BOARD_MAX_ASSIGN_SEAT_CHARS = 60;
 export const BOARD_MAX_ASSIGN_TASK_CHARS = 300;
 export const BOARD_MAX_ASSIGN_FILES = 20;
 
+/**
+ * 一条黑板记录的附件（图/文件的落地路径）。
+ *
+ * 为什么不把图片塞进 text：text 有 4000 字上限，也不该为一句话再复制一份 base64
+ * （既截断又双倍 token）。附件只存会话附件目录里的路径，模型要读就 read 它。
+ */
+export interface BoardAttachment {
+  kind: "image" | "file";
+  /** 相对仓库根（或会话 cwd）的路径，正文里只出现它。 */
+  path: string;
+  /** 原始文件名，UI 上显示用。 */
+  name: string;
+  /** 字节数；未知时缺省。 */
+  size?: number;
+}
+
+export const BOARD_MAX_ATTACHMENTS = 8;
+
 export interface BoardEntry {
   /** 单调递增，从 1 开始；跨进程/跨机器重放时按它做游标。 */
   seq: number;
@@ -78,6 +96,8 @@ export interface BoardEntry {
   detail?: string;
   /** 指向仓库路径、commit、任务 id 之类的外部锚点（可选）。 */
   refs?: string[];
+  /** 人贴在协作对话框里的图片/文件（可选，≤BOARD_MAX_ATTACHMENTS）。 */
+  attachments?: BoardAttachment[];
   /** 派活明细（可选）：谁做什么、碰哪些文件。 */
   assign?: BoardAssignment[];
 }

@@ -7,7 +7,7 @@
  * 只使用有来源的字段。设计稿里的「授权面 / 招募名额 / 交付清单勾选」在当前
  * 契约里没有落点，这里不编造 —— 宁可少一块面板，也不要一个假按钮。
  */
-import type { BoardAssignment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
+import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
@@ -87,6 +87,8 @@ export interface CollabStreamItem {
   refs?: readonly string[];
   /** 派活明细：谁做什么。有它时正文下面画卡片，读者不必从散文里解析分工。 */
   assign?: readonly BoardAssignment[];
+  /** 人贴在对话框里的图片/文件（只存路径）：正文不带内容，缩略图在渲染层取。 */
+  attachments?: readonly BoardAttachment[];
 }
 
 export interface StreamGroup {
@@ -481,6 +483,7 @@ function boardItem(entry: BoardEntry): CollabStreamItem {
     })(),
     tone,
     ...(entry.refs ? { refs: entry.refs } : {}),
+    ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
   };
 }
 
