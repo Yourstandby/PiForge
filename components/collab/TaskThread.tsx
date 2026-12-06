@@ -16,6 +16,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
+  shortRef,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -105,20 +106,19 @@ function Block({ item }: { item: CollabStreamItem }) {
   }
 
   if (item.kind === "recruit") {
+    // 一张卡只讲一个席位：谁进场 / 什么席位 / 待批准。理由与角色名都不再往下摊。
     return (
       <div className="rcruit" data-decision="pending">
         <div className="rc-top">
           <span className="rc-glyph" aria-hidden="true">
             +
           </span>
-          <span className="rc-id">{item.authorName}</span>
-          <span className="rc-role">{t(ROLE_KEY[item.role])}</span>
+          <span className="rc-id">{item.text}</span>
+          {item.detail && <span className="rc-role">{item.detail}</span>}
           <span className="rc-chip" data-decision="pending">
             {t("collab.recruit.pending")}
           </span>
         </div>
-        <p className="rc-reason">{item.text}</p>
-        {item.detail && <p className="rc-reason">{item.detail}</p>}
       </div>
     );
   }
@@ -182,9 +182,9 @@ function Block({ item }: { item: CollabStreamItem }) {
       <p className="msg-text">{item.text}</p>
       {item.refs && item.refs.length > 0 && (
         <div className="record">
-          {item.refs.slice(0, 5).map((ref) => (
+          {item.refs.slice(0, 2).map((ref) => (
             <span className="record-text" key={ref}>
-              {ref}
+              {shortRef(ref)}
             </span>
           ))}
         </div>

@@ -18,6 +18,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
+  shortRef,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -73,6 +74,23 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
       </div>
     );
   }
+  // 招募：一张卡只讲一个席位（谁进场、什么角色、待批准），不再往下摊理由。
+  if (item.kind === "recruit") {
+    return (
+      <div className="rcruit" data-decision="pending">
+        <div className="rc-top">
+          <span className="rc-glyph" aria-hidden="true">
+            +
+          </span>
+          <span className="rc-id">{item.text}</span>
+          {item.detail && <span className="rc-role">{item.detail}</span>}
+          <span className="rc-chip" data-decision="pending">
+            {t("collab.recruit.pending")}
+          </span>
+        </div>
+      </div>
+    );
+  }
   const kind = item.boardKind ?? "note";
   const shape = boardItemShape(item);
   if (shape === "note") {
@@ -96,12 +114,12 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
       <p className="msg-text">{item.text}</p>
       {item.refs && item.refs.length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1">
-          {item.refs.slice(0, 4).map((ref) => (
+          {item.refs.slice(0, 2).map((ref) => (
             <li
               key={ref}
               className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[9px] leading-4 text-[#6B7280]"
             >
-              {ref}
+              {shortRef(ref)}
             </li>
           ))}
         </ul>

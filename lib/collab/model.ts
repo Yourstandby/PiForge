@@ -277,6 +277,14 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
   return RECORD_KINDS.has(kind) ? "record" : "text";
 }
 
+/**
+ * 锚点只留尾巴：黑板 refs 里常见 subagent-<uuid> 这种 40 字符的 id，
+ * 整串摊在正文下面就是一行噪声，看不出任何有用信息。
+ */
+export function shortRef(ref: string): string {
+  return ref.length <= 28 ? ref : "…" + ref.slice(-16);
+}
+
 const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const FLEET_TERMINAL = new Set(["stopped", "crashed", "exited"]);
 
