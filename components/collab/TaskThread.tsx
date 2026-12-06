@@ -24,7 +24,6 @@ import {
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
-import { speakerStyle } from "@/lib/collab/palette";
 import { filesFromDataTransfer, hasFileDrag, toBoardAttachments } from "@/lib/collab/attachment";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
@@ -439,7 +438,6 @@ export function TaskThread({
               data-target="false"
               data-agent={authorId}
               data-group={leading ? "lead" : "cont"}
-              style={speakerStyle(authorId)}
             >
               {leading && (
                 <AgentAvatar
@@ -484,7 +482,7 @@ export function TaskThread({
         })}
 
         {pendingRows.map((row) => (
-          <article key={row.id} className="msg" data-target="false" data-agent={row.id} style={speakerStyle(row.id)}>
+          <article key={row.id} className="msg" data-target="false" data-agent={row.id}>
             <span className="msg-body">
               <div className="rcruit" data-decision="pending">
                 <div className="rc-top">

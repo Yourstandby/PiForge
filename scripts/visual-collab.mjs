@@ -98,7 +98,7 @@ const BODY = `
     <div class="split">
       <div class="chat">
         <div class="stream">
-          <div class="msg" style="--pf-hue:#C15F3C">
+          <div class="msg">
             <div class="avz"></div>
             <div class="msg-body">
               <div class="msg-head"><span class="msg-name">主 Agent</span><span class="msg-time">15:13</span></div>
