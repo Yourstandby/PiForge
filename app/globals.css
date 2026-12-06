@@ -1750,6 +1750,15 @@ html[data-window-hidden="true"] *::after {
   background: var(--bg);
   overflow: hidden;
 }
+/* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
+.pf-collab.workspace-root {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #0F1729;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
 .pf-collab .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;

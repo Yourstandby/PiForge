@@ -157,7 +157,9 @@ export function CollabStream({
   }, [groups.length, lastCount, follow]);
 
   return (
-    <section className="flex h-full min-w-0 flex-col">
+    /* 必须带 .stream：滚动区、内边距、.msg 的行距都挂在 .pf-collab .stream 上。
+       portal 出去的协作工作台没有 .pf-collab .app 那层包裹时，这里就是唯一锚点。 */
+    <section className="stream flex h-full min-w-0 flex-col">
       <header className="stream-head">
         <div className="stream-title-wrap">
           <h2 className="stream-title">{t("collab.stream")}</h2>

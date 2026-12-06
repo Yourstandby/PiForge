@@ -84,14 +84,22 @@ export function CollabWorkspace({
       tabIndex={-1}
       role="region"
       aria-label={t("collab.workspace")}
-      className="fixed inset-0 z-[60] flex flex-col bg-[#F9FAFB] outline-none"
+      /* 这个窗口 portal 到 body，已经不在 CollabSurface 的 .pf-collab 子树里：
+         设计稿 CSS 全是 .pf-collab 后代选择器，根上不补这个类，整块面板就等于没穿衣服。
+         外层仍保留 Tailwind 的定位与分栏，两者各管各的。 */
+      /* 这个窗口 portal 到 body，已经不在 CollabSurface 的 .pf-collab 子树里：设计稿 CSS
+         全是 .pf-collab 后代选择器，根上不补类就等于整块面板没穿衣服。
+         再加 app：协作面板的颜色/边框变量（--ink / --border / --accent…）都定义在
+         .pf-collab .app 上，少了这一层，卡片会掉进 :root 那套无关的蓝色变量里。
+         .app 自己是 grid(46px + 1fr)，与这里的 header + 双栏结构正好对得上。 */
+      className="pf-collab app workspace-root fixed inset-0 z-[60] outline-none"
     >
       <header className="flex h-[46px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
-        <span
-          aria-hidden="true"
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] bg-[#4F46E5] text-[10px] font-bold text-white"
-        >
-          P
+        <span aria-hidden="true" className="brand-mark">
+          <svg viewBox="0 0 16 16" width="12" height="12">
+            <path d="M8 1.6 14 5v6l-6 3.4L2 11V5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+            <path d="M8 8v6.4M8 8l6-3M8 8 2 5" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" opacity="0.55" />
+          </svg>
         </span>
         <h1 className="shrink-0 text-[12.5px] font-semibold text-[#0F1729]">{t("collab.workspace")}</h1>
         <span className="min-w-0 max-w-[36%] truncate text-[11px] text-[#9AA3B0]">
