@@ -16,6 +16,8 @@ export interface SubagentToolCallView {
   endedAt: number | null;
   /** Truncated command/path/pattern, used for verification evidence. */
   detail?: string;
+  /** 结果摘录（有界）：面板把它画成终端块，不是完整日志。 */
+  result?: string;
 }
 
 /** Host-side check of the child's final report for test/build evidence. */

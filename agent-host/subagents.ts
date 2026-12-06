@@ -305,6 +305,24 @@ export interface SpawnSubagentResult {
   messages?: unknown[];
 }
 
+/** 工具结果 → 面板终端块用的有界摘录。 */
+function toolResultExcerpt(result: unknown): string | undefined {
+  const text =
+    typeof result === "string"
+      ? result
+      : Array.isArray(result)
+        ? result
+            .map((part) =>
+              part && typeof part === "object" && "text" in part
+                ? String((part as { text?: unknown }).text ?? "")
+                : "",
+            )
+            .join("\n")
+        : "";
+  const trimmed = text.trim();
+  return trimmed ? trimmed.slice(0, 1_500) : undefined;
+}
+
 export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSubagentResult> {
   const name = input.name?.trim();
   const task = input.task?.trim();
@@ -585,6 +603,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         if (call) {
           call.status = event.isError ? "error" : "ok";
           call.endedAt = Date.now();
+          const result = toolResultExcerpt(event.result);
+          if (result) call.result = result;
           notify({
             type: "subagent_output",
             id: record.view.id,

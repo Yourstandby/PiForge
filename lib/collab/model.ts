@@ -70,6 +70,8 @@ export interface CollabStreamItem {
   /** 正文：黑板是原文，工具是一行命令摘要。 */
   text: string;
   detail?: string;
+  /** 工具结果摘录：左栏把它画成终端块。 */
+  output?: string;
   tone: StreamTone;
   refs?: readonly string[];
 }
@@ -323,6 +325,7 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamI
     role: agent.seat === "fleet" ? "fleet" : "subagent",
     text: call.name,
     ...(call.detail ? { detail: call.detail } : {}),
+    ...(call.result ? { output: call.result } : {}),
     tone,
   };
 }

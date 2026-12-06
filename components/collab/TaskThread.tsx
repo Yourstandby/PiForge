@@ -18,6 +18,7 @@ import {
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
+import { termLines } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
 
@@ -65,6 +66,28 @@ function Block({ item }: { item: CollabStreamItem }) {
   const { t } = useI18n();
 
   if (item.kind === "tool") {
+    const status = item.tone === "fail" ? "失败" : item.tone === "running" ? "运行中" : "通过";
+    /* 有结果摘录就画成终端块（设计稿的 .term）：命令 + 状态 + 有界输出。 */
+    if (item.output) {
+      return (
+        <div className="term">
+          <div className="term-head">
+            <span className="term-cmd">
+              {item.text}
+              {item.detail ? " " + item.detail : ""}
+            </span>
+            <span className="term-exit">{status}</span>
+          </div>
+          <div className="term-body">
+            {termLines(item.output).map((line, index) => (
+              <span className="tl" key={index} data-k={line.kind}>
+                {line.text}
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="tool">
         <span className="tool-glyph" aria-hidden="true">
