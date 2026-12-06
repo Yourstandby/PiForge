@@ -3,17 +3,21 @@
 /**
  * 黑板 → Agent 的派发：人往黑板写一条之后，把这件事真正交给主 Agent。
  *
- * 之前缺的就是这一根线：board.post 只追加日志，没有任何进程会被唤醒。这里在写板
- * 成功之后补一条 prompt（会话在跑就先 follow_up），提示主 Agent 用 board 工具读板、
- * 拆任务、必要时用 spawn_agent 派生助手。
- *
- * 冷会话（Host 里没有活进程）会先撞信任闸门并返回 409：这条路不在这里硬闯，
- * 直接把人话错误抛回面板，让用户先去「单 Agent」里发一次消息完成信任。
+ * 关键事实（agent-host/rpc-manager.ts 的 prompt 分支）：prompt 是 fire-and-forget，
+ * 会话活着时几毫秒就返回；慢只可能是「Host 里没有活进程」，Next 路由于是走冷启动
+ * ensure（几百 MB jsonl + 扩展加载）。所以这里：
+ *   1. 先探活（GET /api/agent/[id] 的 running），拿到真相再决定怎么派；
+ *   2. 每个请求都带 AbortController 超时，绝不让 UI 无限「发送中」；
+ *   3. 冷会话走一次长超时的 prompt（冷启动成功就真的能跑），409 信任闸门给人话提示。
  */
 import type { BoardEntry } from "@contract/domains/board";
-import { sendAgentCommand } from "../agent-client.ts";
 
 export type DispatchMode = "prompt" | "follow_up";
+
+/** 冷启动要加载大会话，给足 3 分钟；热会话通常 <100ms 返回。 */
+export const DISPATCH_TIMEOUT_MS = 180_000;
+const FOLLOW_UP_TIMEOUT_MS = 20_000;
+const PROBE_TIMEOUT_MS = 5_000;
 
 /** 组装给主 Agent 的派发指令：只带定位信息 + 下一步，不重复黑板原文。 */
 export function buildDispatchMessage(entry: BoardEntry): string {
@@ -25,10 +29,54 @@ export function buildDispatchMessage(entry: BoardEntry): string {
   ].join("\n");
 }
 
-function friendly(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  if (/409/.test(text)) return "会话未运行（需要信任）：先在「单 Agent」里发一次消息完成信任，再回来派发。";
-  return text;
+async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Host 里这个会话有没有活进程：冷会话的 prompt 会触发几分钟的 ensure。 */
+export async function probeSessionRunning(sessionId: string): Promise<boolean> {
+  try {
+    return await withTimeout(async (signal) => {
+      const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), { cache: "no-store", signal });
+      const body = (await response.json().catch(() => ({}))) as { running?: boolean };
+      return response.ok && body.running === true;
+    }, PROBE_TIMEOUT_MS);
+  } catch {
+    return false;
+  }
+}
+
+async function postCommand(
+  sessionId: string,
+  command: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<void> {
+  let timedOut = false;
+  try {
+    await withTimeout(async (signal) => {
+      const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(command),
+        signal,
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (response.status === 409) throw new Error("NEEDS_TRUST");
+      if (!response.ok || body.error) {
+        throw new Error((body.error ?? "HTTP " + response.status) + " (HTTP " + response.status + ")");
+      }
+    }, timeoutMs);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") timedOut = true;
+    if (timedOut) throw new Error("TIMEOUT");
+    throw error;
+  }
 }
 
 /**
@@ -38,14 +86,20 @@ export async function dispatchBoardEntry(sessionId: string, entry: BoardEntry): 
   const message = buildDispatchMessage(entry);
   const clientMessageId = "board-" + entry.seq + "-" + Date.now();
   try {
-    await sendAgentCommand(sessionId, { type: "prompt", message, clientMessageId });
+    await postCommand(sessionId, { type: "prompt", message, clientMessageId }, DISPATCH_TIMEOUT_MS);
     return "prompt";
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
-    if (/streaming|busy|in progress|already running|E_BUSY/i.test(text)) {
-      await sendAgentCommand(sessionId, { type: "follow_up", message });
+    if (text === "NEEDS_TRUST") {
+      throw new Error("会话未运行：先去「单 Agent」发一条消息完成信任，再回来派发。");
+    }
+    if (text === "TIMEOUT") {
+      throw new Error("唤醒超时：会话可能在冷启动或模型无响应。打开一次「单 Agent」把会话热起来，再重发。");
+    }
+    if (/streaming|busy|E_BUSY|in progress/i.test(text)) {
+      await postCommand(sessionId, { type: "follow_up", message }, FOLLOW_UP_TIMEOUT_MS);
       return "follow_up";
     }
-    throw new Error(friendly(error));
+    throw new Error(text);
   }
 }

@@ -83,7 +83,7 @@ function SurfaceLive({
 }) {
   const { t } = useI18n();
   const [live, setLive] = useState(true);
-  const { view, now, error, post } = useCollabWorkspace(sessionId, !live);
+  const { view, now, error, post, dispatchState, agentRunning } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -137,7 +137,19 @@ function SurfaceLive({
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
   const stack = agents.slice(0, 6);
   const extra = agents.length - stack.length;
-  const runningNow = byId[parent.id]?.status === "working" || view.counts.active > 0;
+  const runningNow = agentRunning || view.counts.active > 0;
+  const notice =
+    dispatchState.state === "sending"
+      ? agentRunning
+        ? "已写入黑板，正在唤醒主 Agent…"
+        : "会话未运行，正在冷启动（首次约 1–2 分钟）…"
+      : dispatchState.state === "sent"
+        ? dispatchState.mode === "follow_up"
+          ? "主 Agent 正在跑，已排进下一轮"
+          : "已派发 · 主 Agent 开始处理"
+        : dispatchState.state === "error"
+          ? dispatchState.message ?? "派发失败"
+          : null;
   const zoomed = zoomId ? byId[zoomId] ?? null : null;
 
   const gateFix = () => {
@@ -316,6 +328,11 @@ function SurfaceLive({
             pending={pending}
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
+            notice={notice}
+            noticeTone={dispatchState.state === "error" ? "error" : "info"}
+            {...(dispatchState.state === "error" && onExit
+              ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }
+              : {})}
           />
           <CollabBoard
             view={boardView}

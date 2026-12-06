@@ -160,6 +160,9 @@ export function TaskThread({
   pending,
   blockedAuthors,
   onPick,
+  notice,
+  noticeTone = "info",
+  noticeAction,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -174,6 +177,11 @@ export function TaskThread({
   blockedAuthors?: readonly string[];
   /** 点头像旁的名字：在任务流板上打开这个节点。 */
   onPick?: (agentId: string) => void;
+  /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
+  notice?: string | null;
+  noticeTone?: "info" | "error";
+  /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
+  noticeAction?: { label: string; onClick: () => void } | undefined;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -311,6 +319,20 @@ export function TaskThread({
             {postError && (
               <span className="composer-hint" style={{ color: "#B42318" }}>
                 {postError}
+              </span>
+            )}
+            {notice && (
+              <span
+                className="composer-hint"
+                role="status"
+                style={noticeTone === "error" ? { color: "#B42318" } : undefined}
+              >
+                {notice}
+                {noticeAction && (
+                  <button type="button" className="composer-hint" style={{ marginLeft: 6, textDecoration: "underline" }} onClick={noticeAction.onClick}>
+                    {noticeAction.label}
+                  </button>
+                )}
               </span>
             )}
             <span className="composer-hint">{t("collab.composer.hint")}</span>

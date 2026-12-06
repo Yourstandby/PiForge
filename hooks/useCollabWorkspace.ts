@@ -15,7 +15,7 @@ import type { BoardEntry, BoardKind } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
 import { buildView } from "@/lib/collab/model";
-import { dispatchBoardEntry, type DispatchMode } from "@/lib/collab/dispatch";
+import { dispatchBoardEntry, probeSessionRunning, type DispatchMode } from "@/lib/collab/dispatch";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -25,6 +25,12 @@ import {
 const POLL_MS = 3_000;
 /** 黑板是只追加日志；面板只留最近 400 条，再往前的靠翻页找回来。 */
 const MAX_BOARD = 400;
+
+export interface DispatchState {
+  state: "idle" | "sending" | "sent" | "error";
+  mode?: DispatchMode;
+  message?: string;
+}
 
 export interface CollabWorkspaceData {
   view: ReturnType<typeof buildView>;
@@ -42,7 +48,11 @@ export interface CollabWorkspaceData {
     kind: BoardKind,
     refs?: string[],
     options?: { dispatch?: boolean },
-  ) => Promise<{ entry: BoardEntry | undefined; mode?: DispatchMode }>;
+  ) => Promise<{ entry: BoardEntry | undefined }>;
+  /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
+  dispatchState: DispatchState;
+  /** Host 里这个会话有没有活进程（5s 探活）。 */
+  agentRunning: boolean;
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
@@ -51,6 +61,8 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const [board, setBoard] = useState<BoardEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
+  const [agentRunning, setAgentRunning] = useState(false);
   const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
 
   const sessionTitle = useMemo(() => {
@@ -137,6 +149,26 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     };
   }, [sessionId, paused]);
 
+  /** 探活：会话在 Host 里有没有活进程。冷会话的 prompt 会触发几分钟 ensure，先如实显示。 */
+  useEffect(() => {
+    let cancelled = false;
+    if (paused) {
+      setAgentRunning(false);
+      return;
+    }
+    const probe = () => {
+      void probeSessionRunning(sessionId).then((running) => {
+        if (!cancelled) setAgentRunning(running);
+      });
+    };
+    probe();
+    const timer = setInterval(probe, 5_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [sessionId, paused]);
+
   /** 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。 */
   const running = useMemo(
     () =>
@@ -173,10 +205,20 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
             : previous.concat([entry]).slice(-MAX_BOARD),
         );
       }
-      /* 写板之后才唤醒：Agent 一睁眼就能读到这条记录。 */
+      /* 写板之后才唤醒：后台派发，写板立即返回，UI 不会停在「发送中」。 */
       if (options?.dispatch && entry) {
-        const mode = await dispatchBoardEntry(sessionId, entry);
-        return { entry, mode };
+        setDispatchState({ state: "sending" });
+        void dispatchBoardEntry(sessionId, entry)
+          .then((mode) => {
+            setDispatchState({ state: "sent", mode });
+            setAgentRunning(true);
+          })
+          .catch((cause: unknown) => {
+            setDispatchState({
+              state: "error",
+              message: cause instanceof Error ? cause.message : String(cause),
+            });
+          });
       }
       return { entry };
     },
@@ -196,5 +238,5 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [sessionId, sessionTitle, subagents, fleet, board],
   );
 
-  return { view, board, now, error, post };
+  return { view, board, now, error, post, dispatchState, agentRunning };
 }
