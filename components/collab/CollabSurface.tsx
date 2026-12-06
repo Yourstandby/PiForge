@@ -384,7 +384,7 @@ function SurfaceLive({
   }, [board, agents, spawnRecruit]);
 
   return (
-    <div className="pf-collab h-full min-h-0">
+    <div className="pf-collab relative h-full min-h-0">
       <div className="app" data-motion={motionMode}>
         <header className="top">
           <span className="brand">
