@@ -1825,9 +1825,10 @@ export async function startRpcSession(
             modelRuntime: sessionForCompaction?.modelRuntime as never,
           }),
           /**
-           * 成本硬顶默认开：`PIFORGE_DESKTOP_COMPACTION=0` 才关。
-           * 窗口触发的短会话免压（2h）与 budget 比例都不变，默认只会多触发
-           * "越过成本硬顶"这一条 —— 正是长会话成本降一个数量级的那条。
+           * 触发策略默认开：`PIFORGE_DESKTOP_COMPACTION=0` 才关。
+           * 硬顶 = 窗口 × 0.8，没有绝对上限（曾经的 120k 成本硬顶已去掉：它让 1M
+           * 窗口的模型在 12% 用量时就被压缩历史）。要压成本用
+           * `PIFORGE_CONTEXT_CEILING_TOKENS` 显式给绝对值。
            */
           autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION !== "0",
           log:

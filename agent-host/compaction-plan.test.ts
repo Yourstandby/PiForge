@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   CONTEXT_BUDGET_RATIO,
   KEEP_RECENT_ROUNDS,
-  MAX_CONTEXT_TOKENS,
   MAX_SUMMARY_CHARS,
   MIN_ROUNDS_TO_DROP,
   assembleCompactionSummary,
@@ -131,17 +130,26 @@ test("double trigger: window first, then token budget", () => {
     sessionAgeMs: 30 * 60 * 1000,
   });
   assert.equal(young.trigger, false);
-  // 硬顶：即使在 2 小时内的年轻会话，12 万 token 的上下文也必须压。
-  // （模型窗口声明成 1M 时，"45% 预算"永远够不着，这就是单轮吃掉上万 token 的坑。）
+  // 硬顶仍然咬人，但只在**窗口真的快满**时：年轻会话也不例外。
   const youngCeiling = decideCompaction({
+    rounds: 9,
+    tokens: 270_000,
+    contextWindow: 200_000,
+    droppableTokens: 100_000,
+    sessionAgeMs: 30 * 60 * 1000,
+  });
+  assert.equal(youngCeiling.trigger, true);
+  assert.equal(youngCeiling.reason, "ceiling");
+
+  // 同一次「跨过 12 万」的用量，在 1M 窗口下没有任何理由压缩 —— 120k 绝对上限已去掉。
+  const youngBigWindow = decideCompaction({
     rounds: 9,
     tokens: 240_000,
     contextWindow: 1_000_000,
     droppableTokens: 120_000,
     sessionAgeMs: 30 * 60 * 1000,
   });
-  assert.equal(youngCeiling.trigger, true);
-  assert.equal(youngCeiling.reason, "ceiling");
+  assert.equal(youngBigWindow.trigger, false);
 
   // 硬顶之下、预算之内、且会话年轻 → 不压（保住 prompt cache 前缀）。
   const youngSmall = decideCompaction({
@@ -227,7 +235,7 @@ test("double trigger: window first, then token budget", () => {
 test("越过硬顶后即使区间很小也压，不把会话锁在超限状态", () => {
   const overCeiling = decideCompaction({
     rounds: 20,
-    tokens: 199_000,
+    tokens: 270_000,
     contextWindow: 200_000,
     droppableTokens: 1_200,
   });
@@ -237,7 +245,7 @@ test("越过硬顶后即使区间很小也压，不把会话锁在超限状态",
   // 真的什么都搜不出来（< 1k）时仍然不硬来，交给 pi 的溢出兑底。
   const nothing = decideCompaction({
     rounds: 20,
-    tokens: 199_000,
+    tokens: 270_000,
     contextWindow: 200_000,
     droppableTokens: 400,
   });
@@ -287,19 +295,30 @@ test("防抖：保留区太肥、这次压缩降不下来就不压", () => {
   assert.equal(worthwhile.reason, "ceiling");
 });
 
-test("硬顶随模型窗口缩放，未知窗口退回绝对上限", () => {
+test("硬顶只跟模型窗口走，没有绝对上限", () => {
   // 小窗口：0.8 × 16k 才叫接近撑满。
   assert.equal(resolveContextCeiling(16_000), 12_800);
-  // 常见窗口：按 0.8 缩放，仍低于 120k 的绝对硬顶。
-  assert.equal(resolveContextCeiling(100_000), 80_000);
-  // 极小窗口比硬顶更早触发。
   assert.equal(resolveContextCeiling(18_000), 14_400);
-  // 大窗口 / 1M 声明：被绝对上限钉住，不跟着一起膨胀。
-  assert.equal(resolveContextCeiling(200_000), MAX_CONTEXT_TOKENS);
-  assert.equal(resolveContextCeiling(1_000_000), MAX_CONTEXT_TOKENS);
-  // 窗口未知（usage 缺失）：退回绝对上限，仍然能压。
-  assert.equal(resolveContextCeiling(0), MAX_CONTEXT_TOKENS);
-  assert.equal(resolveContextCeiling(Number.NaN), MAX_CONTEXT_TOKENS);
+  assert.equal(resolveContextCeiling(100_000), 80_000);
+  // 大窗口不再被 120k 钉住（那会让 1M 模型在 12% 用量时就被压缩）。
+  assert.equal(resolveContextCeiling(200_000), 160_000);
+  assert.equal(resolveContextCeiling(1_000_000), 800_000);
+  // 想省成本就显式给上限，且永远不超过窗口的 0.8。
+  assert.equal(resolveContextCeiling(1_000_000, 120_000), 120_000);
+  assert.equal(resolveContextCeiling(16_000, 120_000), 12_800);
+});
+
+test("窗口未知且没设显式上限 → 不设硬顶，ceiling 理由不再误伤", () => {
+  assert.equal(resolveContextCeiling(0), 0);
+  assert.equal(resolveContextCeiling(Number.NaN), 0);
+  const decision = decideCompaction({
+    rounds: 12,
+    tokens: 500_000,
+    contextWindow: 0,
+    droppableTokens: 40_000,
+    minDroppableTokens: 1_000,
+  });
+  assert.notEqual(decision.reason, "ceiling");
 });
 
 test("file paths are extracted from write/read tool calls", () => {

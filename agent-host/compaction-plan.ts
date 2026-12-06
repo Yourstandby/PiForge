@@ -150,41 +150,40 @@ export interface CompactionDecision {
 export const MIN_SESSION_AGE_FOR_WINDOW_COMPACTION_MS = 2 * 60 * 60 * 1000;
 
 /**
- * 上下文硬顶（保险丝）。
+ * 上下文硬顶 = 模型窗口 × 这个比例：窗口快被填满才算「快撑不住」。
  *
- * 这是决定「何时压缩」的策略层，只在 `PIFORGE_DESKTOP_COMPACTION=1` 时生效；
- * 默认压缩全部交给 pi 自己（`shouldCompact` / `DEFAULT_COMPACTION_SETTINGS`）。
+ * 这里**只**看窗口，没有绝对上限。以前有个 120k 的「成本硬顶」（为多 Agent 协作
+ * 省 token），对 1M 窗口的模型等于用量 12% 就判撑不住、压缩历史 —— 拿单会话的可用
+ * 上下文去省别人的钱，正常使用直接被打断。真要压成本，用
+ * `PIFORGE_CONTEXT_CEILING_TOKENS` 显式给绝对值（仍然不超过 窗口 × 0.8）。
  */
-export const MAX_CONTEXT_TOKENS = 120_000;
-
-/**
- * 成本硬顶（不是"窗口快满了"的保险丝，是"这一轮要花多少钱"的预算）。
- *
- * 为什么从 120k 降到 15k：长会话的真实成本是**每轮回放整个上下文**。实测一条
- * 4 条消息的桌面会话 contextBudget 已经 92k、单轮 cacheRead 124k —— 窗口是 1M，
- * pi 自己的 shouldCompact 永远不触发，于是每一轮都在为几十轮前的工具输出付钱。
- * 15k 硬顶让稳态输入落在 10k–20k 区间（约 1/8 ~ 1/10），压缩一次（1–2k 摘要）
- * 两轮就回本；短会话只压一次还是净赚。
- */
-function envCeiling(fallback: number): number {
-  const raw = process.env.PIFORGE_CONTEXT_CEILING_TOKENS?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-}
-/** 硬顶随模型窗口缩放的比例：窗口都快被填满才算「快撑不住」。 */
 export const CONTEXT_CEILING_RATIO = 0.8;
 
+/** 显式设置的绝对硬顶；未设置 / 非法 = 0 = 不设上限。 */
+function envCeiling(): number {
+  const raw = process.env.PIFORGE_CONTEXT_CEILING_TOKENS?.trim();
+  if (!raw) return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 /**
- * 有效硬顶 = `min(绝对上限, 窗口 × 0.8)`；窗口未知（0 / 非法）时退回绝对上限。
+ * 有效硬顶 = `min(显式上限, 窗口 × 0.8)`；只有一边有值时就用那一边。
+ *
+ * @returns 0 表示「窗口未知且没设显式上限」→ 不设硬顶，调用方据此跳过 ceiling 判定
+ *          （`decideCompaction` 里 `maxContextTokens > 0` 才认这条理由）。
  */
 export function resolveContextCeiling(
   contextWindow: number,
-  absoluteCap: number = MAX_CONTEXT_TOKENS,
+  absoluteCap?: number,
 ): number {
-  const cap = envCeiling(absoluteCap);
-  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return cap;
-  return Math.min(cap, Math.round(contextWindow * CONTEXT_CEILING_RATIO));
+  const explicit = absoluteCap && absoluteCap > 0 ? Math.round(absoluteCap) : envCeiling();
+  const windowCap =
+    Number.isFinite(contextWindow) && contextWindow > 0
+      ? Math.round(contextWindow * CONTEXT_CEILING_RATIO)
+      : 0;
+  if (explicit > 0 && windowCap > 0) return Math.min(explicit, windowCap);
+  return explicit > 0 ? explicit : windowCap;
 }
 
 export function decideCompaction(input: {
@@ -199,7 +198,7 @@ export function decideCompaction(input: {
   /** 会话已存活时长；未知则视为足够长（保持旧行为）。 */
   sessionAgeMs?: number;
   minSessionAgeMs?: number;
-  /** 上下文硬顶：不传则按 `min(120k, 窗口 × 0.8)` 现算。 */
+  /** 上下文硬顶：不传则按 `min(显式上限, 窗口 × 0.8)` 现算；0 = 不设硬顶。 */
   maxContextTokens?: number;
 }): CompactionDecision {
   const keepRounds = input.keepRounds ?? KEEP_RECENT_ROUNDS;
@@ -218,8 +217,8 @@ export function decideCompaction(input: {
   const youngSession = typeof input.sessionAgeMs === "number" && input.sessionAgeMs < minAgeMs;
   const maxContextTokens = input.maxContextTokens ?? resolveContextCeiling(input.contextWindow);
   const tokens = input.tokens ?? null;
-  /** 已越过硬顶：阈值下调，避免「区间略小」把压缩永久锁死。 */
-  const overCeiling = tokens !== null && tokens >= maxContextTokens;
+  /** 已越过硬顶：阈值下调，避免「区间略小」把压缩永久锁死。没设硬顶（0）就不走这条。 */
+  const overCeiling = maxContextTokens > 0 && tokens !== null && tokens >= maxContextTokens;
   const effectiveMinDroppable = overCeiling
     ? Math.min(minDroppableTokens, MIN_CEILING_DROPPABLE_TOKENS)
     : minDroppableTokens;

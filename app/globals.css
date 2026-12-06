@@ -2109,6 +2109,11 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .kids > .slot { margin-left: 32px; }
 .pf-collab .kids .tap-label { display: none; }
+/* 边标签平时让位给卡片；只有卡住的那条支线自己冒出来，标橙 —— 一眼看见谁被挡住。 */
+.pf-collab .kids .slot[data-state="blocked"] .tap-label {
+  display: block; opacity: 1; color: #8A4008; background: #FDF1E3; border-color: #F3DFC6;
+}
+.pf-collab .slot[data-state="blocked"] .tick { border-color: #E5A96B; }
 
 .pf-collab .bus-end {
   display: flex; align-items: center; gap: 6px;

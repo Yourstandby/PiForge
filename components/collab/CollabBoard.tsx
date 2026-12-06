@@ -51,6 +51,7 @@ function NodeCard({
   gate,
   recalls = 0,
   next = null,
+  parallel = 0,
 }: {
   agent: CollabAgent;
   tasks: readonly CollabTask[];
@@ -64,6 +65,8 @@ function NodeCard({
   recalls?: number;
   /** 交接去向：设计稿 hop 里的 “→ QA · impl 09:36”。 */
   next?: { name: string; label?: string } | null;
+  /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
+  parallel?: number;
 }) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -88,7 +91,8 @@ function NodeCard({
   const capGated = capStates.some((state) => state === "gated");
   const capTally = skillsOn || mcpOn ? "S" + skillsOn + " M" + mcpOn : "";
   const hop = isDir
-    ? "fan-out · " + agent.children.length + " tracks"
+    ? "fan-out · " + agent.children.length + " tracks" +
+      (parallel > 1 ? " · " + t("collab.parallel", { n: String(parallel) }) : "")
     : next
       ? "→ " + next.name + " · " + (next.label ?? "handoff")
       : agent.inbound
@@ -456,6 +460,7 @@ export function CollabBoard({
         key={agent.id}
         className="slot"
         data-hot={hovered === agent.id ? "true" : "false"}
+        data-state={agent.status}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {
@@ -477,6 +482,7 @@ export function CollabBoard({
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
           next={nextOf(agent.id)}
+          parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
         />
         {kids.length > 0 && <span className="stem" aria-hidden="true" />}
