@@ -18,6 +18,7 @@ import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import {
   EMPTY_FLEET,
   EMPTY_SUBAGENTS,
+  agentsFeed,
   boardFeed,
   fleetFeed,
   subagentsFeed,
@@ -154,8 +155,18 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   }, [frame, sessionId]);
 
   /**
-   * 探活 + 预热都排在首帧之后：打开面板是纯读取，不撞 agent.ensure。
-   * 冷会话先探活再预热；同一会话的预热在 dispatch.ts 里做了并发去重。
+   * 主 Agent 在不在跑，优先听 Host 的推送（agents 主题）：会话 start/stop 各推一次，
+   * 一条流覆盖所有会话，前端零轮询。推送还没到时才用兜底探活。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  const pushedRunning = agentsFrame ? agentsFrame.sessions.includes(sessionId) : null;
+  useEffect(() => {
+    if (pushedRunning !== null) setAgentRunning(pushedRunning);
+  }, [pushedRunning]);
+
+  /**
+   * 兜底探活：只在两个事件时刻各发一次 —— 面板挂载（首帧后）与窗口重新可见/聚焦。
+   * 冷会话顺带预热（同一会话的 ensure 在 dispatch.ts 里并发去重）。
    */
   useEffect(() => {
     let cancelled = false;
@@ -163,7 +174,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       setAgentRunning(false);
       return;
     }
-    const warm = () => {
+    const refresh = () => {
       if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
       void probeSessionRunning(sessionId).then((running) => {
         if (cancelled) return;
@@ -171,27 +182,17 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         if (!running) void warmSession(sessionId);
       });
     };
-    /**
-     * 预热放到首帧之后的空闲时间：ensure 会读整份 jsonl + 装扩展，紧贴首帧跑会和
-     * 左栏的会话读取抢主线程/磁盘，表现为"打开变慢"。空闲再热，打开仍是纯读取。
-     */
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+    const frameHandle = requestAnimationFrame(() => setTimeout(refresh, 0));
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden) refresh();
     };
-    const idle = idleWindow.requestIdleCallback;
-    const frameHandle = idle
-      ? idle(warm, { timeout: 2_000 })
-      : (setTimeout(warm, 1_200) as unknown as number);
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void probeSessionRunning(sessionId).then((running) => {
-        if (!cancelled) setAgentRunning(running);
-      });
-    }, 10_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       cancelled = true;
-      if (!idle) clearTimeout(frameHandle as unknown as ReturnType<typeof setTimeout>);
-      clearInterval(timer);
+      cancelAnimationFrame(frameHandle);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
   }, [sessionId, paused]);
 

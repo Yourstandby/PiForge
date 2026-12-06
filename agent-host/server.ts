@@ -40,7 +40,9 @@ import {
 import {
   destroyAllRpcSessions,
   getRpcSession,
+  getRpcSessionRegistry,
   listRpcSessions,
+  onRpcSessionsChanged,
   requestSessionResourceReload,
   startRpcSession,
   updateSessionCodemode,
@@ -451,6 +453,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   });
   // 常驻舰队的实时状态：面板靠这条主题同步（herdr 不再靠 2s 轮询）。
   const offHerdrChange = onHerdrChange(() => scheduleBroadcast("fleet"));
+  /* 活会话集合：start/stop 各推一次，前端不再逐会话探活。 */
+  const offSessionsChange = onRpcSessionsChanged(() => scheduleBroadcast("agents"));
   const offSubagentsChange = onSubagentsChange((event) => {
     if (event) {
       lastSubagentEvent = event;
@@ -646,6 +650,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
     }
+    if (topic === "agents") {
+      const payload: HostEventPayloads["agents.changed"] = {
+        sessions: [...getRpcSessionRegistry().keys()],
+      };
+      for (const subscription of targets) sendEvent(subscription, topic, payload);
+      return;
+    }
     if (topic === "fabric") {
       // 只带时间戳：面板收到就重拉快照，视图模型不在两条通道里各算一份。
       const payload: HostEventPayloads["fabric.changed"] = { at: Date.now() };
@@ -819,6 +830,10 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     }
     if (topic === "fleet") {
       sendEvent(subscription, topic, { agents: listHerdrAgents() });
+      return;
+    }
+    if (topic === "agents") {
+      sendEvent(subscription, topic, { sessions: [...getRpcSessionRegistry().keys()] });
       return;
     }
     sendEvent(subscription, topic, { blocks: listTerminalBlocks() });
@@ -2806,6 +2821,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     closing = (async () => {
       listenersDetached = true;
       offHerdrChange();
+      offSessionsChange();
       offProcessesChange();
       offTerminalChange();
       offSubagentsChange();

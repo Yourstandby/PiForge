@@ -10,7 +10,7 @@ import type { SubagentSnapshot } from "./domains/subagents.ts";
 import type { HerdrAgentView } from "./domains/herdr.ts";
 
 /** Topics that a client can subscribe to for the whole host lifetime. */
-export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric";
+export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric" | "agents";
 
 /** Wire topic emitted for each global subscription topic. */
 export const GLOBAL_TOPIC_EVENT = {
@@ -19,6 +19,7 @@ export const GLOBAL_TOPIC_EVENT = {
   subagents: "subagents.changed",
   fleet: "fleet.changed",
   fabric: "fabric.changed",
+  agents: "agents.changed",
 } as const;
 
 export interface HostEventPayloads {
@@ -44,6 +45,13 @@ export interface HostEventPayloads {
    */
   "fabric.changed": {
     at: number;
+  };
+  /**
+   * 活着的会话集合：Host 在会话 start/stop 时推一次。
+   * 面板据此知道"主 Agent 在不在跑"，不用再为每一个圆点轮询。
+   */
+  "agents.changed": {
+    sessions: string[];
   };
   "agent.event": {
     sessionId: string;

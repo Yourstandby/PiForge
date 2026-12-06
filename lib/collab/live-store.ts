@@ -84,6 +84,16 @@ export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (
   return data?.type === "fleet" && Array.isArray(data.agents) ? data.agents : null;
 });
 
+/** 活会话集合：Host 在 start/stop 时推，面板据此判断主 Agent 在不在跑。 */
+export interface AgentsFrame {
+  sessions: string[];
+}
+
+export const agentsFeed = createLiveFeed<AgentsFrame>("/api/agents/events", (value) => {
+  const data = value as { type?: string; sessions?: string[] } | null;
+  return data?.type === "agents" && Array.isArray(data.sessions) ? { sessions: data.sessions } : null;
+});
+
 /** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */
 export interface BoardFrame {
   head: number;

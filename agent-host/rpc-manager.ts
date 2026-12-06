@@ -1480,6 +1480,29 @@ export function getRpcSessionRegistry(): Map<string, AgentSessionWrapper> {
 }
 
 /** Live sessions (used by health, model refresh and shutdown). */
+/**
+ * 活会话集合变化的通知口（Host 的 agents 主题靠它推快照）。
+ * 刻意极简：只通知"集合变了"，快照由订阅方自己取，避免这里持有视图状态。
+ */
+const sessionChangeListeners = new Set<() => void>();
+
+export function onRpcSessionsChanged(listener: () => void): () => void {
+  sessionChangeListeners.add(listener);
+  return () => {
+    sessionChangeListeners.delete(listener);
+  };
+}
+
+function notifyRpcSessionsChanged(): void {
+  for (const listener of sessionChangeListeners) {
+    try {
+      listener();
+    } catch {
+      /* 通知方的问题不该影响会话生命周期 */
+    }
+  }
+}
+
 export function listRpcSessions(): AgentSessionWrapper[] {
   return [...getRegistry().values()].filter((session) => session.isAlive());
 }
@@ -1802,9 +1825,13 @@ export async function startRpcSession(
     // started for the same id during that window can already be registered
     // here. An unconditional delete would evict the live wrapper (P2-4).
     wrapper.onDestroy(() => {
-      if (registry.get(realSessionId) === wrapper) registry.delete(realSessionId);
+      if (registry.get(realSessionId) === wrapper) {
+        registry.delete(realSessionId);
+        notifyRpcSessionsChanged();
+      }
     });
     registry.set(realSessionId, wrapper);
+    notifyRpcSessionsChanged();
 
     return { session: wrapper, realSessionId };
   })().finally(() => locks.delete(sessionId));
