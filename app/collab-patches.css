@@ -171,87 +171,98 @@
   overflow: hidden;
 }
 
-/* Detail 徽章：清澈翡翠绿 + 艺术体。贴在正文末尾，是这条回复「还有下文」的唯一提示。
-   绿色走青碧一路（不是土黄偏暖的草绿）：描边半透明、底色用渐变而不是平涂，才有通透感。 */
-.pf-collab.pf-collab .msg-badge-row {
-  display: flex;
-  margin-top: 6px;
+
+/* Detail 字牌：像素风酒红立体按钮，贴在正文最后一行的文字末位。
+   位置由 StreamLine 量出末字符的右边界写进 left（line-clamp 裁掉的文本不参与盒模型，
+   CSS 自己算不出句尾在哪）；量不到时退回 right: 0，不闪也不跳。 */
+.pf-collab.pf-collab .msg-clip {
+  position: relative;
+}
+
+/* 折叠态：末行右端渐隐，字牌压上去不会把字切成半截。 */
+.pf-collab.pf-collab .msg-clip.is-clamped::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 118px;
+  height: 1.75em;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--surface, #fff) 78%);
 }
 
 .pf-collab.pf-collab .msg-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 1px 11px 2px 9px;
-  border: 1px solid rgba(64, 224, 168, 0.45);
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(64, 224, 168, 0.16), rgba(64, 224, 168, 0.055));
-  color: #4ee6b0;
-  /* 艺术体：本地衬线优先（Bodoni / Didot 是这几台机子上真能命中的），斜体 + 拉开字距。
-     中文不参与——这个词始终是 Detail / Close，走不到中文回退。 */
-  font-family: "Cormorant Garamond", "Didot", "Bodoni MT", Georgia, "Songti SC", serif;
-  font-size: 13px;
-  font-style: italic;
-  letter-spacing: 0.1em;
-  line-height: 1.6;
+  gap: 5px;
+  padding: 3px 9px 4px;
+  border: 0;
+  /* 像素切角：四角各削 3px，比圆角更像老式 UI 字牌。 */
+  clip-path: polygon(
+    3px 0,
+    calc(100% - 3px) 0,
+    100% 3px,
+    100% calc(100% - 3px),
+    calc(100% - 3px) 100%,
+    3px 100%,
+    0 calc(100% - 3px),
+    0 3px
+  );
+  background: linear-gradient(180deg, #a8324c 0%, #7d2038 52%, #5d1628 100%);
+  color: #ffe0e8;
+  font-family: "Courier New", Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.25;
   cursor: pointer;
-  box-shadow: inset 0 0 12px rgba(64, 224, 168, 0.08);
+  /* 立体感：内高光 + 内暗边压出斜面，外投影被 clip-path 切掉，所以走 drop-shadow。 */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 214, 226, 0.5),
+    inset 0 -2px 0 rgba(48, 8, 20, 0.55);
+  filter: drop-shadow(0 2px 0 #360a17) drop-shadow(0 4px 7px rgba(54, 10, 23, 0.3));
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease,
-    transform 0.16s ease,
-    box-shadow 0.16s ease;
+    transform 0.12s steps(2, end),
+    filter 0.12s steps(2, end);
 }
 
 .pf-collab.pf-collab .msg-badge:hover {
-  border-color: rgba(64, 224, 168, 0.8);
-  background: linear-gradient(180deg, rgba(64, 224, 168, 0.28), rgba(64, 224, 168, 0.12));
-  color: #8df5d1;
   transform: translateY(-1px);
-  box-shadow:
-    inset 0 0 16px rgba(64, 224, 168, 0.16),
-    0 2px 14px rgba(64, 224, 168, 0.26);
+  filter: brightness(1.14) drop-shadow(0 3px 0 #360a17) drop-shadow(0 6px 10px rgba(54, 10, 23, 0.34));
 }
 
+/* 按下时压平：投影收到 1px，斜面暗边变浅 —— 老式按键就是这个手感。 */
 .pf-collab.pf-collab .msg-badge:active {
-  transform: translateY(0) scale(0.98);
-  box-shadow: none;
+  transform: translateY(1px);
+  filter: brightness(0.96) drop-shadow(0 1px 0 #360a17);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 214, 226, 0.3),
+    inset 0 -1px 0 rgba(48, 8, 20, 0.6);
 }
 
 .pf-collab.pf-collab .msg-badge:focus-visible {
-  outline: 2px solid rgba(64, 224, 168, 0.75);
+  outline: 2px solid #ff8fa8;
   outline-offset: 2px;
 }
 
-/* 小圆点：呼吸感来自悬停，始终跑动画会分散注意力。 */
 .pf-collab.pf-collab .msg-badge-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #b6ffe6 0%, #40e0a8 60%, rgba(64, 224, 168, 0.5) 100%);
-  box-shadow: 0 0 6px rgba(64, 224, 168, 0.5);
-  transition: transform 0.16s ease;
-}
-
-.pf-collab.pf-collab .msg-badge:hover .msg-badge-dot {
-  transform: scale(1.35);
+  width: 3px;
+  height: 3px;
+  background: #ff9ab3;
+  box-shadow: 0 0 0 1px rgba(255, 154, 179, 0.4);
 }
 
 .pf-collab.pf-collab .msg-badge-word {
-  font-weight: 500;
-  /* 衬线斜体的小写升部容易被胶囊裁到，略微抬一下。 */
-  transform: translateY(0.2px);
+  padding-top: 1px;
 }
 
 .pf-collab.pf-collab .msg-badge-caret {
-  font-size: 10.5px;
+  font-size: 9px;
   line-height: 1;
-  transition: transform 0.18s ease;
-}
-
-.pf-collab.pf-collab .msg-badge:hover .msg-badge-caret {
-  transform: translateY(1px);
 }
 
 /* 展开的瞬间给正文一点落位感：只在这一步播，来回切也不会抖动布局。 */
@@ -271,9 +282,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pf-collab.pf-collab .msg-badge,
-  .pf-collab.pf-collab .msg-badge-dot,
-  .pf-collab.pf-collab .msg-badge-caret {
+  .pf-collab.pf-collab .msg-badge {
     transition: none;
   }
 
