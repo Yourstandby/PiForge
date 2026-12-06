@@ -10,6 +10,7 @@
 import type { BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -518,6 +519,45 @@ export function buildView(input: CollabViewInput): CollabView {
 
   children.sort((left, right) => left.startedAt - right.startedAt || (left.id < right.id ? -1 : 1));
 
+  /**
+   * 默认席位：设计稿里在场的那几个 worker。它们只是"还没派活的位子"，不制造事实 ——
+   * 计数、流水、gate 全部只认真实子 Agent；同名子 Agent 进场即接管席位卡。
+   *
+   * 上一版把它删了（36210f2 顺手清的，提交说明没提），直接后果是右侧只剩主 Agent +
+   * 真实派生，人以为"默认方案没了"。它不拖首帧：纯内存循环，不读盘不发请求。
+   */
+  const seats: CollabAgent[] = [];
+  if (input.team) {
+    const activeNames = new Set(
+      children.filter((child) => child.state === "active").map((child) => child.name.toLowerCase()),
+    );
+    for (const seat of TEAM_SEATS) {
+      if (activeNames.has(seat.name.toLowerCase())) continue;
+      const id = "seat:" + seat.id;
+      seats.push({
+        id,
+        name: seat.name,
+        seat: "subagent",
+        parentId: `session:${sessionId}`,
+        depth: 1,
+        status: "idle",
+        state: "active",
+        task: seat.task,
+        startedAt: 0,
+        endedAt: null,
+        progress: 0,
+        turns: 0,
+        verified: false,
+        unverified: false,
+        toolTotal: 0,
+        toolDone: 0,
+        sessionId,
+        avatar: avatarForId(id),
+        children: [],
+      });
+    }
+  }
+
   const parentId = `session:${sessionId}`;
   const parent: CollabAgent = {
     id: parentId,
@@ -545,7 +585,7 @@ export function buildView(input: CollabViewInput): CollabView {
   };
   if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
 
-  const agents = [parent, ...children];
+  const agents = [parent, ...children, ...seats];
   const byId: Record<string, CollabAgent> = {};
   for (const agent of agents) byId[agent.id] = agent;
 
