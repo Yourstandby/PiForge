@@ -362,13 +362,30 @@ function SurfaceLive({
     return () => clearTimeout(timer);
   }, [decomposeAnchor]);
 
-  /** 板上出现了派发之后的记录（或被判失败），"拆解中"占位就撤掉。 */
+  /**
+   * 板上出现了派发之后的记录（或被判失败），"拆解中"占位就撤掉；
+   * 主 Agent 已经在跑工具也算拆解结束 —— 以前只看黑板，它一轮长回答写完才落板，
+   * 占位就挂在那里假装还在读板。
+   */
+  const parentId = `session:${sessionId}`;
   useEffect(() => {
     if (decomposeAnchor === null) return;
-    if (dispatchState.state === "error" || board.some((entry) => entry.seq > decomposeAnchor)) {
+    if (dispatchState.state === "error") {
+      setDecomposeAnchor(null);
+      return;
+    }
+    if (board.some((entry) => entry.seq > decomposeAnchor)) {
+      setDecomposeAnchor(null);
+      return;
+    }
+    if (
+      view.stream.some(
+        (item) => item.authorId === parentId && item.kind === "tool" && item.at > decomposeAnchor,
+      )
+    ) {
       setDecomposeAnchor(null);
     }
-  }, [board, decomposeAnchor, dispatchState.state]);
+  }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId]);
 
   const spawnedAssignments = useRef<Set<number>>(new Set());
   useEffect(() => {

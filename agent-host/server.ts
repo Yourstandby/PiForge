@@ -210,6 +210,7 @@ import {
   setWatchdogStallMs,
   stopWatchdogTimer,
 } from "./watchdog.ts";
+import { getSessionActivity, onSessionActivityChange } from "./session-activity.ts";
 import { isInterventionAction, shouldInterruptTool } from "./intervention.ts";
 
 import {
@@ -469,6 +470,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   const offHerdrChange = onHerdrChange(() => scheduleBroadcast("fleet"));
   /* 活会话集合：start/stop 各推一次，前端不再逐会话探活。 */
   const offSessionsChange = onRpcSessionsChanged(() => scheduleBroadcast("agents"));
+  /* 主 Agent 的工具/思考也在同一条主题上推：多开一条流就多一次握手与切栏重连。 */
+  const offSessionActivity = onSessionActivityChange(() => scheduleBroadcast("agents"));
   const offSubagentsChange = onSubagentsChange((event) => {
     if (event) {
       lastSubagentEvent = event;
@@ -667,6 +670,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (topic === "agents") {
       const payload: HostEventPayloads["agents.changed"] = {
         sessions: [...getRpcSessionRegistry().keys()],
+        activity: getSessionActivity(),
       };
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
@@ -2900,6 +2904,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       listenersDetached = true;
       offHerdrChange();
       offSessionsChange();
+      offSessionActivity();
       offProcessesChange();
       offTerminalChange();
       offSubagentsChange();

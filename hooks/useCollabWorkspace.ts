@@ -163,6 +163,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
    * 一条流覆盖所有会话，前端零轮询。推送还没到时才用兜底探活。
    */
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  /**
+   * 主 Agent 的活动（工具行/思考）：右栏 Director 的状态、进度与左栏的工具行都吃它。
+   * 与黑板是两条腿：黑板是"说完了什么"，这里是"正在干什么"。
+   */
+  const parentActivity = useMemo(
+    () => agentsFrame?.activity.find((item) => item.sessionId === sessionId) ?? null,
+    [agentsFrame, sessionId],
+  );
   const pushedRunning = agentsFrame ? agentsFrame.sessions.includes(sessionId) : null;
   useEffect(() => {
     if (pushedRunning !== null) setAgentRunning(pushedRunning);
@@ -291,8 +299,9 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         board,
         team: true,
         parentWorking: agentRunning,
+        parentActivity,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

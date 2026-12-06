@@ -102,6 +102,7 @@ import {
   registerWatchSession,
   forgetWatchSession,
 } from "./watchdog.ts";
+import { forgetSessionActivity, recordSessionActivity } from "./session-activity.ts";
 import type { InterventionDelivery } from "./intervention.ts";
 import { resolveDelivery } from "./intervention.ts";
 import {
@@ -442,6 +443,8 @@ export class AgentSessionWrapper {
       }
       // 无进展看门狗：纯观测（同步、O(1)、无 IO），既不改事件也不发消息。
       // 它只在自己的内存状态里记时间戳，绝不触碰 prompt / 对话历史。
+      /* 主 Agent 的活动照样进面板：右栏 Director 的工具行、思考与进度都读它。 */
+      recordSessionActivity(this.sessionId, event);
       observeAgentEvent(this.sessionId, event);
       /**
        * 协作黑板的兜底镜像：一轮结束就把这轮回答写进板子（见 board-mirror.ts）。
@@ -1479,6 +1482,7 @@ export class AgentSessionWrapper {
   async destroy(): Promise<void> {
     if (!this._alive) return;
     this._alive = false;
+    forgetSessionActivity(this.sessionId);
     this.stopSettleWatchdog();
     this.stopStuckWatchdog();
     this.clearQueuedDispatchRetry();

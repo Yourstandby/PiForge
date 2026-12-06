@@ -13,6 +13,7 @@
 import type { BoardEntry } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
+import type { SessionActivityView } from "@contract/domains/session-activity";
 
 export interface LiveFeed<T> {
   getSnapshot: () => T | null;
@@ -87,11 +88,17 @@ export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (
 /** 活会话集合：Host 在 start/stop 时推，面板据此判断主 Agent 在不在跑。 */
 export interface AgentsFrame {
   sessions: string[];
+  /** 主 Agent 的活动快照：老 Host 不推，缺省当空数组。 */
+  activity: SessionActivityView[];
 }
 
 export const agentsFeed = createLiveFeed<AgentsFrame>("/api/agents/events", (value) => {
-  const data = value as { type?: string; sessions?: string[] } | null;
-  return data?.type === "agents" && Array.isArray(data.sessions) ? { sessions: data.sessions } : null;
+  const data = value as { type?: string; sessions?: string[]; activity?: SessionActivityView[] } | null;
+  if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
+  return {
+    sessions: data.sessions,
+    activity: Array.isArray(data.activity) ? data.activity : [],
+  };
 });
 
 /** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */

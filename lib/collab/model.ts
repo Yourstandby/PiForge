@@ -424,7 +424,7 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamI
     kind: "tool",
     authorId: agent.id,
     authorName: agent.name,
-    role: agent.seat === "fleet" ? "fleet" : "subagent",
+    role: agent.seat === "parent" ? "parent" : agent.seat === "fleet" ? "fleet" : "subagent",
     text: call.name,
     ...(call.detail ? { detail: call.detail } : {}),
     ...(call.result ? { output: call.result } : {}),
@@ -443,7 +443,7 @@ function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabSt
     kind: "tool",
     authorId: agent.id,
     authorName: agent.name,
-    role: agent.seat === "fleet" ? "fleet" : "subagent",
+    role: agent.seat === "parent" ? "parent" : agent.seat === "fleet" ? "fleet" : "subagent",
     text: "思考过程",
     detail: thought.thinking,
     thought: {
@@ -531,6 +531,14 @@ export interface CollabViewInput {
    * Idle，两栏就断了联动。这里把主 Agent 的真实活跃态接进来。
    */
   parentWorking?: boolean;
+  /**
+   * 主 Agent 的实时活动（Host 采集的工具/思考）。有它才画得出「Director 正在
+   * 跑哪个工具」以及左栏那几行工具；没有就只剩一句汇报。
+   */
+  parentActivity?: {
+    toolCalls?: readonly SubagentToolCallView[];
+    thoughts?: readonly SubagentThoughtView[];
+  } | null;
 }
 
 export function buildView(input: CollabViewInput): CollabView {
@@ -644,6 +652,8 @@ export function buildView(input: CollabViewInput): CollabView {
   }
 
   const parentId = `session:${sessionId}`;
+  /** 主 Agent 自己的工具与思考：与子 Agent 共用同一条流水与同一套派生规则。 */
+  const parentCalls = input.parentActivity?.toolCalls ?? [];
   const parent: CollabAgent = {
     id: parentId,
     /** 席位名固定，不跟着会话走（见 lib/collab/seats.ts）。会话身份放 sessionLabel。 */
@@ -656,7 +666,7 @@ export function buildView(input: CollabViewInput): CollabView {
     status:
       children.some((child) => child.status === "blocked")
         ? "blocked"
-        : input.parentWorking === true
+        : input.parentWorking === true || parentCalls.some((call) => call.status === "running")
           ? "working"
           : aggregateStatus(children),
     state: "active",
@@ -669,8 +679,10 @@ export function buildView(input: CollabViewInput): CollabView {
     turns: children.length,
     verified: children.length > 0 && children.every((child) => child.verified),
     unverified: children.some((child) => child.unverified),
-    toolTotal: children.reduce((sum, child) => sum + child.toolTotal, 0),
-    toolDone: children.reduce((sum, child) => sum + child.toolDone, 0),
+    toolTotal: children.reduce((sum, child) => sum + child.toolTotal, 0) + parentCalls.length,
+    toolDone:
+      children.reduce((sum, child) => sum + child.toolDone, 0) +
+      parentCalls.filter((call) => call.status !== "running").length,
     sessionId,
     avatar: avatarForId(parentId),
     children: children.map((child) => child.id),
@@ -699,6 +711,9 @@ export function buildView(input: CollabViewInput): CollabView {
     });
   }
   for (const entry of input.board) stream.push(boardItem(entry));
+  /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
+  for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
+  for (const call of parentCalls) stream.push(toolItem(parent, call));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
