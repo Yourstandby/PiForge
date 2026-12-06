@@ -10,6 +10,8 @@
 import type { BoardAttachment } from "@contract/domains/board";
 import { isImageFileLike } from "@/lib/composer-files";
 import { processImageFile } from "@/lib/image-attachment";
+/* 纯函数单独放一个文件：附件模块依赖 @/ 别名与浏览器 API，测试环境加载不了。 */
+import { base64Bytes } from "./attachment-bytes";
 
 /** 附件目录：跟着项目走，但整目录 gitignore 掉，不污染工作树。 */
 const ATTACHMENT_DIR = ".pi/collab-attachments";
@@ -52,20 +54,7 @@ async function writeAttachment(
   }
 }
 
-/** data URL → 原始字节（processImageFile 返回的是 data URL）。 */
-function dataUrlBytes(dataUrl: string): { bytes: Uint8Array; mimeType: string } | null {
-  const match = /^data:([^;,]+)?(;base64)?,([\s\S]*)$/.exec(dataUrl);
-  if (!match) return null;
-  const mimeType = match[1] ?? "application/octet-stream";
-  const payload = match[3] ?? "";
-  if (match[2]) {
-    const binary = atob(payload);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return { bytes, mimeType };
-  }
-  return { bytes: new TextEncoder().encode(decodeURIComponent(payload)), mimeType };
-}
+
 
 /**
  * 一批粘贴/拖入的文件 → 黑板附件。
@@ -89,9 +78,13 @@ export async function toBoardAttachments(
     try {
       if (isImageFileLike(file.name, file.type)) {
         const processed = await processImageFile(file);
-        const decoded = dataUrlBytes(processed.data);
+        /*
+         * processImageFile 给的 data 是裸 base64（rawAttachment 已经把前缀切掉了），
+         * mimeType 单独带 —— 别再按 data URL 解析，那样必然匹配失败。
+         */
+        const decoded = base64Bytes(processed.data, processed.mimeType);
         if (!decoded) {
-          fail(label, "图片解码失败（数据不是合法 data URL）");
+          fail(label, "图片解码失败（base64 数据为空或非法）");
           continue;
         }
         const written = await writeAttachment(cwd, label, decoded.bytes, decoded.mimeType);
