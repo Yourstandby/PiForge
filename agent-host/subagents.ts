@@ -40,6 +40,7 @@ import {
   type GuardTrip,
 } from "./agent-guards.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
+import { findSeat } from "../lib/collab/team.ts";
 import {
   buildSubagentSystemPrompt,
   resolveSubagentPromptVariant,
@@ -330,6 +331,52 @@ function toolResultExcerpt(result: unknown): string | undefined {
   return trimmed ? trimmed.slice(0, 1_500) : undefined;
 }
 
+type ChildResourceLoaderInstance = InstanceType<typeof DefaultResourceLoader>;
+const childLoaders = new Map<string, Promise<ChildResourceLoaderInstance>>();
+const CHILD_LOADER_CACHE_MAX = 8;
+
+/**
+ * 子 Agent 的轻装资源装载器（带缓存）。
+ *
+ * 它是 noExtensions/noSkills/noPromptTemplates/noThemes/noContextFiles 的装载器，
+ * reload 之后只承载一份 systemPrompt —— 没有会话级状态，只有
+ * (agentDir, cwd, 工具清单) 三个键。实测每次 reload 30–60ms（scripts/bench-subagent-start.mjs），
+ * 四个席位并行 spawn 就是四次纯浪费；按这三个键缓存，第二次起只剩查表。
+ */
+function childResourceLoader(
+  agentDir: string,
+  cwd: string,
+  grants: ResolvedChildTools,
+): Promise<ChildResourceLoaderInstance> {
+  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(",")].join("|");
+  const hit = childLoaders.get(key);
+  if (hit) return hit;
+  const task = (async () => {
+    const loader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+      systemPrompt: childSystemPrompt(cwd, grants),
+    });
+    await loader.reload();
+    return loader;
+  })();
+  childLoaders.set(key, task);
+  if (childLoaders.size > CHILD_LOADER_CACHE_MAX) {
+    const oldest = childLoaders.keys().next().value;
+    if (oldest !== undefined && oldest !== key) childLoaders.delete(oldest);
+  }
+  void task.catch(() => {
+    /* 失败不缓存：下一轮 spawn 重新装一次，而不是永远拿到一个坏 promise。 */
+    if (childLoaders.get(key) === task) childLoaders.delete(key);
+  });
+  return task;
+}
+
 export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSubagentResult> {
   const name = input.name?.trim();
   const task = input.task?.trim();
@@ -340,10 +387,17 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 工具授权：缺权限的请求**在这里**就抛出去（spawn_agent 会把它变成工具错误），
    * 子 Agent 不会带着残缺工具跑到熔断再报「我没法执行」。
    */
+  /**
+   * 席位子 Agent 不继承主 Agent 的整包工具（见 resolveChildTools.inheritParent）：
+   * 名字在团队席位表里就按"席位模式"授权 —— 固定四个核心工具 + 父 Agent 点名的，
+   * 剩下的由席位自己的任务书决定要不要再提。
+   */
+  const seat = findSeat(name);
   const grants = resolveChildTools({
     name,
     requested: input.tools,
     parentActive: input.parentActiveTools,
+    inheritParent: !seat,
     available: input.availableTools && input.availableTools.length > 0
       ? input.availableTools
       : DEFAULT_CHILD_TOOLS,
@@ -436,17 +490,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     if (process.env.PIFORGE_DEBUG_SUBAGENT === "1") {
       console.log(`[subagent] session isolation: ${isolation.reason}`);
     }
-    const resourceLoader = new DefaultResourceLoader({
-      cwd: workCwd,
-      agentDir,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true,
-      systemPrompt: childSystemPrompt(workCwd, grants),
-    });
-    await resourceLoader.reload();
+    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants);
 
     const runtime = await getSharedAuxRuntime();
     /**

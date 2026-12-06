@@ -92,6 +92,32 @@ test("递归 / UI 副作用工具一律拒绝", () => {
   assert.ok(!isChildToolDenied("bash"));
 });
 
+test("席位模式不继承父 Agent 整包工具，只拿基线 + 点名的那几个", () => {
+  const grants = resolveChildTools({
+    name: "Coder",
+    inheritParent: false,
+    parentActive: ["bash", "read", "write", "edit", "grep", "plan", "loop"],
+    available: ["bash", "read", "write", "edit", "grep", "plan", "loop", "search_text", "board"],
+  });
+  for (const tool of CHILD_CORE_TOOLS) assert.ok(grants.tools.includes(tool), `missing ${tool}`);
+  assert.ok(grants.tools.includes("search_text"), "基线的 Rust 侧件要下放");
+  assert.ok(grants.tools.includes("board"), "席位要能写黑板");
+  assert.ok(!grants.tools.includes("plan"), "主 Agent 的计划进度工具不跟着走");
+  assert.ok(!grants.tools.includes("loop"));
+  assert.ok(!grants.tools.includes("grep"), "不继承 = 父 Agent 有的也不自动给");
+});
+
+test("席位模式点名要的工具仍然放开（只会更宽）", () => {
+  const grants = resolveChildTools({
+    name: "QA",
+    inheritParent: false,
+    requested: ["grep"],
+    parentActive: [],
+    available: ["bash", "read", "write", "edit", "grep"],
+  });
+  assert.ok(grants.tools.includes("grep"));
+});
+
 test("子 Agent 自述包含真实工具清单，避免它以为自己是瞎子", () => {
   const summary = childToolSummary(["bash", "read"], ["herdr_spawn"]);
   assert.ok(summary.includes("bash, read"));
