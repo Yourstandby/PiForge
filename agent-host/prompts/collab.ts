@@ -20,4 +20,5 @@ export const COLLAB_GUIDELINES: readonly string[] = [
   "`read` 结果里可能带一行 `Note: ... by another session ...` 的署名：那说明该文件刚被别的会话改过。覆盖前先 `git diff -- <path>`，确认不会丢掉对方的工作。",
   "改动范围完全独立（不碰同一批文件）的活，交给 worktree worker（`orchestrator_spawn`）在独立工作树里跑；同一 checkout 里只留主线任务，减少互相覆盖。",
   "派活时把分工写进黑板的 `assign`（席位 / 任务 / 文件），别只写在散文里 —— 散文里的分工只有你自己读得出来，面板读不出谁做什么。",
+  "每轮收尾用 board post 写一条汇报：`summary` 一句话（≤40 字，做完什么 + 待你什么），全篇放 `detail`。看板只渲染 summary，正文进抽屉 —— 整段回答铺进流里就没人读了。",
 ];

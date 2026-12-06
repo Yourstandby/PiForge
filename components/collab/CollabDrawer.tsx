@@ -28,6 +28,7 @@ import {
   type GateConditionId,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
+import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
@@ -149,6 +150,11 @@ export function CollabDrawer({
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   const effectiveGate = gate ?? EMPTY_GATE;
+  /* 抽屉就是设计稿的"看详细"：把这位 agent 最近一条带 detail 的回答摊开。 */
+  const latestDetail = stream.reduce<CollabStreamItem | null>(
+    (found, item) => (item.detail ? item : found),
+    null,
+  );
   const capRows = caps.map((cap) => ({ cap, state: capStateOf(agent, cap, effectiveGate) }));
   const capOn = capRows.filter((row) => row.state === "on").length;
   const canEditCaps = !archived;
@@ -355,6 +361,11 @@ export function CollabDrawer({
             {formatDuration((agent.endedAt ?? now) - agent.startedAt)} ·{" "}
             {agent.error ?? (agent.task || "—")}
           </p>
+          {latestDetail?.detail && (
+            <div className="dr-detail">
+              <MarkdownView text={latestDetail.detail} collapseAt={280} />
+            </div>
+          )}
         </div>
 
         <div className="dr-section">

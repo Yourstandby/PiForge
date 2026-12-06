@@ -60,7 +60,10 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       name: BOARD_TOOL_NAME,
       label: "Collab Board",
       // 声明每轮都要重发：描述压到一行，指导只留一句（省下的是前缀缓存读的几百 token）。
-      description: "Shared append-only board: claim a file before editing it, read siblings' claims, wait for a reply.",
+      /* 声明每轮都进前缀，扩写前先看 board-actions.test.ts 的字符预算。 */
+      description:
+        "Shared append-only board: claim before editing, read siblings' claims, wait for replies. " +
+        "另有 summary（≤40 字）与 detail（全文）；流只渲染 summary",
       promptSnippet: "Claim shared files on the board so sibling agents see you",
       /* 只有一句：工具声明每轮都进前缀，多一句就是每轮多付一次（见 board-actions.test 的预算断言）。 */
       promptGuidelines: [

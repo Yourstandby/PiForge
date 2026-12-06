@@ -2523,6 +2523,12 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .dr-v { font-size: 11px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .pf-collab .dr-v.mono { font: 10px/1.4 "JetBrains Mono", monospace; }
 .pf-collab .dr-pct { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
+/* 抽屉里的全文：设计稿的"看详细"落点，别让它顶开整块布局。 */
+.pf-collab .dr-detail {
+  margin-top: 6px; padding-right: 2px;
+  max-height: 42vh; overflow-y: auto; scrollbar-width: thin;
+}
+.pf-collab .dr-detail .markdown-body { font-size: 12px; line-height: 1.7; color: var(--ink-2); }
 .pf-collab .dr-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
 .pf-collab .dr-label { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mono); letter-spacing: .04em; text-transform: uppercase; }
 .pf-collab .dr-lineage { margin: 0; font: 9.5px/1.6 "JetBrains Mono", monospace; color: var(--ink-mut); }
