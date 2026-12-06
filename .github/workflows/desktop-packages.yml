@@ -1,0 +1,210 @@
+name: Desktop packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  # 冒烟脚本里单帧等待的预算（默认 60s）。macOS runner 是 APFS 冷启动 + 首次
+  # 读几万个 node_modules 文件，旧脚本写死 20s，一次正常但慢的启动就会被判成
+  # "timed out waiting for a frame"。CI 再给 3 倍余量，宁可慢切不可假红。
+  PIFORGE_SMOKE_UI_TIMEOUT_MS: "180000"
+
+jobs:
+  package:
+    name: package (${{ matrix.pack_id }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pack_id: windows
+            runner: windows-latest
+            dist_script: dist
+            dist_prefix: ""
+          - pack_id: linux
+            runner: ubuntu-latest
+            dist_script: dist
+            # Electron 需要一个显示服务器才能建窗口；GitHub 的 ubuntu runner 没有
+            # X server，打包末尾的 smoke-packaged-static 会直接起不来（表现就是
+            # “渲染进程没有回报冒烟结果”）。用 xvfb 提供一个虚拟屏幕。
+            dist_prefix: xvfb-run -a --server-args="-screen 0 1600x1000x24"
+          - pack_id: macos
+            runner: macos-latest
+            dist_script: dist:mac
+            dist_prefix: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tag must match package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "v${version}" ]; then
+            echo "tag ${tag} does not match package.json version v${version}"
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install Linux packaging tools
+        if: matrix.pack_id == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg xvfb
+
+      - name: Install dependencies
+        run: npm ci
+
+      # rust-core 用 `cargo build --release --offline`（package.json 的 build:rust-core）。
+      # runner 上的 cargo 注册表缓存是冷的，离线解析直接报 “no matching package named ignore”。
+      # 打包前先按 Cargo.lock 抓一遍依赖，把缓存填上，保留离线构建。
+      - name: Fetch Rust crates for the offline rust-core build
+        shell: bash
+        run: cargo fetch --locked --manifest-path rust-core/Cargo.toml
+
+      - name: Build installer
+        shell: bash
+        run: ${{ matrix.dist_prefix }} npm run ${{ matrix.dist_script }}
+
+      # 打包后的冒烟失败时，再用仓库里编译出的 Agent Host 跑一遍同样的桥接冒烟：
+      # 过了 = 问题在打包产物（布局/符号链接/依赖解析）；也过不了 = 环境/时序问题。
+      - name: Diagnose extension UI bridge (non-packaged host)
+        if: failure() && matrix.pack_id == 'macos'
+        shell: bash
+        run: |
+          echo "== timing baseline on $(uname -a) =="
+          node -p "process.version"
+          node scripts/smoke-extension-ui-bridge.mjs || true
+
+      - name: Verify Windows artifacts and write SHA-256
+        if: matrix.pack_id == 'windows'
+        shell: bash
+        run: |
+          test -f release/latest.yml
+          ls -l release/PiForge-Setup-*.exe release/PiForge-*-win-*.zip
+          node scripts/write-sha256.mjs release
+          cat release/SHA256SUMS.txt
+
+      - name: Verify Linux deb
+        if: matrix.pack_id == 'linux'
+        run: dpkg-deb -I release/*.deb
+
+      - name: Verify macOS universal artifacts
+        if: matrix.pack_id == 'macos'
+        run: |
+          hdiutil verify release/*.dmg
+          unzip -t release/*-mac-universal.zip
+          archs="$(lipo -archs "release/mac-universal/PiForge.app/Contents/MacOS/PiForge")"
+          echo "lipo archs: ${archs}"
+          echo "${archs}" | grep -q "x86_64"
+          echo "${archs}" | grep -q "arm64"
+
+      - name: Upload Windows artifacts
+        if: matrix.pack_id == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          if-no-files-found: error
+          path: |
+            release/PiForge-Setup-*.exe
+            release/PiForge-Setup-*.exe.blockmap
+            release/PiForge-*-win-*.zip
+            release/latest.yml
+            release/SHA256SUMS.txt
+
+      - name: Upload Linux artifacts
+        if: matrix.pack_id == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          if-no-files-found: error
+          path: |
+            release/PiForge-*-linux-*.deb
+            release/latest-linux.yml
+
+      - name: Upload macOS artifacts
+        if: matrix.pack_id == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          if-no-files-found: error
+          path: |
+            release/PiForge-*-mac-universal.dmg
+            release/PiForge-*-mac-universal.dmg.blockmap
+            release/PiForge-*-mac-universal.zip
+            release/PiForge-*-mac-universal.zip.blockmap
+            release/latest-mac.yml
+
+  publish:
+    name: upload GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Publish assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="docs/releases/${tag}.md"
+          shopt -s nullglob
+          assets=(
+            dist-artifacts/PiForge-Setup-*.exe
+            dist-artifacts/PiForge-Setup-*.exe.blockmap
+            dist-artifacts/latest.yml
+            dist-artifacts/PiForge-*-linux-*.deb
+            dist-artifacts/latest-linux.yml
+            dist-artifacts/PiForge-*-mac-universal.dmg
+            dist-artifacts/PiForge-*-mac-universal.dmg.blockmap
+            dist-artifacts/PiForge-*-mac-universal.zip
+            dist-artifacts/PiForge-*-mac-universal.zip.blockmap
+            dist-artifacts/latest-mac.yml
+            dist-artifacts/PiForge-*-win-*.zip
+            dist-artifacts/SHA256SUMS.txt
+          )
+          if [ "${#assets[@]}" -ne 12 ]; then
+            echo "expected 10 release assets, found ${#assets[@]}:"
+            printf '%s\n' "${assets[@]}"
+            ls -la dist-artifacts
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists"
+          elif [ -f "$notes" ]; then
+            gh release create "$tag" --title "PiForge ${tag}" --notes-file "$notes" --verify-tag
+          else
+            gh release create "$tag" --title "PiForge ${tag}" --generate-notes --verify-tag
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false

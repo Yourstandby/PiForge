@@ -1,0 +1,114 @@
+# 并行会话与子 agent 的派活契约
+
+这个仓库经常同时有多个 pi 会话 / worktree worker 在改。没有契约时，最常见的损失不是写得慢，
+而是**互相覆盖**和**越界改动混进别人的提交**。
+
+## 1. 派活前先声明路径所有权
+
+每个子 agent / 并行会话的第一件事是写下自己拥有的路径，二选一：
+
+```bash
+# A. 环境变量（临时、最快）
+AGENT_SCOPE="lib/, agent-host/agent-host.ts" npm run verify -- --precommit
+
+# B. 落到文件（worktree / 长期任务）
+mkdir -p .pi && cat > .pi/agent-scope.json <<'JSON'
+{ "owner": "agent-3", "paths": ["lib/", "contract/protocol.ts"], "maxLines": 400 }
+JSON
+```
+
+规则：
+
+- **任意两个并发声明的 paths 不许相交**。相交就是切错了，先合并任务或改切分。
+- 声明之外的文件一律视为越界，`node scripts/check-diff-scope.mjs` 会指名。
+- 发现声明内的文件已被别人改过（`git diff` 里出现你没写的改动）→ 停下来上报，不许覆盖。
+
+## 2. 永远不许改的路径（`check-diff-scope` 硬红线）
+
+`release/`、`out*/`、`.next*`、`agent-host/dist*`、`agent-host/bundle*`、`electron/dist/`、
+`node_modules/`、`package-lock.json`、`*.lock`、`.github/`。
+
+需要动这些（加 CI 步骤、加依赖）→ 单开一次主会话自己做，不要夹在并行任务里。
+
+## 3. 验收命令必须自跑并贴回
+
+```bash
+npm run verify -- --changed      # 默认：只跑改动相关（秒级）
+npm run verify -- --fast         # lint + tsc + SDK 边界
+npm run verify -- --full         # 全量测试 + agent-host 构建 + 冒烟
+npm run verify -- --precommit    # 越界检查 + 快速验证
+```
+
+提交时把 `--changed`（或更强档位）的真实输出贴进报告。没有输出的「我改好了」不算交付。
+
+## 4. 提交要求
+
+- 一个可独立回滚的 commit，信息写清「改了什么、为什么」，不夹带无关格式改动。
+- diff ≤ 400 行为预算（`maxLines`），> 800 行 `check-diff-scope` 直接失败 —— 这不是一次可 review 的提交，先拆。
+- 提交前跑 `npm run verify -- --precommit`。
+
+## 5. 并行构建（同一个 checkout 里同时构建）
+
+默认产物目录共享，两个会话同时构建会互相清目录。要并行构建就各自带 tag：
+
+```bash
+PIFORGE_BUILD_TAG=alice npm run build:static     # → out-alice/ + .next-static-alice/
+PIFORGE_BUILD_TAG=bob   npm run build:static     # → out-bob/   + .next-static-bob/
+```
+
+`agent-host` 同理：`agent-host/dist-alice/` + `agent-host/bundle-alice/`。
+不设 tag 时路径与历史完全一致，打包链路（`pack` / `dist`）不受影响。
+`node scripts/verify-build-isolation.mjs --build` 会真跑两次并发构建来验证。
+
+## 6. review 侧
+
+- 机器先否掉越界、超预算、无验证输出的提交，人只看剩下的判断类问题。
+- 每个提交都要能让 review 者用一条命令复现结论：`npm run verify -- --changed`。
+
+## 7. 提交闸门（钩子）
+
+```bash
+npm run setup:hooks    # 每个 clone 一次：git config core.hooksPath .githooks
+```
+
+之后每次 `git commit` 自动跑 `node scripts/verify.mjs --precommit --no-record`：
+越界检查 + lint(改动) + tsc + 测试(改动相关)。确需跳过用 `git commit --no-verify`。
+
+## 8. 验证的其它开关
+
+| 开关 | 用途 |
+|---|---|
+| `--verbose` | 长步骤（test 50s+）实时流式输出，不再静默 |
+| `--json` | 机器可读结果（每步 id/耗时/日志路径），给 CI 注释用 |
+| `--no-record` | 不写 `docs/measurements/verify-trend.csv` |
+| `PIFORGE_TEST_CONCURRENCY` | 测试并发度，默认 4（Windows 上更高的并发会让 process-tree 这类用例偶发超时） |
+
+## 9. 子 agent 默认不给 shell（命令执行边界）
+
+`orchestrator_spawn` 的 `allowBash` **缺省关闭**：`agent-host/orchestrator-worker.ts` 的
+`resolveWorkerTools(allowBash)` 只在显式 `true` 时把 bash 交给 worker。这不是偏好，别顺手打开。
+
+原因：**worktree 是工作目录，不是沙箱**。一旦开 bash，`cd ..`、绝对路径、`git -C <主仓库>`、
+符号链接都能写到 worktree 之外；这些改动不进 worker 分支，`orchestrator merge` 时完全不可见，
+也不会出现在 report 里。同一个 worktree 跟主仓库共享 `.git`，`reset --hard` / `clean -xdf` /
+`stash` / 改 hooks 都能反噬主线。
+
+默认流程（三条，别省）：
+
+1. `orchestrator_spawn` 不开 `allowBash` → worker 只产出文件改动；
+2. 主会话进该 worktree 跑 `npm run verify -- --changed`（改到类型/公共接口再升档）；
+3. 绿了才 `orchestrator merge`。
+
+只有「worker 必须自己跑测试或构建」才开 `allowBash`，且必须同时满足：
+
+- 契约已过 `npm run task:check`，路径与其他 worker 不相交（见本文 §1）；
+- 简报里写明：只允许 worktree 内的相对路径，禁止 `../`、绝对路径、任何 `git` 写操作、安装依赖；
+- 禁止读 `~/.ssh`、`~/.aws` 与密钥类环境变量，禁止对外发请求；
+- 开之前 `git status --short` 存快照，跑完逐条对比；worktree 外出现任何改动 → 判定污染，
+  先查清再合并，不要「先合了再说」。
+
+需要真隔离（执行不可信代码、跑第三方依赖）时才上容器：worker 在容器内跑，**不挂 `.git`**，
+产物用 `git diff > x.patch` 导出，回主会话 `git apply`。否则「共享仓库」会把隔离抵消掉。
+
+`--changed` 的测试选择分三档降级：同名同目录 test → 同目录全部 test → 反向引用（git grep）命中的 test。
+宁可多跑几个，也不出现「绿了但没测」。
