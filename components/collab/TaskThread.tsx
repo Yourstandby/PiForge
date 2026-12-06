@@ -197,19 +197,56 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
-  /**
-   * 设计稿是一行一条消息：每个条目自己的头像 + 头部，不按作者合并成一组。
-   * 合并只发生在数据层（groupStream 仍用于筛选），展示层按条目展开。
-   */
-  const rows = groups
+  const items = groups
     .flatMap((group) => group.items)
     .filter((item) => itemMatches(item, filter, blocked));
+
+  /**
+   * 连续的同一作者工具调用收成一组（默认折叠）。
+   * 一次 bash 连跑十几条是常态，一行一条会把"这个 Agent 说了什么"挤没；
+   * 叙事（note/question/answer）永远展开，工具只给一行摘要。
+   */
+  type ToolGroup = {
+    key: string;
+    authorId: string;
+    authorName: string;
+    role: BoardRole;
+    at: number;
+    items: CollabStreamItem[];
+  };
+  type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
+  const blocks: RowBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last?.type === "tools" && last.group.authorId === item.authorId) {
+      last.group.items.push(item);
+      last.group.at = item.at;
+      continue;
+    }
+    blocks.push({
+      type: "tools",
+      group: {
+        key: item.id,
+        authorId: item.authorId,
+        authorName: item.authorName,
+        role: item.role,
+        at: item.at,
+        items: [item],
+      },
+    });
+  }
+  const rows = blocks.length;
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [rows.length]);
+  }, [rows]);
 
   const submit = () => {
     const value = text.trim();
@@ -245,35 +282,80 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {rows.length === 0 && pendingRows.length === 0 ? (
+        {rows === 0 && pendingRows.length === 0 ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
-        {rows.map((item) => {
-          const flagged = blocked.has(item.authorId);
+        {blocks.map((block) => {
+          const item = block.type === "item" ? block.item : null;
+          const group = block.type === "tools" ? block.group : null;
+          const authorId = item ? item.authorId : group!.authorId;
+          const authorName = item ? item.authorName : group!.authorName;
+          const role = item ? item.role : group!.role;
+          const at = item ? item.at : group!.at;
+          const flagged = blocked.has(authorId);
+          const key = item ? item.id : group!.key;
+          const tools = group ? group.items : [];
+          const failed = tools.filter((tool) => tool.tone === "fail").length;
+          const expanded = group ? openGroups[group.key] ?? failed > 0 : false;
           return (
-            <article key={item.id} className="msg" data-target="false" data-agent={item.authorId}>
+            <article key={key} className="msg" data-target="false" data-agent={authorId}>
               <AgentAvatar
-                id={item.authorId}
-                avatar={avatarForId(item.authorId)}
+                id={authorId}
+                avatar={avatarForId(authorId)}
                 status={flagged ? "blocked" : "idle"}
                 size={26}
               />
               <div className="msg-body">
                 <header className="msg-head">
-                  <button type="button" className="msg-name" onClick={() => onPick?.(item.authorId)}>
-                    {item.authorName}
+                  <button type="button" className="msg-name" onClick={() => onPick?.(authorId)}>
+                    {authorName}
                   </button>
-                  <span className="msg-role">{t(ROLE_KEY[item.role])}</span>
+                  <span className="msg-role">{t(ROLE_KEY[role])}</span>
                   {flagged && (
                     <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF3E7" }}>
                       阻塞
                     </span>
                   )}
-                  <time className="msg-time">{clock(item.at)}</time>
+                  <time className="msg-time">{clock(at)}</time>
                 </header>
                 <div className="msg-blocks">
-                  <Block item={item} />
+                  {item ? (
+                    <Block item={item} />
+                  ) : tools.length === 1 ? (
+                    <Block item={tools[0]!} />
+                  ) : (
+                    <>
+                      <div
+                        className="tool tool-toggle"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={expanded}
+                        onClick={() =>
+                          setOpenGroups((previous) => ({ ...previous, [group!.key]: !expanded }))
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          setOpenGroups((previous) => ({ ...previous, [group!.key]: !expanded }));
+                        }}
+                      >
+                        <span className="tool-glyph" aria-hidden="true">
+                          {expanded ? "▾" : "▸"}
+                        </span>
+                        <span className="tool-name">{tools.length} 个工具调用</span>
+                        <span className="tool-args">
+                          {tools[tools.length - 1]!.text}
+                        </span>
+                        {failed > 0 && (
+                          <span className="tool-res" data-ok="false">
+                            {failed} 失败
+                          </span>
+                        )}
+                      </div>
+                      {expanded && tools.map((tool) => <Block key={tool.id} item={tool} />)}
+                    </>
+                  )}
                 </div>
               </div>
             </article>

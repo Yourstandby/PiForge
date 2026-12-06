@@ -2700,3 +2700,8 @@ html[data-window-hidden="true"] *::after {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 工具组折叠头：沿用 .tool 的形状，只补可点击语义。 */
+.pf-collab .tool-toggle { cursor: pointer; }
+.pf-collab .tool-toggle:hover { border-color: var(--border-2); }
+.pf-collab .tool-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
