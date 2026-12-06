@@ -34,8 +34,10 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
    * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
    * `@Coder …` 开头或带 `assign:<seat>` ref。所以这里只挡掉明确不是派活的类型，
    * 不能写死 task —— 写死之后"人派活"这条路永远不触发。
+   * question/answer 也收：人用问句派活（"这块谁来收？@qa"）很常见，
+   * 而认不认得出派活本来就不看类型、只看 assign/mention。
    */
-  if (entry.kind !== "task" && entry.kind !== "note") return [];
+  if (entry.kind === "artifact" || entry.kind === "claim" || entry.kind === "grant") return [];
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {

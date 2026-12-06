@@ -68,5 +68,7 @@ export function seatBriefing(seat: TeamSeat, task: string): string {
     "固定能力：skill " + (seat.skills.join(", ") || "无") + "；MCP " + (seat.mcp.join(", ") || "无") + "。",
     "本次分派：" + (task.trim() || "阅读黑板，认领属于本席位的待办。"),
     "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
+    /* 席位是执行者，不是下一层派活人：不写这句会被模型顺着"director 该派活"的提示再套娃一级。 */
+    "本席位的活自己做，不要再往下派。",
   ].join("\n");
 }

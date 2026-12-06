@@ -87,9 +87,25 @@ export function parseSeatAssignment(entry: BoardEntry): SeatAssignment | null {
     const seat = findSeat(match[1]!);
     if (seat) return { seatId: seat.id, text: entry.text };
   }
-  const mention = /^@([a-z]+)\s*/i.exec(entry.text.trim());
-  if (!mention) return null;
-  const seat = findSeat(mention[1]!);
+  const text = entry.text.trim();
+  const mention = /^@([a-z]+)\s*/i.exec(text);
+  if (mention) {
+    const seat = findSeat(mention[1]!);
+    if (seat) return { seatId: seat.id, text: text.slice(mention[0].length).trim() };
+  }
+  /**
+   * 正文里点名也算：人在面板里习惯先描述再 @人（"附件 404 还没好，@coder 你看下"），
+   * 或者标题带一句前缀。只看行首的话，这类派活会静默沉底。
+   * 收紧到「@ + 认识的席位列名」，且正文去掉 mention 后仍有内容 —— 认错一条会真的
+   * 拉起一个子 Agent（烧 token、改文件）。多个席位一起点名时只认第一个，
+   * 要真并行请用结构化 assign。
+   */
+  /* 前缀分隔符要含中日韩标点：中文里点名前是"，" "。" 而没有空格。 */
+  const inline = /(?:^|[\s，。；、,;:！!？?])@([a-z]+)(?![a-z0-9_-])/i.exec(text);
+  if (!inline) return null;
+  const seat = findSeat(inline[1]!);
   if (!seat) return null;
-  return { seatId: seat.id, text: entry.text.trim().slice(mention[0].length).trim() };
+  const task = (text.slice(0, inline.index) + text.slice(inline.index + inline[0].length)).trim();
+  if (!task) return null;
+  return { seatId: seat.id, text: task };
 }

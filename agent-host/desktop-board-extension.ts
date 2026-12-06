@@ -70,7 +70,7 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       promptSnippet: "Claim shared files on the board so sibling agents see you",
       /* 只有一句：工具声明每轮都进前缀，多一句就是每轮多付一次（见 board-actions.test 的预算断言）。 */
       promptGuidelines: [
-        "Claim before editing a file a sibling may also touch; when dispatching work, fill `assign` (seat/task/files) instead of prose.",
+        "Act as director: delegate via `assign` (seat/task/files) on the first turn instead of doing it yourself.",
       ],
       parameters: BoardParams,
       defaultActive: true,

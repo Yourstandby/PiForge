@@ -43,11 +43,21 @@ test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () 
   assert.match(targets[0]!.task, /backpressure/);
 });
 
-test("人写的 note 也算派活：只认 @seat 开头，别的类型不动", () => {
+test("人写的 note 也算派活：@seat 开头或句中点名，artifact/claim/grant 不动", () => {
   resetBoardDispatchForTest();
   assert.equal(planSeatDispatch(entry({ kind: "note", text: "@coder 改一下" })).length, 1);
-  assert.deepEqual(planSeatDispatch(entry({ kind: "answer", text: "@coder 改一下" })), []);
+  // 人用问句派活是常态，不能因为类型是 answer/question 就沉底
+  assert.equal(planSeatDispatch(entry({ kind: "answer", text: "@coder 改一下" })).length, 1);
   assert.deepEqual(planSeatDispatch(entry({ kind: "grant", text: "@coder 改一下" })), []);
+  // 句中点名：人在面板里习惯先描述再 @人
+  const inline = planSeatDispatch(entry({ kind: "note", text: "附件还是 404，@coder 你看下这块" }));
+  assert.equal(inline.length, 1);
+  assert.equal(inline[0]!.seat, "coder");
+  assert.match(inline[0]!.task, /附件还是 404/);
+  // 只有 mention 没有正文 = 不是派活
+  assert.deepEqual(planSeatDispatch(entry({ kind: "note", text: "@coder" })), []);
+  // 邮箱类的 @ 不是 mention
+  assert.deepEqual(planSeatDispatch(entry({ kind: "note", text: "发到 a@coders.io 就行" })), []);
   const mentioned = planSeatDispatch(entry({ text: "@coder 改一下 drain()" }));
   assert.equal(mentioned.length, 1);
   assert.equal(mentioned[0]!.seat, "coder");
