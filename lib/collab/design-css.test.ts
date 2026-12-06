@@ -148,6 +148,31 @@ test("补丁层：每个类名都在 components/collab 里出现（没有写给�
   assert.deepEqual(orphans, [], "这些补丁类在组件里找不到：\n" + orphans.join("\n"));
 });
 
+/**
+ * 抽屉宽度与面板让位宽度必须同源。
+ *
+ * 两个值分叉过一次：抽屉 94%、面板让位 366px，右栏又只有 360–560px 宽，
+ * 于是 padding 把节点卡压成一条竖缝，卡片互相叠、文字只剩半列。
+ * 这不是"样式没对齐"，是抽屉一开整个 Task Flow 就没法读。
+ */
+test("抽屉宽度与面板让位共用一个变量，且给面板留出可读宽度", () => {
+  assert.match(
+    designCss,
+    /\.pf-collab \.drawer \{[^}]*width:\s*var\(--drawer-w/,
+    "抽屉宽度必须读 --drawer-w，不能再写死一个百分比",
+  );
+  assert.match(
+    patchCss,
+    /\.board:has\(> \.drawer\)[^{]*\{[^}]*padding-right:\s*var\(--drawer-w/,
+    "面板让位必须读同一个 --drawer-w",
+  );
+  assert.match(
+    patchCss,
+    /--drawer-w:\s*clamp\(200px,\s*366px,\s*calc\(100% - 240px\)\)/,
+    "抽取宽度要给面板留 240px 内容：clamp(200px, 366px, calc(100% - 240px))",
+  );
+});
+
 /** 设计稿的结构类（消息、正文、看板、抽屉）必须真的挂在实现上。 */
 test("设计稿的核心结构类在实现里都有落点", () => {
   const src = componentSource();

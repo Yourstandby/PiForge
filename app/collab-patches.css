@@ -40,7 +40,7 @@
 .pf-collab.pf-collab, .pf-collab.pf-collab body { background: var(--bg); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 /* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
    只有 .pf-collab 这一层在两条链路里都一定存在。 */
-.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
+.pf-collab.pf-collab { --drawer-w: clamp(200px, 366px, calc(100% - 240px)); --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
 .pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
 /* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
@@ -110,7 +110,10 @@
 /* ---------- drawer ----------
    抽屉不再盖住面板：面板自己让出这一列宽度，节点卡不会被压到抽屉底下
    （:has 支持面够开，Electron 里跑的是 Chromium 120+）。 */
-.pf-collab.pf-collab .board:has(> .drawer) { padding-right: min(366px, 94%); }
+/* 让位宽度 = 抽屉宽度，且给面板留 240px 的可读内容：右栏本来就窄（360–560px），
+   固定让 366px 会把节点卡压成一条竖缝，卡片互相叠、文字只剩半列 —— 那就是「抽屉
+   一开，Task Flow 就烂掉」的根。容器窄到装不下时抽屉收窄，而不是面板被压没。 */
+.pf-collab.pf-collab .board:has(> .drawer) { padding-right: var(--drawer-w, min(366px, 94%)); }
 /* The illustration img sits at z-index 1 so the tinted ground stays behind the
    figure; without this the badge would be unhittable. */
 .pf-collab.pf-collab .dr-av-btn { z-index: 2; }
