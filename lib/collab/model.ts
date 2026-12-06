@@ -458,19 +458,27 @@ function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabSt
 
 /** 看起来像 id 而不是人名的串（uuid / session id / 长 hex）。 */
 
-function boardItem(entry: BoardEntry): CollabStreamItem {
+function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
   const tone: StreamTone =
     entry.kind === "question" ? "info" : entry.kind === "answer" || entry.kind === "claim" ? "ok" : "info";
+  const isParent = entry.author.role === "parent";
   return {
     id: `board:${entry.seq}`,
     at: entry.at,
     kind: "board",
-    authorId: entry.author.id,
+    /**
+     * 主 Agent 的作者 id 也归一到父节点（`session:<id>`）。
+     *
+     * 黑板上的主 Agent 有好几种写法：镜像写 `agent:<sessionId>`、board 工具写 scope.id。
+     * 名字早就归一了，id 没有 —— 左栏按 id 查 avatarsById 查不到，退回
+     * avatarForId(agent:xxx)，右栏 Director 卡用的是 avatarForId(session:xxx)，
+     * 同一个 Director 两边两张脸。归一之后头像、选中高亮、点名字跳节点共用一条线。 */
+    authorId: isParent ? parentId : entry.author.id,
     /* 主 Agent 恒为 Director（seats.ts 定的规矩）：黑板上的旧记录、别的入口写进来的
        "主 Agent" 或裸会话 id 都是同一个席位。只归一 ID_LIKE 的老写法不够——
        口语名漏过去就会在流里变成「第二个主 Agent」，看着像两个 agent 各答一遍。
        子 Agent 的真名原样保留。 */
-    authorName: entry.author.role === "parent" ? SESSION_SEAT_NAME : entry.author.name,
+    authorName: isParent ? SESSION_SEAT_NAME : entry.author.name,
     role: entry.author.role,
     boardKind: entry.kind,
     text: entry.text,
@@ -651,6 +659,27 @@ export function buildView(input: CollabViewInput): CollabView {
     }
   }
 
+  /* 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。 */
+  const declared = new Map<string, string>();
+  for (const entry of input.board) {
+    if (entry.kind !== "task") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
+    }
+  }
+  const delivered = new Set<string>();
+  for (const entry of input.board) {
+    if (entry.kind !== "artifact") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:")) delivered.add(ref.slice(5));
+    }
+  }
+  const tasks: CollabTask[] = [...declared].map(([id, label]) => ({
+    id,
+    label,
+    done: delivered.has(id),
+  }));
+
   const parentId = `session:${sessionId}`;
   /** 主 Agent 自己的工具与思考：与子 Agent 共用同一条流水与同一套派生规则。 */
   const parentCalls = input.parentActivity?.toolCalls ?? [];
@@ -673,8 +702,12 @@ export function buildView(input: CollabViewInput): CollabView {
     task: "",
     startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
     endedAt: null,
+    /*
+     * 有子 Agent 时量的是"通过校验的比例"；没有子 Agent 时退回交付清单比例，
+     * 否则一个人干完全程（就没派过活）的会话，Director 卡片的进度条永远停在 0。
+     */
     progress: children.length === 0
-      ? 0
+      ? (tasks.length === 0 ? 0 : Math.round((tasks.filter((task) => task.done).length / tasks.length) * 100))
       : Math.round((children.filter((child) => child.state === "archived" && child.verified).length / children.length) * 100),
     turns: children.length,
     verified: children.length > 0 && children.every((child) => child.verified),
@@ -710,7 +743,7 @@ export function buildView(input: CollabViewInput): CollabView {
       tone: agent.state === "active" ? "running" : "info",
     });
   }
-  for (const entry of input.board) stream.push(boardItem(entry));
+  for (const entry of input.board) stream.push(boardItem(entry, parentId));
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
   for (const call of parentCalls) stream.push(toolItem(parent, call));
@@ -752,27 +785,6 @@ export function buildView(input: CollabViewInput): CollabView {
     { id: "idle", pass: running.length === 0, value: String(running.length) },
   ];
   const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
-
-  /* 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。 */
-  const declared = new Map<string, string>();
-  for (const entry of input.board) {
-    if (entry.kind !== "task") continue;
-    for (const ref of entry.refs ?? []) {
-      if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
-    }
-  }
-  const delivered = new Set<string>();
-  for (const entry of input.board) {
-    if (entry.kind !== "artifact") continue;
-    for (const ref of entry.refs ?? []) {
-      if (ref.startsWith("task:")) delivered.add(ref.slice(5));
-    }
-  }
-  const tasks: CollabTask[] = [...declared].map(([id, label]) => ({
-    id,
-    label,
-    done: delivered.has(id),
-  }));
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
   const capByKey = new Map<string, CollabCap>();

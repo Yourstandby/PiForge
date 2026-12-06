@@ -110,6 +110,36 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
   assert.equal(blocked.agents[0]!.status, "blocked");
 });
 
+test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到父节点", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: 1_000,
+        kind: "answer",
+        text: "改完了",
+        author: { id: "agent:s1", name: "主 Agent", role: "parent" },
+      },
+      {
+        seq: 2,
+        at: 2_000,
+        kind: "note",
+        text: "子 Agent 的汇报",
+        author: { id: "subagent-abc", name: "Coder", role: "subagent" },
+      },
+    ],
+  });
+  const parent = view.agents[0]!;
+  const parentLine = view.stream.find((item) => item.id === "board:1")!;
+  assert.equal(parentLine.authorId, parent.id, "作者 id 必须归一到父节点");
+  assert.deepEqual(avatarForId(parentLine.authorId), parent.avatar, "两边头像必须同源");
+  // 子 Agent 的 id 保持原样：归一是主 Agent 的规矩，不是所有人的。
+  assert.equal(view.stream.find((item) => item.id === "board:2")!.authorId, "subagent-abc");
+});
+
 test("gate：没有子 Agent 时 verify 视为通过（空集不阻塞）", () => {
   const view = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
   assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
