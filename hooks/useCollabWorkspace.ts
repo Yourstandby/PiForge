@@ -171,19 +171,26 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         if (!running) void warmSession(sessionId);
       });
     };
-    /* 首帧之后立刻探活+预热（下一帧 ≈16ms），探活 1s 一拍；都不在渲染路径上。 */
-    const frameHandle = requestAnimationFrame(() => {
-      setTimeout(warm, 0);
-    });
+    /**
+     * 预热放到首帧之后的空闲时间：ensure 会读整份 jsonl + 装扩展，紧贴首帧跑会和
+     * 左栏的会话读取抢主线程/磁盘，表现为"打开变慢"。空闲再热，打开仍是纯读取。
+     */
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+    };
+    const idle = idleWindow.requestIdleCallback;
+    const frameHandle = idle
+      ? idle(warm, { timeout: 2_000 })
+      : (setTimeout(warm, 1_200) as unknown as number);
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void probeSessionRunning(sessionId).then((running) => {
         if (!cancelled) setAgentRunning(running);
       });
-    }, 1_000);
+    }, 10_000);
     return () => {
       cancelled = true;
-      cancelAnimationFrame(frameHandle);
+      if (!idle) clearTimeout(frameHandle as unknown as ReturnType<typeof setTimeout>);
       clearInterval(timer);
     };
   }, [sessionId, paused]);
