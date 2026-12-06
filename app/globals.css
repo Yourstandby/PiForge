@@ -2681,3 +2681,14 @@ html[data-window-hidden="true"] *::after {
   .pf-collab .board { min-height: 360px; }
   .pf-collab .drawer { width: 100%; }
 }
+
+/* ---------- perf：面板重挂载的离屏开销 ---------- */
+/*
+ * 设计稿原文之外唯一新增的一条：长消息流里离屏的 .msg 跳过布局与绘制。
+ * content-visibility: auto 不改变排版结果，只在滚动到附近时才计算，
+ * 打开协作面板时不需要为 400 条历史各算一次布局。
+ */
+.pf-collab .stream .msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}

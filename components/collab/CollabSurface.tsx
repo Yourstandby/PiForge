@@ -82,6 +82,15 @@ function SurfaceLive({
   onExit?: () => void;
 }) {
   const { t } = useI18n();
+  /** 开发期探针：面板提交到首帧的真实耗时（生产构建里不跑）。 */
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const start = performance.now();
+    const frame = requestAnimationFrame(() => {
+      console.debug("[collab] 提交 → 首帧 " + (performance.now() - start).toFixed(1) + "ms");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const [live, setLive] = useState(true);
   const { view, now, error, post, dispatchState, agentRunning } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
