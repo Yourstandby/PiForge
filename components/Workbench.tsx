@@ -21,6 +21,7 @@ import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
+import { moveTab, type TabDropSide } from "@/lib/tab-order";
 import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
 import { AutoRoutingConfig } from "./AutoRoutingConfig";
 import { AuxModelsConfig } from "./AuxModelsConfig";
@@ -395,6 +396,22 @@ export function Workbench() {
     });
     if (next.some((tab, index) => tab !== tabsRef.current[index])) commitTabs(next);
   }, [locale, t, commitTabs]);
+
+  /**
+   * 拖动排序：只换标签顺序，不动任何 tab 对象。
+   *
+   * 每个 tab 的身份（key）没变，所以 ChatSurface 不重新挂载：草稿、流、滚动位置、
+   * 协作选择全都原地保留，活动标签也不会因为拖动而切走。
+   */
+  const reorderTabs = useCallback(
+    (fromKey: string, toKey: string, side: TabDropSide) => {
+      const next = moveTab(tabsRef.current, fromKey, toKey, side);
+      const changed = next.some((tab, index) => tab !== tabsRef.current[index]);
+      if (!changed) return;
+      commitTabs(next);
+    },
+    [commitTabs],
+  );
 
   const activateTab = useCallback((key: string) => {
     activeKeyRef.current = key;
@@ -1294,6 +1311,7 @@ ${fenced}`
             })}
             activeKey={activeKey}
             onSelect={activateTab}
+            onReorder={reorderTabs}
             onClose={(key) => {
               forgetTabCollaboration(key);
               closeTab(key);

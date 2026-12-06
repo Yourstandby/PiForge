@@ -8,6 +8,7 @@ import { projectNameFromCwd } from "@/lib/project-name";
 import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
 import { ProjectTintDot } from "./ProjectTintDot";
 import { TabStatusLight } from "./watchdog/StatusDot";
+import { dropSideFor, type TabDropSide } from "@/lib/tab-order";
 
 /**
  * Browser-style tab strip for the middle chat column.
@@ -45,6 +46,11 @@ interface Props {
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
   onNew: () => void;
+  /**
+   * 拖动排序：把 `fromKey` 放到 `toKey` 的前/后。
+   * 省略时不启用拖动（标签栏保持纯点击）。
+   */
+  onReorder?: (fromKey: string, toKey: string, side: TabDropSide) => void;
   /** 左侧会话栏已收起：在标签栏最左侧显示「展开左侧栏」。 */
   leftCollapsed?: boolean;
   onExpandLeft?: () => void;
@@ -65,6 +71,7 @@ export function SessionTabBar({
   onSelect,
   onClose,
   onNew,
+  onReorder,
   leftCollapsed = false,
   onExpandLeft,
   rightCollapsed = false,
@@ -75,6 +82,21 @@ export function SessionTabBar({
   const { t } = useI18n();
   const [hovered, setHovered] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /**
+   * 拖动排序的三个状态：正在拖谁、落点插在谁前/后。
+   * 用 ref 同步镜像拖起的那一个 —— dragstart 之后 React 状态可能还没提交，
+   * dragover/drop 里必须立刻读到它，否则第一次拖动会判成「没在拖」。
+   */
+  const reorderable = Boolean(onReorder);
+  const dragKeyRef = useRef<string | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; side: TabDropSide } | null>(null);
+
+  const endDrag = useCallback(() => {
+    dragKeyRef.current = null;
+    setDragKey(null);
+    setDropTarget(null);
+  }, []);
   // 溢出时在两端显示箭头（替代纯渐变提示），并让滚轮/触控板都能横向滚动
   const [edges, setEdges] = useState({ left: false, right: false });
 
@@ -156,6 +178,10 @@ export function SessionTabBar({
         role="tablist"
         aria-label={t("tabs.list")}
         onScroll={syncEdges}
+        /* 标签之间的空隙也要能接住落点，否则对准缝隙时 drop 会被浏览器拒掉 */
+        onDragOver={(event) => {
+          if (reorderable && dragKeyRef.current) event.preventDefault();
+        }}
         className="scrollbar-none relative flex min-w-0 flex-1 flex-nowrap items-stretch gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth"
       >
         {tabs.map((tab) => {
@@ -180,16 +206,59 @@ export function SessionTabBar({
               }}
               onMouseEnter={() => setHovered(tab.key)}
               onMouseLeave={() => setHovered(null)}
+              draggable={reorderable}
+              data-dragging={dragKey === tab.key ? "true" : undefined}
+              onDragStart={(event) => {
+                if (!onReorder) return;
+                dragKeyRef.current = tab.key;
+                setDragKey(tab.key);
+                // Firefox 不 setData 就不启动拖拽；Electron 里也靠它给光标配上移动图标。
+                event.dataTransfer.setData("text/plain", tab.key);
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(event) => {
+                if (!onReorder || !dragKeyRef.current || dragKeyRef.current === tab.key) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                const side = dropSideFor(event.clientX, rect.left, rect.width);
+                setDropTarget((previous) =>
+                  previous?.key === tab.key && previous.side === side ? previous : { key: tab.key, side }
+                );
+              }}
+              onDrop={(event) => {
+                const from = dragKeyRef.current;
+                if (!onReorder || !from || from === tab.key) {
+                  endDrag();
+                  return;
+                }
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                onReorder(from, tab.key, dropSideFor(event.clientX, rect.left, rect.width));
+                endDrag();
+              }}
+              onDragEnd={endDrag}
               onAuxClick={(event) => {
                 if (event.button === 1) onClose(tab.key);
               }}
-              title={[project, tab.cwd, tab.title].filter(Boolean).join(" · ")}
-              className={`group flex h-8 max-w-[268px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[12.5px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
+              title={[project, tab.cwd, tab.title, reorderable ? t("tabs.dragHint") : null]
+                .filter(Boolean)
+                .join(" · ")}
+              className={`group relative flex h-8 max-w-[268px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[12.5px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
                 active
                   ? "font-semibold text-[#1F2937] shadow-[inset_0_-2px_0_#2563EB]"
                   : "text-[#6B7280] hover:bg-[#EFEFF2] hover:text-[#374151]"
-              }`}
+              } ${dragKey === tab.key ? "opacity-40" : ""}`}
             >
+              {/* 落点指示线：贴着标签的内侧边，不占位、不吃点击 */}
+              {dropTarget?.key === tab.key && dragKey !== tab.key && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-y-0.5 w-[2px] rounded-full bg-[#2563EB] ${
+                    dropTarget.side === "before" ? "left-0" : "right-0"
+                  }`}
+                />
+              )}
               {/* 极简面包屑：项目名（暗）+ 分隔斜杠 + 会话标题；只用字重与明度区分活动标签 */}
               {tab.cwd && (
                 <span className="flex shrink-0 items-center gap-1 text-[10.5px] font-normal text-[#9CA3AF]">
