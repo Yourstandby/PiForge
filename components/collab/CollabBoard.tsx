@@ -72,9 +72,16 @@ function NodeCard({
   const archived = agent.state === "archived";
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
-  const pctText = isDir
-    ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
-    : t("collab.progress", { pct });
+  /**
+   * 0% 且没在动的席位不值得各占一条「进度 0%」：四张卡写四遍只是噪声。
+   * 一列里唯一需要进度条的是正在推进或卡住的那张。
+   */
+  const quietProgress = !isDir && pct === 0 && agent.status !== "working" && agent.status !== "blocked";
+  const pctText = quietProgress
+    ? ""
+    : isDir
+      ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
+      : t("collab.progress", { pct });
   const capStates = caps.map((cap) => capStateOf(agent, cap, gate));
   const skillsOn = caps.filter((cap, index) => cap.kind === "skill" && capStates[index] === "on").length;
   const mcpOn = caps.filter((cap, index) => cap.kind === "mcp" && capStates[index] === "on").length;
@@ -153,15 +160,19 @@ function NodeCard({
             </span>
           )}
         </span>
-        <span className="node-log">{agent.error ?? (agent.task || "—")}</span>
+        {(agent.error || agent.task) && <span className="node-log">{agent.error ?? agent.task}</span>}
       </span>
       <span className="node-meta">
-        <span className="node-pct" data-wide={isDir ? "true" : "false"}>
-          {pctText}
-        </span>
-        <span className={isDir ? "meter meter-wide" : "meter"} aria-hidden="true">
-          <i className="meter-fill" style={{ width: meterPct + "%", background: STATUS_COLOR[agent.status] }} />
-        </span>
+        {pctText ? (
+          <>
+            <span className="node-pct" data-wide={isDir ? "true" : "false"}>
+              {pctText}
+            </span>
+            <span className={isDir ? "meter meter-wide" : "meter"} aria-hidden="true">
+              <i className="meter-fill" style={{ width: meterPct + "%", background: STATUS_COLOR[agent.status] }} />
+            </span>
+          </>
+        ) : null}
         <span className="node-status" style={{ color: STATUS_COLOR[agent.status] }}>
           {t(STATUS_KEY[agent.status])}
         </span>

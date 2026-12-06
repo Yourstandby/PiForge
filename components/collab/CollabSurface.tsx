@@ -518,7 +518,6 @@ function SurfaceLive({
             drawer={
               selected && (
                 <>
-                  <div className="dr-scrim" onClick={() => setSelectedId(null)} aria-hidden="true" />
                   <CollabDrawer
                     agent={selected}
                     agents={children}

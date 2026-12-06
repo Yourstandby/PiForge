@@ -1933,6 +1933,13 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .tool-res[data-ok="false"] { color: #8A2A22; background: #FCEBEA; }
 
 .pf-collab .note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2); padding: 6px 9px; border-radius: 7px; background: var(--sunken); }
+/* 面板里的正文沿用主对话的 14px/1.68，只把边距收紧一点（列更窄）。 */
+.pf-collab .note .markdown-body,
+.pf-collab .msg-text .markdown-body { font-size: 13px; line-height: 1.7; color: inherit; }
+.pf-collab .note .markdown-body pre,
+.pf-collab .msg-text .markdown-body pre { margin: 6px 0; }
+.pf-collab .note .markdown-body > :first-child,
+.pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
 .pf-collab .note[data-tone="blocked"] { color: #8A4008; background: #FDF3E7; border: 1px solid #F3DFC6; }
 .pf-collab .note[data-tone="ok"] { color: #14663A; background: #EDF7F0; border: 1px solid #D8ECDF; }
 
@@ -2326,7 +2333,9 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .foot-meta { margin-left: auto; }
 
 /* ---------- drawer ---------- */
-.pf-collab .dr-scrim { position: absolute; inset: 0; background: rgba(15,23,41,.14); z-index: 5; }
+/* 抽屉不再盖住面板：面板自己让出这一列宽度，节点卡不会被压到抽屉底下
+   （:has 支持面够开，Electron 里跑的是 Chromium 120+）。 */
+.pf-collab .board:has(> .drawer) { padding-right: min(366px, 94%); }
 .pf-collab .drawer {
   position: absolute; top: 0; right: 0; bottom: 0;
   width: min(366px, 94%);
@@ -2574,6 +2583,8 @@ html[data-window-hidden="true"] *::after {
   .pf-collab .chat { border-right: 0; border-bottom: 1px solid var(--border); }
   .pf-collab .board { min-height: 360px; }
   .pf-collab .drawer { width: 100%; }
+  /* 单列堆叠时抽屉就是整屏详情页：此时不该再给面板留空，宽度全给它。 */
+  .pf-collab .board:has(> .drawer) { padding-right: 0; }
 }
 
 /* ---------- perf：面板重挂载的离屏开销 ---------- */

@@ -25,6 +25,7 @@ import { useI18n } from "../I18nProvider";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
+import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -177,10 +178,12 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   }
 
   if (shape === "note") {
+    /* 叙事行（note / answer / question）是真正的「回复」，按主对话的排版渲染；
+       短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
-      <p className="note" data-tone={tone}>
-        {item.text}
-      </p>
+      <div className="note" data-tone={tone}>
+        <MarkdownView text={item.text} collapseAt={560} />
+      </div>
     );
   }
 
@@ -195,7 +198,9 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
 
   return (
     <>
-      <p className="msg-text">{item.text}</p>
+      <div className="msg-text">
+        <MarkdownView text={item.text} collapseAt={560} />
+      </div>
       {item.refs && item.refs.length > 0 && (
         <div className="record">
           {item.refs.slice(0, 2).map((ref) => (
