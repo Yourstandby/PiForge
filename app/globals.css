@@ -1960,8 +1960,6 @@ html[data-window-hidden="true"] *::after {
   margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* 汇报的第二半单独着色：扫屏时先看到"要不要我出手"。 */
-.pf-collab .msg-ask { margin-left: 8px; color: var(--warn-ink); }
 /* 中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
    不设这两条它就整行顶出去，连版心一起被撑破。 */
 .pf-collab .msg-body,
