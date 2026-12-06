@@ -159,6 +159,7 @@ export function TaskThread({
   summary,
   pending,
   blockedAuthors,
+  onPick,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -171,6 +172,8 @@ export function TaskThread({
   summary?: string;
   pending?: readonly { id: string; name: string; task: string }[];
   blockedAuthors?: readonly string[];
+  /** 点头像旁的名字：在任务流板上打开这个节点。 */
+  onPick?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -235,7 +238,9 @@ export function TaskThread({
               <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status={flagged ? "blocked" : "idle"} size={26} />
               <div className="msg-body">
                 <header className="msg-head">
-                  <span className="msg-name msg-name-static">{group.authorName}</span>
+                  <button type="button" className="msg-name" onClick={() => onPick?.(group.authorId)}>
+                    {group.authorName}
+                  </button>
                   <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
                   {flagged && (
                     <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF3E7" }}>

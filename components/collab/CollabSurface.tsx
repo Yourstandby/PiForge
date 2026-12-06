@@ -4,14 +4,25 @@
  * 协作界面（整块）：点标签栏右端的「协作」就切到这里。
  *
  * 两栏 = 设计稿的两栏：
- *   左：任务分配 / 汇报面板（`TaskThread`）—— 人往黑板派任务，agent 在板上认领/汇报；
- *   右：任务流（单泳道 + 放行 gate + 归档行）+ 招募条。
- * 主聊天在这块界面里是收起的：它讲的是「人 ↔ 主 Agent」的对话，和这里的协作流水不是
- * 一回事。切回「单 Agent」立刻回到主聊天。
+ *   左：任务分配 / 汇报面板（TaskThread）—— 人往黑板派任务，agent 在板上认领/汇报；
+ *   右：任务流板（CollabBoard）+ 招募条 + 详情抽屉。
+ *
+ * 数据仍然只有一条来源：lib/collab/model.ts 的视图模型 + 黑板。模型里没有落点的
+ * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
+ * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
 import { useState } from "react";
 import type { BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
+import {
+  STATUS_COLOR,
+  capPoolFor,
+  defaultCaps,
+  type CollabAgent,
+  type CollabCap,
+  type CollabTask,
+} from "@/lib/collab/model";
+import { getMotionMode, setMotionMode, type MotionMode } from "@/lib/collab/avatar-store";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
@@ -20,6 +31,13 @@ import { CollabWorkspace } from "./CollabWorkspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
+
+const STATUS_KEY = {
+  working: "collab.status.working",
+  blocked: "collab.status.blocked",
+  thinking: "collab.status.thinking",
+  idle: "collab.status.idle",
+} as const;
 
 export function CollabSurface({
   sessionId,
@@ -75,18 +93,42 @@ function SurfaceLive({
   const [postError, setPostError] = useState<string | null>(null);
   const [zoomId, setZoomId] = useState<string | null>(null);
 
-  const selected = selectedId ? view.byId[selectedId] ?? null : null;
-  const children = view.agents.slice(1);
-  const parent = view.agents[0]!;
-  const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
-  const stack = view.agents.slice(0, 6);
-  const extra = view.agents.length - stack.length;
-  const runningNow = view.counts.active > 0;
+  /* ---- 会话内交互状态：模型里没有落点，但设计稿有按钮 ---- */
+  const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
+  const [archivedIds, setArchivedIds] = useState<Record<string, boolean>>({});
+  const [releasedIds, setReleasedIds] = useState<Record<string, boolean>>({});
+  const [recalls, setRecalls] = useState<Record<string, number>>({});
+  const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
+  const [motionMode, setMotionModeState] = useState<MotionMode>(getMotionMode());
 
-  const zoomed = zoomId ? view.byId[zoomId] ?? null : null;
+  const agents: CollabAgent[] = view.agents.map((agent) =>
+    archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
+  );
+  const byId: Record<string, CollabAgent> = {};
+  for (const agent of agents) byId[agent.id] = agent;
+  const boardView = { ...view, agents, byId };
+
+  const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
+  const capsOf = (agent: CollabAgent): CollabCap[] => {
+    const recorded = view.caps[agent.id];
+    const declared = recorded && recorded.length > 0 ? recorded : defaultCaps(agent.seat, agent.id);
+    return [...declared, ...(extraCaps[agent.id] ?? [])];
+  };
+  const capsByAgent: Record<string, CollabCap[]> = {};
+  for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);
+
+  const selected = selectedId ? byId[selectedId] ?? null : null;
+  const children = agents.slice(1);
+  const parent = agents[0]!;
+  const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
+  const stack = agents.slice(0, 6);
+  const extra = agents.length - stack.length;
+  const runningNow = byId[parent.id]?.status === "working" || view.counts.active > 0;
+  const zoomed = zoomId ? byId[zoomId] ?? null : null;
+
   const gateFix = () => {
-    const items = view.gate.blockedBy.map((id) => t(`collab.gate.${id}` as never)).join(" · ");
-    send(`${t("collab.gate.fixPrefix")} ${items}`, "question");
+    const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
+    send(t("collab.gate.fixPrefix") + " " + items, "question");
   };
   const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
 
@@ -97,7 +139,7 @@ function SurfaceLive({
       body: JSON.stringify({ action: "spawn", sessionId, cwd, name: target.name, task: target.task }),
     });
     const data = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+    if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
   };
 
   const send = (text: string, kind: BoardKind) => {
@@ -110,76 +152,132 @@ function SurfaceLive({
       .finally(() => setPosting(false));
   };
 
+  const toggleTask = (task: CollabTask) => {
+    setTaskDone((previous) => ({ ...previous, [task.id]: !task.done }));
+  };
+
+  const archiveAgent = (agent: CollabAgent) => {
+    setArchivedIds((previous) => ({ ...previous, [agent.id]: true }));
+    send("归队 " + agent.name, "note");
+  };
+  const recallAgent = (agent: CollabAgent) => {
+    setArchivedIds((previous) => ({ ...previous, [agent.id]: false }));
+    setRecalls((previous) => ({ ...previous, [agent.id]: (previous[agent.id] ?? 0) + 1 }));
+    send("重新召回 " + agent.name, "note");
+  };
+  const releaseAgent = (agent: CollabAgent) => {
+    setReleasedIds((previous) => ({ ...previous, [agent.id]: true }));
+    send("释放名额 " + agent.name, "note");
+  };
+  const resolveAgent = (agent: CollabAgent) => {
+    send("解除阻塞 " + agent.name, "question");
+  };
+  const reassignAgent = (agent: CollabAgent) => {
+    send("重新分配 " + agent.name, "note");
+  };
+
+  const grantCap = (agent: CollabAgent, cap: CollabCap, granted: boolean) => {
+    const ref = "cap:" + agent.id + ":" + cap.kind + ":" + cap.id;
+    void post(granted ? "授予 " + cap.kind + " " + cap.id + " · " + agent.name : "撤销 " + cap.kind + " " + cap.id + " · " + agent.name, "grant", granted ? [ref] : [ref, "revoke"]).catch(() => undefined);
+  };
+  const attachCap = (agent: CollabAgent, cap: CollabCap) => {
+    setExtraCaps((previous) => ({
+      ...previous,
+      [agent.id]: [...(previous[agent.id] ?? []), { ...cap, agentId: agent.id, granted: true }],
+    }));
+    grantCap(agent, cap, true);
+  };
+  const detachCap = (agent: CollabAgent, cap: CollabCap) => {
+    setExtraCaps((previous) => ({
+      ...previous,
+      [agent.id]: (previous[agent.id] ?? []).filter((item) => item.id !== cap.id),
+    }));
+    grantCap(agent, cap, false);
+  };
+
+  /** 头像本身存在本机（avatar-store）；这里只在黑板上留一条记录。 */
+  const uploadAvatar = (agent: CollabAgent) => {
+    send("更换头像 " + agent.name, "note");
+  };
+
+  const changeMotion = (mode: MotionMode) => {
+    setMotionModeState(mode);
+    setMotionMode(mode);
+  };
+
   return (
     <div className="pf-collab h-full min-h-0">
-      <div className="app" data-motion="idle">
-      <header className="top">
-        <span className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="12" height="12">
-              <path d="M8 1.6 14 5v6l-6 3.4L2 11V5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-              <path d="M8 8v6.4M8 8l6-3M8 8 2 5" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" opacity="0.55" />
-            </svg>
-          </span>
-          <span className="brand-name">PiForge</span>
-        </span>
-        <nav className="crumbs" aria-label={t("collab.workspace")}>
-          {projectName && (
-            <>
-              <span className="crumb">{projectName}</span>
-              <span className="crumb-sep" aria-hidden="true">›</span>
-            </>
-          )}
-          <span className="crumb">{parent.name}</span>
-        </nav>
-        <span className="run-state">
-          <i aria-hidden="true" data-live={runningNow ? "true" : "false"} />
-          {runningNow ? t("collab.runState.running") : t("collab.runState.paused")}
-        </span>
-        <span className="demo-badge">{t("collab.workspace")}</span>
-        <span className="stack" aria-label={t("collab.onStage")}>
-          {stack.map((agent) => (
-            <span key={agent.id} className="stack-av">
-              <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
+      <div className="app" data-motion={motionMode}>
+        <header className="top">
+          <span className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="12" height="12">
+                <path d="M8 1.6 14 5v6l-6 3.4L2 11V5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                <path d="M8 8v6.4M8 8l6-3M8 8 2 5" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" opacity="0.55" />
+              </svg>
             </span>
-          ))}
-          {extra > 0 && <span className="stack-more">+{extra}</span>}
-        </span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCapsOpen((value) => !value)}
-            aria-pressed={capsOpen}
-            className={`h-5 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors ${
-              capsOpen
-                ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
-                : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]"
-            }`}
-          >
-            {t("collab.caps.button")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            title={t("collab.expandHint")}
-            className="h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6] hover:text-[#1F2937]"
-          >
-            {t("collab.expand")}
-          </button>
-          {onExit && (
+            <span className="brand-name">PiForge</span>
+          </span>
+          <nav className="crumbs" aria-label={t("collab.workspace")}>
+            {projectName && (
+              <>
+                <span className="crumb">{projectName}</span>
+                <span className="crumb-sep" aria-hidden="true">
+                  ›
+                </span>
+              </>
+            )}
+            <span className="crumb">{parent.name}</span>
+          </nav>
+          <span className="run-state">
+            <i aria-hidden="true" data-live={runningNow && live ? "true" : "false"} />
+            {runningNow && live ? t("collab.runState.running") : t("collab.runState.paused")}
+          </span>
+          <span className="demo-badge">{t("collab.workspace")}</span>
+          <span className="stack" aria-label={t("collab.onStage")}>
+            {stack.map((agent) => (
+              <span key={agent.id} className="stack-av">
+                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
+              </span>
+            ))}
+            {extra > 0 && <span className="stack-more">+{extra}</span>}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={onExit}
-              className="h-5 rounded-[6px] px-1.5 text-[10px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
+              onClick={() => setCapsOpen((value) => !value)}
+              aria-pressed={capsOpen}
+              className={
+                "h-5 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors " +
+                (capsOpen
+                  ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
+                  : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]")
+              }
             >
-              {t("collab.switchSingle")}
+              {t("collab.caps.button")}
             </button>
-          )}
-        </span>
-      </header>
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              title={t("collab.expandHint")}
+              className="h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6] hover:text-[#1F2937]"
+            >
+              {t("collab.expand")}
+            </button>
+            {onExit && (
+              <button
+                type="button"
+                onClick={onExit}
+                className="h-5 rounded-[6px] px-1.5 text-[10px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
+              >
+                {t("collab.switchSingle")}
+              </button>
+            )}
+          </span>
+        </header>
 
-      <div className="split">
-        <TaskThread
+        <div className="split">
+          <TaskThread
             groups={view.groups}
             filter={filter}
             onFilterChange={setFilter}
@@ -194,106 +292,139 @@ function SurfaceLive({
               blocked: view.counts.blocked,
             })}
             pending={pending}
-            blockedAuthors={view.agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
+            blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
+            onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
           />
-        <CollabBoard
-              view={view}
-              now={now}
-              selectedId={selectedId}
-              onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
-              onZoom={setZoomId}
-              onGateFix={gateFix}
-              onGateRelease={gateRelease}
-              pending={pending}
-              onApprovePending={(item) => {
-                setPending((previous) => previous.filter((row) => row.id !== item.id));
-                void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
-              }}
-              onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
-              live={live}
-              onToggleLive={() => setLive((value) => !value)}
-              drawer={
-                selected && (
-                  <>
-                    <div className="dr-scrim" onClick={() => setSelectedId(null)} aria-hidden="true" />
-                    <CollabDrawer
-                      agent={selected}
-                      agents={children}
-                      stream={view.stream.filter((item) => item.authorId === selected.id)}
-                      now={now}
-                      gate={view.gate}
-                      tasks={view.tasks}
-                      caps={view.caps[selected.id] ?? []}
-                      onGrant={(cap, granted) => {
-                        const ref = `cap:${cap.agentId}:${cap.kind}:${cap.id}`;
-                        void post(
-                          `${granted ? "授予" : "撤销"} ${cap.kind} ${cap.id} · ${selected.name}`,
-                          "grant",
-                          granted ? [ref] : [ref, "revoke"],
-                        ).catch(() => undefined);
-                      }}
-                      onClose={() => setSelectedId(null)}
-                      onLocate={(agentId) => setSelectedId(agentId)}
-                      {...(onOpenSession ? { onOpenSession } : {})}
-                    />
-                  </>
-                )
-              }
-              recruit={
-                <RecruitBar
-                  cwd={cwd}
-                  agents={view.agents}
-                  pending={pending}
-                  onPendingChange={setPending}
-                  onSpawn={spawnRecruit}
-                />
-              }
-            />
-      </div>
-
-      <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
-        <span className="truncate">{t("collab.footer.ops")}</span>
-        <span className="ml-auto shrink-0">
-          {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
-        </span>
-      </footer>
-
-
-
-      {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
-
-      {zoomed && (
-        <div
-          role="dialog"
-          aria-label={`${t("collab.zoom.title")} ${zoomed.name}`}
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[rgba(15,23,41,.28)]"
-          onClick={() => setZoomId(null)}
-        >
-          <div
-            className="flex flex-col items-center gap-2 rounded-[16px] border border-[#E1E6EE] bg-white p-4 shadow-[0_24px_60px_-30px_rgba(16,24,40,.5)]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <AgentAvatar id={zoomed.id} avatar={zoomed.avatar} status={zoomed.status} size={220} />
-            <p className="text-[13px] font-semibold text-[#0F1729]">{zoomed.name}</p>
-            <p className="font-mono text-[10px] text-[#9AA3B0]">{zoomed.role ?? zoomed.task}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setZoomId(null)}
-            className="rounded-[7px] bg-white/90 px-2 py-1 text-[11px] text-[#374151] hover:bg-white"
-          >
-            {t("common.close")}
-          </button>
+          <CollabBoard
+            view={boardView}
+            now={now}
+            selectedId={selectedId}
+            onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
+            onZoom={setZoomId}
+            onGateFix={gateFix}
+            onGateRelease={gateRelease}
+            pending={pending}
+            onApprovePending={(item) => {
+              setPending((previous) => previous.filter((row) => row.id !== item.id));
+              void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
+            }}
+            onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
+            live={live}
+            onToggleLive={() => setLive((value) => !value)}
+            tasks={tasks}
+            caps={capsByAgent}
+            recalls={recalls}
+            released={releasedIds}
+            drawer={
+              selected && (
+                <>
+                  <div className="dr-scrim" onClick={() => setSelectedId(null)} aria-hidden="true" />
+                  <CollabDrawer
+                    agent={selected}
+                    agents={children}
+                    stream={view.stream.filter((item) => item.authorId === selected.id)}
+                    now={now}
+                    gate={view.gate}
+                    tasks={tasks}
+                    caps={capsByAgent[selected.id] ?? []}
+                    pool={capPoolFor(capsByAgent[selected.id] ?? [])}
+                    recalls={recalls[selected.id] ?? 0}
+                    released={Boolean(releasedIds[selected.id])}
+                    motionMode={motionMode}
+                    onMotionMode={changeMotion}
+                    onToggleTask={toggleTask}
+                    onArchive={archiveAgent}
+                    onRecall={recallAgent}
+                    onRelease={releaseAgent}
+                    onResolve={resolveAgent}
+                    onReassign={reassignAgent}
+                    onGrant={(cap, granted) => grantCap(selected, cap, granted)}
+                    onAttach={(cap) => attachCap(selected, cap)}
+                    onDetach={(cap) => detachCap(selected, cap)}
+                    onUploadAvatar={() => uploadAvatar(selected)}
+                    onZoom={() => setZoomId(selected.id)}
+                    onClose={() => setSelectedId(null)}
+                    onLocate={(agentId) => setSelectedId(agentId)}
+                    {...(onOpenSession ? { onOpenSession } : {})}
+                  />
+                </>
+              )
+            }
+            recruit={
+              <RecruitBar
+                cwd={cwd}
+                agents={agents}
+                pending={pending}
+                onPendingChange={setPending}
+                onSpawn={spawnRecruit}
+              />
+            }
+          />
         </div>
-      )}
 
-      {expanded && (
-        <CollabWorkspace
-          sessionId={sessionId}
-          onClose={() => setExpanded(false)}
-          {...(onOpenSession ? { onOpenSession } : {})}
-        />
-      )}
+        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
+          <span className="truncate">{t("collab.footer.ops")}</span>
+          <span className="ml-auto shrink-0">
+            {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
+          </span>
+        </footer>
+
+        {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
+
+        {zoomed && (
+          <div className="zscrim" onClick={() => setZoomId(null)} aria-hidden="true">
+            <div
+              className="zbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("collab.zoom.title") + " " + zoomed.name}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="z-head">
+                <div className="z-title-wrap">
+                  <h3 className="z-title">{zoomed.name}</h3>
+                  <p className="z-sub">
+                    {zoomed.role ?? zoomed.task}
+                  </p>
+                </div>
+                <button type="button" className="z-close" onClick={() => setZoomId(null)} aria-label={t("common.close")}>
+                  ✕
+                </button>
+              </header>
+              <div className="z-stage">
+                <AgentAvatar id={zoomed.id} avatar={zoomed.avatar} status={zoomed.status} size={252} />
+              </div>
+              <dl className="z-meta">
+                <div className="z-row">
+                  <dt>模型</dt>
+                  <dd>{zoomed.avatar.illusId} · 拟人（非官方）</dd>
+                </div>
+                <div className="z-row">
+                  <dt>状态</dt>
+                  <dd>
+                    <i className="z-dot" aria-hidden="true" style={{ background: STATUS_COLOR[zoomed.status] }} />
+                    {t(STATUS_KEY[zoomed.status])}
+                  </dd>
+                </div>
+                <div className="z-row">
+                  <dt>进度</dt>
+                  <dd>{zoomed.progress}%</dd>
+                </div>
+              </dl>
+              <p className="z-foot">
+                双击任意头像放大 · <kbd>esc</kbd> 关闭
+              </p>
+            </div>
+          </div>
+        )}
+
+        {expanded && (
+          <CollabWorkspace
+            sessionId={sessionId}
+            onClose={() => setExpanded(false)}
+            {...(onOpenSession ? { onOpenSession } : {})}
+          />
+        )}
       </div>
     </div>
   );

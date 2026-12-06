@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { STATUS_COLOR, type CollabAvatar, type CollabStatus } from "@/lib/collab/model";
 import {
   avatarVersion,
+  getMotionMode,
   resolveAvatar,
   subscribeAvatarOverrides,
 } from "@/lib/collab/avatar-store";
@@ -32,6 +33,7 @@ export function AgentAvatar({
   // 订阅本机头像覆盖：覆盖一变，这个组件就重画（version 只当订阅信号）。
   useSyncExternalStore(subscribeAvatarOverrides, avatarVersion, () => 0);
   const resolved = id ? resolveAvatar(id, avatar) : avatar;
+  const motion = getMotionMode();
   const width = Math.max(16, Math.round(size * 0.8));
   return (
     <span
@@ -45,14 +47,16 @@ export function AgentAvatar({
       />
       {/* eslint-disable-next-line @next/next/no-img-element -- 固定 256px webp，next/image 的优化器在这里只多一层 IPC */}
       <img
-        src={`/collab/${resolved.illusId}.webp`}
+        src={resolved.dataUrl ?? `/collab/${resolved.illusId}.webp`}
         alt=""
         width={width}
         height={size}
         loading="lazy"
         decoding="async"
         draggable={false}
-        className="collab-bob relative z-10 h-full w-full object-contain object-bottom"
+        className={
+          (motion === "off" ? "" : "collab-bob ") + "relative z-10 h-full w-full object-contain object-bottom"
+        }
         style={{ animationDelay: `${((size % 7) * -0.7).toFixed(1)}s` }}
       />
       <span

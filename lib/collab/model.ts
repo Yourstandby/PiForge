@@ -21,6 +21,8 @@ export interface CollabAvatar {
   /** public/collab/<illusId>.webp —— 15 张模型拟人立绘，按 id 稳定派生。 */
   illusId: string;
   hue: string;
+  /** 本机上传的头像（dataURL）：只在本机生效，不进会话。 */
+  dataUrl?: string;
 }
 
 export interface CollabAgent {
@@ -132,6 +134,63 @@ export interface CollabCap {
   id: string;
   label: string;
   granted: boolean;
+}
+
+/**
+ * 能力池：设计稿里「可接入」的那一列。
+ *
+ * 声明（这个席位能拥有什么）与授权（这个 Agent 现在拿到了什么）是两件事：池子是
+ * 声明，黑板 grant 记录是授权。requiresGate 的项在 gate 未放行时显示为 gated。
+ */
+export interface CollabCapDecl {
+  id: string;
+  kind: CapKind;
+  label: string;
+  scope: string;
+  calls: number;
+  requiresGate?: boolean;
+}
+
+export const CAP_POOL: readonly CollabCapDecl[] = [
+  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 42 },
+  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 18 },
+  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 7 },
+  { id: "sql-tune", kind: "skill", label: "查询调优", scope: "db", calls: 0 },
+  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 12 },
+  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 31 },
+  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0, requiresGate: true },
+  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 5 },
+];
+
+/** 每个席位默认声明哪些能力：新招的 Agent 一入场就有可编辑的能力面。 */
+export const SEAT_CAP_DECL: Record<CollabSeat, readonly string[]> = {
+  parent: ["ts-refactor", "playwright", "github"],
+  subagent: ["ts-refactor", "filesystem"],
+  fleet: ["github", "sentry"],
+};
+
+export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
+
+/** 能力行的显示状态：授权、撤销、受 gate 约束、待批、归档挂起。 */
+export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate): CapState {
+  if (!cap.granted) return "revoked";
+  if (agent.state === "archived") return "suspended";
+  const decl = CAP_POOL.find((item) => item.id === cap.id);
+  if (decl?.requiresGate && gate.state !== "open") return "gated";
+  return "on";
+}
+
+/** 席位声明落到具体 Agent：没有授权记录时用它兜底，卡片/抽屉不会空着。 */
+export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
+  return SEAT_CAP_DECL[seat].flatMap((id) => {
+    const decl = CAP_POOL.find((item) => item.id === id);
+    return decl ? [{ agentId, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
+  });
+}
+
+/** 池子里还没被这个 Agent 接入的项（最多 3 个，设计稿的 cap-pool）。 */
+export function capPoolFor(caps: readonly CollabCap[]): CollabCapDecl[] {
+  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id)).slice(0, 3);
 }
 
 export interface CollabStats {

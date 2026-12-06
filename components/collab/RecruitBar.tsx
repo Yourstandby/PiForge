@@ -1,17 +1,16 @@
 "use client";
 
 /**
- * 招募条：策略三档 + 名额 + 派生表单 + 待批准卡。
+ * 招募条（设计稿 .recruit-bar）：策略三档 + 占用 + 一个主按钮。
  *
- * - `ask`（默认）：先落一张虚线待批准卡，点「批准」才真的派生 —— 和设计稿一致；
- * - `auto`：直接派生；
- * - `off`：入口只读，写明原因。
+ * - ask（默认）：先落一张虚线待批准卡，批准后才真的派生；
+ * - auto：直接派生；
+ * - off：入口只读，写明原因。
  *
- * 名额按设计稿：每人（这个会话的主 Agent）2 个、全局 9 个。触顶时按钮禁用并写明原因，
- * 没有「释放名额」—— 名额只被"还活着的子 Agent"占用，它们结束就自动归还。
+ * 名额按设计稿：每个主 Agent 2 个、全局 9 个。触顶时按钮禁用并写明原因；
+ * 键盘 A/R/N 统一由任务流板处理，这里不再重复监听，避免同一次按键派发两次。
  */
 import { useEffect, useState } from "react";
-import type { TranslationKey } from "@/lib/i18n";
 import type { CollabAgent } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 
@@ -24,12 +23,6 @@ export interface PendingRecruit {
   name: string;
   task: string;
 }
-
-const POLICY_LABEL: Record<Policy, TranslationKey> = {
-  ask: "collab.recruit.policyAsk",
-  auto: "collab.recruit.policyAuto",
-  off: "collab.recruit.policyOff",
-};
 
 function readPolicy(): Policy {
   if (typeof window === "undefined") return "ask";
@@ -46,16 +39,13 @@ export function RecruitBar({
 }: {
   cwd: string | null;
   agents: readonly CollabAgent[];
-  /** 待批准卡放在上层（泳道里也要画），这里只负责排队/移除。 */
+  /** 待批准卡放在上层（泳道里也要画），这里只负责排队。 */
   pending: readonly PendingRecruit[];
   onPendingChange: (next: PendingRecruit[]) => void;
   onSpawn: (target: { name: string; task: string }) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [policy, setPolicy] = useState<Policy>(readPolicy);
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [task, setTask] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,39 +53,13 @@ export function RecruitBar({
     window.localStorage.setItem(POLICY_KEY, policy);
   }, [policy]);
 
-  /** 画布快捷键（设计稿的 A/R/N）：输入框里不接管。 */
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key === "n" && !blockedReason) {
-        event.preventDefault();
-        setOpen(true);
-        return;
-      }
-      const first = pending[0];
-      if (!first) return;
-      if (key === "a") {
-        event.preventDefault();
-        onPendingChange(pending.filter((row) => row.id !== first.id));
-        void run({ name: first.name, task: first.task });
-      } else if (key === "r") {
-        event.preventDefault();
-        onPendingChange(pending.filter((row) => row.id !== first.id));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
   /** 席位占位不是"在跑的 Agent"：它们不占名额，也不该出现在计数里。 */
   const children = agents.filter((agent) => agent.seat !== "parent" && !agent.placeholder);
   const activeChildren = children.filter((agent) => agent.state === "active");
+  const over = activeChildren.length >= LIMITS.perParent;
   const blockedReason = !cwd
     ? t("collab.recruit.noCwd")
-    : activeChildren.length >= LIMITS.perParent
+    : over
       ? t("collab.recruit.limitParent", { count: LIMITS.perParent })
       : activeChildren.length >= LIMITS.global
         ? t("collab.recruit.limitGlobal", { count: LIMITS.global })
@@ -103,8 +67,14 @@ export function RecruitBar({
           ? t("collab.recruit.offHint")
           : null;
 
-  /** 派发统一走这里：busy/error 只在本组件显示，真正的请求在上层。 */
-  const run = async (target: { name: string; task: string }) => {
+  const recruit = async () => {
+    if (blockedReason || busy) return;
+    const index = children.length + 1;
+    const target = { name: "agent-" + index, task: "等待 Director 分配任务" };
+    if (policy === "ask") {
+      onPendingChange([...pending, { id: "pending-" + Date.now(), ...target }]);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -116,88 +86,42 @@ export function RecruitBar({
     }
   };
 
-  const submit = () => {
-    const cleanName = name.trim() || `agent-${children.length + 1}`;
-    const cleanTask = task.trim();
-    if (!cleanTask) return;
-    if (policy === "ask") {
-      onPendingChange([
-        ...pending,
-        { id: `${Date.now()}-${pending.length}`, name: cleanName, task: cleanTask },
-      ]);
-      setTask("");
-      setOpen(false);
-      return;
-    }
-    void run({ name: cleanName, task: cleanTask });
-  };
-
   return (
-    <div className="shrink-0 border-b border-[#E8EAEE] bg-[#FBFBFD] px-3 py-1.5">
-      <div className="flex items-center gap-1.5">
-        <div className="flex items-center gap-0.5" role="radiogroup" aria-label={t("collab.recruit.policy")}>
-          {(["ask", "auto", "off"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={policy === option}
-              onClick={() => setPolicy(option)}
-              className={`h-5 rounded-[6px] px-1.5 text-[10px] leading-none transition-colors ${
-                policy === option
-                  ? "bg-white font-medium text-[#374151] shadow-[0_1px_2px_rgba(16,24,40,.08)] ring-1 ring-[#E4E7ED]"
-                  : "text-[#8A93A3] hover:text-[#4B5563]"
-              }`}
-            >
-              {t(POLICY_LABEL[option])}
-            </button>
-          ))}
-        </div>
-        <span className="font-mono text-[9px] text-[#9AA3B0]">
-          {t("collab.recruit.quota", { active: activeChildren.length, limit: LIMITS.perParent })}
-        </span>
-        <button
-          type="button"
-          onClick={() => setOpen((value) => !value)}
-          disabled={Boolean(blockedReason) && policy !== "off"}
-          title={blockedReason ?? t("collab.recruit.action")}
-          className="ml-auto h-5 shrink-0 rounded-[6px] border border-[#DDE3EC] bg-white px-1.5 text-[10px] leading-none text-[#374151] transition-colors hover:border-[#C7CBF5] hover:text-[#4F46E5] disabled:opacity-50"
-        >
-          {open ? t("common.cancel") : t("collab.recruit.action")}
-        </button>
+    <div className="recruit-bar">
+      <span className="rb-sig" data-over={over ? "true" : "false"}>
+        <i aria-hidden="true" />
+        {t("collab.recruit.policy")}
+      </span>
+      <span className="rb-occ" aria-label={"全局占用 " + activeChildren.length + " / " + LIMITS.global}>
+        {activeChildren.length}/{LIMITS.global}
+      </span>
+      <div className="seg seg-xs" role="group" aria-label={t("collab.recruit.policy")}>
+        {(["ask", "auto", "off"] as const).map((option) => (
+          <button key={option} type="button" aria-pressed={policy === option} onClick={() => setPolicy(option)}>
+            {option}
+          </button>
+        ))}
       </div>
-
-      {blockedReason && <p className="mt-1 text-[10px] leading-4 text-[#B45309]">{blockedReason}</p>}
-
-      {open && (
-        <div className="mt-1.5 space-y-1">
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t("collab.recruit.name")}
-            className="h-6 w-full rounded-[6px] border border-[#E1E6EE] px-1.5 text-[11px] outline-none placeholder:text-[#9AA3B0] focus:border-[#C7CBF5]"
-          />
-          <textarea
-            value={task}
-            onChange={(event) => setTask(event.target.value)}
-            rows={2}
-            placeholder={t("collab.recruit.task")}
-            className="block w-full resize-none rounded-[6px] border border-[#E1E6EE] px-1.5 py-1 text-[11px] leading-[1.6] outline-none placeholder:text-[#9AA3B0] focus:border-[#C7CBF5]"
-          />
-          <div className="flex items-center gap-1.5">
-            {error && <span className="min-w-0 truncate text-[10px] text-[#B42318]">{error}</span>}
-            <button
-              type="button"
-              onClick={submit}
-              disabled={busy || task.trim().length === 0}
-              className="ml-auto h-6 shrink-0 rounded-[7px] bg-[#4F46E5] px-2 text-[10.5px] font-medium text-white transition-colors hover:bg-[#4338CA] disabled:bg-[#C7CBF5]"
-            >
-              {busy ? t("collab.recruit.spawning") : policy === "ask" ? t("collab.recruit.queue") : t("collab.recruit.spawn")}
-            </button>
-          </div>
-        </div>
+      <button
+        type="button"
+        className="rb-go"
+        onClick={() => void recruit()}
+        disabled={Boolean(blockedReason) || busy}
+        title={blockedReason ?? "挂载在当前主 Agent 下"}
+      >
+        {busy
+          ? t("collab.recruit.spawning")
+          : policy === "ask"
+            ? t("collab.recruit.action")
+            : t("collab.recruit.spawn")}
+      </button>
+      {blockedReason && (
+        <span className="rb-note">
+          {blockedReason}
+          {over && <span className="rb-flag">超阈值</span>}
+        </span>
       )}
-
+      {error && <span className="rb-note">{error}</span>}
     </div>
   );
 }

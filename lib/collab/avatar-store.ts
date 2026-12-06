@@ -1,29 +1,80 @@
 "use client";
 
 /**
- * 头像覆盖：本机偏好，按 agent id 存 localStorage。
+ * 头像与动效：本机偏好，按 agent id / 全站标志存 localStorage。
  *
  * 为什么是"本机"而不是写进会话：头像不是事实，不该进黑板或会话记录；同一台机器
  * 上换一次就够。真实 Agent 的立绘仍然按 id 派生，这里只是覆盖。
+ *
+ * 覆盖有两种：选一张内置立绘，或上传一张本机图片（dataURL）。上传图只在本机内存
+ * 与 localStorage 里，不进会话、不上传服务端 —— 刷新即失是设计稿写明的边界。
  */
 import { ILLUS, type CollabAvatar } from "./model.ts";
 
 const KEY = "piforge.collab.avatar.";
-const overrides = new Map<string, string | null>();
+const MOTION_KEY = "piforge.collab.motion";
+
+/** 全站头像动效：off 静止 / idle 呼吸 / scripted 按状态脚本。 */
+export type MotionMode = "off" | "idle" | "scripted";
+
+export type AvatarOverride = { kind: "illus"; illusId: string } | { kind: "custom"; dataUrl: string };
+
+const overrides = new Map<string, AvatarOverride | null>();
 const listeners = new Set<() => void>();
 let version = 0;
 
-export function getAvatarOverride(id: string): string | null {
+function parse(raw: string | null): AvatarOverride | null {
+  if (!raw) return null;
+  if (raw.startsWith("data:")) return { kind: "custom", dataUrl: raw };
+  if (raw.startsWith("{")) {
+    try {
+      const value = JSON.parse(raw) as { illusId?: string; dataUrl?: string };
+      if (value.dataUrl) return { kind: "custom", dataUrl: value.dataUrl };
+      if (value.illusId) return { kind: "illus", illusId: value.illusId };
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  // 旧格式：直接存 illusId。
+  return { kind: "illus", illusId: raw };
+}
+
+function write(id: string, value: AvatarOverride | null): void {
+  if (typeof window === "undefined") return;
+  const raw = value ? (value.kind === "illus" ? value.illusId : JSON.stringify(value)) : null;
+  if (raw) window.localStorage.setItem(KEY + id, raw);
+  else window.localStorage.removeItem(KEY + id);
+  overrides.set(id, value);
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+export function getAvatarOverride(id: string): AvatarOverride | null {
   if (typeof window === "undefined") return null;
-  if (!overrides.has(id)) overrides.set(id, window.localStorage.getItem(KEY + id));
+  if (!overrides.has(id)) overrides.set(id, parse(window.localStorage.getItem(KEY + id)));
   return overrides.get(id) ?? null;
 }
 
+/** 选内置立绘；传 null 恢复默认。 */
 export function setAvatarOverride(id: string, illusId: string | null): void {
+  write(id, illusId ? { kind: "illus", illusId } : null);
+}
+
+/** 上传本机图片；传 null 恢复默认。 */
+export function setAvatarDataUrl(id: string, dataUrl: string | null): void {
+  write(id, dataUrl ? { kind: "custom", dataUrl } : null);
+}
+
+export function getMotionMode(): MotionMode {
+  if (typeof window === "undefined") return "idle";
+  const raw = window.localStorage.getItem(MOTION_KEY);
+  return raw === "off" || raw === "scripted" ? raw : "idle";
+}
+
+export function setMotionMode(mode: MotionMode): void {
   if (typeof window === "undefined") return;
-  if (illusId) window.localStorage.setItem(KEY + id, illusId);
-  else window.localStorage.removeItem(KEY + id);
-  overrides.set(id, illusId);
+  window.localStorage.setItem(MOTION_KEY, mode);
   version += 1;
   for (const listener of listeners) listener();
 }
@@ -39,10 +90,11 @@ export function avatarVersion(): number {
   return version;
 }
 
-/** 应用覆盖：找到那张立绘的主色，找不到就回落到原值。 */
+/** 应用覆盖：找到那张立绘的主色；自传图沿用回落立绘的主色。 */
 export function resolveAvatar(id: string, fallback: CollabAvatar): CollabAvatar {
   const override = getAvatarOverride(id);
   if (!override) return fallback;
-  const illus = ILLUS.find((item) => item.id === override);
+  if (override.kind === "custom") return { ...fallback, dataUrl: override.dataUrl };
+  const illus = ILLUS.find((item) => item.id === override.illusId);
   return illus ? { illusId: illus.id, hue: illus.hue } : fallback;
 }

@@ -7,10 +7,11 @@
  * 连线 / tick / 交接标签全部由 CSS 的 .slot/.bus/.stem 生成，组件只负责 DOM 与
  * 数据属性，不再手写坐标。
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   STATUS_COLOR,
+  capStateOf,
   formatDuration,
   type CollabAgent,
   type CollabCap,
@@ -47,6 +48,8 @@ function NodeCard({
   onHover,
   onZoom,
   now,
+  gate,
+  recalls = 0,
 }: {
   agent: CollabAgent;
   tasks: readonly CollabTask[];
@@ -56,6 +59,8 @@ function NodeCard({
   onHover: (agentId: string | null) => void;
   onZoom?: (agentId: string) => void;
   now: number;
+  gate: CollabGate;
+  recalls?: number;
 }) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -67,9 +72,10 @@ function NodeCard({
   const pctText = isDir
     ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
     : t("collab.progress", { pct });
-  const granted = caps.filter((cap) => cap.granted);
-  const skillsOn = granted.filter((cap) => cap.kind === "skill").length;
-  const mcpOn = granted.filter((cap) => cap.kind === "mcp").length;
+  const capStates = caps.map((cap) => capStateOf(agent, cap, gate));
+  const skillsOn = caps.filter((cap, index) => cap.kind === "skill" && capStates[index] === "on").length;
+  const mcpOn = caps.filter((cap, index) => cap.kind === "mcp" && capStates[index] === "on").length;
+  const capGated = capStates.some((state) => state === "gated");
   const capTally = skillsOn || mcpOn ? "S" + skillsOn + " M" + mcpOn : "";
   const hop = isDir
     ? "fan-out · " + agent.children.length + " tracks"
@@ -121,6 +127,11 @@ function NodeCard({
         <span className="node-line">
           <span className="node-name">{agent.name}</span>
           {agent.placeholder && <span className="node-chip">{t("collab.seat.default")}</span>}
+          {recalls > 0 && (
+            <span className="node-chip" data-tone="recall">
+              已召回 {recalls}
+            </span>
+          )}
           {agent.unverified && <span className="node-chip">{t("collab.unverified")}</span>}
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
         </span>
@@ -129,7 +140,7 @@ function NodeCard({
           {capTally && (
             <span
               className="node-caps"
-              data-warn="false"
+              data-warn={capGated ? "true" : "false"}
               aria-label={t("collab.caps.badge", { skills: skillsOn, mcp: mcpOn })}
             >
               {capTally}
@@ -274,11 +285,13 @@ function ArchivedRow({
   agents,
   now,
   selectedId,
+  released = {},
   onSelect,
 }: {
   agents: readonly CollabAgent[];
   now: number;
   selectedId: string | null;
+  released?: Record<string, boolean>;
   onSelect: (agentId: string) => void;
 }) {
   const { t } = useI18n();
@@ -298,6 +311,7 @@ function ArchivedRow({
           <span className="arow-dash" aria-hidden="true" />
           <span className="arow-name">{agent.name}</span>
           <span className="arow-meta">{formatDuration((agent.endedAt ?? now) - agent.startedAt)}</span>
+          {released[agent.id] && <span className="arow-tag">名额已释放</span>}
           {agent.unverified && <span className="arow-tag">{t("collab.unverified")}</span>}
           <span className="arow-go" aria-hidden="true">
             详情
@@ -321,6 +335,10 @@ export function CollabBoard({
   onRejectPending,
   live,
   onToggleLive,
+  tasks = [],
+  caps = {},
+  recalls = {},
+  released = {},
   recruit,
   drawer,
 }: {
@@ -336,6 +354,14 @@ export function CollabBoard({
   onRejectPending?: (item: PendingRecruit) => void;
   live?: boolean;
   onToggleLive?: () => void;
+  /** 勾选过后的交付清单（会话内覆盖）。 */
+  tasks?: readonly CollabTask[];
+  /** 按 agent 分组的能力面（含本机接入的项）。 */
+  caps?: Record<string, readonly CollabCap[]>;
+  /** 召回次数：卡片右上角那枚「已召回」。 */
+  recalls?: Record<string, number>;
+  /** 名额已释放的归档节点。 */
+  released?: Record<string, boolean>;
   /** 招募条：设计稿里它长在 board-body 的最上面。 */
   recruit?: React.ReactNode;
   /** 详情抽屉与它的遮罩：设计稿里它们挂在 .board 内，绝对定位相对板面。 */
@@ -355,22 +381,74 @@ export function CollabBoard({
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
 
+  /* 键盘：板面级快捷键与焦点移动。设计稿里 ↑↓ 走节点、N 招募、A/R 批准拒绝。 */
+  const hitRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+
+      const pend = pending[0];
+      if (event.key === "n" || event.key === "N") {
+        const go = document.querySelector<HTMLButtonElement>(".pf-collab .recruit-bar .rb-go");
+        if (!go || go.disabled) return;
+        event.preventDefault();
+        go.click();
+        return;
+      }
+      if ((event.key === "a" || event.key === "A") && pend) {
+        event.preventDefault();
+        onApprovePending?.(pend);
+        return;
+      }
+      if ((event.key === "r" || event.key === "R") && pend) {
+        event.preventDefault();
+        onRejectPending?.(pend);
+        return;
+      }
+      if (["ArrowDown", "ArrowUp", "Home", "End"].indexOf(event.key) < 0) return;
+      const nodes = shown.filter((agent) => agent.state === "active");
+      if (nodes.length === 0) return;
+      const current = target && target.getAttribute ? target.getAttribute("data-node") : null;
+      let index = nodes.findIndex((agent) => agent.id === current);
+      if (event.key === "ArrowDown") index = index < 0 ? 0 : Math.min(nodes.length - 1, index + 1);
+      else if (event.key === "ArrowUp") index = index < 0 ? nodes.length - 1 : Math.max(0, index - 1);
+      else if (event.key === "Home") index = 0;
+      else index = nodes.length - 1;
+      event.preventDefault();
+      hitRefs.current[nodes[index]!.id]?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
     return (
-      <div key={agent.id} className="slot" data-hot={hovered === agent.id ? "true" : "false"}>
+      <div
+        key={agent.id}
+        className="slot"
+        data-hot={hovered === agent.id ? "true" : "false"}
+        data-node={agent.id}
+        tabIndex={-1}
+        ref={(el) => {
+          hitRefs.current[agent.id] = el;
+        }}
+      >
         <span className="tick" aria-hidden="true" />
         <span className="tap-label" aria-hidden="true">
           {agent.inbound ?? "recruit"}
         </span>
         <NodeCard
           agent={agent}
-          tasks={view.tasks}
-          caps={view.caps[agent.id] ?? []}
+          tasks={tasks}
+          caps={caps[agent.id] ?? []}
           selected={selectedId === agent.id}
           onSelect={onSelect}
           onHover={setHovered}
           now={now}
+          gate={view.gate}
+          recalls={recalls[agent.id] ?? 0}
           {...(onZoom ? { onZoom } : {})}
         />
         {kids.length > 0 && <span className="stem" aria-hidden="true" />}
@@ -433,15 +511,24 @@ export function CollabBoard({
         {recruit}
 
         <div className="flow">
-          <div className="slot slot-dir">
+          <div
+            className="slot slot-dir"
+            data-node={parent.id}
+            tabIndex={-1}
+            ref={(el) => {
+              hitRefs.current[parent.id] = el;
+            }}
+          >
             <NodeCard
               agent={parent}
-              tasks={view.tasks}
-              caps={view.caps[parent.id] ?? []}
+              tasks={tasks}
+              caps={caps[parent.id] ?? []}
               selected={selectedId === parent.id}
               onSelect={onSelect}
               onHover={setHovered}
               now={now}
+              gate={view.gate}
+              recalls={recalls[parent.id] ?? 0}
               {...(onZoom ? { onZoom } : {})}
             />
           </div>
@@ -478,7 +565,15 @@ export function CollabBoard({
             {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
           </p>
 
-          {archived.length > 0 && <ArchivedRow agents={archived} now={now} selectedId={selectedId} onSelect={onSelect} />}
+          {archived.length > 0 && (
+            <ArchivedRow
+              agents={archived}
+              now={now}
+              selectedId={selectedId}
+              released={released}
+              onSelect={onSelect}
+            />
+          )}
         </div>
       </div>
 
