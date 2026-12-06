@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "katex/dist/katex.min.css";
+/* 设计稿样式整块搬来，必须排在 globals 之后：同权重下后加载的赢，
+   这样 .pf-collab 段没覆盖到的照旧生效，覆盖到的以设计稿为准。 */
+import "./collab-design.css";
 import { HydrationMarker } from "@/components/HydrationMarker";
 import { I18nProvider } from "@/components/I18nProvider";
 import { ThemeBoot } from "@/components/ThemeBoot";
