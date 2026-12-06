@@ -50,6 +50,12 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
+/**
+ * 流里的正文只给两行多一点：面板是看板，不是阅读器。
+ * 想看全文的走每段下面那颗「详情」按钮。
+ */
+const STREAM_COLLAPSE_AT = 160;
+
 const FILTERS = [
   { id: "all", key: "collab.filter.all" },
   { id: "blocked", key: "collab.filter.blocked" },
@@ -186,7 +192,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
       <div className="note" data-tone={tone}>
-        <MarkdownView text={item.text} collapseAt={560} />
+        <MarkdownView text={item.text} collapseAt={STREAM_COLLAPSE_AT} />
       </div>
     );
   }
@@ -204,7 +210,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   return (
     <>
       <div className="msg-text">
-        <MarkdownView text={item.text} collapseAt={560} />
+        <MarkdownView text={item.text} collapseAt={STREAM_COLLAPSE_AT} />
       </div>
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">

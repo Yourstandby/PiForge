@@ -48,7 +48,7 @@ export function MarkdownView({
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="mt-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-[#4F46E5] hover:bg-[#EEF0FE] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4F46E5]"
+          className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#E1E6EE] bg-[#FBFBFD] px-2 py-[3px] text-[10.5px] font-medium text-[#4B5563] hover:border-[#C7CBF5] hover:bg-[#F4F5FE] hover:text-[#4F46E5] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4F46E5]"
         >
           <span aria-hidden="true">{open ? "▴" : "▾"}</span>
           {open
