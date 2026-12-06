@@ -25,7 +25,14 @@ test("latestRequestStale returns true once a newer request bumps the ref (M3)", 
 // 上下文就把 messages 抹掉，界面会永久失去历史——本轮结束前没有别的重载路径。
 test("同一个会话重取到空上下文时保留已上屏的对话", () => {
   assert.match(source, /const keepShown =\s*sameSession && nextMessages\.length === 0 && shownCountRef\.current > 0/);
-  assert.match(source, /if \(!keepShown\) \{/);
+  assert.match(source, /if \(!keepShown && !grewAfterFirstPaint\) \{/);
+});
+
+// 首开先读文件尾窗口上屏，全量随后补齐；补齐返回更旧/更短的快照时不能覆盖新内容。
+test("首开走 tail 窗口 + 全量补齐，且补齐不覆盖首屏之后新增的消息", () => {
+  assert.match(source, /\{ light: true, tail: 200 \}/);
+  assert.match(source, /const firstOpen = !isNew && loadedSidRef\.current !== sid/);
+  assert.match(source, /shownCountRef\.current > firstPaintCount/);
 });
 
 test("一次取不到会话（d === null）不清空已上屏的对话", () => {

@@ -5,7 +5,7 @@ import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-a
 import { normalizeToolCalls } from "./normalize.ts";
 import { JSONL_WORKER_THRESHOLD_BYTES, parseJsonlFileInWorker } from "./jsonl-worker.ts";
 import { scanSessionDirInWorker } from "./session-scan-worker.ts";
-import { readFile, readdir, stat } from "fs/promises";
+import { open, readFile, readdir, stat } from "fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createReadStream } from "fs";
@@ -841,6 +841,52 @@ function getEntriesCache(): Map<string, EntriesCacheEntry> {
   const holder = globalThis as unknown as Record<string, Map<string, EntriesCacheEntry> | undefined>;
   if (!holder[ENTRIES_CACHE_KEY]) holder[ENTRIES_CACHE_KEY] = new Map();
   return holder[ENTRIES_CACHE_KEY]!;
+}
+
+/**
+ * 只读文件尾部的一段 JSONL（首屏用）。
+ *
+ * 大会话整份解析是打开耗时的全部来源：25MB 的 jsonl 光读+parse 就要几百毫秒。
+ * 这里从文件末尾按字节回读（默认 ≤2MB / ≤300 条），从第一个完整行开始解析，
+ * 于是首屏成本与文件总大小无关。返回 truncated 让调用方知道历史还没到齐。
+ */
+export async function getSessionEntriesTailAsync(
+  filePath: string,
+  options?: { maxEntries?: number; maxBytes?: number },
+): Promise<{ entries: SessionEntry[]; truncated: boolean }> {
+  const maxBytes = Math.max(64_000, options?.maxBytes ?? 2_000_000);
+  const maxEntries = Math.max(1, options?.maxEntries ?? 300);
+  const handle = await open(filePath, "r");
+  try {
+    const st = await handle.stat();
+    const start = Math.max(0, st.size - maxBytes);
+    const length = Number(st.size - start);
+    const buffer = Buffer.alloc(length);
+    if (length > 0) await handle.read(buffer, 0, length, start);
+    let text = buffer.toString("utf8");
+    let truncated = start > 0;
+    if (truncated) {
+      const newline = text.indexOf("\n");
+      if (newline >= 0) text = text.slice(newline + 1);
+      else {
+        text = "";
+        truncated = false;
+      }
+    }
+    const entries: SessionEntry[] = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        entries.push(JSON.parse(line) as SessionEntry);
+      } catch {
+        /* 尾部可能正在写：坏行直接跳过，全量加载会补齐 */
+      }
+    }
+    const tail = entries.length > maxEntries ? entries.slice(-maxEntries) : entries;
+    return { entries: tail, truncated: truncated || tail.length < entries.length };
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function getHeaderAsync(filePath: string): Promise<SessionHeader | null> {

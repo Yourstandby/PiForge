@@ -7,6 +7,7 @@ import {
   invalidateSessionPathCache,
   buildSessionContext,
   getSessionEntriesAsync,
+  getSessionEntriesTailAsync,
   getLeafId,
   getSessionName,
 } from "../../../../lib/session-reader.ts";
@@ -106,8 +107,19 @@ export async function GET(
       // Host down: history is still readable from disk.
     }
 
-    const entries = await readEntriesTolerant(filePath, hostState.running);
-    const tree = buildBranchTree(entries as unknown as Array<Record<string, unknown>>);
+    // ?light=1：首屏只要尾部窗口（读文件尾几 MB，成本与总大小无关），
+    // 分支树留空，客户端随后用全量请求补齐（见 use-session-loader）。
+    const light = new URL(req.url).searchParams.get("light") === "1";
+    const entries = light
+      ? await getSessionEntriesTailAsync(filePath, { maxEntries: 220 })
+          .then((page) => page.entries)
+          .catch(async (error) => {
+            const missing = (error as { code?: string }).code === "ENOENT";
+            if (!missing || !hostState.running) throw error;
+            return [];
+          })
+      : await readEntriesTolerant(filePath, hostState.running);
+    const tree = light ? [] : buildBranchTree(entries as unknown as Array<Record<string, unknown>>);
     const leafId = getLeafId(entries);
     const fullContext = buildSessionContext(entries, leafId);
     // ?tail=N：分页首屏只返回最近 N 条消息；不传则全量（向后兼容）。
@@ -123,7 +135,7 @@ export async function GET(
           entryIds: fullContext.entryIds.slice(cut),
         }
       : fullContext;
-    const hasMore = cut > 0;
+    const hasMore = light || cut > 0;
     const prevCursor = hasMore ? context.entryIds[0] ?? null : null;
     const diskHeader = entries.length > 0 && (entries[0] as unknown as { type: string }).type === "session"
       ? entries[0] as unknown as { id: string; cwd?: string; timestamp: string }
@@ -176,6 +188,7 @@ export async function GET(
       context,
       hasMore,
       prevCursor,
+      ...(light ? { light: true } : {}),
       ...(agentState !== undefined ? { agentState } : {}),
     });
     const elapsedMs = Math.round(performance.now() - tStart);
