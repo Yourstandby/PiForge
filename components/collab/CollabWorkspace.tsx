@@ -15,7 +15,8 @@ import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { useI18n } from "../I18nProvider";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
-import { CollabStream } from "./CollabStream";
+import { TaskThread, type FilterId } from "./TaskThread";
+import type { BoardKind } from "@contract/domains/board";
 
 export function CollabWorkspace({
   sessionId,
@@ -29,10 +30,26 @@ export function CollabWorkspace({
   onOpenSession?: (sessionId: string) => void;
 }) {
   const { t } = useI18n();
-  const { view, now, error } = useCollabWorkspace(sessionId);
+  const { view, now, error, post, warm } = useCollabWorkspace(sessionId);
+  /**
+   * 左栏用 TaskThread 而不是只读的 CollabStream：展开之后仍然得能派活、能答复，
+   * 否则「展开」只是把可交互的面板换成一块看板 —— 人还得退出去才能说一句话。
+   */
+  const [filter, setFilter] = useState<FilterId>("all");
+  const [posting, setPosting] = useState(false);
+  const [postError, setPostError] = useState<string | null>(null);
+  const send = useCallback(
+    (text: string, kind: BoardKind) => {
+      setPosting(true);
+      setPostError(null);
+      void post(text, kind)
+        .catch((cause: unknown) => setPostError(cause instanceof Error ? cause.message : String(cause)))
+        .finally(() => setPosting(false));
+    },
+    [post],
+  );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [follow, setFollow] = useState(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const selected = selectedId ? view.byId[selectedId] ?? null : null;
   const agentIds = useMemo(() => view.agents.map((agent) => agent.id), [view.agents]);
@@ -120,12 +137,25 @@ export function CollabWorkspace({
 
       <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-[42%] min-w-0 flex-1 flex-col border-b border-[#E8EAEE] lg:border-b-0 lg:border-r">
-          <CollabStream
+          <TaskThread
+            cwd={null}
+            sessionId={sessionId}
             groups={view.groups}
-            follow={follow}
-            onToggleFollow={() => setFollow((value) => !value)}
-            error={error}
-            onSelectAgent={select}
+            filter={filter}
+            onFilterChange={setFilter}
+            onPost={send}
+            onWarm={warm}
+            posting={posting}
+            postError={postError}
+            error={error ?? null}
+            title={parent.name}
+            summary={t("collab.summary", {
+              agents: view.counts.total,
+              running: view.counts.working,
+              blocked: view.counts.blocked,
+            })}
+            blockedAuthors={children.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
+            onPick={select}
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-[45%] lg:flex-none">
