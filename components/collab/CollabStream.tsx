@@ -20,6 +20,7 @@ import {
   boardItemShape,
   groupTools,
   shortRef,
+  visibleRefs,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -114,9 +115,9 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
   return (
     <>
       <p className="msg-text">{item.text}</p>
-      {item.refs && item.refs.length > 0 && (
+      {visibleRefs(item.refs).length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1">
-          {item.refs.slice(0, 2).map((ref) => (
+          {visibleRefs(item.refs).slice(0, 2).map((ref) => (
             <li
               key={ref}
               className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[9px] leading-4 text-[#6B7280]"

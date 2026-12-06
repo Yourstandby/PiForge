@@ -17,6 +17,7 @@ import {
   avatarForId,
   boardItemShape,
   shortRef,
+  visibleRefs,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -196,14 +197,15 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
     );
   }
 
+  const refs = visibleRefs(item.refs);
   return (
     <>
       <div className="msg-text">
         <MarkdownView text={item.text} collapseAt={560} />
       </div>
-      {item.refs && item.refs.length > 0 && (
+      {refs.length > 0 && (
         <div className="record">
-          {item.refs.slice(0, 2).map((ref) => (
+          {refs.slice(0, 2).map((ref) => (
             <span className="record-text" key={ref}>
               {shortRef(ref)}
             </span>

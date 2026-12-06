@@ -318,6 +318,14 @@ export function shortRef(ref: string): string {
   return ref.length <= 28 ? ref : "…" + ref.slice(-16);
 }
 
+/**
+ * 给人看的锚点：纯序号（`#4`）是 Agent 自己回溯用的，渲染出来只有一行莫名其妙的
+ * 灰字，看着像正文残片。内部锚点不外显，其余照旧。
+ */
+export function visibleRefs(refs: readonly string[] | undefined): string[] {
+  return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
+}
+
 const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const FLEET_TERMINAL = new Set(["stopped", "crashed", "exited"]);
 
