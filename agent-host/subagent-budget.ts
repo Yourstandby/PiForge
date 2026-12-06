@@ -75,6 +75,30 @@ export function estimateTaskTokens(plan?: TaskPlanShape | null): number {
 const clampInt = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, Math.round(value)));
 
+export interface ResolveMaxTurnsInput {
+  /** 派活方显式给的轮数（null = 明确不设上限，最高优先级）。 */
+  explicit?: number | null;
+  /** 计划形状：给了计划就按档位，没给才轮到环境变量。 */
+  plan?: TaskPlanShape | null;
+  /** 档位给出的默认轮数。 */
+  tierDefault: number;
+  /** PIFORGE_SUBAGENT_MAX_TURNS 解析出的值（null = 没配）。 */
+  envTurns?: number | null;
+}
+
+/**
+ * 轮数优先级：显式 > 档位（有计划时）> 环境变量 > 档位默认。
+ *
+ * 之前是 env 压过一切，结果是「本机配了一次 6 轮，所有大任务都被腰斩」；
+ * 计划明明说 8 步，档位要给 20 轮，却被环境变量按住 —— 这属于配置越权。
+ */
+export function resolveSpawnMaxTurns(input: ResolveMaxTurnsInput): number | null {
+  if (input.explicit !== undefined) return input.explicit;
+  if (input.plan) return input.tierDefault;
+  if (input.envTurns !== null && input.envTurns !== undefined) return input.envTurns;
+  return input.tierDefault;
+}
+
 export interface ResolveBudgetInput {
   /** 派活方显式给的预算（最高优先级）。 */
   explicitTokens?: number | null;

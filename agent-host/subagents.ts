@@ -38,7 +38,8 @@ import {
   resolveSubagentMaxTurns,
   type GuardTrip,
 } from "./agent-guards.ts";
-import { resolveSubagentBudget, type TaskPlanShape } from "./subagent-budget.ts";
+import { resolveSubagentBudget, resolveSpawnMaxTurns, type TaskPlanShape } from "./subagent-budget.ts";
+import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
 import { findSeat } from "../lib/collab/team.ts";
 import {
@@ -371,6 +372,11 @@ function childResourceLoader(
     const loader = new DefaultResourceLoader({
       cwd,
       agentDir,
+      /**
+       * 子 Agent 的唯一一个 inline extension：工具输出闸门（见 subagent-output-guard.ts）。
+       * noExtensions 只禁磁盘扩展，inline 的照常加载 —— 这是「隔离环境里也要有护栏」。
+       */
+      extensionFactories: [createOutputGuardExtension()],
       noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
@@ -471,12 +477,12 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
-    maxTurns:
-      input.maxTurns === undefined
-        ? turnLimit.source === "env"
-          ? turnLimit.maxTurns
-          : spawnBudget.maxTurns
-        : input.maxTurns,
+    maxTurns: resolveSpawnMaxTurns({
+      explicit: input.maxTurns,
+      plan: input.plan ?? null,
+      tierDefault: spawnBudget.maxTurns,
+      envTurns: turnLimit.source === "env" ? turnLimit.maxTurns : null,
+    }),
     contextBudget: spawnBudget.tokens,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
