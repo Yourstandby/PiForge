@@ -25,7 +25,13 @@ import {
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
-import { filesFromDataTransfer, hasFileDrag, toBoardAttachments } from "@/lib/collab/attachment";
+import {
+  commitAttachments,
+  filesFromDataTransfer,
+  hasFileDrag,
+  toPendingAttachments,
+  type PendingAttachment,
+} from "@/lib/collab/attachment";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
@@ -301,11 +307,16 @@ export function TaskThread({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardKind>("note");
-  /* 贴进来/拖进来的图片与文件：先落地到 .pi/collab-attachments，只把路径交给黑板。 */
-  const [attachments, setAttachments] = useState<BoardAttachment[]>([]);
+  /*
+   * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
+   * 发送那一刻才写进 .pi/collab-attachments —— 粘了不发不该在磁盘上留东西。
+   */
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
   /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
   const [attachError, setAttachError] = useState<string | null>(null);
+  /** 发送时正在把附件写盘：这期间禁用发送按钮，避免重复提交。 */
+  const [committing, setCommitting] = useState(false);
   const [dropping, setDropping] = useState(false);
 
   const takeFiles = useCallback(
@@ -316,7 +327,7 @@ export function TaskThread({
       const failures: string[] = [];
       try {
         /* 失败原因逐条收集：静默跳过会让人只看到「上传中」闪一下，然后什么都没有。 */
-        const added = await toBoardAttachments(cwd, files, (failure) => {
+        const added = await toPendingAttachments(files, (failure) => {
           failures.push(failure.name + "：" + failure.reason);
         });
         if (added.length > 0) setAttachments((current) => [...current, ...added].slice(0, BOARD_MAX_ATTACHMENTS));
@@ -325,6 +336,7 @@ export function TaskThread({
         if (failures.length > 0) setAttachError(failures.join("；"));
       }
     },
+    /* 压缩阶段不写盘，cwd 只在发送时用到（submit 里读最新值），但空依赖会让 lint 报警。 */
     [cwd],
   );
 
@@ -385,13 +397,47 @@ export function TaskThread({
     node.scrollTop = node.scrollHeight;
   }, [rows]);
 
+  /**
+   * 发送：先把内存里的附件落盘，拿到路径再交给黑板。
+   * 写盘失败会逐条提示原因，成功的照常发送 —— 一张图写不进去不该拦住整条消息。
+   */
   const submit = () => {
     const value = text.trim();
     /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
-    if ((!value && attachments.length === 0) || posting || attaching) return;
-    onPost(value, kind, attachments.length > 0 ? attachments : undefined);
-    setText("");
-    setAttachments([]);
+    if ((!value && attachments.length === 0) || posting || attaching || committing) return;
+    const pending = attachments;
+    if (pending.length === 0) {
+      onPost(value, kind, undefined);
+      setText("");
+      return;
+    }
+    if (!cwd) {
+      setAttachError(t("collab.composer.attachNoWorkspace"));
+      return;
+    }
+    void (async () => {
+      setCommitting(true);
+      const failures: string[] = [];
+      try {
+        const saved = await commitAttachments(cwd, pending, (failure) => {
+          failures.push(failure.name + "：" + failure.reason);
+        });
+        if (failures.length > 0) {
+          /* 全部失败就停在原地，别把人写好的字也一起吞掉。 */
+          setAttachError(failures.join("；"));
+          if (saved.length === 0) return;
+        }
+        onPost(value, kind, saved.length > 0 ? saved : undefined);
+        /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
+        const savedNames = new Set(saved.map((row) => row.path));
+        setAttachments((current) =>
+          failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
+        );
+        if (failures.length === 0) setText("");
+      } finally {
+        setCommitting(false);
+      }
+    })();
   };
 
   return (
@@ -574,8 +620,8 @@ export function TaskThread({
           {(attachments.length > 0 || attaching || attachError) && (
             <ul className="attach-list" aria-label={t("collab.composer.attachments")}>
               {attachments.map((item) => (
-                <li key={item.path} className="attach-chip" data-kind={item.kind}>
-                  <span className="attach-name" title={item.path}>
+                <li key={item.name + ":" + item.size} className="attach-chip" data-kind={item.kind}>
+                  <span className="attach-name" title={item.name}>
                     {item.kind === "image" ? "▣ " : "▤ "}
                     {item.name}
                   </span>
@@ -583,7 +629,11 @@ export function TaskThread({
                     type="button"
                     className="attach-remove"
                     aria-label={t("collab.composer.removeAttachment")}
-                    onClick={() => setAttachments((current) => current.filter((row) => row.path !== item.path))}
+                    onClick={() =>
+                      setAttachments((current) =>
+                        current.filter((row) => row.name + ":" + row.size !== item.name + ":" + item.size),
+                      )
+                    }
                   >
                     ×
                   </button>
@@ -630,7 +680,7 @@ export function TaskThread({
             <button
               type="submit"
               className="btn-send"
-              disabled={posting || attaching || (text.trim().length === 0 && attachments.length === 0)}
+              disabled={posting || attaching || committing || (text.trim().length === 0 && attachments.length === 0)}
             >
               {posting ? t("collab.composer.sending") : t("collab.composer.send")}
             </button>
