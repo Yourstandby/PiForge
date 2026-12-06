@@ -13,6 +13,7 @@
 import { loadTaskContract, type DispatchContext, type DispatchResult, type TaskContractSummary } from "./loop-driver.ts";
 import type { PlanNode } from "./project-plan.ts";
 import { buildWorkerTaskText } from "./worker-task-text.ts";
+import { describeCapabilities } from "./capability-contract.ts";
 
 export interface SpawnedWorker {
   workerId: string;
@@ -40,6 +41,7 @@ export interface LoopDispatchEvent {
 }
 
 export interface LoopDispatchDeps {
+  /** 能力账本（可选）：派活时把 tools/mcp 声明写进任务文本，并据此申请 bash。 */
   cwd: string;
   parentSessionId: string;
   /** 起一个 worker。真实现 = spawnOrchestratorTask。 */
@@ -48,6 +50,8 @@ export interface LoopDispatchDeps {
     task: string;
     attempt: number;
     splitFrom: string | null;
+    /** 契约/缺口声明了 bash，才申请命令执行权限。 */
+    allowBash?: boolean;
   }) => Promise<SpawnedWorker>;
   /** 等它结束。真实现 = waitForOrchestratorTask。 */
   wait: (workerId: string) => Promise<WorkerHandleResult>;
@@ -95,8 +99,15 @@ export function createLoopDispatch(
       }
     }
 
+    /**
+     * 能力声明写进派活文本：worker 要知道自己这次被授权了什么（缺能力时才知道
+     * 该要什么，而不是硬凑一个结论）。能力来源是 loop-driver 的账本 —— 契约 needs
+     * 加历史缺口补齐的并集。
+     */
+    const capabilities = context.capabilities ?? { tools: [], mcp: [], skills: [] };
+    const capabilityLine = describeCapabilities(capabilities);
     const task = buildWorkerTaskText({
-      brief: contract.brief || `完成任务 ${node.taskId}`,
+      brief: (contract.brief || `完成任务 ${node.taskId}`) + "\n\nCapabilities: " + capabilityLine,
       taskId: node.taskId,
       attempt,
       retryMode: context.retryMode,
@@ -104,6 +115,7 @@ export function createLoopDispatch(
       verifyCommands: contract.commands,
       wipBranch,
       splitFrom: node.splitFrom,
+      ...(context.feedback && context.feedback.length > 0 ? { feedback: context.feedback } : {}),
       ...(deps.tailChars === undefined ? {} : { maxTailChars: deps.tailChars }),
     });
 
@@ -114,6 +126,8 @@ export function createLoopDispatch(
         task,
         attempt,
         splitFrom: node.splitFrom,
+        // 缺 bash 是整个 loop 里最常见的能力缺口：由契约/缺口反推，不让模型自述。
+        allowBash: capabilities.tools.includes("bash"),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

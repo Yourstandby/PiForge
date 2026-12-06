@@ -39,6 +39,11 @@ export interface WorkerTaskTextInput {
   /** null = 首次派活。 */
   retryMode: RetryMode | null;
   failures?: readonly FailureNote[];
+  /**
+   * 账本里还没喂过的反馈（人打回 / critic 打回）。已经渲染成段落的行。
+   * 与 failures 分开：失败是"机器说红"，反馈是"有人说要改什么"。
+   */
+  feedback?: readonly string[];
   /** 机器验收用的命令。写进文本是为了让模型知道自己在跟谁对齐，不是让它改。 */
   verifyCommands?: readonly string[];
   /** 换脑时旧进度的取证分支：`wip/<taskId>/attempt-N`。 */
@@ -125,6 +130,12 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
     lines.push(...renderFailures(failures, maxTailChars));
     lines.push("");
     lines.push(GUARD_RAIL);
+  }
+
+  const feedback = (input.feedback ?? []).filter((line) => line.trim().length > 0);
+  if (feedback.length > 0) {
+    lines.push("");
+    lines.push(...feedback);
   }
 
   const commands = (input.verifyCommands ?? []).filter((command) => command.trim().length > 0);
