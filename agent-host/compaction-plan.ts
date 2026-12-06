@@ -17,8 +17,26 @@
  * 本文件是纯函数：不碰 LLM、不碰磁盘，方便直接单测。
  */
 
-/** 保留最近多少轮完整原文。 */
-export const KEEP_RECENT_ROUNDS = 4;
+/** 保留最近多少轮完整原文（`PIFORGE_KEEP_ROUNDS` 可调，越大多花、越稳）。 */
+export const KEEP_RECENT_ROUNDS = envPositiveInt("PIFORGE_KEEP_ROUNDS", 4);
+
+function envPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
+}
+
+/**
+ * 防抖动下限：保留区（原文）已经占到硬顶的这个比例时，压一次也降不下来。
+ *
+ * 这是"压成本但不许变笨"的关键一条：硬顶设得太低而保留区又太肥，会出现
+ * 「每一轮都触发压缩 → 每次压缩都 abort 当前回合 → 还是降不下来」的抖动，
+ * 那比多花 token 更伤能力（正在跑的活被反复打断）。所以只有真正的下降空间
+ * （当前占用 ≥ 硬顶 × 1.6）才动手；否则宁可这一轮多花点，等历史再长一些。
+ */
+export const KEEP_SIZE_GUARD_RATIO = 0.7;
+export const CEILING_WORTHWHILE_RATIO = 1.6;
 /** 窗口外至少攒够几轮才值得压一次（压 1 轮要付一次摘要调用，不划算）。 */
 export const MIN_ROUNDS_TO_DROP = 3;
 /** 上下文占用超过窗口的这个比例就压，不看轮数。 */
@@ -137,7 +155,7 @@ export const MIN_SESSION_AGE_FOR_WINDOW_COMPACTION_MS = 2 * 60 * 60 * 1000;
  * 这是决定「何时压缩」的策略层，只在 `PIFORGE_DESKTOP_COMPACTION=1` 时生效；
  * 默认压缩全部交给 pi 自己（`shouldCompact` / `DEFAULT_COMPACTION_SETTINGS`）。
  */
-export const MAX_CONTEXT_TOKENS = 15_000;
+export const MAX_CONTEXT_TOKENS = 40_000;
 
 /**
  * 成本硬顶（不是"窗口快满了"的保险丝，是"这一轮要花多少钱"的预算）。
@@ -217,6 +235,15 @@ export function decideCompaction(input: {
    * 三条轮次之后就回本。
    */
   if (overCeiling && droppableRounds >= 1) {
+    /**
+     * 防抖：保留区已经很肥、这次压缩降不下来时不做。
+     * 越过硬顶 1.6 倍（真有空间）才压，避免"压完还超 → 下一轮继续压"的抖动。
+     */
+    const keepTokens = tokens === null ? 0 : Math.max(0, tokens - droppableTokens);
+    const thrash =
+      keepTokens >= maxContextTokens * KEEP_SIZE_GUARD_RATIO &&
+      tokens < maxContextTokens * CEILING_WORTHWHILE_RATIO;
+    if (thrash) return { trigger: false, reason: null, ...base };
     return { trigger: true, reason: "ceiling", ...base };
   }
 
@@ -299,6 +326,7 @@ export function compactionSummaryInstructions(): string {
     "",
     "## 核心任务目标",
     "- 用户要达成的最终结果 + 验收标准；意图变过就只写当前有效的那一版。",
+    "- 若有原始需求原文（用户第一条消息里的硬性要求、文件名、口径），**逐字保留**，不要改写。",
     "## 进度",
     "- 已完成：`- [x] 事项`（只列真的有产出的）",
     "- 进行中：`- [ ] 事项`（当前正在做的那一件）",

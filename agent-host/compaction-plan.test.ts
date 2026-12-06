@@ -260,6 +260,32 @@ test("summary instructions demand the required sections", () => {
   assert.match(instructions, /不要复述大段工具输出/);
 });
 
+test("防抖：保留区太肥、这次压缩降不下来就不压", () => {
+  const ceiling = resolveContextCeiling(1_000_000);
+  // 刚越过硬顶一点点，且几乎全是"保留区"（可压的只有 500 token）→ 不压，
+  // 否则会变成"压完还超 → 下一轮继续压 → 每轮都 abort 当前任务"。
+  const thrash = decideCompaction({
+    rounds: 9,
+    tokens: ceiling + ceiling * 0.2,
+    contextWindow: 1_000_000,
+    droppableTokens: 500,
+    sessionAgeMs: 30 * 60 * 1000,
+    minDroppableTokens: 1_000,
+  });
+  assert.equal(thrash.trigger, false);
+
+  // 占用是硬顶的 2 倍以上：真的有下降空间，照压。
+  const worthwhile = decideCompaction({
+    rounds: 9,
+    tokens: ceiling * 2.2,
+    contextWindow: 1_000_000,
+    droppableTokens: ceiling,
+    sessionAgeMs: 30 * 60 * 1000,
+  });
+  assert.equal(worthwhile.trigger, true);
+  assert.equal(worthwhile.reason, "ceiling");
+});
+
 test("硬顶随模型窗口缩放，未知窗口退回绝对上限", () => {
   // 小窗口：0.8 × 16k 才叫接近撑满。
   assert.equal(resolveContextCeiling(16_000), 12_800);
