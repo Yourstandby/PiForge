@@ -43,24 +43,13 @@
 .pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
 .pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
-/* 一条记录 = 作者列（头像 + 贯穿竖线）+ 内容列。分组靠时间轴，不再靠卡片边框：
+/* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
    同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
 .pf-collab.pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 8px 12px; margin: 0 -8px; position: relative; }
-/* 时间轴竖线：设计稿靠这一根线把「谁在什么时间说了什么」串成一列，去掉它
-   头像列和正文之间就是一片空白，连续发言也读不出是一段。
-   位置 = 左内边距 8 + 头像列 28 + 列间距 10 的一半 = 41px，落在头像与正文之间
-   的沟里（上一版写 21px，落在头像列正中，被头像整块盖住 —— 这就是「看不到那根
-   竖线」的原因）。颜色用设计稿的 --rail 令牌 + 半透明，压在正文左侧不抢眼，
-   连续发言（data-group="cont"）向上接通，成为一条不断的时间轴。 */
-.pf-collab.pf-collab .msg::before {
-  content: ""; position: absolute;
-  left: 41px; top: 30px; bottom: -1px; width: 1px;
-  /* 设计稿的轨道线就是 1px var(--rail) + var(--rail-o)=.85；上一版写 .55，
-     等效 #E4E7EC，1px 在白底上肉眼基本看不见 —— 「有规则但看不到线」。 */
-  background: var(--rail); opacity: var(--rail-o);
-}
+/* 不画时间轴竖线：用户明确不要。设计稿里没有这条线，补丁曾按「轨道线」补过一版
+   （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
+   视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
-.pf-collab.pf-collab .msg[data-group="cont"]::before { top: -10px; }
 .pf-collab.pf-collab .msg-body { grid-column: 2; max-width: 66ch; }
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
 .pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 0; }

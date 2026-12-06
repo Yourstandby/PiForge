@@ -136,20 +136,8 @@ const metrics = {
   splitChildWidths: [...document.querySelectorAll(".pf-collab .split > *")].map((n) => Math.round(n.getBoundingClientRect().width)),
   surfaceToken: getComputedStyle(el(".pf-collab")).getPropertyValue("--surface").trim(),
   bodyFont: cs(".pf-collab", "font-family").split(",")[0],
+  // 竖线已删除（用户不要）：::before 的 content 必须是 "none"。加回来这里就会红。
   msgRailContent: pseudo(".pf-collab .msg", "content"),
-  msgRailBg: pseudo(".pf-collab .msg", "background-color"),
-  msgRailOpacity: pseudo(".pf-collab .msg", "opacity"),
-  msgRailWidth: pseudo(".pf-collab .msg", "width"),
-  msgRailLeft: pseudo(".pf-collab .msg", "left"),
-  msgRailTop: pseudo(".pf-collab .msg", "top"),
-  msgRailHeight: (() => {
-    const n = document.querySelector(".pf-collab .msg");
-    if (!n) return null;
-    const r = n.getBoundingClientRect().top;
-    const cs2 = getComputedStyle(n);
-    // 竖线是否真的落在头像与正文之间：top 起点必须大于头像高度的一半。
-    return { msgTop: Math.round(r), railTop: Math.round(parseFloat(getComputedStyle(n, "::before").top)), msgHeight: Math.round(n.getBoundingClientRect().height), paddingTop: cs2.paddingTop };
-  })(),
 };
 document.documentElement.dataset.metrics = encodeURIComponent(JSON.stringify(metrics));
 `;
