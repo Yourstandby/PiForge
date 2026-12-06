@@ -4,6 +4,7 @@ import { getAgentHostClient } from "../../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../../lib/agent-host-http.ts";
 import { getRequestId, jsonError, logApiError } from "../../../../../lib/api-error.ts";
 import { AGENT_ENSURE_TIMEOUT_MS } from "../../../../../lib/agent-commands.ts";
+import { evaluateTrustCached, forgetTrustVerdict, type TrustVerdict } from "../../../../../lib/trust-verdict-cache.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,11 @@ export async function GET(
     const header = await getHeaderAsync(filePath);
     cwd = header?.cwd ?? process.cwd();
 
-    const trustGate = await client.call("trust.evaluate", { cwd });
+    /* SSE 建流也要过这道闸：缓存住，别让每条重连都等一次冷 Host。 */
+    const trustGate = await evaluateTrustCached(
+      (target: string) => client.call("trust.evaluate", { cwd: target }) as Promise<TrustVerdict>,
+      cwd,
+    );
     if (trustGate.action === "prompt") {
       return new Response(JSON.stringify(trustGate.payload), {
         status: 409,

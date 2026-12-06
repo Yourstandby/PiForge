@@ -5,6 +5,7 @@ import { resolveSessionPath, getHeaderAsync } from "../../../../../lib/session-r
 import { getAgentHostClient } from "../../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../../lib/agent-host-http.ts";
 import { AGENT_ENSURE_TIMEOUT_MS } from "../../../../../lib/agent-commands.ts";
+import { evaluateTrustCached, type TrustVerdict } from "../../../../../lib/trust-verdict-cache.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const header = await getHeaderAsync(filePath);
     const cwd = header?.cwd ?? process.cwd();
 
-    const trustGate = await client.call("trust.evaluate", { cwd });
+    const trustGate = await evaluateTrustCached(
+      (target: string) => client.call("trust.evaluate", { cwd: target }) as Promise<TrustVerdict>,
+      cwd,
+    );
     if (trustGate.action === "prompt") {
       return NextResponse.json({ ...trustGate.payload, needsTrust: true }, { status: 409 });
     }

@@ -5,6 +5,7 @@ import { validateAgentCommand } from "../../../../lib/agent-commands.ts";
 import { getAgentHostClient } from "../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../lib/agent-host-http.ts";
 import { jsonError } from "../../../../lib/api-error.ts";
+import { evaluateTrustCached, type TrustVerdict } from "../../../../lib/trust-verdict-cache.ts";
 import { validateAgentCwd } from "../../../../lib/path-policy.ts";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
@@ -52,7 +53,10 @@ export async function POST(req: Request) {
 
     const client = getAgentHostClient();
 
-    const trustGate = await client.call("trust.evaluate", { cwd });
+    const trustGate = await evaluateTrustCached(
+      (target: string) => client.call("trust.evaluate", { cwd: target }) as Promise<TrustVerdict>,
+      cwd,
+    );
     if (trustGate.action === "prompt") {
       return NextResponse.json(trustGate.payload, { status: 409 });
     }

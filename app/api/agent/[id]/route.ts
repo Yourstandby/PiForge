@@ -3,6 +3,7 @@ import { resolveSessionPath, getHeaderAsync } from "../../../../lib/session-read
 import { getAgentHostClient, AgentHostError } from "../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../lib/agent-host-http.ts";
 import { getRequestId, jsonError } from "../../../../lib/api-error.ts";
+import { evaluateTrustCached, type TrustVerdict } from "../../../../lib/trust-verdict-cache.ts";
 import {
   AGENT_ENSURE_TIMEOUT_MS,
   agentCommandTimeoutMs,
@@ -46,7 +47,11 @@ export async function POST(
     const header = await getHeaderAsync(filePath);
     const cwd = header?.cwd ?? process.cwd();
 
-    const trustGate = await client.call("trust.evaluate", { cwd });
+    /* 缓存住的判定直接答：Host 冷启动那几秒只付一次，不再串进每一次派发。 */
+    const trustGate = await evaluateTrustCached(
+      (target: string) => client.call("trust.evaluate", { cwd: target }) as Promise<TrustVerdict>,
+      cwd,
+    );
     if (trustGate.action === "prompt") {
       return NextResponse.json(trustGate.payload, { status: 409 });
     }
