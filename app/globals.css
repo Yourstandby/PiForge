@@ -1756,11 +1756,10 @@ html[data-window-hidden="true"] *::after {
   --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA;
   --info-ink: #1B44A8; --info-bg: #EAF0FE;
 }
-..pf-collab .app {
+.pf-collab .app {
   /* 根是 flex 列（见 CollabSurface）：既给 100% 也给 flex:1，两种父级下都铺满。 */
   flex: 1 1 auto;
-  min-height: 0;
-}
+  min-height: 0;}
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
 .pf-collab.workspace-root {
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -1770,8 +1769,6 @@ html[data-window-hidden="true"] *::after {
   -webkit-font-smoothing: antialiased;
 }
 
-.
-
 /* ---------- top bar ---------- */
 .pf-collab .top {
   display: flex; align-items: center; gap: 10px;
@@ -1780,20 +1777,6 @@ html[data-window-hidden="true"] *::after {
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- split ---------- */
 .pf-collab .split {
@@ -1828,20 +1811,7 @@ html[data-window-hidden="true"] *::after {
   background: var(--bg);
   border-right: 1px solid var(--border);
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
-.
 /* 一条记录 = 作者列（头像 + 贯穿竖线）+ 内容列。分组靠时间轴，不再靠卡片边框：
    同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
 .pf-collab .msg {
@@ -1856,22 +1826,11 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .msg:hover { background: #FBFBFC; }
 .pf-collab .msg[data-group="cont"]::before { top: -10px; }
-.
-..pf-collab .msg-body {
-  grid-column: 2;
-  max-width: 66ch;
-}
-.
+.pf-collab .msg-body { grid-column: 2; max-width: 66ch;}
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
 .pf-collab .msg[data-group="cont"] { padding-top: 0; }
 .pf-collab .msg[data-group="cont"] .msg-head { display: none; }
 .pf-collab .msg[data-group="cont"] .msg-blocks { margin-top: 0; }
-.
-.
-.
-.
-.
-.
 /* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
    9px 的 var(--ink-mono) 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
 .pf-collab .msg-time {
@@ -1900,10 +1859,6 @@ html[data-window-hidden="true"] *::after {
    13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
 .pf-collab .msg-text { margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2); }
 /* 一行摘要：看板要能一眼扫完一屏，这一行只说「这条讲什么」。 */
-/* 设计稿的 .msg-text 是段落，但没写 white-space：正文里的换行得留住，
-   否则 4 行段落又被压回一行。颜色继承让 note 的语气色仍然生效。 */
-.pf-collab .msg-text { white-space: pre-wrap; }
-.pf-collab .note > .msg-text { color: inherit; font-size: inherit; line-height: inherit; margin: 0; }
 /* 中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
    不设这两条它就整行顶出去，连版心一起被撑破。 */
 .pf-collab .msg-body,
@@ -1916,7 +1871,6 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .msg-text + .msg-text { margin-top: 9px; }
 /* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
 .pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
-.
 /* 附件脚注：一排 chip，标签与值分开；点不动但能 hover 出全路径。 */
 .pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .pf-collab .record-ref {
@@ -1930,54 +1884,13 @@ html[data-window-hidden="true"] *::after {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
   mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
 }
-.
 
 /* ---------- blocks ---------- */
 .pf-collab .checklist { list-style: none; margin: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
-.
-.
-.
-.
-.
-.
-.
-.
 
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-
-.
-.
-.
-.
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
 .pf-collab .seg-count { margin-left: 4px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 4px; }
-.
-.
-.
-.
-.
 
-.
-.
-.
-.
-.
-.
-.
-
-.
 /* 面板里的正文沿用主对话的 14px/1.68，只把边距收紧一点（列更窄）。 */
 .pf-collab .note .markdown-body,
 .pf-collab .msg-text .markdown-body { font-size: 13px; line-height: 1.7; color: inherit; }
@@ -2002,66 +1915,20 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .msg-text .markdown-body ol { margin: 5px 0; padding-left: 18px; }
 .pf-collab .note .markdown-body > :first-child,
 .pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
-.
-.
 
 /* recruit decision card */
 .pf-collab .rcruit {
   border: 1px solid var(--accent-line); border-radius: 9px; background: #FBFCFF;
   padding: 7px 9px;
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- composer ---------- */
 .pf-collab .composer { padding: 8px 12px 10px; background: var(--surface); border-top: 1px solid var(--border); }
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- board ---------- */
 .pf-collab .board { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
-..pf-collab .board-body {
-  overflow-x: hidden;
-}
+.pf-collab .board-body { overflow-x: hidden;}
 
 /* recruit bar */
 .pf-collab .recruit-bar {
@@ -2070,76 +1937,19 @@ html[data-window-hidden="true"] *::after {
   background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
   box-shadow: var(--shadow-card);
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* flow */
 .pf-collab .flow { padding-bottom: 4px; }
-.
-.
 
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-
-.
-.
-.
-.
-.
 /* 边标签平时让位给卡片；只有卡住的那条支线自己冒出来，标橙 —— 一眼看见谁被挡住。 */
 .pf-collab .kids .slot[data-state="blocked"] .tap-label {
   display: block; opacity: 1; color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border);
 }
 .pf-collab .slot[data-state="blocked"] .tick { border-color: #E5A96B; }
 
-.
-.
-
-.
-.
-.
-.
-.
-.
-.
-.
-.
-
 /* avatar zoom — double click is the shortcut, the drawer button is the door */
 .pf-collab .avz { display: inline-flex; flex: none; cursor: zoom-in; border-radius: inherit; }
-.
-.
-.
-.
 @keyframes zIn { from { opacity: 0; } to { opacity: 1; } }
-.
-.
-.
-.
-.
-.
-.
-.
 /* A fixed stage plate: the figure never reflows on mount, keeps its 0.8 upright
    frame, and stands on the plate's bottom edge instead of floating. */
 .pf-collab .z-stage {
@@ -2149,47 +1959,12 @@ html[data-window-hidden="true"] *::after {
   background: linear-gradient(#FBFCFE, #F0F3F8);
   border: 1px solid var(--border);
 }
-.
-.
-.
-.
-.
-.
-.
 @media (prefers-reduced-motion: reduce) {
   .pf-collab .zscrim { animation: none; }
 }
 
 /* capability surface — declared per seat, edited in the drawer, counted on the card */
 .pf-collab .node-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* node card */
 .pf-collab .node {
@@ -2207,45 +1982,11 @@ html[data-window-hidden="true"] *::after {
   font: inherit;
   transition: box-shadow .15s ease, border-color .15s ease;
 }
-.
-.
-.
-.
-.
-..pf-collab .node-av {
-  min-width: 0;
-  max-width: 100%;
-}
-.
-.
-.
-..pf-collab .node-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.
-.
-..pf-collab .node-role {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
+.pf-collab .node-av { min-width: 0; max-width: 100%;}
+.pf-collab .node-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.pf-collab .node-role {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
 
 /* ---------- footer ---------- */
 .pf-collab .board-foot {
@@ -2254,64 +1995,21 @@ html[data-window-hidden="true"] *::after {
   background: var(--surface); border-top: 1px solid var(--border);
   font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mono);
 }
-.
-.
-.
 
 /* ---------- drawer ---------- */
 /* 抽屉不再盖住面板：面板自己让出这一列宽度，节点卡不会被压到抽屉底下
    （:has 支持面够开，Electron 里跑的是 Chromium 120+）。 */
 .pf-collab .board:has(> .drawer) { padding-right: min(366px, 94%); }
-.
 @keyframes drIn { from { transform: translateX(10px); opacity: .6; } to { transform: none; opacity: 1; } }
-.
-.
-.
-.
-.
-.
 /* The illustration img sits at z-index 1 so the tinted ground stays behind the
    figure; without this the badge would be unhittable. */
 .pf-collab .dr-av-btn { z-index: 2; }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 /* 抽屉里的全文：设计稿的"看详细"落点，别让它顶开整块布局。 */
 .pf-collab .dr-detail {
   margin-top: 6px; padding-right: 2px;
   max-height: 42vh; overflow-y: auto; scrollbar-width: thin;
 }
 .pf-collab .dr-detail .markdown-body { font-size: 12px; line-height: 1.7; color: var(--ink-2); }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* picker */
 .pf-collab .picker {
@@ -2319,24 +2017,6 @@ html[data-window-hidden="true"] *::after {
   background: var(--canvas);
   flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- gate: the lane's explicit terminus ---------- */
 /* Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
@@ -2345,63 +2025,18 @@ html[data-window-hidden="true"] *::after {
   position: sticky; bottom: 0; z-index: 1;
   margin: 22px 0 0 54px;
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- card micro-furniture ---------- */
 .pf-collab .dir-glyph { flex: none; width: 9px; height: 9px; border-radius: 2px; border: 1px solid var(--border-2); background: var(--surface); }
-.
 /* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
    ring: same size, no fill, so done and in-progress never look alike. */
 .pf-collab .dir-glyph[data-state="now"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--surface); }
-.
-.
-.
-.
-.
 
 /* ---------- drawer delivery list ---------- */
 .pf-collab .dr-tasks { display: flex; flex-direction: column; gap: 1px; margin: 3px 0 0; }.dr-task {
   display: flex; align-items: center; gap: 7px;
   padding: 3px 0; border-bottom: 1px solid var(--border);
 }
-.
-.
-.
-.
-.
-.
-.
-.
-.
 
 /* ---------- avatar picker: named models ---------- */
 .pf-collab .pk-name {
@@ -2459,3 +2094,8 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .tool-toggle { cursor: pointer; }
 .pf-collab .tool-toggle:hover { border-color: var(--border-2); }
 .pf-collab .tool-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 设计稿的 .msg-text 是段落，但没写 white-space：正文里的换行得留住，
+   否则 4 行段落又被压回一行。note 是语气块，颜色要继承、别被 --ink-2 压掉。 */
+.pf-collab .msg-text { white-space: pre-wrap; }
+.pf-collab .note > .msg-text { color: inherit; font-size: inherit; line-height: inherit; margin: 0; }
