@@ -13,8 +13,25 @@ export interface BoardCacheEntry {
 }
 
 const MAX_BOARD = 400;
-const STORAGE_PREFIX = "piforge.collab.board.";
+/* v2：老缓存里可能存着 U+FFFD 乱码条目，换前缀把它们一次性作废。 */
+const STORAGE_PREFIX = "piforge.collab.board.v2.";
+const REPLACEMENT_CHAR = "\uFFFD";
 const cache = new Map<string, BoardCacheEntry>();
+
+/**
+ * 缓存里只留读得懂的条目。
+ *
+ * 面板是增量拉取（since = 缓存里的 head），游标之前的条目**永远不会**再取一次 ——
+ * 所以一条写坏的记录会跟着 localStorage 一直显示下去，磁盘修好了、进程重启了都没用。
+ * 直接丢掉：它的正文本来就已经不可恢复。
+ */
+function readable(entry: BoardEntry): boolean {
+  return typeof entry?.text === "string" && !entry.text.includes(REPLACEMENT_CHAR);
+}
+
+function sanitize(entries: readonly BoardEntry[]): BoardEntry[] {
+  return entries.filter(readable).slice(-MAX_BOARD);
+}
 
 function storage(): Storage | null {
   try {
@@ -36,7 +53,7 @@ export function readBoardCache(sessionId: string): BoardCacheEntry | null {
     const parsed = JSON.parse(raw) as Partial<BoardCacheEntry>;
     if (!Array.isArray(parsed.entries)) return null;
     const entry: BoardCacheEntry = {
-      entries: parsed.entries.slice(-MAX_BOARD) as BoardEntry[],
+      entries: sanitize(parsed.entries as BoardEntry[]),
       head: typeof parsed.head === "number" ? parsed.head : 0,
     };
     cache.set(sessionId, entry);
@@ -47,10 +64,7 @@ export function readBoardCache(sessionId: string): BoardCacheEntry | null {
 }
 
 export function writeBoardCache(sessionId: string, entries: readonly BoardEntry[], head: number): void {
-  const entry: BoardCacheEntry = {
-    entries: entries.length > MAX_BOARD ? entries.slice(-MAX_BOARD) : [...entries],
-    head,
-  };
+  const entry: BoardCacheEntry = { entries: sanitize(entries), head };
   cache.set(sessionId, entry);
   try {
     storage()?.setItem(STORAGE_PREFIX + sessionId, JSON.stringify(entry));
@@ -67,7 +81,8 @@ export function clearBoardCache(): void {
     const keys: string[] = [];
     for (let index = 0; index < store.length; index += 1) {
       const key = store.key(index);
-      if (key?.startsWith(STORAGE_PREFIX)) keys.push(key);
+      /* 连上一版前缀一起清：旧键不认新的 STORAGE_PREFIX，不清就永远是垃圾。 */
+      if (key?.startsWith(STORAGE_PREFIX) || key?.startsWith("piforge.collab.board.")) keys.push(key);
     }
     for (const key of keys) store.removeItem(key);
   } catch {
