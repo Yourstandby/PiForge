@@ -12,14 +12,15 @@ import { translate, type Locale, type TranslationKey } from "./i18n/index.ts";
 export const ON_DEMAND_DOMAIN_OPTIONS = [
   { value: "shell", labelKey: "settings.onDemand.domain.shell" },
   { value: "browser", labelKey: "settings.onDemand.domain.browser" },
-  { value: "fleet", labelKey: "settings.onDemand.domain.fleet" },
-  { value: "orchestrator", labelKey: "settings.onDemand.domain.orchestrator" },
   { value: "memory", labelKey: "settings.onDemand.domain.memory" },
   { value: "plugin", labelKey: "settings.onDemand.domain.plugin" },
 ] as const satisfies ReadonlyArray<{ value: string; labelKey: TranslationKey }>;
 
-/** 实测按需为负收益的域：可以勾，但要提示。 */
-export const ON_DEMAND_NEGATIVE_HINT_DOMAINS = ["memory", "orchestrator"] as const;
+/**
+ * 实测按需为负收益的域：可以勾，但要提示。
+ * fleet / orchestrator 不在列表里 —— 它们是 `PINNED_RESIDENT_DOMAINS`，不可按需。
+ */
+export const ON_DEMAND_NEGATIVE_HINT_DOMAINS = ["memory"] as const;
 
 const SOURCE_KEY: Record<OnDemandSource, TranslationKey> = {
   env: "settings.onDemand.source.env",

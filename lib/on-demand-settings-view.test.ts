@@ -12,7 +12,7 @@ import { resolveOnDemandDomains, DEFAULT_ON_DEMAND_DOMAINS, ON_DEMAND_DOMAINS } 
 test("options cover exactly the multi-domain tool names", () => {
   assert.deepEqual(
     ON_DEMAND_DOMAIN_OPTIONS.map((option) => option.value),
-    ["shell", "browser", "fleet", "orchestrator", "memory", "plugin"]
+    ["shell", "browser", "memory", "plugin"]
   );
 });
 
@@ -37,12 +37,13 @@ test("env source disables the settings toggles", () => {
   assert.equal(isSettingsOverriddenByEnv("default"), false);
 });
 
-test("memory / orchestrator selection warns without blocking", () => {
+test("memory selection warns without blocking", () => {
   const warning = onDemandWarning(["shell", "memory"]);
   assert.ok(warning && warning.includes("memory"));
   assert.ok(warning && warning.includes("负收益"));
   assert.equal(onDemandWarning(["shell"]), null);
-  assert.ok(onDemandWarning(["orchestrator"]));
+  // 编排域已改为常驻，不再可选、也不再提示。
+  assert.equal(onDemandWarning(["orchestrator"]), null);
 });
 
 test("normalize keeps a stable option order and drops unknown names", () => {
@@ -71,7 +72,7 @@ test("resolver priority: env > settings > default", () => {
     domains: [],
     source: "env",
   });
-  // 1 = 兼容别名（memory + orchestrator）
+  // 1 = 兼容别名（memory；orchestrator 已改为常驻）
   assert.deepEqual(resolveOnDemandDomains({ env: { PIFORGE_ON_DEMAND_DOMAINS: "1" } }), {
     domains: [...ON_DEMAND_DOMAINS],
     source: "env",
