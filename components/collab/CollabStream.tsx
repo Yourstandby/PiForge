@@ -15,7 +15,12 @@
 import { useEffect, useRef } from "react";
 import type { BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
-import { avatarForId, type CollabStreamItem, type StreamGroup } from "@/lib/collab/model";
+import {
+  avatarForId,
+  boardItemShape,
+  type CollabStreamItem,
+  type StreamGroup,
+} from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
 
@@ -39,9 +44,6 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 };
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
-
-/** 记录行类 kind：与正文答复分开排版（设计稿 RecordLine）。 */
-const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
 
 /**
  * note 是带底色的语气块，不是正文行（设计稿 .note[data-tone]）。
@@ -72,14 +74,15 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
     );
   }
   const kind = item.boardKind ?? "note";
-  if (kind === "note") {
+  const shape = boardItemShape(item);
+  if (shape === "note") {
     return (
       <p className="note" data-tone={noteTone(item.tone)}>
         {item.text}
       </p>
     );
   }
-  if (RECORD_KINDS.has(kind)) {
+  if (shape === "record") {
     return (
       <div className="record">
         <span className="record-kind">{t(KIND_KEY[kind])}</span>

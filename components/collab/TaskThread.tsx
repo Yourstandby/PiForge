@@ -15,6 +15,7 @@ import type { BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
+  boardItemShape,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -123,13 +124,17 @@ function Block({ item }: { item: CollabStreamItem }) {
   }
 
   const kind = item.boardKind ?? "note";
+  /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
+  const shape = boardItemShape(item);
   /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
   const tone =
-    item.tone === "fail" || kind === "question"
-      ? "blocked"
-      : item.tone === "ok" || kind === "answer"
-        ? "ok"
-        : undefined;
+    shape !== "note"
+      ? undefined
+      : item.tone === "fail" || kind === "question"
+        ? "blocked"
+        : item.tone === "ok" || kind === "answer"
+          ? "ok"
+          : undefined;
 
   /* 黑板里带换行的 artifact 当作代码块画：文件名取 refs[0]，语言取扩展名。 */
   if (kind === "artifact" && item.text.includes("\n")) {
@@ -155,15 +160,26 @@ function Block({ item }: { item: CollabStreamItem }) {
     );
   }
 
+  if (shape === "note") {
+    return (
+      <p className="note" data-tone={tone}>
+        {item.text}
+      </p>
+    );
+  }
+
+  if (shape === "record") {
+    return (
+      <div className="record">
+        <span className="record-kind">{t(KIND_KEY[kind])}</span>
+        <span className="record-text">{item.text}</span>
+      </div>
+    );
+  }
+
   return (
     <>
-      {tone ? (
-        <p className="note" data-tone={tone}>
-          {item.text}
-        </p>
-      ) : (
-        <p className="msg-text">{item.text}</p>
-      )}
+      <p className="msg-text">{item.text}</p>
       {item.refs && item.refs.length > 0 && (
         <div className="record">
           {item.refs.slice(0, 5).map((ref) => (

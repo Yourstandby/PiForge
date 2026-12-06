@@ -257,6 +257,26 @@ export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
   note: "#6B7280",
 };
 
+/**
+ * 一条黑板记录该画成什么形状：语气块 / 记录行 / 正文。
+ *
+ * 设计稿里 note 永远是**一行短提示**（.note 是 11.5px 的浅色底块）。把整段答复塞进去
+ * 就变成一大块色块，越看越吵 —— 所以超长或带换行的 note 一律降级成正文 .msg-text。
+ * 这个判断必须只有一份，否则左栏流水和右栏线程里同一条记录会长成两个样子。
+ */
+export const NOTE_BLOCK_MAX_CHARS = 60;
+const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
+
+export type BoardItemShape = "note" | "record" | "text";
+
+export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text">): BoardItemShape {
+  const kind = item.boardKind ?? "note";
+  if (kind === "note") {
+    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
+  }
+  return RECORD_KINDS.has(kind) ? "record" : "text";
+}
+
 const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const FLEET_TERMINAL = new Set(["stopped", "crashed", "exited"]);
 
