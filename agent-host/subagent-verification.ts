@@ -31,6 +31,36 @@ const NEGATION_RE =
 const TEST_COMMAND_RE =
   /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|tests|vitest|jest|tsc|lint|typecheck|build)\b|\b(?:tsc|eslint|vitest|jest|pytest|go test|cargo test|dotnet test)\b/i;
 
+/**
+ * 只读 Agent 跑不了测试，它的"执行证据"只能是读到的东西。
+ *
+ * gate 的条件是「全部子 Agent 通过校验」，而 review/investigate 这类派活的产出
+ * 天然没有测试结果 —— 按测试证据判定的话它们永远 verified:false，gate 就永久红着，
+ * 人看到的是"卡在全部子 Agent 通过校验"，却没有任何一步能做。
+ * 所以：确实调用了只读工具、且报告里指到具体文件行号的，算作「已核对」，
+ * 理由写清楚是只读核对，不谎称跑过测试。
+ */
+const FILE_REF_RE = /(?:[\w.@-]+\/)*[\w.@-]+\.[cm]?[jt]sx?\b(?::\d+(?:-\d+)?)?/;
+
+function readOnlyChecked(
+  output: string,
+  toolCalls: SubagentVerificationInput["toolCalls"],
+  evidence: string[],
+  now: number,
+): SubagentVerification | null {
+  const reads = toolCalls.filter((call) => call.status === "ok" && EVIDENCE_TOOLS.has(call.name));
+  if (reads.length === 0) return null;
+  const cited = output.split(/\r?\n/).find((line) => !NEGATION_RE.test(line) && FILE_REF_RE.test(line));
+  if (!cited) return null;
+  pushUnique(evidence, `inspected: ${bounded(cited)}`);
+  return {
+    verified: true,
+    checkedAt: now,
+    reason: `只读核对：${reads.length} 次成功的读取调用，报告指到了具体文件（无测试证据可跑）`,
+    evidence,
+  };
+}
+
 const TEST_PATH_RE =
   /(?:^|[\s"'`(])(?:[\w.@-]+\/)*(?:__tests__|tests?|specs?)\/[\w./-]+|[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?/i;
 
@@ -130,6 +160,9 @@ export function checkSubagentVerification(
       evidence,
     };
   }
+  // 最后一道：没有任何测试/构建字样时，退回「只读核对」判定，不让 review 类派活卡死 gate。
+  const readOnly = readOnlyChecked(output, input.toolCalls, evidence, now);
+  if (readOnly) return readOnly;
   return {
     verified: false,
     checkedAt: now,
