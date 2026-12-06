@@ -382,7 +382,9 @@ function SurfaceLive({
   }, [board, agents, spawnRecruit]);
 
   return (
-    <div className="pf-collab relative h-full min-h-0">
+    /* 这一层是 flex 行里的一个 flex item：不给 flex-1 / w-full 时它按 max-content
+       撑开，两栏只占「内容想要多宽」那么宽，右边剩下的就是一片空白。 */
+    <div className="pf-collab relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       <div className="app" data-motion={motionMode}>
         <header className="top">
           <span className="brand">

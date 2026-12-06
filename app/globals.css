@@ -1757,6 +1757,9 @@ html[data-window-hidden="true"] *::after {
   --info-ink: #1B44A8; --info-bg: #EAF0FE;
 }
 .pf-collab .app {
+  /* 根是 flex 列（见 CollabSurface）：既给 100% 也给 flex:1，两种父级下都铺满。 */
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   display: grid;
   grid-template-rows: 46px minmax(0, 1fr);
