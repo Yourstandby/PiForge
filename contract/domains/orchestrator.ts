@@ -67,4 +67,9 @@ export interface OrchestratorSpawnInput {
   taskId?: string;
   /** 显式申请 `bash`。默认不给：命令执行没有路径围栏。 */
   allowBash?: boolean;
+  /**
+   * 本次 worker 的上下文预算（tokens）。缺省 = 按 normal 档（模型窗口 25%）。
+   * 只影响 worker 自己的收敛/停止判断，不影响项目级 tokenCap。
+   */
+  contextBudgetTokens?: number;
 }

@@ -26,6 +26,13 @@ export interface OrchestratorWorkerConfig {
    */
   allowBash?: boolean;
   /**
+   * 本次 worker 的上下文预算（tokens）。缺省 = 不设闸门（保持旧行为）。
+   *
+   * 分档决策留在 Host 侧（resolveWorkerBudget），worker 只负责执行两级判断，
+   * 免得同一个问题在两个进程里各有一套标准。
+   */
+  contextBudgetTokens?: number;
+  /**
    * 黑板接线：worker 进程自己写不了这块黑板（seq 只能有一个权威，见
    * board-transport.ts），所以它带着 Host 的会话 id 过来，所有读写都回传 Host。
    */

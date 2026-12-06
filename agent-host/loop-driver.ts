@@ -337,8 +337,12 @@ function tailOf(text: string, limit = 120): string {
 /**
  * 跑一个 loop 直到它停。
  *
- * 停下只有四种正当理由：complete / stalled / budget-exhausted / no-plan。
- * `max-ticks` 是安全阀——它一旦触发就说明决策机有环，属于 bug 而不是正常结局。
+ * 对外只有五种正当理由（与 desktop-loop-extension 的提示词一致）：
+ *   complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed。
+ * 另有 no-plan / plan-invalid / max-ticks 三个内部状态：
+ *   - no-plan、plan-invalid 是「还没开始」，不是跑完；
+ *   - max-ticks 是安全阀——触发就说明决策机有环，属于 bug 而不是正常结局，
+ *     所以不能并进 stalled，否则调度环会被伪装成「没进展」。
  */
 export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const planRoot = deps.planRoot ?? deps.cwd;
