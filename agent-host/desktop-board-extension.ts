@@ -14,6 +14,7 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
+import { dispatchSeatAgents } from "./board-dispatch.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
 import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
@@ -110,6 +111,18 @@ export function createDesktopBoardFactory(): ExtensionFactory {
         const board = getCollabBoard(getAgentDir(), scope.board);
         try {
           const result = await runBoardAction(board, scope, sessionId, params as BoardActionInput);
+          /**
+           * 派活兜底：写完板就判定一次要不要真的拉起席位子 Agent。
+           * 不 await —— 写板是热路径，spawn 要起一整套会话，不能卡住工具返回。
+           */
+          const posted = result.details.action === "post" ? result.details.entries[0] : undefined;
+          if (posted) {
+            void dispatchSeatAgents({
+              sessionId,
+              entry: posted,
+              cwd: typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : null,
+            }).catch(() => undefined);
+          }
           return {
             content: [{ type: "text" as const, text: result.text }],
             details: result.details,

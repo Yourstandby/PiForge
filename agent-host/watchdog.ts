@@ -278,6 +278,11 @@ export function registerWatchSession(sessionId: string, cwd?: string): void {
   ensureTimer();
 }
 
+/** 会话的工作目录：派活兜底要用它开子 Agent 的工作区。 */
+export function sessionCwdOf(sessionId: string): string | undefined {
+  return sessionCwd.get(sessionId);
+}
+
 export function forgetWatchSession(sessionId: string): void {
   if (!config.enabled || !sessionId) return;
   tracker.forgetSession(sessionId);

@@ -207,10 +207,12 @@ import {
   getTaskStatus,
   getWatchdogSnapshot,
   setWatchdogLocale,
+  sessionCwdOf,
   setWatchdogStallMs,
   stopWatchdogTimer,
 } from "./watchdog.ts";
 import { getSessionActivity, onSessionActivityChange } from "./session-activity.ts";
+import { dispatchSeatAgents } from "./board-dispatch.ts";
 import { isInterventionAction, shouldInterruptTool } from "./intervention.ts";
 
 import {
@@ -2220,6 +2222,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             text,
             ...(Array.isArray(params.refs) ? { refs: params.refs.map((ref) => String(ref)) } : {}),
           });
+          /**
+           * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
+           * 这条记录同样要真的拉起子 Agent，否则右栏只有一张"正在派活"的卡。
+           */
+          void dispatchSeatAgents({ sessionId, entry, cwd: sessionCwdOf(sessionId) ?? null }).catch(
+            () => undefined,
+          );
           result(state, frame.id, { entry, head: board.head });
         } catch (error) {
           fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
