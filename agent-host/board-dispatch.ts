@@ -30,7 +30,12 @@ export interface DispatchTarget {
  * 子 Agent（真的烧 token、真的改文件），比漏掉十条吵得多。
  */
 export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
-  if (entry.kind !== "task") return [];
+  /**
+   * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
+   * `@Coder …` 开头或带 `assign:<seat>` ref。所以这里只挡掉明确不是派活的类型，
+   * 不能写死 task —— 写死之后"人派活"这条路永远不触发。
+   */
+  if (entry.kind !== "task" && entry.kind !== "note") return [];
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {

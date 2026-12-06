@@ -1,7 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { dispatchSeatAgents, planSeatDispatch, resetBoardDispatchForTest } from "./board-dispatch.ts";
+
+/**
+ * 失败分支会往会话黑板写一条 note。测试必须把 agent 目录指到临时目录，
+ * 否则会写进本机真实的 ~/.pi/agent/collab —— 上一版就是这么在真实黑板上留下
+ * 两条 "QA 自动派活失败：boom" 的。
+ */
+const agentDir = mkdtempSync(join(tmpdir(), "pi-board-dispatch-"));
+process.env.PI_CODING_AGENT_DIR = agentDir;
+test.after(() => {
+  rmSync(agentDir, { recursive: true, force: true });
+});
 
 function entry(over: Partial<BoardEntry> = {}): BoardEntry {
   return {
@@ -29,9 +43,11 @@ test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () 
   assert.match(targets[0]!.task, /backpressure/);
 });
 
-test("没有结构化 assign 时退到 @seat 开头，非 task 记录一律不动", () => {
+test("人写的 note 也算派活：只认 @seat 开头，别的类型不动", () => {
   resetBoardDispatchForTest();
-  assert.deepEqual(planSeatDispatch(entry({ kind: "note", text: "@coder 改一下" })), []);
+  assert.equal(planSeatDispatch(entry({ kind: "note", text: "@coder 改一下" })).length, 1);
+  assert.deepEqual(planSeatDispatch(entry({ kind: "answer", text: "@coder 改一下" })), []);
+  assert.deepEqual(planSeatDispatch(entry({ kind: "grant", text: "@coder 改一下" })), []);
   const mentioned = planSeatDispatch(entry({ text: "@coder 改一下 drain()" }));
   assert.equal(mentioned.length, 1);
   assert.equal(mentioned[0]!.seat, "coder");
