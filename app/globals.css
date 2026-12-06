@@ -1981,6 +1981,8 @@ html[data-window-hidden="true"] *::after {
 }
 .pf-collab .term-cmd { font: 9.5px/1.3 "JetBrains Mono", monospace; color: var(--ink-2); }
 .pf-collab .term-exit { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+/* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
+.pf-collab .seg-count { margin-left: 4px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 4px; }
 .pf-collab .term-body { display: flex; flex-direction: column; padding: 6px 9px; }
 .pf-collab .tl { font-size: 10.5px; line-height: 1.72; white-space: pre-wrap; color: var(--ink-mut); }
 .pf-collab .tl[data-k="ok"] { color: #14663A; }

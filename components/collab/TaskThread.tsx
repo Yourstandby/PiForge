@@ -22,7 +22,7 @@ import {
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
-import { termLines } from "@/lib/collab/term";
+import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
@@ -73,7 +73,9 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   const { t } = useI18n();
 
   if (item.kind === "tool") {
-    const status = item.tone === "fail" ? "失败" : item.tone === "running" ? "运行中" : "通过";
+    /* 右上角是一行**摘要**（`2 failed · 5121ms`），不是一个形容词：
+       设计稿那块写的就是输出里的数字，读的人一眼知道差多少。 */
+    const status = termSummary(item.output ?? "", item.tone);
     /* 有结果摘录就画成终端块（设计稿的 .term）：命令 + 状态 + 有界输出。 */
     if (item.output) {
       return (
@@ -285,9 +287,14 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
-  const items = groups
-    .flatMap((group) => group.items)
-    .filter((item) => itemMatches(item, filter, blocked));
+  const allItems = groups.flatMap((group) => group.items);
+  const items = allItems.filter((item) => itemMatches(item, filter, blocked));
+  /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
+  const filterCounts: Record<FilterId, number> = {
+    all: allItems.length,
+    blocked: allItems.filter((item) => itemMatches(item, "blocked", blocked)).length,
+    pending: (pending ?? []).length,
+  };
 
   /**
    * 连续的同一作者工具调用收成一组（默认折叠）。
@@ -358,6 +365,9 @@ export function TaskThread({
               aria-pressed={filter === option.id}
             >
               {t(option.key)}
+              {option.id !== "all" && filterCounts[option.id] > 0 && (
+                <span className="seg-count">{filterCounts[option.id]}</span>
+              )}
             </button>
           ))}
         </div>

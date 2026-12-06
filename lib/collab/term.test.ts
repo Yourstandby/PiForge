@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyTermLine, termLines } from "./term.ts";
+import { classifyTermLine, termLines, termSummary } from "./term.ts";
 
 test("终端行按前缀分色：通过 / 失败 / 普通", () => {
   assert.equal(classifyTermLine("✓ 22 passed"), "ok");
@@ -8,6 +8,16 @@ test("终端行按前缀分色：通过 / 失败 / 普通", () => {
   assert.equal(classifyTermLine("   × drains under 512 concurrent writers 5121ms"), "bad");
   assert.equal(classifyTermLine("drains under 512 concurrent writers"), "dim");
   assert.equal(classifyTermLine(""), "dim");
+});
+
+test("termSummary 用输出里已有的数字做徽标", () => {
+  const out = ["✓ 22 passed", "X 2 failed  sync/batchWrite.test.ts", "× drains under 512 concurrent writers 5121ms"].join("\n");
+  assert.equal(termSummary(out, "fail"), "2 failed · 5121ms");
+  assert.equal(termSummary("✓ 22 passed", "ok"), "22 passed");
+  /* 取不到数字就退回语气词，不编造指标。 */
+  assert.equal(termSummary("done", "ok"), "通过");
+  assert.equal(termSummary("", "fail"), "失败");
+  assert.equal(termSummary("", "running"), "运行中");
 });
 
 test("termLines 只留前 N 行并截断超长行", () => {
