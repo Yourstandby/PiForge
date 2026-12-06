@@ -200,7 +200,12 @@ function NodeCard({
       {isDir && tasks.length > 0 && (
         <span className="dir-grid">
           {tasks.map((task) => (
-            <span className="dir-task" key={task.id} data-check={task.done ? "done" : "todo"}>
+            <span
+              className="dir-task"
+              key={task.id}
+              data-check={task.done ? "done" : "todo"}
+              data-dropped={task.dropped ? "true" : "false"}
+            >
               <i className="dir-glyph" data-state={task.done ? "done" : "todo"} aria-hidden="true" />
               <span className="dir-task-label">{task.label}</span>
             </span>

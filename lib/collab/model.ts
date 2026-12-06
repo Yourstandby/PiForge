@@ -135,6 +135,8 @@ export interface CollabTask {
   id: string;
   label: string;
   done: boolean;
+  /** 超时/放弃的任务：面板画删除线，而不是一直挂着一个永远不完成的待办。 */
+  dropped?: boolean;
 }
 
 export type CapKind = "skill" | "mcp";

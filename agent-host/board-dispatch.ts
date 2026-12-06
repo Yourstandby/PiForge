@@ -37,6 +37,17 @@ export interface DispatchTarget {
  * 从一条黑板记录里读出「该派谁」。拿不准就返回空 —— 认错一条会凭空拉起一个
  * 子 Agent（真的烧 token、真的改文件），比漏掉十条吵得多。
  */
+/**
+ * 「新一批派活」的起点：没有子 Agent 在跑、黑板尾部的记录也不再属于旧批次。
+ *
+ * 不按时间窗猜（人会停下来想很久），只看黑板自己有没有标记：一条以 `@席位`
+ * 开头、或带 `assign:<seat>` 的记录就是一轮新派活的入口。
+ */
+export function isNewBatchStart(entry: BoardEntry): boolean {
+  if (planSeatDispatch(entry).length === 0) return false;
+  return (entry.refs ?? []).every((ref) => !/^batch:/.test(ref));
+}
+
 export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
   /**
    * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
@@ -135,6 +146,28 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
       .filter((agent) => agent.parentSessionId === input.sessionId && agent.status === "running")
       .map((agent) => agent.name),
   );
+
+  /**
+   * 人开始新一批派活时收掉上一批的清单：
+   * 交付清单原来只认 `task:<id>` 声明、永不退场，于是"新任务开启"之后右栏还挂着
+   * 上一批的 4 个已交付行。这里写一条 `batch:<seq>` 的 task 记录当分代标记，
+   * 面板只渲染本代清单（见 lib/collab/model.ts 的 buildView）。
+   * 只在真派出去的这一条上写，且每个入口只写一次（靠 refs 判重）。
+   */
+  const batchRef = "batch:" + input.entry.seq;
+  if (isNewBatchStart(input.entry)) {
+    try {
+      getCollabBoard(getAgentDir(), input.sessionId).post({
+        author: { id: "agent:" + input.sessionId, name: "主 Agent", role: "parent" },
+        kind: "task",
+        text: "新一批派活",
+        summary: "新一批派活",
+        refs: [batchRef],
+      });
+    } catch {
+      /* 分代标记写不进去不该挡住派活本身 */
+    }
+  }
 
   const started: string[] = [];
   for (const target of targets) {
