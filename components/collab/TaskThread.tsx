@@ -32,6 +32,8 @@ import {
   toPendingAttachments,
   type PendingAttachment,
 } from "@/lib/collab/attachment";
+import { type DecisionChoice } from "@/lib/collab/decision";
+import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
@@ -69,6 +71,14 @@ const FILTERS = [
 ] as const;
 type FilterId = (typeof FILTERS)[number]["id"];
 
+/** 待批准席位的最小形状（RecruitBar 的 PendingRecruit 与它结构一致）。 */
+interface PendingRecruitRow {
+  id: string;
+  name: string;
+  task: string;
+  decision?: "pending" | "approved" | "rejected";
+}
+
 function clock(at: number): string {
   const date = new Date(at);
   return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
@@ -79,6 +89,14 @@ function itemMatches(item: CollabStreamItem, filter: FilterId, blockedAuthors: R
     return item.boardKind === "question" || blockedAuthors.has(item.authorId);
   }
   return true;
+}
+
+/**
+ * 流里的这一行是不是「还挂着那一条提问」。
+ * 流里的黑板行不带 seq（见 CollabStreamItem），所以按正文对齐：同一段文字就是同一条。
+ */
+function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
+  return item.kind === "board" && item.boardKind === "question" && item.text.trim() === question.trim();
 }
 
 function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string | null; sessionId?: string | null }) {
@@ -265,6 +283,10 @@ export function TaskThread({
   selectedId,
   blockedAuthors,
   onPick,
+  decision,
+  onDecide,
+  onApprovePending,
+  onRejectPending,
   notice,
   noticeTone = "info",
   noticeAction,
@@ -286,7 +308,17 @@ export function TaskThread({
   error: string | null;
   title?: string;
   summary?: string;
-  pending?: readonly { id: string; name: string; task: string; decision?: "pending" | "approved" | "rejected" }[];
+  pending?: readonly PendingRecruitRow[];
+  /**
+   * 还挂在板上的那个提问 + 抠出来的候选答案：命中它的那一行下面长出选项框。
+   * 传空就是不问人（板上一片安静）。
+   */
+  decision?: { question: string; choices: readonly DecisionChoice[] } | null;
+  /** 点了某个候选：按答复写回黑板（顺带唤醒主 Agent）。 */
+  onDecide?: (choice: DecisionChoice) => void;
+  /** 待批准席位就地批复：批准 = 派生，拒绝 = 只留结论。 */
+  onApprovePending?: (item: PendingRecruitRow) => void;
+  onRejectPending?: (item: PendingRecruitRow) => void;
   /** 看板 / 任务流里选中的 Agent：他的消息整行高亮（设计稿 .msg[data-target="true"]）。 */
   selectedId?: string | null;
   blockedAuthors?: readonly string[];
@@ -603,7 +635,17 @@ export function TaskThread({
                 </header>
                 <div className="msg-blocks">
                   {item ? (
-                    <Block item={item} cwd={cwd} sessionId={sessionId} />
+                    <>
+                      <Block item={item} cwd={cwd} sessionId={sessionId} />
+                      {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
+                      {decision && onDecide && isOpenQuestion(item, decision.question) && (
+                        <DecisionPrompt
+                          question={decision.question}
+                          choices={decision.choices}
+                          onDecide={onDecide}
+                        />
+                      )}
+                    </>
                   ) : tools.length === 1 ? (
                     <Block item={tools[0]!} cwd={cwd} sessionId={sessionId} />
                   ) : (
@@ -639,6 +681,20 @@ export function TaskThread({
                 </div>
                 <p className="rc-reason">{row.task}</p>
               </div>
+              {/* 待批准就地给两个按钮：批准/拒绝都能点，不用挪到右栏那排节点里找。 */}
+              {!row.decision && (onApprovePending || onRejectPending) && (
+                <DecisionPrompt
+                  question={row.task}
+                  choices={[
+                    { id: "approve", label: t("collab.recruit.approve") },
+                    { id: "reject", label: t("collab.recruit.reject") },
+                  ]}
+                  onDecide={(choice) => {
+                    if (choice.id === "approve") onApprovePending?.(row);
+                    else onRejectPending?.(row);
+                  }}
+                />
+              )}
             </span>
           </article>
         ))}
