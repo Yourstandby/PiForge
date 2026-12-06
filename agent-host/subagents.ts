@@ -557,6 +557,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   /**
    * 一开场就在父会话黑板上留一行：左栏是「谁在干活」的时间轴，只写结束那一条，
    * 人会以为整轮都是主 Agent 自己做的。正文压成一行，全文不上板 —— 过程看工具行。
+   *
+   * 声明顺序（踩过的坑，别再换）：先 claim（开场），**后** task（交付清单声明）。
+   * 反过来时，claim 的正文是任务书第 1 行（"你是协作面板的「Coder」席位…"），
+   * 黑板镜像那一侧会把它当成"这一轮的最终回答"去覆盖 task 行 —— 面板上就出现
+   * 「Coder · 你是协作面板的「Coder」席位（实现 · 改造）。」这种没有活的清单。
    */
   try {
     const board = getCollabBoard(getAgentDir(), input.parentSessionId);
@@ -577,7 +582,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       kind: "task",
       text: record.view.name + " · " + summarize(task, 32),
       summary: summarize(task, 32),
-      refs: [deliveryRef],
+      refs: [deliveryRef, ...(seat ? ["seat:" + seat.id] : [])],
     });
   } catch {
     /* 写板失败不影响子 Agent 启动 */

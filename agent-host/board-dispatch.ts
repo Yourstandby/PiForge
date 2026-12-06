@@ -15,7 +15,7 @@ import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
-import { listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
+import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
 const spawned = new Map<string, Set<string>>();
 /**
@@ -88,8 +88,12 @@ export interface BoardDispatchInput {
   sessionId: string;
   entry: BoardEntry;
   cwd: string | null;
+  /** 本会话黑板上已收口的交付 ref（`task:<id>`）：用来判断这个坐席是不是刚干完。 */
+  handledRefs?: ReadonlySet<string>;
+  /** 人点「解除阻塞」这类显式重跑：跳过"刚干完"的判重。 */
+  force?: boolean;
   /** 测试注入；缺省走真实 spawnSubagent。 */
-  spawn?: (input: SpawnSubagentInput) => Promise<unknown>;
+  spawn?: (input: Omit<SpawnSubagentInput, "seat">) => Promise<unknown>;
   /** 测试注入：环境变量（自动流转开关）。 */
   env?: Record<string, string | undefined>;
 }
@@ -135,7 +139,13 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   const started: string[] = [];
   for (const target of targets) {
     const key = input.entry.seq + ":" + target.seat;
+    /**
+     * 派过就不再派同一件事。同名在跑（running）只挡「同一句话派两次」；
+     * 这里额外用交付 ref 判重：上一轮已经收口过的活，同一席位再被别的原因
+     * 触发一次也不该重跑（重跑一次就是一次完整的模型 + 工具开销）。
+     */
     if (done.has(key) || running.has(target.name)) continue;
+    if (input.handledRefs?.has(deliveryRefFor(target.seat)) && !input.force) continue;
     done.add(key);
     try {
       const spawn = input.spawn ?? spawnSubagent;

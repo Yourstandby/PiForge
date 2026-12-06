@@ -38,12 +38,12 @@ test("只认 refs 里的裸词，正文提到 impl 不算", () => {
 
 test("席位自己的产出不再触发流转（防套娃）", () => {
   const fromSeat = entry({
-    author: { id: "seat:qa", name: "QA", role: "seat" },
+    author: { id: "seat:qa", name: "QA", role: "subagent" },
     refs: ["impl", "seat:qa"],
   });
   assert.equal(nextSeat({ entry: fromSeat, env: ON }), null);
   /* 作者带 seat:qa 但标签指向别的席位时同样不接：席位不是下一层的派活人。 */
-  assert.equal(nextSeat({ entry: entry({ author: { id: "seat:coder", name: "Coder", role: "seat" }, refs: ["impl"] }), env: ON }), null);
+  assert.equal(nextSeat({ entry: entry({ author: { id: "seat:coder", name: "Coder", role: "subagent" }, refs: ["impl"] }), env: ON }), null);
 });
 
 test("同时声明两个交接标签＝描述链路，不猜方向", () => {

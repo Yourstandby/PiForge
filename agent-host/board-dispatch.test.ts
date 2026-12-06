@@ -105,7 +105,7 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
     calls.push(input.name);
     return {};
   };
-  const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "" } });
+  const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   // 没开开关：一动不动
   assert.deepEqual(await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
   // 开了开关：自动叫醒 QA
@@ -120,7 +120,7 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
     seq: 22,
     text: "回归通过",
     refs: ["impl", "seat:qa"],
-    author: { id: "seat:qa", name: "QA", role: "seat" },
+    author: { id: "seat:qa", name: "QA", role: "subagent" },
   });
   assert.deepEqual(
     await dispatchSeatAgents({ sessionId: "auto", entry: fromSeat, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
@@ -130,7 +130,7 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
   // 跳到上限就不再自动派：接力链必须有终点
   resetBoardDispatchForTest();
   const chain = (seq: number) =>
-    entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "" } });
+    entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   for (let i = 0; i < 3; i += 1) {
     await dispatchSeatAgents({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
   }

@@ -28,7 +28,11 @@ export const INBOUND_SEAT: Readonly<Record<string, string>> = {
 export const MAX_FLOW_HOPS = 3;
 
 /** 让作者判断只认这两种：人不带 role，director 是 parent。 */
-const ROUTE_AUTHOR_ROLES: readonly string[] = ["", "parent"];
+/**
+ * 只有"派活方"的产出能接棒：人（user）、主 Agent（parent）、以及没写角色的老记录（""）。
+ * 席位自己（subagent / fleet / worker）写完不接 —— 那是套娃。
+ */
+const ROUTE_AUTHOR_ROLES: readonly string[] = ["", "parent", "user"];
 
 /**
  * 取这条记录声明的交接标签。
