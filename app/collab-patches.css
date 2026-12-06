@@ -146,7 +146,9 @@
   /* 版心跟着视口长，不是死在某个 ch 上：小屏仍是 66ch，1440 以后按 58vw 涨，
        上限 92ch（再宽一行就扫不回行首了）。 */
   .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 92ch); }
-  .pf-collab.pf-collab .msg-body { max-width: var(--pf-measure); }
+  /* 版心是「正文」的宽度：色面给 .msg-body 加了 8px 左右 padding，盒子要放宽 16px，
+     否则宽屏下拉到 1440 以后正文行宽会被纸面 padding 悄悄吃掉（窄屏那条 calc 同理）。 */
+  .pf-collab.pf-collab .msg-body { max-width: calc(var(--pf-measure) + 16px); }
   /* 头像列 28px + gap 10px + 一点余量：整条消息（头像和正文）一起居中，
        只居中正文会让头像孤零零挂在最左边。 */
   .pf-collab.pf-collab .stream .msg { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
