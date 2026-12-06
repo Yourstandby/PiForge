@@ -34,6 +34,7 @@ import {
 } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { pickActiveAgents } from "./ActivityBar";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -179,6 +180,8 @@ function SurfaceLive({
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
   );
   const byId: Record<string, CollabAgent> = {};
+  /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
+  const activeAgents = pickActiveAgents(view.agents, now);
   const avatarsById: Record<string, CollabAvatar> = {};
   for (const agent of agents) {
     byId[agent.id] = agent;
@@ -497,6 +500,11 @@ function SurfaceLive({
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
             avatars={avatarsById}
+            activeAgents={activeAgents}
+            now={now}
+            onStopAgent={(agentId) => {
+              void abortSession(agentId).then(() => setStuck(false));
+            }}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
             noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}

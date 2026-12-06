@@ -36,6 +36,7 @@ import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
+import { ActivityBar, type ActivityAgent } from "./ActivityBar";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -270,6 +271,9 @@ export function TaskThread({
   cwd,
   sessionId,
   avatars,
+  activeAgents,
+  now,
+  onStopAgent,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -294,6 +298,12 @@ export function TaskThread({
   avatars?: Readonly<Record<string, CollabAvatar>>;
   /** 点头像旁的名字：在任务流板上打开这个节点。 */
   onPick?: (agentId: string) => void;
+  /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
+  activeAgents?: readonly ActivityAgent[];
+  /** 秒表当前值，由调用方统一 1s 推进，避免每个组件各起一个定时器。 */
+  now?: number;
+  /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
+  onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
   noticeTone?: "info" | "error";
@@ -634,6 +644,14 @@ export function TaskThread({
         ))}
       </div>
 
+      {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
+      <ActivityBar
+        agents={activeAgents ?? []}
+        now={now ?? 0}
+        {...(onStopAgent ? { onStop: onStopAgent } : {})}
+        {...(onPick ? { onFocusAgent: onPick } : {})}
+      />
+
       <form
         className="composer"
         onSubmit={(event) => {
@@ -780,12 +798,18 @@ export function TaskThread({
               </span>
             )}
             <span className="composer-hint">{t("collab.composer.hint")}</span>
+            {/* Agent 在跑时发送按钮变成「插入引导」：不阻塞输入，人说话走 steer 而不是排一队。 */}
             <button
               type="submit"
               className="btn-send"
+              data-busy={activeAgents && activeAgents.length > 0 ? "true" : "false"}
               disabled={posting || attaching || committing || (text.trim().length === 0 && attachments.length === 0)}
             >
-              {posting ? t("collab.composer.sending") : t("collab.composer.send")}
+              {posting
+                ? t("collab.composer.sending")
+                : activeAgents && activeAgents.length > 0
+                  ? t("collab.composer.steer")
+                  : t("collab.composer.send")}
             </button>
           </div>
         </div>
