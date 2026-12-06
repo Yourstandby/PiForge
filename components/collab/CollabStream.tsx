@@ -5,16 +5,17 @@
  *
  * 黑板记录和工具调用合成一条时间线 —— 看的人关心的是"这件事什么时候发生"，
  * 不是"它属于哪个接口"。同一作者 2 分钟内的连续行并成一组，只画一个头像。
+ *
+ * 排版直接复用设计稿的类名（.stream / .msg / .msg-head / .msg-text / .note /
+ * .record / .tool，见 app/globals.css 与 components/collab/collab.css）：
+ * 之前这里用 Tailwind 重写了一遍同名字号，结果是「看起来像」但行高、头像尺寸、
+ * 分隔线、角色标签全和设计稿差一截 —— 右栏 TaskThread 用的是类名，于是左右两栏
+ * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。
  */
 import { useEffect, useRef } from "react";
 import type { BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
-import {
-  BOARD_KIND_COLOR,
-  avatarForId,
-  type CollabStreamItem,
-  type StreamGroup,
-} from "@/lib/collab/model";
+import { avatarForId, type CollabStreamItem, type StreamGroup } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
 
@@ -37,18 +38,20 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
   grant: "collab.kind.grant",
 };
 
-const TONE_COLOR = { ok: "#15803D", fail: "#B42318", running: "#1D4ED8", info: "#6B7280" } as const;
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
-/** 记录行类 kind：与正文答复分开排版（对齐 PiForge_UI/App.jsx:856 RecordLine）。 */
+/** 记录行类 kind：与正文答复分开排版（设计稿 RecordLine）。 */
 const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
 
-/** note 是语气块，不是正文行（对齐 App.jsx:2583-2585 .note 及其 tone 变体）。 */
-const NOTE_TONE = {
-  info: { background: "#F4F5F7", color: "#3F4757" },
-  ok: { background: "#EDF7F0", color: "#14663A", border: "1px solid #D8ECDF" },
-  blocked: { background: "#FDF3E7", color: "#8A4008", border: "1px solid #F3DFC6" },
-} as const;
+/**
+ * note 是带底色的语气块，不是正文行（设计稿 .note[data-tone]）。
+ * 没有 data-tone 时走默认灰底，所以 info 不写属性。
+ */
+function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined {
+  if (tone === "ok") return "ok";
+  if (tone === "fail") return "blocked";
+  return undefined;
+}
 
 function clock(at: number): string {
   const date = new Date(at);
@@ -59,37 +62,37 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
   const { t } = useI18n();
   if (item.kind === "tool") {
     return (
-      <p className="mt-0.5 flex items-baseline gap-1.5 font-mono text-[11px] leading-[1.7] text-[#3F4757]">
-        <span className="shrink-0" style={{ color: TONE_COLOR[item.tone] }}>
+      <div className="tool">
+        <span className="tool-glyph" aria-hidden="true">
           {TONE_MARK[item.tone]}
         </span>
-        <span className="shrink-0 text-[#0F1729]">{item.text}</span>
-        {item.detail && <span className="min-w-0 truncate text-[#8A93A3]">{item.detail}</span>}
-      </p>
+        <span className="tool-name">{item.text}</span>
+        {item.detail && <span className="tool-args">{item.detail}</span>}
+      </div>
     );
   }
   const kind = item.boardKind ?? "note";
-  // 正文答复与设计稿对齐（App.jsx:2519 .msg-text：12.6px / 1.68 / #3F4757），
-  // 不再在正文前内联 kind 徽章 —— 设计稿里正文行是干净的一段话。
-  const noteTone = item.tone === "ok" ? NOTE_TONE.ok : item.tone === "fail" ? NOTE_TONE.blocked : NOTE_TONE.info;
+  if (kind === "note") {
+    return (
+      <p className="note" data-tone={noteTone(item.tone)}>
+        {item.text}
+      </p>
+    );
+  }
+  if (RECORD_KINDS.has(kind)) {
+    return (
+      <div className="record">
+        <span className="record-kind">{t(KIND_KEY[kind])}</span>
+        <span className="record-text">{item.text}</span>
+      </div>
+    );
+  }
+  // answer / question：设计稿里正文就是干净的一行 .msg-text，没有内联徽章。
   return (
-    <div className="mt-1 first:mt-0.5">
-      {kind === "note" ? (
-        <p className="break-words rounded-[7px] px-[9px] py-1.5 text-[11.5px] leading-[1.6]" style={noteTone}>
-          {item.text}
-        </p>
-      ) : RECORD_KINDS.has(kind) ? (
-        <p className="flex items-baseline gap-1.5 break-words font-mono text-[9.5px] leading-[1.5]">
-          <span className="shrink-0 uppercase tracking-wide" style={{ color: BOARD_KIND_COLOR[kind] }}>
-            {t(KIND_KEY[kind])}
-          </span>
-          <span className="min-w-0 text-[#5A6272]">{item.text}</span>
-        </p>
-      ) : (
-        <p className="break-words text-[12.6px] leading-[1.68] text-[#3F4757]">{item.text}</p>
-      )}
+    <>
+      <p className="msg-text">{item.text}</p>
       {item.refs && item.refs.length > 0 && (
-        <ul className="mt-0.5 flex flex-wrap gap-1">
+        <ul className="mt-1 flex flex-wrap gap-1">
           {item.refs.slice(0, 4).map((ref) => (
             <li
               key={ref}
@@ -100,7 +103,7 @@ function ItemLine({ item }: { item: CollabStreamItem }) {
           ))}
         </ul>
       )}
-    </div>
+    </>
   );
 }
 
@@ -130,63 +133,55 @@ export function CollabStream({
 
   return (
     <section className="flex h-full min-w-0 flex-col">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-[#E8EAEE] px-3">
-        <h2 className="text-[11px] font-medium text-[#374151]">{t("collab.stream")}</h2>
-        <span className="font-mono text-[9px] text-[#9AA3B0]">{groups.length}</span>
+      <header className="stream-head">
+        <div className="stream-title-wrap">
+          <h2 className="stream-title">{t("collab.stream")}</h2>
+          <p className="stream-meta">{groups.length}</p>
+        </div>
         {error && (
-          <span className="ml-1 min-w-0 truncate text-[10px] text-[#B45309]">
+          <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF1E3" }}>
             {error === "channel" ? t("collab.channelLost") : t("collab.error", { error })}
           </span>
         )}
-        <button
-          type="button"
-          onClick={onToggleFollow}
-          aria-pressed={follow}
-          title={t("collab.followHint")}
-          className={`ml-auto h-5 shrink-0 rounded-[6px] px-1.5 text-[10px] leading-none transition-colors ${
-            follow
-              ? "bg-[#EEF0FE] text-[#4F46E5]"
-              : "text-[#8A93A3] hover:bg-[#F2F3F6] hover:text-[#4B5563]"
-          }`}
-        >
-          {follow ? t("collab.followOn") : t("collab.followOff")}
-        </button>
+        <div className="seg seg-xs">
+          <button type="button" aria-pressed={follow} onClick={onToggleFollow} title={t("collab.followHint")}>
+            {follow ? t("collab.followOn") : t("collab.followOff")}
+          </button>
+        </div>
       </header>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+      <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
         {groups.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
-            <p className="text-[12px] font-medium text-[#5A6272]">{t("collab.emptyStream")}</p>
-            <p className="text-[11px] leading-5 text-[#9AA3B0]">{t("collab.emptyStreamHint")}</p>
-          </div>
+          <p className="empty-note">
+            {t("collab.emptyStream")}
+            <br />
+            {t("collab.emptyStreamHint")}
+          </p>
         ) : (
-          <ul className="space-y-2.5">
-            {groups.map((group) => (
-              <li key={group.key} className="flex gap-2">
-                <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status="idle" size={20} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onSelectAgent(group.authorId)}
-                      className="max-w-[45%] truncate text-[11px] font-medium text-[#374151] hover:text-[#4F46E5] hover:underline"
-                    >
-                      {group.authorName}
-                    </button>
-                    <span className="shrink-0 rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
-                      {t(ROLE_KEY[group.role])}
-                    </span>
-                    <span className="ml-auto shrink-0 tabular-nums font-mono text-[9px] text-[#9AA3B0]">
-                      {clock(group.at)}
-                    </span>
-                  </div>
+          groups.map((group) => (
+            <article key={group.key} className="msg" data-target="false" data-agent={group.authorId}>
+              <AgentAvatar
+                id={group.authorId}
+                avatar={avatarForId(group.authorId)}
+                status="idle"
+                size={26}
+              />
+              <div className="msg-body">
+                <header className="msg-head">
+                  <button type="button" className="msg-name" onClick={() => onSelectAgent(group.authorId)}>
+                    {group.authorName}
+                  </button>
+                  <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
+                  <time className="msg-time">{clock(group.at)}</time>
+                </header>
+                <div className="msg-blocks">
                   {group.items.map((item) => (
                     <ItemLine key={item.id} item={item} />
                   ))}
                 </div>
-              </li>
-            ))}
-          </ul>
+              </div>
+            </article>
+          ))
         )}
       </div>
     </section>
