@@ -49,10 +49,11 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
   const message = buildDispatchMessage(entry);
   assert.match(message, /#7 \[task\] 把同步路径重构成批量写入/);
   assert.match(message, /refs=src\/sync\/a\.ts,src\/sync\/b\.ts/);
-  assert.match(message, /board 工具/);
+  assert.match(message, /board post/);
   assert.match(message, /spawn_agent/);
   // 主 Agent 必须知道默认席位各自带什么能力，以及怎么把活交给它们。
   assert.match(message, /Coder（实现 · 改造 · skill ts-refactor\/git-flow · MCP filesystem）/);
+  assert.match(message, /#7 \[task\]/);
   assert.match(message, /assign:<coder\|ui\|qa\|ops>/);
 });
 

@@ -25,6 +25,7 @@ import {
 } from "@/lib/collab/model";
 import { getMotionMode, setMotionMode, type MotionMode } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
+import { readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -112,6 +113,26 @@ function SurfaceLive({
   const [recalls, setRecalls] = useState<Record<string, number>>({});
   const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
   const [motionMode, setMotionModeState] = useState<MotionMode>(getMotionMode());
+  /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
+  const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
+
+  /**
+   * 协作模式统一用低思考：拆解与派活是"判断优先级"，不是深度推理。
+   * 进面板时压到 low，离开（切回单 Agent / 卸载）按进入前的档位恢复 —— 不偷改用户偏好。
+   */
+  useEffect(() => {
+    let previous: string | null = null;
+    let cancelled = false;
+    void (async () => {
+      previous = await readThinkingLevel(sessionId);
+      if (cancelled) return;
+      await setThinkingLevel(sessionId, "low");
+    })();
+    return () => {
+      cancelled = true;
+      if (previous && previous !== "low") void setThinkingLevel(sessionId, previous);
+    };
+  }, [sessionId]);
   /** 上一次派发过的 gate 阻塞项签名：同一组不再重复派发。 */
   const [lastGateFix, setLastGateFix] = useState<string | null>(null);
 
@@ -206,6 +227,7 @@ function SurfaceLive({
     setPosting(true);
     setPostError(null);
     void post(text, kind, undefined, { dispatch: true })
+      .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
       })
@@ -276,6 +298,14 @@ function SurfaceLive({
    * 席位派活：黑板上一出现 assign:<seat>（或 @seat），就把该席位真的拉起来干活。
    * 同名真实 Agent 已经在场时跳过 —— 它就是这个席位的接替者，不需要再拉一个。
    */
+  /** 板上出现了派发之后的记录（或被判失败），"拆解中"占位就撤掉。 */
+  useEffect(() => {
+    if (decomposeAnchor === null) return;
+    if (dispatchState.state === "error" || board.some((entry) => entry.seq > decomposeAnchor)) {
+      setDecomposeAnchor(null);
+    }
+  }, [board, decomposeAnchor, dispatchState.state]);
+
   const spawnedAssignments = useRef<Set<number>>(new Set());
   useEffect(() => {
     for (const entry of board) {
@@ -404,6 +434,7 @@ function SurfaceLive({
             onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
             live={live}
             onToggleLive={() => setLive((value) => !value)}
+            decomposing={decomposeAnchor !== null}
             tasks={tasks}
             caps={capsByAgent}
             recalls={recalls}

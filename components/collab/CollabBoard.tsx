@@ -344,6 +344,7 @@ export function CollabBoard({
   caps = {},
   recalls = {},
   released = {},
+  decomposing = false,
   recruit,
   drawer,
 }: {
@@ -367,6 +368,8 @@ export function CollabBoard({
   recalls?: Record<string, number>;
   /** 名额已释放的归档节点。 */
   released?: Record<string, boolean>;
+  /** 派发之后、第一条回复之前的"拆解中"占位。 */
+  decomposing?: boolean;
   /** 招募条：设计稿里它长在 board-body 的最上面。 */
   recruit?: React.ReactNode;
   /** 详情抽屉与它的遮罩：设计稿里它们挂在 .board 内，绝对定位相对板面。 */
@@ -544,6 +547,30 @@ export function CollabBoard({
                   />
                 </div>
               ))}
+              {decomposing && (
+                <div className="slot">
+                  <span className="tick" aria-hidden="true" />
+                  <span className="tap-label" aria-hidden="true">
+                    decompose
+                  </span>
+                  <div className="node" data-variant="worker" data-pending="true" data-selected="false" role="status">
+                    <span className="node-av" aria-hidden="true" />
+                    <span className="node-text">
+                      <span className="node-line">
+                        <span className="node-name">正在拆解…</span>
+                        <span className="node-chip">主 Agent</span>
+                      </span>
+                      <span className="node-log">读取黑板、拆分任务，稍等几秒</span>
+                    </span>
+                    <span className="node-meta">
+                      <span className="node-pct node-pct-none">—</span>
+                      <span className="node-status" style={{ color: "#1D4ED8" }}>
+                        Thinking
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

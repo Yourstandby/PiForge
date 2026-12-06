@@ -49,11 +49,9 @@ export function buildDispatchMessage(entry: BoardEntry): string {
     ].join("\n");
   }
   return [
-    "【协作黑板】人刚写了一条记录，需要你处理。",
-    "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
-    "默认席位（固定能力）：" + seatRoster() + "。",
-    "分派方式：要谁做，就在 board post 的 refs 里写 assign:<coder|ui|qa|ops>，面板会把该席位拉起来执行这条记录；更大的拆分再用 spawn_agent。",
-    "接下来：用 board 工具 read 取上下文；把任务拆成可并行的部分；每完成一步往 board post 一条记录。",
+    "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
+    "席位：" + seatRoster() + "。",
+    "派活：board post 的 refs 写 assign:<coder|ui|qa|ops>；更大拆分用 spawn_agent。拆完每步回写 board。",
   ].join("\n");
 }
 
@@ -111,6 +109,31 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
     return outcome;
   } catch {
     return "error";
+  }
+}
+
+/** 读当前思考档位（GET /api/agent/[id] 的 state.thinkingLevel），失败返回 null。 */
+export async function readThinkingLevel(sessionId: string): Promise<string | null> {
+  try {
+    return await withTimeout(async (signal) => {
+      const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), { cache: "no-store", signal });
+      const body = (await response.json().catch(() => ({}))) as {
+        state?: { thinkingLevel?: string };
+      };
+      return body.state?.thinkingLevel ?? null;
+    }, PROBE_TIMEOUT_MS);
+  } catch {
+    return null;
+  }
+}
+
+/** 切思考档位：拆解/派发这类"判断优先级"的轮次不需要深度思考。 */
+export async function setThinkingLevel(sessionId: string, level: string): Promise<boolean> {
+  try {
+    await postCommand(sessionId, { type: "set_thinking_level", level }, PROBE_TIMEOUT_MS);
+    return true;
+  } catch {
+    return false;
   }
 }
 
