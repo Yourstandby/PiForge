@@ -138,6 +138,7 @@ const metrics = {
   bodyFont: cs(".pf-collab", "font-family").split(",")[0],
   msgRailContent: pseudo(".pf-collab .msg", "content"),
   msgRailBg: pseudo(".pf-collab .msg", "background-color"),
+  msgRailOpacity: pseudo(".pf-collab .msg", "opacity"),
   msgRailWidth: pseudo(".pf-collab .msg", "width"),
   msgRailLeft: pseudo(".pf-collab .msg", "left"),
   msgRailTop: pseudo(".pf-collab .msg", "top"),

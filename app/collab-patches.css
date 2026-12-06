@@ -55,7 +55,9 @@
 .pf-collab.pf-collab .msg::before {
   content: ""; position: absolute;
   left: 41px; top: 30px; bottom: -1px; width: 1px;
-  background: var(--rail); opacity: .55;
+  /* 设计稿的轨道线就是 1px var(--rail) + var(--rail-o)=.85；上一版写 .55，
+     等效 #E4E7EC，1px 在白底上肉眼基本看不见 —— 「有规则但看不到线」。 */
+  background: var(--rail); opacity: var(--rail-o);
 }
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
 .pf-collab.pf-collab .msg[data-group="cont"]::before { top: -10px; }
