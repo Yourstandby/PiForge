@@ -6,34 +6,51 @@ import {
   MAX_DISCUSSION_TURNS,
   MAX_PARENT_REPORT_CHARS,
   REPORT_TRUNCATED_NOTICE,
+  SUBAGENT_CONTEXT_TOKENS_ENV,
   SUBAGENT_MAX_TURNS_ENV,
   buildSubagentFailureReport,
   checkContextBreaker,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
+  resolveSubagentContextBudget,
   resolveSubagentMaxTurns,
 } from "./agent-guards.ts";
 
+test("context budget is env-tunable and rejects junk values", () => {
+  assert.equal(resolveSubagentContextBudget({}).tokens, CONTEXT_BREAKER_TOKENS);
+  assert.equal(resolveSubagentContextBudget({ [SUBAGENT_CONTEXT_TOKENS_ENV]: "48000" }).tokens, 48_000);
+  for (const bad of ["", "0", "3999", "abc", "-1"]) {
+    const decision = resolveSubagentContextBudget({ [SUBAGENT_CONTEXT_TOKENS_ENV]: bad });
+    assert.equal(decision.tokens, CONTEXT_BREAKER_TOKENS, `非法值 ${JSON.stringify(bad)} 必须回落默认`);
+  }
+  assert.equal(
+    resolveSubagentContextBudget({ [SUBAGENT_CONTEXT_TOKENS_ENV]: "4000" }).tokens,
+    4_000,
+    "下限 4000 本身要放行",
+  );
+});
+
 test("the money valves use the documented thresholds", () => {
-  assert.equal(DEFAULT_SUBAGENT_MAX_TURNS, 6);
+  assert.equal(DEFAULT_SUBAGENT_MAX_TURNS, 12);
   // 轮数上限必须高于空转阈值（5），否则 progress-guard 永远轮不到生效。
   assert.ok(DEFAULT_SUBAGENT_MAX_TURNS > 5, "轮数上限必须高于 progress-guard 阈值");
   assert.equal(MAX_DISCUSSION_TURNS, DEFAULT_SUBAGENT_MAX_TURNS, "旧名必须跟着新默认值走");
-  assert.equal(CONTEXT_BREAKER_TOKENS, 10_000);
+  assert.equal(CONTEXT_BREAKER_TOKENS, 24_000);
   assert.ok(MAX_PARENT_REPORT_CHARS <= 2_000, "回给主 Agent 的摘要必须短");
 });
 
 test("turn budget allows exactly maxTurns rounds (off-by-one guard)", () => {
-  // 参数是「即将使用的那一轮的序号」（1 起），所以 1..6 全放行，第 7 轮才拦。
-  for (const turn of [1, 2, 3, 4, 5, 6]) {
+  // 参数是「即将使用的那一轮的序号」（1 起）：1..maxTurns 全放行，maxTurns+1 才拦。
+  const cap = DEFAULT_SUBAGENT_MAX_TURNS;
+  for (let turn = 1; turn <= cap; turn += 1) {
     assert.equal(checkTurnBudget(turn).allowed, true, `第 ${turn} 轮必须放行`);
   }
-  const seventh = checkTurnBudget(7);
-  assert.equal(seventh.allowed, false);
-  assert.equal(seventh.maxTurns, 6);
-  assert.match(seventh.reason ?? "", /6 轮对话上限/);
-  assert.match(seventh.reason ?? "", /新建一个子 Agent/);
+  const overflow = checkTurnBudget(cap + 1);
+  assert.equal(overflow.allowed, false);
+  assert.equal(overflow.maxTurns, cap);
+  assert.match(overflow.reason ?? "", new RegExp(`${cap} 轮对话上限`));
+  assert.match(overflow.reason ?? "", /新建一个子 Agent/);
 });
 
 test("turn budget honours an explicit cap and treats null as unlimited (fleet)", () => {
@@ -128,10 +145,10 @@ test("ok:false report names the trip, the turn count and the last effective acti
   assert.match(fleet, /turns: 7\/无硬上限/);
 });
 
-test("context breaker trips above 10k tokens and stays quiet when usage is unknown", () => {
-  assert.equal(checkContextBreaker(9_999).breached, false);
-  assert.equal(checkContextBreaker(10_000).breached, false);
-  const breach = checkContextBreaker(10_001);
+test("context breaker trips above the budget and stays quiet when usage is unknown", () => {
+  assert.equal(checkContextBreaker(23_999).breached, false);
+  assert.equal(checkContextBreaker(24_000).breached, false);
+  const breach = checkContextBreaker(24_001);
   assert.equal(breach.breached, true);
   assert.equal(breach.limit, CONTEXT_BREAKER_TOKENS);
   assert.match(breach.reason ?? "", /熔断阈值/);

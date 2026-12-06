@@ -243,8 +243,9 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     const target = join(env.dir, "note.txt");
     writeFileSync(target, "hello");
     const faux = await registerFaux("subagent-turn-cap", []);
+    // 上限 +2：够跑满上限再多一轮，确保是「轮数阀」而不是「响应耗尽」在起作用。
     faux.setResponses(
-      Array.from({ length: 8 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
+      Array.from({ length: 14 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
     );
     const result = await spawnSubagent({
       name: "turn-capped",
@@ -257,9 +258,9 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     });
     assert.equal(result.ok, false, "轮数上限必须走 ok:false");
     assert.match(result.text, /status: need_help/);
-    // off-by-one 已修：旧行为第 3 轮就被杀，新行为至少跑满 7 轮才拦（上限 6）。
-    const used = Number(/turns: (\d+)\/6/.exec(result.text)?.[1] ?? "0");
-    assert.ok(used >= 7, `应至少跑 7 轮才触发上限，实际 ${used} 轮（旧行为是 3）`);
+    // off-by-one 已修：跑满上限才拦（上限 12 → 至少 13 轮）。
+    const used = Number(/turns: (\d+)\/(\d+)/.exec(result.text)?.[1] ?? "0");
+    assert.ok(used >= 13, `应至少跑 13 轮才触发上限，实际 ${used} 轮`);
     assert.match(result.text, /last_action: read/);
     assert.match(result.text, /herdr_spawn/);
     assert.match(result.text, /拆成 2–3 个更小的子任务/);

@@ -32,6 +32,7 @@ import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
+  resolveSubagentContextBudget,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
@@ -529,7 +530,12 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
           : record.contextTokens;
         record.contextTokens = contextTokens ?? null;
-        const breach = checkContextBreaker(record.contextTokens, input.contextBudgetTokens);
+        // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
+        // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
+        const breach = checkContextBreaker(
+          record.contextTokens,
+          input.contextBudgetTokens ?? resolveSubagentContextBudget().tokens,
+        );
         if (breach.breached) {
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
