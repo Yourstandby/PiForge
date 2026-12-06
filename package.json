@@ -91,6 +91,7 @@
     "build:agent-host": "node scripts/build-agent-host.mjs",
     "build:rust-core": "cargo build --release --offline --target-dir rust-core/target --manifest-path rust-core/Cargo.toml",
     "prune:standalone": "node scripts/prune-standalone-modules.mjs .next/standalone",
+    "visual:collab": "node scripts/visual-collab.mjs",
     "test:rust-core": "cargo test --offline --manifest-path rust-core/Cargo.toml",
     "bundle:agent-host": "node scripts/bundle-agent-host.mjs",
     "bench:startup": "python bench/startup_stats.py",
