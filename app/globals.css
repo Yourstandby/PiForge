@@ -1831,6 +1831,27 @@ html[data-window-hidden="true"] *::after {
   overflow: hidden;
 }
 
+/* ---------- 宽屏自适应 ----------
+   55fr/45fr 是按比例分，窗口一大两栏一起膨胀：右栏是树形卡片，超过 ~560px
+   只是把卡片横着拉长；左栏正文有 66ch 上限，多出来的宽度全变成右边一条白。
+   所以宽屏要做两件事 —— 右栏封顶，余量给左栏；左栏正文按版心居中。 */
+@media (min-width: 1440px) {
+  .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px); }
+  /* 头像列 28px + gap 10px + 一点余量：整条消息（头像和正文）一起居中，
+     只居中正文会让头像孤零零挂在最左边。 */
+  .pf-collab .stream .msg { max-width: calc(66ch + 46px); margin-inline: auto; }
+  /* 输入框跟着版心收，否则宽屏下它会横贯整列、和上面居中的正文错开。 */
+  .pf-collab .composer-box { max-width: calc(66ch + 46px); margin-inline: auto; }
+}
+
+@media (min-width: 1800px) {
+  .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 34%, 600px); }
+  /* 超宽屏再放一点行宽：66ch 在大屏上偏窄，74ch 仍在一行 8~10 个词的舒适区。 */
+  .pf-collab .msg-body { max-width: 74ch; }
+  .pf-collab .stream .msg,
+  .pf-collab .composer-box { max-width: calc(74ch + 46px); }
+}
+
 /* ---------- chat ---------- */
 .pf-collab .chat {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
