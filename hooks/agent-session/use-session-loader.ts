@@ -112,7 +112,8 @@ export function useSessionLoader(isNew: boolean) {
           setMessages(head.context.messages);
           setEntryIds(head.context.entryIds ?? []);
           setError(null);
-          if (showLoading) setLoading(false);
+          /* 内容已经上屏就撤掉「加载会话…」遮罩：不能等全量解析完，否则首屏白等。 */
+          setLoading(false);
         }
       }
       const d = await fetchSession(sid, includeState) as SessionData & { agentState?: LoadedAgentState } | null;
