@@ -525,6 +525,12 @@ export interface CollabViewInput {
   streamLimit?: number;
   /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
   team?: boolean;
+  /**
+   * Host 推送「这个会话有活进程」。主 Agent 不在子 Agent 名单里，光靠
+   * aggregateStatus(children) 永远算不出 working —— 左栏在滚字、右栏还挂着
+   * Idle，两栏就断了联动。这里把主 Agent 的真实活跃态接进来。
+   */
+  parentWorking?: boolean;
 }
 
 export function buildView(input: CollabViewInput): CollabView {
@@ -646,7 +652,13 @@ export function buildView(input: CollabViewInput): CollabView {
     seat: "parent",
     parentId: null,
     depth: 0,
-    status: aggregateStatus(children),
+    /* blocked 优先：子 Agent 卡住时，主 Agent 也标阻塞（这也是 gate 的证据）。 */
+    status:
+      children.some((child) => child.status === "blocked")
+        ? "blocked"
+        : input.parentWorking === true
+          ? "working"
+          : aggregateStatus(children),
     state: "active",
     task: "",
     startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),

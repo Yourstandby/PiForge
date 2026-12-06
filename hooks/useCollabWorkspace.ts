@@ -191,12 +191,16 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     void warmSession(sessionId).catch(() => undefined);
   }, [sessionId, paused]);
 
-  /** 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。 */
+  /**
+   * 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。
+   * 主 Agent 也算：否则它跑着的时候右栏 Director 的时间与状态都冻住。
+   */
   const running = useMemo(
     () =>
+      agentRunning ||
       subagents.some((agent) => agent.status === "running") ||
       fleet.some((agent) => agent.status === "running" || agent.status === "starting"),
-    [subagents, fleet],
+    [agentRunning, subagents, fleet],
   );
   useEffect(() => {
     if (!running) return;
@@ -286,8 +290,9 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         fleet,
         board,
         team: true,
+        parentWorking: agentRunning,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

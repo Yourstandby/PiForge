@@ -98,7 +98,8 @@ function NodeCard({
       : agent.inbound
         ? "→ " + agent.inbound
         : "";
-  const time = formatDuration((agent.endedAt ?? now) - agent.startedAt);
+  /* 没有子 Agent 时主管的 startedAt 是 0：照旧算会印出一个五十多年的时长。 */
+  const time = agent.startedAt > 0 ? formatDuration((agent.endedAt ?? now) - agent.startedAt) : "";
   /**
    * 角色行。默认席位没有 role 时会退化成任务文本（"等待分配任务"），
    * 而下面那行 node-log 也印任务 —— 同一句话连印两遍，读起来像渲染坏了。
@@ -193,7 +194,7 @@ function NodeCard({
       {hop && (
         <span className="hop">
           {hop}
-          <span className="hop-time">{time}</span>
+          {time ? <span className="hop-time">{time}</span> : null}
         </span>
       )}
       {isDir && tasks.length > 0 && (
@@ -408,6 +409,11 @@ export function CollabBoard({
   const archived = real.filter((agent) => agent.state === "archived");
   /** 设计稿的 board-sub 阈值：失败工具或未校验就算超阈值。 */
   const over = view.stats.failedTools > 0 || view.counts.unverified > 0;
+  /**
+   * 板头的 active 要把主 Agent 算进去：他只存在于 view.agents[0]，不进 children
+   * 的 counts.active。左栏在滚字、板头却写 0 active，看起来就像两栏没接上。
+   */
+  const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
   const [hovered, setHovered] = useState<string | null>(null);
   const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
@@ -506,7 +512,7 @@ export function CollabBoard({
         <div className="board-title-wrap">
           <h2 className="board-title">Task Flow</h2>
           <p className="board-meta">
-            {view.agents.length} nodes · {view.counts.active} active
+            {view.agents.length} nodes · {activeNow} active
             {archived.length > 0 ? " · " + archived.length + " 归队" : ""}
           </p>
           <p className="board-sub" data-over={over ? "true" : "false"}>

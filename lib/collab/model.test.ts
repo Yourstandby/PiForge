@@ -92,6 +92,24 @@ test("状态与归档：运行中带工具是 working，完成未校验是 block
   );
 });
 
+test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉", () => {
+  const idle = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(idle.agents[0]!.status, "idle");
+
+  const running = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [], parentWorking: true });
+  assert.equal(running.agents[0]!.status, "working");
+
+  // 子 Agent 卡住是更强的信号：活跃态不能把它盖成一片绿。
+  const blocked = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "x", name: "X", status: "failed", endedAt: 5_000 })],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.equal(blocked.agents[0]!.status, "blocked");
+});
+
 test("gate：没有子 Agent 时 verify 视为通过（空集不阻塞）", () => {
   const view = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
   assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
