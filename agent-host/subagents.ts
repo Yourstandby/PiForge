@@ -26,6 +26,7 @@ import type {
   SubagentView,
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
+import { getCollabBoard } from "./collab-board.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
@@ -634,6 +635,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       output: record.view.output,
       toolCalls: record.view.toolCalls,
     });
+    /**
+     * 结论写回父会话的黑板：面板左栏"每个子 Agent 回话"靠的就是这条记录。
+     * 不写的话，左栏只剩工具调用行，看不到它到底得出了什么结论。
+     */
+    try {
+      const summary = (finalText || record.view.output || record.view.error || (ok ? "(no text output)" : "执行失败，无输出"))
+        .trim()
+        .slice(0, 4_000);
+      if (summary) {
+        getCollabBoard(getAgentDir(), input.parentSessionId).post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: ok ? "answer" : "note",
+          text: summary,
+          refs: ["subagent:" + record.view.id],
+        });
+      }
+    } catch {
+      /* 黑板写失败不影响子 Agent 的结论与回传 */
+    }
     notify({ type: "subagent_finished", agent: snapshotView(record), timestamp: Date.now() });
   }
 
