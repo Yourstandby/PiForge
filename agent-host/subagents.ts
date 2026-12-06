@@ -105,7 +105,14 @@ export function pushThought(record: { view: { thoughts?: SubagentThoughtView[] }
 
 
 const MAX_RUNNING = 4;
+/** 同时存在的完整明细上限（非驻留）。超过后最早的那些先瘦身成摘要。 */
 const MAX_FINISHED = 20;
+/** 摘要上限：瘦身后的记录再按摘要保留这么多条，之后才真正从内存删。 */
+const MAX_SUMMARIES = 200;
+/** 驻留观察上限：只有明确要留的才算，仍然封顶，避免又变成无界增长。 */
+const MAX_RESIDENT = 8;
+/** 瘦身后保留的输出字符数。 */
+const RECLAIM_OUTPUT_CHARS = 4_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const SUBAGENT_TIMEOUT_MS = 15 * 60_000;
 /**
@@ -218,14 +225,101 @@ export async function stopAllSubagents(): Promise<void> {
   }
 }
 
+/**
+ * 收尾回收。
+ *
+ * 两条路分开走，因为「看得见」和「占内存」不是一回事：
+ *  - **驻留观察**（resident，或还有人没读过的）保留完整明细，但数量封顶。
+ *  - 其余终态记录先在原地压成摘要（reclaimed），明细放掉；再从摘要里淘汰最老的。
+ *
+ * 直接 records.delete 会让面板上那一条凭空消失 —— 人刚派出去的活跑完了却查不到结论，
+ * 比内存涨一点难受得多。所以回收的第一动作是瘦身，不是消失。
+ */
 function pruneFinished(): void {
   const finished = [...records.values()]
     .filter((record) => record.view.status !== "running")
     .sort((a, b) => (a.view.endedAt ?? 0) - (b.view.endedAt ?? 0));
-  while (finished.length > MAX_FINISHED) {
-    const oldest = finished.shift();
+
+  const kept = finished.filter((record) => record.view.resident);
+  const plain = finished.filter((record) => !record.view.resident);
+
+  /* 驻留的也不许无限攒：超过上限后最老的自动失去驻留资格。 */
+  while (kept.length > MAX_RESIDENT) {
+    const oldest = kept.shift();
+    if (oldest) oldest.view.resident = false;
+  }
+
+  /* 非驻留的：先放明细（输出/工具/思考/用量），留下能解释「它做过什么」的最小摘要。 */
+  let trimmed = 0;
+  for (const record of plain) {
+    if (trimmed >= MAX_FINISHED) break;
+    const wasReclaimed = record.view.reclaimed === true;
+    trimRecord(record);
+    if (!wasReclaimed) trimmed += 1;
+  }
+
+  /* 摘要也按上限淘汰：这时才真的从 Map 里删。 */
+  const summaries = plain.filter((record) => record.view.reclaimed !== true);
+  while (summaries.length > MAX_SUMMARIES) {
+    const oldest = summaries.shift();
     if (oldest) records.delete(oldest.view.id);
   }
+}
+
+/**
+ * 放掉明细，留摘要。
+ *
+ * 保留 output/error/verification 的**结论**（人要看的就这些），
+ * 丢掉的是可以重新跑一遍得到的或已经没人会读的：逐条工具调用、思考正文、实时输出尾巴。
+ */
+function trimRecord(record: SubagentRecord): void {
+  const view = record.view;
+  if (view.reclaimed) return;
+  view.reclaimed = true;
+  /* 输出留头尾各一段：结论通常在最前面，失败原因通常在最后面。 */
+  view.output = clipMiddle(view.output, RECLAIM_OUTPUT_CHARS);
+  view.toolCalls = [];
+  view.thoughts = undefined;
+  record.lastAssistantText = "";
+  /* 会话已经 dispose 过；这里再确认一次，防止异常路径漏掉。 */
+  try {
+    record.session?.dispose();
+  } catch {
+    /* already gone */
+  }
+  record.session = null;
+}
+
+/** 保留首尾，中间用一行省略号接上：结论在前，报错在后。 */
+function clipMiddle(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  const head = Math.floor(budget * 0.6);
+  const tail = budget - head;
+  return text.slice(0, head) + "\n…（回收时截断 " + (text.length - budget) + " 字）…\n" + text.slice(-tail);
+}
+
+/**
+ * 释放一条记录的运行期资源。终态记录调它即可回收；运行中的记录拒绝（返回 false），
+ * 免得把还在跑的会话关掉。
+ */
+export function reclaimSubagent(id: string): boolean {
+  const record = records.get(id);
+  if (!record || record.view.status === "running") return false;
+  trimRecord(record);
+  notify();
+  return true;
+}
+
+/** 标记驻留观察：父 Agent 或人明确要留着这一位才用的，只有它能挡住回收。 */
+export function setSubagentResident(id: string, resident: boolean): boolean {
+  const record = records.get(id);
+  if (!record) return false;
+  record.view.resident = resident;
+  if (!resident && record.view.status !== "running" && record.view.reclaimed) {
+    /* 解除驻留且已瘦身：没什么可做的，下次 prune 会淘汰它。 */
+  }
+  notify();
+  return true;
 }
 
 function runningCount(): number {

@@ -9,7 +9,9 @@ import {
   SubagentError,
   listSubagents,
   onSubagentsChange,
+  reclaimSubagent,
   resetSubagentsForTest,
+  setSubagentResident,
   spawnSubagent,
   stopAllSubagents,
   stopSubagent,
@@ -103,6 +105,103 @@ test("spawnSubagent runs an isolated child and returns its final answer", { time
     } finally {
       off();
     }
+  } finally {
+    await env.cleanup();
+  }
+});
+
+/**
+ * 回收：收尾后明细必须放得掉，而且不能放成"记录消失" —— 面板上那一条要还在，
+ * 只是工具明细/思考正文已经没人要读了。
+ */
+test("reclaimSubagent trims a finished record but keeps its conclusion", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-fixture-reclaim", [
+      "Done: changed src/index.ts and the build passes.",
+    ]);
+    const result = await spawnSubagent({
+      name: "reclaimer",
+      task: "Make a change and report.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    assert.equal(result.ok, true, result.error);
+    const id = result.agent.id;
+
+    const before = listSubagents().find((agent) => agent.id === id);
+    assert.ok(before);
+    assert.equal(before.reclaimed, undefined);
+
+    assert.equal(reclaimSubagent(id), true);
+
+    const after = listSubagents().find((agent) => agent.id === id);
+    assert.ok(after, "回收不能把记录从列表里抹掉");
+    assert.equal(after.reclaimed, true);
+    assert.deepEqual(after.toolCalls, [], "回收后不再留逐条工具调用");
+    assert.equal(after.thoughts, undefined);
+    /* 结论必须还在：人要读的就这一句。 */
+    assert.match(after.output, /build passes|Done/);
+    assert.equal(after.error, before.error);
+
+    /* 再回收一次是幂等的，不该抛。 */
+    assert.equal(reclaimSubagent(id), true);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("reclaimSubagent refuses a running record", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    /* faux 没有预设响应 → 会话挂住，正好停在运行中。 */
+    const faux = await registerFaux("subagent-fixture-reclaim-running", []);
+    const pending = spawnSubagent({
+      name: "still-running",
+      task: "Never finishes on its own.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    /* 等到它真的进 running 再试回收。 */
+    for (let i = 0; i < 200; i += 1) {
+      const running = listSubagents().find((agent) => agent.name === "still-running");
+      if (running?.status === "running") {
+        assert.equal(reclaimSubagent(running.id), false, "运行中的不能被回收");
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await stopAllSubagents();
+    await pending.catch(() => undefined);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("resident records are marked so pruning can spare them", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-fixture-resident", ["resident answer"]);
+    const result = await spawnSubagent({
+      name: "watched",
+      task: "Stay observable.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    assert.equal(result.ok, true, result.error);
+    const id = result.agent.id;
+
+    assert.equal(setSubagentResident(id, true), true);
+    assert.equal(listSubagents().find((agent) => agent.id === id)?.resident, true);
+
+    assert.equal(setSubagentResident(id, false), true);
+    assert.equal(listSubagents().find((agent) => agent.id === id)?.resident, false);
+
+    /* 不存在的 id 不报错、返回 false —— 面板传的可能是已经淘汰的旧 id。 */
+    assert.equal(setSubagentResident("no-such-agent", true), false);
   } finally {
     await env.cleanup();
   }

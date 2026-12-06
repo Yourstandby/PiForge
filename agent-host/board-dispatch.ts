@@ -44,8 +44,22 @@ export interface DispatchTarget {
  * 开头、或带 `assign:<seat>` 的记录就是一轮新派活的入口。
  */
 export function isNewBatchStart(entry: BoardEntry): boolean {
+  /* 机器生成的催办（gate 的「解除阻塞」）不算新批次：它没有具体活，只是提醒。 */
+  if (isGateNudge(entry)) return false;
   if (planSeatDispatch(entry).length === 0) return false;
   return (entry.refs ?? []).every((ref) => !/^batch:/.test(ref));
+}
+
+/**
+ * gate 的自动催办（"gate 还阻塞在这些条件上，请补齐：…"）。
+ *
+ * 这类记录的正文是机器拼的，里头虽然带着席位名单，但不是派活 —— 之前把它当成
+ * 任务派了出去，一口气拉了 3 个 Coder（黑板 #42~#48）。识别它就一句话：
+ * 带 `gate-fix` ref（见 collab-board 的解除阻塞）或正文以 gate 催办开头。
+ */
+export function isGateNudge(entry: BoardEntry): boolean {
+  if ((entry.refs ?? []).some((ref) => ref.trim() === "gate-fix")) return true;
+  return /^gate (还)?阻塞|^Gate is still blocked/i.test(entry.text.trim());
 }
 
 export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
@@ -57,6 +71,7 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
    * 而认不认得出派活本来就不看类型、只看 assign/mention。
    */
   if (entry.kind === "artifact" || entry.kind === "claim" || entry.kind === "grant") return [];
+  if (isGateNudge(entry)) return [];
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {

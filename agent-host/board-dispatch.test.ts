@@ -7,6 +7,7 @@ import type { BoardEntry } from "../contract/domains/board.ts";
 import {
   MAX_FLOW_HOPS,
   dispatchSeatAgents,
+  isNewBatchStart,
   flowHopsFor,
   planSeatDispatch,
   resetBoardDispatchForTest,
@@ -47,6 +48,17 @@ test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () 
   );
   assert.deepEqual(targets.map((target) => target.seat), ["coder"]);
   assert.match(targets[0]!.task, /backpressure/);
+});
+
+test("gate 的自动催办不是派活，也不会另起一批", () => {
+  resetBoardDispatchForTest();
+  const nudge = entry({
+    text: "gate 还阻塞在这些条件上，请补齐： 全部子 Agent 通过校验\n席位：Coder（实现 · 改造）；QA（回归）",
+  });
+  assert.deepEqual(planSeatDispatch(nudge), []);
+  assert.equal(isNewBatchStart(nudge), false);
+  assert.deepEqual(planSeatDispatch(entry({ text: "Gate is still blocked — please close: deliver" })), []);
+  assert.equal(isNewBatchStart(entry({ text: "@coder 实现 backpressure" })), true);
 });
 
 test("人写的 note 也算派活：@seat 开头或句中点名，artifact/claim/grant 不动", () => {

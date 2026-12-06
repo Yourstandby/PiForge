@@ -137,6 +137,8 @@ import { probeDevEnvironment } from "./dev-tools.ts";
 import {
   listSubagents,
   onSubagentsChange,
+  reclaimSubagent,
+  setSubagentResident,
   stopAllSubagents,
   stopSubagent,
   spawnSubagent,
@@ -2154,6 +2156,30 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           return;
         }
         result(state, frame.id, { ok: stopSubagent(id) });
+        return;
+      }
+      /**
+       * 回收一条已收尾子 Agent 的明细。面板关掉抽屉、或人在显式要求回收时调。
+       * 运行中的会被拒绝（ok:false）—— 回收不能变成"杀掉正在干活的"。
+       */
+      case "subagents.reclaim": {
+        const id = readString(params, "id");
+        if (!id) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
+          return;
+        }
+        result(state, frame.id, { ok: reclaimSubagent(id) });
+        return;
+      }
+      /** 驻留观察：只有标了 resident 的记录不受自动淘汰。 */
+      case "subagents.resident": {
+        const id = readString(params, "id");
+        if (!id) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
+          return;
+        }
+        const resident = params.resident !== false;
+        result(state, frame.id, { ok: setSubagentResident(id, resident) });
         return;
       }
       /**

@@ -74,6 +74,13 @@ export interface SubagentView {
   error?: string;
   /** Present after the child finishes; absent while running. */
   verification?: SubagentVerification;
+  /**
+   * 驻留观察：父 Agent 明确要求保留这一位（例如还要追问、或人在面板上钉住）。
+   * 只有它为 true 的记录才不受 MAX_FINISHED 淘汰；其余收尾后一律可以回收。
+   */
+  resident?: boolean;
+  /** 收尾后记录已被回收：只剩这一条摘要，明细（输出/工具/思考）已经放掉。 */
+  reclaimed?: boolean;
 }
 
 /** Lifecycle frames carried on the `subagents` topic (alongside the snapshot). */

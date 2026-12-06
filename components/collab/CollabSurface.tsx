@@ -258,7 +258,12 @@ function SurfaceLive({
     if (lastGateFix === key) return;
     setLastGateFix(key);
     const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
-    send(t("collab.gate.fixPrefix") + " " + items, "task");
+    /**
+     * 发 note 而不是 task：这是机器生成的催办，不是人派的活。
+     * 以前写 task 时，面板会把它当成一条带活的任务记录，子 Agent 读到"gate 还阻塞在
+     * 这些条件上"就照着去干活，派活兜底也跟着拉了一批 Coder（见黑板 #42~#48）。
+     */
+    send(t("collab.gate.fixPrefix") + " " + items, "note");
   };
   const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
 
