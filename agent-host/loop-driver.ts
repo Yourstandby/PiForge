@@ -23,6 +23,7 @@ import {
   recordFailure,
   recordUsage,
   rearmForCapability,
+  reopenForGoto,
   retryModeFor,
   saveProjectPlan,
   splitNode,
@@ -40,7 +41,10 @@ import {
   type CapabilityContract,
   type CapabilityGap,
 } from "./capability-contract.ts";
-import { checkArtifacts, loadArtifactSpecs } from "./artifact-gate.ts";
+import { checkArtifacts, loadArtifactSpecs, type ArtifactSpec } from "./artifact-gate.ts";
+import { pendingApprovals, pendingApprovalTaskIds, requestApproval, requiresHumanApproval, wasApproved } from "./approval-gate.ts";
+import { loadGotoRule } from "./contract-extras.ts";
+import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
 import {
   appendFeedback,
   consumePendingFeedback,
@@ -56,6 +60,8 @@ import { applyVerifyOutcome, runVerify, type CommandRunner, type VerifyRunResult
 
 /** 一次派活的结果。verify 不在这里判定 —— worker 说干完了不算数。 */
 export interface DispatchResult {
+  /** worker 的收工一句话。有它就写进知识线，给后面的任务省一轮探索。 */
+  report?: string;
   /** worker 有没有正常交接（不是"活干对了"）。 */
   ok: boolean;
   /** 本轮 token 消耗：Q6 定的计量表，算在任务头上。 */
@@ -85,6 +91,8 @@ export interface DispatchContext {
    * 派活方必须把它原样放进任务文本 —— 少了它，重派就是再抽一次卡。
    */
   feedback?: readonly string[];
+  /** 本项目已完成任务的结论（只读事实），已渲染成段落。 */
+  knowledge?: readonly string[];
 }
 
 export interface SplitRequest {
@@ -158,6 +166,10 @@ export type LoopEvent =
     }
   // integration-verify-failed 不是 tick 的决定，而是合流后闸门的结论，但它和
   // 其他"为什么停下"一样要出现在同一份事件流里。
+  // 人审门挂起：不是死锁，是在等人。人批复后重跑 runLoop 就接上了。
+  | { type: "awaiting-approval"; taskId: string; reason: string; artifact: string }
+  // 回退重做：任务级换来的 goto_stage。
+  | { type: "goto"; taskId: string; target: string; depth: number; reason: string; reopened: readonly string[] }
   | { type: "stop"; decision: TickDecision["kind"] | "integration-verify-failed"; detail: string };
 
 export type VerifyCommandsResult =
@@ -175,6 +187,7 @@ export interface LoopRunResult {
     | "budget-exhausted"
     | "no-plan"
     | "plan-invalid"
+    | "awaiting-approval"
     | "max-ticks";
   /** 停下时给人和给主脑看的一句话。 */
   detail: string;
@@ -399,6 +412,8 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
     return true;
   };
 
+  /** 同一次 run 里每个任务回退过几次。跨 run 不累计：新一次 run 是新的判断窗口。 */
+  const gotoDepth = new Map<string, number>();
   const failuresByTask = new Map<string, FailureNote[]>();
   const rememberFailure = (taskId: string, note: FailureNote): void => {
     const list = failuresByTask.get(taskId) ?? [];
@@ -425,7 +440,11 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   plan = save(plan);
 
   for (let tick = 1; tick <= maxTicks; tick += 1) {
-    const decision = decideTick({ plan, maxParallel: deps.maxParallel });
+    const decision = decideTick({
+      plan,
+      maxParallel: deps.maxParallel,
+      pendingApprovals: pendingApprovalTaskIds(deps.cwd),
+    });
 
     if (decision.kind === "complete") {
       const barrier = await runIntegrationVerify(plan, deps);
@@ -465,6 +484,24 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         ticks: tick,
         outcome: "budget-exhausted",
         detail: `预算耗尽：${decision.tokensUsed}/${decision.tokenCap} tokens`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "awaiting-approval") {
+      const pending = pendingApprovals(deps.cwd).find((item) => item.taskId === decision.taskId);
+      emit({
+        type: "awaiting-approval",
+        taskId: decision.taskId,
+        reason: pending?.reason ?? "等你看产物",
+        artifact: pending?.artifact ?? "",
+      });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "awaiting-approval",
+        detail: `等你批 ${decision.taskId}：${pending?.reason ?? "看产物"}（批复后重跑 loop_run 即可续上）`,
         events,
         summary: summarizePlan(plan),
       };
@@ -576,11 +613,13 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       const attemptNow = Math.max(1, current.attempt);
       // 反馈账本只在派活时读一次，派出去就标已喂：重复喂等于让 worker 围着同一句话转圈。
       const feedback = renderFeedback(pendingFeedback(deps.cwd, taskId));
+      const knowledge = renderKnowledge(loadKnowledge(deps.cwd));
       const dispatched = await deps.dispatch(current, {
         retryMode,
         failures: failuresByTask.get(taskId) ?? [],
         capabilities: capabilitiesOf(taskId),
         ...(feedback.length > 0 ? { feedback } : {}),
+        ...(knowledge.length > 0 ? { knowledge } : {}),
       });
       if (feedback.length > 0) consumePendingFeedback(deps.cwd, taskId);
       plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
@@ -619,9 +658,11 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
        */
       let finalVerdict = verdict;
       let rearmed = false;
+      // 提到外层：人审门挂起时要拿产物清单写进待批请求。
+      let specList: readonly ArtifactSpec[] = [];
       if (verdict.ok) {
         const specs = loadArtifactSpecs(deps.cwd, taskId);
-        const specList = specs.ok ? specs.specs : [];
+        specList = specs.ok ? specs.specs : [];
         const artifacts = specs.ok
           ? checkArtifacts(deps.cwd, specList)
           : { ok: false as const, problems: [specs.reason], fingerprint: "artifact:contract" };
@@ -662,6 +703,29 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       }
 
       if (!rearmed) {
+        /**
+         * 人审门：活已经干完、机器也绿了，但契约要求有人看一眼。
+         * 不动 verified —— 没批就不算完成；把节点放回 pending 再挂个待批请求，
+         * 下一个 tick 会因为 pendingApprovals 停下来等人。
+         */
+        if (finalVerdict.ok && !wasApproved(deps.cwd, taskId) && requiresHumanApproval(deps.cwd, taskId)) {
+          const artifact = specList.map((spec) => spec.path).join(", ");
+          const requested = requestApproval(deps.cwd, {
+            taskId,
+            reason: "机器验收已通过，等你看产物确认",
+            artifact,
+          });
+          const pending = requested.pending.find((item) => item.taskId === taskId);
+          emit({
+            type: "awaiting-approval",
+            taskId,
+            reason: pending?.reason ?? "等你看产物",
+            artifact,
+          });
+          plan = save(rearmForCapability(plan, taskId));
+          continue;
+        }
+
         if (!finalVerdict.ok) {
           rememberFailure(taskId, {
             attempt: attemptNow,
@@ -672,7 +736,22 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           // 绿了就把旧失败清掉：留着只会让下一轮的上下文被早已修好的噪声占满。
           failuresByTask.delete(taskId);
         }
-        plan = save(applyVerifyOutcome(plan, taskId, finalVerdict).plan);
+        const applied = applyVerifyOutcome(plan, taskId, finalVerdict);
+        plan = save(applied.plan);
+        // 通过 = 产生一条可复用的事实。失败不写：错的结论比没有结论更贵。
+        if (applied.blocked === false && finalVerdict.ok) {
+          appendKnowledge(deps.cwd, {
+            taskId,
+            attempt: attemptNow,
+            commands: commands.commands,
+            summary: summarizeCompletion({
+              taskId,
+              attempt: attemptNow,
+              commands: commands.commands,
+              report: dispatched.report ?? null,
+            }),
+          });
+        }
         emit({
           type: "verify",
           taskId,
@@ -686,6 +765,30 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
          */
         if (!finalVerdict.ok && tryRepairCapability(taskId, outputTailOf(verdict.outcomes) || finalVerdict.fingerprint)) {
           plan = save(rearmForCapability(plan, taskId));
+        }
+
+        /**
+         * 回退（goto 的任务级等价物）：契约说"这条活过不去就回到某个任务重做"。
+         * 只在真的 blocked 时触发 —— 还能重派的时候回退，等于拿重做掩盖一个能修的小错。
+         */
+        if (applied.blocked) {
+          const rule = loadGotoRule(deps.cwd, taskId);
+          const depth = (gotoDepth.get(taskId) ?? 0) + 1;
+          if (rule && depth <= rule.maxDepth) {
+            const back = reopenForGoto(plan, rule.target);
+            if (back.found) {
+              gotoDepth.set(taskId, depth);
+              plan = save(back.plan);
+              emit({
+                type: "goto",
+                taskId,
+                target: rule.target,
+                depth,
+                reason: applied.reason ?? finalVerdict.fingerprint,
+                reopened: back.reopened,
+              });
+            }
+          }
         }
       }
     }

@@ -116,6 +116,7 @@ export function createLoopDispatch(
       wipBranch,
       splitFrom: node.splitFrom,
       ...(context.feedback && context.feedback.length > 0 ? { feedback: context.feedback } : {}),
+      ...(context.knowledge && context.knowledge.length > 0 ? { knowledge: context.knowledge } : {}),
       ...(deps.tailChars === undefined ? {} : { maxTailChars: deps.tailChars }),
     });
 

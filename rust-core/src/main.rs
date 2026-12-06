@@ -120,6 +120,22 @@ fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "artifact_audit",
+            "description": "收工前自检：按声明检查产物是否存在、大小够不够、内容里有没有必须出现的片段。判据由 loop 的产物闸门权威执行，这里只是让 worker 先说清自己缺什么。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string", "description": "仓库根目录，默认当前工作目录" },
+                    "artifacts": {
+                        "type": "array",
+                        "description": "产物声明：字符串路径，或 { path, minBytes, mustContain }",
+                        "items": { "type": ["string", "object"] }
+                    }
+                },
+                "required": ["artifacts"]
+            }
+        }),
+        json!({
             "name": "diff_digest",
             "description": "把一段 git 改动压成有上限的摘要（每文件增删行数 + 少量新增行样本），用来给评审/审计看 diff，而不是把整个 patch 塞进上下文。",
             "inputSchema": {
@@ -163,6 +179,7 @@ fn call_tool(params: &Value) -> Result<Value, String> {
         "dir_stats" => dir_stats(&args)?,
         "session_search" => session_search(&args)?,
         "diff_digest" => diff_digest(&args)?,
+        "artifact_audit" => artifact_audit(&args)?,
         other => return Err(format!("未知工具：{other}")),
     };
     let mut result = body;
@@ -278,6 +295,77 @@ fn diff_digest(args: &Value) -> Result<Value, String> {
         "totalAdded": total_added,
         "totalRemoved": total_removed,
         "files": digests,
+    }))
+}
+
+/// 单次最多扫这么多字节：产物内容检查只需要看开头，读全文件会把审计变成一次 IO 事故。
+const MAX_ARTIFACT_SCAN_BYTES: usize = 512 * 1024;
+
+fn artifact_audit(args: &Value) -> Result<Value, String> {
+    let root = root_of(args);
+    let specs = args
+        .get("artifacts")
+        .and_then(Value::as_array)
+        .ok_or("artifacts 必须是数组")?;
+    let mut problems: Vec<String> = Vec::new();
+    for spec in specs {
+        let (path, min_bytes, needles) = match spec {
+            Value::String(value) => (value.trim().to_string(), None, Vec::new()),
+            Value::Object(object) => {
+                let path = object.get("path").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let min_bytes = object.get("minBytes").and_then(Value::as_u64);
+                let needles = object
+                    .get("mustContain")
+                    .map(|value| match value {
+                        Value::String(text) => vec![text.clone()],
+                        Value::Array(items) => items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect(),
+                        _ => Vec::new(),
+                    })
+                    .unwrap_or_default();
+                (path, min_bytes, needles)
+            }
+            _ => return Err("artifacts 的每一项必须是字符串或对象".into()),
+        };
+        if path.is_empty() || path.starts_with('/') || path.contains("..") || path.contains(':') {
+            return Err(format!("产物路径不合法：{path}"));
+        }
+        let file = root.join(&path);
+        if !file.exists() {
+            problems.push(format!("缺失 {path}"));
+            continue;
+        }
+        let size = std::fs::metadata(&file).map(|meta| meta.len()).unwrap_or(0);
+        if file.is_dir() {
+            problems.push(format!("是目录 {path}"));
+            continue;
+        }
+        if let Some(min) = min_bytes {
+            if size < min {
+                problems.push(format!("太小 {path}（{size} < {min} 字节）"));
+                continue;
+            }
+        }
+        if needles.is_empty() {
+            continue;
+        }
+        let content = std::fs::read(&file)
+            .map(|bytes| String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_ARTIFACT_SCAN_BYTES)]).to_string())
+            .unwrap_or_default();
+        for needle in needles {
+            if !content.contains(&needle) {
+                problems.push(format!("内容缺 \"{needle}\" 于 {path}"));
+            }
+        }
+    }
+    let mut kinds: Vec<String> = problems
+        .iter()
+        .map(|problem| problem.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    kinds.sort();
+    Ok(json!({
+        "ok": problems.is_empty(),
+        "problems": problems,
+        "fingerprint": if problems.is_empty() { "artifact:ok".to_string() } else { format!("artifact:{}", kinds.join("|")) },
     }))
 }
 
@@ -723,6 +811,37 @@ mod digest_tests {
         let samples = added_samples(&patch, 2);
         assert_eq!(samples.len(), 2);
         assert_eq!(samples[0].chars().count(), MAX_SAMPLE_LINE_CHARS);
+    }
+
+    #[test]
+    fn 产物自检分别报缺失_太小_内容不符() {
+        let dir = std::env::temp_dir().join(format!("piforge-audit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs")).expect("mkdir");
+        std::fs::write(dir.join("docs/readme.md"), "npm run dev\n").expect("write");
+
+        let report = artifact_audit(&json!({
+            "root": dir.to_string_lossy(),
+            "artifacts": ["docs/none.md", { "path": "docs/readme.md", "minBytes": 999 }, { "path": "docs/readme.md", "mustContain": ["启动说明"] }]
+        }))
+        .expect("audit");
+        assert_eq!(report["ok"], false);
+        let problems = report["problems"].as_array().expect("problems");
+        assert_eq!(problems.len(), 3);
+        assert!(report["fingerprint"].as_str().unwrap().starts_with("artifact:"));
+
+        let good = artifact_audit(&json!({
+            "root": dir.to_string_lossy(),
+            "artifacts": [{ "path": "docs/readme.md", "minBytes": 3, "mustContain": ["npm run dev"] }]
+        }))
+        .expect("audit");
+        assert_eq!(good["ok"], true);
+        assert_eq!(good["fingerprint"], "artifact:ok");
+
+        let traversal = artifact_audit(&json!({ "root": dir.to_string_lossy(), "artifacts": ["../escape"] }));
+        assert!(traversal.is_err(), "越界路径必须拒绝");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

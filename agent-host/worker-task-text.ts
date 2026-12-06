@@ -44,6 +44,8 @@ export interface WorkerTaskTextInput {
    * 与 failures 分开：失败是"机器说红"，反馈是"有人说要改什么"。
    */
   feedback?: readonly string[];
+  /** 本项目已经完成的任务结论（只读事实）。别写成"要改什么"，那是 feedback 的活。 */
+  knowledge?: readonly string[];
   /** 机器验收用的命令。写进文本是为了让模型知道自己在跟谁对齐，不是让它改。 */
   verifyCommands?: readonly string[];
   /** 换脑时旧进度的取证分支：`wip/<taskId>/attempt-N`。 */
@@ -136,6 +138,12 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
   if (feedback.length > 0) {
     lines.push("");
     lines.push(...feedback);
+  }
+
+  const knowledge = (input.knowledge ?? []).filter((line) => line.trim().length > 0);
+  if (knowledge.length > 0) {
+    lines.push("");
+    lines.push(...knowledge);
   }
 
   const commands = (input.verifyCommands ?? []).filter((command) => command.trim().length > 0);

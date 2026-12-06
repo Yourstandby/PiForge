@@ -12,8 +12,14 @@
  * 后它只进名字目录，约 15 tokens。
  */
 import { Type } from "typebox";
+import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
-import { loadProjectPlan } from "./project-plan.ts";
+import { loadProjectPlan, markVerified, rearmForCapability, saveProjectPlan } from "./project-plan.ts";
+import { decideApproval } from "./approval-gate.ts";
+import { appendFeedback } from "./feedback-ledger.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { resolveBoardScope } from "./board-scope.ts";
+import { loopEventToBoard } from "./loop-board.ts";
 import { runFakeLoop, summarizePlan as summarizePlanCounts, type FakeLoopResult } from "./loop-tick.ts";
 import { runLoop, type LoopRunResult } from "./loop-driver.ts";
 import { createIntegrationVerify, createOrchestratorDispatch } from "./loop-runtime.ts";
@@ -24,14 +30,62 @@ export const PLAN_CREATE_TOOL_NAME = "plan_create";
 
 export const LOOP_RUN_TOOL_NAME = "loop_run";
 
+export const LOOP_APPROVE_TOOL_NAME = "loop_approve";
+
+export const LOOP_REJECT_TOOL_NAME = "loop_reject";
+
 /** 与输出风格同一注入机制（promptGuidelines 是提示词稳定尾段，前缀缓存不抖）。 */
 export const LOOP_GUIDELINES: readonly string[] = [
   "## 自动 loop（loop_run 工具）",
   "- 只有在用户明确要求「自动跑完整个项目」时才用；默认先 dryRun: true 看一眼调度 trace。",
   "- 真跑（dryRun: false）会起真 worker 改文件，并合流到 integration/<projectId> 分支——不碰当前分支。",
-  "- 停下来只有四种正当理由：complete / stalled / budget-exhausted / integration-verify-failed；后三种都要人接手。",
+  "- 停下来只有五种正当理由：complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed。",
+  "- awaiting-approval = 有任务等人看产物：用 loop_approve 批准，或 loop_reject 带上要改什么（然后重跑 loop_run 续上）。",
   "- 不要用它替代普通对话式协作：三五个文件的活直接干，比开 loop 快。",
 ];
+
+const ApprovalParams = Type.Object({
+  taskId: Type.String({ description: "挂起等待批复的任务 id" }),
+  feedback: Type.Optional(Type.String({ description: "打回时必须写：要改什么（会进反馈账本）" })),
+});
+
+/**
+ * 批复 → 计划状态迁移。
+ * 批准 = 人代替机器做最后一道验收（markVerified），打回 = 重新武装 + 意见进账本。
+ * 两条路都必须先清掉待批请求，否则下一次 tick 又会在同一道门停下。
+ */
+function decideAndApply(
+  cwd: string,
+  taskId: string,
+  decision: "approve" | "reject",
+  feedback?: string,
+): { content: { type: "text"; text: string }[]; details: Record<string, unknown> } {
+  const loaded = loadProjectPlan(cwd);
+  if (!loaded || !loaded.ok) {
+    return { content: textOf("没有可用的计划：先 plan_create，或修好 .pi/project.json。"), details: { kind: "loop-approve", ok: false, error: "E_NO_PLAN" } };
+  }
+  if (!loaded.plan.nodes.some((node) => node.taskId === taskId)) {
+    return { content: textOf("计划里没有这个任务：" + taskId), details: { kind: "loop-approve", ok: false, error: "E_NO_TASK" } };
+  }
+  const decided = decideApproval(cwd, taskId, decision, feedback);
+  if (!decided.ok) {
+    return { content: textOf(decided.reason), details: { kind: "loop-approve", ok: false, error: "E_REJECT_REASON" } };
+  }
+  if (decision === "approve") {
+    saveProjectPlan(cwd, markVerified(loaded.plan, taskId));
+    return {
+      content: textOf("已批准 " + taskId + "，标记为完成。" + (decided.wasPending ? "" : "（当时没有挂起请求，按提前批复处理）")),
+      details: { kind: "loop-approve", ok: true, taskId, decision },
+    };
+  }
+  const text = (feedback ?? "").trim();
+  appendFeedback(cwd, taskId, { source: "human", text });
+  saveProjectPlan(cwd, rearmForCapability(loaded.plan, taskId));
+  return {
+    content: textOf("已打回 " + taskId + "：" + text + "\n下次 loop_run 会带着这条意见重派（不扣 attempt）。"),
+    details: { kind: "loop-approve", ok: true, taskId, decision },
+  };
+}
 
 const LoopParams = Type.Object({
   dryRun: Type.Optional(
@@ -198,10 +252,27 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           };
         }
 
+        // 事件流同时投到协作黑板：人是在看板上接手 loop 的，不是去翻 JSON。
+        const sessionId = ctx.sessionManager.getSessionId();
+        const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
         const result = await runLoop({
           cwd: ctx.cwd,
           dispatch: createOrchestratorDispatch(dispatchOptions),
           integrationVerify: createIntegrationVerify(dispatchOptions),
+          onEvent: (event) => {
+            const line = loopEventToBoard(event);
+            if (!line) return;
+            try {
+              board.post({
+                author: { id: "loop", name: "自动 loop", role: "worker" },
+                kind: line.kind,
+                text: line.text,
+                ...(line.refs ? { refs: line.refs } : {}),
+              });
+            } catch {
+              // 黑板只是观测面：写不进去不能反过来影响调度。
+            }
+          },
           ...(params.maxTicks === undefined ? {} : { maxTicks: params.maxTicks }),
           ...(params.maxParallel === undefined ? {} : { maxParallel: params.maxParallel }),
           ...(params.splitEnabled === undefined ? {} : { splitEnabled: params.splitEnabled }),
@@ -217,6 +288,34 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           ),
           details: { kind: "loop", ok: result.outcome === "complete", ...summary },
         };
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_APPROVE_TOOL_NAME,
+      label: "批准任务",
+      description: "人审门：批准一个挂起的任务，把它标记为完成（产物你已经看过了）。",
+      parameters: ApprovalParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        return decideAndApply(ctx.cwd, params.taskId, "approve", undefined);
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_REJECT_TOOL_NAME,
+      label: "打回任务",
+      description: "人审门：打回一个挂起的任务，必须写清要改什么；意见会进反馈账本，下次派活带上。",
+      parameters: ApprovalParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        if (!params.feedback || !params.feedback.trim()) {
+          return {
+            content: textOf("打回必须写 feedback：没有理由的打回等于让 worker 再猜一次。"),
+            details: { kind: "loop-approve", ok: false, error: "E_FEEDBACK_REQUIRED" },
+          };
+        }
+        return decideAndApply(ctx.cwd, params.taskId, "reject", params.feedback);
       },
     });
 
