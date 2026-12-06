@@ -325,11 +325,15 @@
    渐变用透明混色而不是混白：data-target 那层 #F3F4FF 依旧能透出来。 */
 .pf-collab.pf-collab .msg {
   --speaker: var(--pf-hue, var(--accent));
+  /* 底色只留一层「纸感」：11%→4% 的旧值整行铺下来像色块，压到 5%→1.5%。 */
   background-image: linear-gradient(
     96deg,
-    color-mix(in oklab, var(--speaker) 11%, transparent),
-    color-mix(in oklab, var(--speaker) 4%, transparent)
+    color-mix(in oklab, var(--speaker) 5%, transparent),
+    color-mix(in oklab, var(--speaker) 1.5%, transparent)
   );
+  /* 框做细：1px 发丝描边（outline + 负 offset 画在内侧，不吃盒模型、不挤相邻行）。 */
+  outline: 1px solid color-mix(in oklab, var(--speaker) 18%, transparent);
+  outline-offset: -1px;
   animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 }
 /* 整行都是有色卡片，设计稿那条行间分隔线（.msg + .msg 的 1px 横线）会横切卡片，撤掉。 */
@@ -340,10 +344,13 @@
 .pf-collab.pf-collab .msg:hover {
   background-image: linear-gradient(
     96deg,
-    color-mix(in oklab, var(--speaker) 16%, transparent),
-    color-mix(in oklab, var(--speaker) 7%, transparent)
+    color-mix(in oklab, var(--speaker) 9%, transparent),
+    color-mix(in oklab, var(--speaker) 3.5%, transparent)
   );
+  outline-color: color-mix(in oklab, var(--speaker) 32%, transparent);
 }
+/* 两条不同的对话之间：给整段之前多留 12px，卡与卡就分得开（续行仍是 2px，色带不断）。 */
+.pf-collab.pf-collab .msg:not([data-group="cont"]) { margin-top: 12px; }
 
 /* ---------- ② ③ 名字与身份：色压进墨里 ---------- */
 .pf-collab.pf-collab .msg-head .msg-name {
@@ -375,24 +382,20 @@
 .pf-collab.pf-collab .msg-text { text-wrap: pretty; }
 
 /* ---------- 语气块：语义色压过发言人色 ---------- */
+/* 卡里不再套第二层框：note 底色摊平，语气只留 2px 色条 + 文字色。
+   之前「整行色卡 + note 灰底」两层盒叠在一起，边框像双层的，读起来糊。 */
 .pf-collab.pf-collab .msg-blocks > .note {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--speaker) 6%, #fff),
-    color-mix(in oklab, var(--speaker) 2%, #FCFCFD)
-  );
-  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--speaker) 38%, #fff);
+  background: transparent;
+  border-color: transparent;
+  padding: 0 0 0 9px;
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--speaker) 42%, transparent);
 }
 .pf-collab.pf-collab .msg-blocks > .note[data-tone="ok"] {
   color: var(--chroma-jade);
-  background-image: linear-gradient(180deg, #F1FAF5, var(--chroma-jade-wash));
-  border-color: #CFEBDF;
   box-shadow: inset 2px 0 0 #34A57A;
 }
 .pf-collab.pf-collab .msg-blocks > .note[data-tone="blocked"] {
   color: var(--chroma-amber);
-  background-image: linear-gradient(180deg, #FFF8EE, var(--chroma-amber-wash));
-  border-color: #F2DFC2;
   box-shadow: inset 2px 0 0 #D08A2C;
 }
 
