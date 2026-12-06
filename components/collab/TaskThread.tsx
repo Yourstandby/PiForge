@@ -27,7 +27,7 @@ import { useI18n } from "../I18nProvider";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
-import { MarkdownSummary } from "../MarkdownView";
+import { StreamLine } from "./StreamLine";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -188,7 +188,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
       <div className="note" data-tone={tone}>
-        <MarkdownSummary text={item.text} />
+        <StreamLine text={item.text} />
       </div>
     );
   }
@@ -206,7 +206,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   return (
     <>
       <div className="msg-text">
-        <MarkdownSummary text={item.text} />
+        <StreamLine text={item.text} />
       </div>
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">
