@@ -42,9 +42,21 @@ export async function authorizeHostPath(
   scope?: string | null,
 ): Promise<string> {
   const params = scope ? { path: target, op, scope } : { path: target, op };
+  /**
+   * 两条路径都要认：WebSocket 帧那条回 realPath，RPC 调用那条历史上只回 path。
+   * 只认一个的话，另一种会拿到 undefined，再往下就报「文件不存在」——
+   * 上传附件时 404 的根因就是这个。
+   */
+  const pick = (result: { realPath?: unknown; path?: unknown }): string => {
+    const value = typeof result.realPath === "string" ? result.realPath : result.path;
+    if (typeof value !== "string" || value.length === 0) {
+      throw new Error("files.authorize 没有返回可用路径");
+    }
+    return value;
+  };
   try {
     const result = await filesHostClient().call("files.authorize", params);
-    return result.realPath;
+    return pick(result);
   } catch (error) {
     if (error instanceof AgentHostError) {
       // A policy answer is final.
@@ -56,7 +68,7 @@ export async function authorizeHostPath(
     // Transport failure on the dedicated connection only: fall back so a shaky
     // extra socket never turns into a hard file-access error.
     const result = await getAgentHostClient().call("files.authorize", params);
-    return result.realPath;
+    return pick(result);
   }
 }
 

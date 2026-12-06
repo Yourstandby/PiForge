@@ -441,7 +441,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           if (typeof target !== "string" || (mode !== "read" && mode !== "write")) {
             throw new Error("files.authorize requires path and mode=read|write");
           }
-          return { path: await authorizePath(target, mode) };
+          /*
+           * 两个字段都给：老调用方（WebSocket 帧那条路）读 realPath，
+           * 早期 RPC 调用方读 path。少一个就会让调用方拿到 undefined，
+           * 再往下变成「文件不存在」——上传附件时的 404 就是这么来的。
+           */
+          const realPath = await authorizePath(target, mode);
+          return { path: realPath, realPath };
         }
         case "processes.start": {
           const cwd = request.params.cwd;
