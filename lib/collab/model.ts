@@ -393,6 +393,12 @@ function subagentStatus(view: SubagentView): CollabStatus {
   if (view.status === "running") {
     return view.toolCalls.some((call) => call.status === "running") ? "working" : "thinking";
   }
+  /**
+   * 空转的终局不算阻塞：一轮都没跑（turns=0）或没产出任何工具调用的 completed，
+   * 是「派了活但模型回了句话就结束」，不是「做完了却没过校验」。
+   * 一律标 blocked 会让节点永久红着，连 gate 也说不清谁在挡 —— 与 cancelled 同理。
+   */
+  if (view.status === "completed" && view.toolCalls.length === 0) return "idle";
   if (view.status === "completed") return view.verification?.verified ? "idle" : "blocked";
   // 人手动停止 = 已收工，不是卡住；否则节点一直红着，gate 也永远说不清谁在挡。
   if (view.status === "cancelled") return "idle";
@@ -659,9 +665,23 @@ export function buildView(input: CollabViewInput): CollabView {
     }
   }
 
-  /* 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。 */
+  /**
+   * 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。
+   *
+   * 分代：黑板是只追加日志，清单原来永不退场 —— 人开了新一批派活，右栏还挂着
+   * 上一批已完成的行，看起来像"新任务没开始"。Host 在每批派活的入口写一条
+   * `batch:<seq>` 的 task 记录当分界，这里只取**最后一条**分界之后的声明与收口。
+   */
+  let batchStart = 0;
+  for (const entry of input.board) {
+    if (entry.kind !== "task") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("batch:")) batchStart = Math.max(batchStart, entry.seq);
+    }
+  }
   const declared = new Map<string, string>();
   for (const entry of input.board) {
+    if (entry.seq <= batchStart) continue;
     if (entry.kind !== "task") continue;
     for (const ref of entry.refs ?? []) {
       if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
@@ -758,7 +778,11 @@ export function buildView(input: CollabViewInput): CollabView {
 
   const archived = children.filter((child) => child.state === "archived");
   const running = children.filter((child) => child.state === "active");
-  const unverified = children.filter((child) => child.unverified);
+  /**
+   * 进 gate 的「未通过校验」只算真跑过活的：空转终局（turns=0，模型回句话就结束）
+   * 没有任何可校验的产出，按它红着 gate 等于把「模型偷懒」记成「交付不合格」。
+   */
+  const unverified = children.filter((child) => child.unverified && child.turns > 0);
   const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
 
   /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
@@ -773,7 +797,13 @@ export function buildView(input: CollabViewInput): CollabView {
    * 之前的写法要求 children.length > 0，导致空板 + 刚打开面板时 gate 永远红着，
    * 让人误以为有东西卡住。真要卡，应该由 deliver / quiet 这些有实体的条件来卡。
    */
-  const verifyPass = unverified.length === 0 && (children.length === 0 || archived.length === children.length);
+  /**
+   * 只看「已归档但没通过校验」的子 Agent（unverified 已排除 cancelled / stopped，
+   * 也只在 archived 时才计）。原先多了一个 `archived === children.length`：那要求
+   * 每一个子 Agent 都进终态，只要有一个在跑 gate 就红 —— 可条件是「全部子 Agent
+   * 通过校验」，在跑的那个既没通过也没失败，不该算阻塞证据。
+   */
+  const verifyPass = unverified.length === 0;
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",

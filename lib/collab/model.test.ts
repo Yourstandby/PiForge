@@ -71,6 +71,8 @@ test("状态与归档：运行中带工具是 working，完成未校验是 block
         status: "completed",
         endedAt: 5_000,
         verification: { verified: false, checkedAt: 5_000, reason: "no tests", evidence: [] },
+        /* 真跑过活的终局才算「完成未校验」；空转见下面那条用例。 */
+        toolCalls: [{ id: "t2", name: "bash", status: "ok", startedAt: 1, endedAt: 2 }],
       }),
     ],
     fleet: [],
@@ -155,7 +157,12 @@ test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () =>
     board: [entry(1, "question", 1_000)],
   });
   assert.equal(blocked.gate.state, "blocked");
-  assert.deepEqual(blocked.gate.blockedBy, ["verify", "deliver", "quiet", "idle"]);
+  /**
+   * 在跑的子 Agent 不再算 verify 未过：条件说的是「全部通过校验」，还在跑的既没通过
+   * 也没失败，不该被当成阻塞证据（旧写法的 archived === children.length 就是那个 Bug）。
+   * 它由 idle 条件单独记账。
+   */
+  assert.deepEqual(blocked.gate.blockedBy, ["deliver", "quiet", "idle"]);
 
   const open = buildView({
     sessionId: "s1",
@@ -306,4 +313,22 @@ test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
   const note = view.stream.find((item) => item.kind === "board");
   assert.ok(note);
   assert.match(note.text, /第二行带更多细节/);
+});
+
+test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但没过校验」", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "z", name: "Z", status: "completed", endedAt: 3_000 })],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000)],
+  });
+  const z = view.byId["z"]!;
+  assert.equal(z.toolTotal, 0);
+  assert.equal(z.status, "idle", "没跑任何工具的终局不该让节点永久红着");
+  /**
+   * unverified 保持 true（它确实是「归档了却没通过校验」），只是不再进 gate：
+   * 状态与 gate 证据是两个问题，混在一起就会为了消红而撒谎说它验过了。
+   */
+  assert.equal(z.unverified, true);
+  assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
 });

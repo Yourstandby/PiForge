@@ -35,6 +35,7 @@ import {
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
+import { useStickToBottom } from "./useStickToBottom";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -304,7 +305,8 @@ export function TaskThread({
   sessionId?: string | null;
 }) {
   const { t } = useI18n();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
+  const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardKind>("note");
   /*
@@ -436,11 +438,21 @@ export function TaskThread({
   }
   const rows = blocks.length;
 
+  /**
+   * 新内容进来时贴底。旧写法无条件滚到底 —— 人正在往上翻历史，来一条消息就被拽回去，
+   * 相当于这段历史永远读不完。现在只在自己本来就贴着底部时才滚。
+   */
   useEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [rows]);
+    followIfStuck();
+    // scrollHeight 要等这一帧提交完才准，补一次。
+    const raf = requestAnimationFrame(() => followIfStuck());
+    return () => cancelAnimationFrame(raf);
+  }, [rows, followIfStuck]);
+
+  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。 */
+  const focusLatest = () => {
+    scrollToBottom(true);
+  };
 
   /**
    * 发送：先把内存里的附件落盘，拿到路径再交给黑板。
@@ -454,6 +466,7 @@ export function TaskThread({
     if (pending.length === 0) {
       onPost(value, kind, undefined);
       setText("");
+      focusLatest();
       return;
     }
     if (!cwd) {
@@ -479,6 +492,7 @@ export function TaskThread({
           failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
         );
         if (failures.length === 0) setText("");
+        focusLatest();
       } finally {
         setCommitting(false);
       }

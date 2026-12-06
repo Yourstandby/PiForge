@@ -12,7 +12,7 @@
  * 分隔线、角色标签全和设计稿差一截 —— 右栏 TaskThread 用的是类名，于是左右两栏
  * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。
  */
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { BoardAttachment, BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
@@ -28,6 +28,7 @@ import {
 import { useI18n } from "../I18nProvider";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
+import { useStickToBottom } from "./useStickToBottom";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -199,15 +200,27 @@ export function CollabStream({
   onSelectAgent: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // 同一组里又来了新行时 length 不变，所以要盯最后一组的 items 数。
   const lastCount = groups[groups.length - 1]?.items.length ?? 0;
+  /**
+   * 贴底只看滚动位置：人往上划就松开，回到底部自动接上。
+   * 外面的 follow 开关仍然生效 —— 它表达「就算我翻上去也保持跟随」，
+   * 是本钩子的强制开关，不是替代品。
+   */
+  const { ref: scrollRef, stuck, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
+  const pin = follow || stuck;
   useEffect(() => {
-    const node = scrollRef.current;
-    if (!node || !follow) return;
-    node.scrollTop = node.scrollHeight;
-  }, [groups.length, lastCount, follow]);
+    if (!pin) return;
+    followIfStuck();
+    // scrollHeight 在下一个渲染帧才更新完，贴底要再补一次。
+    const raf = requestAnimationFrame(() => followIfStuck());
+    return () => cancelAnimationFrame(raf);
+  }, [groups.length, lastCount, pin, followIfStuck]);
+  /* follow 从开变关时要立刻重判：关掉跟随但人在底部，仍应当贴底。 */
+  useEffect(() => {
+    if (follow) scrollToBottom();
+  }, [follow, scrollToBottom]);
 
   return (
     /* 必须带 .stream：滚动区、内边距、.msg 的行距都挂在 .pf-collab .stream 上。
@@ -230,7 +243,15 @@ export function CollabStream({
         </div>
       </header>
 
-      <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
+      <div
+        ref={scrollRef}
+        className="stream"
+        role="log"
+        aria-live="polite"
+        aria-label={t("collab.stream")}
+        /* 人翻上去看历史时，新消息不该带 announcement，否则读屏会把整段历史重读。 */
+        aria-relevant="additions"
+      >
         {groups.length === 0 ? (
           <p className="empty-note">
             {t("collab.emptyStream")}
