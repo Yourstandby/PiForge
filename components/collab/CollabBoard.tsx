@@ -369,8 +369,10 @@ export function CollabBoard({
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
-  const rest = view.agents.slice(1);
-  const real = rest.filter((agent) => !agent.placeholder);
+  const all = view.agents.slice(1);
+  const real = all.filter((agent) => !agent.placeholder);
+  /** 一旦有真实子 Agent，默认席位占位就退场：板上只留正在发生的事。 */
+  const rest = real.length > 0 ? real : all;
   const archived = real.filter((agent) => agent.state === "archived");
   const [only, setOnly] = useState<"all" | "working" | "blocked">("all");
   const [hovered, setHovered] = useState<string | null>(null);

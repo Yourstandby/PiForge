@@ -70,7 +70,13 @@ export function RecruitBar({
   const recruit = async () => {
     if (blockedReason || busy) return;
     const index = children.length + 1;
-    const target = { name: "agent-" + index, task: "等待 Director 分配任务" };
+    /* 子 Agent 执行的第一个任务必须能直接落地：先读板、认领、再写回结果。 */
+    const target = {
+      name: "agent-" + index,
+      task:
+        "读取协作黑板（board 工具）最新的未完成记录，认领其中适合你的一项并执行；" +
+        "每完成一步往 board post 一条记录，遇到阻塞就在 board 上提 question。",
+    };
     if (policy === "ask") {
       onPendingChange([...pending, { id: "pending-" + Date.now(), ...target }]);
       return;

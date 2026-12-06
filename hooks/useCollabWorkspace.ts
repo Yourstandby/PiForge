@@ -15,6 +15,7 @@ import type { BoardEntry, BoardKind } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
 import { buildView } from "@/lib/collab/model";
+import { dispatchBoardEntry, type DispatchMode } from "@/lib/collab/dispatch";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -30,8 +31,18 @@ export interface CollabWorkspaceData {
   board: BoardEntry[];
   now: number;
   error: string | null;
-  /** 人往黑板写一条：POST /api/board，返回的 entry 立刻并进本地页。 */
-  post: (text: string, kind: BoardKind, refs?: string[]) => Promise<BoardEntry | undefined>;
+  /**
+   * 人往黑板写一条：POST /api/board，返回的 entry 立刻并进本地页。
+   *
+   * dispatch=true 时写板成功后再唤醒主 Agent（返回它用了 prompt 还是 follow_up）；
+   * 机器记录（grant / 归队 之类）不派发，避免自己把自己叫醒。
+   */
+  post: (
+    text: string,
+    kind: BoardKind,
+    refs?: string[],
+    options?: { dispatch?: boolean },
+  ) => Promise<{ entry: BoardEntry | undefined; mode?: DispatchMode }>;
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
@@ -143,7 +154,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   }, [running]);
 
   const post = useCallback(
-    async (text: string, kind: BoardKind, refs?: string[]) => {
+    async (text: string, kind: BoardKind, refs?: string[], options?: { dispatch?: boolean }) => {
       const response = await fetch("/api/board", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -162,7 +173,12 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
             : previous.concat([entry]).slice(-MAX_BOARD),
         );
       }
-      return entry;
+      /* 写板之后才唤醒：Agent 一睁眼就能读到这条记录。 */
+      if (options?.dispatch && entry) {
+        const mode = await dispatchBoardEntry(sessionId, entry);
+        return { entry, mode };
+      }
+      return { entry };
     },
     [sessionId],
   );

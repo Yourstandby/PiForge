@@ -156,14 +156,22 @@ function SurfaceLive({
     if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
   };
 
+  /** 人写的记录：写板 + 唤醒主 Agent（机器记录不派发）。 */
   const send = (text: string, kind: BoardKind) => {
     setPosting(true);
     setPostError(null);
-    void post(text, kind)
+    void post(text, kind, undefined, { dispatch: true })
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
       })
       .finally(() => setPosting(false));
+  };
+
+  /** 机器记录：只写黑板，不唤醒 Agent。 */
+  const record = (text: string, kind: BoardKind, refs?: string[]) => {
+    void post(text, kind, refs).catch((cause: unknown) => {
+      setPostError(cause instanceof Error ? cause.message : String(cause));
+    });
   };
 
   const toggleTask = (task: CollabTask) => {
@@ -172,22 +180,22 @@ function SurfaceLive({
 
   const archiveAgent = (agent: CollabAgent) => {
     setArchivedIds((previous) => ({ ...previous, [agent.id]: true }));
-    send("归队 " + agent.name, "note");
+    record("归队 " + agent.name, "note");
   };
   const recallAgent = (agent: CollabAgent) => {
     setArchivedIds((previous) => ({ ...previous, [agent.id]: false }));
     setRecalls((previous) => ({ ...previous, [agent.id]: (previous[agent.id] ?? 0) + 1 }));
-    send("重新召回 " + agent.name, "note");
+    record("重新召回 " + agent.name, "note");
   };
   const releaseAgent = (agent: CollabAgent) => {
     setReleasedIds((previous) => ({ ...previous, [agent.id]: true }));
-    send("释放名额 " + agent.name, "note");
+    record("释放名额 " + agent.name, "note");
   };
   const resolveAgent = (agent: CollabAgent) => {
-    send("解除阻塞 " + agent.name, "question");
+    record("解除阻塞 " + agent.name, "question");
   };
   const reassignAgent = (agent: CollabAgent) => {
-    send("重新分配 " + agent.name, "note");
+    record("重新分配 " + agent.name, "note");
   };
 
   const grantCap = (agent: CollabAgent, cap: CollabCap, granted: boolean) => {
@@ -211,7 +219,7 @@ function SurfaceLive({
 
   /** 头像本身存在本机（avatar-store）；这里只在黑板上留一条记录。 */
   const uploadAvatar = (agent: CollabAgent) => {
-    send("更换头像 " + agent.name, "note");
+    record("更换头像 " + agent.name, "note");
   };
 
   const changeMotion = (mode: MotionMode) => {
