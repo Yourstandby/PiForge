@@ -267,11 +267,17 @@ function SurfaceLive({
   };
   const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
 
+  /**
+   * 招募席位走 fleet（herdr.spawn），不是一次性 subagent。
+   * 席位是常驻角色：fleet agent 能被 message 续问、保留上下文，改动直接落在
+   * 当前工作区；subagent 跑完即回收，人对它说"接着改"就没法接了。
+   */
   const spawnRecruit = async (target: { name: string; task: string }) => {
-    const response = await fetch("/api/subagents", {
+    if (!cwd) throw new Error("no cwd");
+    const response = await fetch("/api/herdr", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "spawn", sessionId, cwd, name: target.name, task: target.task }),
+      body: JSON.stringify({ action: "spawn", name: target.name, task: target.task, cwd }),
     });
     const data = (await response.json().catch(() => ({}))) as { error?: string };
     if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
@@ -320,6 +326,28 @@ function SurfaceLive({
   const releaseAgent = (agent: CollabAgent) => {
     setReleasedIds((previous) => ({ ...previous, [agent.id]: true }));
     record("释放名额 " + agent.name, "note");
+  };
+  /**
+   * 钉住保留。
+   *
+   * 这不是界面状态：它决定 Host 该不该回收这位的明细（工具调用 / 思考 / 输出尾巴），
+   * 所以必须真的打到 Host，不能只改本地 map —— 只改本地的话，人以为钉住了，
+   * 后台照样把记录收干净。
+   *
+   * 主席位没有 SubagentView，跳过；失败往上抛，抽屉把开关翻回来并显示原因。
+   */
+  const pinAgent = async (agent: CollabAgent, pinned: boolean) => {
+    if (agent.seat !== "subagent") return;
+    const response = await fetch("/api/subagents", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "resident", id: agent.id, resident: pinned }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!response.ok || data.error) {
+      throw new Error(data.error ?? "HTTP " + response.status);
+    }
+    record((pinned ? "钉住保留 " : "取消钉住 ") + agent.name, "note", ["pin:" + agent.id]);
   };
   const resolveAgent = (agent: CollabAgent) => {
     record("解除阻塞 " + agent.name, "task");
@@ -590,6 +618,7 @@ function SurfaceLive({
                     onAttach={(cap) => attachCap(selected, cap)}
                     onDetach={(cap) => detachCap(selected, cap)}
                     onUploadAvatar={() => uploadAvatar(selected)}
+                    onPin={pinAgent}
                     onZoom={() => setZoomId(selected.id)}
                     onClose={() => setSelectedId(null)}
                     onLocate={(agentId) => setSelectedId(agentId)}

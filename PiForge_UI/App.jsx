@@ -2781,6 +2781,8 @@ code, pre, kbd, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regu
   background: rgba(15, 23, 41, .42);
   animation: zIn .14s ease-out;
 }
+/* 干活状态条：在跑的那一位呼吸，卡住的静止（见 app/collab-design.css 同名规则）。 */
+@keyframes pf-activity-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes zIn { from { opacity: 0; } to { opacity: 1; } }
 .zbox {
   width: min(320px, 92vw);

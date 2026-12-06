@@ -78,7 +78,8 @@ export function buildDispatchMessage(entry: BoardEntry): string {
   return [
     "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
     "席位：" + seatRoster() + "。",
-    "派活：board post 的 refs 写 assign:<coder|ui|qa|ops>；更大拆分用 spawn_agent。拆完每步回写 board。",
+    "派活：默认 fleet 的 launch（常驻、能续问、改动就在当前工作区）；只读调查用 spawn_agent，跨多文件大重构才用 orchestrator 的 spawn。",
+    "board post 的 refs 写 assign:<coder|ui|qa|ops>，正文写清这次只动哪些文件（fleet 共享同一个 checkout）。拆完每步回写 board。",
   ].join("\n");
 }
 

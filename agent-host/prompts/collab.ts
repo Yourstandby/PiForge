@@ -18,7 +18,7 @@ export const COLLAB_GUIDELINES: readonly string[] = [
   "这个项目目录可能同时有多个 pi 会话在改。动手前先看共享状态：`git status --short` 与 `git log --oneline -5`，能看出别人已经做到哪一步。",
   "每完成一个可验证的小步就提交一次（`git add -A && git commit -m \"...\"`，信息写清改了什么、为什么）；提交历史是跨会话唯一可靠的共享记录，未提交的改动别人看不见。",
   "`read` 结果里可能带一行 `Note: ... by another session ...` 的署名：那说明该文件刚被别的会话改过。覆盖前先 `git diff -- <path>`，确认不会丢掉对方的工作。",
-  "改动范围完全独立（不碰同一批文件）的活，交给 worktree worker（`orchestrator_spawn`）在独立工作树里跑；同一 checkout 里只留主线任务，减少互相覆盖。",
+  "派活默认走 fleet（`fleet` 的 launch 动作）：它常驻、能续问、改动当场落在你眼前的工作区；只有「跨多文件重构、要求主仓绝对干净、交付要一个可评审分支」才用 `orchestrator` 的 spawn，只读调查用 `spawn_agent`。fleet 共享同一个 checkout，所以派活必须把文件范围写进黑板 assign 的正文，否则两个 fleet 会撞在同一批文件上。",
   "派活时把分工写进黑板的 `assign`（席位 / 任务 / 文件），别只写在散文里 —— 散文里的分工只有你自己读得出来，面板读不出谁做什么。",
   "每轮收尾用 board post 写一条汇报：`summary` 一句话（≤40 字，做完什么 + 待你什么），全篇放 `detail`。看板只渲染 summary，正文进抽屉 —— 整段回答铺进流里就没人读了。",
 ];
