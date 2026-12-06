@@ -2,17 +2,16 @@
 
 import { useMemo } from "react";
 
-import { summarize } from "../../lib/collab/summary.ts";
+import { bodyOf } from "../../lib/collab/summary.ts";
 
 /**
- * 左栏一条记录：一句话（优先黑板里的 summary，兜底 ≤20 字截断），不加展开控件。
+ * 左栏一条记录的正文块（设计稿是 `<p className="msg-text">{msg.text}</p>`）。
  *
- * 为什么不再用 MarkdownView：设计稿的消息体是纯文本段落，长文本来就不该铺在流里；
- * 要看全文走设计稿的入口 —— 点作者名或右栏节点开右侧抽屉。
+ * 两种来源：写方给了 summary 就只渲染它（契约里就是"一句话汇报"）；
+ * 没有（老记录、或写方没写）就把正文压成 4 行段落。全文永远在抽屉里。
  */
 export function StreamLine({ text, summary }: { text: string; summary?: string }) {
-  /* 写方给了 summary 就用它（模型提炼的），否则本地截一句兜底。 */
-  const line = useMemo(() => summary || summarize(text), [summary, text]);
-  if (!line) return null;
-  return <p className="msg-summary">{line}</p>;
+  const body = useMemo(() => summary || bodyOf(text), [summary, text]);
+  if (!body) return null;
+  return <p className="msg-text">{body}</p>;
 }

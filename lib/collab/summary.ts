@@ -31,3 +31,33 @@ function strip(text: string): string {
     .replace(/^\s*[-*_]{3,}\s*$/gm, " ")
     .trim();
 }
+
+/** 正文块最多几行 / 多少字：设计稿的正文是 2–4 行短文，老记录的整段回答得有个头。 */
+export const BODY_MAX_LINES = 4;
+export const BODY_MAX_CHARS = 240;
+
+/**
+ * 把一段正文压成设计稿那种多行段落（`.msg-text`），**不折成一行**。
+ *
+ * 和 summarize 的区别：那个是「一句话汇报」（单行、去换行），这个保留换行、
+ * 最多 4 行 —— 单行 + 省略号铺在流里每行只剩半句，右边大半是空白。
+ */
+export function bodyOf(text: string): string {
+  const lines: string[] = [];
+  /* 代码围栏整块丢掉：留下 "code" 这种半行比丢掉更误导。 */
+  for (const raw of text.replace(/```[\s\S]*?```/g, "").split("\n")) {
+    const bare = raw.trim();
+    if (!bare) continue;
+    const line = bare
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/^([-*+]|\d+[.)])\s+/, "")
+      .replace(/\*\*|__|`/g, "")
+      .trim();
+    if (!line) continue;
+    lines.push(line);
+    if (lines.length >= BODY_MAX_LINES) break;
+  }
+  const body = lines.join("\n");
+  return body.length > BODY_MAX_CHARS ? body.slice(0, BODY_MAX_CHARS) + "…" : body;
+}
