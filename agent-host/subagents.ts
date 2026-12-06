@@ -1006,8 +1006,10 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         board.post({
           author: { id: record.view.id, name: record.view.name, role: "subagent" },
           kind: "question",
-          text: record.view.name + " 需要你判断：" + summarize(summary || "没跑完", 60),
-          summary: "需判断 · " + record.view.name + " · " + reason,
+          // 「处置」而不是「判断」：按自主决策约束，主 Agent 直接接手
+          // （缩小重派 / 换打法 / 自己干），只有硬边界（发布、删数据、越权）才升级给人。
+          text: record.view.name + " 没跑完（" + reason + "），由你处置：" + summarize(summary || "没跑完", 60),
+          summary: "需处置 · " + record.view.name + " · " + reason,
           detail: summary || undefined,
           refs: ["subagent:" + record.view.id, "need-help"],
         });

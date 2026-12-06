@@ -35,6 +35,7 @@ import { desktopToolGuardInlineExtension } from "./desktop-tool-guard-extension.
 import { desktopToolSchedulerInlineExtension } from "./desktop-tool-scheduler-extension.ts";
 import { desktopFileOriginInlineExtension } from "./desktop-file-origin-extension.ts";
 import { desktopCollabGuidanceInlineExtension } from "./desktop-collab-guidance-extension.ts";
+import { desktopAutonomyInlineExtension } from "./desktop-autonomy-extension.ts";
 import { desktopToolSearchAlignmentInlineExtension } from "./desktop-tool-search-alignment.ts";
 import {
   applyCacheWarmingPolicy,
@@ -1857,6 +1858,10 @@ export async function startRpcSession(
         }),
         // 多会话协作协议：先看 git / 每步提交 / 见到署名先 diff / 独立活走 worktree。
         desktopCollabGuidanceInlineExtension({
+          enabled: () => modeRef.promptAddons?.collab !== false,
+        }),
+        // 自主决策约束：阻塞/岔路先自己挑可回滚的路，只有硬边界才问人。
+        desktopAutonomyInlineExtension({
           enabled: () => modeRef.promptAddons?.collab !== false,
         }),
         /**
