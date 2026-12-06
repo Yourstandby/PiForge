@@ -117,22 +117,44 @@ function SurfaceLive({
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
 
   /**
-   * 协作模式统一用低思考：拆解与派活是"判断优先级"，不是深度推理。
-   * 进面板时压到 low，离开（切回单 Agent / 卸载）按进入前的档位恢复 —— 不偷改用户偏好。
+   * 拆解用 off，干活用原档位。
+   *
+   * 派发前把思考档位压到 off（拆解是判断优先级，不需要深度推理）；这一轮结束
+   * （agents 推送把会话从 running 摘掉）立刻恢复进入面板前读到的档位。
+   * 卸载时再兜一次，避免面板被直接关掉后把用户留在 off 上。
    */
+  const previousThinking = useRef<string | null>(null);
+  const loweredThinking = useRef(false);
+  const wasRunning = useRef(false);
+
+  const restoreThinking = () => {
+    const previous = previousThinking.current;
+    loweredThinking.current = false;
+    if (previous && previous !== "off") void setThinkingLevel(sessionId, previous);
+  };
+
   useEffect(() => {
-    let previous: string | null = null;
     let cancelled = false;
-    void (async () => {
-      previous = await readThinkingLevel(sessionId);
-      if (cancelled) return;
-      await setThinkingLevel(sessionId, "low");
-    })();
+    void readThinkingLevel(sessionId).then((level) => {
+      if (!cancelled) previousThinking.current = level;
+    });
     return () => {
       cancelled = true;
-      if (previous && previous !== "low") void setThinkingLevel(sessionId, previous);
+      if (loweredThinking.current) restoreThinking();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在换会话时重读
   }, [sessionId]);
+
+  useEffect(() => {
+    if (agentRunning) {
+      wasRunning.current = true;
+      return;
+    }
+    if (!wasRunning.current) return;
+    wasRunning.current = false;
+    if (loweredThinking.current) restoreThinking();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restoreThinking 只读 ref
+  }, [agentRunning]);
   /** 上一次派发过的 gate 阻塞项签名：同一组不再重复派发。 */
   const [lastGateFix, setLastGateFix] = useState<string | null>(null);
 
@@ -226,7 +248,15 @@ function SurfaceLive({
   const send = (text: string, kind: BoardKind) => {
     setPosting(true);
     setPostError(null);
-    void post(text, kind, undefined, { dispatch: true })
+    void (async () => {
+      /* 拆解轮次压到 off；本轮结束由 agentRunning 回落恢复原档位。 */
+      if (previousThinking.current === null) previousThinking.current = await readThinkingLevel(sessionId);
+      if (previousThinking.current && previousThinking.current !== "off") {
+        await setThinkingLevel(sessionId, "off");
+        loweredThinking.current = true;
+      }
+      return post(text, kind, undefined, { dispatch: true });
+    })()
       .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
