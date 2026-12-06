@@ -50,6 +50,7 @@ function NodeCard({
   now,
   gate,
   recalls = 0,
+  next = null,
 }: {
   agent: CollabAgent;
   tasks: readonly CollabTask[];
@@ -61,6 +62,8 @@ function NodeCard({
   now: number;
   gate: CollabGate;
   recalls?: number;
+  /** 交接去向：设计稿 hop 里的 “→ QA · impl 09:36”。 */
+  next?: { name: string; label?: string } | null;
 }) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -79,10 +82,14 @@ function NodeCard({
   const capTally = skillsOn || mcpOn ? "S" + skillsOn + " M" + mcpOn : "";
   const hop = isDir
     ? "fan-out · " + agent.children.length + " tracks"
-    : agent.inbound
-      ? "→ " + agent.inbound
-      : "";
+    : next
+      ? "→ " + next.name + " · " + (next.label ?? "handoff")
+      : agent.inbound
+        ? "→ " + agent.inbound
+        : "";
   const time = formatDuration((agent.endedAt ?? now) - agent.startedAt);
+  /** 主管的 meter 量的是交付清单比例；子 Agent 量的是工具进度。 */
+  const meterPct = isDir ? (tasks.length > 0 ? Math.round((doneTasks / tasks.length) * 100) : 0) : pct;
 
   return (
     <button
@@ -153,7 +160,7 @@ function NodeCard({
           {pctText}
         </span>
         <span className={isDir ? "meter meter-wide" : "meter"} aria-hidden="true">
-          <i className="meter-fill" style={{ width: pct + "%", background: STATUS_COLOR[agent.status] }} />
+          <i className="meter-fill" style={{ width: meterPct + "%", background: STATUS_COLOR[agent.status] }} />
         </span>
         <span className="node-status" style={{ color: STATUS_COLOR[agent.status] }}>
           {t(STATUS_KEY[agent.status])}
@@ -420,6 +427,14 @@ export function CollabBoard({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** 交接去向查表：从 handoffs 里找这个节点交给谁，卡片 hop 直接写名字。 */
+  const nextOf = (agentId: string): { name: string; label?: string } | null => {
+    const handoff = view.handoffs.find((item) => item.from === agentId);
+    const target = handoff ? view.byId[handoff.to] : undefined;
+    if (!target) return null;
+    return { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
+  };
+
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
     return (
@@ -447,6 +462,7 @@ export function CollabBoard({
           now={now}
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
+          next={nextOf(agent.id)}
           {...(onZoom ? { onZoom } : {})}
         />
         {kids.length > 0 && <span className="stem" aria-hidden="true" />}
