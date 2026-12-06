@@ -72,6 +72,8 @@ test("一句话提问走轻量回答：不带席位清单、不要求拆解", ()
   });
   assert.match(message, /直接回答/);
   assert.match(message, /不要拆解任务、不要 spawn_agent/);
+  /* 不再要求回帖：Host 会镜像，模型再回一帖就是同一条回答出现两遍。 */
+  assert.ok(!/用 board post 回一条 answer/.test(message), "不该再要求手工回帖");
   assert.ok(!message.includes("默认席位"), "轻量回答不该塞席位清单");
   assert.ok(!message.includes("assign:<coder"), "轻量回答不该塞分派协议");
 });
@@ -81,6 +83,7 @@ test("正文里放行改代码时不再冻结手脚：换成允许落地的要�
   assert.ok(!message.includes("不要 spawn_agent"), "人已放行，不该再禁 spawn_agent");
   assert.match(message, /允许改代码/);
   assert.match(message, /直接动手/);
+  assert.ok(!/用 board post 回一条 answer/.test(message), "放行分支也不该要求手工回帖");
 });
 
 test("没有放行词的短消息仍然只许回答", () => {

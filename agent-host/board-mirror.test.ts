@@ -69,6 +69,56 @@ test("这一轮已经自己写过 answer 就不再镜像（防重复）", () => 
   });
 });
 
+test("回答只是一个「已回帖 #N」指针：不再写第二条 answer", () => {
+  withBoard(() => {
+    const board = getCollabBoard(agentDir, SID);
+    const asked = board.post({
+      author: { id: "user:local", name: "You", role: "user" },
+      kind: "note",
+      text: "为什么重复？",
+    });
+    board.post({
+      author: { id: "agent-x", name: "Director", role: "subagent" },
+      kind: "answer",
+      text: "重复来自 Host 镜像。",
+    });
+    const outcome = mirrorTurnAnswer({
+      sessionId: SID,
+      turnStartedAt: Date.now() + 60_000,
+      assistantText: "已回帖 #" + (asked.seq + 1),
+      agentDir,
+    });
+    assert.equal(outcome, "skipped-pointer");
+    assert.equal(board.read({ limit: 5 }).entries.length, 2);
+  });
+});
+
+test("摘要与板上那条 answer 同源时不再追加", () => {
+  withBoard(() => {
+    const board = getCollabBoard(agentDir, SID);
+    board.post({
+      author: { id: "user:local", name: "You", role: "user" },
+      kind: "note",
+      text: "能自己改代码吗？",
+    });
+    board.post({
+      author: { id: "agent-x", name: "Director", role: "subagent" },
+      kind: "answer",
+      text: "能，我有 read/edit/write/bash。",
+      summary: "能改，但本轮不许动手",
+    });
+    /* 子 Agent 回帖时刻早于 turnStartedAt：模型把同一句摘要又当本轮回答吐出来。 */
+    const outcome = mirrorTurnAnswer({
+      sessionId: SID,
+      turnStartedAt: Date.now() + 60_000,
+      assistantText: "能改，但本轮不许动手",
+      agentDir,
+    });
+    assert.equal(outcome, "skipped-already-answered");
+    assert.equal(board.read({ limit: 5 }).entries.length, 2);
+  });
+});
+
 test("会话从没用过黑板就不创建文件", () => {
   withBoard(() => {
     const outcome = mirrorTurnAnswer({

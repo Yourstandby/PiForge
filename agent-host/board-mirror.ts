@@ -38,13 +38,39 @@ export interface MirrorTurnAnswerInput {
 /** 正文比对的回看窗口：15 分钟外说过同一句话，不该再当作重复吞掉。 */
 const DEDUPE_WINDOW_MS = 15 * 60_000;
 
+/**
+ * 「这条回答只是指向板上另一条」的判据。
+ *
+ * 派发指令要求模型用 board post 回一条 answer，它往往会再在对话里复述一遍并写
+ * 「已回帖 #56」；镜像如果不认这类指针，就会把同一件事写成第二条 answer ——
+ * 面板上看起来像同一个 Agent 把话说两遍。指针不是新内容，直接跳过。
+ */
+const POINTER_ONLY =
+  /^(?:已回帖|已写入|写在黑板|见|参见|详)?\s*[#＃]\d+[。.!！]?$/;
+const POINTER_HINT = /(已回帖|已写入黑板|见\s*[#＃]\d+|参见\s*[#＃]\d+)/;
+
+/** 这段话是不是"只指路、没内容"：短 + 只含指针，或首句就是指针。 */
+function isPointerOnly(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (POINTER_ONLY.test(trimmed)) return true;
+  /* 指针句后面跟的是同一段答复的摘要（≤120 字）也算：板上已有全文。 */
+  return trimmed.length <= 120 && POINTER_HINT.test(trimmed);
+}
+
 /** 去空白与常见 markdown 记号后取前 60 字：同一段话换个换行、缩进也算同一条。 */
 function answerHead(value: string): string {
   /* 标点也算噪声：同一段话重排时全角半角、句号有无都会变，但那还是同一句话。 */
   return value.replace(/[\s#*`>，。：；、！？,.:;!?"'()（）【】\[\]]/g, "").slice(0, 60);
 }
 
-export type MirrorOutcome = "posted" | "skipped-empty" | "skipped-no-board" | "skipped-already-answered";
+export type MirrorOutcome =
+  | "posted"
+  | "skipped-empty"
+  | "skipped-no-board"
+  | "skipped-already-answered"
+  /** 这一轮的回答只是「已回帖 #N / 见 #N」这类指针：原文已经在板上，再写一条就是重复。 */
+  | "skipped-pointer";
 
 /**
  * 同步实现：agent_end 是热路径，且黑板追加本来就是同步写一行。
@@ -61,6 +87,8 @@ export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
     const scope = resolveBoardScope(input.sessionId);
     const boardFile = collabBoardPath(agentDir, scope.board);
     if (!existsSync(boardFile)) return "skipped-no-board";
+
+    if (isPointerOnly(text)) return "skipped-pointer";
 
     const board = getCollabBoard(agentDir, scope.board);
     const tail = board.read({ limit: 5 }).entries;
@@ -79,6 +107,16 @@ export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
           (entry.at >= input.turnStartedAt - DEDUPE_WINDOW_MS && answerHead(entry.text ?? "") === head)),
     );
     if (answeredThisTurn) return "skipped-already-answered";
+    /* 板上同一窗口内已有 answer，且它的 summary 与这轮回帖的摘要同源（模型先 hand
+       回帖、Host 后面又拿摘要兜底）：不新开一条，把全文并进那条的 detail。 */
+    const echoOwner = tail.find(
+      (entry) =>
+        entry.kind === "answer" &&
+        entry.at >= input.turnStartedAt - DEDUPE_WINDOW_MS &&
+        answerHead(entry.summary ?? "") !== "" &&
+        answerHead(entry.summary ?? "") === answerHead(capped),
+    );
+    if (echoOwner) return "skipped-already-answered";
     board.post({
       author: {
         id: "agent:" + input.sessionId,

@@ -63,8 +63,10 @@ export function buildDispatchMessage(entry: BoardEntry): string {
       "【协作黑板】人问了一句，直接回答。",
       "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs,
       askOnly
-        ? "要求：先结论（≤3 句），有必要再用 board read 取上下文；用 board post 回一条 answer。不要拆解任务、不要 spawn_agent。"
-        : "要求：先结论（≤3 句）；人要的是落地，允许改代码、允许 spawn_agent——直接动手，做完用 board post 回一条 answer 写清改了什么、提交在哪。",
+        /* 不再要求「用 board post 回一条 answer」：Host 一轮结束会把这轮回答镜像进板
+           （board-mirror.ts），模型再回一帖就会同一条回答出现两遍。 */
+        ? "要求：先结论（≤3 句），有必要再用 board read 取上下文。答完不必再回帖——Host 会把本轮结论镜像进黑板。不要拆解任务、不要 spawn_agent。"
+        : "要求：先结论（≤3 句）；人要的是落地，允许改代码、允许 spawn_agent——直接动手，答完写清改了什么、提交在哪（不必再回帖，Host 会镜像进黑板）。",
     ].join("\n");
   }
   return [
