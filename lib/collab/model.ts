@@ -10,6 +10,7 @@
 import type { BoardAssignment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import { recoverAssignFromText } from "./assign.ts";
 import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -430,7 +431,11 @@ function boardItem(entry: BoardEntry): CollabStreamItem {
     role: entry.author.role,
     boardKind: entry.kind,
     text: entry.text,
-    ...(entry.assign && entry.assign.length > 0 ? { assign: entry.assign } : {}),
+    /* 结构化字段优先；旧记录没有，就从散文里回收（拿不准就什么也不给，渲染退回原文）。 */
+    ...(() => {
+      const assign = entry.assign && entry.assign.length > 0 ? entry.assign : recoverAssignFromText(entry.text);
+      return assign.length > 0 ? { assign } : {};
+    })(),
     tone,
     ...(entry.refs ? { refs: entry.refs } : {}),
   };
