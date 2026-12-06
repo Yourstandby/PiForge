@@ -4,7 +4,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
-import { dispatchSeatAgents, planSeatDispatch, resetBoardDispatchForTest } from "./board-dispatch.ts";
+import {
+  MAX_FLOW_HOPS,
+  dispatchSeatAgents,
+  flowHopsFor,
+  planSeatDispatch,
+  resetBoardDispatchForTest,
+} from "./board-dispatch.ts";
 
 /**
  * 失败分支会往会话黑板写一条 note。测试必须把 agent 目录指到临时目录，
@@ -90,4 +96,53 @@ test("幂等：同一个 seq 只派一次，换了 seq 才再派；失败允许�
   );
   assert.equal(calls.length, 2);
   assert.equal(calls[0]!.parentSessionId, "s1");
+});
+
+test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不再接棒，到跳数上限停", async () => {
+  resetBoardDispatchForTest();
+  const calls: string[] = [];
+  const spawn = async (input: { name: string }) => {
+    calls.push(input.name);
+    return {};
+  };
+  const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "" } });
+  // 没开开关：一动不动
+  assert.deepEqual(await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
+  // 开了开关：自动叫醒 QA
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    ["QA"],
+  );
+  assert.equal(flowHopsFor("auto"), 1);
+
+  // QA 自己的产出（作者 role=seat）：不再接棒，套娃到此为止
+  const fromSeat = entry({
+    seq: 22,
+    text: "回归通过",
+    refs: ["impl", "seat:qa"],
+    author: { id: "seat:qa", name: "QA", role: "seat" },
+  });
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "auto", entry: fromSeat, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    [],
+  );
+
+  // 跳到上限就不再自动派：接力链必须有终点
+  resetBoardDispatchForTest();
+  const chain = (seq: number) =>
+    entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "" } });
+  for (let i = 0; i < 3; i += 1) {
+    await dispatchSeatAgents({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
+  }
+  assert.equal(flowHopsFor("cap"), MAX_FLOW_HOPS);
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    [],
+  );
+});
+
+test("明确点名优先于自动流转", () => {
+  const row = entry({ text: "@coder 改一下", refs: ["impl"] });
+  assert.equal(planSeatDispatch(row).length, 1);
+  assert.equal(planSeatDispatch(row)[0]!.seat, "coder");
 });

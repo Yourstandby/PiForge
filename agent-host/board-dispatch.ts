@@ -12,11 +12,19 @@
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
+import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
 const spawned = new Map<string, Set<string>>();
+/**
+ * 自动流转的跳数：父会话 id → 已走跳数。
+ *
+ * 只存在内存里、只按父会话计数就够：目标不是精确审计，是给「席位产出又被当成输入」
+ * 这种环路一个硬上限。Host 重启清空无妨 —— 重启本来就断掉了那条链。
+ */
+const flowHops = new Map<string, number>();
 
 export interface DispatchTarget {
   seat: string;
@@ -58,12 +66,32 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
   return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, task) }];
 }
 
+/**
+ * 自动流转的下一棒（`PIFORGE_SEAT_AUTOROUTE=1` 才生效）。
+ *
+ * 和 planSeatDispatch 分开：那个读的是「作者明确点名」，这个读的是「上一棒交接给谁」。
+ * 两件事混在一起的话，人在正文里随便提到一个标签就会自动起 Agent。
+ */
+export function planAutoRoute(
+  sessionId: string,
+  entry: BoardEntry,
+  env: Record<string, string | undefined> = process.env,
+): DispatchTarget[] {
+  const seatId = nextSeat({ entry, hops: flowHops.get(sessionId) ?? 0, env });
+  if (!seatId) return [];
+  const seat = findSeat(seatId);
+  if (!seat) return [];
+  return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, seatHandoffTask(entry, seat.id)) }];
+}
+
 export interface BoardDispatchInput {
   sessionId: string;
   entry: BoardEntry;
   cwd: string | null;
   /** 测试注入；缺省走真实 spawnSubagent。 */
   spawn?: (input: SpawnSubagentInput) => Promise<unknown>;
+  /** 测试注入：环境变量（自动流转开关）。 */
+  env?: Record<string, string | undefined>;
 }
 
 function noteFailure(sessionId: string, target: DispatchTarget, reason: string): void {
@@ -83,7 +111,13 @@ function noteFailure(sessionId: string, target: DispatchTarget, reason: string):
  * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
  */
 export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<string[]> {
-  const targets = planSeatDispatch(input.entry);
+  /**
+   * 明确点名优先：人写了 `@qa` 就是他自己的决定，不该被自动流转改道。
+   * 没有点名时才看上一棒交接给谁。
+   */
+  const explicit = planSeatDispatch(input.entry);
+  const auto = explicit.length === 0 ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env) : [];
+  const targets = explicit.length > 0 ? explicit : auto;
   if (targets.length === 0) return [];
   if (!input.cwd) {
     for (const target of targets) noteFailure(input.sessionId, target, "不知道会话的工作目录");
@@ -112,6 +146,8 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
         parentSessionId: input.sessionId,
       });
       started.push(target.name);
+      /* 自动流转计跳：只有真拉起了才加，失败重试不该提前吃掉额度。 */
+      if (auto.length > 0) flowHops.set(input.sessionId, (flowHops.get(input.sessionId) ?? 0) + 1);
     } catch (error) {
       /* 失败允许重试：同一 seq 下次还能派，否则一次网络抖动就永久丢活。 */
       done.delete(key);
@@ -123,4 +159,12 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
 
 export function resetBoardDispatchForTest(): void {
   spawned.clear();
+  flowHops.clear();
 }
+
+/** 当前父会话已走几跳（面板 / 调试可读；到 MAX_FLOW_HOPS 就停）。 */
+export function flowHopsFor(sessionId: string): number {
+  return flowHops.get(sessionId) ?? 0;
+}
+
+export { MAX_FLOW_HOPS };
