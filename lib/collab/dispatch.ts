@@ -137,6 +137,22 @@ export async function setThinkingLevel(sessionId: string, level: string): Promis
   }
 }
 
+/**
+ * 中止当前这一轮。
+ *
+ * 卡住的典型形态：Host 仍判 streaming（prompt 全被拒成排队），但事件流早停了。
+ * 这时唯一可靠的自救是先 abort 把状态清干净，再发新的 prompt —— 面板给出按钮，
+ * 不自动猜（自动 abort 可能杀掉正在跑的长工具）。
+ */
+export async function abortSession(sessionId: string): Promise<boolean> {
+  try {
+    await postCommand(sessionId, { type: "abort" }, 10_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function postCommand(
   sessionId: string,
   command: Record<string, unknown>,

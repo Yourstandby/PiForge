@@ -25,7 +25,7 @@ import {
 } from "@/lib/collab/model";
 import { getMotionMode, setMotionMode, type MotionMode } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
-import { readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -115,6 +115,8 @@ function SurfaceLive({
   const [motionMode, setMotionModeState] = useState<MotionMode>(getMotionMode());
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
+  /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
+  const [stuck, setStuck] = useState(false);
 
   /**
    * 拆解用 off，干活用原档位。
@@ -204,7 +206,9 @@ function SurfaceLive({
   const extra = agents.length - stack.length;
   const runningNow = agentRunning || view.counts.active > 0;
   const notice =
-    dispatchState.state === "sending"
+    stuck
+      ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
+      : dispatchState.state === "sending"
       ? agentRunning
         ? "已写入黑板，正在唤醒主 Agent…"
         : "会话未运行，正在冷启动（首次约 1–2 分钟）…"
@@ -328,6 +332,16 @@ function SurfaceLive({
    * 席位派活：黑板上一出现 assign:<seat>（或 @seat），就把该席位真的拉起来干活。
    * 同名真实 Agent 已经在场时跳过 —— 它就是这个席位的接替者，不需要再拉一个。
    */
+  /** 卡住看门狗：派发后 75 秒板上没有任何新记录，就认为这一轮没在推进。 */
+  useEffect(() => {
+    if (decomposeAnchor === null) {
+      setStuck(false);
+      return;
+    }
+    const timer = setTimeout(() => setStuck(true), 75_000);
+    return () => clearTimeout(timer);
+  }, [decomposeAnchor]);
+
   /** 板上出现了派发之后的记录（或被判失败），"拆解中"占位就撤掉。 */
   useEffect(() => {
     if (decomposeAnchor === null) return;
@@ -443,10 +457,22 @@ function SurfaceLive({
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
-            noticeTone={dispatchState.state === "error" ? "error" : "info"}
+            noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
             {...(dispatchState.state === "error" && onExit
               ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }
-              : {})}
+              : stuck
+                ? {
+                    noticeAction: {
+                      label: "停掉这一轮",
+                      onClick: () => {
+                        void abortSession(sessionId).then(() => {
+                          setStuck(false);
+                          setDecomposeAnchor(null);
+                        });
+                      },
+                    },
+                  }
+                : {})}
           />
           <CollabBoard
             view={boardView}
@@ -464,7 +490,7 @@ function SurfaceLive({
             onRejectPending={(item) => setPending((previous) => previous.filter((row) => row.id !== item.id))}
             live={live}
             onToggleLive={() => setLive((value) => !value)}
-            decomposing={decomposeAnchor !== null}
+            decomposing={decomposeAnchor !== null && !stuck}
             tasks={tasks}
             caps={capsByAgent}
             recalls={recalls}
