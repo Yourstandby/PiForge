@@ -12,6 +12,7 @@
  */
 import { useEffect, useState } from "react";
 import type { CollabAgent } from "@/lib/collab/model";
+import { activeSubagents, realSubagents } from "@/lib/collab/recruit";
 import { useI18n } from "../I18nProvider";
 
 const POLICY_KEY = "piforge.collab.recruitPolicy";
@@ -53,9 +54,9 @@ export function RecruitBar({
     window.localStorage.setItem(POLICY_KEY, policy);
   }, [policy]);
 
-  /** 席位占位不是"在跑的 Agent"：它们不占名额，也不该出现在计数里。 */
-  const children = agents.filter((agent) => agent.seat !== "parent" && !agent.placeholder);
-  const activeChildren = children.filter((agent) => agent.state === "active");
+  /** 席位占位与 fleet 都不是"这个会话派出去的人"：口径集中在 lib/collab/recruit.ts。 */
+  const children = realSubagents(agents);
+  const activeChildren = activeSubagents(agents);
   const over = activeChildren.length >= LIMITS.perParent;
   const blockedReason = !cwd
     ? t("collab.recruit.noCwd")

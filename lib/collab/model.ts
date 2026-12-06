@@ -583,6 +583,9 @@ export function buildView(input: CollabViewInput): CollabView {
         id,
         name: seat.name,
         seat: "subagent",
+        /* 关键：这是空位不是 Agent。缺了它，招募名额统计与看板的 real 过滤都会
+           把 4 张席位卡当成「4 个在跑的 sub Agent」，按钮永久停在「超阈值」。 */
+        placeholder: true,
         parentId: `session:${sessionId}`,
         depth: 1,
         status: "idle",
