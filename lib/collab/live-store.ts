@@ -10,6 +10,7 @@
  *
  * 首帧依旧不阻塞：EventSource 是异步的，第一次打开时快照为空，渲染照常进行。
  */
+import type { BoardEntry } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
 
@@ -82,5 +83,29 @@ export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (
   const data = value as { type?: string; agents?: HerdrAgentView[] } | null;
   return data?.type === "fleet" && Array.isArray(data.agents) ? data.agents : null;
 });
+
+/** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */
+export interface BoardFrame {
+  head: number;
+  entries: BoardEntry[];
+}
+
+const boardFeeds = new Map<string, LiveFeed<BoardFrame>>();
+
+/** 每个会话一条黑板推送流：同一个 URL 全窗口共享，快照保留到下次挂载。 */
+export function boardFeed(sessionId: string): LiveFeed<BoardFrame> {
+  const existing = boardFeeds.get(sessionId);
+  if (existing) return existing;
+  const feed = createLiveFeed<BoardFrame>(
+    "/api/board/events?sessionId=" + encodeURIComponent(sessionId),
+    (value) => {
+      const data = value as { type?: string; head?: number; entries?: BoardEntry[] } | null;
+      if (data?.type !== "board" || !Array.isArray(data.entries)) return null;
+      return { head: typeof data.head === "number" ? data.head : 0, entries: data.entries };
+    },
+  );
+  boardFeeds.set(sessionId, feed);
+  return feed;
+}
 
 export { EMPTY_FLEET, EMPTY_SUBAGENTS };

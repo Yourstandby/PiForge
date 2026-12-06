@@ -310,7 +310,9 @@ export function TaskThread({
           />
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
-              {(["note", "claim", "question"] as const).map((option) => (
+              {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
+                  否则只能等 Agent 有 board 工具时才能推进。 */}
+              {(["note", "claim", "question", "artifact", "answer"] as const).map((option) => (
                 <button key={option} type="button" onClick={() => setKind(option)} aria-pressed={kind === option}>
                   {t(KIND_KEY[option])}
                 </button>

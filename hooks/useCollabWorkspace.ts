@@ -18,6 +18,7 @@ import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import {
   EMPTY_FLEET,
   EMPTY_SUBAGENTS,
+  boardFeed,
   fleetFeed,
   subagentsFeed,
 } from "@/lib/collab/live-store";
@@ -33,9 +34,10 @@ import {
   subscribeSessionTitles,
 } from "@/lib/session-titles";
 
-const POLL_MS = 3_000;
 /** 黑板是只追加日志；面板只留最近 400 条，再往前的靠翻页找回来。 */
 const MAX_BOARD = 400;
+/** 暂停实时时的空订阅：hooks 不能条件调用，用稳定的空实现代替。 */
+const NO_SUBSCRIBE = () => () => {};
 
 export interface DispatchState {
   state: "idle" | "sending" | "sent" | "error";
@@ -78,6 +80,13 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
   const headRef = useRef(readBoardCache(sessionId)?.head ?? 0);
   const boardRef = useRef<BoardEntry[]>(board);
+  const feed = useMemo(() => boardFeed(sessionId), [sessionId]);
+  /* 黑板推送：Host 一写文件，几十毫秒内到面板；暂停时不订阅。 */
+  const frame = useSyncExternalStore(
+    paused ? NO_SUBSCRIBE : feed.subscribe,
+    feed.getSnapshot,
+    () => null,
+  );
 
   const sessionTitle = useMemo(() => {
     // titlesVersion 是订阅信号：缓存变了它就变，用它当 memo 的钥匙。
@@ -123,16 +132,26 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     };
 
     void load();
-    if (paused) return () => { cancelled = true; };
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void load();
-    }, POLL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
     };
   }, [sessionId, paused]);
+
+  /** 增量帧进本地页：按 seq 去重 + 排序，再回写缓存游标。 */
+  useEffect(() => {
+    if (!frame) return;
+    if (frame.head > 0) headRef.current = Math.max(headRef.current, frame.head);
+    const seen = new Set(boardRef.current.map((entry) => entry.seq));
+    const incoming = frame.entries.filter((entry) => !seen.has(entry.seq));
+    if (incoming.length === 0) return;
+    const merged = boardRef.current
+      .concat(incoming)
+      .sort((left, right) => left.seq - right.seq)
+      .slice(-MAX_BOARD);
+    boardRef.current = merged;
+    setBoard(merged);
+    writeBoardCache(sessionId, merged, headRef.current);
+  }, [frame, sessionId]);
 
   /**
    * 探活 + 预热都排在首帧之后：打开面板是纯读取，不撞 agent.ensure。
@@ -144,10 +163,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       setAgentRunning(false);
       return;
     }
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
-    };
-    const run = () => {
+    const warm = () => {
       if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
       void probeSessionRunning(sessionId).then((running) => {
         if (cancelled) return;
@@ -155,20 +171,20 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         if (!running) void warmSession(sessionId);
       });
     };
-    const idle = idleWindow.requestIdleCallback;
-    const handle: number | ReturnType<typeof setTimeout> = idle
-      ? idle(run, { timeout: 1_500 })
-      : setTimeout(run, 800);
+    /* 首帧之后立刻探活+预热（下一帧 ≈16ms），探活 1s 一拍；都不在渲染路径上。 */
+    const frameHandle = requestAnimationFrame(() => {
+      setTimeout(warm, 0);
+    });
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void probeSessionRunning(sessionId).then((running) => {
         if (!cancelled) setAgentRunning(running);
       });
-    }, 10_000);
+    }, 1_000);
     return () => {
       cancelled = true;
+      cancelAnimationFrame(frameHandle);
       clearInterval(timer);
-      if (!idle) clearTimeout(handle as ReturnType<typeof setTimeout>);
     };
   }, [sessionId, paused]);
 
