@@ -51,7 +51,9 @@
    （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
    视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
-.pf-collab.pf-collab .msg-body { grid-column: 2; max-width: 66ch; }
+/* 正文不再有 ch 宽度上限：宽度跟着栏走，窗口一变就重排（原来 66ch 钉死了行宽，
+   拖窗口只有留白在变、文字不换行）。 */ 
+.pf-collab.pf-collab .msg-body { grid-column: 2; }
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
 /* 续行顶部只留 2px：整组色带连成一段，段与段之间才是 10px 的断口。 */
 .pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 2px; }
@@ -143,17 +145,10 @@
 
 @media (min-width: 1440px) {
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px); }
-  /* 版心：小屏仍是 66ch，1440 以后按 58vw 涨，上限 108ch。
-     上限从 92ch 提到 108ch 是为了把两侧留白砍一半 —— 58vw 在 1440 以上永远大于上限，
-     vw 那一档实际空转，最终宽度只由这个 ch 上限决定：92ch 时 1489px 窗口两侧各空
-     ~110px，108ch 后各 ~55px。想再收一档就改这个数（往下更窄、往上更宽）。 */
-  .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 108ch); }
-  .pf-collab.pf-collab .msg-body { max-width: var(--pf-measure); }
-  /* 头像列 28px + gap 10px + 一点余量：整条消息（头像和正文）一起居中，
-       只居中正文会让头像孤零零挂在最左边。 */
-  .pf-collab.pf-collab .stream .msg { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
-  /* 输入框跟着版心收，否则宽屏下它会横贯整列、和上面居中的正文错开。 */
-  .pf-collab.pf-collab .composer-box { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
+  /* 正文不再钉 ch 宽度：钉死之后窗口怎么拖都是同一个行宽，看着就是「文字不跟着换行」。
+     现在正文只吃栏宽（左右各 8px 内边距），拖窗口立刻重排；行长的护栏交给分栏比例本身
+     （左栏 1fr、右栏最多 560px）。 */
+  .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { max-width: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -347,7 +342,9 @@
 .pf-collab.pf-collab .msg + .msg { border-top-color: transparent; }
 /* 续行接缝：框去圆角、首尾相接，同一组连成一条色带。
    续行的 .msg-blocks 本来没有 margin-top（0），所以上沿要 −8 才和上行接上。 */
-.pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { border-radius: 0; margin-top: -8px; }
+/* 续行：框去圆角，但不再上提 -8px（那会把下一段文字顶到上一条的框边上，看着没有间距）。
+   现在只上提 -2px，同组仍连成一条，接缝处留出 6px 呼吸。 */
+.pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { border-radius: 0; margin-top: -2px; }
 /* 鼠标进来框加深一格 —— 跟着人走的强调，不用另加描边。 */
 .pf-collab.pf-collab .msg:hover .msg-blocks {
   background-image: linear-gradient(
@@ -358,7 +355,7 @@
   outline-color: color-mix(in oklab, var(--speaker) 32%, transparent);
 }
 /* 两条不同的对话之间：给整段之前多留 12px，卡与卡就分得开（续行仍是 2px，色带不断）。 */
-.pf-collab.pf-collab .msg:not([data-group="cont"]) { margin-top: 12px; }
+.pf-collab.pf-collab .msg:not([data-group="cont"]) { margin-top: 16px; }
 
 /* ---------- ② ③ 名字与身份：色压进墨里 ---------- */
 .pf-collab.pf-collab .msg-head .msg-name {
@@ -535,10 +532,12 @@
    问题：13.2px/1.75 + pre-wrap 把长回答压成一整块，段间距（9px）比行距小，
    读起来是一堵字墙。这里按「行距收一点、段距拉开、行宽封顶、标识符等宽」重排。
    DEVIATIONS 已登记：.msg-text 字号/行高偏离设计稿。 */
+/* 不再给正文上 max-width: 68ch —— 那会把行宽钉死，拖窗口只有两侧留白在变，
+   文字永远按同一个宽度断行（「文字不随画面改变而换行」就是这个）。现在正文宽度
+   跟着栏走，窗口/面板一变立刻重排。 */
 .pf-collab.pf-collab .msg-text {
   font-size: 13px;
   line-height: 1.6;
-  max-width: 68ch;
   letter-spacing: .01em;
   overflow-wrap: anywhere;
   word-break: normal;
