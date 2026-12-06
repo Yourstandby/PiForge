@@ -210,6 +210,7 @@ export function TaskThread({
   notice,
   noticeTone = "info",
   noticeAction,
+  cwd,
 }: {
   groups: readonly StreamGroup[];
   filter: FilterId;
@@ -229,6 +230,8 @@ export function TaskThread({
   noticeTone?: "info" | "error";
   /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
   noticeAction?: { label: string; onClick: () => void } | undefined;
+  /** 仓库根：人审门的批复要按 cwd 落到对应项目的 .pi 上。 */
+  cwd?: string | null;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);

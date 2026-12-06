@@ -27,6 +27,7 @@ import { hostPhase } from "./host-phases.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
+import { decideLoopTask } from "./loop-decide.ts";
 import type { HostHealth } from "../contract/methods.ts";
 import type { McpConnectionConfig } from "../contract/domains/mcp.ts";
 import type { DecisionQuestion } from "../contract/domains/aux-models.ts";
@@ -2202,6 +2203,34 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         } catch (error) {
           fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
         }
+        return;
+      }
+      /**
+       * 人审门批复（协作面板的按钮走这条）。
+       *
+       * UI 不直接改 `.pi`：Host 是计划的唯一写者，面板只发一个"决定"。
+       * cwd 由面板给（它知道当前会话在哪个仓库），但改文件前必须先确认这里真有 loop 计划。
+       */
+      case "loop.decide": {
+        const cwd = readString(params, "cwd");
+        const taskId = readString(params, "taskId");
+        const decision = readString(params, "decision");
+        if (!cwd || !taskId || (decision !== "approve" && decision !== "reject")) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd, taskId, decision(approve|reject) are required");
+          return;
+        }
+        const feedback = readString(params, "feedback");
+        const decided = decideLoopTask(cwd, {
+          taskId,
+          decision,
+          ...(feedback ? { feedback } : {}),
+        });
+        if (!decided.ok) {
+          // 具体原因放在消息里：RPC 错误码是闭合集合，不值得为一句话扩协议。
+          fail(state, frame.id, "E_INVALID_PARAMS", decided.code + "：" + decided.reason);
+          return;
+        }
+        result(state, frame.id, { ok: true, text: decided.text, taskId, decision, wasPending: decided.wasPending });
         return;
       }
       /**

@@ -14,9 +14,8 @@
 import { Type } from "typebox";
 import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
-import { loadProjectPlan, markVerified, rearmForCapability, saveProjectPlan } from "./project-plan.ts";
-import { decideApproval } from "./approval-gate.ts";
-import { appendFeedback } from "./feedback-ledger.ts";
+import { loadProjectPlan } from "./project-plan.ts";
+import { decideLoopTask } from "./loop-decide.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { loopEventToBoard } from "./loop-board.ts";
@@ -60,30 +59,13 @@ function decideAndApply(
   decision: "approve" | "reject",
   feedback?: string,
 ): { content: { type: "text"; text: string }[]; details: Record<string, unknown> } {
-  const loaded = loadProjectPlan(cwd);
-  if (!loaded || !loaded.ok) {
-    return { content: textOf("没有可用的计划：先 plan_create，或修好 .pi/project.json。"), details: { kind: "loop-approve", ok: false, error: "E_NO_PLAN" } };
-  }
-  if (!loaded.plan.nodes.some((node) => node.taskId === taskId)) {
-    return { content: textOf("计划里没有这个任务：" + taskId), details: { kind: "loop-approve", ok: false, error: "E_NO_TASK" } };
-  }
-  const decided = decideApproval(cwd, taskId, decision, feedback);
+  const decided = decideLoopTask(cwd, { taskId, decision, ...(feedback ? { feedback } : {}) });
   if (!decided.ok) {
-    return { content: textOf(decided.reason), details: { kind: "loop-approve", ok: false, error: "E_REJECT_REASON" } };
+    return { content: textOf(decided.reason), details: { kind: "loop-approve", ok: false, error: decided.code } };
   }
-  if (decision === "approve") {
-    saveProjectPlan(cwd, markVerified(loaded.plan, taskId));
-    return {
-      content: textOf("已批准 " + taskId + "，标记为完成。" + (decided.wasPending ? "" : "（当时没有挂起请求，按提前批复处理）")),
-      details: { kind: "loop-approve", ok: true, taskId, decision },
-    };
-  }
-  const text = (feedback ?? "").trim();
-  appendFeedback(cwd, taskId, { source: "human", text });
-  saveProjectPlan(cwd, rearmForCapability(loaded.plan, taskId));
   return {
-    content: textOf("已打回 " + taskId + "：" + text + "\n下次 loop_run 会带着这条意见重派（不扣 attempt）。"),
-    details: { kind: "loop-approve", ok: true, taskId, decision },
+    content: textOf(decided.text),
+    details: { kind: "loop-approve", ok: true, taskId, decision, wasPending: decided.wasPending },
   };
 }
 

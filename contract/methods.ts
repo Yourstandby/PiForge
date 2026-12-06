@@ -525,6 +525,15 @@ export interface AgentHostMethods {
     };
   };
 
+  /**
+   * 人审门批复（协作面板的按钮走这条）。Host 是 .pi 的唯一写者，UI 只发决定。
+   * 拒绝却没给 feedback 时 Host 直接报错 —— 没有理由的打回等于让 worker 再猜一次。
+   */
+  "loop.decide": {
+    params: { cwd: string; taskId: string; decision: "approve" | "reject"; feedback?: string };
+    result: { ok: boolean; text: string; taskId: string; decision: string; wasPending: boolean };
+  };
+
   // ---- fleet agent profiles (persistent, manually managed) ----
   "fleet.list": {
     params: Record<string, never>;
@@ -831,6 +840,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "herdr.stop",
   "board.read",
   "board.post",
+  "loop.decide",
   "fleet.list",
   "fleet.save",
   "fleet.delete",

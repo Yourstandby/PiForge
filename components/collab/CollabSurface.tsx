@@ -440,6 +440,7 @@ function SurfaceLive({
 
         <div className="split">
           <TaskThread
+            cwd={cwd}
             groups={view.groups}
             filter={filter}
             onFilterChange={setFilter}
