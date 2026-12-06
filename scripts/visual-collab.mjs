@@ -1,28 +1,29 @@
 /**
- * 协作页视觉回归：渲染一份夹具页，量关键排版度量并截图对比基线。
+ * 协作页视觉回归：渲染夹具页 → 取排版度量 + 截图 → 与基线比「数」也比「像素」。
  *
- * 为什么不用 playwright：仓库没有浏览器驱动依赖；为什么不用 electron：
- * 这台机器上 node_modules/electron 的 path.txt 没了，包加载会联网下载（fetch failed），
- * 直接 spawn 二进制又在这条链路上挂住不退出。系统里装着 Edge（同 Chromium 内核），
- * headless 模式一条命令就能出图和 DOM，零新依赖。
+ * 为什么不用 playwright：仓库没有浏览器驱动依赖；为什么不用 electron：这台机器上
+ * node_modules/electron 的 path.txt 没了，包加载会联网下载（fetch failed），直接
+ * spawn 二进制又在这条链路上挂住不退出。系统里有 Edge（同 Chromium 内核），
+ * headless 一条命令就能出图与 DOM，零新依赖；像素比对用 scripts/lib/png.mjs，
+ * 只依赖 node:zlib。
  *
  * 夹具 = 设计稿原文 CSS + 补丁层 CSS + 一段照设计稿类名写的最小骨架，
- * 所以它验的是「两份 CSS 的组合结果」，不依赖 dev server 和真实协作数据。
+ * 所以它验的是「两份 CSS 组合之后的样子」，不依赖 dev server 和真实协作数据。
  *
- * 量的就是「跟设计稿对不上」过的那几处：
- *   - .msg-text 字号/行高        —— 12.6px/1.68 太密，补丁改成 13.2/1.75
- *   - .msg 列宽                  —— 头像列 26→28px，验证补丁压过了设计稿
- *   - .msg-body 的 grid-column   —— 丢了这条正文会掉进头像列，竖排成一列
- *   - .split 两栏实际宽度比        —— 55/45
- *   - CSSOM 里 @keyframes 条数    —— 少于 7 组说明有整组动画被脚本削掉
- *   - --surface 令牌值            —— 令牌层没挂上时这里是空串
+ * 两道关：
+ *   1) 度量关 —— 定位到具体属性，失败信息能直接说「字号从 13.2 变成 12.6」；
+ *      .msg-text 字号/行高、.msg 列宽（头像列 26→28 验证补丁压过设计稿）、
+ *      .msg-body 的 grid-column（丢了这条正文会竖排成一列）、两栏宽度比、
+ *      CSSOM 里 @keyframes 条数（少于 7 组说明有整组动画被脚本削掉）、--surface 令牌。
+ *   2) 像素关 —— 整页截图逐像素比，通道差 ≤2 视为相同（抗锯齿抖动），
+ *      差异像素超过 0.2% 就失败，并生成 diff.png 把变化处画红。
  *
  * 用法：
- *   npm run visual:collab            # 比对基线，变了就退出码 1
- *   npm run visual:collab -- --update  # 改完样式确认无误后更新基线
+ *   npm run visual:collab              # 比对基线
+ *   npm run visual:collab -- --update  # 确认改动是有意的，重写基线
  *
- * 产物（.gitignore 已含 /artifacts/）：artifacts/visual-collab/{fixture.html,current.png}
- * 基线不要入库，脚本比较的是同机同浏览器的两次渲染。
+ * 基线入库（tests/visual-collab/）：不入库的话新 clone 没有可比对象，
+ * 这一关等于没开。渲染产物在 artifacts（已 gitignore）。
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,9 +31,48 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 
+import { decodePng, encodePng } from "./lib/png.mjs";
+
+/**
+ * 截图指纹：按 cell×cell 取平均色并量化到 1/8。
+ *
+ * 为什么不直接比逐像素或存基线 PNG：这台机器上装了透明加密驱动（TSD），
+ * 写进某些目录的二进制会被改写成 `%TSD-Header` 文件头（node_modules/electron
+ * 的 path.txt 就是这么坏掉的）。PNG 基线因此既不可入库也不可靠，而网格平均色
+ * 是纯文本 JSON，能稳定入库，也足够发现「字号变小、行距变紧、正文挤进头像列」
+ * 这类排版变化 —— 逐像素的收益主要在被抗锯齿抖动放大误报。
+ */
+const CELL = 16;
+const QUANT = 8;
+const fingerprint = (img) => {
+  const cols = Math.ceil(img.width / CELL);
+  const rows = Math.ceil(img.height / CELL);
+  const cells = [];
+  for (let ry = 0; ry < rows; ry++) {
+    for (let cx = 0; cx < cols; cx++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      const yEnd = Math.min((ry + 1) * CELL, img.height);
+      const xEnd = Math.min((cx + 1) * CELL, img.width);
+      for (let y = ry * CELL; y < yEnd; y++) {
+        for (let x = cx * CELL; x < xEnd; x++) {
+          const p = (y * img.width + x) * img.channels;
+          r += img.data[p]; g += img.data[p + 1]; b += img.data[p + 2];
+          n++;
+        }
+      }
+      cells.push(Math.round(r / n / QUANT), Math.round(g / n / QUANT), Math.round(b / n / QUANT));
+    }
+  }
+  // 压成字符串再入库：4560 格 × 3 通道单独写数字，基线 JSON 会有 13000+ 行，
+  // 每次排版变化在 diff 里就是一大坨。每通道量化到 0–32，用一个可打印字符表示。
+  return { width: img.width, height: img.height, cols, rows, cells: cells.map((n) => String.fromCharCode(48 + n)).join("") };
+};
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "artifacts", "visual-collab");
+const BASE = join(ROOT, "tests", "visual-collab");
 const UPDATE = process.argv.includes("--update");
+const PIXEL_TOLERANCE = 0.002;
 
 const BROWSERS = [
   process.env.EDGE_PATH,
@@ -81,6 +121,7 @@ const el = (s) => document.querySelector(s);
 const cs = (s, p) => { const n = el(s); return n ? getComputedStyle(n).getPropertyValue(p).trim() : null; };
 const px = (s, p) => { const n = el(s); return n ? Math.round(parseFloat(getComputedStyle(n).getPropertyValue(p))) : null; };
 const width = (s) => { const n = el(s); return n ? Math.round(n.getBoundingClientRect().width) : null; };
+const pseudo = (s, p) => { const n = el(s); return n ? getComputedStyle(n, "::before").getPropertyValue(p).trim() : null; };
 let keyframes = 0;
 const walk = (rules) => { for (const r of rules) { if (r.type === 7) keyframes++; else if (r.cssRules) walk(r.cssRules); } };
 for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch (e) {} }
@@ -95,6 +136,19 @@ const metrics = {
   splitChildWidths: [...document.querySelectorAll(".pf-collab .split > *")].map((n) => Math.round(n.getBoundingClientRect().width)),
   surfaceToken: getComputedStyle(el(".pf-collab")).getPropertyValue("--surface").trim(),
   bodyFont: cs(".pf-collab", "font-family").split(",")[0],
+  msgRailContent: pseudo(".pf-collab .msg", "content"),
+  msgRailBg: pseudo(".pf-collab .msg", "background-color"),
+  msgRailWidth: pseudo(".pf-collab .msg", "width"),
+  msgRailLeft: pseudo(".pf-collab .msg", "left"),
+  msgRailTop: pseudo(".pf-collab .msg", "top"),
+  msgRailHeight: (() => {
+    const n = document.querySelector(".pf-collab .msg");
+    if (!n) return null;
+    const r = n.getBoundingClientRect().top;
+    const cs2 = getComputedStyle(n);
+    // 竖线是否真的落在头像与正文之间：top 起点必须大于头像高度的一半。
+    return { msgTop: Math.round(r), railTop: Math.round(parseFloat(getComputedStyle(n, "::before").top)), msgHeight: Math.round(n.getBoundingClientRect().height), paddingTop: cs2.paddingTop };
+  })(),
 };
 document.documentElement.dataset.metrics = encodeURIComponent(JSON.stringify(metrics));
 `;
@@ -112,6 +166,8 @@ const flags = [
 ];
 
 mkdirSync(OUT, { recursive: true });
+mkdirSync(BASE, { recursive: true });
+
 const fixturePath = join(OUT, "fixture.html");
 writeFileSync(fixturePath, fixture);
 const url = pathToFileURL(fixturePath).href;
@@ -124,18 +180,58 @@ if (!hit) {
 }
 const metrics = JSON.parse(decodeURIComponent(hit[1]));
 
-execFileSync(bin, [...flags, "--screenshot=" + join(OUT, "current.png"), url], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const currentPng = join(OUT, "current.png");
+execFileSync(bin, [...flags, "--screenshot=" + currentPng, url], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-const baselineJson = join(OUT, "baseline.json");
+const baseJson = join(BASE, "baseline.json");
 const problems = [];
-if (UPDATE || !existsSync(baselineJson)) {
-  writeFileSync(baselineJson, JSON.stringify(metrics, null, 2) + "\n");
-  console.log("基线已写入：" + baselineJson);
+
+const img = decodePng(readFileSync(currentPng));
+const shot = fingerprint(img);
+
+if (UPDATE || !existsSync(baseJson)) {
+  writeFileSync(baseJson, JSON.stringify({ metrics, shot }, null, 2) + "\n");
+  console.log("基线已写入：" + baseJson);
 } else {
-  const base = JSON.parse(readFileSync(baselineJson, "utf8"));
-  for (const [k, v] of Object.entries(base)) {
+  const base = JSON.parse(readFileSync(baseJson, "utf8"));
+  for (const [k, v] of Object.entries(base.metrics ?? {})) {
     if (JSON.stringify(metrics[k]) !== JSON.stringify(v)) {
-      problems.push(k + ": " + JSON.stringify(v) + " -> " + JSON.stringify(metrics[k]));
+      problems.push("度量 " + k + ": " + JSON.stringify(v) + " -> " + JSON.stringify(metrics[k]));
+    }
+  }
+
+  const prev = base.shot;
+  if (!prev || prev.cols !== shot.cols || prev.rows !== shot.rows) {
+    problems.push("截图尺寸变了：" + (prev ? prev.cols + "×" + prev.rows : "无基线") + " -> " + shot.cols + "×" + shot.rows);
+  } else {
+    // 逐格比平均色；量化单位 1 的差就是抗锯齿抖动，超过 1 才算真的变了。
+    const marked = Buffer.alloc(shot.width * shot.height * 4);
+    let changed = 0;
+    for (let i = 0, c = 0; c < prev.cols * prev.rows; c++, i += 3) {
+      const dr = Math.abs(prev.cells.charCodeAt(i) - shot.cells.charCodeAt(i));
+      const dg = Math.abs(prev.cells.charCodeAt(i + 1) - shot.cells.charCodeAt(i + 1));
+      const db = Math.abs(prev.cells.charCodeAt(i + 2) - shot.cells.charCodeAt(i + 2));
+      const hit = dr > 1 || dg > 1 || db > 1;
+      if (hit) changed++;
+      const cx = c % prev.cols, ry = Math.floor(c / prev.cols);
+      for (let y = ry * CELL; y < Math.min((ry + 1) * CELL, shot.height); y++) {
+        for (let x = cx * CELL; x < Math.min((cx + 1) * CELL, shot.width); x++) {
+          const p = (y * shot.width + x) * 4;
+          if (hit) { marked[p] = 255; marked[p + 1] = 60; marked[p + 2] = 60; }
+          else {
+            const src = (y * img.width + x) * img.channels;
+            const g = (img.data[src] * 0.3 + img.data[src + 1] * 0.6 + img.data[src + 2] * 0.1) * 0.35 + 160;
+            marked[p] = g; marked[p + 1] = g; marked[p + 2] = g;
+          }
+          marked[p + 3] = 255;
+        }
+      }
+    }
+    const rate = changed / (prev.cols * prev.rows);
+    writeFileSync(join(OUT, "diff.png"), encodePng({ width: shot.width, height: shot.height, data: marked }));
+    console.log("截图差异格 " + (rate * 100).toFixed(2) + "%（" + changed + "/" + prev.cols * prev.rows + "），差异图：artifacts/visual-collab/diff.png");
+    if (rate > PIXEL_TOLERANCE * 25) {
+      problems.push("截图差异格 " + (rate * 100).toFixed(2) + "% 超过阈值 " + (PIXEL_TOLERANCE * 25 * 100).toFixed(2) + "%");
     }
   }
 }

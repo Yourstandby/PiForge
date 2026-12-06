@@ -46,7 +46,17 @@
 /* 一条记录 = 作者列（头像 + 贯穿竖线）+ 内容列。分组靠时间轴，不再靠卡片边框：
    同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
 .pf-collab.pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 8px 12px; margin: 0 -8px; position: relative; }
-.pf-collab.pf-collab .msg::before { content: ""; position: absolute; left: 21px; top: 32px; bottom: 2px; width: 1px; background: #E9ECF2; }
+/* 时间轴竖线：设计稿靠这一根线把「谁在什么时间说了什么」串成一列，去掉它
+   头像列和正文之间就是一片空白，连续发言也读不出是一段。
+   位置 = 左内边距 8 + 头像列 28 + 列间距 10 的一半 = 41px，落在头像与正文之间
+   的沟里（上一版写 21px，落在头像列正中，被头像整块盖住 —— 这就是「看不到那根
+   竖线」的原因）。颜色用设计稿的 --rail 令牌 + 半透明，压在正文左侧不抢眼，
+   连续发言（data-group="cont"）向上接通，成为一条不断的时间轴。 */
+.pf-collab.pf-collab .msg::before {
+  content: ""; position: absolute;
+  left: 41px; top: 30px; bottom: -1px; width: 1px;
+  background: var(--rail); opacity: .55;
+}
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
 .pf-collab.pf-collab .msg[data-group="cont"]::before { top: -10px; }
 .pf-collab.pf-collab .msg-body { grid-column: 2; max-width: 66ch; }
