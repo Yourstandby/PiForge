@@ -408,20 +408,7 @@ function SurfaceLive({
             <span className="crumb">{parent.name}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
-          <span className="run-state">
-            <i aria-hidden="true" data-live={runningNow && live ? "true" : "false"} />
-            {runningNow && live ? t("collab.runState.running") : t("collab.runState.paused")}
-          </span>
-          <span className="demo-badge">{t("collab.workspace")}</span>
-          <span className="stack" aria-label={t("collab.onStage")}>
-            {stack.map((agent) => (
-              <span key={agent.id} className="stack-av">
-                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
-              </span>
-            ))}
-            {extra > 0 && <span className="stack-more">+{extra}</span>}
-          </span>
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setCapsOpen((value) => !value)}
@@ -444,6 +431,22 @@ function SurfaceLive({
                 {t("collab.switchSingle")}
               </button>
             )}
+          </span>
+          {/* 设计稿这三件贴在最右边（run-state 的 margin-left:auto 把它们推到末尾）：
+              运行态 → 面板块 → 在场 agent 头像堆叠。中间不留断口，
+              否则两处 auto 会把空白劈成两半，整簇悬在栏中间。 */}
+          <span className="run-state">
+            <i aria-hidden="true" data-live={runningNow && live ? "true" : "false"} />
+            {runningNow && live ? t("collab.runState.running") : t("collab.runState.paused")}
+          </span>
+          <span className="demo-badge">{t("collab.workspace")}</span>
+          <span className="stack" aria-label={t("collab.onStage")}>
+            {stack.map((agent) => (
+              <span key={agent.id} className="stack-av">
+                <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
+              </span>
+            ))}
+            {extra > 0 && <span className="stack-more">+{extra}</span>}
           </span>
         </header>
 

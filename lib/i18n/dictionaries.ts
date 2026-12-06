@@ -2904,8 +2904,10 @@ export const zhCN: Record<TranslationKey, string> = {
   "collab.seat.fleet": "舰队",
   "collab.seat.main": "主 Agent",
   "collab.seat.default": "席位",
-  "collab.runState.running": "运行中",
-  "collab.runState.paused": "已暂停",
+  /* 设计稿这里是等宽大写的拉丁状态位（RUNNING），中文渲染会把 uppercase 吃掉，
+     所以这两条在中文包里也直接给拉丁文案。 */
+  "collab.runState.running": "RUNNING",
+  "collab.runState.paused": "PAUSED",
   "collab.onStage": "在场 agent",
   "collab.footer.keys": "Enter 发送 · A 批准 · R 拒绝 · N 招募 · Esc 关闭",
   "collab.status.working": "Working",
