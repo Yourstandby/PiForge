@@ -188,8 +188,10 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
       <div className="note" data-tone={tone}>
-        {/* StreamLine 自带 p.msg-text：颜色由 .note 继承，不要被 --ink-2 压掉 */}
-        <StreamLine text={item.text} summary={item.summary} />
+        {/* StreamLine 自带 p.msg-text：颜色由 .note 继承，不要被 --ink-2 压掉。
+            这里刻意不传 summary：note/answer 是真正的「回复」，摘要只是提醒这条讲什么，
+            拿它顶替正文会被硬切在 20 字，读起来像回答缺了一截。 */}
+        <StreamLine text={item.text} />
       </div>
     );
   }

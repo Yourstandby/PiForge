@@ -426,7 +426,6 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamI
 }
 
 /** 看起来像 id 而不是人名的串（uuid / session id / 长 hex）。 */
-const ID_LIKE = /^[0-9a-f]{8,}/i;
 
 function boardItem(entry: BoardEntry): CollabStreamItem {
   const tone: StreamTone =
@@ -436,11 +435,11 @@ function boardItem(entry: BoardEntry): CollabStreamItem {
     at: entry.at,
     kind: "board",
     authorId: entry.author.id,
-    /* 主 Agent 在黑板上留下的记录，作者名可能是会话 id（旧数据 / 别的入口写进来的）。
-       席位名固定，这里统一成 Director；子 Agent 的真名原样保留。 */
-    authorName: entry.author.role === "parent" && ID_LIKE.test(entry.author.name)
-      ? SESSION_SEAT_NAME
-      : entry.author.name,
+    /* 主 Agent 恒为 Director（seats.ts 定的规矩）：黑板上的旧记录、别的入口写进来的
+       "主 Agent" 或裸会话 id 都是同一个席位。只归一 ID_LIKE 的老写法不够——
+       口语名漏过去就会在流里变成「第二个主 Agent」，看着像两个 agent 各答一遍。
+       子 Agent 的真名原样保留。 */
+    authorName: entry.author.role === "parent" ? SESSION_SEAT_NAME : entry.author.name,
     role: entry.author.role,
     boardKind: entry.kind,
     text: entry.text,

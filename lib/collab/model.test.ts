@@ -218,3 +218,44 @@ test("visibleRefs 过滤内部锚点，保留真实引用", () => {
   ]);
   assert.deepEqual(visibleRefs(undefined), []);
 });
+
+test("主 Agent 的席位名恒为 Director：口语名不再漏成「第二个主 Agent」", () => {
+  // 旧记录 / 别的入口写进来的名字五花八门，都归到同一个固定席位。
+  const names = ["主 Agent", "Director", "0f8bc2a1-1111-2222", "parent-agent"];
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: names.map((name, index) => ({
+      seq: index + 1,
+      at: 1_000 + index,
+      kind: "answer" as const,
+      text: `第 ${index} 条`,
+      author: { id: "a1", name, role: "parent" as const },
+    })),
+  });
+  const shown = view.stream.map((item) => item.authorName);
+  assert.deepEqual(new Set(shown), new Set(["Director"]));
+});
+
+test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
+  // 正文才是回答；summary 只是「这条讲什么」的提醒，顶替正文会被硬切成半句。
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: 1_000,
+        kind: "answer",
+        text: "第一行是完整回答的开头，后面还有很长一段结论需要读到。\n第二行带更多细节。",
+        summary: "第一行是完整回答…",
+        author: { id: "a1", name: "主 Agent", role: "parent" },
+      },
+    ],
+  });
+  const note = view.stream.find((item) => item.kind === "board");
+  assert.ok(note);
+  assert.match(note.text, /第二行带更多细节/);
+});
