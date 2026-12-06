@@ -304,17 +304,25 @@ export function TaskThread({
   /* 贴进来/拖进来的图片与文件：先落地到 .pi/collab-attachments，只把路径交给黑板。 */
   const [attachments, setAttachments] = useState<BoardAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
+  /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
+  const [attachError, setAttachError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
 
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
       if (!cwd || files.length === 0) return;
       setAttaching(true);
+      setAttachError(null);
+      const failures: string[] = [];
       try {
-        const added = await toBoardAttachments(cwd, files);
+        /* 失败原因逐条收集：静默跳过会让人只看到「上传中」闪一下，然后什么都没有。 */
+        const added = await toBoardAttachments(cwd, files, (failure) => {
+          failures.push(failure.name + "：" + failure.reason);
+        });
         if (added.length > 0) setAttachments((current) => [...current, ...added].slice(0, BOARD_MAX_ATTACHMENTS));
       } finally {
         setAttaching(false);
+        if (failures.length > 0) setAttachError(failures.join("；"));
       }
     },
     [cwd],
@@ -563,7 +571,7 @@ export function TaskThread({
             aria-label={t("collab.composer.placeholder")}
             data-dropping={dropping ? "true" : undefined}
           />
-          {(attachments.length > 0 || attaching) && (
+          {(attachments.length > 0 || attaching || attachError) && (
             <ul className="attach-list" aria-label={t("collab.composer.attachments")}>
               {attachments.map((item) => (
                 <li key={item.path} className="attach-chip" data-kind={item.kind}>
@@ -582,6 +590,11 @@ export function TaskThread({
                 </li>
               ))}
               {attaching && <li className="attach-chip" data-kind="file">{t("collab.composer.attaching")}</li>}
+              {attachError && (
+                <li className="attach-chip" data-kind="error" role="alert" title={attachError}>
+                  ⚠ {attachError}
+                </li>
+              )}
             </ul>
           )}
           <div className="composer-row">

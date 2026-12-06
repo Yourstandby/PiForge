@@ -285,6 +285,11 @@
   padding: 2px 6px; border-radius: 4px; background: var(--surface-2, #F3F4F6);
   font: 10px/1.4 "JetBrains Mono", monospace; color: var(--ink-sub);
 }
+/* 落地失败：红底红字占满一行 —— 贴图失败必须一眼看见原因，不能再是「闪一下什么都没有」。 */
+.pf-collab.pf-collab .attach-chip[data-kind="error"] {
+  max-width: 100%; background: #FEF3F2; color: #B42318; border: 1px solid #FDA29B;
+  white-space: normal; word-break: break-word;
+}
 .pf-collab.pf-collab .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
