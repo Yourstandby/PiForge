@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDispatchMessage } from "./dispatch.ts";
 import type { BoardEntry } from "@contract/domains/board";
+import { buildDispatchMessage, dispatchBoardEntry, warmSession } from "./dispatch.ts";
 
 const entry: BoardEntry = {
   seq: 7,
@@ -12,6 +12,39 @@ const entry: BoardEntry = {
   refs: ["src/sync/a.ts", "src/sync/b.ts"],
 };
 
+type Call = { url: string; body: unknown };
+
+/** 装一个只会按剧本回话的 fetch：调用序列、请求体、URL 都记下来。 */
+function stubFetch(script: Array<{ status: number; body?: unknown } | "hang">) {
+  const calls: Call[] = [];
+  const original = globalThis.fetch;
+  let index = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const step = script[index] ?? script[script.length - 1]!;
+    index += 1;
+    if (step === "hang") {
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+    }
+    return new Response(JSON.stringify(step.body ?? {}), {
+      status: step.status,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
 test("dispatch 指令带黑板定位与下一步动作", () => {
   const message = buildDispatchMessage(entry);
   assert.match(message, /#7 \[task\] 把同步路径重构成批量写入/);
@@ -21,6 +54,70 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
 });
 
 test("没有 refs 时不写空 refs 段", () => {
-  const message = buildDispatchMessage({ ...entry, refs: undefined });
-  assert.ok(!message.includes("refs="));
+  assert.ok(!buildDispatchMessage({ ...entry, refs: undefined }).includes("refs="));
+});
+
+test("热会话：一次 prompt 就返回，不会再补 follow_up", async () => {
+  const stub = stubFetch([{ status: 200, body: { success: true } }]);
+  try {
+    const started = Date.now();
+    const mode = await dispatchBoardEntry("s1", entry);
+    assert.equal(mode, "prompt");
+    assert.equal(stub.calls.length, 1);
+    assert.equal(stub.calls[0]!.url, "/api/agent/s1");
+    assert.equal((stub.calls[0]!.body as { type: string }).type, "prompt");
+    assert.ok(Date.now() - started < 1_000, "热路径不该等模型");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("主 Agent 正在跑：退成 follow_up 排队，不丢消息", async () => {
+  const stub = stubFetch([
+    { status: 500, body: { error: "Session is streaming" } },
+    { status: 200, body: { success: true } },
+  ]);
+  try {
+    const mode = await dispatchBoardEntry("s1", entry);
+    assert.equal(mode, "follow_up");
+    assert.equal(stub.calls.length, 2);
+    assert.equal((stub.calls[1]!.body as { type: string }).type, "follow_up");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("未信任（409）：给出人话提示而不再重试", async () => {
+  const stub = stubFetch([{ status: 409, body: { needsTrust: true } }]);
+  try {
+    await assert.rejects(() => dispatchBoardEntry("s1", entry), /先去「单 Agent」发一条消息完成信任/);
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("超时：有限等待后报超时，不会永远挂住 UI", async () => {
+  const stub = stubFetch(["hang"]);
+  try {
+    await assert.rejects(() => dispatchBoardEntry("s1", entry, 30), /唤醒超时/);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("预热：200 = warm，409 = needs-trust", async () => {
+  const ok = stubFetch([{ status: 200, body: { warmed: true } }]);
+  try {
+    assert.equal(await warmSession("s1"), "warm");
+    assert.equal(ok.calls[0]!.url, "/api/agent/s1/warm");
+  } finally {
+    ok.restore();
+  }
+  const gated = stubFetch([{ status: 409, body: { needsTrust: true } }]);
+  try {
+    assert.equal(await warmSession("s1"), "needs-trust");
+  } finally {
+    gated.restore();
+  }
 });

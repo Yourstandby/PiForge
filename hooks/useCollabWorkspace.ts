@@ -15,7 +15,7 @@ import type { BoardEntry, BoardKind } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
 import { buildView } from "@/lib/collab/model";
-import { dispatchBoardEntry, probeSessionRunning, type DispatchMode } from "@/lib/collab/dispatch";
+import { dispatchBoardEntry, probeSessionRunning, warmSession, type DispatchMode } from "@/lib/collab/dispatch";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -161,6 +161,8 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         if (!cancelled) setAgentRunning(running);
       });
     };
+    /* 打开面板就预热：等真正派发时只剩一次 RPC 往返，而不是几分钟的 ensure。 */
+    void warmSession(sessionId);
     probe();
     const timer = setInterval(probe, 5_000);
     return () => {

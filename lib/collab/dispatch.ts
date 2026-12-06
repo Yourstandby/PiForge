@@ -52,6 +52,24 @@ export async function probeSessionRunning(sessionId: string): Promise<boolean> {
   }
 }
 
+/** 预热：让 Host 建好这个会话的 RpcSession；冷启动的几秒钟花在这里，不花在派发上。 */
+export async function warmSession(sessionId: string): Promise<"warm" | "needs-trust" | "error"> {
+  try {
+    const outcome = await withTimeout(async (signal) => {
+      const response = await fetch("/api/agent/" + encodeURIComponent(sessionId) + "/warm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+      });
+      if (response.status === 409) return "needs-trust" as const;
+      return response.ok ? ("warm" as const) : ("error" as const);
+    }, DISPATCH_TIMEOUT_MS);
+    return outcome;
+  } catch {
+    return "error";
+  }
+}
+
 async function postCommand(
   sessionId: string,
   command: Record<string, unknown>,
@@ -73,7 +91,7 @@ async function postCommand(
       }
     }, timeoutMs);
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") timedOut = true;
+    if (error instanceof Error && error.name === "AbortError") timedOut = true;
     if (timedOut) throw new Error("TIMEOUT");
     throw error;
   }
@@ -82,11 +100,15 @@ async function postCommand(
 /**
  * @returns 用了哪条命令：prompt = 新开一轮；follow_up = 主 Agent 正在跑，排进队列。
  */
-export async function dispatchBoardEntry(sessionId: string, entry: BoardEntry): Promise<DispatchMode> {
+export async function dispatchBoardEntry(
+  sessionId: string,
+  entry: BoardEntry,
+  timeoutMs = DISPATCH_TIMEOUT_MS,
+): Promise<DispatchMode> {
   const message = buildDispatchMessage(entry);
   const clientMessageId = "board-" + entry.seq + "-" + Date.now();
   try {
-    await postCommand(sessionId, { type: "prompt", message, clientMessageId }, DISPATCH_TIMEOUT_MS);
+    await postCommand(sessionId, { type: "prompt", message, clientMessageId }, timeoutMs);
     return "prompt";
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
