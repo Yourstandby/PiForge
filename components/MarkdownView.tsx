@@ -37,8 +37,10 @@ export function MarkdownView({
   const normalized = useMemo(() => normalizeProse(text), [text]);
   const collapsible = normalized.length > collapseAt;
   const body = collapsible && !open ? previewOf(normalized, PREVIEW_CHARS) : normalized;
+  const clipped = collapsible && !open;
   return (
-    <div className={className}>
+    /* data-clipped 只给样式用：折叠时正文底部要一条渐隐，不然截断处像被刀切过。 */
+    <div className={className} data-clipped={clipped ? "true" : undefined}>
       <div className="markdown-body">
         <ReactMarkdown {...MARKDOWN_PLUGINS}>{body}</ReactMarkdown>
       </div>
@@ -49,7 +51,9 @@ export function MarkdownView({
           className="mt-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-[#4F46E5] hover:bg-[#EEF0FE] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4F46E5]"
         >
           <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-          {open ? t("collab.collapse") : t("collab.expand")}
+          {open
+            ? t("collab.collapse")
+            : t("collab.expandRest", { n: normalized.length - PREVIEW_CHARS })}
         </button>
       )}
     </div>

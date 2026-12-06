@@ -1857,32 +1857,51 @@ html[data-window-hidden="true"] *::after {
 
 .pf-collab .stream {
   flex: 1; min-height: 0; overflow-y: auto;
-  padding: 10px 12px 2px;
+  padding: 10px 14px 4px;
   scrollbar-width: thin;
 }
+/* 一条记录 = 作者列（头像 + 贯穿竖线）+ 内容列。分组靠时间轴，不再靠卡片边框：
+   同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
 .pf-collab .msg {
-  display: grid; grid-template-columns: 26px minmax(0, 1fr);
-  gap: 8px; padding: 8px 6px 9px; margin: 0 -6px;
+  display: grid; grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px; padding: 10px 8px 12px; margin: 0 -8px;
   border-radius: 8px;
-  border-top: 1px solid transparent;
+  position: relative;
 }
-.pf-collab .msg + .msg { border-top-color: #EFF1F4; }
+.pf-collab .msg::before {
+  content: ""; position: absolute; left: 21px; top: 32px; bottom: 2px;
+  width: 1px; background: #E9ECF2;
+}
+.pf-collab .msg:hover { background: #FBFBFC; }
+.pf-collab .msg[data-group="cont"]::before { top: -10px; }
 .pf-collab .msg[data-target="true"] { background: #F3F4FF; box-shadow: inset 2px 0 0 var(--accent); }
-.pf-collab .msg-body { min-width: 0; }
+.pf-collab .msg-body { min-width: 0; grid-column: 2; max-width: 66ch; }
 .pf-collab .msg-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+/* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
+.pf-collab .msg[data-group="cont"] { padding-top: 0; }
+.pf-collab .msg[data-group="cont"] .msg-head { display: none; }
+.pf-collab .msg[data-group="cont"] .msg-blocks { margin-top: 0; }
 .pf-collab .msg-name {
   border: 0; background: transparent; padding: 0; cursor: pointer;
-  font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink);
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--ink);
   border-radius: 3px;
 }
 .pf-collab .msg-name:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .pf-collab .msg-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab .msg-name-static { cursor: default; }
-.pf-collab .msg-role { font-size: 10px; color: var(--ink-sub); }
+.pf-collab .msg-role { font-size: 10.5px; color: var(--ink-sub); }
 .pf-collab .msg-flag {
   font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px;
 }
-.pf-collab .msg-time { margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+/* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
+   9px 的 #8A93A2 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
+.pf-collab .msg-time {
+  margin-left: auto; font: 10px/1 "JetBrains Mono", monospace; color: #6B7280;
+  opacity: .4; transition: opacity .15s ease;
+}
+.pf-collab .msg:hover .msg-time,
+.pf-collab .msg:focus-within .msg-time { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .pf-collab .msg-time { transition: none; } }
 /* 派活卡片：一条记录里谁做什么。席位用等宽小标，文件集靠右且不换行挤到正文上。 */
 .pf-collab .assign { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .pf-collab .assign-row {
@@ -1898,8 +1917,26 @@ html[data-window-hidden="true"] *::after {
   margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A93A2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%;
 }
-.pf-collab .msg-text { margin: 4px 0 0; font-size: 12.6px; line-height: 1.68; color: var(--ink-2); }
+/* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
+   13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
+.pf-collab .msg-text { margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2); }
+.pf-collab .msg-text + .msg-text { margin-top: 9px; }
+/* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
+.pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
 .pf-collab .msg-blocks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+/* 附件脚注：一排 chip，标签与值分开；点不动但能 hover 出全路径。 */
+.pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pf-collab .record-ref {
+  font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563;
+  background: #F4F5F7; border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px;
+  max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .record-ref[data-more="true"] { color: #6B7280; background: transparent; }
+/* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
+.pf-collab [data-clipped="true"] .markdown-body {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
+}
 .pf-collab .empty-note {
   margin: 18px 4px; padding: 14px; text-align: center;
   font-size: 11.5px; color: var(--ink-sub);
@@ -2303,8 +2340,8 @@ html[data-window-hidden="true"] *::after {
   grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   overflow: hidden;
   grid-template-areas: "av text meta" "av hop hop";
-  gap: 2px 9px;
-  padding: calc(var(--d) * 7px) calc(var(--d) * 9px);
+  gap: 1px 9px;
+  padding: calc(var(--d) * 5px) calc(var(--d) * 8px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -2507,7 +2544,12 @@ html[data-window-hidden="true"] *::after {
 .pf-collab .pk-err { margin: 6px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A2A22; }
 
 /* ---------- gate: the lane's explicit terminus ---------- */
-.pf-collab .gate-slot { position: relative; margin: 22px 0 0 54px; }
+/* Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
+   地方去，也不该在内容少的时候飘在中间、底下空出一片。 */
+.pf-collab .gate-slot {
+  position: sticky; bottom: 0; z-index: 1;
+  margin: 22px 0 0 54px;
+}
 .pf-collab .gate-slot::before {
   content: ""; position: absolute; left: -32px; top: -22px;
   width: 1px; height: 22px; background: var(--rail); opacity: var(--rail-o);

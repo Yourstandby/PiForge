@@ -218,12 +218,15 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
         </ul>
       )}
       {refs.length > 0 && (
-        <div className="record">
-          {refs.slice(0, 2).map((ref) => (
-            <span className="record-text" key={ref}>
+        /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
+           既扫不出来也点不动。只留文件名，完整路径放 title，多出来的折成 +N。 */
+        <div className="record-refs">
+          {refs.slice(0, 3).map((ref) => (
+            <span className="record-ref" key={ref} title={ref}>
               {shortRef(ref)}
             </span>
           ))}
+          {refs.length > 3 && <span className="record-ref" data-more="true">+{refs.length - 3}</span>}
         </div>
       )}
     </>
@@ -370,10 +373,22 @@ export function TaskThread({
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
-        {blocks.map((block) => {
+        {blocks.map((block, index) => {
           const item = block.type === "item" ? block.item : null;
           const group = block.type === "tools" ? block.group : null;
           const authorId = item ? item.authorId : group!.authorId;
+          /**
+           * 同一位作者连着说话时只算「一段」：头像和时间只给第一条，
+           * 后续条目挂在同一条时间轴的轴线上。否则每个人名都重复一遍，
+           * 一屏扫下来分不清哪几条其实是同一个人在一次回答里拆出来的。
+           */
+          const previous = blocks[index - 1];
+          const previousAuthor = previous
+            ? previous.type === "item"
+              ? previous.item.authorId
+              : previous.group.authorId
+            : null;
+          const leading = previousAuthor !== authorId;
           const authorName = item ? item.authorName : group!.authorName;
           const role = item ? item.role : group!.role;
           const at = item ? item.at : group!.at;
@@ -381,13 +396,21 @@ export function TaskThread({
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
           return (
-            <article key={key} className="msg" data-target="false" data-agent={authorId}>
-              <AgentAvatar
-                id={authorId}
-                avatar={avatarForId(authorId)}
-                status={flagged ? "blocked" : "idle"}
-                size={26}
-              />
+            <article
+              key={key}
+              className="msg"
+              data-target="false"
+              data-agent={authorId}
+              data-group={leading ? "lead" : "cont"}
+            >
+              {leading && (
+                <AgentAvatar
+                  id={authorId}
+                  avatar={avatarForId(authorId)}
+                  status={flagged ? "blocked" : "idle"}
+                  size={26}
+                />
+              )}
               <div className="msg-body">
                 <header className="msg-head">
                   <button
