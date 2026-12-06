@@ -99,6 +99,13 @@ function NodeCard({
         ? "→ " + agent.inbound
         : "";
   const time = formatDuration((agent.endedAt ?? now) - agent.startedAt);
+  /**
+   * 角色行。默认席位没有 role 时会退化成任务文本（"等待分配任务"），
+   * 而下面那行 node-log 也印任务 —— 同一句话连印两遍，读起来像渲染坏了。
+   * 提出来一次，两处都拿它比对。
+   */
+  const roleText =
+    agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]));
   /** 主管的 meter 量的是交付清单比例；子 Agent 量的是工具进度。 */
   const meterPct = isDir ? (tasks.length > 0 ? Math.round((doneTasks / tasks.length) * 100) : 0) : pct;
 
@@ -153,7 +160,7 @@ function NodeCard({
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
         </span>
         <span className="node-sub">
-          <span className="node-role">{agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]))}</span>
+          <span className="node-role">{roleText}</span>
           {capTally && (
             <span
               className="node-caps"
@@ -164,7 +171,9 @@ function NodeCard({
             </span>
           )}
         </span>
-        {(agent.error || agent.task) && <span className="node-log">{agent.error ?? agent.task}</span>}
+        {(agent.error || (agent.task && agent.task !== roleText)) && (
+          <span className="node-log">{agent.error ?? agent.task}</span>
+        )}
       </span>
       <span className="node-meta">
         {pctText ? (
