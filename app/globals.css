@@ -1837,19 +1837,17 @@ html[data-window-hidden="true"] *::after {
    所以宽屏要做两件事 —— 右栏封顶，余量给左栏；左栏正文按版心居中。 */
 @media (min-width: 1440px) {
   .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px); }
+  /* 版心跟着视口长，不是死在某个 ch 上：小屏仍是 66ch，1440 以后按 58vw 涨，
+     上限 92ch（再宽一行就扫不回行首了）。 */
+  .pf-collab .msg-body,
+  .pf-collab .stream .msg,
+  .pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 92ch); }
+  .pf-collab .msg-body { max-width: var(--pf-measure); }
   /* 头像列 28px + gap 10px + 一点余量：整条消息（头像和正文）一起居中，
      只居中正文会让头像孤零零挂在最左边。 */
-  .pf-collab .stream .msg { max-width: calc(66ch + 46px); margin-inline: auto; }
+  .pf-collab .stream .msg { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
   /* 输入框跟着版心收，否则宽屏下它会横贯整列、和上面居中的正文错开。 */
-  .pf-collab .composer-box { max-width: calc(66ch + 46px); margin-inline: auto; }
-}
-
-@media (min-width: 1800px) {
-  .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 34%, 600px); }
-  /* 超宽屏再放一点行宽：66ch 在大屏上偏窄，74ch 仍在一行 8~10 个词的舒适区。 */
-  .pf-collab .msg-body { max-width: 74ch; }
-  .pf-collab .stream .msg,
-  .pf-collab .composer-box { max-width: calc(74ch + 46px); }
+  .pf-collab .composer-box { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
 }
 
 /* ---------- chat ---------- */
@@ -1957,6 +1955,15 @@ html[data-window-hidden="true"] *::after {
 /* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
    13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
 .pf-collab .msg-text { margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2); }
+/* 中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
+   不设这两条它就整行顶出去，连版心一起被撑破。 */
+.pf-collab .msg-body,
+.pf-collab .note,
+.pf-collab .msg-text,
+.pf-collab .record-text,
+.pf-collab .node-log { overflow-wrap: anywhere; word-break: break-word; }
+/* 代码块优先保住缩进，只在实在放不下时才折。 */
+.pf-collab .code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf-collab .msg-text + .msg-text { margin-top: 9px; }
 /* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
 .pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
