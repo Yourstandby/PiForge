@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { PREVIEW_CHARS, previewOf } from "@/lib/collab/preview";
 import { useI18n } from "./I18nProvider";
 
 /**
@@ -18,15 +19,6 @@ const MARKDOWN_PLUGINS = { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins
 
 /** 超过这个长度就默认收起：一整屏原文铺下来，找重点的成本高于读它的成本。 */
 const DEFAULT_COLLAPSE_AT = 640;
-/** 收起时保留的字符数。 */
-const PREVIEW_CHARS = 420;
-
-/** 截断点尽量落在块边界，别把标题行、列表项、表格行从中间切开。 */
-function previewOf(text: string): string {
-  const cut = text.slice(0, PREVIEW_CHARS);
-  const boundary = Math.max(cut.lastIndexOf("\n\n"), cut.lastIndexOf("\n- "), cut.lastIndexOf("\n|"), cut.lastIndexOf("\n#"));
-  return boundary > PREVIEW_CHARS * 0.45 ? cut.slice(0, boundary) : cut;
-}
 
 export function MarkdownView({
   text,
@@ -41,7 +33,7 @@ export function MarkdownView({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const collapsible = text.length > collapseAt;
-  const body = collapsible && !open ? previewOf(text) : text;
+  const body = collapsible && !open ? previewOf(text, PREVIEW_CHARS) : text;
   return (
     <div className={className}>
       <div className="markdown-body">
