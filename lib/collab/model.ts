@@ -455,10 +455,13 @@ export function buildView(input: CollabViewInput): CollabView {
    * 真实子 Agent 同名即接管（比如真的派了一个叫 QA 的），席位卡就消失。
    */
   const seats: CollabAgent[] = [];
-  const takenNames = new Set(children.map((child) => child.name.toLowerCase()));
+  /* 只有"同一个席位正在被真实 Agent 接替"时才隐藏席位卡；归队的接替者把名字让回去，
+     席位回到待命 —— 否则四个席位会在第一批任务结束后集体消失。 */
+  const activeNames = new Set(
+    children.filter((child) => child.state === "active").map((child) => child.name.toLowerCase()),
+  );
   for (const seat of input.team ? TEAM_SEATS : []) {
-    if (children.length + seats.length >= TEAM_SEATS.length) break;
-    if (takenNames.has(seat.name.toLowerCase())) continue;
+    if (activeNames.has(seat.name.toLowerCase())) continue;
     seats.push({
       id: `seat:${seat.id}`,
       name: seat.name,

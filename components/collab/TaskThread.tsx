@@ -134,9 +134,13 @@ function Block({ item }: { item: CollabStreamItem }) {
 
   return (
     <>
-      <p className="note" {...(tone ? { "data-tone": tone } : {})}>
-        {item.text}
-      </p>
+      {tone ? (
+        <p className="note" data-tone={tone}>
+          {item.text}
+        </p>
+      ) : (
+        <p className="msg-text">{item.text}</p>
+      )}
       {item.refs && item.refs.length > 0 && (
         <div className="record">
           {item.refs.slice(0, 5).map((ref) => (
@@ -193,16 +197,19 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
-  const visible = groups
-    .map((group) => ({ ...group, items: group.items.filter((item) => itemMatches(item, filter, blocked)) }))
-    .filter((group) => group.items.length > 0);
-  const lastCount = visible[visible.length - 1]?.items.length ?? 0;
+  /**
+   * 设计稿是一行一条消息：每个条目自己的头像 + 头部，不按作者合并成一组。
+   * 合并只发生在数据层（groupStream 仍用于筛选），展示层按条目展开。
+   */
+  const rows = groups
+    .flatMap((group) => group.items)
+    .filter((item) => itemMatches(item, filter, blocked));
 
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [visible.length, lastCount]);
+  }, [rows.length]);
 
   const submit = () => {
     const value = text.trim();
@@ -238,32 +245,35 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {visible.length === 0 && pendingRows.length === 0 ? (
+        {rows.length === 0 && pendingRows.length === 0 ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
-        {visible.map((group) => {
-          const flagged = blocked.has(group.authorId);
+        {rows.map((item) => {
+          const flagged = blocked.has(item.authorId);
           return (
-            <article key={group.key} className="msg" data-target="false" data-agent={group.authorId}>
-              <AgentAvatar id={group.authorId} avatar={avatarForId(group.authorId)} status={flagged ? "blocked" : "idle"} size={26} />
+            <article key={item.id} className="msg" data-target="false" data-agent={item.authorId}>
+              <AgentAvatar
+                id={item.authorId}
+                avatar={avatarForId(item.authorId)}
+                status={flagged ? "blocked" : "idle"}
+                size={26}
+              />
               <div className="msg-body">
                 <header className="msg-head">
-                  <button type="button" className="msg-name" onClick={() => onPick?.(group.authorId)}>
-                    {group.authorName}
+                  <button type="button" className="msg-name" onClick={() => onPick?.(item.authorId)}>
+                    {item.authorName}
                   </button>
-                  <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
+                  <span className="msg-role">{t(ROLE_KEY[item.role])}</span>
                   {flagged && (
                     <span className="msg-flag" style={{ color: "#8A4008", background: "#FDF3E7" }}>
-                      {t("collab.status.blocked")}
+                      阻塞
                     </span>
                   )}
-                  <time className="msg-time">{clock(group.at)}</time>
+                  <time className="msg-time">{clock(item.at)}</time>
                 </header>
                 <div className="msg-blocks">
-                  {group.items.map((item) => (
-                    <Block key={item.id} item={item} />
-                  ))}
+                  <Block item={item} />
                 </div>
               </div>
             </article>
