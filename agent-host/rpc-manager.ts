@@ -96,6 +96,7 @@ import {
 } from "./ltm/observe-hooks.ts";
 import { FollowUpQueue, type FollowUpQueueSnapshot, type QueuedFollowUp } from "./follow-up-queue.ts";
 import { attachSessionStream } from "./session-events.ts";
+import { mirrorTurnAnswer } from "./board-mirror.ts";
 import {
   observeAgentEvent,
   registerWatchSession,
@@ -442,6 +443,25 @@ export class AgentSessionWrapper {
       // 无进展看门狗：纯观测（同步、O(1)、无 IO），既不改事件也不发消息。
       // 它只在自己的内存状态里记时间戳，绝不触碰 prompt / 对话历史。
       observeAgentEvent(this.sessionId, event);
+      /**
+       * 协作黑板的兜底镜像：一轮结束就把这轮回答写进板子（见 board-mirror.ts）。
+       * 放在这里而不是 UI 侧：chat / follow_up / 子 Agent 只有这一个共同出口，
+       * 而且写板是本地追加，不花 token、不多一次模型往返。
+       */
+      if (event.type === "agent_end") {
+        try {
+          const mirrorSource = Array.isArray(event.messages)
+            ? (event.messages as unknown[])
+            : (this.inner.sessionManager.getBranch() as unknown[]);
+          mirrorTurnAnswer({
+            sessionId: this.sessionId,
+            turnStartedAt: this.runStartedAt,
+            assistantText: lastAssistantFromBranch(mirrorSource),
+          });
+        } catch (error) {
+          console.error("board mirror failed:", error);
+        }
+      }
       // Best-effort LTM observe when an agent loop settles.
       if (event.type === "agent_end") {
         try {
