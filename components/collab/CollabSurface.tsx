@@ -552,6 +552,8 @@ function SurfaceLive({
             drawer={
               selected && (
                 <>
+                  {/* 设计稿的 .dr-scrim：点遮罩关抽屉。少了它，抽屉一开就只剩 esc 与 ✕ 两个出口。 */}
+                  <div className="dr-scrim" onClick={() => setSelectedId(null)} aria-hidden="true" />
                   <CollabDrawer
                     agent={selected}
                     agents={children}

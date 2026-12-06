@@ -149,27 +149,25 @@ test("补丁层：每个类名都在 components/collab 里出现（没有写给�
 });
 
 /**
- * 抽屉宽度与面板让位宽度必须同源。
+ * 抽屉必须按设计稿做成覆盖式：面板不缩、宽度 min(366px, 94%)、点遮罩能关。
  *
- * 两个值分叉过一次：抽屉 94%、面板让位 366px，右栏又只有 360–560px 宽，
- * 于是 padding 把节点卡压成一条竖缝，卡片互相叠、文字只剩半列。
- * 这不是"样式没对齐"，是抽屉一开整个 Task Flow 就没法读。
+ * 上一版自创了 `.board:has(> .drawer){padding-right:366px}` 让位，右栏只有
+ * 360–560px 宽，节点卡被压成一条竖缝、卡片互相叠 —— 与设计稿不一致，删掉并锁死。
  */
-test("抽屉宽度与面板让位共用一个变量，且给面板留出可读宽度", () => {
+test("抽屉按设计稿覆盖式：面板不让位、遮罩可点、宽度与设计稿一致", () => {
   assert.match(
     designCss,
-    /\.pf-collab \.drawer \{[^}]*width:\s*var\(--drawer-w/,
-    "抽屉宽度必须读 --drawer-w，不能再写死一个百分比",
+    /\.pf-collab \.drawer \{[^}]*width:\s*min\(366px,\s*94%\)/,
+    "抽屉宽度必须与设计稿一致：min(366px, 94%)",
   );
-  assert.match(
+  assert.doesNotMatch(
     patchCss,
-    /\.board:has\(> \.drawer\)[^{]*\{[^}]*padding-right:\s*var\(--drawer-w/,
-    "面板让位必须读同一个 --drawer-w",
+    /\.board:has\(> \.drawer\)[^{]*\{[^}]*padding-right:/,
+    "面板不能再自创让位：设计稿是覆盖式抽屉，面板宽度不变",
   );
-  assert.match(
-    patchCss,
-    /--drawer-w:\s*clamp\(200px,\s*366px,\s*calc\(100% - 240px\)\)/,
-    "抽取宽度要给面板留 240px 内容：clamp(200px, 366px, calc(100% - 240px))",
+  assert.ok(
+    componentSource().includes('"dr-scrim"'),
+    "抽屉必须渲染 .dr-scrim（设计稿用它点遮罩关闭）",
   );
 });
 

@@ -605,8 +605,7 @@
 .pf-collab .dr-scrim { position: absolute; inset: 0; background: rgba(15,23,41,.14); z-index: 5; }
 .pf-collab .drawer {
   position: absolute; top: 0; right: 0; bottom: 0;
-  /* 与面板让位宽度同源（--drawer-w）：两个值一旦分叉，抽屉就会盖住节点卡。 */
-  width: var(--drawer-w, min(366px, 94%));
+  width: min(366px, 94%);
   display: flex; flex-direction: column;
   background: #fff; border-left: 1px solid var(--border);
   box-shadow: var(--shadow-drawer); z-index: 6;
