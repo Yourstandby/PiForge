@@ -12,11 +12,11 @@
  */
 import { useEffect, useState } from "react";
 import type { CollabAgent } from "@/lib/collab/model";
-import { activeSubagents, realSubagents } from "@/lib/collab/recruit";
+import { activeSubagents, realSubagents, recruitBlocked, resolveRecruitLimits } from "@/lib/collab/recruit";
 import { useI18n } from "../I18nProvider";
 
 const POLICY_KEY = "piforge.collab.recruitPolicy";
-const LIMITS = { perParent: 2, global: 9 } as const;
+
 
 type Policy = "ask" | "auto" | "off";
 export interface PendingRecruit {
@@ -57,13 +57,28 @@ export function RecruitBar({
   /** 席位占位与 fleet 都不是"这个会话派出去的人"：口径集中在 lib/collab/recruit.ts。 */
   const children = realSubagents(agents);
   const activeChildren = activeSubagents(agents);
-  const over = activeChildren.length >= LIMITS.perParent;
+
+  /* 名额来自宿主设置（/api/desktop-settings）：席位 4 不占名额，招募另配 4，合计 8。
+     读不到就用默认值 —— 不让设置接口抖动把招募按钮卡死。 */
+  const [limits, setLimits] = useState(() => resolveRecruitLimits(null));
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/desktop-settings", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data: { collabRecruitSlots?: number; collabGlobalSlots?: number }) => {
+        if (!cancelled) setLimits(resolveRecruitLimits(data));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  const blocked = recruitBlocked(activeChildren.length, limits);
   const blockedReason = !cwd
     ? t("collab.recruit.noCwd")
-    : over
-      ? t("collab.recruit.limitParent", { count: LIMITS.perParent })
-      : activeChildren.length >= LIMITS.global
-        ? t("collab.recruit.limitGlobal", { count: LIMITS.global })
+    : blocked === "limitParent"
+      ? t("collab.recruit.limitParent", { count: limits.perParent })
+      : blocked === "limitGlobal"
+        ? t("collab.recruit.limitGlobal", { count: limits.globalSlots })
         : policy === "off"
           ? t("collab.recruit.offHint")
           : null;
@@ -95,12 +110,13 @@ export function RecruitBar({
 
   return (
     <div className="recruit-bar">
-      <span className="rb-sig" data-over={over ? "true" : "false"}>
+      <span className="rb-sig" data-over={blocked === "limitParent" ? "true" : "false"}>
         <i aria-hidden="true" />
         {t("collab.recruit.policy")}
       </span>
-      <span className="rb-occ" aria-label={"全局占用 " + activeChildren.length + " / " + LIMITS.global}>
-        {activeChildren.length}/{LIMITS.global}
+      {/* 计数按「本会话在跑 / 席位+招募额度」显示，与按钮的拦截条件同一口径。 */}
+      <span className="rb-occ" aria-label={"本会话在跑 " + activeChildren.length + " / " + limits.perParent}>
+        {activeChildren.length}/{limits.perParent}
       </span>
       <div className="seg seg-xs" role="group" aria-label={t("collab.recruit.policy")}>
         {(["ask", "auto", "off"] as const).map((option) => (
@@ -125,7 +141,7 @@ export function RecruitBar({
       {blockedReason && (
         <span className="rb-note">
           {blockedReason}
-          {over && <span className="rb-flag">超阈值</span>}
+          {blocked === "limitParent" && <span className="rb-flag">超阈值</span>}
         </span>
       )}
       {error && <span className="rb-note">{error}</span>}

@@ -76,6 +76,13 @@ export interface DesktopSettings {
    * SDK 每次执行脚本都会重读该环境变量，所以改完从下一条脚本起生效（无需重启 Host）。
    */
   codemodeMaxWorkers?: number;
+  /**
+   * 协作页：席位之外还能再派几个子 Agent（1–32，默认 4）。
+   * 固定席位本身不占名额，两者相加才是本会话的在跑上限。
+   */
+  collabRecruitSlots?: number;
+  /** 协作页：跨会话在跑 Agent 的总额（1–32，默认 12）。 */
+  collabGlobalSlots?: number;
   /** User-picked fast/strong models for the "Auto" routing mode. */
   autoRoutingFast?: AutoRoutingModelSelection;
   autoRoutingStrong?: AutoRoutingModelSelection;
@@ -221,6 +228,14 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
       : base.defaultToolPreset,
   };
   if (ltm) result.ltm = ltm;
+  const recruitSlots = obj.collabRecruitSlots;
+  if (typeof recruitSlots === "number" && Number.isInteger(recruitSlots) && recruitSlots >= 1 && recruitSlots <= 32) {
+    result.collabRecruitSlots = recruitSlots;
+  }
+  const globalSlots = obj.collabGlobalSlots;
+  if (typeof globalSlots === "number" && Number.isInteger(globalSlots) && globalSlots >= 1 && globalSlots <= 32) {
+    result.collabGlobalSlots = globalSlots;
+  }
   result.codemodeEnabled =
     typeof obj.codemodeEnabled === "boolean" ? obj.codemodeEnabled : base.codemodeEnabled === true;
   result.codemodeMode = isCodemodeMode(obj.codemodeMode) ? obj.codemodeMode : base.codemodeMode;
@@ -324,6 +339,13 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
     !isCodemodeMaxWorkers(obj.codemodeMaxWorkers)
   ) {
     return `codemodeMaxWorkers must be an integer between ${CODEMODE_MAX_WORKERS_MIN} and ${CODEMODE_MAX_WORKERS_MAX}`;
+  }
+  for (const slotKey of ["collabRecruitSlots", "collabGlobalSlots"] as const) {
+    const value = obj[slotKey];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 32) {
+      return slotKey + " must be an integer between 1 and 32";
+    }
   }
   for (const key of [
     "browserReadEnabled",
