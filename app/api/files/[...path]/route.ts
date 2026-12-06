@@ -352,6 +352,25 @@ export async function POST(
       );
     }
 
+    /*
+     * 父目录不存在的上传要能成功。
+     *
+     * 以前这里直接 writeFile，目录缺失就抛 ENOENT，被外层映射成
+     * 「文件不存在：<目标>」—— 人只会以为路径写错了，猜不到要自己先建目录。
+     * 目标已经在 authorizeHostPath 里按父目录的真实路径授权过，这里补建的是
+     * 同一个父目录，不会把写权限放大到别处。
+     */
+    const parent = path.dirname(targetPath);
+    try {
+      await fs.promises.access(parent);
+    } catch {
+      try {
+        await fs.promises.mkdir(parent, { recursive: true });
+      } catch (error) {
+        return jsonError(request, 500, "无法创建目录 " + parent + "：" + errorMessage(error));
+      }
+    }
+
     const bytes = Buffer.from(await file.arrayBuffer());
     await fs.promises.writeFile(targetPath, bytes);
 

@@ -1,4 +1,8 @@
-import type { BoardAssignment, BoardEntry } from "@contract/domains/board";
+/*
+ * 相对路径，不用 @contract 别名：lib/collab 也被 agent-host 的 tsc 编译，
+ * 那份配置没有别名表，用别名会直接把 build:agent-host 卡死。
+ */
+import type { BoardAssignment, BoardEntry } from "../../contract/domains/board.ts";
 import { findSeat } from "./team.ts";
 
 /**
