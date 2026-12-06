@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 
-import { summarize } from "../lib/collab/summary.ts";
+import { askOf, summarize } from "../lib/collab/summary.ts";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -31,6 +31,7 @@ export function MarkdownSummary({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const full = useMemo(() => normalizeProse(text).trim(), [text]);
   const line = useMemo(() => summarize(text), [text]);
+  const ask = useMemo(() => askOf(text), [text]);
   if (!full) return null;
   if (full.length <= line.length) {
     return (
@@ -46,7 +47,11 @@ export function MarkdownSummary({ text }: { text: string }) {
           <ReactMarkdown {...MARKDOWN_PLUGINS}>{full}</ReactMarkdown>
         </div>
       ) : (
-        <p className="msg-summary">{line}</p>
+        /* 汇报的一半：做完了什么；另一半：要人做什么（没有就不硬凑）。 */
+        <p className="msg-summary">
+          {line}
+          {ask && <span className="msg-ask">{t("collab.report.ask", { ask })}</span>}
+        </p>
       )}
       <button
         type="button"
