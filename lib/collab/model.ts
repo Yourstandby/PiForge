@@ -70,6 +70,9 @@ export interface CollabStreamItem {
   boardKind?: BoardKind;
   /** 正文：黑板是原文，工具是一行命令摘要。 */
   text: string;
+  /** 一句话汇报（黑板写过就用它，否则渲染层从 text 截）。 */
+  summary?: string;
+  /** 全文：抽屉里展开看（黑板 detail，工具结果摘录）。 */
   detail?: string;
   /** 工具结果摘录：左栏把它画成终端块。 */
   output?: string;
@@ -431,6 +434,8 @@ function boardItem(entry: BoardEntry): CollabStreamItem {
     role: entry.author.role,
     boardKind: entry.kind,
     text: entry.text,
+    ...(entry.summary ? { summary: entry.summary } : {}),
+    ...(entry.detail ? { detail: entry.detail } : {}),
     /* 结构化字段优先；旧记录没有，就从散文里回收（拿不准就什么也不给，渲染退回原文）。 */
     ...(() => {
       const assign = entry.assign && entry.assign.length > 0 ? entry.assign : recoverAssignFromText(entry.text);

@@ -11,6 +11,10 @@ import type { ResolvedBoardScope } from "./board-scope.ts";
 export interface BoardActionInput {
   action: "post" | "read" | "wait";
   text?: string;
+  /** 一句话汇报（≤BOARD_MAX_SUMMARY_CHARS）：流里只渲染它。 */
+  summary?: string;
+  /** 全文：抽屉里展开看。 */
+  detail?: string;
   kind?: string;
   refs?: string[];
   /** 派活明细（post 专用）：谁做什么。结构见 contract/domains/board.ts。 */
@@ -71,6 +75,8 @@ export async function runBoardAction(
       author,
       kind: (input.kind ?? "note") as BoardKind,
       text: input.text ?? "",
+      ...(input.summary ? { summary: input.summary } : {}),
+      ...(input.detail ? { detail: input.detail } : {}),
       ...(input.refs ? { refs: input.refs } : {}),
       ...(input.assign === undefined ? {} : { assign: input.assign }),
     });

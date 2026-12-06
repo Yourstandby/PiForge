@@ -47,6 +47,9 @@ export interface BoardAssignment {
   files?: string[];
 }
 
+/** 一句话汇报的上限：一行就读完，装得下"做完什么 + 待你什么"。 */
+export const BOARD_MAX_SUMMARY_CHARS = 40;
+
 export const BOARD_MAX_ASSIGN = 12;
 export const BOARD_MAX_ASSIGN_SEAT_CHARS = 60;
 export const BOARD_MAX_ASSIGN_TASK_CHARS = 300;
@@ -58,7 +61,21 @@ export interface BoardEntry {
   at: number;
   author: BoardAuthor;
   kind: BoardKind;
+  /**
+   * 正文。对新记录来说它就是"这一轮做了什么"的一段话；
+   * 一句话汇报放 summary，全文放 detail。
+   */
   text: string;
+  /**
+   * 一句话汇报（可选，≤BOARD_MAX_SUMMARY_CHARS）：流里只渲染它。
+   *
+   * 为什么要单独一个字段：黑板原来只存整轮回答，几百字铺进左栏，
+   * 一屏四条就扫不动了。摘要由写方（模型优先，本地兜底截断）给出，
+   * 读者不必再猜正文哪句是结论。缺省时读者退回 text。
+   */
+  summary?: string;
+  /** 全文（可选）：抽屉里展开看。缺省时 text 就是全文。 */
+  detail?: string;
   /** 指向仓库路径、commit、任务 id 之类的外部锚点（可选）。 */
   refs?: string[];
   /** 派活明细（可选）：谁做什么、碰哪些文件。 */

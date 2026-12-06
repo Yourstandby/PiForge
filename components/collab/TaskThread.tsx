@@ -188,7 +188,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
       <div className="note" data-tone={tone}>
-        <StreamLine text={item.text} />
+        <StreamLine text={item.text} summary={item.summary} />
       </div>
     );
   }
@@ -206,7 +206,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   return (
     <>
       <div className="msg-text">
-        <StreamLine text={item.text} />
+        <StreamLine text={item.text} summary={item.summary} />
       </div>
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">

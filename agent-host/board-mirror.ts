@@ -18,6 +18,7 @@
 import { existsSync } from "node:fs";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { collabBoardPath, getCollabBoard, BoardError } from "./collab-board.ts";
+import { summarize } from "../lib/collab/summary.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { BOARD_MAX_TEXT_CHARS } from "../contract/domains/board.ts";
 
@@ -66,7 +67,11 @@ export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
         role: scope.role,
       },
       kind: "answer",
+      /* 流里读的是这一行：模型自己写汇报时 summary 优先；镜像这条路径是兜底，
+         只能本地截一句（提炼不了，至少别把整轮回答铺进看板）。 */
       text: capped,
+      summary: summarize(capped),
+      detail: capped,
       ...(lastSeq > 0 ? { refs: ["#" + lastSeq] } : {}),
     });
     return "posted";

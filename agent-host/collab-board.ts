@@ -30,6 +30,7 @@ import {
   BOARD_MAX_REF_CHARS,
   BOARD_MAX_REFS,
   BOARD_MAX_TEXT_CHARS,
+  BOARD_MAX_SUMMARY_CHARS,
   BOARD_MAX_WAIT_MS,
   BOARD_ROLES,
   type BoardAssignment,
@@ -51,6 +52,10 @@ export interface BoardPostInput {
   author: BoardAuthor;
   kind: BoardKind;
   text: string;
+  /** 一句话汇报（≤BOARD_MAX_SUMMARY_CHARS）。缺省时读者从 text 里截。 */
+  summary?: string;
+  /** 全文：抽屉里展开看。缺省时 text 就是全文。 */
+  detail?: string;
   refs?: string[];
   /** 派活明细：谁做什么。缺省不带 —— 叙事记录不需要它。 */
   assign?: unknown;
@@ -80,13 +85,32 @@ function safeFileName(sessionId: string): string {
   return cleaned;
 }
 
-function sanitizeText(raw: unknown): string {
+function sanitizeText(raw: unknown, label = "text"): string {
   const text = typeof raw === "string" ? raw.trim() : "";
-  if (!text) throw new BoardError("text is required");
+  if (!text) {
+    /* detail 是可选的：没写就是没有全文，不该当成"缺 text"报错。 */
+    if (label !== "text") return "";
+    throw new BoardError("text is required");
+  }
   if (text.length > BOARD_MAX_TEXT_CHARS) {
-    throw new BoardError(`text must be at most ${BOARD_MAX_TEXT_CHARS} characters`);
+    throw new BoardError(`${label} must be at most ${BOARD_MAX_TEXT_CHARS} characters`);
   }
   return text;
+}
+
+/**
+ * 一句话汇报：写方（模型）负责提炼，这里只挡长度和编码。
+ * 超长不静默截断 —— 截出来的半句话比没有更糟，让它显式失败，写方重写。
+ */
+function sanitizeSummary(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  const summary = typeof raw === "string" ? raw.trim() : "";
+  if (!summary) return "";
+  assertDecodable("summary", summary);
+  if (summary.length > BOARD_MAX_SUMMARY_CHARS) {
+    throw new BoardError(`summary must be at most ${BOARD_MAX_SUMMARY_CHARS} characters`);
+  }
+  return summary;
 }
 
 function sanitizeAuthor(raw: unknown): BoardAuthor {
@@ -262,6 +286,8 @@ export class CollabBoard {
     const kind = sanitizeKind(input.kind);
     const text = sanitizeText(input.text);
     assertDecodable("text", text);
+    const summary = sanitizeSummary(input.summary);
+    const detail = sanitizeText(input.detail, "detail");
     const refs = sanitizeRefs(input.refs);
     const assign = sanitizeAssign(input.assign);
     const entry: BoardEntry = {
@@ -270,6 +296,8 @@ export class CollabBoard {
       author,
       kind,
       text,
+      ...(summary ? { summary } : {}),
+      ...(detail ? { detail } : {}),
       refs,
       ...(assign ? { assign } : {}),
     };
