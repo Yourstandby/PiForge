@@ -54,17 +54,12 @@ export function CollabSurface({
   cwd,
   onOpenSession,
   onExit,
-  expanded,
-  onExpandedChange,
 }: {
   sessionId: string | null;
   cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   /** 切回「单 Agent」：与标签栏那个开关共用一条状态链路。 */
   onExit?: () => void;
-  /** 展开状态由外层持有：展开时主对话要重新露出来，那一栏不归本组件管。 */
-  expanded?: boolean;
-  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t } = useI18n();
   if (!sessionId) {
@@ -81,8 +76,6 @@ export function CollabSurface({
       cwd={cwd}
       {...(onOpenSession ? { onOpenSession } : {})}
       {...(onExit ? { onExit } : {})}
-      {...(expanded === undefined ? {} : { expanded })}
-      {...(onExpandedChange ? { onExpandedChange } : {})}
     />
   );
 }
@@ -92,24 +85,13 @@ function SurfaceLive({
   cwd,
   onOpenSession,
   onExit,
-  expanded: expandedProp,
-  onExpandedChange,
 }: {
   sessionId: string;
   cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   onExit?: () => void;
-  expanded?: boolean;
-  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t } = useI18n();
-  /**
-   * 展开状态可由外层接管：展开时工作台只盖右侧 54%，左边那条主对话要重新露出来。
-   * 没有外层状态时就地自管（面板单独用在别处也照常工作）。
-   */
-  const [expandedInner, setExpandedInner] = useState(false);
-  const expanded = expandedProp ?? expandedInner;
-  const setExpanded = onExpandedChange ?? setExpandedInner;
   /** 开发期探针：面板提交到首帧的真实耗时（生产构建里不跑）。 */
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
@@ -123,6 +105,7 @@ function SurfaceLive({
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [capsOpen, setCapsOpen] = useState(false);
   const [filter, setFilter] = useState<FilterId>("all");
   const [posting, setPosting] = useState(false);
@@ -401,7 +384,7 @@ function SurfaceLive({
   }, [board, agents, spawnRecruit]);
 
   return (
-    <div className="pf-collab relative h-full min-h-0">
+    <div className="pf-collab h-full min-h-0">
       <div className="app" data-motion={motionMode}>
         <header className="top">
           <span className="brand">

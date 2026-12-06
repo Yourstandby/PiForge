@@ -173,11 +173,6 @@ export function Workbench() {
   const collabMode: CollaborationMode = collabEnabled ? "collab" : "single";
   /** 协作模式 = 右半边整块换成协作界面（不是多开一个标签）。 */
   const collabSurface = collabMode === "collab";
-  /** 工作台展开：只占右侧，主对话回到左边（不展开时聊天照旧收起）。 */
-  const [collabExpanded, setCollabExpanded] = useState(false);
-  useEffect(() => {
-    if (!collabSurface) setCollabExpanded(false);
-  }, [collabSurface]);
   /** 给稳定回调读最新值：打开文件时要判断"当前是不是协作界面"。 */
   const collabSurfaceRef = useRef(collabSurface);
   collabSurfaceRef.current = collabSurface;
@@ -1344,19 +1339,10 @@ ${fenced}`
               return (
                 <div
                   key={tab.key}
+                  aria-hidden={!visible}
                   /* 协作模式把主聊天收起但不卸载：draft、流、滚动位置都要留着。
-                     切回单 Agent 立刻回来。工作台展开时让出左边 46% 给它 ——
-                     展开是为了更大的画布，不是为了把发消息的入口一起关掉。 */
-                  aria-hidden={!visible || (collabSurface && !collabExpanded)}
-                  className={
-                    !visible
-                      ? "hidden"
-                      : !collabSurface
-                        ? "flex min-h-0 min-w-0 flex-1"
-                        : collabExpanded
-                          ? "flex min-h-0 min-w-0 flex-none basis-[46%] border-r border-[#E8EAEE]"
-                          : "hidden"
-                  }
+                     切回单 Agent 立刻回来。 */
+                  className={visible && !collabSurface ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
                 >
                   <ChatPane
                     session={tab.session}
@@ -1389,8 +1375,6 @@ ${fenced}`
                   cwd={activeCwd}
                   onOpenSession={openSessionById}
                   onExit={() => handleCollaborationChange("single")}
-                  expanded={collabExpanded}
-                  onExpandedChange={setCollabExpanded}
                 />
               </div>
             )}

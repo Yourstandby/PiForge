@@ -10,7 +10,7 @@
  * 键盘：↑↓ 在节点间移动，Esc 先关抽屉再关工作台。文本输入框里不接管按键。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
+import { createPortal } from "react-dom";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { useI18n } from "../I18nProvider";
 import { CollabBoard } from "./CollabBoard";
@@ -30,12 +30,16 @@ export function CollabWorkspace({
 }) {
   const { t } = useI18n();
   const { view, now, error } = useCollabWorkspace(sessionId);
-
+  const [host, setHost] = useState<HTMLElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const selected = selectedId ? view.byId[selectedId] ?? null : null;
   const agentIds = useMemo(() => view.agents.map((agent) => agent.id), [view.agents]);
+
+  useEffect(() => {
+    setHost(document.body);
+  }, []);
 
   const select = useCallback((agentId: string) => {
     setSelectedId((current) => (current === agentId ? null : agentId));
@@ -69,10 +73,12 @@ export function CollabWorkspace({
     rootRef.current?.focus();
   }, []);
 
+  if (!host) return null;
+
   const parent = view.agents[0]!;
   const children = view.agents.slice(1);
 
-  return (
+  return createPortal(
     <div
       ref={rootRef}
       tabIndex={-1}
@@ -86,10 +92,7 @@ export function CollabWorkspace({
          再加 app：协作面板的颜色/边框变量（--ink / --border / --accent…）都定义在
          .pf-collab .app 上，少了这一层，卡片会掉进 :root 那套无关的蓝色变量里。
          .app 自己是 grid(46px + 1fr)，与这里的 header + 双栏结构正好对得上。 */
-      /* 盖住协作栏这一块（父级已经让出左边给主对话），不 portal 到 body：
-         portal 之后 left-[46%] 就按视口算，左侧栏一开就错位。
-         展开的本意是「更大的协作画布」，不是「把发消息的入口一起关掉」。 */
-      className="pf-collab app workspace-root absolute inset-0 z-20 border-l border-[#E8EAEE] outline-none"
+      className="pf-collab app workspace-root fixed inset-0 z-[60] outline-none"
     >
       <header className="flex h-[46px] shrink-0 items-center gap-2 border-b border-[#E8EAEE] bg-white px-3">
         <span aria-hidden="true" className="brand-mark">
@@ -142,6 +145,7 @@ export function CollabWorkspace({
           />
         )}
       </div>
-    </div>
+    </div>,
+    host,
   );
 }
