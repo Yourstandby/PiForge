@@ -172,97 +172,58 @@
 }
 
 
-/* Detail 字牌：像素风酒红立体按钮，贴在正文最后一行的文字末位。
-   位置由 StreamLine 量出末字符的右边界写进 left（line-clamp 裁掉的文本不参与盒模型，
-   CSS 自己算不出句尾在哪）；量不到时退回 right: 0，不闪也不跳。 */
+
+/* 详情按钮：幽灵样式，落在卡片底部操作区右对齐，脱离正文流。
+   不压在文字上就不用测末字宽度，也不必有渐隐遮罩——布局和排版互不干扰。 */
 .pf-collab.pf-collab .msg-clip {
-  position: relative;
+  padding-bottom: 8px;
 }
 
-/* 折叠态：末行右端渐隐，字牌压上去不会把字切成半截。 */
-.pf-collab.pf-collab .msg-clip.is-clamped::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 118px;
-  height: 1.75em;
-  pointer-events: none;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--surface, #fff) 78%);
+.pf-collab.pf-collab .msg-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
 }
 
 .pf-collab.pf-collab .msg-badge {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px 4px;
-  border: 0;
-  /* 像素切角：四角各削 3px，比圆角更像老式 UI 字牌。 */
-  clip-path: polygon(
-    3px 0,
-    calc(100% - 3px) 0,
-    100% 3px,
-    100% calc(100% - 3px),
-    calc(100% - 3px) 100%,
-    3px 100%,
-    0 calc(100% - 3px),
-    0 3px
-  );
-  background: linear-gradient(180deg, #a8324c 0%, #7d2038 52%, #5d1628 100%);
-  color: #ffe0e8;
-  font-family: "Courier New", Consolas, ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1.25;
+  gap: 3px;
+  /* 高度跟正文行高持平：字号 12 + 行高 1.4 + 上下各 2px 内边距 + 1px 边框 ≈ 21px。 */
+  padding: 2px 6px;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+  background: transparent;
+  color: #666;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
   cursor: pointer;
-  /* 立体感：内高光 + 内暗边压出斜面，外投影被 clip-path 切掉，所以走 drop-shadow。 */
-  box-shadow:
-    inset 0 1px 0 rgba(255, 214, 226, 0.5),
-    inset 0 -2px 0 rgba(48, 8, 20, 0.55);
-  filter: drop-shadow(0 2px 0 #360a17) drop-shadow(0 4px 7px rgba(54, 10, 23, 0.3));
   transition:
-    transform 0.12s steps(2, end),
-    filter 0.12s steps(2, end);
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .pf-collab.pf-collab .msg-badge:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.14) drop-shadow(0 3px 0 #360a17) drop-shadow(0 6px 10px rgba(54, 10, 23, 0.34));
+  border-color: #999;
+  background: #f5f5f5;
+  color: #333;
 }
 
-/* 按下时压平：投影收到 1px，斜面暗边变浅 —— 老式按键就是这个手感。 */
 .pf-collab.pf-collab .msg-badge:active {
-  transform: translateY(1px);
-  filter: brightness(0.96) drop-shadow(0 1px 0 #360a17);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 214, 226, 0.3),
-    inset 0 -1px 0 rgba(48, 8, 20, 0.6);
+  background: #ededed;
 }
 
 .pf-collab.pf-collab .msg-badge:focus-visible {
-  outline: 2px solid #ff8fa8;
+  outline: 2px solid #999;
   outline-offset: 2px;
-}
-
-.pf-collab.pf-collab .msg-badge-dot {
-  width: 3px;
-  height: 3px;
-  background: #ff9ab3;
-  box-shadow: 0 0 0 1px rgba(255, 154, 179, 0.4);
-}
-
-.pf-collab.pf-collab .msg-badge-word {
-  padding-top: 1px;
 }
 
 .pf-collab.pf-collab .msg-badge-caret {
   font-size: 9px;
   line-height: 1;
+  opacity: 0.8;
 }
 
 /* 展开的瞬间给正文一点落位感：只在这一步播，来回切也不会抖动布局。 */
