@@ -27,7 +27,7 @@ import { useI18n } from "../I18nProvider";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
-import { MarkdownView } from "../MarkdownView";
+import { MarkdownSummary } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -50,11 +50,7 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
-/**
- * 流里的正文只给两行多一点：面板是看板，不是阅读器。
- * 想看全文的走每段下面那颗「详情」按钮。
- */
-const STREAM_COLLAPSE_AT = 160;
+
 
 const FILTERS = [
   { id: "all", key: "collab.filter.all" },
@@ -192,7 +188,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        短提示不折叠，长回答默认收起，避免一整屏原文糊在面板里。 */
     return (
       <div className="note" data-tone={tone}>
-        <MarkdownView text={item.text} collapseAt={STREAM_COLLAPSE_AT} />
+        <MarkdownSummary text={item.text} />
       </div>
     );
   }
@@ -210,7 +206,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   return (
     <>
       <div className="msg-text">
-        <MarkdownView text={item.text} collapseAt={STREAM_COLLAPSE_AT} />
+        <MarkdownSummary text={item.text} />
       </div>
       {item.assign && item.assign.length > 0 && (
         <ul className="assign">

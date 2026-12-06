@@ -1955,6 +1955,11 @@ html[data-window-hidden="true"] *::after {
 /* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
    13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
 .pf-collab .msg-text { margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2); }
+/* 一行摘要：看板要能一眼扫完一屏，这一行只说「这条讲什么」。 */
+.pf-collab .msg-summary {
+  margin: 4px 0 0; font-size: 13.2px; line-height: 1.75; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 /* 中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
    不设这两条它就整行顶出去，连版心一起被撑破。 */
 .pf-collab .msg-body,
