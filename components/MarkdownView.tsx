@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { PREVIEW_CHARS, previewOf } from "@/lib/collab/preview";
+import { normalizeProse } from "@/lib/collab/prose";
 import { useI18n } from "./I18nProvider";
 
 /**
@@ -32,8 +33,10 @@ export function MarkdownView({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const collapsible = text.length > collapseAt;
-  const body = collapsible && !open ? previewOf(text, PREVIEW_CHARS) : text;
+  /* 渲染前把「结论 + 内联 1) 2) 3)」还原成列表：散文里的结构不还原，读者就得自己数编号。 */
+  const normalized = useMemo(() => normalizeProse(text), [text]);
+  const collapsible = normalized.length > collapseAt;
+  const body = collapsible && !open ? previewOf(normalized, PREVIEW_CHARS) : normalized;
   return (
     <div className={className}>
       <div className="markdown-body">

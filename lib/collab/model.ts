@@ -319,6 +319,17 @@ export function shortRef(ref: string): string {
 }
 
 /**
+ * 作者名：Agent 自报的名字可能是 36 位 uuid（`01a249ac-0ff8-769c-8772-a5697a69c167`），
+ * 铺在消息头上就是一串随机字符。没有空白的超长串按 id 处理，取前 8 位 —— 和 uuid
+ * 的显示习惯一致；带空格的人名/中文名不动（截断人名比截断 id 更糟）。
+ */
+export function shortName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length <= 18 || /\s/.test(trimmed)) return trimmed;
+  return trimmed.slice(0, 8) + "…";
+}
+
+/**
  * 给人看的锚点：纯序号（`#4`）是 Agent 自己回溯用的，渲染出来只有一行莫名其妙的
  * 灰字，看着像正文残片。内部锚点不外显，其余照旧。
  */

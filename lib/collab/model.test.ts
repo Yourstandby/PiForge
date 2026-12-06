@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { BoardEntry } from "@contract/domains/board";
 import type { SubagentView } from "@contract/domains/subagents";
-import { avatarForId, buildView, formatDuration, groupStream, visibleRefs } from "./model.ts";
+import { avatarForId, buildView, formatDuration, groupStream, shortName, visibleRefs } from "./model.ts";
 
 function subagent(overrides: Partial<SubagentView> & { id: string; name: string }): SubagentView {
   return {
@@ -203,6 +203,12 @@ test("被人停掉的子 Agent 不算未通过校验，gate 的 verify 不再永
 });
 
 /** 纯序号锚点（#4）是给 Agent 回溯的内部引用，渲染出来像正文残片，不外显。 */
+test("shortName 截断 uuid，留住可辨认的前缀，人名不动", () => {
+  assert.equal(shortName("01a249ac-0ff8-769c-8772-a5697a69c167"), "01a249ac…");
+  assert.equal(shortName("主 Agent"), "主 Agent");
+  assert.equal(shortName("  Coder  "), "Coder");
+});
+
 test("visibleRefs 过滤内部锚点，保留真实引用", () => {
   assert.deepEqual(visibleRefs(["#4"]), []);
   assert.deepEqual(visibleRefs(["#12", "subagent-9f3a4b2c", "lib/collab/model.ts"]), [

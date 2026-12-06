@@ -19,6 +19,7 @@ import {
   avatarForId,
   boardItemShape,
   groupTools,
+  shortName,
   shortRef,
   visibleRefs,
   type CollabStreamItem,
@@ -192,8 +193,13 @@ export function CollabStream({
               />
               <div className="msg-body">
                 <header className="msg-head">
-                  <button type="button" className="msg-name" onClick={() => onSelectAgent(group.authorId)}>
-                    {group.authorName}
+                  <button
+                    type="button"
+                    className="msg-name"
+                    title={group.authorName}
+                    onClick={() => onSelectAgent(group.authorId)}
+                  >
+                    {shortName(group.authorName)}
                   </button>
                   <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
                   <time className="msg-time">{clock(group.at)}</time>

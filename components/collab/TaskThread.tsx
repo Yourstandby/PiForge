@@ -17,6 +17,7 @@ import {
   avatarForId,
   boardItemShape,
   shortRef,
+  shortName,
   visibleRefs,
   type CollabStreamItem,
   type StreamGroup,
@@ -376,8 +377,13 @@ export function TaskThread({
               />
               <div className="msg-body">
                 <header className="msg-head">
-                  <button type="button" className="msg-name" onClick={() => onPick?.(authorId)}>
-                    {authorName}
+                  <button
+                    type="button"
+                    className="msg-name"
+                    title={authorName}
+                    onClick={() => onPick?.(authorId)}
+                  >
+                    {shortName(authorName)}
                   </button>
                   <span className="msg-role">{t(ROLE_KEY[role])}</span>
                   {flagged && (
