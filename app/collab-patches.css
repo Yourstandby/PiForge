@@ -17,6 +17,7 @@
  *   - .pf-collab .msg { gap: 10px }  // 设计稿: 8px
  *   - .pf-collab .msg { padding: 10px 8px 12px }  // 设计稿: 8px 6px 9px
  *   - .pf-collab .msg { margin: 0 -8px }  // 设计稿: 0 -6px
+ *   - .pf-collab .msg + .msg { border-top-color: transparent }  // 设计稿: #EFF1F4（整行色卡上不该再有一条横线切过去）
  *   - .pf-collab .msg-time { font: 10px/1 "JetBrains Mono", monospace }  // 设计稿: 9px/1 "JetBrains Mono", monospace
  *   - .pf-collab .msg-text { font-size: 13.2px }  // 设计稿: 12.6px
  *   - .pf-collab .msg-text { line-height: 1.75 }  // 设计稿: 1.68
@@ -50,11 +51,10 @@
    （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
    视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
 .pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
-/* 66ch 是「正文」的宽度约定，「墨彩纸面」给 .msg-body 加了 8px 左右 padding，
-   盒子放宽 16px 抵消，正文行宽与行长保持原值（视觉回归的 msgTextWidth 也钉在这里）。 */
-.pf-collab.pf-collab .msg-body { grid-column: 2; max-width: calc(66ch + 16px); }
+.pf-collab.pf-collab .msg-body { grid-column: 2; max-width: 66ch; }
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
-.pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 0; }
+/* 续行顶部只留 2px：整组色带连成一段，段与段之间才是 10px 的断口。 */
+.pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 2px; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-head { display: none; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { margin-top: 0; }
 /* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
@@ -148,9 +148,7 @@
      vw 那一档实际空转，最终宽度只由这个 ch 上限决定：92ch 时 1489px 窗口两侧各空
      ~110px，108ch 后各 ~55px。想再收一档就改这个数（往下更窄、往上更宽）。 */
   .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { --pf-measure: clamp(66ch, 58vw, 108ch); }
-  /* 版心是「正文」的宽度：色面给 .msg-body 加了 8px 左右 padding，盒子要放宽 16px，
-     否则宽屏下拉到 1440 以后正文行宽会被纸面 padding 悄悄吃掉（窄屏那条 calc 同理）。 */
-  .pf-collab.pf-collab .msg-body { max-width: calc(var(--pf-measure) + 16px); }
+  .pf-collab.pf-collab .msg-body { max-width: var(--pf-measure); }
   /* 头像列 28px + gap 10px + 一点余量：整条消息（头像和正文）一起居中，
        只居中正文会让头像孤零零挂在最左边。 */
   .pf-collab.pf-collab .stream .msg { max-width: calc(var(--pf-measure) + 46px); margin-inline: auto; }
@@ -319,34 +317,31 @@
   --chroma-void-2: #141B29;
 }
 
-/* ---------- ① 上下文框：一张跟着人走的彩色纸面 ---------- */
-/* 边框一条都不画 —— 理由就是上面补丁层的那条注释：同一位连着说三句，三条等重的
-   横线读不出「这是一段」。改用底色分块：色相同一人，续行的纸面首尾相接，
-   整段自然并成一整条色带，段落边界靠色带断口而不是靠线。
-   padding 与负 margin 等量，正文的横坐标、行高、行宽一个像素都不动
-   （.msg-body 的 max-width 已同步 +16px 抵掉左右 padding，见上方那条规则）。 */
+/* ---------- ① 上下文框：整行色卡，头像坐在卡里 ---------- */
+/* 排布：色面从「内容列」改成「整行」—— 头像、名字、正文落在同一张卡上，
+   一行就是一张完整的语音卡，而不是「头像挂在外面的头像 + 一块内嵌正文纸」。
+   边框仍然一条不画（理由见上方补丁层注释：三条等重横线读不出「这是一段」），
+   段落靠色带断口区分：续行去掉圆角与顶部间距，色带首尾相接成一整条。
+   渐变用透明混色而不是混白：data-target 那层 #F3F4FF 依旧能透出来。 */
 .pf-collab.pf-collab .msg {
   --speaker: var(--pf-hue, var(--accent));
+  background-image: linear-gradient(
+    96deg,
+    color-mix(in oklab, var(--speaker) 11%, transparent),
+    color-mix(in oklab, var(--speaker) 4%, transparent)
+  );
   animation: pf-chroma-rise 0.28s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 }
-.pf-collab.pf-collab .msg-body {
-  padding: 6px 8px;
-  margin: -6px -8px;
-  border-radius: 10px;
-  background: linear-gradient(
+/* 整行都是有色卡片，设计稿那条行间分隔线（.msg + .msg 的 1px 横线）会横切卡片，撤掉。 */
+.pf-collab.pf-collab .msg + .msg { border-top-color: transparent; }
+/* 续行接缝：去圆角、顶部收到 2px，色带连成一片。 */
+.pf-collab.pf-collab .msg[data-group="cont"] { border-radius: 0; }
+/* 鼠标进来整卡加深一格 —— 跟着人走的强调，不用另加描边。 */
+.pf-collab.pf-collab .msg:hover {
+  background-image: linear-gradient(
     96deg,
-    color-mix(in oklab, var(--speaker) 13%, #ffffff),
-    color-mix(in oklab, var(--speaker) 5%, #fdfdfd)
-  );
-}
-/* 续行接缝抹平：去掉圆角，两行合成一整条色带。 */
-.pf-collab.pf-collab .msg[data-group="cont"] .msg-body { border-radius: 0; }
-/* 鼠标进来纸面加深一格 —— 跟着人走的强调，不用另加描边。 */
-.pf-collab.pf-collab .msg:hover .msg-body {
-  background: linear-gradient(
-    96deg,
-    color-mix(in oklab, var(--speaker) 18%, #ffffff),
-    color-mix(in oklab, var(--speaker) 9%, #fdfdfd)
+    color-mix(in oklab, var(--speaker) 16%, transparent),
+    color-mix(in oklab, var(--speaker) 7%, transparent)
   );
 }
 
@@ -371,6 +366,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--speaker) 16%, #fff);
 }
 .pf-collab.pf-collab .msg-head .msg-time {
+  margin-left: 0;
   font-variant-numeric: tabular-nums;
   color: color-mix(in oklab, var(--speaker) 26%, #8A93A2);
 }
