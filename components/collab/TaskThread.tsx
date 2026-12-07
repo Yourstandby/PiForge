@@ -413,7 +413,19 @@ export function TaskThread({
 
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
-      if (!cwd || files.length === 0) return;
+      if (files.length === 0) return;
+      /**
+       * 没有工作区就**不收**附件，而且要当场说清楚。
+       *
+       * 以前这里是静默 return：图压好了、缩略图也挂上了，发送时 submit 在同一个
+       * cwd 判断上早退，附件整批丢掉——人只看到「贴上了」和「没发出去」两件事，
+       * 中间没有任何线索（板上那条记录的 attachments 就是 undefined）。
+       * 入口堵死比事后报错省事：现在连缩略图都不会出现。
+       */
+      if (!cwd) {
+        setAttachError(t("collab.composer.attachNoWorkspace"));
+        return;
+      }
       setAttaching(true);
       setAttachError(null);
       const failures: string[] = [];
@@ -429,7 +441,7 @@ export function TaskThread({
       }
     },
     /* 压缩阶段不写盘，cwd 只在发送时用到（submit 里读最新值），但空依赖会让 lint 报警。 */
-    [cwd],
+    [cwd, t],
   );
 
   const blocked = new Set(blockedAuthors ?? []);
