@@ -140,7 +140,9 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   }
   if (item.kind === "tool") {
     return (
-      <div className="tool">
+      /* data-tone 给样式层一个语义钩子：失败的工具调用原来和成功同一个灰，
+         一次 bash 报错在流水里完全看不出来。字形与左侧竖线按 tone 上色。 */
+      <div className="tool" data-tone={item.tone}>
         <span className="tool-glyph" aria-hidden="true">
           {TONE_MARK[item.tone]}
         </span>

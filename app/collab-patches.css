@@ -30,6 +30,18 @@
  *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
  *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
  *
+ *   流水条目的可达性（2026-02）：设计稿把「谁说的」和「说了什么」画成同一级灰，
+ *   键盘用户也拿不到头像以外的落点。下面几条只改层级与可达性，不改任何内容：
+ *   - .pf-collab .msg-name { min-height: 22px }  // 设计稿未给高度（原样内联，点击区只有 11px 高一行字）
+ *   - .pf-collab .msg-name { display: inline-flex; align-items: center }  // 设计稿: 行内按钮（同上，为撑起可点高度）
+ *   - .pf-collab .msg-name { color: var(--ink) }  // 设计稿: 继承正文灰（名字是这条记录的锚点，得比正文重一级）
+ *   - .pf-collab .msg-role { color: var(--ink-faint) }  // 设计稿: 未单列（角色标签再降一级，三级层级才拉得开）
+ *   - .pf-collab .msg-text { color: var(--ink-2) }  // 设计稿: 未单列（正文比名字淡、比元信息实）
+ *   - .pf-collab .msg { transition: background-color .16s ease }  // 设计稿: 无（悬停整条用底色点出"当前在读哪一条"）
+ *   - .pf-collab .msg:hover { background: var(--paper-2) }  // 设计稿: 无（同上）
+ *   - .pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: … }  // 设计稿: 无（工具组在跑时要能看出还活着）
+ *   - 语义色工具行 .tool[data-tone]  // 设计稿: 无（失败的工具调用原来和成功同一个灰）
+ *
  *   活动条（activity-bar，2026-01 重做「谁能跑」）：设计稿画的是一排等宽灰字，
  *   谁在跑看不出来、时长与正文同色。这些偏离都在不增加信息量的前提下降噪，逐条理由：
  *   - .pf-collab .activity-bar { gap: 9px }  // 设计稿: 8px（人数与时长靠 tabular-nums 对齐，多给 1px）
@@ -665,3 +677,57 @@
   border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
 }
 .pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 新到的图：缩略图从半透明淡入，配合下面 .attachment-thumb 的淡入曲线。
+   只动 opacity —— 布局在首帧就是最终尺寸，不会把流顶一下。 */
+.pf-collab.pf-collab .record-attach-thumb img,
+.pf-collab.pf-collab .attachment-thumb img { animation: collab-thumb-in .18s ease-out both; }
+@keyframes collab-thumb-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── 流水条目的层级与可达性 ──────────────────────────────────────────────────
+   设计稿把「谁说的」「说了什么」「是什么角色」画成同一级灰字，扫读时抓不到锚点；
+   名字那一下点击区又只有一行字高，键盘用户很难命中。下面只调层级、可点高度与
+   悬停反馈，信息一条不增不减。 */
+/* 名字：从继承正文灰提到主墨色，并给足 22px 的可点高度（原样内联只有 11px 高）。 */
+.pf-collab.pf-collab .msg-name {
+  display: inline-flex; align-items: center; min-height: 22px;
+  color: var(--ink);
+  transition: color .12s ease;
+}
+.pf-collab.pf-collab .msg-name:hover { color: var(--accent); }
+/* 角色：再降一级，三级层级（名字 / 正文 / 角色）才拉得开。 */
+.pf-collab.pf-collab .msg-role { color: var(--ink-faint); }
+/* 正文：比名字淡、比元信息实 —— 中间那一级。 */
+.pf-collab.pf-collab .msg-text { color: var(--ink-2); }
+/* 悬停整条：底色点出"当前在读哪一条"，颜色过渡 160ms，鼠标扫过不闪。
+   圆角沿用设计稿的 8px，不在这里重设（重设就是一次没人要的偏离）。 */
+.pf-collab.pf-collab .msg { transition: background-color .16s ease; }
+.pf-collab.pf-collab .msg:hover { background: var(--paper-2); }
+.pf-collab.pf-collab .msg:hover .msg-name { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg,
+  .pf-collab.pf-collab .msg-name,
+  .pf-collab.pf-collab .record-attach-thumb img,
+  .pf-collab.pf-collab .attachment-thumb img { transition: none; animation: none; }
+}
+
+/* ── 工具行：失败与进行中要看得出来 ──────────────────────────────────────────
+   原来成功/失败/进行中都是同一个灰字，一次 bash 失败和一次 bash 成功扫读没有区别。
+   只在左侧留一条 2px 语义竖线 + 对应的字形颜色，行高与字号不动（不制造跳动）。 */
+.pf-collab.pf-collab .tool[data-tone="fail"] { border-left: 2px solid var(--danger-ink); padding-left: 6px; }
+.pf-collab.pf-collab .tool[data-tone="fail"] .tool-name { color: var(--danger-ink); }
+.pf-collab.pf-collab .tool[data-tone="fail"] .tool-glyph { color: var(--danger-ink); }
+.pf-collab.pf-collab .tool[data-tone="ok"] .tool-glyph { color: var(--ok-ink); }
+.pf-collab.pf-collab .tool[data-tone="running"] .tool-glyph { color: var(--accent); }
+/* 收起来的工具组在跑时，那个小三角也要动：不然"十分钟没出结果"和"跑完了"长得一样。 */
+.pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: collab-pulse 1.4s ease-in-out infinite; }
+@keyframes collab-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: none; opacity: 1; }
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .msg:hover { background: var(--sunken-2); }

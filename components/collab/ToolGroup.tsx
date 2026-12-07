@@ -21,12 +21,15 @@ export function ToolGroup({
   const [open, setOpen] = useState(false);
   const failed = items.filter((item) => item.tone === "fail").length;
   const last = items[items.length - 1]!;
+  /* 组里还有没跑完的：折起来的一行必须看得出"它还活着"，否则十分钟没结果和
+     跑完了长得一模一样（字形给一个呼吸动画，样式层 .msg-tools-fold.is-running）。 */
+  const running = items.some((item) => item.tone === "running");
   const toggle = () => setOpen((value) => !value);
 
   return (
     <>
       <div
-        className="tool tool-toggle"
+        className={running && !open ? "tool tool-toggle msg-tools-fold is-running" : "tool tool-toggle"}
         role="button"
         tabIndex={0}
         aria-expanded={open}
@@ -37,7 +40,7 @@ export function ToolGroup({
           toggle();
         }}
       >
-        <span className="tool-glyph" aria-hidden="true">
+        <span className="tool-glyph msg-tools-glyph" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
         <span className="tool-name">{items.length} 个工具调用</span>
