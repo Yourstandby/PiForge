@@ -15,7 +15,12 @@
  *   1. 每次启动记录 `getGPUFeatureStatus()` 快照 + 探测时间；
  *   2. 连续 2 次观察到 `disabled_software` 才在本轮启动前加 `--disable-gpu`；
  *   3. 证据 30 天后过期（换机器 / 换会话类型能自愈），过期只看不切；
- *   4. `PIFORGE_GPU_MODE=default|nogpu|inprocess` 可强制覆盖（实验/排障用）。
+ *   4. 降级轮次的观测**不计入证据** —— 加了 `--disable-gpu` 之后
+ *      `gpu_compositing` 必然是 `disabled_software`，把它当证据就是自我证实，
+ *      机器再好也永远回不来；
+ *   5. 每连续降级 `RECOVERY_PROBE_EVERY_LAUNCHES` 次放行一轮真实探测，
+ *      否则一次偶发失败（冷启动 GPU 未就绪）会变成永久残废；
+ *   6. `PIFORGE_GPU_MODE=default|nogpu|inprocess` 可强制覆盖（实验/排障用）。
  *
  * 可观测性（本轮补）：证据文件带 `probedAt` / `gpuFeatureStatus` / `decision`，
  * 且**决策发生变化时**在日志里打一行
@@ -39,13 +44,17 @@ export type GpuDecisionCode =
   | "hardware_ok"
   /** 证据超过 30 天 → 重新按默认探测。 */
   | "expired"
+  /** 已降级运行若干轮 → 本轮放行一次真实探测（否则证据永远是软件合成）。 */
+  | "recovery_probe"
   /** `PIFORGE_GPU_MODE` 强制指定。 */
   | "force_override";
 
 export interface GpuEvidence {
-  version: 2;
-  /** 连续观察到"软件合成"的次数。 */
+  version: 3;
+  /** 连续观察到"软件合成"的次数（只统计**未降级**轮次，降级轮的观测无效）。 */
   softwareLaunches: number;
+  /** 连续以 `--disable-gpu` 降级启动的次数（累到阈值就放行一次真实探测）。 */
+  degradedLaunches: number;
   /** 最近一次观测到的 `gpu_compositing` 原始值。 */
   lastGpuCompositing: string | null;
   /** 本次探测时间（epoch ms）。 */
@@ -59,13 +68,16 @@ export interface GpuEvidence {
 export const GPU_EVIDENCE_FILE = "gpu-evidence.json";
 /** 连续多少次软件合成才认为"这台机器不需要 GPU 进程"。 */
 export const SOFTWARE_LAUNCHES_THRESHOLD = 2;
+/** 连续降级多少次后放行一轮真实探测（防止降级把证据锁死）。 */
+export const RECOVERY_PROBE_EVERY_LAUNCHES = 5;
 /** 证据有效期：过期后重新按 default 跑一次，避免换机器后一直不开硬件加速。 */
 export const EVIDENCE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function emptyEvidence(): GpuEvidence {
   return {
-    version: 2,
+    version: 3,
     softwareLaunches: 0,
+    degradedLaunches: 0,
     lastGpuCompositing: null,
     probedAt: 0,
     gpuFeatureStatus: null,
@@ -142,6 +154,18 @@ export function resolveGpuMode(input: GpuDecisionInput): GpuDecision {
       switches: [],
     };
   }
+  /**
+   * 出口：降级轮自己不可能观测到硬件合成（`--disable-gpu` 把结果钉死成软件），
+   * 所以要主动放行一轮默认启动去问一次真话。不设这个出口，第一次误判就是终审。
+   */
+  if (evidence.degradedLaunches >= RECOVERY_PROBE_EVERY_LAUNCHES) {
+    return {
+      mode: "default",
+      code: "recovery_probe",
+      reason: `已降级运行 ${evidence.degradedLaunches} 次，本轮放行一次真实探测`,
+      switches: [],
+    };
+  }
   return {
     mode: "nogpu",
     code: "consecutive_software",
@@ -177,14 +201,23 @@ export function recordGpuObservation(
     compositing?: unknown;
     featureStatus?: Record<string, string> | null;
     decision?: { mode: GpuMode; code: GpuDecisionCode } | null;
+    /** 本轮是不是带着 `--disable-gpu` 跑的（降级轮的观测不能当证据）。 */
+    degraded?: boolean;
   },
   now: number = Date.now(),
 ): GpuEvidence {
   const base = previous ?? emptyEvidence();
   const software = isSoftwareCompositing(observed.compositing);
+  const degraded = observed.degraded === true;
   return {
-    version: 2,
-    softwareLaunches: software ? Math.min(SOFTWARE_LAUNCHES_THRESHOLD, base.softwareLaunches + 1) : 0,
+    version: 3,
+    /* 降级轮冻结计数：它观测到的软件合成是自己造成的，不是机器的事实。 */
+    softwareLaunches: degraded
+      ? base.softwareLaunches
+      : software
+        ? Math.min(SOFTWARE_LAUNCHES_THRESHOLD, base.softwareLaunches + 1)
+        : 0,
+    degradedLaunches: degraded ? Math.min(RECOVERY_PROBE_EVERY_LAUNCHES, base.degradedLaunches + 1) : 0,
     lastGpuCompositing: typeof observed.compositing === "string" ? observed.compositing : null,
     probedAt: now,
     gpuFeatureStatus: observed.featureStatus ?? null,
@@ -197,13 +230,17 @@ export function recordGpuObservation(
  *
  * 兼容 v1（只有 `recordedAt`）：迁移时把 `recordedAt` 当 `probedAt`，
  * 这样已有用户的"连续 2 次"计数不会因为升级而丢失。
+ *
+ * v2 → v3：v2 时代的降级轮次无法区分"机器真没有硬件合成"和"被 `--disable-gpu`
+ * 污染"，一律视为**已降级足够久**（`degradedLaunches` 直接给到阈值），
+ * 于是升级后第一次启动就会放行真实探测 —— 卡在软件渲染上的老用户立刻自愈。
  */
 export function parseGpuEvidence(raw: string | null | undefined): GpuEvidence | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const version = parsed?.version;
-    if (version !== 1 && version !== 2) return null;
+    if (version !== 1 && version !== 2 && version !== 3) return null;
     const launches = parsed.softwareLaunches;
     if (typeof launches !== "number" || !Number.isFinite(launches)) return null;
 
@@ -214,9 +251,13 @@ export function parseGpuEvidence(raw: string | null | undefined): GpuEvidence | 
           ? parsed.recordedAt
           : 0;
 
+    const degradedRaw = typeof parsed.degradedLaunches === "number" && Number.isFinite(parsed.degradedLaunches)
+      ? Math.floor(parsed.degradedLaunches)
+      : RECOVERY_PROBE_EVERY_LAUNCHES;
     return {
-      version: 2,
+      version: 3,
       softwareLaunches: Math.max(0, Math.min(SOFTWARE_LAUNCHES_THRESHOLD, Math.floor(launches))),
+      degradedLaunches: Math.max(0, Math.min(RECOVERY_PROBE_EVERY_LAUNCHES, degradedRaw)),
       lastGpuCompositing: typeof parsed.lastGpuCompositing === "string" ? parsed.lastGpuCompositing : null,
       probedAt,
       gpuFeatureStatus:

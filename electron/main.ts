@@ -1842,6 +1842,8 @@ app.whenReady().then(async () => {
         compositing: observed,
         featureStatus,
         decision: { mode: gpuDecision.mode, code: gpuDecision.code },
+        // 降级轮的观测是自己造成的（--disable-gpu 必然软件合成），不能当下一轮的证据。
+        degraded: gpuDecision.mode === "nogpu",
       },
     );
     mkdirSync(app.getPath("userData"), { recursive: true });
