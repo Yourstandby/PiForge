@@ -2288,6 +2288,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             kind: (typeof params.kind === "string" ? params.kind : "note") as never,
             text,
             ...(Array.isArray(params.refs) ? { refs: params.refs.map((ref) => String(ref)) } : {}),
+            /* 人贴的图/文件只带路径：漏了这一行，附件就在 Host 入口被静默丢掉，
+               模型收到的永远是纯文本（面板上也不会有缩略图）。 */
+            ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
           });
           /**
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，

@@ -117,6 +117,29 @@ test("post / read / wait 的返回文案与 details", async () => {
   }
 });
 
+test("post 带上附件：路径进记录、也进读板回显（否则派发时模型只剩纯文本）", async () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard(env.root, "main");
+    const scope = resolveBoardScope("main");
+    const attachments = [
+      { kind: "image", path: ".pi/collab-attachments/x-image.jpg", name: "x.jpg", size: 2048 },
+    ];
+    const posted = await runBoardAction(board, scope, "main", {
+      action: "post",
+      kind: "note",
+      text: "看这张图",
+      attachments,
+    });
+    assert.deepEqual(posted.details.entries[0]?.attachments, attachments);
+    assert.match(posted.text, /\[附件 \.pi\/collab-attachments\/x-image\.jpg\]/);
+    const read = await runBoardAction(board, scope, "main", { action: "read", since: 0 });
+    assert.deepEqual(read.details.entries[0]?.attachments, attachments);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("board 的声明足够小：常驻工具每轮都要重发，膨胀就是每轮多付一次", () => {
   const tools: Array<Record<string, unknown>> = [];
   const pi = { registerTool: (definition: never) => tools.push(definition) } as unknown as ExtensionAPI;

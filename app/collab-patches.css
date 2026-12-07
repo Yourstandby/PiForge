@@ -482,17 +482,17 @@
    零信号时组件返回 null，这里不需要 :empty 之类的兜底。 */
 .pf-collab.pf-collab .triage-bar {
   display: flex; align-items: center; gap: 10px; min-width: 0;
-  padding: 5px 12px; background: var(--warn-bg); border-top: 1px solid var(--warn-border);
+  padding: 5px 12px; background: var(--sunken-2); border-top: 1px solid var(--border);
 }
 .pf-collab.pf-collab .triage-list { display: flex; align-items: center; gap: 14px; min-width: 0; flex-wrap: wrap; }
 .pf-collab.pf-collab .triage-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pf-collab.pf-collab .triage-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn-ink); }
 .pf-collab.pf-collab .triage-row[data-kind="question"] .triage-dot { background: var(--accent); }
 .pf-collab.pf-collab .triage-row[data-kind="notice"] .triage-dot { background: var(--danger-ink); }
-.pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--warn-ink); white-space: nowrap; }
+.pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--ink); white-space: nowrap; }
 .pf-collab.pf-collab .triage-count {
-  font: 10px/1 "JetBrains Mono", monospace; color: var(--warn-ink);
-  background: rgba(255,255,255,.55); border-radius: 4px; padding: 2px 5px;
+  font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px;
 }
 .pf-collab.pf-collab .triage-detail {
   font-size: 11px; line-height: 1.4; color: var(--ink-mut);
@@ -547,10 +547,12 @@
   font-size: 11px; line-height: 1.5; color: var(--ink-2);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
 }
+/* 卡住不再整条铺橙底：那是"警告面板"的语气，而这里只是"这一轮慢了点"。
+   改成中性底 + 左侧一条窄的警示竖线 + 橙色只在文字与状态点上出现。 */
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] {
-  background: var(--warn-bg);
+  background: var(--sunken-2);
   border-left: 2px solid var(--warn-ink);
-  color: var(--warn-ink);
+  color: var(--ink-2);
 }
 .pf-collab.pf-collab .activity-dot {
   width: 7px; height: 7px; flex: none;
@@ -594,7 +596,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
-  color: var(--warn-ink); background: rgba(255,255,255,.6);
+  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
 }
 /* 停止：常驻但低对比，hover 才升起来。 */
 .pf-collab.pf-collab .activity-bar .seg-xs button {
