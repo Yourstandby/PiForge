@@ -306,7 +306,6 @@ function SurfaceLive({
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
   const stack = agents.slice(0, 6);
   const extra = agents.length - stack.length;
-  const runningNow = agentRunning || view.counts.active > 0;
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -613,12 +612,15 @@ function SurfaceLive({
               </button>
             )}
           </span>
-          {/* 设计稿这三件贴在最右边（run-state 的 margin-left:auto 把它们推到末尾）：
-              运行态 → 面板块 → 在场 agent 头像堆叠。中间不留断口，
-              否则两处 auto 会把空白劈成两半，整簇悬在栏中间。 */}
-          <span className="run-state">
-            <i aria-hidden="true" data-live={runningNow && live ? "true" : "false"} />
-            {runningNow && live ? t("collab.runState.running") : t("collab.runState.paused")}
+          {/* 设计稿最右边这一簇（run-count 的 margin-left:auto 把它们推到末尾）：
+              席位计数 → 面板块 → 在场 agent 头像堆叠。中间不留断口，
+              否则两处 auto 会把空白劈成两半，整簇悬在栏中间。
+              原来这里是 .run-state（绿点 + running/paused 文案），它和输入框上方
+              的 .activity-bar 说的是同一件事，顶栏留一句重复的话没有信息量；
+              换成「正在跑 / 总席位」的紧凑数字，跑道上有谁仍由 activity-bar 负责。 */}
+          <span className="run-count" title={t("collab.status.working")}>
+            <i aria-hidden="true" data-live={view.counts.working > 0 ? "true" : "false"} />
+            {view.counts.working}/{view.counts.total}
           </span>
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>

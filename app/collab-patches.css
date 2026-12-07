@@ -379,3 +379,47 @@
   border: 0; background: rgba(255, 255, 255, 0.9); color: #111827; font-size: 16px;
   line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
+
+/* ── 协作工作台：栏宽 / 字号底线 / 顶栏席位计数 ────────────────────────────────
+   三条都偏离设计稿，全部集中在补丁层，design.css 保持生成即用。
+
+   ① 栏宽 55/45 → 62/38。左栏是长对话正文，一行五十多个字时眼睛回不到下一行起点；
+   右栏是卡片流，卡片本身有 min-width，窄一点只会更早换行，不会坏。
+   ② 字号底线：中文标签最小 11px。设计稿把大量标签压在 8.5/9px，那是给等宽 ASCII
+   的密度调的，中文在那个尺寸下笔画糊成一团。纯 ASCII 的数据（计数、时长、路径、
+   快捷键）保持 9–10px —— 它们的字面窄，放大反而变吵。
+   ③ 顶栏的 .run-state 已换成语义不重复的 .run-count（在跑 / 总席位）。 */
+
+.pf-collab.pf-collab .split { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); }
+@media (max-width: 1180px) {
+  .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); }
+}
+
+/* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。 */
+.pf-collab.pf-collab .run-count {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
+  letter-spacing: .02em; white-space: nowrap;
+}
+.pf-collab.pf-collab .run-count i { width: 5px; height: 5px; border-radius: 50%; background: #9AA3B0; }
+.pf-collab.pf-collab .run-count i[data-live="true"] { background: var(--ok-ink); box-shadow: 0 0 0 3px rgba(21,128,61,.12); }
+
+/* ② 字号底线 —— 只抬「中文标签」，数据类一律不在此列。 */
+.pf-collab.pf-collab .board-meta,
+.pf-collab.pf-collab .stream-meta,
+.pf-collab.pf-collab .composer-hint,
+.pf-collab.pf-collab .crumb,
+.pf-collab.pf-collab .legend-item,
+.pf-collab.pf-collab .rc-chip,
+.pf-collab.pf-collab .rc-id,
+.pf-collab.pf-collab .demo-badge { font-size: 11px; line-height: 1.35; }
+.pf-collab.pf-collab .tool-name,
+.pf-collab.pf-collab .tool-args,
+.pf-collab.pf-collab .code-file,
+.pf-collab.pf-collab .term-cmd,
+.pf-collab.pf-collab .record-text { font-size: 11px; line-height: 1.5; }
+/* 计数徽标是数字，但它的父级按钮是中文标签，跟着抬一档。 */
+.pf-collab.pf-collab .seg-count { font-size: 9.5px; }
+/* 席位小标和 inline code 在正文里出现，也要能读。 */
+.pf-collab.pf-collab .assign-seat { font-size: 11px; line-height: 1.45; }
+.pf-collab.pf-collab .rc-reason code { font-size: 11px; }
