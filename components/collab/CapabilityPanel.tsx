@@ -80,7 +80,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
     >
       <header className="flex shrink-0 items-center gap-1.5 border-b border-[#E8EAEE] px-3 py-2">
         <h3 className="text-[12px] font-semibold text-[#0F1729]">{t("collab.caps.title")}</h3>
-        <span className="rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[9px] leading-4 text-[#6B7280]">
+        <span className="rounded-[4px] bg-[#F2F3F6] px-1 font-mono text-[10px] leading-4 text-[#6B7280]">
           {t("collab.caps.scope")}
         </span>
         <button
@@ -94,7 +94,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-        <h4 className="mb-1 font-mono text-[9px] uppercase tracking-[0.06em] text-[#8A93A3]">MCP</h4>
+        <h4 className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#8A93A3]">MCP</h4>
         {rows.length === 0 ? (
           <p className="text-[11px] leading-5 text-[#9AA3B0]">{t("collab.caps.empty")}</p>
         ) : (
@@ -117,7 +117,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
                     type="button"
                     onClick={() => void toggle(row)}
                     disabled={busy === row.id}
-                    className={`h-5 shrink-0 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors disabled:opacity-50 ${
+                    className={`h-5 shrink-0 rounded-[6px] border px-1.5 text-[11px] leading-none transition-colors disabled:opacity-50 ${
                       off
                         ? "border-[#E1E6EE] text-[#8A93A3] hover:bg-[#F7F8FA]"
                         : "border-[#CDE7D8] bg-[#F5FBF7] text-[#15803D] hover:bg-[#E9F6EE]"
@@ -130,11 +130,11 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
             })}
           </ul>
         )}
-        {error && <p className="mt-2 text-[10px] text-[#B42318]">{error}</p>}
+        {error && <p className="mt-2 text-[11px] text-[#B42318]">{error}</p>}
       </div>
 
       <footer className="shrink-0 border-t border-[#E8EAEE] px-3 py-2">
-        <p className="text-[10px] leading-4 text-[#9AA3B0]">{t("collab.caps.hint")}</p>
+        <p className="text-[11px] leading-4 text-[#9AA3B0]">{t("collab.caps.hint")}</p>
       </footer>
     </aside>
   );

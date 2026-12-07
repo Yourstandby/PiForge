@@ -36,7 +36,7 @@ interface LoopStatusPayload {
 }
 
 const CHIP =
-  "h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[10px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6]";
+  "h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[11px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6]";
 
 export function LoopIterationBar({ cwd }: { cwd: string | null }) {
   const [status, setStatus] = useState<LoopStatusPayload | null>(null);
@@ -84,7 +84,7 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
       {current?.outcome && (
         <span
           className={
-            "h-5 rounded-[6px] px-1.5 text-[10px] leading-5 " +
+            "h-5 rounded-[6px] px-1.5 text-[11px] leading-5 " +
             (current.outcome === "complete" ? "bg-[#F2FAF5] text-[#2F6B4F]" : "bg-[#FDF3E7] text-[#8A4008]")
           }
         >
@@ -92,20 +92,20 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
         </span>
       )}
       {failed > 0 && (
-        <span className="h-5 rounded-[6px] bg-[#FDF3E7] px-1.5 font-mono text-[10px] leading-5 text-[#8A4008]">
+        <span className="h-5 rounded-[6px] bg-[#FDF3E7] px-1.5 font-mono text-[11px] leading-5 text-[#8A4008]">
           {failed} 未过
         </span>
       )}
       {open && (
         <span className="absolute right-0 top-6 z-20 block w-[24rem] rounded-[8px] border border-[#E1E6EE] bg-white p-2 shadow-[0_8px_24px_rgba(17,24,39,0.08)]">
           {current && (
-            <span className="mb-1 block text-[10px] leading-4 text-[#4B5563]">
+            <span className="mb-1 block text-[11px] leading-4 text-[#4B5563]">
               <b className="font-medium text-[#1F2937]">{current.id}</b>：{current.requirement}
-              <span className="ml-1 font-mono text-[9px] text-[#8A93A3]">继承 {current.inheritance}</span>
+              <span className="ml-1 font-mono text-[10px] text-[#8A93A3]">继承 {current.inheritance}</span>
             </span>
           )}
           {status.iteration.history.length > 0 && (
-            <span className="mb-1 block font-mono text-[9px] leading-4 text-[#8A93A3]">
+            <span className="mb-1 block font-mono text-[10px] leading-4 text-[#8A93A3]">
               历史：
               {status.iteration.history
                 .slice(-4)
@@ -114,7 +114,7 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
             </span>
           )}
           {tasks.length === 0 ? (
-            <span className="block text-[10px] leading-4 text-[#8A93A3]">还没有任务跑过</span>
+            <span className="block text-[11px] leading-4 text-[#8A93A3]">还没有任务跑过</span>
           ) : (
             <span className="block max-h-48 overflow-auto">
               {tasks.map((task) => (

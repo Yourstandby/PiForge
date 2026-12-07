@@ -56,7 +56,7 @@ export function DecisionPrompt({
       className="mt-2 rounded-[10px] border border-[#C7CBF5] bg-[#F7F8FE] px-2.5 py-2"
       aria-label={t("collab.decision.title")}
     >
-      <div className="flex items-center gap-1 text-[10px] font-medium tracking-wide text-[#4F46E5]">
+      <div className="flex items-center gap-1 text-[11px] font-medium tracking-wide text-[#4F46E5]">
         <span aria-hidden="true">◇</span>
         <span>{t("collab.decision.title")}</span>
       </div>
