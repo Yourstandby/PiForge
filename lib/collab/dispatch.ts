@@ -55,10 +55,14 @@ export function allowsWork(entry: BoardEntry): boolean {
 
 export function buildDispatchMessage(entry: BoardEntry): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
-  /* 附件只给路径：模型要看图/看文件就 read 那个路径，别指望正文里带内容。 */
+  /* 附件只给路径：模型要看图/看文件就 read 那个路径，别指望正文里带内容。
+     写清「必须先读」与带附件的数量：人问「你能看到这张图吗」时，模型若跳过 read
+     就会照实回答「看不到」——那是真的没看，不是图片没送到。 */
   const files =
     entry.attachments && entry.attachments.length > 0
-      ? "\n附件（用 read 工具读，不要凭文件名猜）：" +
+      ? "\n附件 " +
+        entry.attachments.length +
+        " 个（本轮消息本身不含图片：动手回答前必须先 read 下面这些路径，不要凭文件名猜，也不要说看不到）：" +
         entry.attachments.map((item) => item.path).join("、")
       : "";
   if (isQuickAsk(entry)) {
