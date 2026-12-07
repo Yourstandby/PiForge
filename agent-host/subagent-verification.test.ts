@@ -110,3 +110,31 @@ test("声称跑不了测试 / 测试失败时，不退回只读核对", () => {
   assert.equal(failing.verified, false);
   assert.match(failing.reason, /失败证据/);
 });
+
+test("没有测试迹象的产出：verified 仍为 false，但 required 为 false（gate 不拿它当阻塞）", () => {
+  const styling = checkSubagentVerification({
+    output: "改了 app/collab-patches.css 的栏宽与字号。",
+    toolCalls: [
+      { name: "read", detail: "app/collab-patches.css", status: "ok" },
+      { name: "edit", detail: "app/collab-patches.css", status: "ok" },
+    ],
+  });
+  assert.equal(styling.verified, false);
+  assert.equal(styling.required, false);
+});
+
+test("有测试迹象的产出：required 为 true（失败才算阻塞证据）", () => {
+  const ran = checkSubagentVerification({
+    output: "npm test: 2 failed.",
+    toolCalls: [{ name: "read", detail: "lib/x.ts", status: "ok" }],
+  });
+  assert.equal(ran.verified, false);
+  assert.equal(ran.required, true);
+
+  const passed = checkSubagentVerification({
+    output: "tsc --noEmit: 0 errors, tests passed.",
+    toolCalls: [{ name: "read", detail: "lib/x.ts", status: "ok" }],
+  });
+  assert.equal(passed.verified, true);
+  assert.equal(passed.required, true);
+});

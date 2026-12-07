@@ -128,12 +128,17 @@ export function checkSubagentVerification(
     }
   }
 
+  /* 有没有「该被校验」的迹象：出现测试/构建/类型检查的执行结果、失败、或引用了测试文件与命令。
+     它决定 required，而不决定 verified —— 两者是不同的问题：
+     「该测的有没有测过」vs「测没测对」。 */
+  const required = success > 0 || failure > 0 || weak > 0;
   if (failure > 0) {
     return {
       verified: false,
       checkedAt: now,
       reason: `完成报告包含 ${failure} 条测试/构建失败证据`,
       evidence,
+      required: true,
     };
   }
   if (success > 0) {
@@ -143,6 +148,7 @@ export function checkSubagentVerification(
         checkedAt: now,
         reason: "报告只有文本自述，没有实际工具调用证据",
         evidence,
+        required: true,
       };
     }
     return {
@@ -150,6 +156,7 @@ export function checkSubagentVerification(
       checkedAt: now,
       reason: `找到 ${success} 条测试/构建通过证据，且有实际只读工具调用`,
       evidence,
+      required: true,
     };
   }
   if (weak > 0) {
@@ -158,6 +165,7 @@ export function checkSubagentVerification(
       checkedAt: now,
       reason: "只引用了测试文件或命令，但没有执行结果",
       evidence,
+      required: true,
     };
   }
   // 最后一道：没有任何测试/构建字样时，退回「只读核对」判定，不让 review 类派活卡死 gate。
@@ -168,5 +176,7 @@ export function checkSubagentVerification(
     checkedAt: now,
     reason: "未找到测试执行证据",
     evidence: evidence.length > 0 ? evidence : ["no verification evidence in the final report"],
+    /* 没有任何测试迹象 = 这类产出本来就没有可跑的东西。gate 不该拿它当阻塞证据。 */
+    required,
   };
 }

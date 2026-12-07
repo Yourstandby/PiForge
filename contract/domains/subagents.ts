@@ -50,6 +50,15 @@ export interface SubagentVerification {
   reason: string;
   /** Bounded excerpts that justified the decision. */
   evidence: string[];
+  /**
+   * 这一位**本来就有校验义务**吗 —— 报告或工具调用里出现过测试/构建/类型检查
+   * 才算。false 表示「没东西可测」（纯样式、只读调查、中文总结没写测试结果）。
+   *
+   * 为什么单开一个字段而不是靠 reason 文字猜：gate 要按它决定「未通过校验」
+   * 该不该算阻塞。没有校验义务的 verified:false 不是失败证据，把它算进阻塞
+   * 会让 gate 永久红着，人看着红框却没有任何一步能做。
+   */
+  required?: boolean;
 }
 
 export interface SubagentView {

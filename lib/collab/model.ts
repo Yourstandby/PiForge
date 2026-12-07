@@ -43,6 +43,12 @@ export interface CollabAgent {
   turns: number;
   verified: boolean;
   unverified: boolean;
+  /**
+   * 这一位是否**本来就有校验义务**：Host 的 checkSubagentVerification 在报告或
+   * 工具调用里看到过测试/构建/类型检查痕迹时为 true。false 表示「没东西可测」，
+   * 它的 unverified 不该算进 gate —— 见 gate 段落的注释。
+   */
+  verificationRequired?: boolean;
   error?: string;
   toolTotal: number;
   toolDone: number;
@@ -591,6 +597,7 @@ export function buildView(input: CollabViewInput): CollabView {
       turns: view.toolCalls.length,
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
       ...(view.resident ? { resident: true } : {}),
       ...(view.reclaimed ? { reclaimed: true } : {}),
       ...(view.error ? { error: view.error } : {}),
@@ -623,6 +630,7 @@ export function buildView(input: CollabViewInput): CollabView {
       turns: view.turns,
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
@@ -790,10 +798,23 @@ export function buildView(input: CollabViewInput): CollabView {
   const archived = children.filter((child) => child.state === "archived");
   const running = children.filter((child) => child.state === "active");
   /**
-   * 进 gate 的「未通过校验」只算真跑过活的：空转终局（turns=0，模型回句话就结束）
-   * 没有任何可校验的产出，按它红着 gate 等于把「模型偷懒」记成「交付不合格」。
+   * 进 gate 的「未通过校验」只算**真有校验义务却没通过**的：
+   *
+   * 1. turns=0 的空转终局没有可校验产出 —— 见下；
+   * 2. 报告里压根没提测试/构建/类型检查的子 Agent 也算「无校验义务」。
+   *
+   * 第 2 条是这一版补的。Host 的判定只从报告文字里正则找 "tests passed / 0 errors"
+   * 这类结果（agent-host/subagent-verification.ts），而中文总结、只读调查、纯样式
+   * 改动一律不会写这些字面 —— 于是它们永远 verified:false，gate 就永久卡在
+   * 「全部子 Agent 通过校验」，人看着红框却没有任何一步能做。
+   *
+   * 判据取 child.verificationRequired：由 Host 标出「报告或工具里确实出现过
+   * 测试/校验动作」。有这个标记却没通过 = 真的测了并且失败，那才是阻塞证据；
+   * 没有标记 = 本来就没有测试可跑，记作不阻塞（gate 那一行仍显示 通过数/总数）。
    */
-  const unverified = children.filter((child) => child.unverified && child.turns > 0);
+  const unverified = children.filter(
+    (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
+  );
   const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
 
   /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
