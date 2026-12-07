@@ -580,7 +580,7 @@ function SurfaceLive({
               onClick={() => setCapsOpen((value) => !value)}
               aria-pressed={capsOpen}
               className={
-                "h-5 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors " +
+                "h-5 rounded-[6px] border px-1.5 text-[11px] leading-none transition-colors " +
                 (capsOpen
                   ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
                   : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]")
@@ -592,7 +592,7 @@ function SurfaceLive({
               <button
                 type="button"
                 onClick={onExit}
-                className="h-5 rounded-[6px] px-1.5 text-[10px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
+                className="h-5 rounded-[6px] px-1.5 text-[11px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
               >
                 {t("collab.switchSingle")}
               </button>
@@ -737,7 +737,7 @@ function SurfaceLive({
           />
         </div>
 
-        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
+        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[10px] text-[#9AA3B0]">
           <span className="truncate">{t("collab.footer.ops")}</span>
           <span className="ml-auto shrink-0">
             {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
