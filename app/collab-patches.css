@@ -13,6 +13,8 @@
  *
  * DEVIATIONS（偏离设计稿的清单，改之前先读理由）
  *   - .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px) }  // 设计稿: minmax(0, 55fr) minmax(0, 45fr)
+ *   - .pf-collab .split { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr) }  // 设计稿: minmax(0, 1fr)（测试比对的是设计稿最后一条 .split＝820px 单列档；设计稿基准实为 55fr/45fr）
+ *   - .pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr) }  // 设计稿: minmax(0, 1fr)；本条在 @media (max-width: 1180px) 里，与上一条 62fr/38fr 作用域不同、各自生效，故分开登记
  *   - .pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr) }  // 设计稿: 26px minmax(0, 1fr)
  *   - .pf-collab .msg { gap: 10px }  // 设计稿: 8px
  *   - .pf-collab .msg { padding: 10px 8px 12px }  // 设计稿: 8px 6px 9px
@@ -21,6 +23,7 @@
  *   - .pf-collab .msg-text { font-size: 13px }  // 设计稿: 12.6px
  *   - .pf-collab .msg-text { line-height: 1.6 }  // 设计稿: 1.68（行距收一点、段距拉开，否则长回答是一堵字墙）
  *   - .pf-collab .rcruit { border: 1px solid var(--accent-line) }  // 设计稿: 1px solid #DDE1FB
+ *   - .pf-collab .rc-reason code { font-size: 11px }  // 设计稿: 10px（inline code 落在中文正文里，跟随 11px 可读性底线）
  *   - .pf-collab .node { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto }  // 设计稿: auto minmax(0, 1fr) auto
  *   - .pf-collab .node { gap: 1px 9px }  // 设计稿: 2px 9px
  *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
