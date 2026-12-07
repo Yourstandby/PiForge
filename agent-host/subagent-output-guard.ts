@@ -8,7 +8,8 @@
  * 这里只做一件事：单个工具结果超过阈值就「掐头留尾」并附一行怎么取细节的提示，
  * 让模型看见的东西保持可读，而不是把窗口塞满后整轮作废。
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+/** SDK 类型只从适配层拿：直接连包会绕过 agent-host/sdk-adapter.ts 这条升级缝（CI 有闸门）。 */
+import type { ExtensionAPI } from "./sdk-adapter.ts";
 
 /** 单个工具结果的字符上限（≈1.5k tokens）。超过就截断。 */
 export const MAX_TOOL_RESULT_CHARS = 6_000;
