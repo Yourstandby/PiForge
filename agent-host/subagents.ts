@@ -32,6 +32,7 @@ import { getCollabBoard } from "./collab-board.ts";
 import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
+import { evidenceGapNotice } from "./subagent-report.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
@@ -1094,6 +1095,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     const verificationLine = verification?.verified
       ? `Verification: test/build evidence found (${verification.reason}).`
       : `Verification: UNVERIFIED — ${verification?.reason ?? "no test evidence"}. This did not block completion; treat the report as research, not a validated change.`;
+    /**
+     * 缺口提示挂在 `condenseReport` 之外：父侧报告有 1200 字符预算，超了按行截断，
+     * JSON 里的 `evidence` 会被吃掉 —— 外挂这一行才保证父知道「这份结论缺证据」。
+     */
+    const gapLine = evidenceGapNotice(finalText || "");
     return {
       agent,
       ok: true,
@@ -1101,7 +1107,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
 ${report.text}
 
-${verificationLine}${workspaceBlock}`,
+${verificationLine}${gapLine ? "\n\n" + gapLine : ""}${workspaceBlock}`,
       messages: finalMessages,
     };
   }

@@ -60,7 +60,7 @@ test("contract 变体包含三条硬约束，且工具阶段豁免写清楚了",
   assert.match(prompt, /Do NOT wrap tool calls in JSON/);
   // 最终回复契约
   assert.ok(prompt.includes(FINAL_REPLY_CONTRACT));
-  for (const key of ["status", "conclusion", "key_changes", "patch", "error_trace", "next_steps"]) {
+  for (const key of ["status", "conclusion", "key_changes", "evidence", "ruled_out", "patch", "error_trace", "next_steps"]) {
     assert.match(prompt, new RegExp(`"${key}"`), `JSON contract must mention ${key}`);
   }
 });
