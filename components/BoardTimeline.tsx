@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BoardEntry } from "@contract/domains/board";
+import { avatarForId } from "@/lib/collab/model";
+import { AgentAvatar } from "./collab/AgentAvatar";
 
 /**
  * 协作黑板时间线（Agent rail 底部）。
@@ -113,15 +115,29 @@ export function BoardTimeline({ sessionId, limit = 8 }: { sessionId: string | nu
       ) : (
         <ul className="max-h-40 space-y-1 overflow-y-auto pt-1">
           {visible.map((entry) => (
-            <li key={entry.seq} className="text-[10px] leading-4 text-[#4B5563]">
-              <span className="text-[#9CA3AF]">#{entry.seq}</span>{" "}
-              <span className="font-medium" style={{ color: KIND_COLOR[entry.kind] ?? "#6B7280" }}>
-                [{entry.kind}]
-              </span>{" "}
-              <span className="text-[#6B7280]">
-                {entry.author.role}/{entry.author.name}
-              </span>{" "}
-              <span className="break-words">{entry.text}</span>
+            <li key={entry.seq} className="flex items-start gap-1.5 text-[10px] leading-4 text-[#4B5563]">
+              {/*
+               * 作者头像：和右栏节点卡（CollabBoard）、协作流共用同一张派生立绘
+               * （avatarForId），否则同一个 agent 在两处换脸。
+               * 状态点在这里关掉 —— 16px 的框里那个点是整行最亮的东西。
+               */}
+              <AgentAvatar
+                id={entry.author.id}
+                avatar={avatarForId(entry.author.id)}
+                status="idle"
+                size={16}
+                dot={false}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="text-[#9CA3AF]">#{entry.seq}</span>{" "}
+                <span className="font-medium" style={{ color: KIND_COLOR[entry.kind] ?? "#6B7280" }}>
+                  [{entry.kind}]
+                </span>{" "}
+                <span className="text-[#6B7280]">
+                  {entry.author.role}/{entry.author.name}
+                </span>{" "}
+                <span className="break-words">{entry.text}</span>
+              </span>
             </li>
           ))}
         </ul>

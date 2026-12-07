@@ -26,12 +26,18 @@ export function AgentAvatar({
   status,
   size = 32,
   dim = false,
+  dot = true,
   id,
 }: {
   avatar: CollabAvatar;
   status: CollabStatus;
   size?: number;
   dim?: boolean;
+  /**
+   * 状态点：跟随 AgentAvatar 右下角。小尺寸（≤18px）时它比立绘本身还显眼，
+   * 一行一条的流水里每行都顶个色点就成了噪点，这类场景传 false。
+   */
+  dot?: boolean;
   /** 有 id 才会去查本机头像覆盖。 */
   id?: string;
 }) {
@@ -73,10 +79,12 @@ export function AgentAvatar({
         }
         style={{ animationDelay: `${((size % 7) * -0.7).toFixed(1)}s` }}
       />
-      <span
-        className="absolute bottom-0 right-0 h-1.5 w-1.5 rounded-full ring-2 ring-white"
-        style={{ background: STATUS_COLOR[status] }}
-      />
+      {dot && (
+        <span
+          className="absolute bottom-0 right-0 h-1.5 w-1.5 rounded-full ring-2 ring-white"
+          style={{ background: STATUS_COLOR[status] }}
+        />
+      )}
     </span>
   );
 }
