@@ -7,6 +7,7 @@ import {
   describeReEvaluation,
   emptyEvidence,
   isSoftwareCompositing,
+  mergeDisableFeatures,
   parseGpuEvidence,
   recordGpuObservation,
   resolveGpuMode,
@@ -206,6 +207,17 @@ test("v2 老证据迁移为「已降级足够久」→ 升级后第一次启动�
   const parsed = parseGpuEvidence(legacy);
   assert.equal(parsed?.degradedLaunches, RECOVERY_PROBE_EVERY_LAUNCHES);
   assert.equal(resolveGpuMode({ evidence: parsed, env: {}, now: NOW + 1 }).code, "recovery_probe");
+});
+
+test("--disable-features 是合并不是覆盖：GPU 策略已放的特性不能被 audio 冲掉", () => {
+  assert.equal(mergeDisableFeatures(undefined, "AudioServiceOutOfProcess"), "AudioServiceOutOfProcess");
+  assert.equal(mergeDisableFeatures("", "AudioServiceOutOfProcess"), "AudioServiceOutOfProcess");
+  // 既有条目顺序保留，重复项不重复追加
+  assert.equal(
+    mergeDisableFeatures("Foo, AudioServiceOutOfProcess", "AudioServiceOutOfProcess", "Bar"),
+    "Foo,AudioServiceOutOfProcess,Bar",
+  );
+  assert.equal(mergeDisableFeatures("Foo", "Foo"), "Foo");
 });
 
 function nogpuEvidence() {
