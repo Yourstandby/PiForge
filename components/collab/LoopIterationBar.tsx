@@ -36,7 +36,7 @@ interface LoopStatusPayload {
 }
 
 const CHIP =
-  "h-5 rounded-[6px] border border-[#E1E6EE] px-1.5 text-[11px] leading-none text-[#4B5563] transition-colors hover:bg-[#F2F3F6]";
+  "h-5 rounded-[6px] border border-border px-1.5 text-[11px] leading-none text-ink-soft transition-colors hover:bg-bg-subtle";
 
 export function LoopIterationBar({ cwd }: { cwd: string | null }) {
   const [status, setStatus] = useState<LoopStatusPayload | null>(null);
@@ -85,27 +85,27 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
         <span
           className={
             "h-5 rounded-[6px] px-1.5 text-[11px] leading-5 " +
-            (current.outcome === "complete" ? "bg-[#F2FAF5] text-[#2F6B4F]" : "bg-[#FDF3E7] text-[#8A4008]")
+            (current.outcome === "complete" ? "bg-success-bg text-success" : "bg-warning-bg text-warning")
           }
         >
           {current.outcome}
         </span>
       )}
       {failed > 0 && (
-        <span className="h-5 rounded-[6px] bg-[#FDF3E7] px-1.5 font-mono text-[11px] leading-5 text-[#8A4008]">
+        <span className="h-5 rounded-[6px] bg-warning-bg px-1.5 font-mono text-[11px] leading-5 text-warning">
           {failed} 未过
         </span>
       )}
       {open && (
-        <span className="absolute right-0 top-6 z-20 block w-[24rem] rounded-[8px] border border-[#E1E6EE] bg-white p-2 shadow-[0_8px_24px_rgba(17,24,39,0.08)]">
+        <span className="absolute right-0 top-6 z-20 block w-[24rem] rounded-[8px] border border-border bg-bg-elevated p-2 shadow-[0_8px_24px_rgba(17,24,39,0.08)]">
           {current && (
-            <span className="mb-1 block text-[11px] leading-4 text-[#4B5563]">
-              <b className="font-medium text-[#1F2937]">{current.id}</b>：{current.requirement}
-              <span className="ml-1 font-mono text-[10px] text-[#8A93A3]">继承 {current.inheritance}</span>
+            <span className="mb-1 block text-[11px] leading-4 text-ink-soft">
+              <b className="font-medium text-ink">{current.id}</b>：{current.requirement}
+              <span className="ml-1 font-mono text-[10px] text-ink-faint">继承 {current.inheritance}</span>
             </span>
           )}
           {status.iteration.history.length > 0 && (
-            <span className="mb-1 block font-mono text-[10px] leading-4 text-[#8A93A3]">
+            <span className="mb-1 block font-mono text-[10px] leading-4 text-ink-faint">
               历史：
               {status.iteration.history
                 .slice(-4)
@@ -114,22 +114,22 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
             </span>
           )}
           {tasks.length === 0 ? (
-            <span className="block text-[11px] leading-4 text-[#8A93A3]">还没有任务跑过</span>
+            <span className="block text-[11px] leading-4 text-ink-faint">还没有任务跑过</span>
           ) : (
             <span className="block max-h-48 overflow-auto">
               {tasks.map((task) => (
                 <span key={task.taskId} className="flex items-baseline gap-1 py-[1px] font-mono text-[9px] leading-4">
-                  <span className="text-[#1F2937]">{task.taskId}</span>
-                  <span className="text-[#8A93A3]">第 {task.rounds} 轮</span>
-                  <span className={task.lastOk === false ? "text-[#8A4008]" : "text-[#2F6B4F]"}>
+                  <span className="text-ink">{task.taskId}</span>
+                  <span className="text-ink-faint">第 {task.rounds} 轮</span>
+                  <span className={task.lastOk === false ? "text-warning" : "text-success"}>
                     {task.lastOk === true ? "已过" : task.lastOk === false ? "没过" : (task.lastEvent ?? "-")}
                   </span>
                   {task.lastFingerprint && (
-                    <span className="truncate text-[#8A93A3]" title={task.lastFingerprint}>
+                    <span className="truncate text-ink-faint" title={task.lastFingerprint}>
                       {task.lastFingerprint.slice(0, 22)}
                     </span>
                   )}
-                  {task.skills.length > 0 && <span className="text-[#4F46E5]">{task.skills.join(",")}</span>}
+                  {task.skills.length > 0 && <span className="text-accent">{task.skills.join(",")}</span>}
                 </span>
               ))}
             </span>
