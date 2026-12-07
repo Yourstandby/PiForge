@@ -6,6 +6,7 @@ import {
   STEPS,
   dirtyGroups,
   groupOf,
+  isGeneratedFile,
   parseScriptArgs,
   pickTestsForFiles,
   resolveNpmScript,
@@ -144,6 +145,32 @@ test("stepCommand：tsc 显式给大堆，test-changed 把 glob 换成具体文�
   assert.match(eslintChanged.skip, /没有改动的/);
 });
 
+
+test("产物目录不算改动：release-verify / tmp 里的上千个 chunk 不该进 eslint 的 argv", () => {
+  // 实测现场：release-verify/win-unpacked/resources/static 下几千个 .js 让
+  // `eslint ...<几千个路径>` 在 Windows 上直接 ENAMETOOLONG，--precommit 提交被卡死。
+  assert.equal(isGeneratedFile("release-verify/win-unpacked/resources/static/a.js"), true);
+  assert.equal(isGeneratedFile("tmp/verify/lint-changed.log"), true);
+  assert.equal(isGeneratedFile("out/_next/static/chunks/a.js"), true);
+  assert.equal(isGeneratedFile("lib/out-/weird.ts"), false);
+  assert.equal(isGeneratedFile("lib/collab/attachment.ts"), false);
+  assert.equal(isGeneratedFile("scripts/lib/verify-steps.mjs"), false);
+
+  const base = { repoRoot: "/repo", node: "/usr/bin/node", pkg: { scripts: { test: "node --test lib/**/*.test.ts" } }, env: {} };
+  const changed = ["release-verify/x/a.js", "tmp/y/b.js", "lib/collab/attachment.ts"];
+  const command = stepCommand({ kind: "eslint-changed" }, { ...base, changed });
+  assert.ok(!JSON.stringify(command).includes("release-verify/"), "产物目录不该出现在 lint argv 里");
+  assert.ok(!JSON.stringify(command).includes("tmp/"), "临时目录不该出现在 lint argv 里");
+});
+
+test("pickTestsForFiles：产物里的 .js 不参与同名/同目录/反查", () => {
+  const picked = pickTestsForFiles(["release-verify/x/chunk.js", "lib/foo.ts"], {
+    exists: (file) => file === "lib/foo.test.ts",
+    listTests: () => ["lib/foo.test.ts", "release-verify/x/chunk.test.js"],
+    grepImporters: () => ["release-verify/x/chunk.test.js"],
+  });
+  assert.deepEqual(picked, ["lib/foo.test.ts"]);
+});
 test("stepCommand：npm-script 剥掉 argv[0] 的 node（否则 node 去找名为 node 的模块）", () => {
   const pkg = { scripts: { "check:sdk-imports": "node scripts/check-sdk-imports.mjs" } };
   const command = stepCommand({ kind: "npm-script", script: "check:sdk-imports" }, { repoRoot: "/repo", node: "/usr/bin/node", pkg, changed: [], env: {} });
