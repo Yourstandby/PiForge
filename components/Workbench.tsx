@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import type { SessionInfo } from "@/lib/types";
 import { fetchSessions, invalidateSessions } from "@/lib/sessions-cache";
 import { sessionScope } from "@/lib/session-scope";
@@ -442,8 +441,11 @@ export function Workbench() {
     // 但标签页是一直挂载、只切 display 的，切换本身很便宜；而 Agent 流式输出会持续
     // 产生紧急更新，不断打断这条 transition，导致它长时间无法提交 —— 表现就是
     // 「点标签/点侧栏会话完全没反应」，且不报错、Ctrl+R 也复现。
-    // 现在：activeKey 同步刷新生效；只有「已读标记」这种纯装饰状态留在 transition。
-    flushSync(() => setActiveKey(key));
+    // 现在：activeKey 走普通紧急 setState（不在 transition 里，就不会被流式更新打断），
+    // activeKeyRef 供回调内同步读；只有「已读标记」这种纯装饰状态留在 transition。
+    // 不用 flushSync：它在 useEffect / commit 阶段里会被 React 拒绝并报
+    // "flushSync was called from inside a lifecycle method"，而这里并不需要强制刷新。
+    setActiveKey(key);
     startTransition(() => {
       // 切回前台即视为已读，清掉「后台已完成」绿点
       setTabActivity((previous) =>
@@ -544,11 +546,12 @@ export function Workbench() {
         return;
       }
     }
-    // 同理：新标签必须先同步落到 tabs 里，否则 visibleKey 兜底会把视图卡在旧标签上。
-    flushSync(() => {
-      commitTabs([...tabsRef.current, tab]);
-      setDrafts((prev) => ({ ...prev, [tab.key]: readStoredDraft(tab.draftKey) }));
-    });
+    // 同理：新标签必须先落到 tabs 里，否则 visibleKey 兜底会把视图卡在旧标签上。
+    // commitTabs 已同步写 tabsRef.current，setTabs / setDrafts 都是紧急更新、同批次提交，
+    // 与随后的 setActiveKey 在同一个 render 里生效 —— 不需要 flushSync
+    // （在 effect 里调用它只会被 React 拒绝并报错）。
+    commitTabs([...tabsRef.current, tab]);
+    setDrafts((prev) => ({ ...prev, [tab.key]: readStoredDraft(tab.draftKey) }));
     activateTab(tab.key);
   }, [commitTabs, activateTab]);
 
