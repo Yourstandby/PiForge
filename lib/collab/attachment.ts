@@ -97,7 +97,7 @@ export async function toPendingAttachments(
   for (const file of files) {
     const label = file.name || "image.png";
     try {
-      if (isImageFileLike(file.name, file.type)) {
+      if (isImageAttachment(label, file.type)) {
         const processed = await processImageFile(file);
         /*
          * processImageFile 给的 data 是裸 base64（rawAttachment 已经把前缀切掉了），
@@ -213,6 +213,19 @@ export async function toBoardAttachments(
 }
 
 /**
+ * 剪贴板里没有文件、但有一张可解码的图片（复制网页上的图、右键「复制图片」、
+ * 某些截图工具只往剪贴板塞 image/* blob 而不进 data.files）。
+ *
+ * Chromium 对这类内容 items 全是 kind=string，files 为空 —— 老实现只查 file 项，
+ * 于是「按了 Ctrl+V 却什么都没发生」。
+ */
+function hasClipboardImage(data: DataTransfer): boolean {
+  const items = Array.from(data.items ?? []);
+  if (items.some((item) => item.kind === "file" && (item.type || "").startsWith("image/"))) return true;
+  return Array.from(data.types ?? []).some((type) => (type || "").toLowerCase().startsWith("image/"));
+}
+
+/**
  * 从剪贴板/拖拽数据里取文件。
  *
  * 截图常常只出现在 items[kind=file] 里（而不是 files），两条都查一遍。
@@ -225,6 +238,71 @@ export function filesFromDataTransfer(data: DataTransfer | null): File[] {
     .filter((item) => item.kind === "file")
     .map((item) => item.getAsFile())
     .filter((file): file is File => Boolean(file));
+}
+
+/**
+ * 剪贴板里是不是「一张图」：用来决定要不要拦截这次粘贴。
+ *
+ * 只有内容确实是图才拦 —— 拦纯文本会让文字再也贴不进输入框。
+ */
+export function clipboardHasImage(data: DataTransfer | null): boolean {
+  return Boolean(data && hasClipboardImage(data));
+}
+
+/** 剪贴板图片被当成零字节空文件时（部分 Linux / 老截图工具）的兜底名。 */
+const PASTED_IMAGE_NAME = "pasted-image";
+
+function extensionForPastedMime(mimeType: string): string {
+  const sub = (mimeType || "").split("/")[1] || "png";
+  return sub === "jpeg" ? "jpg" : sub.replace(/\+xml$/, "");
+}
+
+/**
+ * 把剪贴板里的图片取成 File。
+ *
+ * 顺序：异步 getType("image/png")（Electron 里最全）→ items 里的 image blob → data.files。
+ * 三步都空就返回 null，调用方按普通文本处理 —— 宁可贴成文字，也不能吃了一次 Ctrl+V 什么都没有。
+ */
+export async function imageFromClipboard(data: DataTransfer | null): Promise<File | null> {
+  if (!data) return null;
+  const stamp = Date.now().toString(36);
+
+  const fromBlob = (blob: Blob | null | undefined): File | null => {
+    if (!blob || blob.size === 0) return null;
+    const mimeType = blob.type || "image/png";
+    const name = PASTED_IMAGE_NAME + "-" + stamp + "." + extensionForPastedMime(mimeType);
+    if (typeof File !== "undefined") return new File([blob], name, { type: mimeType });
+    /* 极端环境没有 File 构造器：至少把 type 带上，processImageFile 靠它分流。 */
+    return Object.assign(blob, { name }) as unknown as File;
+  };
+
+  try {
+    /* getType 在部分 TS lib 里没声明（浏览器/Electron 实际都有），按可选能力取。 */
+    const getType = (data as unknown as { getType?: (type: string) => Promise<Blob | null> }).getType;
+    const blob = getType ? await getType.call(data, "image/png") : null;
+    const file = fromBlob(blob);
+    if (file) return file;
+  } catch {
+    /* getType 不是所有平台都实现，落到下面的同步路径。 */
+  }
+
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind !== "file" || !(item.type || "").startsWith("image/")) continue;
+    const file = fromBlob(item.getAsFile());
+    if (file) return file;
+  }
+
+  return Array.from(data.files ?? []).find((file) => file.size > 0) ?? null;
+}
+
+/**
+ * 图片判定（含扩展名兜底）。
+ *
+ * 剪贴板来的 blob 常常 type 为空、名字是生造名 —— 只看扩展名会把它当普通文件落盘，
+ * Agent 那边拿到的路径读不出像素，图就白贴了。
+ */
+export function isImageAttachment(name: string, mimeType: string | undefined): boolean {
+  return isImageFileLike(name, mimeType);
 }
 
 /** 有文件在拖：用来决定 drop 时 preventDefault（否则窗口会导航到该文件）。 */

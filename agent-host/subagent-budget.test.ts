@@ -12,6 +12,7 @@ import {
 
 test("档位：按文件数/步骤数/形态判定", () => {
   assert.equal(resolveTier(null), "normal", "没给计划不猜小任务，按常规档兜底");
+  assert.equal(resolveTier({ kind: "impl" }), "normal", "只给形态没给数字不许掉 probe（6 轮比不传还惨）");
   assert.equal(resolveTier({ files: 1 }), "probe");
   assert.equal(resolveTier({ files: 3 }), "normal");
   assert.equal(resolveTier({ steps: 2 }), "normal");

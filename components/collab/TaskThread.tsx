@@ -27,8 +27,10 @@ import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import {
   commitAttachments,
+  clipboardHasImage,
   filesFromDataTransfer,
   hasFileDrag,
+  imageFromClipboard,
   toPendingAttachments,
   type PendingAttachment,
 } from "@/lib/collab/attachment";
@@ -39,6 +41,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import { ActivityBar, type ActivityAgent } from "./ActivityBar";
+import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -431,6 +434,20 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
+  /**
+   * triage 条里的「待批准 N」不跟过滤器走：切到「全部」时那些卡不在 DOM 里，
+   * 但人仍然该看见「还有 2 张等我批」。真要点过去才算数 —— 所以这里拿全量。
+   */
+  const waitingPending = (pending ?? []).filter((row) => !row.decision);
+  /** 点 triage 第一行：滚到第一张待批卡。卡没渲染（过滤器不是 pending）时不动。 */
+  const scrollToFirstPending = useCallback(() => {
+    const host = scrollRef.current;
+    if (!host) return;
+    const target = host.querySelector<HTMLElement>(".rcruit[data-decision=\"pending\"]");
+    if (!target) return;
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.closest<HTMLElement>(".msg")?.setAttribute("data-triage-focus", "true");
+  }, [scrollRef]);
   const allItems = groups.flatMap((group) => group.items);
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
@@ -512,7 +529,13 @@ export function TaskThread({
       return;
     }
     if (!cwd) {
-      setAttachError(t("collab.composer.attachNoWorkspace"));
+      /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
+         否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
+      setAttachError(
+        pending.length > 0
+          ? t("collab.composer.attachNoWorkspaceKeep", { count: pending.length })
+          : t("collab.composer.attachNoWorkspace"),
+      );
       return;
     }
     void (async () => {
@@ -708,6 +731,16 @@ export function TaskThread({
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />
 
+      {/* 入口聚合：三类「等我拍板」的信号收成一条概览。零信号时它自己返回 null。
+          卡片里的 DecisionPrompt 全部保留 —— 这里只做导航，不替卡片做决定。 */}
+      <TriageBar
+        pending={waitingPending}
+        question={decision?.question ?? null}
+        notice={notice ?? null}
+        {...(noticeAction ? { noticeAction } : {})}
+        {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
+      />
+
       <form
         className="composer"
         onSubmit={(event) => {
@@ -720,12 +753,28 @@ export function TaskThread({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onFocus={() => onWarm?.()}
-            /* 截图直接 Ctrl+V：剪贴板里的图片走 files / items 两条路，都要取。 */
+            /*
+             * 截图 / 复制图片直接 Ctrl+V。
+             *
+             * 光看 data.files 是不够的：复制网页图片时 Chromium 只给一个 image/* blob，
+             * files 与 file 项都为空 —— 老实现命中不到，事件照常落进 textarea，
+             * 人就在对话框里看到一串「无意义的字符」，而图根本没进去。
+             * 所以：只要剪贴板里有图就拦下这次粘贴，把图交给附件。
+             */
             onPaste={(event) => {
               const files = filesFromDataTransfer(event.clipboardData);
-              if (files.length === 0) return;
+              if (files.length > 0) {
+                event.preventDefault();
+                void takeFiles(files);
+                return;
+              }
+              if (!clipboardHasImage(event.clipboardData)) return;
               event.preventDefault();
-              void takeFiles(files);
+              void (async () => {
+                const image = await imageFromClipboard(event.clipboardData);
+                if (image) await takeFiles([image]);
+                else setAttachError(t("collab.composer.pasteImageFailed"));
+              })();
             }}
             onDragOver={(event) => {
               if (!hasFileDrag(event.dataTransfer)) return;

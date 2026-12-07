@@ -197,6 +197,37 @@ const SOURCE_EXT = /\.(ts|tsx|mjs|cjs|js)$/;
 const TEST_FILE = /\.test\.(ts|tsx|mjs|cjs|js)$/;
 
 /**
+ * 未跟踪的构建/产物目录：`git ls-files --others --exclude-standard` 会把它们全列成「改动」，
+ * 于是 --precommit 把几千个换行分隔的路径塞进一个 argv，Windows 上直接 ENAMETOOLONG，
+ * 提交被闸门卡死（实测 lint-changed 连命令行都拼不起来）。
+ * 这里按目录剔除：它们要么是打包产物，要么是本地临时数据，改它们不需要 lint / 不需要跑测试。
+ */
+export const GENERATED_DIRS = [
+  "release-verify/",
+  "release/",
+  "out/",
+  "build/",
+  "tmp/",
+  "artifacts/",
+  "data/",
+  "node_modules/",
+  "coverage/",
+  "agent-host/dist/",
+  "agent-host/bundle/",
+  "electron/dist/",
+  "rust-core/target/",
+  "rust-bridge/target/",
+];
+
+/** 产物/临时文件判定：`--changed` 与 lint 的改动集都要过这一层。 */
+export function isGeneratedFile(file) {
+  const normalized = String(file).replace(/\\/g, "/");
+  if (GENERATED_DIRS.some((dir) => normalized.startsWith(dir) || normalized.includes("/" + dir))) return true;
+  /* 并行构建隔离产物：out-<tag>/、.next-<tag>/ 这类带标签的目录同样是产物。 */
+  return /(^|\/)(out-|\.next-|\.next-static-|dist-|bundle-)[^/]+\//.test(normalized);
+}
+
+/**
  * 改动文件 → 应该跑哪些测试。三档逐级降级（宁可多跑几个，也不要「绿了但没测」）：
  *   1. 同名同目录 test（lib/foo.ts → lib/foo.test.ts）：最准；
  *   2. 同目录全部 test：覆盖「改了被多处引用的模块但没有同名 test」；
@@ -214,6 +245,8 @@ export function pickTestsForFiles(files, options = {}) {
   };
   for (const file of files) {
     const normalized = String(file).replace(/\\/g, "/");
+    /* 产物目录里的 .js 不是源码：拿它们去 grepImporters 只会把整轮测试拖慢。 */
+    if (isGeneratedFile(normalized)) continue;
     if (!SOURCE_EXT.test(normalized)) continue;
     if (TEST_FILE.test(normalized)) {
       picked.add(normalized);
@@ -314,7 +347,9 @@ export function stepCommand(step, ctx) {
     case "eslint":
       return { argv: [["node_modules/eslint/bin/eslint.js", "."]], file: ctx.node };
     case "eslint-changed": {
-      const files = ctx.changed.filter((file) => existsSyncSafe(ctx.repoRoot, file) && SOURCE_EXT.test(file));
+      const files = ctx.changed.filter(
+        (file) => !isGeneratedFile(file) && existsSyncSafe(ctx.repoRoot, file) && SOURCE_EXT.test(file),
+      );
       if (files.length === 0) return { skip: "没有改动的前端/后端源文件" };
       return { argv: [["node_modules/eslint/bin/eslint.js", ...files]], file: ctx.node };
     }

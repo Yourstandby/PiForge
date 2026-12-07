@@ -93,7 +93,6 @@ export function CollabDrawer({
   onDetach,
   onUploadAvatar,
   onPin,
-  onZoom,
   onClose,
   onOpenSession,
   onLocate,
@@ -125,7 +124,6 @@ export function CollabDrawer({
   onUploadAvatar?: (dataUrl: string) => void;
   /** 钉住保留开关：写回 Host 的 resident，钉住的终态记录不会被自动回收。 */
   onPin?: (agent: CollabAgent, pinned: boolean) => void;
-  onZoom?: () => void;
   onClose: () => void;
   onOpenSession?: (sessionId: string) => void;
   /** 点血缘里的名字：跳到那个节点。 */
@@ -140,6 +138,8 @@ export function CollabDrawer({
   /** 开关先乐观翻转，Host 拒绝时再翻回来 —— 点一下要立刻有反馈。 */
   const [pinned, setPinned] = useState(Boolean(agent.resident));
   const [pinError, setPinError] = useState<string | null>(null);
+  /** 放大视图在抽屉内部展开 —— 不再另起弹层，省掉第二层 Esc。 */
+  const [zoomOpen, setZoomOpen] = useState(false);
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -230,7 +230,7 @@ export function CollabDrawer({
   return (
     <aside className="drawer" role="dialog" aria-modal="true" aria-label={agent.name}>
       <header className="dr-head">
-        <span className="dr-avatar-wrap avz" title="双击放大立绘" onDoubleClick={() => onZoom?.()}>
+        <span className="dr-avatar-wrap avz" title="双击放大立绘" onDoubleClick={() => setZoomOpen((open) => !open)}>
           <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={56} dim={archived} />
           <button
             type="button"
@@ -253,7 +253,14 @@ export function CollabDrawer({
             {released ? " · 名额已释放" : ""}
           </p>
         </div>
-        <button type="button" className="dr-close dr-zoom" onClick={() => onZoom?.()} aria-label="放大立绘" title="放大立绘">
+        <button
+          type="button"
+          className="dr-close dr-zoom"
+          onClick={() => setZoomOpen((open) => !open)}
+          aria-label="放大立绘"
+          aria-expanded={zoomOpen}
+          title="放大立绘"
+        >
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.15" />
             <path d="M7.7 7.7 10.4 10.4" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
@@ -263,6 +270,29 @@ export function CollabDrawer({
           ✕
         </button>
       </header>
+
+      {zoomOpen && (
+        <section className="dr-zoom-stage" aria-label={"放大立绘 " + agent.name}>
+          <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={252} dim={archived} />
+          <dl className="dr-zoom-meta">
+            <div>
+              <dt>模型</dt>
+              <dd>{agent.avatar.illusId} · 拟人（非官方）</dd>
+            </div>
+            <div>
+              <dt>状态</dt>
+              <dd>
+                <i className="z-dot" aria-hidden="true" style={{ background: STATUS_COLOR[agent.status] }} />
+                {archived ? "已归队" : t(STATUS_KEY[agent.status])}
+              </dd>
+            </div>
+            <div>
+              <dt>进度</dt>
+              <dd>{pct}%</dd>
+            </div>
+          </dl>
+        </section>
+      )}
 
       {picker && (
         <div className="picker" role="group" aria-label={t("collab.avatar.title")}>

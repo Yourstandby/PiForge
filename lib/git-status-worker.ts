@@ -63,12 +63,50 @@ interface PendingScan {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/**
+ * 空闲回收阈值（默认 60s）。
+ *
+ * 常驻的理由是省掉 100–150ms 的启动税（15–20s 轮询下这是可观测的占用）；
+ * 但没人扫描时它仍占着 ≈14MB —— 评审实测：无 worker 329MB → 拉起 343MB → 复用 344MB。
+ * 60s 比轮询间隔长一档：连续轮询期间永不重建，只有真正离开 Git 面板之后才付一次冷启动。
+ * `PIFORGE_GIT_WORKER_IDLE_MS=0` 可显式关掉常驻（排障 / 极端省内存）。
+ */
+export const GIT_WORKER_IDLE_ENV = "PIFORGE_GIT_WORKER_IDLE_MS";
+export const DEFAULT_GIT_WORKER_IDLE_MS = 60_000;
+
+/** 解析空闲回收阈值：非法值回落默认（宁可多留一个 worker，也不要被手滑的变量清零点）。 */
+export function resolveGitWorkerIdleMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env[GIT_WORKER_IDLE_ENV]?.trim();
+  if (!raw) return DEFAULT_GIT_WORKER_IDLE_MS;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_GIT_WORKER_IDLE_MS;
+}
+
 /** 常驻 worker + 请求队列（进程级单例）。 */
 let worker: Worker | null = null;
 let nextId = 0;
 const pending = new Map<number, PendingScan>();
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIdleTimer(): void {
+  if (!idleTimer) return;
+  clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+/** 请求都落定后开始计时；有请求排队时（pending 非空）到点也不收。 */
+function scheduleIdleDispose(): void {
+  clearIdleTimer();
+  if (!worker) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (pending.size === 0) disposeWorker();
+  }, resolveGitWorkerIdleMs());
+  idleTimer.unref?.();
+}
 
 function disposeWorker(): void {
+  clearIdleTimer();
   const current = worker;
   worker = null;
   if (!current) return;
@@ -106,9 +144,11 @@ function ensureWorker(): Worker | null {
           stderr: message.stderr ?? "",
         },
       });
+      scheduleIdleDispose();
       return;
     }
     request.resolve({ ok: false, missing: Boolean(message?.missing), notRepo: Boolean(message?.notRepo) });
+    scheduleIdleDispose();
   });
   // worker 挂了：当前请求回 null（调用方回落），下次扫描重新拉起。
   worker.on("error", disposeWorker);
@@ -118,6 +158,8 @@ function ensureWorker(): Worker | null {
 
 export function scanGitStatusInWorker(cwd: string): Promise<GitStatusWorkerResult | null> {
   return new Promise((resolve) => {
+    // 复用前先撤掉空闲计时，否则计时器可能在请求进行中把 worker 收走。
+    clearIdleTimer();
     const active = ensureWorker();
     if (!active) {
       resolve(null);
@@ -127,6 +169,7 @@ export function scanGitStatusInWorker(cwd: string): Promise<GitStatusWorkerResul
     const timer = setTimeout(() => {
       pending.delete(id);
       resolve(null);
+      scheduleIdleDispose();
     }, WORKER_TIMEOUT_MS);
     timer.unref?.();
     pending.set(id, { cwd, resolve, timer });

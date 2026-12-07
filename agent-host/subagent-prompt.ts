@@ -128,6 +128,24 @@ export interface SubagentPromptInput {
   variant?: SubagentPromptVariant;
   /** 常驻舰队与一次性子 Agent 的开场白不同，其余规则一致。 */
   role?: "subagent" | "fleet";
+  /** 轮数硬上限；null/undefined = 无硬上限（常驻舰队），不写预算契约。 */
+  turnBudget?: number | null;
+}
+
+/**
+ * 轮数预算契约。
+ *
+ * 为什么写进 system prompt 而不是中途打断：模型不知道「还剩几轮」，就必然在第 N 轮
+ * 开新工作、然后在第 N+1 轮被 abort —— 十几轮推理的产物只剩一段被截断的文本。
+ * 提前告知，它会在倒数第二轮自己收口，这是不额外花轮次就能拿到结论的唯一办法。
+ */
+export function turnBudgetContract(turnBudget: number | null | undefined): string | null {
+  if (typeof turnBudget !== "number" || !Number.isInteger(turnBudget) || turnBudget < 3) return null;
+  return (
+    `Turn budget: you have a hard limit of ${turnBudget} assistant turns (turn ${turnBudget + 1} is cut off). ` +
+    `Start wrapping up on turn ${turnBudget - 1}: stop starting new work and send a handoff — ` +
+    "what is done (file:line), what is left, the exact next step — instead of an unfinished edit."
+  );
 }
 
 /** 拼装 system prompt。**纯函数**：同一输入永远同一输出（对照实验要逐字节可比）。 */
@@ -169,6 +187,11 @@ export function buildSubagentSystemPrompt(input: SubagentPromptInput): string {
   lines.push(TOOL_PHASE_EXEMPTION);
   lines.push("");
   lines.push(CONTEXT_BUDGET_CONTRACT);
+  const budgetContract = turnBudgetContract(input.turnBudget);
+  if (budgetContract) {
+    lines.push("");
+    lines.push(budgetContract);
+  }
   lines.push("");
   lines.push(PATCH_CONTRACT);
   lines.push("");

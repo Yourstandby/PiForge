@@ -18,6 +18,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { createContextPager } from "./context-paging.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
@@ -376,6 +377,21 @@ function lastEffectiveAction(calls: SubagentToolCallView[]): string | null {
   return null;
 }
 
+/**
+ * 已落定的改动文件（续派交接单要用）：只认真正写盘的 edit / write / apply_patch，
+ * 且状态必须是 ok —— 失败的写入不能算「已改」，否则主 Agent 会误判进度。
+ */
+function changedFilesOf(calls: SubagentToolCallView[]): string[] {
+  const seen = new Set<string>();
+  for (const call of calls) {
+    if (call.name !== "edit" && call.name !== "write" && call.name !== "apply_patch") continue;
+    if (call.status !== "ok") continue;
+    const path = call.detail?.trim();
+    if (path) seen.add(path);
+  }
+  return [...seen];
+}
+
 function appendOutput(record: SubagentRecord, text: string): void {
   const trimmed = text.trim();
   if (!trimmed) return;
@@ -392,6 +408,7 @@ function appendOutput(record: SubagentRecord, text: string): void {
 function childSystemPrompt(
   cwd: string,
   grants: ResolvedChildTools,
+  turnBudget: number | null,
   variant: SubagentPromptVariant = resolveSubagentPromptVariant().variant,
 ): string {
   return buildSubagentSystemPrompt({
@@ -399,6 +416,7 @@ function childSystemPrompt(
     toolSummary: childToolSummary(grants.tools, grants.denied),
     variant,
     role: "subagent",
+    turnBudget,
   });
 }
 
@@ -504,8 +522,10 @@ function childResourceLoader(
   agentDir: string,
   cwd: string,
   grants: ResolvedChildTools,
+  turnBudget: number | null,
 ): Promise<ChildResourceLoaderInstance> {
-  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(",")].join("|");
+  /** 键里必须带 turnBudget：不同轮数预算的 systemPrompt 文本不同，缓存串味等于给了错的预算。 */
+  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(","), "turns:" + (turnBudget ?? "none")].join("|");
   const hit = childLoaders.get(key);
   if (hit) return hit;
   const task = (async () => {
@@ -522,7 +542,7 @@ function childResourceLoader(
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: childSystemPrompt(cwd, grants),
+      systemPrompt: childSystemPrompt(cwd, grants, turnBudget),
     });
     await loader.reload();
     return loader;
@@ -709,7 +729,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     if (process.env.PIFORGE_DEBUG_SUBAGENT === "1") {
       console.log(`[subagent] session isolation: ${isolation.reason}`);
     }
-    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants);
+    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants, record.maxTurns);
 
     const runtime = await getSharedAuxRuntime();
     /**
@@ -717,6 +737,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
      * 顺序反了（先建会话后 append）在部分实现里会让新消息拿不到这些历史。
      */
     const sessionManager = SessionManager.inMemory(workCwd);
+    /** 每次 message_end 把大工具输出搬到磁盘（3 轮上限下收益小，但同一条通路必须有覆盖）。 */
+    const contextPager = createContextPager({
+      sessionManager,
+      onError: (error) => console.error("[subagent] context paging failed", error),
+    });
     for (const message of input.history ?? []) {
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
@@ -760,6 +785,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       input.onProgress?.(note);
     };
     unsubscribe = session.subscribe((event) => {
+      if (event.type === "message_end") contextPager.afterTurn();
       if (event.type === "message_update") {
         // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
         const chars = assistantTextLength(event.message);
@@ -1080,6 +1106,8 @@ ${verificationLine}${workspaceBlock}`,
       turns: record.assistantTurns,
       maxTurns: record.maxTurns,
       lastAction: lastEffectiveAction(record.view.toolCalls),
+      changedFiles: changedFilesOf(record.view.toolCalls),
+      conclusion: record.lastAssistantText,
       reason,
       timedOut: record.timedOut,
     }) + workspaceBlock,
