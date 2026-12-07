@@ -39,10 +39,10 @@ function paragraphsOf(body: string): string[] {
 export function StreamLine({ text, summary }: { text: string; summary?: string }) {
   const body = useMemo(() => summary || bodyOf(text), [summary, text]);
   const [open, setOpen] = useState(false);
-  if (!body) return null;
-
-  const paragraphs = useMemo(() => paragraphsOf(body), [body]);
+  /* 早退必须在 hook 之后：空正文是常态（工具行、空回复），占位渲染的中途换 hook 数量会炸。 */
+  const paragraphs = useMemo(() => (body ? paragraphsOf(body) : []), [body]);
   const long = body.length > LONG_ENOUGH || paragraphs.length > CLAMP_LINES;
+  if (!body) return null;
 
   /** 段落各自成块，展开时逐段出现（不做整块滚动），读长回答有节奏。 */
   const renderBody = (clamped: boolean) => (

@@ -55,17 +55,21 @@ const STATUS_KEY = {
 export function CollabSurface({
   sessionId,
   cwd,
+  reserving = false,
   onOpenSession,
   onExit,
 }: {
   sessionId: string | null;
   cwd: string | null;
+  /** 正在向 host 预留空会话（新标签页切到协作的那一刻）。 */
+  reserving?: boolean;
   onOpenSession?: (sessionId: string) => void;
   /** 切回「单 Agent」：与标签栏那个开关共用一条状态链路。 */
   onExit?: () => void;
 }) {
   const { t } = useI18n();
   if (!sessionId) {
+    if (reserving) return <ReserveWaiting />;
     return (
       <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-[#E8EAEE] bg-white px-4 text-center">
         <p className="text-[11.5px] font-medium text-[#5A6272]">{t("collab.noSession")}</p>
@@ -80,6 +84,42 @@ export function CollabSurface({
       {...(onOpenSession ? { onOpenSession } : {})}
       {...(onExit ? { onExit } : {})}
     />
+  );
+}
+
+/**
+ * 预留会话的等待态。
+ *
+ * 冷启动那几秒里 host 正在装扩展、拉 MCP，界面上必须有个会动的、说明「是在等、
+ * 不是坏了」的东西 —— 空的「还没有打开会话」放在这里正好相反：它读起来像是
+ * 用户点错了。
+ */
+function ReserveWaiting() {
+  const { t } = useI18n();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-2 border-l border-[#E8EAEE] bg-white px-4 text-center">
+      <span className="flex h-2.5 items-end gap-[2px]" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className="beat-bar w-[2px] rounded-sm bg-accent"
+            style={{ height: "10px", animationDelay: `${index * 0.15}s` }}
+          />
+        ))}
+      </span>
+      <p className="text-[11.5px] font-medium text-[#5A6272]">
+        {t("collab.reserving", { seconds })}
+      </p>
+      <p className="text-[10.5px] leading-4 text-[#9AA3B0]">{t("collab.reservingHint")}</p>
+    </div>
   );
 }
 

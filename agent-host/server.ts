@@ -1629,21 +1629,62 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             agentMode,
             toolPreset,
           });
-          if (provider && modelId) {
-            await session.send({ type: "set_model", provider, modelId });
-          }
-          if (thinkingLevel) {
-            await session.send({ type: "set_thinking_level", level: thinkingLevel });
-          }
+          /**
+           * 会话 id 先回，后面三步随后补：冷启动时「SDK import + 扩展 reload +
+           * MCP 握手 + 两次 send」全挡在 result 前面，用户只能干等一个没有任何
+           * 进度的白屏。顺序仍然是 model → thinking → prompt（prompt 必须用对
+           * 模型），只是不再等它们跑完才告诉前端 id —— 前端拿到 id 立刻能订阅
+           * SSE、拉黑板、渲染等待态。
+           */
+          result(state, frame.id, { sessionId: realSessionId });
           // Fire-and-forget: a run may open an extension dialog, and the
           // renderer only learns the session id from this response.
-          void session.send(command).catch((error: unknown) => {
+          void (async () => {
+            if (provider && modelId) {
+              await session.send({ type: "set_model", provider, modelId });
+            }
+            if (thinkingLevel) {
+              await session.send({ type: "set_thinking_level", level: thinkingLevel });
+            }
+            await session.send(command);
+          })().catch((error: unknown) => {
             session.reportError(errorText(error));
           });
-          result(state, frame.id, { sessionId: realSessionId });
         })().catch((error: unknown) => {
           fail(state, frame.id, "AGENT_START_FAILED", errorText(error));
         });
+        return;
+      }
+      /**
+       * 预留一个空会话：只建会话、不派发 prompt。
+       *
+       * 用途是「新标签页切到协作」——黑板、事件流、派活全都按 sessionId 索引，
+       * 而新标签在第一条消息之前还没有 id。这里把 id 提前要到手，后续所有路径
+       * （/api/agent/[id]、board events、fleet）都不用再区分「有没有会话」。
+       * 冷启动成本照付，但由前端决定何时付、并且是可以画等待态的。
+       */
+      case "session.reserve": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        addAllowedRoot(cwd);
+        const reserveKey = `__reserve__${Date.now()}__${Math.random().toString(36).slice(2, 8)}`;
+        void startRpcSession(reserveKey, "", cwd)
+          .then(({ session, realSessionId }) => {
+            /**
+             * 连文件路径一起回：前端要拿它拼一个 SessionInfo 去「认领」新标签页。
+             * 空会话还没有可读的 jsonl 元数据，走 /api/sessions 列表可能还读不到，
+             * 所以由真正建它的这一侧直接给出路径最稳。
+             */
+            const inner = session.inner as unknown as {
+              sessionManager?: { getSessionFile?: () => string | undefined };
+            };
+            const sessionFile = inner.sessionManager?.getSessionFile?.() ?? null;
+            result(state, frame.id, { sessionId: realSessionId, cwd, sessionFile });
+          })
+          .catch((error: unknown) => fail(state, frame.id, "AGENT_START_FAILED", errorText(error)));
         return;
       }
       case "agent.ensure": {

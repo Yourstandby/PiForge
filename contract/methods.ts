@@ -260,6 +260,14 @@ export interface AgentHostMethods {
     };
     result: { sessionId: string; live: boolean };
   };
+  /**
+   * 只建会话、不派发 prompt：新标签页切到协作时先把 sessionId 要到手，
+   * 免得黑板 / 派活 / 事件流在第一条消息之前无处可落。
+   */
+  "session.reserve": {
+    params: { cwd: string };
+    result: { sessionId: string; cwd: string; sessionFile: string | null };
+  };
   "agent.command": {
     params: { sessionId: string; command: AgentCommandDto };
     result: { data: unknown };
@@ -842,6 +850,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "terminal.shellFinish",
   "agent.create",
   "agent.ensure",
+  "session.reserve",
   "agent.command",
   "agent.state",
   "agent.keepAlive",

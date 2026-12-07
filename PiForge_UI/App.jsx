@@ -1,4 +1,4 @@
-const { useState, useRef, useEffect, useMemo } = React;
+const { useState, useRef, useEffect, useMemo, Fragment } = React;
 
 const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
   "accentColor": "#4F46E5",
@@ -441,6 +441,12 @@ const INITIAL_MESSAGES = [
 
 let AVATAR_SEQ = 0;
 
+/* 只在首次挂载时取号：写进 render 体里会被 react-hooks/globals 判成渲染期副作用。 */
+function nextAvatarUid() {
+  AVATAR_SEQ += 1;
+  return 'av' + AVATAR_SEQ;
+}
+
 /* Structural tweaks must change behaviour, not just paint pixels, so read the
    host-injected custom properties and re-read them when the panel writes. */
 function useTweakVar(key, fallback) {
@@ -467,10 +473,7 @@ function useTweakVar(key, fallback) {
 function AgentAvatar({ agent, size = 28, ring = false, decorative = false, motion = 'idle' }) {
   const ag = agent || { id: 'unknown', name: 'Agent', look: PRESETS[0] };
   const uidRef = useRef(null);
-  if (uidRef.current === null) {
-    AVATAR_SEQ += 1;
-    uidRef.current = 'av' + AVATAR_SEQ;
-  }
+  if (uidRef.current === null) uidRef.current = nextAvatarUid();
   const uid = uidRef.current;
   const [broken, setBroken] = useState(false);
   const st = STATUS[ag.status] || STATUS.idle;
@@ -1698,7 +1701,7 @@ function TaskFlowBoard(props) {
     const a = agents[id];
     const kids = childIds(id);
     return (
-      <React.Fragment key={id}>
+      <Fragment key={id}>
         <div className="slot" data-hot={props.hovered === id ? 'true' : 'false'}>
           <span className="tick" aria-hidden="true" />
           <span className="tap-label" aria-hidden="true">{a.seed ? INBOUND[id] : 'recruit'}</span>
@@ -1721,7 +1724,7 @@ function TaskFlowBoard(props) {
           {kids.length ? <span className="stem" aria-hidden="true" /> : null}
         </div>
         {kids.length ? <div className="kids">{kids.map(renderNode)}</div> : null}
-      </React.Fragment>
+      </Fragment>
     );
   };
 

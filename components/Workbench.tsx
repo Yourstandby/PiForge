@@ -12,6 +12,7 @@ import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
+import { releaseReservedSession, reservedSessionInfo, reserveSession } from "@/lib/session-reserve";
 import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
@@ -176,11 +177,28 @@ export function Workbench() {
   /** 给稳定回调读最新值：打开文件时要判断"当前是不是协作界面"。 */
   const collabSurfaceRef = useRef(collabSurface);
   collabSurfaceRef.current = collabSurface;
+  /**
+   * 协作模式下的「占位会话」。
+   *
+   * 黑板 / 派活 / board 事件流全按 sessionId 索引，而新标签页在第一条消息之前
+   * 没有 id —— 以前只能干等首条 prompt 顺手建会话。切到协作的那一刻就向 host
+   * 预留一个空会话（lib/session-reserve），拿到 id 后一切按普通会话走。
+   *
+   * 这里只放两个 ref 转发：真正实现要读 tabsRef / activeCwd / handleSessionCreated，
+   * 它们在下面才声明。
+   */
+  const ensureCollabSessionRef = useRef<() => void>(() => undefined);
+  const releaseCollabSessionRef = useRef<(key: string) => void>(() => undefined);
+  /** 正在预留会话的标签（画等待态用；null = 没有进行中的预留）。 */
+  const [reservingTabKey, setReservingTabKey] = useState<string | null>(null);
   const handleCollaborationChange = useCallback(
     (next: CollaborationMode) => {
       setCollabEnabled(next === "collab");
       // 切到协作时把面板展开：界面已经在那儿了，不该还要人再点一次。
-      if (next === "collab") setRightPanelOpen(true);
+      if (next === "collab") {
+        setRightPanelOpen(true);
+        ensureCollabSessionRef.current();
+      }
     },
     [setCollabEnabled],
   );
@@ -816,6 +834,44 @@ ${fenced}`
     [commitTabs, rememberDraft],
   );
 
+  /** 预留会话的实现：标签、项目 cwd、认领路径在这里都齐了。 */
+  const reservedTabsRef = useRef<Map<string, { sessionId: string }>>(new Map());
+  const reservingRef = useRef<string | null>(null);
+  const adoptReservedRef = useRef(handleSessionCreated);
+  adoptReservedRef.current = handleSessionCreated;
+  ensureCollabSessionRef.current = () => {
+    const key = activeKeyRef.current;
+    if (!key) return;
+    const tab = tabsRef.current.find((item) => item.key === key);
+    // 已经有会话（或已经预留过）：黑板要的 id 现成，不必再建。
+    if (!tab || tab.session || reservedTabsRef.current.has(key)) return;
+    const target = tab.newSessionCwd ?? activeCwd;
+    // 没有工作区就建不出会话：保持空态，单 Agent 照用；连点只发一次。
+    if (!target || reservingRef.current === key) return;
+    reservingRef.current = key;
+    setReservingTabKey(key);
+    void (async () => {
+      try {
+        const reserved = await reserveSession(target);
+        reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
+        // 走既有的「新会话建好了」通道认领：标签换身份但不重挂面板。
+        adoptReservedRef.current(key, reservedSessionInfo(reserved));
+      } catch {
+        /* 建不出来就停在原来的空态，不打扰用户正在写的东西 */
+      } finally {
+        if (reservingRef.current === key) reservingRef.current = null;
+        setReservingTabKey((current) => (current === key ? null : current));
+      }
+    })();
+  };
+  releaseCollabSessionRef.current = (key: string) => {
+    const entry = reservedTabsRef.current.get(key);
+    if (!entry) return;
+    reservedTabsRef.current.delete(key);
+    // 只删真正空的：用户可能已经在这个会话里说过话了。
+    void releaseReservedSession(entry.sessionId).catch(() => undefined);
+  };
+
   /** Keep tab titles in sync with auto-title / rename events. */
   const handleSessionRenamed = useCallback(async () => {
     setSessionsVersion((version) => version + 1);
@@ -1314,6 +1370,8 @@ ${fenced}`
             onReorder={reorderTabs}
             onClose={(key) => {
               forgetTabCollaboration(key);
+              // 关掉一个没说过话的占位会话：否则侧栏会攒下一堆空对话。
+              releaseCollabSessionRef.current(key);
               closeTab(key);
             }}
             onNew={() => {
@@ -1373,6 +1431,7 @@ ${fenced}`
                 <CollabSurface
                   sessionId={activeTab?.session?.id ?? null}
                   cwd={activeCwd}
+                  reserving={reservingTabKey !== null && reservingTabKey === activeKey}
                   onOpenSession={openSessionById}
                   onExit={() => handleCollaborationChange("single")}
                 />

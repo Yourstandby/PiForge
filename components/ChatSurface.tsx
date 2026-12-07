@@ -821,6 +821,29 @@ function ChatSession({
     };
   }, [session, chat.agentRunning, messages.length]);
 
+  /**
+   * 冷启动 ≠ 等首 token。会话 id 还没回来时，那条 prompt 根本没进 host 的队列
+   * （SDK 加载 / 扩展 reload / MCP 握手都还没走完），这时候显示「等待首个 token」
+   * 是在骗人：用户会以为消息丢了。这里单独记一个启动态并按秒报时。
+   */
+  const [sessionStartupSeconds, setSessionStartupSeconds] = useState(0);
+  const startingSession = !session && chat.agentRunning;
+  useEffect(() => {
+    if (!startingSession) {
+      setSessionStartupSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setSessionStartupSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [startingSession]);
+  /** 等待态文案：启动阶段说「正在启动会话 3s」，之后才回到「等待首个 token」。 */
+  const waitingLabel = startingSession
+    ? t("chat.startingSessionShort", { seconds: sessionStartupSeconds })
+    : t("chat.waitingFirstTokenShort");
+
   const showTranscript = messages.length > 0 || session !== null || Boolean(chat.error);
   /** 真·加载失败（没有任何消息可显示）：用极简卡片替代整个对话界面。 */
   const loadFailed = Boolean(chat.error) && messages.length === 0;
@@ -2084,8 +2107,11 @@ function ChatSession({
               {/* 首 token 之前不报「本轮产出 0」：那只是还没开始吐字，
                   写成 0 会让人以为消息没送到、这轮白跑了。 */}
               {chat.agentRunning && turnOutputTokens + liveTokens === 0 && tokensPerSecond === 0 ? (
-                <span className="tabular-nums" title={t("chat.waitingFirstToken")}>
-                  {t("chat.waitingFirstTokenShort")}
+                <span
+                  className="tabular-nums"
+                  title={startingSession ? t("chat.startingSession") : t("chat.waitingFirstToken")}
+                >
+                  {waitingLabel}
                 </span>
               ) : (
                 <span
