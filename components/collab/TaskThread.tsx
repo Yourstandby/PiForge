@@ -102,7 +102,18 @@ function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
   return item.kind === "board" && item.boardKind === "question" && item.text.trim() === question.trim();
 }
 
-function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string | null; sessionId?: string | null }) {
+function Block({
+  item,
+  cwd,
+  sessionId,
+  onPreviewImage,
+}: {
+  item: CollabStreamItem;
+  cwd?: string | null;
+  sessionId?: string | null;
+  /** 点记录里的缩略图 → 交给外层预览层（与输入框的贴图预览共用一套）。 */
+  onPreviewImage?: (src: string, name: string) => void;
+}) {
   const { t } = useI18n();
 
   if (item.kind === "tool") {
@@ -255,6 +266,33 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
           ))}
         </ul>
       )}
+      {item.attachments && item.attachments.length > 0 && (
+        /* 贴进对话的图必须以缩略图出现在正文上方：只留一行文件名的话，
+           人回头翻记录根本无法确认自己当时贴的是哪张。
+           图片走 /api/files 读原文件（附件目录不在 public 下），点击开大图。 */
+        <div className="record-attachments">
+          {item.attachments.map((file) => {
+            const href = "/api/files/" + file.path;
+            return file.kind === "image" ? (
+              <button
+                key={file.path}
+                type="button"
+                className="record-attach-thumb"
+                onClick={() => onPreviewImage?.(href, file.name)}
+                title={file.name}
+                aria-label={t("collab.composer.previewAttachment")}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={href} alt={file.name} loading="lazy" />
+              </button>
+            ) : (
+              <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
+                ▤ {file.name}
+              </a>
+            );
+          })}
+        </div>
+      )}
       {refs.length > 0 && (
         /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
            既扫不出来也点不动。只留文件名，完整路径放 title，多出来的折成 +N。 */
@@ -376,6 +414,11 @@ export function TaskThread({
   const objectUrls = useRef<string[]>([]);
   /** 点缩略图放大看：存 key，null 就是没开。 */
   const [zoomed, setZoomed] = useState<string | null>(null);
+  /** 记录里附图的预览：与输入框贴图预览共用同一个原生 dialog（同一个 Esc 语义）。 */
+  const [zoomUrl, setZoomUrl] = useState<{ src: string; name: string } | null>(null);
+  const zoomRecord = useCallback((src: string, name: string) => setZoomUrl({ src, name }), []);
+  /* 同一层预览：待发附件用内存 blob，记录里附图用 /api/files 原文件。 */
+  const zoomSrc = (zoomed ? previews[zoomed] : undefined) ?? zoomUrl?.src ?? null;
 
   /** 附件 key：名字 + 字节数，同一张图重复粘贴也不会撞。 */
   const attachKey = (item: PendingAttachment) => item.name + ":" + item.size;
@@ -671,7 +714,7 @@ export function TaskThread({
                 <div className="msg-blocks">
                   {item ? (
                     <>
-                      <Block item={item} cwd={cwd} sessionId={sessionId} />
+                      <Block item={item} cwd={cwd} sessionId={sessionId} {...(zoomRecord ? { onPreviewImage: zoomRecord } : {})} />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
                       {decision && onDecide && isOpenQuestion(item, decision.question) && (
                         <DecisionPrompt
@@ -863,26 +906,35 @@ export function TaskThread({
             大图预览：用原生 dialog 拿 Esc 关闭、焦点陷阱和 backdrop，
             点背景或 × 也能关。缩略图太小，人得能看清自己贴的是哪张。
           */}
-          {zoomed && previews[zoomed] && (
+          {zoomSrc && (
             <dialog
               className="attach-zoom"
               open
               aria-label={t("collab.composer.previewAttachment")}
               onClick={(event) => {
-                if (event.target === event.currentTarget) setZoomed(null);
+                if (event.target === event.currentTarget) {
+                  setZoomed(null);
+                  setZoomUrl(null);
+                }
               }}
-              onClose={() => setZoomed(null)}
+              onClose={() => {
+                setZoomed(null);
+                setZoomUrl(null);
+              }}
             >
               <button
                 type="button"
                 className="attach-zoom-close"
-                aria-label={t("collab.composer.removeAttachment")}
-                onClick={() => setZoomed(null)}
+                aria-label={t("common.close")}
+                onClick={() => {
+                  setZoomed(null);
+                  setZoomUrl(null);
+                }}
               >
                 ×
               </button>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previews[zoomed]} alt="" />
+              <img src={zoomSrc} alt={zoomUrl?.name ?? ""} />
             </dialog>
           )}
           <div className="composer-row">

@@ -612,3 +612,22 @@
 }
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-name { background: #22262d; border-color: #2b3038; }
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-elapsed { background: #22262d; }
+
+/* ── 记录里的附件缩略图 ──────────────────────────────────────────────────────
+   贴进对话的图必须以缩略图出现在正文上方：只留一行文件名，回头翻记录根本
+   认不出当时贴的是哪张。尺寸与输入框的 .attach-thumb 对齐（48px），
+   点开走同一套原生长图预览。 */
+.pf-collab.pf-collab .record-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pf-collab.pf-collab .record-attach-thumb {
+  flex: 0 0 auto; width: 88px; height: 64px; padding: 0; cursor: zoom-in;
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
+  background: var(--sunken); display: grid; place-items: center;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.pf-collab.pf-collab .record-attach-thumb img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.pf-collab.pf-collab .record-attach-thumb:hover {
+  border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
+}
+.pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
