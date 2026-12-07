@@ -529,7 +529,13 @@ export function TaskThread({
       return;
     }
     if (!cwd) {
-      setAttachError(t("collab.composer.attachNoWorkspace"));
+      /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
+         否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
+      setAttachError(
+        pending.length > 0
+          ? t("collab.composer.attachNoWorkspaceKeep", { count: pending.length })
+          : t("collab.composer.attachNoWorkspace"),
+      );
       return;
     }
     void (async () => {
