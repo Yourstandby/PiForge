@@ -12,14 +12,17 @@ import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
+import { releaseReservedSession, reservedSessionInfo, reserveSession } from "@/lib/session-reserve";
 import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
+import { CollabSurface } from "./collab/CollabSurface";
 import { FilePanel } from "./FilePanel";
 import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
+import { moveTab, type TabDropSide } from "@/lib/tab-order";
 import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
 import { AutoRoutingConfig } from "./AutoRoutingConfig";
 import { AuxModelsConfig } from "./AuxModelsConfig";
@@ -169,8 +172,34 @@ export function Workbench() {
    */
   const [collabEnabled, setCollabEnabled] = useTabCollaboration(activeKey);
   const collabMode: CollaborationMode = collabEnabled ? "collab" : "single";
+  /** 协作模式 = 右半边整块换成协作界面（不是多开一个标签）。 */
+  const collabSurface = collabMode === "collab";
+  /** 给稳定回调读最新值：打开文件时要判断"当前是不是协作界面"。 */
+  const collabSurfaceRef = useRef(collabSurface);
+  collabSurfaceRef.current = collabSurface;
+  /**
+   * 协作模式下的「占位会话」。
+   *
+   * 黑板 / 派活 / board 事件流全按 sessionId 索引，而新标签页在第一条消息之前
+   * 没有 id —— 以前只能干等首条 prompt 顺手建会话。切到协作的那一刻就向 host
+   * 预留一个空会话（lib/session-reserve），拿到 id 后一切按普通会话走。
+   *
+   * 这里只放两个 ref 转发：真正实现要读 tabsRef / activeCwd / handleSessionCreated，
+   * 它们在下面才声明。
+   */
+  const ensureCollabSessionRef = useRef<() => void>(() => undefined);
+  const releaseCollabSessionRef = useRef<(key: string) => void>(() => undefined);
+  /** 正在预留会话的标签（画等待态用；null = 没有进行中的预留）。 */
+  const [reservingTabKey, setReservingTabKey] = useState<string | null>(null);
   const handleCollaborationChange = useCallback(
-    (next: CollaborationMode) => setCollabEnabled(next === "collab"),
+    (next: CollaborationMode) => {
+      setCollabEnabled(next === "collab");
+      // 切到协作时把面板展开：界面已经在那儿了，不该还要人再点一次。
+      if (next === "collab") {
+        setRightPanelOpen(true);
+        ensureCollabSessionRef.current();
+      }
+    },
     [setCollabEnabled],
   );
   // Composer drafts per tab key; persisted to localStorage by draftKey.
@@ -386,6 +415,22 @@ export function Workbench() {
     if (next.some((tab, index) => tab !== tabsRef.current[index])) commitTabs(next);
   }, [locale, t, commitTabs]);
 
+  /**
+   * 拖动排序：只换标签顺序，不动任何 tab 对象。
+   *
+   * 每个 tab 的身份（key）没变，所以 ChatSurface 不重新挂载：草稿、流、滚动位置、
+   * 协作选择全都原地保留，活动标签也不会因为拖动而切走。
+   */
+  const reorderTabs = useCallback(
+    (fromKey: string, toKey: string, side: TabDropSide) => {
+      const next = moveTab(tabsRef.current, fromKey, toKey, side);
+      const changed = next.some((tab, index) => tab !== tabsRef.current[index]);
+      if (!changed) return;
+      commitTabs(next);
+    },
+    [commitTabs],
+  );
+
   const activateTab = useCallback((key: string) => {
     activeKeyRef.current = key;
     // ⚠️ activeKey 必须同步提交，绝不能放进 transition。
@@ -540,17 +585,21 @@ export function Workbench() {
   // ------------------------------------------------------------------ files
   const handleOpenFile = useCallback(
     (filePath: string, fileName: string, line?: number) => {
+      // 协作界面是监视器，不是编辑器：要从聊天里打开文件，先回单 Agent 视图，
+      // 否则文件浮层被协作界面盖住，点了等于没反应。
+      if (collabSurfaceRef.current) setCollabEnabled(false);
       // 文件优先：右栏收起时也要立刻展开，否则点了看不到任何东西。
       setRightPanelOpen(true);
       setOpenFile({ filePath, fileName, line });
     },
-    [],
+    [setCollabEnabled],
   );
 
   const handleOpenDiff = useCallback((filePath: string, fileName: string) => {
+    if (collabSurfaceRef.current) setCollabEnabled(false);
     setRightPanelOpen(true);
     setOpenFile({ filePath, fileName, diff: true });
-  }, []);
+  }, [setCollabEnabled]);
 
   // The status bar's Git button focuses the right panel's Git tab.
   const handleOpenGitDiff = useCallback(() => {
@@ -784,6 +833,44 @@ ${fenced}`
     },
     [commitTabs, rememberDraft],
   );
+
+  /** 预留会话的实现：标签、项目 cwd、认领路径在这里都齐了。 */
+  const reservedTabsRef = useRef<Map<string, { sessionId: string }>>(new Map());
+  const reservingRef = useRef<string | null>(null);
+  const adoptReservedRef = useRef(handleSessionCreated);
+  adoptReservedRef.current = handleSessionCreated;
+  ensureCollabSessionRef.current = () => {
+    const key = activeKeyRef.current;
+    if (!key) return;
+    const tab = tabsRef.current.find((item) => item.key === key);
+    // 已经有会话（或已经预留过）：黑板要的 id 现成，不必再建。
+    if (!tab || tab.session || reservedTabsRef.current.has(key)) return;
+    const target = tab.newSessionCwd ?? activeCwd;
+    // 没有工作区就建不出会话：保持空态，单 Agent 照用；连点只发一次。
+    if (!target || reservingRef.current === key) return;
+    reservingRef.current = key;
+    setReservingTabKey(key);
+    void (async () => {
+      try {
+        const reserved = await reserveSession(target);
+        reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
+        // 走既有的「新会话建好了」通道认领：标签换身份但不重挂面板。
+        adoptReservedRef.current(key, reservedSessionInfo(reserved));
+      } catch {
+        /* 建不出来就停在原来的空态，不打扰用户正在写的东西 */
+      } finally {
+        if (reservingRef.current === key) reservingRef.current = null;
+        setReservingTabKey((current) => (current === key ? null : current));
+      }
+    })();
+  };
+  releaseCollabSessionRef.current = (key: string) => {
+    const entry = reservedTabsRef.current.get(key);
+    if (!entry) return;
+    reservedTabsRef.current.delete(key);
+    // 只删真正空的：用户可能已经在这个会话里说过话了。
+    void releaseReservedSession(entry.sessionId).catch(() => undefined);
+  };
 
   /** Keep tab titles in sync with auto-title / rename events. */
   const handleSessionRenamed = useCallback(async () => {
@@ -1280,8 +1367,11 @@ ${fenced}`
             })}
             activeKey={activeKey}
             onSelect={activateTab}
+            onReorder={reorderTabs}
             onClose={(key) => {
               forgetTabCollaboration(key);
+              // 关掉一个没说过话的占位会话：否则侧栏会攒下一堆空对话。
+              releaseCollabSessionRef.current(key);
               closeTab(key);
             }}
             onNew={() => {
@@ -1308,7 +1398,9 @@ ${fenced}`
                 <div
                   key={tab.key}
                   aria-hidden={!visible}
-                  className={visible ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
+                  /* 协作模式把主聊天收起但不卸载：draft、流、滚动位置都要留着。
+                     切回单 Agent 立刻回来。 */
+                  className={visible && !collabSurface ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
                 >
                   <ChatPane
                     session={tab.session}
@@ -1332,6 +1424,19 @@ ${fenced}`
               );
             })}
 
+            {/* 协作模式：中间这一栏直接切成「聊天 | 任务流」，不是往右栏塞一块面板。
+                文件面板让位（宽度归 0），点聊天里的文件会自动切回单 Agent。 */}
+            {collabSurface && (
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <CollabSurface
+                  sessionId={activeTab?.session?.id ?? null}
+                  cwd={activeCwd}
+                  reserving={reservingTabKey !== null && reservingTabKey === activeKey}
+                  onOpenSession={openSessionById}
+                  onExit={() => handleCollaborationChange("single")}
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -1362,13 +1467,13 @@ ${fenced}`
           style={{
             width: compact
               ? compactRightPanelWidth
-              : rightPanelOpen
+              : rightPanelOpen && !collabSurface
                 ? rightPanelWidth
                 : 0,
           }}
           aria-hidden={!rightPanelOpen}
         >
-          {rightPanelOpen && !compact && (
+          {rightPanelOpen && !compact && !collabSurface && (
             <div
               role="separator"
               aria-orientation="vertical"

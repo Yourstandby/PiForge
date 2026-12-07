@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BoardEntry } from "../contract/domains/board.ts";
+import {
+  MAX_FLOW_HOPS,
+  dispatchSeatAgents,
+  isNewBatchStart,
+  flowHopsFor,
+  planSeatDispatch,
+  resetBoardDispatchForTest,
+} from "./board-dispatch.ts";
+
+/**
+ * 失败分支会往会话黑板写一条 note。测试必须把 agent 目录指到临时目录，
+ * 否则会写进本机真实的 ~/.pi/agent/collab —— 上一版就是这么在真实黑板上留下
+ * 两条 "QA 自动派活失败：boom" 的。
+ */
+const agentDir = mkdtempSync(join(tmpdir(), "pi-board-dispatch-"));
+process.env.PI_CODING_AGENT_DIR = agentDir;
+test.after(() => {
+  rmSync(agentDir, { recursive: true, force: true });
+});
+
+function entry(over: Partial<BoardEntry> = {}): BoardEntry {
+  return {
+    seq: 1,
+    at: 1_000,
+    kind: "task",
+    text: "拆一下",
+    author: { id: "user:local", name: "You", role: "user" },
+    ...over,
+  };
+}
+
+test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () => {
+  resetBoardDispatchForTest();
+  const targets = planSeatDispatch(
+    entry({
+      assign: [
+        { seat: "Coder", task: "实现 backpressure" },
+        { seat: "路人甲", task: "不该出现" },
+        { seat: "coder", task: "重复席位" },
+      ],
+    }),
+  );
+  assert.deepEqual(targets.map((target) => target.seat), ["coder"]);
+  assert.match(targets[0]!.task, /backpressure/);
+});
+
+test("gate 的自动催办不是派活，也不会另起一批", () => {
+  resetBoardDispatchForTest();
+  const nudge = entry({
+    text: "gate 还阻塞在这些条件上，请补齐： 全部子 Agent 通过校验\n席位：Coder（实现 · 改造）；QA（回归）",
+  });
+  assert.deepEqual(planSeatDispatch(nudge), []);
+  assert.equal(isNewBatchStart(nudge), false);
+  assert.deepEqual(planSeatDispatch(entry({ text: "Gate is still blocked — please close: deliver" })), []);
+  assert.equal(isNewBatchStart(entry({ text: "@coder 实现 backpressure" })), true);
+});
+
+test("人写的 note 也算派活：@seat 开头或句中点名，artifact/claim/grant 不动", () => {
+  resetBoardDispatchForTest();
+  assert.equal(planSeatDispatch(entry({ kind: "note", text: "@coder 改一下" })).length, 1);
+  // 人用问句派活是常态，不能因为类型是 answer/question 就沉底
+  assert.equal(planSeatDispatch(entry({ kind: "answer", text: "@coder 改一下" })).length, 1);
+  assert.deepEqual(planSeatDispatch(entry({ kind: "grant", text: "@coder 改一下" })), []);
+  // 句中点名：人在面板里习惯先描述再 @人
+  const inline = planSeatDispatch(entry({ kind: "note", text: "附件还是 404，@coder 你看下这块" }));
+  assert.equal(inline.length, 1);
+  assert.equal(inline[0]!.seat, "coder");
+  assert.match(inline[0]!.task, /附件还是 404/);
+  // 只有 mention 没有正文 = 不是派活
+  assert.deepEqual(planSeatDispatch(entry({ kind: "note", text: "@coder" })), []);
+  // 邮箱类的 @ 不是 mention
+  assert.deepEqual(planSeatDispatch(entry({ kind: "note", text: "发到 a@coders.io 就行" })), []);
+  const mentioned = planSeatDispatch(entry({ text: "@coder 改一下 drain()" }));
+  assert.equal(mentioned.length, 1);
+  assert.equal(mentioned[0]!.seat, "coder");
+  assert.match(mentioned[0]!.task, /drain/);
+  // 认不出的席位不瞎派
+  assert.deepEqual(planSeatDispatch(entry({ text: "@someone 随便改改" })), []);
+});
+
+test("幂等：同一个 seq 只派一次，换了 seq 才再派；失败允许重试", async () => {
+  resetBoardDispatchForTest();
+  const calls: Array<{ name: string; parentSessionId: string }> = [];
+  let fail = true;
+  const spawn = async (input: { name: string; parentSessionId: string }) => {
+    if (fail) throw new Error("boom");
+    calls.push({ name: input.name, parentSessionId: input.parentSessionId });
+    return {};
+  };
+  const row = entry({ seq: 7, assign: [{ seat: "QA", task: "跑回归" }] });
+
+  // 第一次失败 → 允许重试
+  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
+  fail = false;
+  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), ["QA"]);
+  // 同 seq 再来一次：不重复派
+  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
+  // 新 seq 是新的派活
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "s1", entry: { ...row, seq: 8 }, cwd: "/repo", spawn }),
+    ["QA"],
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.parentSessionId, "s1");
+});
+
+test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不再接棒，到跳数上限停", async () => {
+  resetBoardDispatchForTest();
+  const calls: string[] = [];
+  const spawn = async (input: { name: string }) => {
+    calls.push(input.name);
+    return {};
+  };
+  const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
+  // 没开开关：一动不动
+  assert.deepEqual(await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
+  // 开了开关：自动叫醒 QA
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    ["QA"],
+  );
+  assert.equal(flowHopsFor("auto"), 1);
+
+  // QA 自己的产出（作者 role=seat）：不再接棒，套娃到此为止
+  const fromSeat = entry({
+    seq: 22,
+    text: "回归通过",
+    refs: ["impl", "seat:qa"],
+    author: { id: "seat:qa", name: "QA", role: "subagent" },
+  });
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "auto", entry: fromSeat, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    [],
+  );
+
+  // 跳到上限就不再自动派：接力链必须有终点
+  resetBoardDispatchForTest();
+  const chain = (seq: number) =>
+    entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
+  for (let i = 0; i < 3; i += 1) {
+    await dispatchSeatAgents({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
+  }
+  assert.equal(flowHopsFor("cap"), MAX_FLOW_HOPS);
+  assert.deepEqual(
+    await dispatchSeatAgents({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    [],
+  );
+});
+
+test("明确点名优先于自动流转", () => {
+  const row = entry({ text: "@coder 改一下", refs: ["impl"] });
+  assert.equal(planSeatDispatch(row).length, 1);
+  assert.equal(planSeatDispatch(row)[0]!.seat, "coder");
+});

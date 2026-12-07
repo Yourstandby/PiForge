@@ -12,8 +12,16 @@
  * 后它只进名字目录，约 15 tokens。
  */
 import { Type } from "typebox";
+import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { loadProjectPlan } from "./project-plan.ts";
+import { decideLoopTask } from "./loop-decide.ts";
+import { runHooks, hookPointForEvent } from "./loop-hooks.ts";
+import { finishIteration, startIteration } from "./loop-iteration.ts";
+import { classifyLoopIntent, renderIntent } from "./loop-intent.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { resolveBoardScope } from "./board-scope.ts";
+import { loopEventToBoard } from "./loop-board.ts";
 import { runFakeLoop, summarizePlan as summarizePlanCounts, type FakeLoopResult } from "./loop-tick.ts";
 import { runLoop, type LoopRunResult } from "./loop-driver.ts";
 import { createIntegrationVerify, createOrchestratorDispatch } from "./loop-runtime.ts";
@@ -24,14 +32,64 @@ export const PLAN_CREATE_TOOL_NAME = "plan_create";
 
 export const LOOP_RUN_TOOL_NAME = "loop_run";
 
+export const LOOP_APPROVE_TOOL_NAME = "loop_approve";
+
+export const LOOP_REJECT_TOOL_NAME = "loop_reject";
+
+export const ITERATION_START_TOOL_NAME = "iteration_start";
+
+export const LOOP_NEXT_TOOL_NAME = "loop_next";
+
 /** 与输出风格同一注入机制（promptGuidelines 是提示词稳定尾段，前缀缓存不抖）。 */
 export const LOOP_GUIDELINES: readonly string[] = [
   "## 自动 loop（loop_run 工具）",
   "- 只有在用户明确要求「自动跑完整个项目」时才用；默认先 dryRun: true 看一眼调度 trace。",
   "- 真跑（dryRun: false）会起真 worker 改文件，并合流到 integration/<projectId> 分支——不碰当前分支。",
-  "- 停下来只有四种正当理由：complete / stalled / budget-exhausted / integration-verify-failed；后三种都要人接手。",
+  "- 停下来只有五种正当理由：complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed。",
+  "- awaiting-approval = 有任务等人看产物：用 loop_approve 批准，或 loop_reject 带上要改什么（然后重跑 loop_run 续上）。",
   "- 不要用它替代普通对话式协作：三五个文件的活直接干，比开 loop 快。",
+  "- 一轮跑完要接着做新需求：先 loop_next 判断这句属于「继续修」还是「开新迭代」，再调 iteration_start（会归档上一轮的计划和契约）。",
+  "- .pi/hooks.json 里配的命令会在 loop.start / task.dispatch / task.verified / task.blocked / loop.stop 执行；默认不阻塞，坏了只记录。",
 ];
+
+const IterationStartParams = Type.Object({
+  requirement: Type.String({ description: "这一轮要做什么（写进迭代账本，给下一轮看）" }),
+  inheritance: Type.Optional(
+    Type.Union([Type.Literal("partial"), Type.Literal("full"), Type.Literal("none")], {
+      description: "partial（默认）只继承事实；full 在上一轮成果上继续；none 不继承",
+    }),
+  ),
+});
+
+const LoopNextParams = Type.Object({
+  text: Type.String({ description: "人刚刚说的话" }),
+});
+
+const ApprovalParams = Type.Object({
+  taskId: Type.String({ description: "挂起等待批复的任务 id" }),
+  feedback: Type.Optional(Type.String({ description: "打回时必须写：要改什么（会进反馈账本）" })),
+});
+
+/**
+ * 批复 → 计划状态迁移。
+ * 批准 = 人代替机器做最后一道验收（markVerified），打回 = 重新武装 + 意见进账本。
+ * 两条路都必须先清掉待批请求，否则下一次 tick 又会在同一道门停下。
+ */
+function decideAndApply(
+  cwd: string,
+  taskId: string,
+  decision: "approve" | "reject",
+  feedback?: string,
+): { content: { type: "text"; text: string }[]; details: Record<string, unknown> } {
+  const decided = decideLoopTask(cwd, { taskId, decision, ...(feedback ? { feedback } : {}) });
+  if (!decided.ok) {
+    return { content: textOf(decided.reason), details: { kind: "loop-approve", ok: false, error: decided.code } };
+  }
+  return {
+    content: textOf(decided.text),
+    details: { kind: "loop-approve", ok: true, taskId, decision, wasPending: decided.wasPending },
+  };
+}
 
 const LoopParams = Type.Object({
   dryRun: Type.Optional(
@@ -198,13 +256,67 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           };
         }
 
+        // 阶段 hook 排队：loop 不等非阻塞 hook，但退出前一定把结果收齐。
+        const hookQueue: Array<Promise<unknown>> = [];
+        hookQueue.push(runHooks(ctx.cwd, "loop.start", { env: { PI_HOOK_POINT: "loop.start" } }));
+        // 事件流同时投到协作黑板：人是在看板上接手 loop 的，不是去翻 JSON。
+        const sessionId = ctx.sessionManager.getSessionId();
+        const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
         const result = await runLoop({
           cwd: ctx.cwd,
           dispatch: createOrchestratorDispatch(dispatchOptions),
           integrationVerify: createIntegrationVerify(dispatchOptions),
+          onEvent: (event) => {
+            const line = loopEventToBoard(event);
+            if (!line) return;
+            try {
+              board.post({
+                author: { id: "loop", name: "自动 loop", role: "worker" },
+                kind: line.kind,
+                text: line.text,
+                ...(line.refs ? { refs: line.refs } : {}),
+              });
+            } catch {
+              // 黑板只是观测面：写不进去不能反过来影响调度。
+            }
+            const point = hookPointForEvent(event);
+            if (point) {
+              hookQueue.push(
+                runHooks(ctx.cwd, point, {
+                  env: {
+                    PI_HOOK_POINT: point,
+                    PI_LOOP_EVENT: event.type,
+                    ...("taskId" in event && typeof event.taskId === "string" ? { PI_TASK_ID: event.taskId } : {}),
+                  },
+                }).then((results) => {
+                  // hook 失败必须看得见：它不会改变调度，但"通知没发出去"是人的问题。
+                  const failed = results.filter((item) => !item.ok);
+                  if (failed.length === 0) return;
+                  try {
+                    board.post({
+                      author: { id: "loop", name: "自动 loop", role: "worker" },
+                      kind: "note",
+                      text: 
+                        "hook 失败 " + failed.length + " 条（" + point + "）：" +
+                        failed.map((item) => item.command).join("；").slice(0, 300),
+                    });
+                  } catch {
+                    // 黑板写不进去也不该影响任何事。
+                  }
+                }),
+              );
+            }
+          },
           ...(params.maxTicks === undefined ? {} : { maxTicks: params.maxTicks }),
           ...(params.maxParallel === undefined ? {} : { maxParallel: params.maxParallel }),
           ...(params.splitEnabled === undefined ? {} : { splitEnabled: params.splitEnabled }),
+        });
+        await Promise.allSettled(hookQueue);
+        // 迭代账本：这一轮怎么结束的、下一轮继承什么，都靠这条记录。
+        finishIteration(ctx.cwd, {
+          outcome: result.outcome,
+          verified: result.summary.verified,
+          total: result.summary.total,
         });
         const summary = summarizeLoopResult(result);
         return {
@@ -217,6 +329,84 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           ),
           details: { kind: "loop", ok: result.outcome === "complete", ...summary },
         };
+      },
+    });
+
+    pi.registerTool({
+      name: ITERATION_START_TOOL_NAME,
+      label: "开新迭代",
+      description:
+        "归档上一轮的计划与契约到 .pi/iterations/<id>/，记进迭代账本，并按继承方式把上一轮结论写进知识线。之后要重新 plan_create。",
+      parameters: IterationStartParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const started = startIteration(ctx.cwd, {
+          requirement: params.requirement,
+          ...(params.inheritance ? { inheritance: params.inheritance } : {}),
+        });
+        if (!started.ok) {
+          return {
+            content: textOf(started.reason),
+            details: { kind: "iteration-start", ok: false, error: started.code },
+          };
+        }
+        return {
+          content: textOf(
+            [
+              "已开迭代 " + started.record.id + "：" + started.record.requirement,
+              started.archived.length > 0 ? "已归档：" + started.archived.join(", ") : "（上一轮没有计划可归档）",
+              started.inheritedKnowledge > 0
+                ? "继承方式 " + started.record.inheritance + "：上一轮结论已写进知识线。"
+                : "继承方式 none：知识线不继承。",
+              "下一步：plan_create 写这一轮的计划。",
+            ].join("\n"),
+          ),
+          details: { kind: "iteration-start", ok: true, id: started.record.id, archived: started.archived },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_NEXT_TOOL_NAME,
+      label: "判断下一步",
+      description:
+        "一轮 loop 跑完后，判断人这句话属于继续修（reopen-task）/ 开新迭代（start-iteration）/ 答疑 / 需要澄清。规则判定，可复现。",
+      parameters: LoopNextParams,
+      defaultActive: false,
+      async execute(_toolCallId, params) {
+        const result = classifyLoopIntent(params.text);
+        return {
+          content: textOf(renderIntent(result)),
+          details: { kind: "loop-next", ok: true, ...result },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_APPROVE_TOOL_NAME,
+      label: "批准任务",
+      description: "人审门：批准一个挂起的任务，把它标记为完成（产物你已经看过了）。",
+      parameters: ApprovalParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        return decideAndApply(ctx.cwd, params.taskId, "approve", undefined);
+      },
+    });
+
+    pi.registerTool({
+      name: LOOP_REJECT_TOOL_NAME,
+      label: "打回任务",
+      description: "人审门：打回一个挂起的任务，必须写清要改什么；意见会进反馈账本，下次派活带上。",
+      parameters: ApprovalParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        if (!params.feedback || !params.feedback.trim()) {
+          return {
+            content: textOf("打回必须写 feedback：没有理由的打回等于让 worker 再猜一次。"),
+            details: { kind: "loop-approve", ok: false, error: "E_FEEDBACK_REQUIRED" },
+          };
+        }
+        return decideAndApply(ctx.cwd, params.taskId, "reject", params.feedback);
       },
     });
 

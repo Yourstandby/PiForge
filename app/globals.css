@@ -260,13 +260,19 @@ html[data-electron-platform="darwin"] .lightbox-toolbar {
 .markdown-body h3 {
   font-size: 0.95em;
 }
+/* Tailwind preflight 把 ol/ul 的 list-style 清成 none，这里要还原回来：
+   否则多行列表只剩缩进，编号全丢，读者只能靠缩进猜顺序。 */
 .markdown-body ul,
 .markdown-body ol {
-  padding-left: 20px;
+  list-style: revert;
+  padding-left: 22px;
   margin: 4px 0 8px;
 }
 .markdown-body li {
   margin: 2px 0;
+}
+.markdown-body li::marker {
+  color: #9AA1AC;
 }
 .markdown-body a {
   color: var(--accent);
@@ -1697,4 +1703,17 @@ html[data-window-hidden="true"] *::after {
 /* 照片 / 视频 / 图片按钮不参与换色；滚动条与阴影按夜晚材质重描。 */
 :root[data-theme="dark"] {
   scrollbar-color: rgb(120 132 148 / 0.5) transparent;
+}
+
+/* 协作工作台：立绘轻微呼吸。只有 transform，reduced-motion 下完全静止。
+   幅度按 CSS px 给：20px 头像与 40px 抽屉头像是同一段位移，不随尺寸放大。 */
+@keyframes collab-bob {
+  0%, 100% { transform: translateY(-0.7px); }
+  50% { transform: translateY(0.7px); }
+}
+.collab-bob {
+  animation: collab-bob 5.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .collab-bob { animation: none; }
 }

@@ -27,6 +27,8 @@ import { hostPhase } from "./host-phases.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
+import { decideLoopTask } from "./loop-decide.ts";
+import { readLoopStatus } from "./loop-status.ts";
 import type { HostHealth } from "../contract/methods.ts";
 import type { McpConnectionConfig } from "../contract/domains/mcp.ts";
 import type { DecisionQuestion } from "../contract/domains/aux-models.ts";
@@ -40,7 +42,10 @@ import {
 import {
   destroyAllRpcSessions,
   getRpcSession,
+  getRpcSessionRegistry,
   listRpcSessions,
+  onRpcSessionsChanged,
+  queueDuringStart,
   requestSessionResourceReload,
   startRpcSession,
   updateSessionCodemode,
@@ -132,8 +137,11 @@ import { probeDevEnvironment } from "./dev-tools.ts";
 import {
   listSubagents,
   onSubagentsChange,
+  reclaimSubagent,
+  setSubagentResident,
   stopAllSubagents,
   stopSubagent,
+  spawnSubagent,
 } from "./subagents.ts";
 import type { SubagentLifecycleEvent } from "../contract/domains/subagents.ts";
 import {
@@ -201,9 +209,12 @@ import {
   getTaskStatus,
   getWatchdogSnapshot,
   setWatchdogLocale,
+  sessionCwdOf,
   setWatchdogStallMs,
   stopWatchdogTimer,
 } from "./watchdog.ts";
+import { getSessionActivity, onSessionActivityChange } from "./session-activity.ts";
+import { dispatchSeatAgents } from "./board-dispatch.ts";
 import { isInterventionAction, shouldInterruptTool } from "./intervention.ts";
 
 import {
@@ -266,6 +277,17 @@ const DEFAULT_LOG = (message: string) => {
 
 /** Coalesce chatty process/terminal output into at most ~4 events/second. */
 const BROADCAST_INTERVAL_MS = 250;
+/**
+ * 按主题的合并窗口。
+ *
+ * agents 只回答"会话在不在跑"，晚 250ms 就是状态圆点慢半拍；进程/终端那些主题
+ * 的输出是流式的，250ms 合并不是延迟而是必要的节流。100ms 足够挡掉 start/stop 抖动。
+ */
+const BROADCAST_INTERVAL_BY_TOPIC: Partial<Record<GlobalTopic, number>> = { agents: 100 };
+
+function broadcastIntervalFor(topic: GlobalTopic): number {
+  return BROADCAST_INTERVAL_BY_TOPIC[topic] ?? BROADCAST_INTERVAL_MS;
+}
 
 const GLOBAL_TOPICS: readonly GlobalTopic[] = ["processes", "terminal", "subagents", "fleet"];
 
@@ -423,7 +445,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           if (typeof target !== "string" || (mode !== "read" && mode !== "write")) {
             throw new Error("files.authorize requires path and mode=read|write");
           }
-          return { path: await authorizePath(target, mode) };
+          /*
+           * 两个字段都给：老调用方（WebSocket 帧那条路）读 realPath，
+           * 早期 RPC 调用方读 path。少一个就会让调用方拿到 undefined，
+           * 再往下变成「文件不存在」——上传附件时的 404 就是这么来的。
+           */
+          const realPath = await authorizePath(target, mode);
+          return { path: realPath, realPath };
         }
         case "processes.start": {
           const cwd = request.params.cwd;
@@ -450,6 +478,10 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   });
   // 常驻舰队的实时状态：面板靠这条主题同步（herdr 不再靠 2s 轮询）。
   const offHerdrChange = onHerdrChange(() => scheduleBroadcast("fleet"));
+  /* 活会话集合：start/stop 各推一次，前端不再逐会话探活。 */
+  const offSessionsChange = onRpcSessionsChanged(() => scheduleBroadcast("agents"));
+  /* 主 Agent 的工具/思考也在同一条主题上推：多开一条流就多一次握手与切栏重连。 */
+  const offSessionActivity = onSessionActivityChange(() => scheduleBroadcast("agents"));
   const offSubagentsChange = onSubagentsChange((event) => {
     if (event) {
       lastSubagentEvent = event;
@@ -645,6 +677,14 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
     }
+    if (topic === "agents") {
+      const payload: HostEventPayloads["agents.changed"] = {
+        sessions: [...getRpcSessionRegistry().keys()],
+        activity: getSessionActivity(),
+      };
+      for (const subscription of targets) sendEvent(subscription, topic, payload);
+      return;
+    }
     if (topic === "fabric") {
       // 只带时间戳：面板收到就重拉快照，视图模型不在两条通道里各算一份。
       const payload: HostEventPayloads["fabric.changed"] = { at: Date.now() };
@@ -661,7 +701,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (listenersDetached || subscribersFor(topic).length === 0) return;
     if (broadcastTimers.has(topic)) return;
     const elapsed = Date.now() - (lastBroadcastAt.get(topic) ?? 0);
-    const wait = Math.max(0, BROADCAST_INTERVAL_MS - elapsed);
+    const wait = Math.max(0, broadcastIntervalFor(topic) - elapsed);
     const timer = setTimeout(() => {
       broadcastTimers.delete(topic);
       if (closing) return;
@@ -818,6 +858,10 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     }
     if (topic === "fleet") {
       sendEvent(subscription, topic, { agents: listHerdrAgents() });
+      return;
+    }
+    if (topic === "agents") {
+      sendEvent(subscription, topic, { sessions: [...getRpcSessionRegistry().keys()] });
       return;
     }
     sendEvent(subscription, topic, { blocks: listTerminalBlocks() });
@@ -1585,21 +1629,62 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             agentMode,
             toolPreset,
           });
-          if (provider && modelId) {
-            await session.send({ type: "set_model", provider, modelId });
-          }
-          if (thinkingLevel) {
-            await session.send({ type: "set_thinking_level", level: thinkingLevel });
-          }
+          /**
+           * 会话 id 先回，后面三步随后补：冷启动时「SDK import + 扩展 reload +
+           * MCP 握手 + 两次 send」全挡在 result 前面，用户只能干等一个没有任何
+           * 进度的白屏。顺序仍然是 model → thinking → prompt（prompt 必须用对
+           * 模型），只是不再等它们跑完才告诉前端 id —— 前端拿到 id 立刻能订阅
+           * SSE、拉黑板、渲染等待态。
+           */
+          result(state, frame.id, { sessionId: realSessionId });
           // Fire-and-forget: a run may open an extension dialog, and the
           // renderer only learns the session id from this response.
-          void session.send(command).catch((error: unknown) => {
+          void (async () => {
+            if (provider && modelId) {
+              await session.send({ type: "set_model", provider, modelId });
+            }
+            if (thinkingLevel) {
+              await session.send({ type: "set_thinking_level", level: thinkingLevel });
+            }
+            await session.send(command);
+          })().catch((error: unknown) => {
             session.reportError(errorText(error));
           });
-          result(state, frame.id, { sessionId: realSessionId });
         })().catch((error: unknown) => {
           fail(state, frame.id, "AGENT_START_FAILED", errorText(error));
         });
+        return;
+      }
+      /**
+       * 预留一个空会话：只建会话、不派发 prompt。
+       *
+       * 用途是「新标签页切到协作」——黑板、事件流、派活全都按 sessionId 索引，
+       * 而新标签在第一条消息之前还没有 id。这里把 id 提前要到手，后续所有路径
+       * （/api/agent/[id]、board events、fleet）都不用再区分「有没有会话」。
+       * 冷启动成本照付，但由前端决定何时付、并且是可以画等待态的。
+       */
+      case "session.reserve": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        addAllowedRoot(cwd);
+        const reserveKey = `__reserve__${Date.now()}__${Math.random().toString(36).slice(2, 8)}`;
+        void startRpcSession(reserveKey, "", cwd)
+          .then(({ session, realSessionId }) => {
+            /**
+             * 连文件路径一起回：前端要拿它拼一个 SessionInfo 去「认领」新标签页。
+             * 空会话还没有可读的 jsonl 元数据，走 /api/sessions 列表可能还读不到，
+             * 所以由真正建它的这一侧直接给出路径最稳。
+             */
+            const inner = session.inner as unknown as {
+              sessionManager?: { getSessionFile?: () => string | undefined };
+            };
+            const sessionFile = inner.sessionManager?.getSessionFile?.() ?? null;
+            result(state, frame.id, { sessionId: realSessionId, cwd, sessionFile });
+          })
+          .catch((error: unknown) => fail(state, frame.id, "AGENT_START_FAILED", errorText(error)));
         return;
       }
       case "agent.ensure": {
@@ -1682,6 +1767,15 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }
         const session = getRpcSession(sessionId);
         if (!session?.isAlive()) {
+          /**
+           * 冷启动窗口（ensure 正在跑）：prompt / follow_up 先入队并立刻回执，
+           * 会话一热就投。派发不等冷启动，这是「发出去了」能到 100ms 的唯一办法。
+           */
+          const deferrable = command.type === "prompt" || command.type === "follow_up";
+          if (deferrable && queueDuringStart(sessionId, command)) {
+            result(state, frame.id, { queued: true });
+            return;
+          }
           fail(state, frame.id, "SESSION_NOT_FOUND", "Session not running");
           return;
         }
@@ -2105,6 +2199,51 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         result(state, frame.id, { ok: stopSubagent(id) });
         return;
       }
+      /**
+       * 回收一条已收尾子 Agent 的明细。面板关掉抽屉、或人在显式要求回收时调。
+       * 运行中的会被拒绝（ok:false）—— 回收不能变成"杀掉正在干活的"。
+       */
+      case "subagents.reclaim": {
+        const id = readString(params, "id");
+        if (!id) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
+          return;
+        }
+        result(state, frame.id, { ok: reclaimSubagent(id) });
+        return;
+      }
+      /** 驻留观察：只有标了 resident 的记录不受自动淘汰。 */
+      case "subagents.resident": {
+        const id = readString(params, "id");
+        if (!id) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
+          return;
+        }
+        const resident = params.resident !== false;
+        result(state, frame.id, { ok: setSubagentResident(id, resident) });
+        return;
+      }
+      /**
+       * 面板「招募」：由人派一个子 Agent。
+       *
+       * 刻意不 await —— 一个子 Agent 可能跑几分钟，面板靠 `subagents` 的 SSE 看进度；
+       * 阻塞在这里只会让 UI 转圈。启动失败（名字空、工具授权不足）走 fail 让面板能显示原因。
+       */
+      case "subagents.spawn": {
+        const sessionId = readString(params, "sessionId");
+        const cwd = readString(params, "cwd");
+        const name = readString(params, "name");
+        const task = readString(params, "task");
+        if (!sessionId || !cwd || !name || !task) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId, cwd, name and task are required");
+          return;
+        }
+        void spawnSubagent({ name, task, cwd, parentSessionId: sessionId }).catch((error) => {
+          console.error("[subagents.spawn]", errorText(error));
+        });
+        result(state, frame.id, { started: true });
+        return;
+      }
       case "herdr.list": {
         result(state, frame.id, { agents: listHerdrAgents() });
         return;
@@ -2123,6 +2262,99 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         const since = typeof params.since === "number" ? params.since : undefined;
         const limit = typeof params.limit === "number" ? params.limit : undefined;
         result(state, frame.id, board.read({ ...(since !== undefined ? { since } : {}), ...(limit !== undefined ? { limit } : {}) }));
+        return;
+      }
+      /**
+       * 人从面板写黑板（分配任务 / 答复 / 认领）。
+       *
+       * 作者身份由 Host 写死成 role=user：模型不能冒充人，人也别冒充模型。
+       * kind / text / refs 的校验全部交给 CollabBoard（它是唯一真源）。
+       */
+      case "board.post": {
+        const sessionId = readString(params, "sessionId");
+        const text = readString(params, "text");
+        if (!sessionId || !text) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and text are required");
+          return;
+        }
+        try {
+          const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+          const entry = board.post({
+            author: {
+              id: "user:local",
+              name: readString(params, "name") || "You",
+              role: "user",
+            },
+            kind: (typeof params.kind === "string" ? params.kind : "note") as never,
+            text,
+            ...(Array.isArray(params.refs) ? { refs: params.refs.map((ref) => String(ref)) } : {}),
+          });
+          /**
+           * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
+           * 这条记录同样要真的拉起子 Agent，否则右栏只有一张"正在派活"的卡。
+           */
+          void dispatchSeatAgents({ sessionId, entry, cwd: sessionCwdOf(sessionId) ?? null }).catch(
+            () => undefined,
+          );
+          result(state, frame.id, { entry, head: board.head });
+        } catch (error) {
+          fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
+        }
+        return;
+      }
+      /**
+       * 人审门批复（协作面板的按钮走这条）。
+       *
+       * UI 不直接改 `.pi`：Host 是计划的唯一写者，面板只发一个"决定"。
+       * cwd 由面板给（它知道当前会话在哪个仓库），但改文件前必须先确认这里真有 loop 计划。
+       */
+      case "loop.decide": {
+        const cwd = readString(params, "cwd");
+        const taskId = readString(params, "taskId");
+        const decision = readString(params, "decision");
+        if (!cwd || !taskId || (decision !== "approve" && decision !== "reject")) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd, taskId, decision(approve|reject) are required");
+          return;
+        }
+        const feedback = readString(params, "feedback");
+        const decided = decideLoopTask(cwd, {
+          taskId,
+          decision,
+          ...(feedback ? { feedback } : {}),
+        });
+        if (!decided.ok) {
+          // 具体原因放在消息里：RPC 错误码是闭合集合，不值得为一句话扩协议。
+          fail(state, frame.id, "E_INVALID_PARAMS", decided.code + "：" + decided.reason);
+          return;
+        }
+        // 批复要留痕：面板上点一下如果不进流水，别人只看到"提问消失了"。
+        const sessionId = readString(params, "sessionId");
+        if (sessionId) {
+          try {
+            const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+            board.post({
+              author: { id: "user:local", name: "You", role: "user" },
+              kind: "note",
+              text: decided.text.split("\n")[0] ?? decided.text,
+            });
+          } catch {
+            // 黑板只是观测面。
+          }
+        }
+        result(state, frame.id, { ok: true, text: decided.text, taskId, decision, wasPending: decided.wasPending });
+        return;
+      }
+      /**
+       * loop 只读快照（面板的迭代条与轮次面板）。
+       * 只读所以不校验 origin；写口才需要，见 loop.decide。
+       */
+      case "loop.status": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        result(state, frame.id, readLoopStatus(cwd));
         return;
       }
       /**
@@ -2753,6 +2985,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     closing = (async () => {
       listenersDetached = true;
       offHerdrChange();
+      offSessionsChange();
+      offSessionActivity();
       offProcessesChange();
       offTerminalChange();
       offSubagentsChange();

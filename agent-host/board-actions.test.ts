@@ -88,6 +88,9 @@ test("post / read / wait 的返回文案与 details", async () => {
     });
     assert.match(posted.text, /^posted #1 parent\/main \[claim\] lib\/ansi\.ts 我改 \(lib\/ansi\.ts\)$/);
     assert.equal(posted.details.head, 1);
+    // 写方没给 summary：本地兜底一行，否则左栏会把整段正文铺出来。
+    const autoSummary = posted.details.entries[0].summary ?? "";
+    assert.ok(autoSummary.length > 0 && autoSummary.length <= 40);
 
     const childScope = resolveBoardScope("child-1");
     const read = await runBoardAction(board, childScope, "child-1", { action: "read", since: 0 });

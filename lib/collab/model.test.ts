@@ -1,0 +1,334 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { BoardEntry } from "@contract/domains/board";
+import type { SubagentView } from "@contract/domains/subagents";
+import { avatarForId, buildView, formatDuration, groupStream, shortName, visibleRefs } from "./model.ts";
+
+function subagent(overrides: Partial<SubagentView> & { id: string; name: string }): SubagentView {
+  return {
+    task: "task",
+    parentSessionId: "s1",
+    status: "running",
+    startedAt: 1_000,
+    endedAt: null,
+    durationMs: 0,
+    output: "",
+    toolCalls: [],
+    ...overrides,
+  };
+}
+
+function entry(seq: number, kind: BoardEntry["kind"], at: number, text = "t"): BoardEntry {
+  return { seq, at, kind, text, author: { id: "a1", name: "A1", role: "subagent" } };
+}
+
+test("buildView 把主 Agent 放第一位，子级按启动时间排", () => {
+  const view = buildView({
+    sessionId: "s1",
+    sessionTitle: "重构鉴权",
+    subagents: [
+      subagent({ id: "b", name: "B", startedAt: 2_000 }),
+      subagent({ id: "a", name: "A", startedAt: 1_000 }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.agents.map((agent) => agent.name), ["Director", "A", "B"]);
+  assert.equal(view.agents[0]!.sessionLabel, "重构鉴权");
+  assert.equal(view.agents[0]!.id, "session:s1");
+  assert.equal(view.agents[0]!.children.length, 2);
+  assert.deepEqual(view.handoffs, [
+    { from: "session:s1", to: "a" },
+    { from: "session:s1", to: "b" },
+  ]);
+});
+
+test("只收本会话派生的 agent，别的会话不串台", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({ id: "a", name: "A" }),
+      subagent({ id: "x", name: "X", parentSessionId: "s2" }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.agents.map((agent) => agent.id), ["session:s1", "a"]);
+});
+
+test("状态与归档：运行中带工具是 working，完成未校验是 blocked + unverified", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "run",
+        name: "run",
+        toolCalls: [{ id: "t1", name: "bash", status: "running", startedAt: 1, endedAt: null }],
+      }),
+      subagent({
+        id: "done",
+        name: "done",
+        status: "completed",
+        endedAt: 5_000,
+        verification: { verified: false, checkedAt: 5_000, reason: "no tests", evidence: [] },
+        /* 真跑过活的终局才算「完成未校验」；空转见下面那条用例。 */
+        toolCalls: [{ id: "t2", name: "bash", status: "ok", startedAt: 1, endedAt: 2 }],
+      }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  const run = view.byId["run"]!;
+  const done = view.byId["done"]!;
+  assert.equal(run.status, "working");
+  assert.equal(run.state, "active");
+  assert.equal(done.status, "blocked");
+  assert.equal(done.state, "archived");
+  assert.equal(done.unverified, true);
+  assert.equal(done.progress, 100);
+  // 主 Agent 被 blocked 的子级拉成 blocked —— 这正是需要人看的那一格。
+  assert.equal(view.agents[0]!.status, "blocked");
+  assert.deepEqual(
+    { total: view.counts.total, active: view.counts.active, archived: view.counts.archived, unverified: view.counts.unverified },
+    { total: 2, active: 1, archived: 1, unverified: 1 },
+  );
+});
+
+test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉", () => {
+  const idle = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(idle.agents[0]!.status, "idle");
+
+  const running = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [], parentWorking: true });
+  assert.equal(running.agents[0]!.status, "working");
+
+  // 子 Agent 卡住是更强的信号：活跃态不能把它盖成一片绿。
+  const blocked = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "x", name: "X", status: "failed", endedAt: 5_000 })],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.equal(blocked.agents[0]!.status, "blocked");
+});
+
+test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到父节点", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: 1_000,
+        kind: "answer",
+        text: "改完了",
+        author: { id: "agent:s1", name: "主 Agent", role: "parent" },
+      },
+      {
+        seq: 2,
+        at: 2_000,
+        kind: "note",
+        text: "子 Agent 的汇报",
+        author: { id: "subagent-abc", name: "Coder", role: "subagent" },
+      },
+    ],
+  });
+  const parent = view.agents[0]!;
+  const parentLine = view.stream.find((item) => item.id === "board:1")!;
+  assert.equal(parentLine.authorId, parent.id, "作者 id 必须归一到父节点");
+  assert.deepEqual(avatarForId(parentLine.authorId), parent.avatar, "两边头像必须同源");
+  // 子 Agent 的 id 保持原样：归一是主 Agent 的规矩，不是所有人的。
+  assert.equal(view.stream.find((item) => item.id === "board:2")!.authorId, "subagent-abc");
+});
+
+test("gate：没有子 Agent 时 verify 视为通过（空集不阻塞）", () => {
+  const view = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
+  // 空板仍然卡在「没有交付物」上，这是真实缺口，不是逻辑缺陷。
+  assert.deepEqual(view.gate.blockedBy, ["deliver"]);
+});
+
+test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () => {
+  const blocked = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "a", name: "A" })],
+    fleet: [],
+    board: [entry(1, "question", 1_000)],
+  });
+  assert.equal(blocked.gate.state, "blocked");
+  /**
+   * 在跑的子 Agent 不再算 verify 未过：条件说的是「全部通过校验」，还在跑的既没通过
+   * 也没失败，不该被当成阻塞证据（旧写法的 archived === children.length 就是那个 Bug）。
+   * 它由 idle 条件单独记账。
+   */
+  assert.deepEqual(blocked.gate.blockedBy, ["deliver", "quiet", "idle"]);
+
+  const open = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "a",
+        name: "A",
+        status: "completed",
+        endedAt: 2_000,
+        verification: { verified: true, checkedAt: 2_000, reason: "ok", evidence: [] },
+      }),
+    ],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000), entry(2, "question", 1_100), entry(3, "answer", 1_200)],
+  });
+  assert.equal(open.gate.state, "open");
+  assert.deepEqual(open.gate.blockedBy, []);
+});
+
+test("流按时间排，黑板与工具调用都在；同作者 2 分钟内并组", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "a",
+        name: "A",
+        startedAt: 2_500,
+        toolCalls: [
+          { id: "t1", name: "bash", status: "ok", startedAt: 3_000, endedAt: 3_100, detail: "npm test" },
+        ],
+      }),
+    ],
+    fleet: [],
+    board: [entry(1, "claim", 1_000, "改 auth.ts"), entry(2, "answer", 2_000, "收到")],
+  });
+  assert.deepEqual(view.stream.map((item) => item.kind), ["board", "board", "recruit", "tool"]);
+  assert.equal(view.stream[3]!.detail, "npm test");
+  assert.equal(view.stream[3]!.tone, "ok");
+  // 派生记录挂在主 Agent 名下；黑板作者 a1、工具调用作者 a 各一组。
+  assert.equal(view.stream[2]!.authorId, "session:s1");
+  assert.equal(view.groups.length, 3);
+  assert.equal(view.groups[0]!.items.length, 2);
+});
+
+test("groupStream 超过间隔会重新起头", () => {
+  const groups = groupStream([
+    { id: "1", at: 0, kind: "board", authorId: "x", authorName: "X", role: "subagent", text: "", tone: "info" },
+    { id: "2", at: 200_000, kind: "board", authorId: "x", authorName: "X", role: "subagent", text: "", tone: "info" },
+  ]);
+  assert.equal(groups.length, 2);
+});
+
+test("头像与时长派生稳定", () => {
+  assert.deepEqual(avatarForId("agent-42"), avatarForId("agent-42"));
+  assert.match(avatarForId("").illusId, /^[a-z]+$/);
+  assert.equal(formatDuration(59_000), "59s");
+  assert.equal(formatDuration(61_000), "1m01s");
+  assert.equal(formatDuration(3_700_000), "1h01m");
+});
+
+test("交付清单：task 声明 + 同 ref 的 artifact 收口", () => {
+  const author = { id: "a1", name: "A1", role: "parent" as const };
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      { seq: 1, at: 1, kind: "task", text: "CLI 参数", refs: ["task:cli"], author },
+      { seq: 2, at: 2, kind: "artifact", text: "done", refs: ["task:cli"], author },
+      { seq: 3, at: 3, kind: "task", text: "文档", refs: ["task:docs"], author },
+    ],
+  });
+  assert.deepEqual(
+    view.tasks.map((task) => [task.id, task.label, task.done]),
+    [
+      ["cli", "CLI 参数", true],
+      ["docs", "文档", false],
+    ],
+  );
+});
+test("被人停掉的子 Agent 不算未通过校验，gate 的 verify 不再永久卡住", () => {
+  const view = buildView({
+    sessionId: "s1",
+    sessionTitle: "重构鉴权",
+    subagents: [subagent({ id: "u", name: "UI", status: "cancelled", endedAt: 2_000 })],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000)],
+  });
+  const verify = view.gate.conditions.find((condition) => condition.id === "verify");
+  assert.equal(verify?.pass, true);
+  const ui = view.agents[1]!;
+  assert.equal(ui.unverified, false);
+  assert.equal(ui.status, "idle");
+});
+
+/** 纯序号锚点（#4）是给 Agent 回溯的内部引用，渲染出来像正文残片，不外显。 */
+test("shortName 截断 uuid，留住可辨认的前缀，人名不动", () => {
+  assert.equal(shortName("01a249ac-0ff8-769c-8772-a5697a69c167"), "01a249ac…");
+  assert.equal(shortName("主 Agent"), "主 Agent");
+  assert.equal(shortName("  Coder  "), "Coder");
+});
+
+test("visibleRefs 过滤内部锚点，保留真实引用", () => {
+  assert.deepEqual(visibleRefs(["#4"]), []);
+  assert.deepEqual(visibleRefs(["#12", "subagent-9f3a4b2c", "lib/collab/model.ts"]), [
+    "subagent-9f3a4b2c",
+    "lib/collab/model.ts",
+  ]);
+  assert.deepEqual(visibleRefs(undefined), []);
+});
+
+test("主 Agent 的席位名恒为 Director：口语名不再漏成「第二个主 Agent」", () => {
+  // 旧记录 / 别的入口写进来的名字五花八门，都归到同一个固定席位。
+  const names = ["主 Agent", "Director", "0f8bc2a1-1111-2222", "parent-agent"];
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: names.map((name, index) => ({
+      seq: index + 1,
+      at: 1_000 + index,
+      kind: "answer" as const,
+      text: `第 ${index} 条`,
+      author: { id: "a1", name, role: "parent" as const },
+    })),
+  });
+  const shown = view.stream.map((item) => item.authorName);
+  assert.deepEqual(new Set(shown), new Set(["Director"]));
+});
+
+test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
+  // 正文才是回答；summary 只是「这条讲什么」的提醒，顶替正文会被硬切成半句。
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: 1_000,
+        kind: "answer",
+        text: "第一行是完整回答的开头，后面还有很长一段结论需要读到。\n第二行带更多细节。",
+        summary: "第一行是完整回答…",
+        author: { id: "a1", name: "主 Agent", role: "parent" },
+      },
+    ],
+  });
+  const note = view.stream.find((item) => item.kind === "board");
+  assert.ok(note);
+  assert.match(note.text, /第二行带更多细节/);
+});
+
+test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但没过校验」", () => {
+  const view = buildView({
+    sessionId: "s1",
+    subagents: [subagent({ id: "z", name: "Z", status: "completed", endedAt: 3_000 })],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000)],
+  });
+  const z = view.byId["z"]!;
+  assert.equal(z.toolTotal, 0);
+  assert.equal(z.status, "idle", "没跑任何工具的终局不该让节点永久红着");
+  /**
+   * unverified 保持 true（它确实是「归档了却没通过校验」），只是不再进 gate：
+   * 状态与 gate 证据是两个问题，混在一起就会为了消红而撒谎说它验过了。
+   */
+  assert.equal(z.unverified, true);
+  assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
+});

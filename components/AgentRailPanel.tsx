@@ -334,7 +334,7 @@ export function AgentRailPanel({
       <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-[#6B7280]">
         <span className="font-medium text-[#374151]">Agents</span>
         <span className="text-[#9CA3AF]">{summary || t("rail.empty")}</span>
-        {error && <span className="ml-auto truncate text-[#B45309]">{error}</span>}
+        {error && <span className="ml-auto max-w-[45%] truncate text-[#B45309]">{error}</span>}
       </div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 pb-2">
         {groups.length === 0 && (

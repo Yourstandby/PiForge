@@ -3,6 +3,7 @@ import { getRequestId, jsonError } from "../../../lib/api-error.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
 import { isTrustOptionId } from "../../../lib/trust-types.ts";
+import { evaluateTrustCached, forgetTrustVerdict, type TrustVerdict } from "../../../lib/trust-verdict-cache.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,8 @@ export async function POST(req: Request) {
       cwd: body.cwd,
       optionId: body.optionId,
     });
+    /* 用户刚点了信任/不信任：旧判定立刻作废，别拿缓存把那一下吞掉。 */
+    forgetTrustVerdict(body.cwd);
     return NextResponse.json(result, { headers: { "x-request-id": requestId } });
   } catch (error) {
     return jsonAgentHostError(req, error, { route: "/api/trust", method: "POST" });
@@ -35,7 +38,11 @@ export async function GET(req: Request) {
     if (!cwd) {
       return jsonError(req, 400, "cwd is required");
     }
-    const gate = await getAgentHostClient().call("trust.evaluate", { cwd });
+    const client = getAgentHostClient();
+    const gate = await evaluateTrustCached(
+      (target: string) => client.call("trust.evaluate", { cwd: target }) as Promise<TrustVerdict>,
+      cwd,
+    );
     return NextResponse.json(gate, { headers: { "x-request-id": requestId } });
   } catch (error) {
     return jsonAgentHostError(req, error, { route: "/api/trust", method: "GET" });

@@ -3,19 +3,17 @@
  *
  * 子 Agent / 舰队 Agent 的成本不是"一次调用"，而是**主 Agent ↔ 子 Agent 之间反复
  * 来回**：每追一问，子 Agent 都要把整段上下文重新送一遍，主 Agent 又要把回包再送一遍。
- * 所以这里设三道硬闸：
- *
-/**
- * 多 Agent 的「省钱阀门」（任务三）。
+ * 所以这里设三道闸：
  *
  * 子 Agent / 舰队 Agent 的成本不是"一次调用"，而是**主 Agent ↔ 子 Agent 之间反复
  * 来回**：每追一问，子 Agent 都要把整段上下文重新送一遍，主 Agent 又要把回包再送一遍。
  * 所以这里设三道闸：
  *
- *   1. 轮数上限：**可配置**（默认 6 轮，`PIFORGE_SUBAGENT_MAX_TURNS` 覆盖）；
+ *   1. 轮数上限：**可配置**（默认 12 轮，`PIFORGE_SUBAGENT_MAX_TURNS` 覆盖）；
  *      触达后不静默 abort，而是回一份 `need_help` 报告（含已用轮数 / 最后一次有效动作）；
  *   2. 强制摘要：回给主 Agent 的永远是一段极简摘要，原始长日志只留在面板里；
- *   3. 上下文熔断：单个 Agent 单轮上下文超过 10k tokens 立刻中断并标错。
+ *   3. 上下文熔断：单个 Agent 单轮上下文超过 24k tokens 立刻中断并标错
+ *      （`PIFORGE_SUBAGENT_CONTEXT_TOKENS` 覆盖）。
  *
  * 为什么上限从 3 提到 6：实测（docs/optimizations/subagent-runtime-audit.md）
  * 内聚模块任务需要 4–5 次工具调用，3 轮硬阀先于"连续 5 轮无进展"的 progress-guard
@@ -23,14 +21,44 @@
  * 空转阀才轮得到生效。
  */
 
-/** 一次性子 Agent 的默认轮数上限（含第 1 轮）。 */
-export const DEFAULT_SUBAGENT_MAX_TURNS = 6;
+/**
+ * 一次性子 Agent 的默认轮数上限（含第 1 轮）。
+ *
+ * 6 → 12：6 轮只够"读两个文件 + 跑一次测试 + 报告"，做一件事就没了；而子 Agent
+ * 现在默认继承 bash/write/edit，干的是真活，轮数比空转阀（5 轮无进展）低反而更浪费。
+ */
+export const DEFAULT_SUBAGENT_MAX_TURNS = 12;
 /** 覆盖一次性子 Agent 轮数上限的环境变量。 */
 export const SUBAGENT_MAX_TURNS_ENV = "PIFORGE_SUBAGENT_MAX_TURNS";
 /** 兼容旧名：默认上限（不是硬编码常量，因为可被环境变量覆盖）。 */
 export const MAX_DISCUSSION_TURNS = DEFAULT_SUBAGENT_MAX_TURNS;
-/** 单个 Agent 单轮上下文上限（token）。超过就熔断。 */
-export const CONTEXT_BREAKER_TOKENS = 10_000;
+/**
+ * 单个 Agent 单轮上下文上限（token）。超过就熔断。
+ *
+ * 10k → 24k：一个 600 行的 TS 文件约 8k tokens，10k 意味着「读一个文件就没」，
+ * 实测派活时子 Agent 常常在读第二个文件时整轮报废 —— 那是把推理质量按件贱卖。
+ * 24k 约等于 3–4 个中等文件 + 一次测试输出，仍能挡住跑飞的那种。
+ */
+export const CONTEXT_BREAKER_TOKENS = 24_000;
+/** 覆盖上下文熔断阈值的环境变量。 */
+export const SUBAGENT_CONTEXT_TOKENS_ENV = "PIFORGE_SUBAGENT_CONTEXT_TOKENS";
+
+/** 解析上下文熔断阈值：非法值回落默认并写明原因（不静默）。 */
+export function resolveSubagentContextBudget(
+  env: Record<string, string | undefined> = process.env,
+): { tokens: number; source: "default" | "env" | "env_invalid"; reason: string } {
+  const raw = env[SUBAGENT_CONTEXT_TOKENS_ENV]?.trim();
+  if (!raw) return { tokens: CONTEXT_BREAKER_TOKENS, source: "default", reason: "未设置，用默认 24000" };
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 4_000) {
+    return {
+      tokens: CONTEXT_BREAKER_TOKENS,
+      source: "env_invalid",
+      reason: `${SUBAGENT_CONTEXT_TOKENS_ENV}="${raw}" 非法（需 ≥4000 的整数），回落 24000`,
+    };
+  }
+  return { tokens: parsed, source: "env", reason: `${SUBAGENT_CONTEXT_TOKENS_ENV}=${parsed}` };
+}
 /** 回给主 Agent 的摘要上限（字符）≈ 300 tokens。 */
 export const MAX_PARENT_REPORT_CHARS = 1_200;
 /** 摘要在面板里指向原始输出的提示。 */

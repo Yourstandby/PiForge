@@ -14,33 +14,47 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
+import { dispatchSeatAgents } from "./board-dispatch.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
+import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { getCollabBoard } from "./collab-board.ts";
 
 export { BOARD_TOOL_NAME };
 
-const KIND_LITERALS = [
-  Type.Literal("note"),
-  Type.Literal("claim"),
-  Type.Literal("question"),
-  Type.Literal("answer"),
-  Type.Literal("artifact"),
-];
+/**
+ * 从契约里的 BOARD_KINDS 派生，不再手抄一份：手抄时描述里只写了前五类，
+ * 模型就照描述传 "blocker"，被 E_INVALID_PARAMS 拒掉（而且记录不会落盘）。
+ */
+const KIND_LITERALS = BOARD_KINDS.map((kind) => Type.Literal(kind));
 
 const BoardParams = Type.Object({
   action: Type.Union([Type.Literal("post"), Type.Literal("read"), Type.Literal("wait")], {
-    description: "post = 写一条；read = 取 since 之后的新记录；wait = 阻塞等到有新记录或超时。",
+    description: "post 写一条；read 取新记录；wait 等新记录",
   }),
-  text: Type.Optional(Type.String({ description: "action=post：正文（≤4000）" })),
+  text: Type.Optional(Type.String({ description: "post：正文（≤4000）" })),
   kind: Type.Optional(
-    Type.Union(KIND_LITERALS, { description: "claim/note/question/answer/artifact" }),
+    Type.Union(KIND_LITERALS, {
+      description: "post：" + BOARD_KINDS.join(" / ") + "（默认 note）",
+    }),
   ),
-  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit/任务 id（≤20）" })),
-  since: Type.Optional(Type.Number({ description: "read/wait：只返回 seq > since（传上次的 head）" })),
-  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50，上限 200）" })),
+  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit" })),
+  assign: Type.Optional(
+    Type.Array(
+      Type.Object({
+        seat: Type.String({ description: "席位/agent 名：Coder / UI / QA / Ops 或子 agent 显示名" }),
+        task: Type.String({ description: "这一位具体做什么，一句话" }),
+        files: Type.Optional(Type.Array(Type.String(), { description: "改动文件" })),
+      }),
+      { description: "post：派活明细（≤12 条）" },
+    ),
+  ),
+  summary: Type.Optional(Type.String({ description: "post：一行汇报（≤40 字），流只渲染它" })),
+  detail: Type.Optional(Type.String({ description: "post：全文" })),
+  since: Type.Optional(Type.Number({ description: "read/wait：seq > since（传上次 head）" })),
+  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50）" })),
   timeoutMs: Type.Optional(Type.Number({ description: "wait：毫秒（默认 30000）" })),
-  authorId: Type.Optional(Type.String({ description: "read/wait：只看某作者" })),
+  authorId: Type.Optional(Type.String({ description: "只看某作者" })),
 });
 
 export function createDesktopBoardFactory(): ExtensionFactory {
@@ -49,9 +63,15 @@ export function createDesktopBoardFactory(): ExtensionFactory {
       name: BOARD_TOOL_NAME,
       label: "Collab Board",
       // 声明每轮都要重发：描述压到一行，指导只留一句（省下的是前缀缓存读的几百 token）。
-      description: "Shared append-only board: claim a file before editing it, read siblings' claims, wait for a reply.",
+      /* 声明每轮都进前缀，扩写前先看 board-actions.test.ts 的字符预算。 */
+      description:
+        "Shared append-only board: claim before editing, read siblings' claims, wait for replies. " +
+        "summary 是流里唯一渲染的一行；长文放 detail",
       promptSnippet: "Claim shared files on the board so sibling agents see you",
-      promptGuidelines: ["Claim before editing a file a sibling may also touch; one line per fact."],
+      /* 只有一句：工具声明每轮都进前缀，多一句就是每轮多付一次（见 board-actions.test 的预算断言）。 */
+      promptGuidelines: [
+        "Act as director: delegate via `assign` (seat/task/files) on the first turn instead of doing it yourself.",
+      ],
       parameters: BoardParams,
       defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -91,6 +111,18 @@ export function createDesktopBoardFactory(): ExtensionFactory {
         const board = getCollabBoard(getAgentDir(), scope.board);
         try {
           const result = await runBoardAction(board, scope, sessionId, params as BoardActionInput);
+          /**
+           * 派活兜底：写完板就判定一次要不要真的拉起席位子 Agent。
+           * 不 await —— 写板是热路径，spawn 要起一整套会话，不能卡住工具返回。
+           */
+          const posted = result.details.action === "post" ? result.details.entries[0] : undefined;
+          if (posted) {
+            void dispatchSeatAgents({
+              sessionId,
+              entry: posted,
+              cwd: typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : null,
+            }).catch(() => undefined);
+          }
           return {
             content: [{ type: "text" as const, text: result.text }],
             details: result.details,

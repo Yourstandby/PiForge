@@ -10,6 +10,7 @@
 import type {
   SubagentLifecycleEvent,
   SubagentStatus,
+  SubagentThoughtView,
   SubagentToolCallView,
   SubagentView,
 } from "@contract/domains/subagents";
@@ -56,6 +57,19 @@ function isFinished(agent: SubagentView): boolean {
   return agent.status !== "running" || agent.endedAt !== null;
 }
 
+/** 思考按 (turn, at) 幂等并入：事件重放不能把同一段推理画两遍。 */
+const THOUGHTS_KEEP = 8;
+function upsertThought(
+  current: readonly SubagentThoughtView[] | undefined,
+  incoming: SubagentThoughtView,
+): SubagentThoughtView[] {
+  const list = [...(current ?? [])];
+  const key = incoming.at + ":" + incoming.turn;
+  if (list.some((item) => item.at + ":" + item.turn === key)) return list;
+  list.push(incoming);
+  return list.length > THOUGHTS_KEEP ? list.slice(-THOUGHTS_KEEP) : list;
+}
+
 function upsert(agents: readonly SubagentView[], incoming: SubagentView): SubagentView[] {
   const index = agents.findIndex((agent) => agent.id === incoming.id);
   if (index < 0) return [incoming, ...agents];
@@ -88,6 +102,7 @@ export function applySubagentEvent(
     name: event.name || current.name,
     output: mergeOutput(current.output, event.text),
     toolCalls: event.toolCall ? upsertToolCall(current.toolCalls, event.toolCall) : current.toolCalls,
+    ...(event.thought ? { thoughts: upsertThought(current.thoughts, event.thought) } : {}),
   };
   return next;
 }

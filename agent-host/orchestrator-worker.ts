@@ -15,6 +15,14 @@ import {
   getAgentDir,
 } from "./sdk-adapter.ts";
 import { agentSessionDir } from "./agent-sessions.ts";
+import { createOutputGuardExtension } from "./subagent-output-guard.ts";
+import {
+  CONVERGE_INSTRUCTION,
+  budgetLine,
+  evaluateBudget,
+  overBudgetReport,
+  resolveWorkerBudget,
+} from "./worker-budget-gate.ts";
 import type { SubagentToolCallView } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import type {
@@ -22,6 +30,7 @@ import type {
   OrchestratorWorkerMessage,
 } from "./orchestrator-protocol.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
+import { thinkingTextOf } from "./subagents.ts";
 import { desktopBoardInlineExtension } from "./desktop-board-extension.ts";
 import { setRemoteBoardTransport } from "./board-transport.ts";
 import { WorkerBoardClient } from "./worker-board-client.ts";
@@ -85,7 +94,11 @@ function workerPrompt(config: OrchestratorWorkerConfig): string {
       ? "You may edit files and run commands (bash is enabled) in this worktree. Verify your changes with tests or a build when possible."
       : "You may edit files in this worktree, but bash is NOT available: use read/grep/find/ls/write/edit only, and state clearly in your report what you could not verify without running commands.",
     "Finish with a concise report: what changed, files/paths, commands run, verification evidence, and any remaining risk.",
-  ].join("\n");
+    // 预算提前告知：等撞到 85% 才第一次听说有预算，已经晚了。
+    budgetLine(config.contextBudgetTokens),
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
 }
 
 async function main(): Promise<void> {
@@ -132,8 +145,9 @@ async function main(): Promise<void> {
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
-    // worker 没有 Host 那一整套桌面扩展，但要自己带上黑板工具。
-    extensionFactories: [desktopBoardInlineExtension()],
+    // worker 没有 Host 那一整套桌面扩展，但要自带黑板工具和工具输出闸门
+    // （worker 跑的是最重的活，一次大 read 就能顶满窗口）。
+    extensionFactories: [desktopBoardInlineExtension(), createOutputGuardExtension()],
   });
   await resourceLoader.reload();
 
@@ -157,6 +171,36 @@ async function main(): Promise<void> {
   // 少了这一步，项目级的 tokenCap 就是个永远不触发的数字。
   const usage = { input: 0, cacheRead: 0, output: 0, cost: 0 };
 
+  /**
+   * 两级闸门：85% 要它收口（不是要它停），100% 直接停并交报告。
+   * 只在转换点各触发一次，否则每轮都会重复插同一句话。
+   */
+  const budgetTokens = resolveWorkerBudget(config.contextBudgetTokens);
+  let converged = false;
+  let overBudget = false;
+  const checkBudget = (): void => {
+    if (overBudget) return;
+    const used = session.getContextUsage()?.tokens ?? 0;
+    switch (evaluateBudget(used, budgetTokens)) {
+      case "converge":
+        if (!converged) {
+          converged = true;
+          void session.steer(CONVERGE_INSTRUCTION).catch(() => {
+            // 插不进 steer 也不致命：它至少还在 budgetTokens 之下。
+          });
+        }
+        break;
+      case "stop":
+        overBudget = true;
+        void session.abort().catch(() => {
+          // abort 失败也照常走收尾分支。
+        });
+        break;
+      default:
+        break;
+    }
+  };
+
   session.subscribe((event) => {
     if (event.type === "message_end" && event.message.role === "assistant") {
       const reported = event.message.usage;
@@ -167,10 +211,16 @@ async function main(): Promise<void> {
         usage.cost += reported.cost?.total ?? 0;
       }
       const text = textOfContent(event.message.content).trim();
+      const thinking = thinkingTextOf(event.message);
       if (text) {
         output = text;
-        emit({ type: "progress", text });
+        emit({ type: "progress", text: thinking ? thinking + "\n\n" + text : text });
+      } else if (thinking) {
+        /* 只有推理没有正文时也要上报：否则 worker 在"想"的阶段，看板一片空白。 */
+        emit({ type: "progress", text: thinking });
       }
+      // 用量累加完再看闸门：这一轮的花费要算进去，否则永远差一轮才触发。
+      checkBudget();
       return;
     }
     if (event.type === "tool_execution_start") {
@@ -203,6 +253,24 @@ async function main(): Promise<void> {
   try {
     await session.prompt(workerPrompt(config));
     const verification = checkSubagentVerification({ output, toolCalls });
+    if (overBudget) {
+      // 预算撞墙不是「做完但没验证」，是没做完：ok=false 让 loop 用换脑/拆分处理。
+      emit({
+        type: "finished",
+        ok: false,
+        output: overBudgetReport({
+          usedTokens: session.getContextUsage()?.tokens ?? budgetTokens,
+          budgetTokens,
+          lastOutput: output,
+        }),
+        toolCalls,
+        verification,
+        filesChanged: changedFiles(config.cwd),
+        usage,
+        error: "context-budget-exhausted",
+      });
+      return;
+    }
     emit({
       type: "finished",
       ok: true,

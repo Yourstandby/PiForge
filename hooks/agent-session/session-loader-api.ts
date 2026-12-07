@@ -58,6 +58,9 @@ async function fetchJsonWithDeadline(url: string, timeoutMs: number): Promise<un
 export interface FetchSessionOptions {
   timeoutMs?: number;
   retries?: number;
+  /** 首屏尾部窗口：只读文件尾的一段，不等全量解析（?light=1&tail=N）。 */
+  light?: boolean;
+  tail?: number;
 }
 
 export async function fetchSession(
@@ -65,9 +68,12 @@ export async function fetchSession(
   includeState = false,
   options: FetchSessionOptions = {},
 ): Promise<SessionData | null> {
-  const url = includeState
-    ? `/api/sessions/${encodeURIComponent(sid)}?includeState`
-    : `/api/sessions/${encodeURIComponent(sid)}`;
+  const query: string[] = [];
+  if (includeState) query.push("includeState");
+  if (options.light) query.push("light=1");
+  if (options.tail) query.push("tail=" + options.tail);
+  const url =
+    "/api/sessions/" + encodeURIComponent(sid) + (query.length > 0 ? "?" + query.join("&") : "");
   const timeoutMs = options.timeoutMs ?? SESSION_LOAD_DEADLINE_MS;
   const retries = Math.max(0, options.retries ?? SESSION_LOAD_RETRIES);
   let lastError: unknown;

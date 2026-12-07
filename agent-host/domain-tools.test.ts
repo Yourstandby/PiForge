@@ -258,7 +258,7 @@ test("registerDeferredTool mirrors without joining any domain", () => {
   assert.equal(registeredDomainActions().length, 0);
 });
 
-test("on-demand domains (memory/orchestrator) are registered deferred when the flag is on", () => {
+test("on-demand memory is registered deferred; orchestrator stays resident (pinned)", () => {
   const previous = process.env.PIFORGE_ON_DEMAND_DOMAINS;
   process.env.PIFORGE_ON_DEMAND_DOMAINS = "1";
   try {
@@ -277,7 +277,9 @@ test("on-demand domains (memory/orchestrator) are registered deferred when the f
   assert.equal(byName.get("shell")?.defaultActive, true);
   assert.equal(byName.get("memory")?.exposure, "deferred");
   assert.equal(byName.get("memory")?.defaultActive, false);
-  assert.equal(byName.get("orchestrator")?.exposure, "deferred");
+  // 编排通道是 PINNED_RESIDENT_DOMAINS：即使 =1 也常驻声明。
+  assert.equal(byName.get("orchestrator")?.exposure, undefined);
+  assert.equal(byName.get("orchestrator")?.defaultActive, true);
     // tool_search 只回显 description 的第一行：第一行必须是「域: 动作列表」。
     assert.match(byName.get("memory")?.description ?? "", /^Memory: recall\./);
   } finally {

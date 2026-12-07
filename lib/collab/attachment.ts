@@ -1,0 +1,233 @@
+"use client";
+
+/**
+ * 协作对话框的附件落地：把人粘贴/拖进来的图片与文件写进会话目录，只把路径交给黑板。
+ *
+ * 为什么落盘而不是内联 base64：正文有 4000 字上限，base64 既截断又双倍烧 token；
+ * 而模型要看图只看路径就够（它自己有 read 工具）。图片先按视觉模型长边上限收缩，
+ * 体积与图片 token 都能降一个量级（复用 lib/image-attachment 的处理链）。
+ */
+import type { BoardAttachment } from "@contract/domains/board";
+import { isImageFileLike } from "@/lib/composer-files";
+import { imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
+/* 纯函数单独放一个文件：附件模块依赖 @/ 别名与浏览器 API，测试环境加载不了。 */
+import { base64Bytes } from "./attachment-bytes";
+
+/** 附件目录：跟着项目走，但整目录 gitignore 掉，不污染工作树。 */
+const ATTACHMENT_DIR = ".pi/collab-attachments";
+
+/** 附件落地失败的原因：只用来给人看，不参与控制流。 */
+export type AttachmentFailure = { name: string; reason: string };
+
+/**
+ * 待发送的附件：先在内存里压好（图片已经缩到视觉模型长边上限），
+ * 发送那一刻才落盘 —— 粘贴后没发送就不该在磁盘上留东西。
+ */
+export interface PendingAttachment {
+  kind: "image" | "file";
+  /** 原始文件名，UI 上显示用。 */
+  name: string;
+  size: number;
+  mimeType: string;
+  /** 已压好的字节；图片是重编码结果，其它文件是原文。 */
+  bytes: Uint8Array;
+}
+
+/** 存到磁盘后返回的相对路径（相对 cwd），失败带原因一起回 —— 静默失败是查不出来的。 */
+export async function writeAttachment(
+  cwd: string,
+  name: string,
+  bytes: Uint8Array | string,
+  mimeType: string,
+): Promise<{ ok: true; path: string; size: number } | { ok: false; reason: string }> {
+  const safe = (name || "file").replace(/[^\w.\-]+/g, "_").slice(-80);
+  /* 图片按重编码后的 mime 修正扩展名：内联时它已不是原来的 png/jpeg。 */
+  const stamped = renameForMime(safe, mimeType);
+  const stamp = Date.now().toString(36);
+  const target = ATTACHMENT_DIR + "/" + stamp + "-" + stamped;
+  const form = new FormData();
+  /* 字符串（data URL 解出来的图片）也要按文件写：POST /api/files 只认 multipart。 */
+  const blob =
+    typeof bytes === "string"
+      ? new Blob([bytes], { type: mimeType })
+      : new Blob([bytes as unknown as BlobPart], { type: mimeType });
+  form.append("file", blob, stamped);
+  const absolute = cwd.replace(/[\\/]+$/, "") + "/" + target;
+  try {
+    const response = await fetch("/api/files/" + absolute.split("/").map(encodeURIComponent).join("/"), {
+      method: "POST",
+      body: form,
+    });
+    if (!response.ok) {
+      /* 状态码必须带出去：403 是路径策略拒绝，404 是目录不存在，人只看这一句就能定位。 */
+      const detail = await response.text().catch(() => "");
+      return { ok: false, reason: "HTTP " + response.status + (detail ? " " + detail.trim().slice(0, 120) : "") };
+    }
+    const data = (await response.json().catch(() => ({}))) as { size?: number };
+    return { ok: true, path: target, size: typeof data.size === "number" ? data.size : blob.size };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+
+
+/** 重编码后扩展名要跟着 mime 走，否则磁盘上是 .png 里装着 webp。 */
+function renameForMime(name: string, mimeType: string): string {
+  const ext = imageExtensionForMime(mimeType);
+  if (!ext) return name;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return stem + "." + ext;
+}
+
+/**
+ * 一批粘贴/拖入的文件 → 待发送附件（只在内存里压缩，不落盘）。
+ *
+ * 图片走 processImageFile（缩到 1568 长边并重编码），其它文件原样读入；
+ * 任一文件失败就跳过，不影响其余 —— 贴图不是发送的前置条件。
+ * 落盘推迟到 `commitAttachments`，取消/不发送时磁盘上什么都不留。
+ */
+export async function toPendingAttachments(
+  files: readonly File[],
+  onFailure?: (failure: AttachmentFailure) => void,
+): Promise<PendingAttachment[]> {
+  const out: PendingAttachment[] = [];
+  const fail = (name: string, reason: string) => onFailure?.({ name, reason });
+  for (const file of files) {
+    const label = file.name || "image.png";
+    try {
+      if (isImageFileLike(file.name, file.type)) {
+        const processed = await processImageFile(file);
+        /*
+         * processImageFile 给的 data 是裸 base64（rawAttachment 已经把前缀切掉了），
+         * mimeType 单独带 —— 别再按 data URL 解析，那样必然匹配失败。
+         */
+        const decoded = base64Bytes(processed.data, processed.mimeType);
+        if (!decoded) {
+          fail(label, "图片解码失败（base64 数据为空或非法）");
+          continue;
+        }
+        out.push({
+          kind: "image",
+          name: renameForMime(label, decoded.mimeType),
+          size: decoded.bytes.length,
+          mimeType: decoded.mimeType,
+          bytes: decoded.bytes,
+        });
+        continue;
+      }
+      out.push({
+        kind: "file",
+        name: file.name || "file",
+        size: file.size,
+        mimeType: file.type || "application/octet-stream",
+        bytes: new Uint8Array(await file.arrayBuffer()),
+      });
+    } catch (error) {
+      fail(label, error instanceof Error ? error.message : String(error));
+    }
+  }
+  return out;
+}
+
+/**
+ * 待发送附件 → 黑板附件：到这一步才真正写盘。
+ *
+ * 失败逐条回原因，成功的照常进黑板 —— 一张图写不进去不该拦住整条消息。
+ */
+export async function commitAttachments(
+  cwd: string,
+  pending: readonly PendingAttachment[],
+  onFailure?: (failure: AttachmentFailure) => void,
+): Promise<BoardAttachment[]> {
+  const out: BoardAttachment[] = [];
+  for (const item of pending) {
+    const written = await writeAttachment(cwd, item.name, item.bytes, item.mimeType);
+    if (!written.ok) {
+      onFailure?.({ name: item.name, reason: written.reason });
+      continue;
+    }
+    out.push({ kind: item.kind, path: written.path, name: item.name, size: written.size });
+  }
+  return out;
+}
+
+/**
+ * 一批粘贴/拖入的文件 → 黑板附件（立即落盘）。
+ *
+ * 保留给「先落盘再交给黑板」的老路径；对话框现在走
+ * toPendingAttachments + commitAttachments，避免粘贴即产生孤儿文件。
+ */
+export async function toBoardAttachments(
+  cwd: string,
+  files: readonly File[],
+  /**
+   * 失败回调：贴图失败必须有人看见原因。
+   * 以前这里静默 continue，界面只闪一下「上传中」，人拿不到任何线索。
+   */
+  onFailure?: (failure: AttachmentFailure) => void,
+): Promise<BoardAttachment[]> {
+  const out: BoardAttachment[] = [];
+  const fail = (name: string, reason: string) => onFailure?.({ name, reason });
+  for (const file of files) {
+    const label = file.name || "image.png";
+    try {
+      if (isImageFileLike(file.name, file.type)) {
+        const processed = await processImageFile(file);
+        /*
+         * processImageFile 给的 data 是裸 base64（rawAttachment 已经把前缀切掉了），
+         * mimeType 单独带 —— 别再按 data URL 解析，那样必然匹配失败。
+         */
+        const decoded = base64Bytes(processed.data, processed.mimeType);
+        if (!decoded) {
+          fail(label, "图片解码失败（base64 数据为空或非法）");
+          continue;
+        }
+        const written = await writeAttachment(cwd, label, decoded.bytes, decoded.mimeType);
+        if (!written.ok) {
+          fail(label, written.reason);
+          continue;
+        }
+        out.push({ kind: "image", path: written.path, name: label, size: written.size });
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const written = await writeAttachment(
+        cwd,
+        file.name || "file",
+        bytes,
+        file.type || "application/octet-stream",
+      );
+      if (!written.ok) {
+        fail(label, written.reason);
+        continue;
+      }
+      out.push({ kind: "file", path: written.path, name: file.name || written.path, size: written.size });
+    } catch (error) {
+      // 单个附件读不出来不该挡住整条消息，但原因要留给人。
+      fail(label, error instanceof Error ? error.message : String(error));
+    }
+  }
+  return out;
+}
+
+/**
+ * 从剪贴板/拖拽数据里取文件。
+ *
+ * 截图常常只出现在 items[kind=file] 里（而不是 files），两条都查一遍。
+ */
+export function filesFromDataTransfer(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const direct = Array.from(data.files ?? []);
+  if (direct.length > 0) return direct;
+  return Array.from(data.items ?? [])
+    .filter((item) => item.kind === "file")
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
+}
+
+/** 有文件在拖：用来决定 drop 时 preventDefault（否则窗口会导航到该文件）。 */
+export function hasFileDrag(data: DataTransfer | null): boolean {
+  return Boolean(data && Array.from(data.types ?? []).includes("Files"));
+}

@@ -22,6 +22,8 @@ import {
   recordCrash,
   recordFailure,
   recordUsage,
+  rearmForCapability,
+  reopenForGoto,
   retryModeFor,
   saveProjectPlan,
   splitNode,
@@ -30,12 +32,38 @@ import {
   type RetryMode,
 } from "./project-plan.ts";
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
+import {
+  EMPTY_CAPABILITIES,
+  detectCapabilityGaps,
+  mergeCapabilities,
+  parseCapabilityContract,
+  planCapabilityRepair,
+  type CapabilityContract,
+  type CapabilityGap,
+} from "./capability-contract.ts";
+import { checkArtifacts, loadArtifactSpecs, type ArtifactSpec } from "./artifact-gate.ts";
+import { pendingApprovals, pendingApprovalTaskIds, requestApproval, requiresHumanApproval, wasApproved } from "./approval-gate.ts";
+import { loadGotoRule } from "./contract-extras.ts";
+import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
+import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
+import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
+import {
+  appendFeedback,
+  consumePendingFeedback,
+  pendingFeedback,
+  recordReviewRound,
+  renderFeedback,
+  reviewRounds,
+} from "./feedback-ledger.ts";
+import { decideReviewOutcome, type ReviewVerdict } from "./review-round.ts";
 import { MAX_REMEMBERED_FAILURES, type FailureNote } from "./worker-task-text.ts";
 import { checkVerifyPolicy } from "./verify-policy.ts";
 import { applyVerifyOutcome, runVerify, type CommandRunner, type VerifyRunResult } from "./verify-runner.ts";
 
 /** 一次派活的结果。verify 不在这里判定 —— worker 说干完了不算数。 */
 export interface DispatchResult {
+  /** worker 的收工一句话。有它就写进知识线，给后面的任务省一轮探索。 */
+  report?: string;
   /** worker 有没有正常交接（不是"活干对了"）。 */
   ok: boolean;
   /** 本轮 token 消耗：Q6 定的计量表，算在任务头上。 */
@@ -55,6 +83,20 @@ export interface DispatchResult {
 export interface DispatchContext {
   retryMode: RetryMode | null;
   failures: readonly FailureNote[];
+  /**
+   * 这次派活被授权的能力（任务契约 needs + 历史缺口补齐的并集）。
+   * 派活方据此决定给 worker 开什么工具；不给就等于退回「只读调研」。
+   */
+  capabilities?: CapabilityContract;
+  /**
+   * 账本里还没喂过的反馈（人打回 / critic 打回），已渲染成段落。
+   * 派活方必须把它原样放进任务文本 —— 少了它，重派就是再抽一次卡。
+   */
+  feedback?: readonly string[];
+  /** 本项目已完成任务的结论（只读事实），已渲染成段落。 */
+  knowledge?: readonly string[];
+  /** 匹配到的仓库技能（名字 + 路径）。 */
+  skills?: readonly string[];
 }
 
 export interface SplitRequest {
@@ -82,14 +124,37 @@ export interface LoopDriverDeps {
   timeoutMs?: number;
   maxParallel?: number;
   maxTicks?: number;
+  /**
+   * 评审。不给 = 不做评审（命令绿即 verified，保持老行为）。
+   * 给了就必须是只读判据：不能取消 verify，也不能改契约。
+   */
+  review?: (input: ReviewInput) => Promise<ReviewVerdict>;
+  /** 评审最多打回几轮。默认 MAX_REVIEW_ROUNDS。 */
+  maxReviewRounds?: number;
+  /** 技能根目录之一（`<agentDir>/skills`）。不给就只扫仓库内的 .pi/skills 与 .agents/skills。 */
+  agentDir?: string;
   /** 计划文件所在仓库根。默认 deps.cwd。 */
   planRoot?: string;
   now?: () => number;
   onEvent?: (event: LoopEvent) => void;
 }
 
+/** 评审拿到的材料：只有判据和产物，**没有 worker 的对话**（省 token，也没法被话术影响）。 */
+export interface ReviewInput {
+  taskId: string;
+  node: PlanNode;
+  brief: string;
+  commands: readonly string[];
+  /** verify 输出尾部；全绿时为空串。 */
+  verifySummary: string;
+  /** 产物闸门的结论；没声明产物时为空串。 */
+  artifactSummary: string;
+}
+
 export type LoopEvent =
   | { type: "recovered"; taskId: string; crashes: number; blocked: boolean }
+  | { type: "artifact-missing"; taskId: string; problems: readonly string[]; fingerprint: string }
+  | { type: "review"; taskId: string; action: "verify" | "revise" | "escalate"; detail: string }
   | { type: "dispatch"; taskId: string; attempt: number; retryMode: RetryMode | null }
   | { type: "dispatch-failed"; taskId: string; crashed: boolean; reason: string }
   | { type: "verify"; taskId: string; ok: boolean; fingerprint: string; commands: number }
@@ -97,8 +162,20 @@ export type LoopEvent =
   | { type: "preflight-failed"; taskId: string; reason: string }
   | { type: "split"; taskId: string; children: string[] }
   | { type: "split-failed"; taskId: string; reason: string }
+  // 能力缺口：失败证据反推出的「缺什么」，能自动补的当场补上并重派。
+  | {
+      type: "capability-gap";
+      taskId: string;
+      gaps: readonly CapabilityGap[];
+      capabilities: CapabilityContract;
+      autoRepair: boolean;
+    }
   // integration-verify-failed 不是 tick 的决定，而是合流后闸门的结论，但它和
   // 其他"为什么停下"一样要出现在同一份事件流里。
+  // 人审门挂起：不是死锁，是在等人。人批复后重跑 runLoop 就接上了。
+  | { type: "awaiting-approval"; taskId: string; reason: string; artifact: string }
+  // 回退重做：任务级换来的 goto_stage。
+  | { type: "goto"; taskId: string; target: string; depth: number; reason: string; reopened: readonly string[] }
   | { type: "stop"; decision: TickDecision["kind"] | "integration-verify-failed"; detail: string };
 
 export type VerifyCommandsResult =
@@ -116,6 +193,7 @@ export interface LoopRunResult {
     | "budget-exhausted"
     | "no-plan"
     | "plan-invalid"
+    | "awaiting-approval"
     | "max-ticks";
   /** 停下时给人和给主脑看的一句话。 */
   detail: string;
@@ -133,6 +211,8 @@ export interface TaskContractOk {
   ok: true;
   /** 所有切片 brief 拼成的派活说明（派活文本的正文）。 */
   brief: string;
+  /** 契约声明需要的能力（顶层 + 各切片并集）。老契约没有这个字段 = 空集。 */
+  needs?: CapabilityContract;
   /** 所有切片 verify 的**并集**：任务全绿才算完成。 */
   commands: string[];
   sliceCount: number;
@@ -172,6 +252,13 @@ export function loadTaskContract(cwd: string, taskId: string): TaskContractSumma
 
   const commands: string[] = [];
   const briefs: string[] = [];
+  let needs: CapabilityContract = EMPTY_CAPABILITIES;
+  // 顶层 needs 对所有切片生效；切片自己的 needs 再并进来（并集，不互相覆盖）。
+  const topLevel = parseCapabilityContract((parsed as { needs?: unknown })?.needs);
+  if (!topLevel.ok) {
+    return { ok: false, code: topLevel.code, reason: topLevel.reason };
+  }
+  needs = mergeCapabilities(needs, topLevel.contract);
   for (const slice of slices) {
     const entry = (slice ?? {}) as { id?: unknown; verify?: unknown; brief?: unknown };
     const sliceId = String(entry.id ?? "?");
@@ -185,6 +272,11 @@ export function loadTaskContract(cwd: string, taskId: string): TaskContractSumma
     }
     const brief = typeof entry.brief === "string" ? entry.brief.trim() : "";
     if (brief) briefs.push(`[${sliceId}] ${brief}`);
+    const sliceNeeds = parseCapabilityContract((slice as { needs?: unknown })?.needs);
+    if (!sliceNeeds.ok) {
+      return { ok: false, code: sliceNeeds.code, reason: `切片 ${sliceId}：${sliceNeeds.reason}` };
+    }
+    needs = mergeCapabilities(needs, sliceNeeds.contract);
   }
 
   if (commands.length === 0) {
@@ -194,6 +286,7 @@ export function loadTaskContract(cwd: string, taskId: string): TaskContractSumma
   return {
     ok: true,
     brief: briefs.length > 0 ? briefs.join("\n\n") : "",
+    needs,
     commands,
     sliceCount: slices.length,
   };
@@ -244,8 +337,12 @@ function tailOf(text: string, limit = 120): string {
 /**
  * 跑一个 loop 直到它停。
  *
- * 停下只有四种正当理由：complete / stalled / budget-exhausted / no-plan。
- * `max-ticks` 是安全阀——它一旦触发就说明决策机有环，属于 bug 而不是正常结局。
+ * 对外只有五种正当理由（与 desktop-loop-extension 的提示词一致）：
+ *   complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed。
+ * 另有 no-plan / plan-invalid / max-ticks 三个内部状态：
+ *   - no-plan、plan-invalid 是「还没开始」，不是跑完；
+ *   - max-ticks 是安全阀——触发就说明决策机有环，属于 bug 而不是正常结局，
+ *     所以不能并进 stalled，否则调度环会被伪装成「没进展」。
  */
 export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const planRoot = deps.planRoot ?? deps.cwd;
@@ -284,7 +381,54 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
 
   // 每个任务最近几次失败的原文。只在内存里：崩溃后重派会丢掉旧输出，
   // 但 attempt 计数和指纹都在计划文件里有，闸门本身不受影响。
+  /**
+   * 能力账本：任务 id → 已授权能力。初始来自契约 needs，失败反推出缺口后并进来。
+   * 只在内存里 —— 补能力发生在同一次 run 内；跨 run 重来一遍也无害，只是慢一次。
+   */
+  const capabilitiesByTask = new Map<string, CapabilityContract>();
+  const repairsByTask = new Map<string, number>();
+  const MAX_CAPABILITY_REPAIRS = 2;
+  const capabilitiesOf = (taskId: string): CapabilityContract => {
+    const known = capabilitiesByTask.get(taskId);
+    if (known) return known;
+    const summary = loadTaskContract(deps.cwd, taskId);
+    const seeded = summary.ok ? (summary.needs ?? EMPTY_CAPABILITIES) : EMPTY_CAPABILITIES;
+    capabilitiesByTask.set(taskId, seeded);
+    return seeded;
+  };
+  /**
+   * 失败 → 缺口 → 补能力 → 重派：能自动补的当场补上并返回 true，调用方据此把节点
+   * 重新武装（而不是记成终态失败）。补不了的把缺口写进事件流，交给人/主 agent。
+   */
+  const tryRepairCapability = (taskId: string, evidence: string): boolean => {
+    const repairs = repairsByTask.get(taskId) ?? 0;
+    const gaps = detectCapabilityGaps(evidence);
+    if (gaps.length === 0) return false;
+    const repair = planCapabilityRepair(gaps);
+    if (!repair.repairable || repairs >= MAX_CAPABILITY_REPAIRS) {
+      emit({
+        type: "capability-gap",
+        taskId,
+        gaps,
+        capabilities: capabilitiesOf(taskId),
+        autoRepair: false,
+      });
+      return false;
+    }
+    const next = mergeCapabilities(capabilitiesOf(taskId), repair.added);
+    capabilitiesByTask.set(taskId, next);
+    repairsByTask.set(taskId, repairs + 1);
+    emit({ type: "capability-gap", taskId, gaps, capabilities: next, autoRepair: true });
+    return true;
+  };
+
+  /** 同一次 run 里每个任务回退过几次。跨 run 不累计：新一次 run 是新的判断窗口。 */
+  const gotoDepth = new Map<string, number>();
   const failuresByTask = new Map<string, FailureNote[]>();
+  // 上一轮 run 的失败原文还在任务目录里（session.jsonl）：接着用，别让 worker 从零猜。
+  for (const [taskId, notes] of seedFailures(deps.cwd, plan.nodes.map((node) => node.taskId))) {
+    if (notes.length > 0) failuresByTask.set(taskId, notes);
+  }
   const rememberFailure = (taskId: string, note: FailureNote): void => {
     const list = failuresByTask.get(taskId) ?? [];
     list.push(note);
@@ -310,7 +454,11 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   plan = save(plan);
 
   for (let tick = 1; tick <= maxTicks; tick += 1) {
-    const decision = decideTick({ plan, maxParallel: deps.maxParallel });
+    const decision = decideTick({
+      plan,
+      maxParallel: deps.maxParallel,
+      pendingApprovals: pendingApprovalTaskIds(deps.cwd),
+    });
 
     if (decision.kind === "complete") {
       const barrier = await runIntegrationVerify(plan, deps);
@@ -350,6 +498,24 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         ticks: tick,
         outcome: "budget-exhausted",
         detail: `预算耗尽：${decision.tokensUsed}/${decision.tokenCap} tokens`,
+        events,
+        summary: summarizePlan(plan),
+      };
+    }
+
+    if (decision.kind === "awaiting-approval") {
+      const pending = pendingApprovals(deps.cwd).find((item) => item.taskId === decision.taskId);
+      emit({
+        type: "awaiting-approval",
+        taskId: decision.taskId,
+        reason: pending?.reason ?? "等你看产物",
+        artifact: pending?.artifact ?? "",
+      });
+      return {
+        plan,
+        ticks: tick,
+        outcome: "awaiting-approval",
+        detail: `等你批 ${decision.taskId}：${pending?.reason ?? "看产物"}（批复后重跑 loop_run 即可续上）`,
         events,
         summary: summarizePlan(plan),
       };
@@ -459,10 +625,30 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       });
 
       const attemptNow = Math.max(1, current.attempt);
+      // 反馈账本只在派活时读一次，派出去就标已喂：重复喂等于让 worker 围着同一句话转圈。
+      const feedback = renderFeedback(pendingFeedback(deps.cwd, taskId));
+      const knowledge = renderKnowledge(loadKnowledge(deps.cwd));
+      // 技能按这次任务的 brief 匹配：挂错技能比不挂更贵，所以匹配不上就空着。
+      const briefForSkills = loadTaskContract(deps.cwd, taskId);
+      const skills = renderSkills(
+        matchSkills(briefForSkills.ok ? briefForSkills.brief : "", allSkills(deps.cwd, deps.agentDir)),
+      );
+      appendSessionRecord(deps.cwd, taskId, {
+        event: "dispatch",
+        attempt: attemptNow,
+        retryMode,
+        ...(feedback.length > 0 ? { feedback } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
+      });
       const dispatched = await deps.dispatch(current, {
         retryMode,
         failures: failuresByTask.get(taskId) ?? [],
+        capabilities: capabilitiesOf(taskId),
+        ...(feedback.length > 0 ? { feedback } : {}),
+        ...(knowledge.length > 0 ? { knowledge } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
       });
+      if (feedback.length > 0) consumePendingFeedback(deps.cwd, taskId);
       plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
 
       if (dispatched.crashed) {
@@ -479,6 +665,10 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const failed = recordFailure(plan, taskId, fingerprint);
         plan = save(failed.plan);
         emit({ type: "dispatch-failed", taskId, crashed: false, reason });
+        // 失败原因是「缺能力」时，补上再重派；否则照旧让 tick 的刹车接管。
+        if (tryRepairCapability(taskId, reason)) {
+          plan = save(rearmForCapability(plan, taskId));
+        }
         continue;
       }
 
@@ -487,24 +677,155 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         run: deps.run,
         timeoutMs: deps.timeoutMs,
       });
-      if (!verdict.ok) {
-        rememberFailure(taskId, {
-          attempt: attemptNow,
-          fingerprint: verdict.fingerprint,
-          outputTail: outputTailOf(verdict.outcomes),
-        });
-      } else {
-        // 绿了就把旧失败清掉：留着只会让下一轮的上下文被早已修好的噪声占满。
-        failuresByTask.delete(taskId);
+      /**
+       * 命令绿不等于活干对了。两道额外的判据依次过：
+       *   1. 产物闸门 —— 契约要求的交付物得真的存在（退出码看不见"文件没生成"）；
+       *   2. 评审 —— 只有给了 deps.review 才跑，判据只看 brief/命令/产物，不看 worker 的对话。
+       * 两者的结论都换成一次普通的失败/重派，不新增状态：状态机越小越不容易写坏。
+       */
+      let finalVerdict = verdict;
+      let rearmed = false;
+      // 提到外层：人审门挂起时要拿产物清单写进待批请求。
+      let specList: readonly ArtifactSpec[] = [];
+      if (verdict.ok) {
+        const specs = loadArtifactSpecs(deps.cwd, taskId);
+        specList = specs.ok ? specs.specs : [];
+        const artifacts = specs.ok
+          ? checkArtifacts(deps.cwd, specList)
+          : { ok: false as const, problems: [specs.reason], fingerprint: "artifact:contract" };
+        if (!artifacts.ok) {
+          emit({ type: "artifact-missing", taskId, problems: artifacts.problems, fingerprint: artifacts.fingerprint });
+          finalVerdict = { ...verdict, ok: false, fingerprint: artifacts.fingerprint };
+        } else if (deps.review) {
+          const contract = loadTaskContract(deps.cwd, taskId);
+          const review = await deps.review({
+            taskId,
+            node: current,
+            brief: contract.ok ? contract.brief : "",
+            commands: commands.commands,
+            verifySummary: outputTailOf(verdict.outcomes),
+            artifactSummary: specList.length > 0 ? "产物齐：" + specList.map((spec) => spec.path).join(", ") : "",
+          });
+          const outcome = decideReviewOutcome({
+            verdict: review,
+            roundsUsed: reviewRounds(deps.cwd, taskId),
+            maxRounds: deps.maxReviewRounds,
+          });
+          emit({
+            type: "review",
+            taskId,
+            action: outcome.action,
+            detail: (outcome.action === "verify" ? "评审通过" : outcome.action === "revise" ? outcome.feedback : outcome.reason).slice(0, 300),
+          });
+          if (outcome.action === "revise") {
+            // 打回不扣 attempt：活干得不算错，只是还差意见里说的那部分。
+            appendFeedback(deps.cwd, taskId, { source: "critic", text: outcome.feedback });
+            recordReviewRound(deps.cwd, taskId);
+            plan = save(rearmForCapability(plan, taskId));
+            rearmed = true;
+          } else if (outcome.action === "escalate") {
+            finalVerdict = { ...verdict, ok: false, fingerprint: "review:" + tailOf(outcome.reason) };
+          }
+        }
       }
-      plan = save(applyVerifyOutcome(plan, taskId, verdict).plan);
-      emit({
-        type: "verify",
-        taskId,
-        ok: verdict.ok,
-        fingerprint: verdict.fingerprint,
-        commands: commands.commands.length,
-      });
+
+      if (!rearmed) {
+        /**
+         * 人审门：活已经干完、机器也绿了，但契约要求有人看一眼。
+         * 不动 verified —— 没批就不算完成；把节点放回 pending 再挂个待批请求，
+         * 下一个 tick 会因为 pendingApprovals 停下来等人。
+         */
+        if (finalVerdict.ok && !wasApproved(deps.cwd, taskId) && requiresHumanApproval(deps.cwd, taskId)) {
+          const artifact = specList.map((spec) => spec.path).join(", ");
+          const requested = requestApproval(deps.cwd, {
+            taskId,
+            reason: "机器验收已通过，等你看产物确认",
+            artifact,
+          });
+          const pending = requested.pending.find((item) => item.taskId === taskId);
+          emit({
+            type: "awaiting-approval",
+            taskId,
+            reason: pending?.reason ?? "等你看产物",
+            artifact,
+          });
+          plan = save(rearmForCapability(plan, taskId));
+          continue;
+        }
+
+        if (!finalVerdict.ok) {
+          rememberFailure(taskId, {
+            attempt: attemptNow,
+            fingerprint: finalVerdict.fingerprint,
+            outputTail: finalVerdict.ok ? "" : outputTailOf(verdict.outcomes),
+          });
+        } else {
+          // 绿了就把旧失败清掉：留着只会让下一轮的上下文被早已修好的噪声占满。
+          failuresByTask.delete(taskId);
+        }
+        const applied = applyVerifyOutcome(plan, taskId, finalVerdict);
+        plan = save(applied.plan);
+        // 通过 = 产生一条可复用的事实。失败不写：错的结论比没有结论更贵。
+        if (applied.blocked === false && finalVerdict.ok) {
+          appendKnowledge(deps.cwd, {
+            taskId,
+            attempt: attemptNow,
+            commands: commands.commands,
+            summary: summarizeCompletion({
+              taskId,
+              attempt: attemptNow,
+              commands: commands.commands,
+              report: dispatched.report ?? null,
+            }),
+          });
+        }
+        emit({
+          type: "verify",
+          taskId,
+          ok: finalVerdict.ok,
+          fingerprint: finalVerdict.fingerprint,
+          commands: commands.commands.length,
+        });
+        // 会话史跨 run 存活：下一次运行同一条任务时，失败原文和指纹都还在。
+        appendSessionRecord(deps.cwd, taskId, {
+          event: "verify",
+          attempt: attemptNow,
+          ok: finalVerdict.ok,
+          fingerprint: finalVerdict.fingerprint,
+          tail: outputTailOf(verdict.outcomes),
+        });
+        /**
+         * 验收红也可能是缺能力（没权限跑那条命令、缺 MCP 的 lint）。同样先补再派，
+         * 补不了才让它进 blocked —— 否则「装个工具就能过」的任务会白白 deadlock。
+         */
+        if (!finalVerdict.ok && tryRepairCapability(taskId, outputTailOf(verdict.outcomes) || finalVerdict.fingerprint)) {
+          plan = save(rearmForCapability(plan, taskId));
+        }
+
+        /**
+         * 回退（goto 的任务级等价物）：契约说"这条活过不去就回到某个任务重做"。
+         * 只在真的 blocked 时触发 —— 还能重派的时候回退，等于拿重做掩盖一个能修的小错。
+         */
+        if (applied.blocked) {
+          const rule = loadGotoRule(deps.cwd, taskId);
+          const depth = (gotoDepth.get(taskId) ?? 0) + 1;
+          if (rule && depth <= rule.maxDepth) {
+            const back = reopenForGoto(plan, rule.target);
+            if (back.found) {
+              gotoDepth.set(taskId, depth);
+              plan = save(back.plan);
+              emit({
+                type: "goto",
+                taskId,
+                target: rule.target,
+                depth,
+                reason: applied.reason ?? finalVerdict.fingerprint,
+                reopened: back.reopened,
+              });
+            }
+          }
+        }
+      }
     }
   }
 

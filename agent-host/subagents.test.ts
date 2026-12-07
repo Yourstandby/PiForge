@@ -9,12 +9,16 @@ import {
   SubagentError,
   listSubagents,
   onSubagentsChange,
+  reclaimSubagent,
   resetSubagentsForTest,
+  setSubagentResident,
   spawnSubagent,
   stopAllSubagents,
   stopSubagent,
 } from "./subagents.ts";
 import { getSharedAuxRuntime, invalidateAuxRuntime } from "./aux-models.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { getAgentDir } from "./sdk-adapter.ts";
 
 const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
@@ -83,9 +87,121 @@ test("spawnSubagent runs an isolated child and returns its final answer", { time
       assert.ok(found);
       assert.equal(found.status, "completed");
       assert.match(found.output, /sub-agent final report/);
+
+      /* 左栏时间轴：开场一条 claim、收尾一条 answer，都只留一行摘要。 */
+      const board = getCollabBoard(getAgentDir(), "parent-session");
+      const entries = board.read({ limit: 50 }).entries;
+      const claim = entries.find((entry) => entry.kind === "claim");
+      const answer = entries.find((entry) => entry.kind === "answer");
+      assert.ok(claim, "子 Agent 开场要写一条 claim");
+      assert.equal(claim.author.role, "subagent");
+      assert.equal(claim.author.name, "researcher");
+      assert.ok(claim.summary && claim.summary.length <= 40);
+      assert.ok(answer, "子 Agent 收尾要写一条 answer");
+      assert.equal(answer.author.role, "subagent");
+      assert.ok(answer.summary && answer.summary.length <= 40);
+      assert.ok(answer.text.length <= 40, "左栏只放一行，全文进 detail");
+      assert.match(answer.detail ?? "", /sub-agent final report/);
     } finally {
       off();
     }
+  } finally {
+    await env.cleanup();
+  }
+});
+
+/**
+ * 回收：收尾后明细必须放得掉，而且不能放成"记录消失" —— 面板上那一条要还在，
+ * 只是工具明细/思考正文已经没人要读了。
+ */
+test("reclaimSubagent trims a finished record but keeps its conclusion", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-fixture-reclaim", [
+      "Done: changed src/index.ts and the build passes.",
+    ]);
+    const result = await spawnSubagent({
+      name: "reclaimer",
+      task: "Make a change and report.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    assert.equal(result.ok, true, result.error);
+    const id = result.agent.id;
+
+    const before = listSubagents().find((agent) => agent.id === id);
+    assert.ok(before);
+    assert.equal(before.reclaimed, undefined);
+
+    assert.equal(reclaimSubagent(id), true);
+
+    const after = listSubagents().find((agent) => agent.id === id);
+    assert.ok(after, "回收不能把记录从列表里抹掉");
+    assert.equal(after.reclaimed, true);
+    assert.deepEqual(after.toolCalls, [], "回收后不再留逐条工具调用");
+    assert.equal(after.thoughts, undefined);
+    /* 结论必须还在：人要读的就这一句。 */
+    assert.match(after.output, /build passes|Done/);
+    assert.equal(after.error, before.error);
+
+    /* 再回收一次是幂等的，不该抛。 */
+    assert.equal(reclaimSubagent(id), true);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("reclaimSubagent refuses a running record", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    /* faux 没有预设响应 → 会话挂住，正好停在运行中。 */
+    const faux = await registerFaux("subagent-fixture-reclaim-running", []);
+    const pending = spawnSubagent({
+      name: "still-running",
+      task: "Never finishes on its own.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    /* 等到它真的进 running 再试回收。 */
+    for (let i = 0; i < 200; i += 1) {
+      const running = listSubagents().find((agent) => agent.name === "still-running");
+      if (running?.status === "running") {
+        assert.equal(reclaimSubagent(running.id), false, "运行中的不能被回收");
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await stopAllSubagents();
+    await pending.catch(() => undefined);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("resident records are marked so pruning can spare them", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-fixture-resident", ["resident answer"]);
+    const result = await spawnSubagent({
+      name: "watched",
+      task: "Stay observable.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+    });
+    assert.equal(result.ok, true, result.error);
+    const id = result.agent.id;
+
+    assert.equal(setSubagentResident(id, true), true);
+    assert.equal(listSubagents().find((agent) => agent.id === id)?.resident, true);
+
+    assert.equal(setSubagentResident(id, false), true);
+    assert.equal(listSubagents().find((agent) => agent.id === id)?.resident, false);
+
+    /* 不存在的 id 不报错、返回 false —— 面板传的可能是已经淘汰的旧 id。 */
+    assert.equal(setSubagentResident("no-such-agent", true), false);
   } finally {
     await env.cleanup();
   }
@@ -172,6 +288,27 @@ test("spawnSubagent validates inputs and the concurrency limit", { timeout: 3000
   }
 });
 
+test("non-git cwd falls back to a shared workspace instead of failing the spawn", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-isolation-fallback", ["done"]);
+    const result = await spawnSubagent({
+      name: "fallback",
+      task: "Just answer.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+      tools: ["read"],
+      availableTools: ["read"],
+    });
+    assert.equal(result.ok, true, "非 git 目录不该让派活失败");
+    // 写权限的子 agent 默认要 worktree；拿不到就明说退回共享目录，而不是静默。
+    assert.match(result.text, /Isolation: (shared working tree|unavailable)/);
+  } finally {
+    await env.cleanup();
+  }
+});
+
 test("stopSubagent marks an unknown or finished child as not running", async () => {
   assert.equal(stopSubagent("does-not-exist"), false);
   assert.deepEqual(listSubagents(), []);
@@ -243,8 +380,9 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     const target = join(env.dir, "note.txt");
     writeFileSync(target, "hello");
     const faux = await registerFaux("subagent-turn-cap", []);
+    // 上限 +2：够跑满上限再多一轮，确保是「轮数阀」而不是「响应耗尽」在起作用。
     faux.setResponses(
-      Array.from({ length: 8 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
+      Array.from({ length: 14 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
     );
     const result = await spawnSubagent({
       name: "turn-capped",
@@ -257,9 +395,9 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     });
     assert.equal(result.ok, false, "轮数上限必须走 ok:false");
     assert.match(result.text, /status: need_help/);
-    // off-by-one 已修：旧行为第 3 轮就被杀，新行为至少跑满 7 轮才拦（上限 6）。
-    const used = Number(/turns: (\d+)\/6/.exec(result.text)?.[1] ?? "0");
-    assert.ok(used >= 7, `应至少跑 7 轮才触发上限，实际 ${used} 轮（旧行为是 3）`);
+    // off-by-one 已修：跑满上限才拦（上限 12 → 至少 13 轮）。
+    const used = Number(/turns: (\d+)\/(\d+)/.exec(result.text)?.[1] ?? "0");
+    assert.ok(used >= 13, `应至少跑 13 轮才触发上限，实际 ${used} 轮`);
     assert.match(result.text, /last_action: read/);
     assert.match(result.text, /herdr_spawn/);
     assert.match(result.text, /拆成 2–3 个更小的子任务/);

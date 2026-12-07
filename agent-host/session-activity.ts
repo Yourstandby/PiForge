@@ -1,0 +1,208 @@
+/**
+ * 主 Agent 的活动采集（供协作面板的 Director 节点与左栏流水使用）。
+ *
+ * 只采「正在干什么」：工具开始/结束、每轮思考、这一轮结束。不采正文 ——
+ * 正文由 board-mirror 在 agent_end 写进黑板，这里再存一份就是两个真源。
+ *
+ * 有界：工具留最近 24 条、思考 5 段、结果摘录 600 字符。这是给面板画状态用的，
+ * 不是日志；无界会让每次 agents 推送的 payload 越长越贵。
+ */
+import type { SessionActivityView } from "../contract/domains/session-activity.ts";
+import type { SubagentThoughtView, SubagentToolCallView } from "../contract/domains/subagents.ts";
+
+const MAX_TOOL_CALLS = 24;
+const MAX_THOUGHTS = 5;
+const MAX_RESULT_CHARS = 600;
+const MAX_DETAIL_CHARS = 300;
+
+interface ActivityEvent {
+  type?: string;
+  toolCallId?: string;
+  toolName?: string;
+  args?: unknown;
+  result?: unknown;
+  isError?: boolean;
+  message?: { content?: unknown };
+}
+
+interface Entry {
+  sessionId: string;
+  status: SessionActivityView["status"];
+  updatedAt: number;
+  toolCalls: SubagentToolCallView[];
+  thoughts: SubagentThoughtView[];
+  turn: number;
+}
+
+const entries = new Map<string, Entry>();
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.error("session activity listener failed:", error);
+    }
+  }
+}
+
+function entryFor(sessionId: string): Entry {
+  const existing = entries.get(sessionId);
+  if (existing) return existing;
+  const fresh: Entry = {
+    sessionId,
+    status: "idle",
+    updatedAt: 0,
+    toolCalls: [],
+    thoughts: [],
+    turn: 0,
+  };
+  entries.set(sessionId, fresh);
+  return fresh;
+}
+
+function toolDetail(name: string, args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const values = args as Record<string, unknown>;
+  const raw =
+    name === "bash" || name === "powershell"
+      ? values.command
+      : values.path ?? values.file_path ?? values.pattern ?? values.query;
+  if (typeof raw !== "string") return undefined;
+  const clean = raw.replace(/\s+/g, " ").trim();
+  return clean ? clean.slice(0, MAX_DETAIL_CHARS) : undefined;
+}
+
+function resultExcerpt(result: unknown): string | undefined {
+  const text =
+    typeof result === "string"
+      ? result
+      : Array.isArray(result)
+        ? result
+            .map((part) =>
+              part && typeof part === "object" && "text" in part
+                ? String((part as { text?: unknown }).text ?? "")
+                : "",
+            )
+            .join("\n")
+        : "";
+  const trimmed = text.trim();
+  return trimmed ? trimmed.slice(0, MAX_RESULT_CHARS) : undefined;
+}
+
+function contentParts(message: unknown): Array<Record<string, unknown>> {
+  if (!message || typeof message !== "object") return [];
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) {
+    return typeof content === "string" ? [{ type: "text", text: content }] : [];
+  }
+  return content.filter((part): part is Record<string, unknown> => Boolean(part) && typeof part === "object");
+}
+
+function thinkingOf(message: unknown): string {
+  return contentParts(message)
+    .filter((part) => part.type === "thinking" && typeof part.thinking === "string")
+    .map((part) => String(part.thinking))
+    .join("\n")
+    .trim()
+    .slice(0, 4_000);
+}
+
+/**
+ * 记一条会话事件。任何异常都吞掉：这是面板的遥测，不能影响主 Agent 的事件流。
+ * late-event 的丢弃由 rpc-manager 在调用本函数之前决定 —— 它们不该出现在面板上。
+ */
+export function recordSessionActivity(sessionId: string, event: unknown): void {
+  if (!sessionId) return;
+  const typed = event as ActivityEvent;
+  if (!typed || typeof typed.type !== "string") return;
+  try {
+    const entry = entryFor(sessionId);
+    const now = Date.now();
+
+    if (typed.type === "tool_execution_start") {
+      const name = typed.toolName ?? "tool";
+      const detail = toolDetail(name, typed.args);
+      entry.toolCalls.push({
+        id: typed.toolCallId ?? name + ":" + now,
+        name,
+        status: "running",
+        startedAt: now,
+        endedAt: null,
+        ...(detail ? { detail } : {}),
+      });
+      if (entry.toolCalls.length > MAX_TOOL_CALLS) entry.toolCalls.splice(0, entry.toolCalls.length - MAX_TOOL_CALLS);
+      entry.status = "working";
+      entry.updatedAt = now;
+      notify();
+      return;
+    }
+
+    if (typed.type === "tool_execution_end") {
+      const call = [...entry.toolCalls].reverse().find((item) => item.id === typed.toolCallId);
+      if (call) {
+        call.status = typed.isError ? "error" : "ok";
+        call.endedAt = now;
+        const excerpt = resultExcerpt(typed.result);
+        if (excerpt) call.result = excerpt;
+      }
+      entry.status = entry.toolCalls.some((item) => item.status === "running") ? "working" : "thinking";
+      entry.updatedAt = now;
+      notify();
+      return;
+    }
+
+    if (typed.type === "message_end") {
+      entry.turn += 1;
+      const thinking = thinkingOf(typed.message);
+      if (thinking) {
+        entry.thoughts.push({ at: now, turn: entry.turn, thinking });
+        if (entry.thoughts.length > MAX_THOUGHTS) entry.thoughts.splice(0, entry.thoughts.length - MAX_THOUGHTS);
+      }
+      /* 这一轮还在跑（message_end 后面通常还有工具），状态由工具事件改。 */
+      if (entry.status === "idle") entry.status = "thinking";
+      entry.updatedAt = now;
+      notify();
+      return;
+    }
+
+    if (typed.type === "agent_end") {
+      entry.status = "idle";
+      entry.updatedAt = now;
+      notify();
+    }
+  } catch (error) {
+    console.error("recordSessionActivity failed:", error);
+  }
+}
+
+/** 快照：只回有活动的会话，空闲且从未活动的会话不占 payload。 */
+export function getSessionActivity(): SessionActivityView[] {
+  return [...entries.values()]
+    .filter((entry) => entry.updatedAt > 0)
+    .map((entry) => ({
+      sessionId: entry.sessionId,
+      status: entry.status,
+      updatedAt: entry.updatedAt,
+      toolCalls: entry.toolCalls.map((call) => ({ ...call })),
+      thoughts: entry.thoughts.map((thought) => ({ ...thought })),
+    }));
+}
+
+/** 会话销毁：不留下一个永远 working 的幽灵节点。 */
+export function forgetSessionActivity(sessionId: string): void {
+  if (entries.delete(sessionId)) notify();
+}
+
+export function onSessionActivityChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function resetSessionActivityForTest(): void {
+  entries.clear();
+  listeners.clear();
+}

@@ -28,7 +28,7 @@ export const DOMAIN_TOOL_NAMES: readonly DomainToolName[] = [
 export const ALWAYS_DECLARED_DOMAINS: readonly DomainToolName[] = ["browser", "shell", "fleet"];
 
 /**
- * 可选的「按需域」候选：memory / orchestrator。
+ * 可选的「按需域」候选：memory。
  *
  * **默认关闭**（第 5 步实测结论）：这两个域收起来只省 617 tok/轮，但第一次使用时
  * 要付 ①一次 tool_search 往返 ②一次前缀重写（缓存全部作废）。实测 30 轮真实会话：
@@ -39,8 +39,27 @@ export const ALWAYS_DECLARED_DOMAINS: readonly DomainToolName[] = ["browser", "s
  * 2026-10-24 复核：memory / orchestrator 仍保持常驻声明。按需化在 30 轮 deepseek
  * 会话上是净负收益（+21k 未缓存 vs −18k 稳态节省）。**不要再把这两个域改成默认按需** ——
  * 那是 20k 级的缓存惩罚，节省的只是 617 tok/轮的表面积。
+ *
+ * 2026-12-06：orchestrator 从候选里**移除**（见 PINNED_RESIDENT_DOMAINS）。
  */
-export const ON_DEMAND_DOMAINS: readonly DomainToolName[] = ["memory", "orchestrator"];
+export const ON_DEMAND_DOMAINS: readonly DomainToolName[] = ["memory"];
+
+/**
+ * 永远常驻、不允许按需收起的域：Agent 派生 / 并行编排通道。
+ *
+ * 折叠成「名字 + 一句话」之后，模型几乎不再派活（审计实测 60 个会话仅 2 个用过
+ * 派发），于是整轮「Agents 面板没反应」被误判成「工具不存在」。省下的前缀只有
+ * 几百 token，代价是编排能力整体失效 —— 不值。
+ * 环境变量 `PIFORGE_ON_DEMAND_DOMAINS` 与设置项显式点名也会被过滤掉。
+ */
+export const PINNED_RESIDENT_DOMAINS: readonly DomainToolName[] = ["fleet", "orchestrator"];
+
+/** 剔除不允许按需的域（点名也无效）。 */
+export function withoutResidentDomains(
+  domains: readonly DomainToolName[],
+): DomainToolName[] {
+  return domains.filter((domain) => !PINNED_RESIDENT_DOMAINS.includes(domain));
+}
 
 /**
  * 默认对**中频域**开启按需：`shell`。
@@ -64,7 +83,7 @@ export interface ResolvedOnDemand {
  *
  * 语义（第 9 步定稿，README / 设置页 / CHANGELOG 三处一致）：
  *   - `0`            → 全部常驻（A 组）
- *   - `1`            → 兼容别名：memory + orchestrator 按需（第 3–5 步的历史行为）
+ *   - `1`            → 兼容别名：memory 按需（orchestrator 已改为常驻，点名无效）
  *   - `a,b`          → 显式列表，例如 `shell` / `browser,shell`
  *   - 未设置         → 设置项 `onDemandDomains`；设置项也没有 → 默认 `shell`
  */
@@ -77,11 +96,17 @@ export function resolveOnDemandDomains(options: {
     if (envValue === "0") return { domains: [], source: "env" };
     if (envValue === "1") return { domains: [...ON_DEMAND_DOMAINS], source: "env" };
     const wanted = new Set(envValue.split(",").map((entry) => entry.trim()).filter(Boolean));
-    return { domains: DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain)), source: "env" };
+    return {
+      domains: withoutResidentDomains(DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain))),
+      source: "env",
+    };
   }
   if (Array.isArray(options.settings)) {
     const wanted = new Set(options.settings);
-    return { domains: DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain)), source: "settings" };
+    return {
+      domains: withoutResidentDomains(DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain))),
+      source: "settings",
+    };
   }
   return { domains: [...DEFAULT_ON_DEMAND_DOMAINS], source: "default" };
 }
@@ -98,7 +123,7 @@ export function setRuntimeOnDemandDomains(domains: readonly string[] | null): vo
     return;
   }
   const wanted = new Set(domains);
-  runtimeOnDemand = DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain));
+  runtimeOnDemand = withoutResidentDomains(DOMAIN_TOOL_NAMES.filter((domain) => wanted.has(domain)));
 }
 
 export function getRuntimeOnDemandDomains(): readonly DomainToolName[] | null {

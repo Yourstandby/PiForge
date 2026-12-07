@@ -33,6 +33,8 @@ export type TickDecision =
   | { kind: "complete"; verified: number; total: number; blocked: string[] }
   | { kind: "dispatch"; nodes: string[] }
   | { kind: "split"; taskId: string; reason: string }
+  // 有人审门挂着：不是死锁，是**在等人**。这两件事必须分开 —— 死锁要人救，等人只要人等。
+  | { kind: "awaiting-approval"; taskId: string }
   | { kind: "stalled"; pending: string[]; blockedBy: string[] }
   | { kind: "wait"; running: string[] };
 
@@ -41,6 +43,8 @@ export interface TickInput {
   maxParallel?: number;
   /** Q8：允许 blocked 自动拆分一次。关掉就退化成"blocked 一律等人"。 */
   splitEnabled?: boolean;
+  /** 挂着人审门的任务 id。有它就停下等人，不派活、也不算死锁。 */
+  pendingApprovals?: readonly string[];
 }
 
 /**
@@ -56,6 +60,13 @@ export function decideTick(input: TickInput): TickDecision {
   const { plan } = input;
   const maxParallel = Math.max(1, input.maxParallel ?? DEFAULT_MAX_PARALLEL);
   const splitEnabled = input.splitEnabled ?? true;
+
+  // 人审门优先于一切：活已经干完、只差一句"可以"，这时继续派活等于让人审失去意义。
+  const awaiting = input.pendingApprovals ?? [];
+  if (awaiting.length > 0) {
+    const taskId = plan.nodes.find((node) => awaiting.includes(node.taskId) && node.status !== "verified")?.taskId ?? awaiting[0];
+    return { kind: "awaiting-approval", taskId };
+  }
 
   const open = openNodes(plan);
   if (open.length === 0) {
@@ -228,6 +239,11 @@ export async function runFakeLoop(options: FakeLoopOptions): Promise<FakeLoopRes
       // 假任务在 tick 内就结束，走到这里说明状态机有环 —— 直接失败比挂住强。
       trace.push({ tick, decision: decision.kind, detail: decision.running.join(",") });
       return { plan, trace, ticks: tick, outcome: "max-ticks" };
+    }
+    // 假 loop 不喂 pendingApprovals：真走到这里说明调用方给了门却没给批复入口，按卡住处理。
+    if (decision.kind === "awaiting-approval") {
+      trace.push({ tick, decision: decision.kind, detail: decision.taskId });
+      return { plan, trace, ticks: tick, outcome: "stalled" };
     }
     if (decision.kind === "split") {
       const parent = plan.nodes.find((node) => node.taskId === decision.taskId);

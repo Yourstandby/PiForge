@@ -46,7 +46,7 @@ export interface HistoryCompactionOptions {
   keepRounds?: number;
   minDropRounds?: number;
   budgetRatio?: number;
-  /** 上下文硬顶（不传则按 `min(120k, 窗口 × 0.8)` 现算）。 */
+  /** 上下文硬顶（不传则按 `min(显式上限, 窗口 × 0.8)` 现算；没有绝对上限）。 */
   maxContextTokens?: number;
   minDroppableTokens?: number;
   /**

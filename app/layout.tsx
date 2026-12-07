@@ -1,6 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "katex/dist/katex.min.css";
+/* 协作页两级样式，顺序不可换：
+     1) collab-design.css —— 设计稿原文，由 scripts/port-design-css.mjs 生成，不手改；
+     2) collab-patches.css —— 实现侧唯一补丁层（提权为 .pf-collab.pf-collab），
+        登记了每条偏离设计稿的理由。
+   globals.css 里不再有任何 .pf-collab 规则：双份定义是「改了设计稿不生效」的根因。 */
+import "./collab-design.css";
+import "./collab-patches.css";
 import { HydrationMarker } from "@/components/HydrationMarker";
 import { I18nProvider } from "@/components/I18nProvider";
 import { ThemeBoot } from "@/components/ThemeBoot";

@@ -1,0 +1,182 @@
+/**
+ * 子 Agent 的上下文预算：分档 + 会话总预算。
+ *
+ * 为什么不再用一个全局常量：24k 的硬阈值下，一个 800 行源文件（≈10k tokens）
+ * 读进来几轮就见底，子 Agent 只能反复重读 —— 看起来像「模型不聪明」。
+ *
+ * 三档来源，优先级从高到低：
+ *   1. 派活方显式给的 token 数（最可靠：主 Agent 知道这活要读多少）
+ *   2. 环境变量 PIFORGE_SUBAGENT_CONTEXT_TOKENS（本机全局覆盖）
+ *   3. 按计划自动估：steps × 4k + files × 8k，×1.5 再留 8k 输出余量
+ *
+ * 无论哪一档，最后都要落进两个闸门：
+ *   - 单个子 Agent 不超过模型窗口的 80%（超了必然被压缩，等于没给）
+ *   - 会话级总额（默认窗口 × 2）没花完，否则后面的子 Agent 只能吃剩饭
+ */
+import { CONTEXT_BREAKER_TOKENS } from "./agent-guards.ts";
+
+export type TaskTier = "probe" | "normal" | "heavy" | "sweep";
+
+/** 每档占模型窗口的比例。normal = 25%（用户定的默认档）。 */
+export const TIER_WINDOW_RATIO: Record<TaskTier, number> = {
+  probe: 0.06,
+  normal: 0.25,
+  heavy: 0.5,
+  sweep: 0.8,
+};
+
+/** 每档的轮数上限：只放大窗口不放大轮数，128k 也会在第 12 轮断掉。 */
+export const TIER_MAX_TURNS: Record<TaskTier, number> = {
+  probe: 6,
+  normal: 12,
+  heavy: 20,
+  sweep: 30,
+};
+
+/** 未观测到模型窗口时的兜底（大多数编码模型的窗口量级）。 */
+export const DEFAULT_MODEL_WINDOW = 200_000;
+/** 单个子 Agent 的硬顶：窗口再大也不给到压缩线以上。 */
+export const WINDOW_CEILING_RATIO = 0.8;
+/** 会话总预算 = 模型窗口 × 该倍数。 */
+export const SESSION_CAP_RATIO = 2;
+/** 低于这个数派出去也没法干活，直接拒（把原因回给主 Agent）。 */
+export const MIN_USABLE_TOKENS = 16_000;
+/** 兜底下限：再小的档也至少给到这个数（与旧熔断默认对齐）。 */
+export const FLOOR_TOKENS = CONTEXT_BREAKER_TOKENS;
+
+export interface TaskPlanShape {
+  /** 计划里的步骤数（plan 工具写下来的条数）。 */
+  steps?: number;
+  /** 这次要碰的文件数（显式声明优先，说不清就别传）。 */
+  files?: number;
+  /** 任务形态：普通实现 / 审查大 diff / 仓库级扫描。 */
+  kind?: "impl" | "diff" | "sweep";
+}
+
+export function resolveTier(plan?: TaskPlanShape | null): TaskTier {
+  if (plan?.kind === "sweep") return "sweep";
+  const files = plan?.files ?? 0;
+  const steps = plan?.steps ?? 0;
+  if (plan?.kind === "diff" || files >= 8 || steps >= 5) return "heavy";
+  if (files >= 3 || steps >= 2) return "normal";
+  /* 完全没给计划信息时按 normal（12 轮）兜底，不猜「小任务」：
+     猜小会把本来能跑完的活提前掐死，那是比多花钱更糟的失败。 */
+  if (plan === undefined || plan === null) return "normal";
+  return files <= 2 && steps <= 1 ? "probe" : "normal";
+}
+
+/** 按计划估个原始 token 量：一步 ≈ 4k（读 + 改 + 工具结果），一个文件 ≈ 8k。 */
+export function estimateTaskTokens(plan?: TaskPlanShape | null): number {
+  const steps = Math.max(0, plan?.steps ?? 0);
+  const files = Math.max(0, plan?.files ?? 0);
+  return steps * 4_000 + files * 8_000;
+}
+
+const clampInt = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, Math.round(value)));
+
+export interface ResolveMaxTurnsInput {
+  /** 派活方显式给的轮数（null = 明确不设上限，最高优先级）。 */
+  explicit?: number | null;
+  /** 计划形状：给了计划就按档位，没给才轮到环境变量。 */
+  plan?: TaskPlanShape | null;
+  /** 档位给出的默认轮数。 */
+  tierDefault: number;
+  /** PIFORGE_SUBAGENT_MAX_TURNS 解析出的值（null = 没配）。 */
+  envTurns?: number | null;
+}
+
+/**
+ * 轮数优先级：显式 > 档位（有计划时）> 环境变量 > 档位默认。
+ *
+ * 之前是 env 压过一切，结果是「本机配了一次 6 轮，所有大任务都被腰斩」；
+ * 计划明明说 8 步，档位要给 20 轮，却被环境变量按住 —— 这属于配置越权。
+ */
+export function resolveSpawnMaxTurns(input: ResolveMaxTurnsInput): number | null {
+  if (input.explicit !== undefined) return input.explicit;
+  if (input.plan) return input.tierDefault;
+  if (input.envTurns !== null && input.envTurns !== undefined) return input.envTurns;
+  return input.tierDefault;
+}
+
+export interface ResolveBudgetInput {
+  /** 派活方显式给的预算（最高优先级）。 */
+  explicitTokens?: number | null;
+  /** 计划形状：显式没给时用来估档。 */
+  plan?: TaskPlanShape | null;
+  /** 当前模型的上下文窗口；未知就按 DEFAULT_MODEL_WINDOW。 */
+  windowTokens?: number | null;
+  /** 本会话已经烧掉的 token（input + output 累计）。 */
+  sessionSpentTokens?: number | null;
+  /** 会话总预算覆盖（默认窗口 × 2）。 */
+  sessionCapTokens?: number | null;
+  env?: Record<string, string | undefined>;
+}
+
+export interface ResolvedBudget {
+  tokens: number;
+  maxTurns: number;
+  tier: TaskTier;
+  /** 给日志/面板看的：为什么是这个数。 */
+  reason: string;
+  /** 会话预算已经不够派活：调用方应当拒绝 spawn 并把 reason 回给主 Agent。 */
+  exhausted: boolean;
+}
+
+const envTokens = (env?: Record<string, string | undefined>): number | null => {
+  const raw = env?.PIFORGE_SUBAGENT_CONTEXT_TOKENS?.trim();
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 4_000 ? parsed : null;
+};
+
+export function resolveSubagentBudget(input: ResolveBudgetInput = {}): ResolvedBudget {
+  const window = input.windowTokens && input.windowTokens > 0 ? input.windowTokens : DEFAULT_MODEL_WINDOW;
+  const tier = resolveTier(input.plan);
+  const ceiling = Math.round(window * WINDOW_CEILING_RATIO);
+  const cap = input.sessionCapTokens ?? Math.round(window * SESSION_CAP_RATIO);
+  const spent = Math.max(0, input.sessionSpentTokens ?? 0);
+  const remaining = Math.max(0, cap - spent);
+
+  const tierBudget = Math.round(window * TIER_WINDOW_RATIO[tier]);
+  const estimated = Math.round(estimateTaskTokens(input.plan) * 1.5) + 8_000;
+
+  let want: number;
+  let reason: string;
+  const env = envTokens(input.env);
+  if (input.explicitTokens && input.explicitTokens > 0) {
+    want = input.explicitTokens;
+    reason = "显式指定 " + input.explicitTokens;
+  } else if (env) {
+    want = env;
+    reason = "环境变量 " + env;
+  } else {
+    // 档位 = 窗口 × 比例，直接给满（normal 恒等于 25%），估算只负责选档与告警：
+    // 需求明显超过档位时说一句「建议升档」，而不是偷偷把预算缩小或放大。
+    want = tierBudget;
+    reason = tier + " 档：窗口 " + window + " × " + TIER_WINDOW_RATIO[tier] + " = " + tierBudget +
+      (estimated > tierBudget ? "；估算需求 " + estimated + " 超档，考虑 heavy/sweep" : "");
+  }
+
+  if (remaining < MIN_USABLE_TOKENS) {
+    return {
+      tokens: 0,
+      maxTurns: TIER_MAX_TURNS[tier],
+      tier,
+      reason: "会话预算已用尽（" + spent + "/" + cap + "），不再派活",
+      exhausted: true,
+    };
+  }
+
+  // 会话余额不够时按比例降：留一半给后面的子 Agent，避免第一个把总预算吃光。
+  let tokens = Math.min(want, ceiling);
+  if (tokens > remaining) {
+    tokens = Math.max(Math.round(remaining * 0.5), FLOOR_TOKENS);
+    reason += "；会话余额 " + remaining + "，降档";
+  }
+  // 末尾再夹一次：绝不超过窗口 80%，也绝不超过会话余额。
+  const usable = Math.min(remaining, ceiling);
+  tokens = clampInt(Math.min(tokens, usable), Math.min(FLOOR_TOKENS, usable), usable);
+
+  return { tokens, maxTurns: TIER_MAX_TURNS[tier], tier, reason, exhausted: false };
+}

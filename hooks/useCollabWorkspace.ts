@@ -1,0 +1,308 @@
+"use client";
+
+/**
+ * 协作工作台的数据层。
+ *
+ * 三份真源，各自用最便宜的方式拿：
+ *   - 子 Agent / 舰队 Agent：共享 SSE 快照（lib/collab/live-store，引用计数 + 本地缓存），
+ *     切栏/重挂载不会重连，也不会白屏等握手；
+ *   - 黑板：模块级页缓存先出画面，再按 head 游标增量拉；
+ *   - 1 秒"现在"：只在真有运行中的 Agent 时才跳，窗口隐藏时不叫醒渲染进程。
+ *
+ * 打开面板的成本压到：一次同步读缓存 + 一次异步小请求。预热与探活都挪到首帧空闲之后。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
+import { buildView } from "@/lib/collab/model";
+import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
+import {
+  EMPTY_FLEET,
+  EMPTY_SUBAGENTS,
+  agentsFeed,
+  boardFeed,
+  fleetFeed,
+  subagentsFeed,
+} from "@/lib/collab/live-store";
+import {
+  dispatchBoardEntry,
+  probeFollowUpDepth,
+  warmSession,
+  type DispatchMode,
+} from "@/lib/collab/dispatch";
+import {
+  sessionTitleSnapshot,
+  sessionTitlesVersion,
+  subscribeSessionTitles,
+} from "@/lib/session-titles";
+
+/** 黑板是只追加日志；面板只留最近 400 条，再往前的靠翻页找回来。 */
+const MAX_BOARD = 400;
+/** 暂停实时时的空订阅：hooks 不能条件调用，用稳定的空实现代替。 */
+const NO_SUBSCRIBE = () => () => {};
+
+export interface DispatchState {
+  state: "idle" | "sending" | "sent" | "error";
+  mode?: DispatchMode;
+  /** follow_up 排队时排在第几位（0/缺省 = 读不到，只说"已排队"）。 */
+  queued?: number;
+  message?: string;
+}
+
+export interface CollabWorkspaceData {
+  view: ReturnType<typeof buildView>;
+  board: BoardEntry[];
+  now: number;
+  error: string | null;
+  /**
+   * 人往黑板写一条：POST /api/board，返回的 entry 立刻并进本地页。
+   *
+   * dispatch=true 时写板成功后在后台唤醒主 Agent（写板本身不等待）。
+   * 机器记录（grant / 归队 之类）不派发，避免自己把自己叫醒。
+   */
+  post: (
+    text: string,
+    kind: BoardKind,
+    refs?: string[],
+    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
+  ) => Promise<{ entry: BoardEntry | undefined }>;
+  /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
+  dispatchState: DispatchState;
+  /** Host 里这个会话有没有活进程（Host 推送是唯一真相，不再主动探活）。 */
+  agentRunning: boolean;
+  /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
+  warm: () => void;
+}
+
+export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
+  const subagents =
+    useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null) ?? EMPTY_SUBAGENTS;
+  const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
+  const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
+  const [agentRunning, setAgentRunning] = useState(false);
+  const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
+  const headRef = useRef(readBoardCache(sessionId)?.head ?? 0);
+  const boardRef = useRef<BoardEntry[]>(board);
+  const feed = useMemo(() => boardFeed(sessionId), [sessionId]);
+  /* 黑板推送：Host 一写文件，几十毫秒内到面板；暂停时不订阅。 */
+  const frame = useSyncExternalStore(
+    paused ? NO_SUBSCRIBE : feed.subscribe,
+    feed.getSnapshot,
+    () => null,
+  );
+
+  const sessionTitle = useMemo(() => {
+    // titlesVersion 是订阅信号：缓存变了它就变，用它当 memo 的钥匙。
+    void titlesVersion;
+    return sessionTitleSnapshot()[sessionId];
+  }, [sessionId, titlesVersion]);
+
+  /** 黑板：先用缓存出画面，再按 head 增量拉，seq 去重。 */
+  useEffect(() => {
+    const cached = readBoardCache(sessionId);
+    headRef.current = cached?.head ?? 0;
+    boardRef.current = cached?.entries ?? [];
+    setBoard(boardRef.current);
+    setError(null);
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const query = new URLSearchParams({ sessionId, limit: "100" });
+        if (headRef.current > 0) query.set("since", String(headRef.current));
+        const response = await fetch("/api/board?" + query.toString(), { cache: "no-store" });
+        const data = (await response.json()) as {
+          head?: number;
+          entries?: BoardEntry[];
+          error?: string;
+        };
+        if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
+        if (cancelled) return;
+        if (typeof data.head === "number") headRef.current = data.head;
+        const incoming = data.entries ?? [];
+        if (incoming.length > 0) {
+          const seen = new Set(boardRef.current.map((entry) => entry.seq));
+          const merged = boardRef.current
+            .concat(incoming.filter((entry) => !seen.has(entry.seq)))
+            .slice(-MAX_BOARD);
+          boardRef.current = merged;
+          setBoard(merged);
+          writeBoardCache(sessionId, merged, headRef.current);
+        }
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, paused]);
+
+  /** 增量帧进本地页：按 seq 去重 + 排序，再回写缓存游标。 */
+  useEffect(() => {
+    if (!frame) return;
+    if (frame.head > 0) headRef.current = Math.max(headRef.current, frame.head);
+    const seen = new Set(boardRef.current.map((entry) => entry.seq));
+    const incoming = frame.entries.filter((entry) => !seen.has(entry.seq));
+    if (incoming.length === 0) return;
+    const merged = boardRef.current
+      .concat(incoming)
+      .sort((left, right) => left.seq - right.seq)
+      .slice(-MAX_BOARD);
+    boardRef.current = merged;
+    setBoard(merged);
+    writeBoardCache(sessionId, merged, headRef.current);
+  }, [frame, sessionId]);
+
+  /**
+   * 主 Agent 在不在跑，优先听 Host 的推送（agents 主题）：会话 start/stop 各推一次，
+   * 一条流覆盖所有会话，前端零轮询。推送还没到时才用兜底探活。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  /**
+   * 主 Agent 的活动（工具行/思考）：右栏 Director 的状态、进度与左栏的工具行都吃它。
+   * 与黑板是两条腿：黑板是"说完了什么"，这里是"正在干什么"。
+   */
+  const parentActivity = useMemo(
+    () => agentsFrame?.activity.find((item) => item.sessionId === sessionId) ?? null,
+    [agentsFrame, sessionId],
+  );
+  const pushedRunning = agentsFrame ? agentsFrame.sessions.includes(sessionId) : null;
+  useEffect(() => {
+    if (pushedRunning !== null) setAgentRunning(pushedRunning);
+  }, [pushedRunning]);
+
+  /**
+   * 兜底探活：只在两个事件时刻各发一次 —— 面板挂载（首帧后）与窗口重新可见/聚焦。
+   * 冷会话顺带预热（同一会话的 ensure 在 dispatch.ts 里并发去重）。
+   */
+  /*
+   * 打开面板既不探活也不预热。
+   *
+   * 探活要问 Host「这个会话起没起」，答这个问题本身就得先 ensure 一整套
+   * AgentSession（读 jsonl、装几十个扩展、连 MCP），于是"只是打开一个对话"
+   * 变成"起一整套 agent"。而这块界面要的数据只有黑板和 agents 推送，
+   * 两样都是被动订阅 —— 一个字节都不需要会话是热的。
+   * 预热改由人的真实意图触发（输入框聚焦 / 真的写板），见 warm。
+   */
+  useEffect(() => {
+    if (paused) setAgentRunning(false);
+  }, [paused]);
+
+  /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
+  const warm = useCallback(() => {
+    if (paused) return;
+    void warmSession(sessionId).catch(() => undefined);
+  }, [sessionId, paused]);
+
+  /**
+   * 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。
+   * 主 Agent 也算：否则它跑着的时候右栏 Director 的时间与状态都冻住。
+   */
+  const running = useMemo(
+    () =>
+      agentRunning ||
+      subagents.some((agent) => agent.status === "running") ||
+      fleet.some((agent) => agent.status === "running" || agent.status === "starting"),
+    [agentRunning, subagents, fleet],
+  );
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setNow(Date.now());
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  const post = useCallback(
+    async (
+      text: string,
+      kind: BoardKind,
+      refs?: string[],
+      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
+    ) => {
+      /**
+       * 同一条内容 10 秒内重复提交 → 认成同一条。
+       *
+       * 面板"没反应"时人会连点，黑板就多出几份相同的记录、队列也多几条无效的
+       * follow_up。这里直接返回已有那条：不重复写板，也不重复唤醒。
+       */
+      const normalized = text.trim();
+      if (normalized) {
+        const now = Date.now();
+        const duplicate = [...boardRef.current]
+          .reverse()
+          .find((row) => row.kind === kind && row.text.trim() === normalized && now - row.at < 10_000);
+        if (duplicate) return { entry: duplicate };
+      }
+      const response = await fetch("/api/board", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          text,
+          kind,
+          ...(refs ? { refs } : {}),
+          ...(options?.attachments && options.attachments.length > 0
+            ? { attachments: options.attachments }
+            : {}),
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        entry?: BoardEntry;
+        error?: string;
+      };
+      if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
+      const entry = data.entry;
+      if (entry) {
+        const merged = boardRef.current.some((row) => row.seq === entry.seq)
+          ? boardRef.current
+          : boardRef.current.concat([entry]).slice(-MAX_BOARD);
+        boardRef.current = merged;
+        setBoard(merged);
+        writeBoardCache(sessionId, merged, Math.max(headRef.current, entry.seq));
+      }
+      /* 写板之后才唤醒：后台派发，写板立即返回，UI 不会停在「发送中」。 */
+      if (options?.dispatch && entry) {
+        setDispatchState({ state: "sending" });
+        void dispatchBoardEntry(sessionId, entry)
+          .then(async (mode) => {
+            /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
+            const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
+            setDispatchState({ state: "sent", mode, ...(queued > 0 ? { queued } : {}) });
+            setAgentRunning(true);
+          })
+          .catch((cause: unknown) => {
+            setDispatchState({
+              state: "error",
+              message: cause instanceof Error ? cause.message : String(cause),
+            });
+          });
+      }
+      return { entry };
+    },
+    [sessionId],
+  );
+
+  const view = useMemo(
+    () =>
+      buildView({
+        sessionId,
+        ...(sessionTitle ? { sessionTitle } : {}),
+        subagents,
+        fleet,
+        board,
+        team: true,
+        parentWorking: agentRunning,
+        parentActivity,
+      }),
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
+  );
+
+  return { view, board, now, error, post, dispatchState, agentRunning, warm };
+}

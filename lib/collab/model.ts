@@ -1,0 +1,880 @@
+/**
+ * 协作工作台：把真实数据压成一份可渲染的视图模型。
+ *
+ * 面板不直接吃后端契约（board / subagents / fleet），也不自己再算一遍状态：
+ * 状态色、进度、总线连线、放行 gate 都在这里派生一次，两个栏位读同一份结果。
+ *
+ * 只使用有来源的字段。设计稿里的「授权面 / 招募名额 / 交付清单勾选」在当前
+ * 契约里没有落点，这里不编造 —— 宁可少一块面板，也不要一个假按钮。
+ */
+import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
+import type { HerdrAgentView } from "@contract/domains/herdr";
+import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import { SESSION_SEAT_NAME } from "./seats.ts";
+import { recoverAssignFromText } from "./assign.ts";
+import { TEAM_SEATS } from "./team.ts";
+
+export type CollabSeat = "parent" | "subagent" | "fleet";
+/** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
+export type CollabStatus = "working" | "blocked" | "thinking" | "idle";
+export type CollabState = "active" | "archived";
+
+export interface CollabAvatar {
+  /** public/collab/<illusId>.webp —— 15 张模型拟人立绘，按 id 稳定派生。 */
+  illusId: string;
+  hue: string;
+  /** 本机上传的头像（dataURL）：只在本机生效，不进会话。 */
+  dataUrl?: string;
+}
+
+export interface CollabAgent {
+  id: string;
+  name: string;
+  seat: CollabSeat;
+  parentId: string | null;
+  depth: number;
+  status: CollabStatus;
+  state: CollabState;
+  task: string;
+  startedAt: number;
+  endedAt: number | null;
+  /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
+  progress: number;
+  turns: number;
+  verified: boolean;
+  unverified: boolean;
+  error?: string;
+  toolTotal: number;
+  toolDone: number;
+  sessionId: string;
+  /** 会话身份（标题或 id 前 8 位）：名字固定之后，靠它在多对话之间区分同名席位。 */
+  sessionLabel?: string;
+  avatar: CollabAvatar;
+  children: string[];
+  /** 默认团队的席位占位：不是真实 Agent，不参与计数/流水/gate。 */
+  placeholder?: boolean;
+  /** 席位职责（副标题），只有默认席位带。 */
+  role?: string;
+  /** 交接标签：子卡左侧那行小字（spec / brief / impl / gate / recruit）。 */
+  inbound?: string;
+  /** 席位固定能力（CAP_POOL id）：默认席位一入场就带着这些授权。 */
+  capIds?: readonly string[];
+  /**
+   * 钉住保留：只有它为 true 的终态记录不受自动回收（明细不会被 trim 掉）。
+   * 来源是 Host 的 SubagentView.resident；面板开关写回去。缺省 = 可淘汰。
+   */
+  resident?: boolean;
+  /** 已回收：明细（工具调用/思考/输出尾巴）已经放掉，只剩结论。 */
+  reclaimed?: boolean;
+}
+
+export type StreamTone = "ok" | "fail" | "running" | "info";
+
+export interface CollabStreamItem {
+  id: string;
+  at: number;
+  kind: "board" | "tool" | "recruit";
+  authorId: string;
+  authorName: string;
+  role: BoardRole;
+  boardKind?: BoardKind;
+  /** 正文：黑板是原文，工具是一行命令摘要。 */
+  text: string;
+  /** 一句话汇报（黑板写过就用它，否则渲染层从 text 截）。 */
+  summary?: string;
+  /** 全文：抽屉里展开看（黑板 detail，工具结果摘录）。 */
+  detail?: string;
+  /** 工具结果摘录：左栏把它画成终端块。 */
+  output?: string;
+  /** 思考卡：一段推理正文 + 该轮用量（缺省 = 这条不是思考行）。 */
+  thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
+  /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
+  durationMs?: number;
+  tone: StreamTone;
+  refs?: readonly string[];
+  /** 派活明细：谁做什么。有它时正文下面画卡片，读者不必从散文里解析分工。 */
+  assign?: readonly BoardAssignment[];
+  /** 人贴在对话框里的图片/文件（只存路径）：正文不带内容，缩略图在渲染层取。 */
+  attachments?: readonly BoardAttachment[];
+}
+
+export interface StreamGroup {
+  key: string;
+  authorId: string;
+  authorName: string;
+  role: BoardRole;
+  at: number;
+  items: CollabStreamItem[];
+}
+
+export type GateConditionId = "verify" | "deliver" | "quiet" | "idle";
+
+export interface CollabGateCondition {
+  id: GateConditionId;
+  pass: boolean;
+  /** 计数或原因的机器可读片段，文案由组件按 i18n 拼。 */
+  value: string;
+}
+
+export interface CollabGate {
+  state: "open" | "blocked";
+  conditions: CollabGateCondition[];
+  /** 未通过的条件 id，按条件顺序；gate 卡直接照它写「阻塞于」。 */
+  blockedBy: GateConditionId[];
+}
+
+export interface CollabCounts {
+  total: number;
+  active: number;
+  archived: number;
+  working: number;
+  blocked: number;
+  unverified: number;
+}
+
+export interface CollabHandoff {
+  from: string;
+  to: string;
+}
+
+/** 交付清单的一行：`task:<id>` 声明，同 ref 的 artifact 收口。 */
+export interface CollabTask {
+  id: string;
+  label: string;
+  done: boolean;
+  /** 超时/放弃的任务：面板画删除线，而不是一直挂着一个永远不完成的待办。 */
+  dropped?: boolean;
+}
+
+export type CapKind = "skill" | "mcp";
+
+/**
+ * 单个 Agent 的能力面条目。
+ *
+ * 来源是黑板上的 `grant` 记录，ref 约定：
+ *   `cap:<agentId>:<skill|mcp>:<capId>`        授予
+ *   `cap:<agentId>:<skill|mcp>:<capId>` + `revoke`  撤销
+ * 只追加：同一个 key 以最后一条为准，撤销是"再写一条"，不是删行。
+ */
+export interface CollabCap {
+  agentId: string;
+  kind: CapKind;
+  id: string;
+  label: string;
+  granted: boolean;
+}
+
+/**
+ * 能力池：设计稿里「可接入」的那一列。
+ *
+ * 声明（这个席位能拥有什么）与授权（这个 Agent 现在拿到了什么）是两件事：池子是
+ * 声明，黑板 grant 记录是授权。requiresGate 的项在 gate 未放行时显示为 gated。
+ */
+export interface CollabCapDecl {
+  id: string;
+  kind: CapKind;
+  label: string;
+  scope: string;
+  calls: number;
+  requiresGate?: boolean;
+}
+
+export const CAP_POOL: readonly CollabCapDecl[] = [
+  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 42 },
+  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 18 },
+  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 7 },
+  { id: "sql-tune", kind: "skill", label: "查询调优", scope: "db", calls: 0 },
+  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 12 },
+  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 31 },
+  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0, requiresGate: true },
+  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 5 },
+];
+
+/** 每个席位默认声明哪些能力：新招的 Agent 一入场就有可编辑的能力面。 */
+export const SEAT_CAP_DECL: Record<CollabSeat, readonly string[]> = {
+  parent: ["ts-refactor", "playwright", "github"],
+  subagent: ["ts-refactor", "filesystem"],
+  fleet: ["github", "sentry"],
+};
+
+export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
+
+/** 能力行的显示状态：授权、撤销、受 gate 约束、待批、归档挂起。 */
+export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate): CapState {
+  if (!cap.granted) return "revoked";
+  if (agent.state === "archived") return "suspended";
+  const decl = CAP_POOL.find((item) => item.id === cap.id);
+  if (decl?.requiresGate && gate.state !== "open") return "gated";
+  return "on";
+}
+
+/** 席位声明落到具体 Agent：没有授权记录时用它兜底，卡片/抽屉不会空着。 */
+export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
+  return SEAT_CAP_DECL[seat].flatMap((id) => {
+    const decl = CAP_POOL.find((item) => item.id === id);
+    return decl ? [{ agentId, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
+  });
+}
+
+/** 池子里还没被这个 Agent 接入的项（最多 3 个，设计稿的 cap-pool）。 */
+export function capPoolFor(caps: readonly CollabCap[]): CollabCapDecl[] {
+  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id)).slice(0, 3);
+}
+
+export interface CollabStats {
+  /** 黑板上出现过的不同文件锚点数。 */
+  files: number;
+  /** 还没人答的提问数。 */
+  openQuestions: number;
+  /** 失败的工具调用数。 */
+  failedTools: number;
+}
+
+export interface CollabView {
+  /** DFS 序：主 Agent 在前，子级按启动时间排；渲染顺序即数组顺序。 */
+  agents: CollabAgent[];
+  byId: Record<string, CollabAgent>;
+  stream: CollabStreamItem[];
+  groups: StreamGroup[];
+  handoffs: CollabHandoff[];
+  gate: CollabGate;
+  counts: CollabCounts;
+  stats: CollabStats;
+  tasks: CollabTask[];
+  /** 按 agentId 分组的授权面。 */
+  caps: Record<string, CollabCap[]>;
+}
+
+/** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
+export const ILLUS: ReadonlyArray<{ id: string; hue: string }> = [
+  { id: "claude", hue: "#C15F3C" },
+  { id: "gpt", hue: "#10A37F" },
+  { id: "gemini", hue: "#4285F4" },
+  { id: "deepseek", hue: "#4D6BFE" },
+  { id: "qwen", hue: "#615CED" },
+  { id: "kimi", hue: "#1F2937" },
+  { id: "glm", hue: "#0F62FE" },
+  { id: "grok", hue: "#111827" },
+  { id: "llama", hue: "#0866FF" },
+  { id: "mistral", hue: "#FF7000" },
+  { id: "minimax", hue: "#E5484D" },
+  { id: "seed", hue: "#3B82F6" },
+  { id: "wenxin", hue: "#2932E1" },
+  { id: "perplexity", hue: "#20808D" },
+  { id: "jev", hue: "#6B7280" },
+];
+
+export const STATUS_COLOR: Record<CollabStatus, string> = {
+  working: "#15803D",
+  blocked: "#B45309",
+  thinking: "#1D4ED8",
+  idle: "#9AA3B0",
+};
+
+export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
+  claim: "#2F7A55",
+  answer: "#2F7A55",
+  question: "#9A6B1F",
+  artifact: "#4B5563",
+  task: "#4F46E5",
+  grant: "#0F766E",
+  note: "#6B7280",
+};
+
+/**
+ * 一条黑板记录该画成什么形状：语气块 / 记录行 / 正文。
+ *
+ * 设计稿里 note 永远是**一行短提示**（.note 是 11.5px 的浅色底块）。把整段答复塞进去
+ * 就变成一大块色块，越看越吵 —— 所以超长或带换行的 note 一律降级成正文 .msg-text。
+ * 这个判断必须只有一份，否则左栏流水和右栏线程里同一条记录会长成两个样子。
+ */
+export const NOTE_BLOCK_MAX_CHARS = 60;
+const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
+
+export type BoardItemShape = "note" | "record" | "text";
+
+export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text">): BoardItemShape {
+  const kind = item.boardKind ?? "note";
+  if (kind === "note") {
+    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
+  }
+  /* claim / task 多是短句，一行 chip + 文本最省地方；一旦写成长段（换行或超长），
+     塞进那条灰行就等于把 markdown 全按纯文本显示 —— 退回正文渲染。 */
+  if (!RECORD_KINDS.has(kind)) return "text";
+  return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
+}
+
+/** 连续的同作者工具调用收成一组（设计稿把 10 条 bash 画成一行 .tool-toggle）。 */
+export interface StreamToolGroup {
+  key: string;
+  items: CollabStreamItem[];
+}
+
+export type StreamBlock =
+  | { type: "item"; item: CollabStreamItem }
+  | { type: "tools"; group: StreamToolGroup };
+
+/**
+ * 按时间顺序把 items 切成「正文条目 / 连续工具组」。
+ *
+ * 一次 bash 连跑十几条是常态，一行一条会把"这个 Agent 到底说了什么"挤没。
+ * 左栏流水与右栏线程共用这一份切分，避免两边合并规则不一致。
+ */
+export function groupTools(items: readonly CollabStreamItem[]): StreamBlock[] {
+  const blocks: StreamBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last?.type === "tools" && last.group.items[0]!.authorId === item.authorId) {
+      last.group.items.push(item);
+      continue;
+    }
+    blocks.push({ type: "tools", group: { key: item.id, items: [item] } });
+  }
+  return blocks;
+}
+
+/**
+ * 锚点只留尾巴：黑板 refs 里常见 subagent-<uuid> 这种 40 字符的 id，
+ * 整串摊在正文下面就是一行噪声，看不出任何有用信息。
+ */
+export function shortRef(ref: string): string {
+  return ref.length <= 28 ? ref : "…" + ref.slice(-16);
+}
+
+/**
+ * 作者名：Agent 自报的名字可能是 36 位 uuid（`01a249ac-0ff8-769c-8772-a5697a69c167`），
+ * 铺在消息头上就是一串随机字符。没有空白的超长串按 id 处理，取前 8 位 —— 和 uuid
+ * 的显示习惯一致；带空格的人名/中文名不动（截断人名比截断 id 更糟）。
+ */
+export function shortName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length <= 18 || /\s/.test(trimmed)) return trimmed;
+  return trimmed.slice(0, 8) + "…";
+}
+
+/**
+ * 给人看的锚点：纯序号（`#4`）是 Agent 自己回溯用的，渲染出来只有一行莫名其妙的
+ * 灰字，看着像正文残片。内部锚点不外显，其余照旧。
+ */
+export function visibleRefs(refs: readonly string[] | undefined): string[] {
+  return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
+}
+
+const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
+const FLEET_TERMINAL = new Set(["stopped", "crashed", "exited"]);
+
+/** 32 位 FNV-1a：同一个 id 永远同一张立绘，刷新/换栏位都不跳脸。 */
+function hash32(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+export function avatarForId(id: string): CollabAvatar {
+  const item = ILLUS[hash32(id || "agent") % ILLUS.length]!;
+  return { illusId: item.id, hue: item.hue };
+}
+
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m${String(total % 60).padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+/** 工具调用完成比；终态直接 100，免得上限卡在 87% 让卡片看起来永远做不完。 */
+function toolProgress(calls: readonly SubagentToolCallView[], terminal: boolean): number {
+  if (terminal) return 100;
+  if (calls.length === 0) return 0;
+  const done = calls.filter((call) => call.status !== "running").length;
+  return Math.round((done / calls.length) * 92);
+}
+
+function subagentStatus(view: SubagentView): CollabStatus {
+  if (view.status === "running") {
+    return view.toolCalls.some((call) => call.status === "running") ? "working" : "thinking";
+  }
+  /**
+   * 空转的终局不算阻塞：一轮都没跑（turns=0）或没产出任何工具调用的 completed，
+   * 是「派了活但模型回了句话就结束」，不是「做完了却没过校验」。
+   * 一律标 blocked 会让节点永久红着，连 gate 也说不清谁在挡 —— 与 cancelled 同理。
+   */
+  if (view.status === "completed" && view.toolCalls.length === 0) return "idle";
+  if (view.status === "completed") return view.verification?.verified ? "idle" : "blocked";
+  // 人手动停止 = 已收工，不是卡住；否则节点一直红着，gate 也永远说不清谁在挡。
+  if (view.status === "cancelled") return "idle";
+  return "blocked";
+}
+
+function fleetStatus(view: HerdrAgentView): CollabStatus {
+  if (view.status === "running" || view.status === "starting" || view.status === "stopping") {
+    return view.activity === "working" ? "working" : "thinking";
+  }
+  if (view.status === "stopped") return "idle";
+  return view.verified && view.status !== "crashed" ? "idle" : "blocked";
+}
+
+function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
+  if (children.some((child) => child.status === "blocked")) return "blocked";
+  if (children.some((child) => child.status === "working")) return "working";
+  if (children.some((child) => child.status === "thinking")) return "thinking";
+  return "idle";
+}
+
+function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
+  const tone: StreamTone =
+    call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
+  const ended = call.endedAt ?? (call.status === "running" ? Date.now() : null);
+  return {
+    id: `tool:${agent.id}:${call.id}`,
+    at: call.startedAt,
+    kind: "tool",
+    authorId: agent.id,
+    authorName: agent.name,
+    role: agent.seat === "parent" ? "parent" : agent.seat === "fleet" ? "fleet" : "subagent",
+    text: call.name,
+    ...(call.detail ? { detail: call.detail } : {}),
+    ...(call.result ? { output: call.result } : {}),
+    ...(ended ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
+    tone,
+  };
+}
+
+/** 一轮思考 → 一条可折叠的思考行（与工具行同一条时间线）。 */
+function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabStreamItem {
+  const usage = thought.usage;
+  const tokens = usage ? usage.input + usage.cacheRead + usage.output : undefined;
+  return {
+    id: `think:${agent.id}:${thought.at}:${thought.turn}`,
+    at: thought.at,
+    kind: "tool",
+    authorId: agent.id,
+    authorName: agent.name,
+    role: agent.seat === "parent" ? "parent" : agent.seat === "fleet" ? "fleet" : "subagent",
+    text: "思考过程",
+    detail: thought.thinking,
+    thought: {
+      thinking: thought.thinking,
+      turn: thought.turn,
+      ...(typeof tokens === "number" ? { tokens } : {}),
+      ...(typeof usage?.cost === "number" ? { cost: usage.cost } : {}),
+    },
+    tone: "info",
+  };
+}
+
+/** 看起来像 id 而不是人名的串（uuid / session id / 长 hex）。 */
+
+function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
+  const tone: StreamTone =
+    entry.kind === "question" ? "info" : entry.kind === "answer" || entry.kind === "claim" ? "ok" : "info";
+  const isParent = entry.author.role === "parent";
+  return {
+    id: `board:${entry.seq}`,
+    at: entry.at,
+    kind: "board",
+    /**
+     * 主 Agent 的作者 id 也归一到父节点（`session:<id>`）。
+     *
+     * 黑板上的主 Agent 有好几种写法：镜像写 `agent:<sessionId>`、board 工具写 scope.id。
+     * 名字早就归一了，id 没有 —— 左栏按 id 查 avatarsById 查不到，退回
+     * avatarForId(agent:xxx)，右栏 Director 卡用的是 avatarForId(session:xxx)，
+     * 同一个 Director 两边两张脸。归一之后头像、选中高亮、点名字跳节点共用一条线。 */
+    authorId: isParent ? parentId : entry.author.id,
+    /* 主 Agent 恒为 Director（seats.ts 定的规矩）：黑板上的旧记录、别的入口写进来的
+       "主 Agent" 或裸会话 id 都是同一个席位。只归一 ID_LIKE 的老写法不够——
+       口语名漏过去就会在流里变成「第二个主 Agent」，看着像两个 agent 各答一遍。
+       子 Agent 的真名原样保留。 */
+    authorName: isParent ? SESSION_SEAT_NAME : entry.author.name,
+    role: entry.author.role,
+    boardKind: entry.kind,
+    text: entry.text,
+    ...(entry.summary ? { summary: entry.summary } : {}),
+    ...(entry.detail ? { detail: entry.detail } : {}),
+    /* 结构化字段优先；旧记录没有，就从散文里回收（拿不准就什么也不给，渲染退回原文）。 */
+    ...(() => {
+      const assign = entry.assign && entry.assign.length > 0 ? entry.assign : recoverAssignFromText(entry.text);
+      return assign.length > 0 ? { assign } : {};
+    })(),
+    tone,
+    ...(entry.refs ? { refs: entry.refs } : {}),
+    ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+  };
+}
+
+const BY_TIME = (left: CollabStreamItem, right: CollabStreamItem): number =>
+  left.at - right.at || (left.id < right.id ? -1 : 1);
+
+/** 同一作者连续 2 分钟内的话并成一组：一个头像 + 多行，避免每行一个气泡。 */
+export function groupStream(
+  items: readonly CollabStreamItem[],
+  gapMs = 120_000,
+): StreamGroup[] {
+  const groups: StreamGroup[] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (last && last.authorId === item.authorId && item.at - last.at <= gapMs) {
+      last.items.push(item);
+      last.at = item.at;
+      continue;
+    }
+    groups.push({
+      key: item.id,
+      authorId: item.authorId,
+      authorName: item.authorName,
+      role: item.role,
+      at: item.at,
+      items: [item],
+    });
+  }
+  return groups;
+}
+
+export interface CollabViewInput {
+  sessionId: string;
+  sessionTitle?: string;
+  subagents: readonly SubagentView[];
+  fleet: readonly HerdrAgentView[];
+  board: readonly BoardEntry[];
+  /** 流里最多留多少条：黑板本身是日志，面板只需要看得见的那一段。 */
+  streamLimit?: number;
+  /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
+  team?: boolean;
+  /**
+   * Host 推送「这个会话有活进程」。主 Agent 不在子 Agent 名单里，光靠
+   * aggregateStatus(children) 永远算不出 working —— 左栏在滚字、右栏还挂着
+   * Idle，两栏就断了联动。这里把主 Agent 的真实活跃态接进来。
+   */
+  parentWorking?: boolean;
+  /**
+   * 主 Agent 的实时活动（Host 采集的工具/思考）。有它才画得出「Director 正在
+   * 跑哪个工具」以及左栏那几行工具；没有就只剩一句汇报。
+   */
+  parentActivity?: {
+    toolCalls?: readonly SubagentToolCallView[];
+    thoughts?: readonly SubagentThoughtView[];
+  } | null;
+}
+
+export function buildView(input: CollabViewInput): CollabView {
+  const { sessionId } = input;
+  const children: CollabAgent[] = [];
+
+  for (const view of input.subagents) {
+    if (view.parentSessionId !== sessionId) continue;
+    const archived = SUBAGENT_TERMINAL.has(view.status);
+    const done = view.toolCalls.filter((call) => call.status !== "running").length;
+    const verified = Boolean(view.verification?.verified);
+    // 被人停掉的子 Agent 没有可校验的产出，但它不是「未通过校验」的证据 ——
+    // 计入 unverified 会让 gate 永久卡死（没有任何接口能删掉已归档的 Agent）。
+    const abandoned = view.status === "cancelled";
+    children.push({
+      id: view.id,
+      name: view.name,
+      seat: "subagent",
+      parentId: `session:${sessionId}`,
+      depth: 1,
+      status: subagentStatus(view),
+      state: archived ? "archived" : "active",
+      task: view.task,
+      startedAt: view.startedAt,
+      endedAt: view.endedAt,
+      progress: toolProgress(view.toolCalls, archived),
+      turns: view.toolCalls.length,
+      verified,
+      unverified: archived && !verified && !abandoned,
+      ...(view.resident ? { resident: true } : {}),
+      ...(view.reclaimed ? { reclaimed: true } : {}),
+      ...(view.error ? { error: view.error } : {}),
+      toolTotal: view.toolCalls.length,
+      toolDone: done,
+      sessionId,
+      avatar: avatarForId(view.id),
+      children: [],
+    });
+  }
+
+  for (const view of input.fleet) {
+    if (view.parentSessionId !== sessionId) continue;
+    const archived = FLEET_TERMINAL.has(view.status);
+    const done = view.toolCalls.filter((call) => call.status !== "running").length;
+    const verified = Boolean(view.verified);
+    const abandoned = view.status === "stopped";
+    children.push({
+      id: view.id,
+      name: view.name,
+      seat: "fleet",
+      parentId: `session:${sessionId}`,
+      depth: 1,
+      status: fleetStatus(view),
+      state: archived ? "archived" : "active",
+      task: view.task,
+      startedAt: view.startedAt,
+      endedAt: view.endedAt ?? view.finishedAt,
+      progress: toolProgress(view.toolCalls, archived),
+      turns: view.turns,
+      verified,
+      unverified: archived && !verified && !abandoned,
+      ...(view.error ? { error: view.error } : {}),
+      toolTotal: view.toolCalls.length,
+      toolDone: done,
+      sessionId,
+      avatar: avatarForId(view.id),
+      children: [],
+    });
+  }
+
+  children.sort((left, right) => left.startedAt - right.startedAt || (left.id < right.id ? -1 : 1));
+
+  /**
+   * 默认席位：设计稿里在场的那几个 worker。它们只是"还没派活的位子"，不制造事实 ——
+   * 计数、流水、gate 全部只认真实子 Agent；同名子 Agent 进场即接管席位卡。
+   *
+   * 上一版把它删了（36210f2 顺手清的，提交说明没提），直接后果是右侧只剩主 Agent +
+   * 真实派生，人以为"默认方案没了"。它不拖首帧：纯内存循环，不读盘不发请求。
+   */
+  const seats: CollabAgent[] = [];
+  if (input.team) {
+    const activeNames = new Set(
+      children.filter((child) => child.state === "active").map((child) => child.name.toLowerCase()),
+    );
+    for (const seat of TEAM_SEATS) {
+      if (activeNames.has(seat.name.toLowerCase())) continue;
+      const id = "seat:" + seat.id;
+      seats.push({
+        id,
+        name: seat.name,
+        seat: "subagent",
+        /* 关键：这是空位不是 Agent。缺了它，招募名额统计与看板的 real 过滤都会
+           把 4 张席位卡当成「4 个在跑的 sub Agent」，按钮永久停在「超阈值」。 */
+        placeholder: true,
+        parentId: `session:${sessionId}`,
+        depth: 1,
+        status: "idle",
+        state: "active",
+        task: seat.task,
+        startedAt: 0,
+        endedAt: null,
+        progress: 0,
+        turns: 0,
+        verified: false,
+        unverified: false,
+        toolTotal: 0,
+        toolDone: 0,
+        sessionId,
+        avatar: avatarForId(id),
+        children: [],
+      });
+    }
+  }
+
+  /**
+   * 交付清单：黑板声明 `task:<id>`，同 ref 的 artifact 视为交付完成。
+   *
+   * 分代：黑板是只追加日志，清单原来永不退场 —— 人开了新一批派活，右栏还挂着
+   * 上一批已完成的行，看起来像"新任务没开始"。Host 在每批派活的入口写一条
+   * `batch:<seq>` 的 task 记录当分界，这里只取**最后一条**分界之后的声明与收口。
+   */
+  let batchStart = 0;
+  for (const entry of input.board) {
+    if (entry.kind !== "task") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("batch:")) batchStart = Math.max(batchStart, entry.seq);
+    }
+  }
+  const declared = new Map<string, string>();
+  for (const entry of input.board) {
+    if (entry.seq <= batchStart) continue;
+    if (entry.kind !== "task") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
+    }
+  }
+  const delivered = new Set<string>();
+  for (const entry of input.board) {
+    if (entry.kind !== "artifact") continue;
+    for (const ref of entry.refs ?? []) {
+      if (ref.startsWith("task:")) delivered.add(ref.slice(5));
+    }
+  }
+  const tasks: CollabTask[] = [...declared].map(([id, label]) => ({
+    id,
+    label,
+    done: delivered.has(id),
+  }));
+
+  const parentId = `session:${sessionId}`;
+  /** 主 Agent 自己的工具与思考：与子 Agent 共用同一条流水与同一套派生规则。 */
+  const parentCalls = input.parentActivity?.toolCalls ?? [];
+  const parent: CollabAgent = {
+    id: parentId,
+    /** 席位名固定，不跟着会话走（见 lib/collab/seats.ts）。会话身份放 sessionLabel。 */
+    name: "Director",
+    sessionLabel: input.sessionTitle?.trim() || sessionId.slice(0, 8),
+    seat: "parent",
+    parentId: null,
+    depth: 0,
+    /* blocked 优先：子 Agent 卡住时，主 Agent 也标阻塞（这也是 gate 的证据）。 */
+    status:
+      children.some((child) => child.status === "blocked")
+        ? "blocked"
+        : input.parentWorking === true || parentCalls.some((call) => call.status === "running")
+          ? "working"
+          : aggregateStatus(children),
+    state: "active",
+    task: "",
+    startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
+    endedAt: null,
+    /*
+     * 有子 Agent 时量的是"通过校验的比例"；没有子 Agent 时退回交付清单比例，
+     * 否则一个人干完全程（就没派过活）的会话，Director 卡片的进度条永远停在 0。
+     */
+    progress: children.length === 0
+      ? (tasks.length === 0 ? 0 : Math.round((tasks.filter((task) => task.done).length / tasks.length) * 100))
+      : Math.round((children.filter((child) => child.state === "archived" && child.verified).length / children.length) * 100),
+    turns: children.length,
+    verified: children.length > 0 && children.every((child) => child.verified),
+    unverified: children.some((child) => child.unverified),
+    toolTotal: children.reduce((sum, child) => sum + child.toolTotal, 0) + parentCalls.length,
+    toolDone:
+      children.reduce((sum, child) => sum + child.toolDone, 0) +
+      parentCalls.filter((call) => call.status !== "running").length,
+    sessionId,
+    avatar: avatarForId(parentId),
+    children: children.map((child) => child.id),
+  };
+  if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
+
+  const agents = [parent, ...children, ...seats];
+  const byId: Record<string, CollabAgent> = {};
+  for (const agent of agents) byId[agent.id] = agent;
+
+  const handoffs: CollabHandoff[] = children.map((child) => ({ from: parentId, to: child.id }));
+
+  const stream: CollabStreamItem[] = [];
+  // 派生记录：谁派的、什么时候派的，进流水而不是只躺在任务流里。
+  for (const agent of children) {
+    stream.push({
+      id: `recruit:${agent.id}`,
+      at: agent.startedAt,
+      kind: "recruit",
+      authorId: parentId,
+      authorName: parent.name,
+      role: "parent",
+      text: agent.name,
+      detail: agent.seat === "fleet" ? "fleet" : "sub",
+      tone: agent.state === "active" ? "running" : "info",
+    });
+  }
+  for (const entry of input.board) stream.push(boardItem(entry, parentId));
+  /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
+  for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
+  for (const call of parentCalls) stream.push(toolItem(parent, call));
+  for (const agent of children) {
+    const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
+    for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
+  }
+  stream.sort(BY_TIME);
+  const limit = input.streamLimit ?? 240;
+  const visible = stream.slice(-limit);
+
+  const archived = children.filter((child) => child.state === "archived");
+  const running = children.filter((child) => child.state === "active");
+  /**
+   * 进 gate 的「未通过校验」只算真跑过活的：空转终局（turns=0，模型回句话就结束）
+   * 没有任何可校验的产出，按它红着 gate 等于把「模型偷懒」记成「交付不合格」。
+   */
+  const unverified = children.filter((child) => child.unverified && child.turns > 0);
+  const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+
+  /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
+  let openQuestions = 0;
+  for (const entry of input.board) {
+    if (entry.kind === "question") openQuestions += 1;
+    else if (entry.kind === "answer" && openQuestions > 0) openQuestions -= 1;
+  }
+
+  /**
+   * 空集不算阻塞：没有子 Agent 时「全部子 Agent 通过校验」是 vacuously true。
+   * 之前的写法要求 children.length > 0，导致空板 + 刚打开面板时 gate 永远红着，
+   * 让人误以为有东西卡住。真要卡，应该由 deliver / quiet 这些有实体的条件来卡。
+   */
+  /**
+   * 只看「已归档但没通过校验」的子 Agent（unverified 已排除 cancelled / stopped，
+   * 也只在 archived 时才计）。原先多了一个 `archived === children.length`：那要求
+   * 每一个子 Agent 都进终态，只要有一个在跑 gate 就红 —— 可条件是「全部子 Agent
+   * 通过校验」，在跑的那个既没通过也没失败，不该算阻塞证据。
+   */
+  const verifyPass = unverified.length === 0;
+  const conditions: CollabGateCondition[] = [
+    {
+      id: "verify",
+      pass: verifyPass,
+      value: `${children.filter((child) => child.verified).length}/${children.length}`,
+    },
+    { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
+    { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
+    { id: "idle", pass: running.length === 0, value: String(running.length) },
+  ];
+  const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
+
+  /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
+  const capByKey = new Map<string, CollabCap>();
+  for (const entry of input.board) {
+    if (entry.kind !== "grant") continue;
+    const refs = entry.refs ?? [];
+    const revoked = refs.includes("revoke");
+    for (const ref of refs) {
+      const parts = ref.split(":");
+      if (parts[0] !== "cap" || parts.length < 4) continue;
+      const kind = parts[2];
+      if (kind !== "skill" && kind !== "mcp") continue;
+      const id = parts.slice(3).join(":");
+      const key = `${parts[1]}|${kind}|${id}`;
+      capByKey.set(key, {
+        agentId: parts[1]!,
+        kind,
+        id,
+        label: entry.text || id,
+        granted: !revoked,
+      });
+    }
+  }
+  const caps: Record<string, CollabCap[]> = {};
+  for (const cap of capByKey.values()) {
+    (caps[cap.agentId] = caps[cap.agentId] ?? []).push(cap);
+  }
+
+  return {
+    tasks,
+    caps,
+    agents,
+    byId,
+    stream: visible,
+    groups: groupStream(visible),
+    handoffs,
+    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    stats: {
+      files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
+      openQuestions,
+      failedTools: stream.filter((item) => item.kind === "tool" && item.tone === "fail").length,
+    },
+    counts: {
+      total: children.length,
+      active: running.length,
+      archived: archived.length,
+      working: children.filter((child) => child.status === "working").length,
+      blocked: children.filter((child) => child.status === "blocked").length,
+      unverified: unverified.length,
+    },
+  };
+}

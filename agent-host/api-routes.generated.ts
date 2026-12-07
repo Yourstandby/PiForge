@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：79
+ * 路由数量：86
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -28,6 +28,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     load: () => import("../app/api/agent/[id]/intervene/route.ts"),
   },
   {
+    pattern: "/api/agent/[id]/warm",
+    segments: ["agent","[id]","warm"],
+    load: () => import("../app/api/agent/[id]/warm/route.ts"),
+  },
+  {
     pattern: "/api/auth/api-key/[provider]",
     segments: ["auth","api-key","[provider]"],
     load: () => import("../app/api/auth/api-key/[provider]/route.ts"),
@@ -53,6 +58,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     load: () => import("../app/api/sessions/[id]/branches/route.ts"),
   },
   {
+    pattern: "/api/sessions/[id]/checkpoints",
+    segments: ["sessions","[id]","checkpoints"],
+    load: () => import("../app/api/sessions/[id]/checkpoints/route.ts"),
+  },
+  {
     pattern: "/api/sessions/[id]/clone",
     segments: ["sessions","[id]","clone"],
     load: () => import("../app/api/sessions/[id]/clone/route.ts"),
@@ -73,6 +83,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     load: () => import("../app/api/agent/new/route.ts"),
   },
   {
+    pattern: "/api/agents/events",
+    segments: ["agents","events"],
+    load: () => import("../app/api/agents/events/route.ts"),
+  },
+  {
     pattern: "/api/auth/all-providers",
     segments: ["auth","all-providers"],
     load: () => import("../app/api/auth/all-providers/route.ts"),
@@ -81,6 +96,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/auth/providers",
     segments: ["auth","providers"],
     load: () => import("../app/api/auth/providers/route.ts"),
+  },
+  {
+    pattern: "/api/board/events",
+    segments: ["board","events"],
+    load: () => import("../app/api/board/events/route.ts"),
   },
   {
     pattern: "/api/browser/bridge",
@@ -126,6 +146,16 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/git/status",
     segments: ["git","status"],
     load: () => import("../app/api/git/status/route.ts"),
+  },
+  {
+    pattern: "/api/loop/decide",
+    segments: ["loop","decide"],
+    load: () => import("../app/api/loop/decide/route.ts"),
+  },
+  {
+    pattern: "/api/loop/status",
+    segments: ["loop","status"],
+    load: () => import("../app/api/loop/status/route.ts"),
   },
   {
     pattern: "/api/mcp/auth",
@@ -196,6 +226,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/search/sessions",
     segments: ["search","sessions"],
     load: () => import("../app/api/search/sessions/route.ts"),
+  },
+  {
+    pattern: "/api/session/reserve",
+    segments: ["session","reserve"],
+    load: () => import("../app/api/session/reserve/route.ts"),
   },
   {
     pattern: "/api/skills/install",

@@ -47,6 +47,60 @@ test("GET /api/subagents proxies the host list", async () => {
   }
 });
 
+/**
+ * 钉住保留：开关必须真的打到 Host —— 它是"这条记录能不能被回收"的唯一依据，
+ * 只在界面翻转的话，人以为钉住了，后台照样把明细收干净。
+ */
+test("POST /api/subagents pins and unpins a child", async () => {
+  const stub = stubClient(() => ({ ok: true }));
+  try {
+    const pin = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resident", id: "subagent-1", resident: true }),
+      }),
+    );
+    assert.equal(pin.status, 200);
+    assert.equal(stub.calls[0]?.method, "subagents.resident");
+    assert.deepEqual(stub.calls[0]?.params, { id: "subagent-1", resident: true });
+
+    /* 缺 resident 字段 = 钉住（开关只发它要变成的那一侧，不该被理解成"取消"）。 */
+    const implicit = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resident", id: "subagent-2" }),
+      }),
+    );
+    assert.equal(implicit.status, 200);
+    assert.equal(stub.calls[1]?.params.resident, true);
+
+    const unpin = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resident", id: "subagent-1", resident: false }),
+      }),
+    );
+    assert.equal(unpin.status, 200);
+    assert.equal(stub.calls[2]?.params.resident, false);
+
+    /* 缺 id 要拦在前头，别把 undefined 透给 Host。 */
+    const missing = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resident" }),
+      }),
+    );
+    assert.equal(missing.status, 400);
+    assert.equal(stub.calls.length, 3);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("POST /api/subagents stops a child and validates input", async () => {
   const stub = stubClient(() => ({ ok: true }));
   try {
@@ -79,6 +133,34 @@ test("POST /api/subagents stops a child and validates input", async () => {
       }),
     );
     assert.equal(missingId.status, 400);
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("POST /api/subagents spawns a child from the panel", async () => {
+  const stub = stubClient(() => ({ started: true }));
+  try {
+    const res = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "spawn", sessionId: "s1", cwd: "/repo", name: "perf", task: "measure" }),
+      }),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(stub.calls[0]?.method, "subagents.spawn");
+    assert.deepEqual(stub.calls[0]?.params, { sessionId: "s1", cwd: "/repo", name: "perf", task: "measure" });
+
+    const missing = await POST(
+      new Request("http://localhost/api/subagents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "spawn", sessionId: "s1" }),
+      }),
+    );
+    assert.equal(missing.status, 400);
     assert.equal(stub.calls.length, 1);
   } finally {
     stub.restore();

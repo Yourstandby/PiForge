@@ -19,6 +19,11 @@ import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeSync } from "
 import { dirname, join } from "node:path";
 import {
   BOARD_KINDS,
+  BOARD_MAX_ASSIGN,
+  BOARD_MAX_ASSIGN_FILES,
+  BOARD_MAX_ASSIGN_SEAT_CHARS,
+  BOARD_MAX_ASSIGN_TASK_CHARS,
+  BOARD_MAX_ATTACHMENTS,
   BOARD_MAX_AUTHOR_ID_CHARS,
   BOARD_MAX_AUTHOR_NAME_CHARS,
   BOARD_MAX_ENTRIES,
@@ -26,8 +31,11 @@ import {
   BOARD_MAX_REF_CHARS,
   BOARD_MAX_REFS,
   BOARD_MAX_TEXT_CHARS,
+  BOARD_MAX_SUMMARY_CHARS,
   BOARD_MAX_WAIT_MS,
   BOARD_ROLES,
+  type BoardAssignment,
+  type BoardAttachment,
   type BoardAuthor,
   type BoardEntry,
   type BoardKind,
@@ -46,7 +54,15 @@ export interface BoardPostInput {
   author: BoardAuthor;
   kind: BoardKind;
   text: string;
+  /** 一句话汇报（≤BOARD_MAX_SUMMARY_CHARS）。缺省时读者从 text 里截。 */
+  summary?: string;
+  /** 全文：抽屉里展开看。缺省时 text 就是全文。 */
+  detail?: string;
   refs?: string[];
+  /** 人贴进来���图片/文件（只存路径，不存内容）。 */
+  attachments?: unknown;
+  /** 派活明细：谁做什么。缺省不带 —— 叙事记录不需要它。 */
+  assign?: unknown;
 }
 
 export type BoardListener = (entry: BoardEntry) => void;
@@ -73,13 +89,32 @@ function safeFileName(sessionId: string): string {
   return cleaned;
 }
 
-function sanitizeText(raw: unknown): string {
+function sanitizeText(raw: unknown, label = "text"): string {
   const text = typeof raw === "string" ? raw.trim() : "";
-  if (!text) throw new BoardError("text is required");
+  if (!text) {
+    /* detail 是可选的：没写就是没有全文，不该当成"缺 text"报错。 */
+    if (label !== "text") return "";
+    throw new BoardError("text is required");
+  }
   if (text.length > BOARD_MAX_TEXT_CHARS) {
-    throw new BoardError(`text must be at most ${BOARD_MAX_TEXT_CHARS} characters`);
+    throw new BoardError(`${label} must be at most ${BOARD_MAX_TEXT_CHARS} characters`);
   }
   return text;
+}
+
+/**
+ * 一句话汇报：写方（模型）负责提炼，这里只挡长度和编码。
+ * 超长不静默截断 —— 截出来的半句话比没有更糟，让它显式失败，写方重写。
+ */
+function sanitizeSummary(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  const summary = typeof raw === "string" ? raw.trim() : "";
+  if (!summary) return "";
+  assertDecodable("summary", summary);
+  if (summary.length > BOARD_MAX_SUMMARY_CHARS) {
+    throw new BoardError(`summary must be at most ${BOARD_MAX_SUMMARY_CHARS} characters`);
+  }
+  return summary;
 }
 
 function sanitizeAuthor(raw: unknown): BoardAuthor {
@@ -115,12 +150,89 @@ function sanitizeRefs(raw: unknown): string[] | undefined {
   return refs.length > 0 ? refs : undefined;
 }
 
+/**
+ * 派活明细。刻意严格：seat/task 缺一不可，任何一条不合法就整条记录报错 ——
+ * 半截分配比没有分配更糟（读者会以为那是全部）。
+ */
+/**
+ * 附件校验：只接受 {kind, path, name, size} 四个字段，路径必须有界且不许跳出仓库，
+ * 数量上限 BOARD_MAX_ATTACHMENTS。图片与文件走同一套 —— 渲染差异在 UI 侧。
+ */
+function sanitizeAttachments(raw: unknown): BoardAttachment[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new BoardError("attachments must be an array");
+  if (raw.length === 0) return undefined;
+  if (raw.length > BOARD_MAX_ATTACHMENTS) {
+    throw new BoardError("attachments must be at most " + BOARD_MAX_ATTACHMENTS);
+  }
+  const out: BoardAttachment[] = [];
+  for (const item of raw) {
+    const record = item as Record<string, unknown> | null;
+    const path = typeof record?.path === "string" ? record.path.trim() : "";
+    if (!path) throw new BoardError("attachment.path is required");
+    if (path.includes("..")) throw new BoardError("attachment.path must stay inside the workspace");
+    const kind = record?.kind === "image" ? "image" : "file";
+    const name = typeof record?.name === "string" && record.name.trim() ? record.name.trim().slice(0, 200) : path.split(/[\\/]/).pop() ?? path;
+    const size = typeof record?.size === "number" && Number.isFinite(record.size) ? Math.max(0, Math.floor(record.size)) : undefined;
+    out.push({ kind, path: path.slice(0, 500), name, ...(size === undefined ? {} : { size }) });
+  }
+  return out;
+}
+
+function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new BoardError("assign must be an array");
+  if (raw.length === 0) return undefined;
+  if (raw.length > BOARD_MAX_ASSIGN) {
+    throw new BoardError(`assign must be at most ${BOARD_MAX_ASSIGN} items`);
+  }
+  const items = raw.map((item, index) => {
+    if (!isRecord(item)) throw new BoardError(`assign[${index}] must be an object`);
+    const seat = typeof item.seat === "string" ? item.seat.trim() : "";
+    const task = typeof item.task === "string" ? item.task.trim() : "";
+    if (!seat) throw new BoardError(`assign[${index}].seat is required`);
+    if (!task) throw new BoardError(`assign[${index}].task is required`);
+    if (seat.length > BOARD_MAX_ASSIGN_SEAT_CHARS) {
+      throw new BoardError(`assign[${index}].seat must be at most ${BOARD_MAX_ASSIGN_SEAT_CHARS} characters`);
+    }
+    if (task.length > BOARD_MAX_ASSIGN_TASK_CHARS) {
+      throw new BoardError(`assign[${index}].task must be at most ${BOARD_MAX_ASSIGN_TASK_CHARS} characters`);
+    }
+    const files = Array.isArray(item.files)
+      ? item.files
+          .filter((file): file is string => typeof file === "string")
+          .map((file) => file.trim())
+          .filter(Boolean)
+          .slice(0, BOARD_MAX_ASSIGN_FILES)
+      : [];
+    return { seat, task, ...(files.length > 0 ? { files } : {}) } satisfies BoardAssignment;
+  });
+  return items;
+}
+
 function sanitizeKind(raw: unknown): BoardKind {
   const kind = String(raw);
   if (!(BOARD_KINDS as readonly string[]).includes(kind)) {
     throw new BoardError(`kind must be one of ${BOARD_KINDS.join(", ")}`);
   }
   return kind as BoardKind;
+}
+
+/** 回放时的宽容解析：形状不对的分配当没有 —— 半张卡片比没有卡片更误导人。 */
+function readAssign(raw: unknown): BoardAssignment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items: BoardAssignment[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const seat = typeof item.seat === "string" ? item.seat.trim() : "";
+    const task = typeof item.task === "string" ? item.task.trim() : "";
+    if (!seat || !task) continue;
+    const files = Array.isArray(item.files)
+      ? item.files.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+      : [];
+    items.push({ seat, task, ...(files.length > 0 ? { files } : {}) });
+  }
+  return items.length > 0 ? items : undefined;
 }
 
 /** 反序列化不做长度校验：写入口已经校验过，重放时再校验一遍纯属白花时间。 */
@@ -141,6 +253,7 @@ function parseLine(line: string): BoardEntry | null {
     const refs = Array.isArray(parsed.refs)
       ? (parsed.refs.filter((item) => typeof item === "string") as string[])
       : undefined;
+    const assign = readAssign(parsed.assign);
     return {
       seq,
       at: typeof parsed.at === "number" ? parsed.at : 0,
@@ -154,6 +267,7 @@ function parseLine(line: string): BoardEntry | null {
       kind: kind as BoardKind,
       text,
       ...(refs && refs.length > 0 ? { refs } : {}),
+      ...(assign ? { assign } : {}),
     };
   } catch {
     // 半截写入 / 被外部改坏的单行：跳过，不能连累整块黑板。
@@ -200,8 +314,24 @@ export class CollabBoard {
     const author = sanitizeAuthor(input.author);
     const kind = sanitizeKind(input.kind);
     const text = sanitizeText(input.text);
+    assertDecodable("text", text);
+    const summary = sanitizeSummary(input.summary);
+    const detail = sanitizeText(input.detail, "detail");
     const refs = sanitizeRefs(input.refs);
-    const entry: BoardEntry = { seq: this.nextSeq++, at: Date.now(), author, kind, text, refs };
+    const attachments = sanitizeAttachments(input.attachments);
+    const assign = sanitizeAssign(input.assign);
+    const entry: BoardEntry = {
+      seq: this.nextSeq++,
+      at: Date.now(),
+      author,
+      kind,
+      text,
+      ...(summary ? { summary } : {}),
+      ...(detail ? { detail } : {}),
+      refs,
+      ...(attachments ? { attachments } : {}),
+      ...(assign ? { assign } : {}),
+    };
     let line = "";
     try {
       line = `${JSON.stringify(entry)}\n`;
@@ -436,6 +566,29 @@ function closeAllBoards(): void {
 }
 
 /** `<agentDir>/collab/<sessionId>.jsonl` */
+/**
+ * U+FFFD（�）是「字节按 UTF-8 解码失败」留下的化石。
+ *
+ * 最常见的一种：汉字先被按 GBK(cp936) 编码成字节，再被当 UTF-8 解码 ——
+ * 一个汉字两字节全非法，于是变成两个 U+FFFD，ASCII 却完好无损
+ * （聊天记录里看到的就是「◆◆◆◆3d◆◆」这种半截可读的乱码）。这是**不可逆**的：
+ * 原始字节已经丢了，任何"修复"都只能靠同一内容的干净副本。
+ *
+ * 所以闸门放在写入侧，黑板里永不出现 U+FFFD。读侧的老数据用
+ * `node scripts/board-encoding.mjs scan|repair|drop` 处理。
+ */
+const REPLACEMENT_CHAR = "\uFFFD";
+
+function assertDecodable(label: string, value: string): void {
+  const bad = value.split(REPLACEMENT_CHAR).length - 1;
+  if (bad === 0) return;
+  throw new BoardError(
+    `${label} contains ${bad} U+FFFD (undecodable byte): the payload was decoded with the wrong charset ` +
+      "(UTF-8 text read as/after GBK, or a non-UTF-8 child-process stdout). " +
+      "Re-send it as UTF-8 — U+FFFD cannot be repaired afterwards.",
+  );
+}
+
 export function collabBoardPath(agentDir: string, sessionId: string): string {
   const root = rootOverride ?? join(agentDir, "collab");
   return join(root, `${safeFileName(sessionId)}.jsonl`);

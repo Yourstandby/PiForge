@@ -532,6 +532,9 @@ export async function spawnOrchestratorTask(
       parentSessionId: record.view.parentSessionId,
       parentTaskId: record.view.parentTaskId,
       allowBash: record.view.allowBash,
+      ...(input.contextBudgetTokens && input.contextBudgetTokens > 0
+        ? { contextBudgetTokens: input.contextBudgetTokens }
+        : {}),
       board: {
         sessionId: record.view.parentSessionId,
         author: { id, name: record.view.name, role: "worker" },

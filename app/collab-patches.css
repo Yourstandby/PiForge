@@ -1,0 +1,381 @@
+/* 协作工作台：实现侧对设计稿的**唯一**补丁层。
+ *
+ * 来源与边界：
+ *   - 视觉/排版的事实标准是 app/collab-design.css（由 scripts/port-design-css.mjs
+ *     从 PiForge_UI/App.jsx 原样搬出，不要手改）。本文件只放设计稿没写、或者
+ *     设计稿写了但实现必须偏离的样式。
+ *   - 由 scripts/migrate-collab-patches.mjs 一次性从 app/globals.css 迁出
+ *     （那是设计稿的旧快照，双份定义导致「改了设计稿不生效」）。之后手改这里。
+ *   - 每条规则把 .pf-collab 写成 .pf-collab.pf-collab：双类提一级权重，稳定压过
+ *     设计稿里的同选择器（设计稿有 .note .msg-text 这种 3 类选择器，单类补丁压不住）。
+ *   - 新增补丁必须同步登记到下方 DEVIATIONS 表，scripts/audit-collab-css.mjs
+ *     会在测试里校验「补丁里的每条规则都有登记」。
+ *
+ * DEVIATIONS（偏离设计稿的清单，改之前先读理由）
+ *   - .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px) }  // 设计稿: minmax(0, 55fr) minmax(0, 45fr)
+ *   - .pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr) }  // 设计稿: 26px minmax(0, 1fr)
+ *   - .pf-collab .msg { gap: 10px }  // 设计稿: 8px
+ *   - .pf-collab .msg { padding: 10px 8px 12px }  // 设计稿: 8px 6px 9px
+ *   - .pf-collab .msg { margin: 0 -8px }  // 设计稿: 0 -6px
+ *   - .pf-collab .msg-time { font: 10px/1 "JetBrains Mono", monospace }  // 设计稿: 9px/1 "JetBrains Mono", monospace
+ *   - .pf-collab .msg-text { font-size: 13px }  // 设计稿: 12.6px
+ *   - .pf-collab .msg-text { line-height: 1.6 }  // 设计稿: 1.68（行距收一点、段距拉开，否则长回答是一堵字墙）
+ *   - .pf-collab .rcruit { border: 1px solid var(--accent-line) }  // 设计稿: 1px solid #DDE1FB
+ *   - .pf-collab .node { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto }  // 设计稿: auto minmax(0, 1fr) auto
+ *   - .pf-collab .node { gap: 1px 9px }  // 设计稿: 2px 9px
+ *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
+ *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
+ *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
+ */
+
+/* 注：设计稿的 .workspace-root 是 portal 到 body 的窗口根。协作页没有 portal，
+   这条永远不命中，已移除；令牌挂在 .pf-collab 本身，两层树都吃得到。 */
+
+/* ===== 协作工作台：设计稿 CSS 原文（.pf-collab 前缀作用域）===== */
+.pf-collab.pf-collab *, .pf-collab.pf-collab *::before, .pf-collab.pf-collab *::after { box-sizing: border-box; }
+.pf-collab.pf-collab html, .pf-collab.pf-collab body, .pf-collab.pf-collab #root { height: 100%; margin: 0; }
+/* 设计稿的根是 body；我们的根是 div.pf-collab，所以这条必须同时命中自身，
+   否则 font-family / font-size / line-height 全部丢失，正文按外层字体渲染 ——
+   看起来「像」但字形、字重、行距都不是设计稿那一套。 */
+.pf-collab.pf-collab, .pf-collab.pf-collab body { background: var(--bg); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+/* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
+   只有 .pf-collab 这一层在两条链路里都一定存在。 */
+.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
+.pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
+/* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
+/* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
+   同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
+.pf-collab.pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 8px 12px; margin: 0 -8px; position: relative; }
+/* 不画时间轴竖线：用户明确不要。设计稿里没有这条线，补丁曾按「轨道线」补过一版
+   （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
+   视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
+.pf-collab.pf-collab .msg:hover { background: #FBFBFC; }
+/* 正文不再有 ch 宽度上限：宽度跟着栏走，窗口一变就重排（原来 66ch 钉死了行宽，
+   拖窗口只有留白在变、文字不换行）。 */ 
+.pf-collab.pf-collab .msg-body { grid-column: 2; }
+/* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
+.pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 0; }
+.pf-collab.pf-collab .msg[data-group="cont"] .msg-head { display: none; }
+.pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { margin-top: 0; }
+/* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
+   9px 的 var(--ink-mono) 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
+.pf-collab.pf-collab .msg-time { font: 10px/1 "JetBrains Mono", monospace; opacity: .4; transition: opacity .15s ease; }
+.pf-collab.pf-collab .msg:hover .msg-time, .pf-collab.pf-collab .msg:focus-within .msg-time { opacity: 1; }
+/* 派活卡片：一条记录里谁做什么。席位用等宽小标，文件集靠右且不换行挤到正文上。 */
+.pf-collab.pf-collab .assign { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pf-collab.pf-collab .assign-row { display: flex; align-items: baseline; gap: 7px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.pf-collab.pf-collab .assign-seat { flex: none; font: 9.5px/1.4 "JetBrains Mono", monospace; color: var(--info-ink); background: var(--info-bg); border-radius: 4px; padding: 2px 5px; }
+.pf-collab.pf-collab .assign-task { font-size: 11.5px; color: var(--ink-2); }
+.pf-collab.pf-collab .assign-files { margin-left: auto; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+/* 12.6px / 1.68 在 770px 宽的栏里一行五十多个汉字，眼睛回不到下一行起点的位置。
+   13.2px / 1.75 + 内容列 66ch 把行长压到三十来字。 */
+/* 字号/行高改由文件末尾的正文排版段统一给出（13px/1.6 + 段距）。 */
+/* 一行摘要：看板要能一眼扫完一屏，这一行只说「这条讲什么」。
+   中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
+   不设这两条它就整行顶出去，连版心一起被撑破。 */
+.pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .note, .pf-collab.pf-collab .msg-text, .pf-collab.pf-collab .record-text, .pf-collab.pf-collab .node-log { overflow-wrap: anywhere; word-break: break-word; }
+/* 代码块优先保住缩进，只在实在放不下时才折。 */
+.pf-collab.pf-collab .code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pf-collab.pf-collab .msg-text + .msg-text { margin-top: 9px; }
+/* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
+.pf-collab.pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
+/* 附件脚注：一排 chip，标签与值分开；点不动但能 hover 出全路径。 */
+.pf-collab.pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563; background: var(--sunken); border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
+/* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
+.pf-collab.pf-collab [data-clipped="true"] .markdown-body { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+/* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
+.pf-collab.pf-collab .seg-count { margin-left: 4px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 2px 4px; }
+/* 面板里的正文沿用主对话的 14px/1.68，只把边距收紧一点（列更窄）。 */
+.pf-collab.pf-collab .note .markdown-body, .pf-collab.pf-collab .msg-text .markdown-body { font-size: 13px; line-height: 1.7; color: inherit; }
+.pf-collab.pf-collab .note .markdown-body pre, .pf-collab.pf-collab .msg-text .markdown-body pre { margin: 6px 0; }
+/* 主对话的段落间留白（14px）在 420px 宽的栏里会碎成一条条，段距收到 6px。 */
+.pf-collab.pf-collab .note .markdown-body p, .pf-collab.pf-collab .msg-text .markdown-body p { margin: 6px 0; }
+/* 面板里的标题只当分隔用：比正文大一号就够，别按文章的 1.6em 铺开。 */
+.pf-collab.pf-collab .note .markdown-body h1, .pf-collab.pf-collab .note .markdown-body h2, .pf-collab.pf-collab .note .markdown-body h3, .pf-collab.pf-collab .msg-text .markdown-body h1, .pf-collab.pf-collab .msg-text .markdown-body h2, .pf-collab.pf-collab .msg-text .markdown-body h3 { font-size: 12.5px; font-weight: 600; line-height: 1.5; margin: 10px 0 4px; letter-spacing: -.01em; color: var(--ink); }
+.pf-collab.pf-collab .note .markdown-body ul, .pf-collab.pf-collab .note .markdown-body ol, .pf-collab.pf-collab .msg-text .markdown-body ul, .pf-collab.pf-collab .msg-text .markdown-body ol { margin: 5px 0; padding-left: 18px; }
+.pf-collab.pf-collab .note .markdown-body > :first-child, .pf-collab.pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
+/* recruit decision card */
+.pf-collab.pf-collab .rcruit { border: 1px solid var(--accent-line); }
+.pf-collab.pf-collab .board-body { overflow-x: hidden; }
+/* 边标签平时让位给卡片；只有卡住的那条支线自己冒出来，标橙 —— 一眼看见谁被挡住。 */
+.pf-collab.pf-collab .kids .slot[data-state="blocked"] .tap-label { display: block; opacity: 1; color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border); }
+.pf-collab.pf-collab .slot[data-state="blocked"] .tick { border-color: #E5A96B; }
+/* node card */
+.pf-collab.pf-collab .node { max-width: 100%; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; overflow: hidden; gap: 1px 9px; padding: calc(var(--d) * 5px) calc(var(--d) * 8px); }
+.pf-collab.pf-collab .node-av { min-width: 0; max-width: 100%; }
+.pf-collab.pf-collab .node-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .node-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---------- drawer ----------
+   抽屉不再盖住面板：面板自己让出这一列宽度，节点卡不会被压到抽屉底下
+   （:has 支持面够开，Electron 里跑的是 Chromium 120+）。 */
+/* 抽屉是覆盖式的（设计稿 .drawer + .dr-scrim）：面板不缩、不挤压。
+   上一版自创过给板面留一列宽度的 padding 让位，右栏只有 360–560px 宽，内容被压成
+   一条竖缝、卡片互相叠 —— 与设计稿不一致，已整条删除（design-css.test 有守卫）。 */
+/* The illustration img sits at z-index 1 so the tinted ground stays behind the
+   figure; without this the badge would be unhittable. */
+.pf-collab.pf-collab .dr-av-btn { z-index: 2; }
+/* 抽屉里的全文：设计稿的"看详细"落点，别让它顶开整块布局。 */
+.pf-collab.pf-collab .dr-detail { margin-top: 6px; padding-right: 2px; max-height: 42vh; overflow-y: auto; scrollbar-width: thin; }
+.pf-collab.pf-collab .dr-detail .markdown-body { font-size: 12px; line-height: 1.7; color: var(--ink-2); }
+/* ---------- gate: the lane's explicit terminus ----------
+   Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
+   地方去，也不该在内容少的时候飘在中间、底下空出一片。 */
+.pf-collab.pf-collab .gate-slot { position: sticky; bottom: 0; z-index: 1; }
+/* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
+   ring: same size, no fill, so done and in-progress never look alike. */
+.pf-collab.pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface); }
+.dr-task { display: flex; align-items: center; gap: 7px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+/* ---------- perf：面板重挂载的离屏开销 ----------
+   * 设计稿原文之外唯一新增的一条：长消息流里离屏的 .msg 跳过布局与绘制。
+ * content-visibility: auto 不改变排版结果，只在滚动到附近时才计算，
+ * 打开协作面板时不需要为 400 条历史各算一次布局。 */
+.pf-collab.pf-collab .stream .msg { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+/* 工具参数单行截断：设计稿 .tool 是一行 name + args + result，args 不换行。 */
+.pf-collab.pf-collab .tool-args { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 工具组折叠头：沿用 .tool 的形状，只补可点击语义。 */
+.pf-collab.pf-collab .tool-toggle { cursor: pointer; }
+.pf-collab.pf-collab .tool-toggle:hover { border-color: var(--border-2); }
+.pf-collab.pf-collab .tool-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 设计稿的 .msg-text 是段落，但没写 white-space：正文里的换行得留住，
+   否则 4 行段落又被压回一行。note 是语气块，颜色要继承、别被 --ink-2 压掉。 */
+.pf-collab.pf-collab .msg-text { white-space: pre-wrap; }
+.pf-collab.pf-collab .note > .msg-text { color: inherit; font-size: inherit; line-height: inherit; margin: 0; }
+
+@media (min-width: 1440px) {
+  .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px); }
+  /* 正文不再钉 ch 宽度：钉死之后窗口怎么拖都是同一个行宽，看着就是「文字不跟着换行」。
+     现在正文只吃栏宽（左右各 8px 内边距），拖窗口立刻重排；行长的护栏交给分栏比例本身
+     （左栏 1fr、右栏最多 560px）。 */
+  .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .stream .msg, .pf-collab.pf-collab .composer-box { max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-time { transition: none; }
+}
+
+@media (max-width: 820px) {
+  /* 单列堆叠时抽屉就是整屏详情页（与设计稿的 820px 断点一致）。 */
+  .pf-collab.pf-collab .drawer { width: 100%; }
+}
+
+/* 正文折叠：只切显示高度，全文留在 DOM 里 —— 复制、Ctrl+F、读屏都能拿到未显示的部分。
+   两份 .pf-collab 是补丁文件的既有写法：要压过设计稿的 3 类选择器。 */
+.pf-collab.pf-collab .msg-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+
+
+/* 详情按钮：幽灵样式，落在卡片底部操作区右对齐，脱离正文流。
+   不压在文字上就不用测末字宽度，也不必有渐隐遮罩——布局和排版互不干扰。 */
+.pf-collab.pf-collab .msg-clip {
+  padding-bottom: 8px;
+}
+
+.pf-collab.pf-collab .msg-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.pf-collab.pf-collab .msg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  /* 高度跟正文行高持平：字号 12 + 行高 1.4 + 上下各 2px 内边距 + 1px 边框 ≈ 21px。 */
+  padding: 2px 6px;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+  background: transparent;
+  color: #666;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.pf-collab.pf-collab .msg-badge:hover {
+  border-color: #999;
+  background: #f5f5f5;
+  color: #333;
+}
+
+.pf-collab.pf-collab .msg-badge:active {
+  background: #ededed;
+}
+
+.pf-collab.pf-collab .msg-badge:focus-visible {
+  outline: 2px solid #999;
+  outline-offset: 2px;
+}
+
+.pf-collab.pf-collab .msg-badge-caret {
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+/* 展开的瞬间给正文一点落位感：只在这一步播，来回切也不会抖动布局。 */
+@keyframes pf-msg-open {
+  from {
+    opacity: 0.65;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.pf-collab.pf-collab .msg-text.is-open {
+  animation: pf-msg-open 0.18s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-badge {
+    transition: none;
+  }
+
+  .pf-collab.pf-collab .msg-text.is-open {
+    animation: none;
+  }
+}
+
+/* 思考卡：与 .tool 同一行气质，但可折叠 —— 默认只占一行，点开才展开推理原文。
+   （提权到 .pf-collab.pf-collab，见文件头铁律第 3 条；--line 从未定义，改 --border。） */
+.pf-collab.pf-collab .tool.think { display: block; }
+.pf-collab.pf-collab .tool.think > .think-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  opacity: 0.82;
+}
+.pf-collab.pf-collab .tool.think > .think-head::-webkit-details-marker { display: none; }
+.pf-collab.pf-collab .tool.think[open] > .think-head { opacity: 1; }
+.pf-collab.pf-collab .tool.think .think-body {
+  margin: 4px 0 0 14px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  font: 10.5px/1.6 "JetBrains Mono", monospace;
+  color: var(--ink-sub);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
+
+
+
+/* 协作对话框的附件/* 协作对话框的附件：贴图/拖文件后先落盘（.pi/collab-attachments），只把路径交给黑板。 */
+.pf-collab.pf-collab .composer-box textarea[data-dropping="true"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.pf-collab.pf-collab .attach-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
+.pf-collab.pf-collab .attach-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 220px;
+  padding: 2px 6px; border-radius: 4px; background: var(--surface-2, #F3F4F6);
+  font: 10px/1.4 "JetBrains Mono", monospace; color: var(--ink-sub);
+}
+/* 落地失败：红底红字占满一行 —— 贴图失败必须一眼看见原因，不能再是「闪一下什么都没有」。 */
+.pf-collab.pf-collab .attach-chip[data-kind="error"] {
+  max-width: 100%; background: #FEF3F2; color: #B42318; border: 1px solid #FDA29B;
+  white-space: normal; word-break: break-word;
+}
+.pf-collab.pf-collab .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
+.pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
+.pf-collab.pf-collab .attachment-file { font: 10px/1.4 "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; }
+
+/* ── 正文排版重排 ─────────────────────────────────────────────────────────────
+   问题：13.2px/1.75 + pre-wrap 把长回答压成一整块，段间距（9px）比行距小，
+   读起来是一堵字墙。这里按「行距收一点、段距拉开、行宽封顶、标识符等宽」重排。
+   DEVIATIONS 已登记：.msg-text 字号/行高偏离设计稿。 */
+/* 不再给正文上 max-width: 68ch —— 那会把行宽钉死，拖窗口只有两侧留白在变，
+   文字永远按同一个宽度断行（「文字不随画面改变而换行」就是这个）。现在正文宽度
+   跟着栏走，窗口/面板一变立刻重排。 */
+.pf-collab.pf-collab .msg-text {
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: .01em;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+/* 段落：段距 1.15 倍行高，段内不再额外留白。 */
+.pf-collab.pf-collab .msg-text .msg-para { margin: 0; }
+.pf-collab.pf-collab .msg-text .msg-para + .msg-para { margin-top: 11px; }
+/* 行首是 - / * / 数字的段落当作清单项：缩进 + 悬挂，不抢段距。 */
+.pf-collab.pf-collab .msg-text .msg-para:not(:first-child) { margin-top: 6px; }
+/* 折叠：3 行，超出才出详情徽章。 */
+.pf-collab.pf-collab .msg-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+/* 标识符、数字、代码：等宽 + 淡底，中英混排时字重不跳。 */
+.pf-collab.pf-collab .msg-text code,
+.pf-collab.pf-collab .msg-text kbd,
+.pf-collab.pf-collab .note code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: .94em;
+  padding: 0 .22em;
+  border-radius: 3px;
+  background: rgba(17, 24, 39, .05);
+}
+/* 元信息（作者/角色/时间）压成脚手架层级，不与正文争注意力。 */
+.pf-collab.pf-collab .msg-head { font-size: 10px; }
+.pf-collab.pf-collab .msg-body .msg-blocks { gap: 10px; }
+/* 列表与标题：留白大于行距，层级才看得出。 */
+.pf-collab.pf-collab .msg-text ul,
+.pf-collab.pf-collab .msg-text ol { margin: 8px 0; padding-left: 20px; }
+.pf-collab.pf-collab .msg-text li + li { margin-top: 4px; }
+
+/* ── 附件缩略图 / 大图预览 ─────────────────────────────────────────────────────
+   原来只给一行「▣ 文件名」，人贴完图看不见图、也分不清贴的是哪张。
+   现在图片出 48px 缩略图，点开是可 Esc 关闭的原生 dialog。 */
+.pf-collab.pf-collab .attach-chip { position: relative; padding: 3px 6px; }
+.pf-collab.pf-collab .attach-thumb {
+  flex: 0 0 auto; width: 48px; height: 48px; padding: 0; border: 1px solid var(--line);
+  border-radius: 4px; background: var(--surface-2, #F3F4F6); overflow: hidden; cursor: zoom-in;
+  display: grid; place-items: center;
+}
+.pf-collab.pf-collab .attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pf-collab.pf-collab .attach-thumb:hover { border-color: var(--accent); }
+/* chip 变成「缩略图 + 名字竖排」，比原来的一长条好点选，也不挤占输入区。 */
+.pf-collab.pf-collab .attach-chip[data-kind="image"] { flex-direction: column; align-items: flex-start; gap: 2px; max-width: 96px; }
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-name { max-width: 84px; font-size: 9px; }
+.pf-collab.pf-collab .attach-size { display: block; font-size: 9px; color: var(--ink-faint, #9CA3AF); }
+/* 删除按钮挪到右上角当角标：原来跟在名字后面，手指头很难点到。 */
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove {
+  position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--ink, #111827); color: #fff; font-size: 11px; line-height: 1;
+  display: grid; place-items: center; border: 1px solid var(--surface, #fff);
+}
+.pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove:hover { background: var(--danger, #B42318); }
+/* 大图预览 */
+.pf-collab.pf-collab .attach-zoom {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
+  width: auto; height: auto; max-width: 92vw; max-height: 88vh;
+  background: transparent; overflow: visible; cursor: zoom-out;
+}
+.pf-collab.pf-collab .attach-zoom::backdrop { background: rgba(15, 23, 42, 0.72); }
+.pf-collab.pf-collab .attach-zoom img {
+  display: block; max-width: 92vw; max-height: 88vh; border-radius: 6px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); cursor: default;
+}
+.pf-collab.pf-collab .attach-zoom-close {
+  position: absolute; top: -32px; right: 0; width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: rgba(255, 255, 255, 0.9); color: #111827; font-size: 16px;
+  line-height: 1; cursor: pointer; display: grid; place-items: center;
+}

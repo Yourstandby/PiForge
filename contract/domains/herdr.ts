@@ -1,6 +1,6 @@
 /** Agent fleet ("Herdr") records. All execution stays inside the Agent Host. */
 import type { ManagedProcessStatus } from "./processes.ts";
-import type { SubagentToolCallView, SubagentVerification } from "./subagents.ts";
+import type { SubagentThoughtView, SubagentToolCallView, SubagentVerification } from "./subagents.ts";
 
 export type HerdrActivity = "working" | "idle";
 
@@ -26,6 +26,8 @@ export interface HerdrAgentView {
   turns: number;
   output: string;
   toolCalls: SubagentToolCallView[];
+  /** 每轮已落定的思考正文 + 用量（有界）；缺 = 从没回传过。 */
+  thoughts?: SubagentThoughtView[];
   verification: SubagentVerification;
   error?: string;
 }

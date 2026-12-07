@@ -63,7 +63,7 @@ test("全流程：派活 -> verify 绿 -> 签发 done -> complete，且结果落
     if (!disk?.ok) return;
     assert.equal(disk.plan.nodes.every((node) => node.status === "verified"), true);
     assert.equal(disk.plan.usage["a"]?.tokens, 10);
-    assert.deepEqual(readdirSync(join(cwd, ".pi")), ["project.json", "tasks"]);
+    assert.deepEqual(readdirSync(join(cwd, ".pi")), ["knowledge.jsonl", "project.json", "tasks"]);
   });
 });
 
@@ -402,5 +402,49 @@ test("契约里有切片没写 verify -> 整体不认", () => {
     assert.equal(result.ok ? "" : result.code, "E_VERIFY_EMPTY");
     // 别顺手把它读成"只有 w1 要验"——那等于放行一片没判据的活
     assert.ok(readFileSync(join(dir, "contract.json"), "utf8").length > 0);
+  });
+});
+
+test("缺能力时不判死：缺口补上后重新武装并重派", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const capabilitiesSeen: unknown[] = [];
+    let calls = 0;
+    const dispatch = async (_node: unknown, context: { capabilities?: unknown }): Promise<DispatchResult> => {
+      capabilitiesSeen.push(context.capabilities);
+      calls += 1;
+      if (calls === 1) return { ok: false, error: "PERMISSION_MISSING — tool=bash is not granted" };
+      return { ok: true, tokensUsed: 5 };
+    };
+
+    const result = await runLoop({ cwd, dispatch: dispatch as never, run: greenRun });
+    assert.equal(result.outcome, "complete");
+    assert.equal(calls, 2, "补能力后必须重派一次");
+    assert.ok(
+      result.events.some((event) => event.type === "capability-gap" && event.autoRepair === true),
+      "缺口必须出现在事件流里",
+    );
+    const last = capabilitiesSeen[1] as { tools?: string[] } | undefined;
+    assert.ok(last?.tools?.includes("bash"), "第二次派活必须带上补出来的 bash");
+  });
+});
+
+test("缺二进制这类缺口不自动重试，交给人", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    let calls = 0;
+    const dispatch = async (): Promise<DispatchResult> => {
+      calls += 1;
+      return { ok: false, error: "frobnicator: command not found" };
+    };
+    const result = await runLoop({ cwd, dispatch, run: greenRun });
+    assert.notEqual(result.outcome, "complete");
+    assert.ok(
+      result.events.some((event) => event.type === "capability-gap" && event.autoRepair === false),
+      "补不了的缺口必须写进事件流",
+    );
+    assert.ok(calls >= 1);
   });
 });

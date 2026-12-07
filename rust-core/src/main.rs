@@ -120,6 +120,35 @@ fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "artifact_audit",
+            "description": "收工前自检：按声明检查产物是否存在、大小够不够、内容里有没有必须出现的片段。判据由 loop 的产物闸门权威执行，这里只是让 worker 先说清自己缺什么。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string", "description": "仓库根目录，默认当前工作目录" },
+                    "artifacts": {
+                        "type": "array",
+                        "description": "产物声明：字符串路径，或 { path, minBytes, mustContain }",
+                        "items": { "type": ["string", "object"] }
+                    }
+                },
+                "required": ["artifacts"]
+            }
+        }),
+        json!({
+            "name": "diff_digest",
+            "description": "把一段 git 改动压成有上限的摘要（每文件增删行数 + 少量新增行样本），用来给评审/审计看 diff，而不是把整个 patch 塞进上下文。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": { "type": "string", "description": "仓库根目录，默认当前工作目录" },
+                    "rev": { "type": "string", "description": "对比基线，默认 HEAD" },
+                    "maxFiles": { "type": "integer", "description": "最多返回多少个文件，默认 30（上限 200）" },
+                    "sampleLines": { "type": "integer", "description": "每个文件最多给几行新增内容，默认 8（上限 40）" }
+                }
+            }
+        }),
+        json!({
             "name": "session_search",
             "description": "在 pi 的会话记录（JSONL）里跨会话搜索文本，返回 会话id/项目/角色/预览。",
             "inputSchema": {
@@ -149,6 +178,8 @@ fn call_tool(params: &Value) -> Result<Value, String> {
         "repo_stats" => repo_stats(&args)?,
         "dir_stats" => dir_stats(&args)?,
         "session_search" => session_search(&args)?,
+        "diff_digest" => diff_digest(&args)?,
+        "artifact_audit" => artifact_audit(&args)?,
         other => return Err(format!("未知工具：{other}")),
     };
     let mut result = body;
@@ -158,6 +189,183 @@ fn call_tool(params: &Value) -> Result<Value, String> {
     Ok(json!({
         "content": [{ "type": "text", "text": serde_json::to_string(&result).map_err(|e| e.to_string())? }],
         "isError": false,
+    }))
+}
+
+/// diff 摘要的默认与上限：评审要的是"改在哪儿、改了多少"，不是整个 patch。
+const DEFAULT_DIGEST_FILES: usize = 30;
+const MAX_DIGEST_FILES: usize = 200;
+const DEFAULT_SAMPLE_LINES: usize = 8;
+const MAX_SAMPLE_LINE_CHARS: usize = 160;
+
+fn run_git(root: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|error| format!("跑 git 失败：{error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("git {} 退出码 {:?}：{}", args.first().copied().unwrap_or(""), output.status.code(), stderr));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// 解析 `git diff --numstat`：增、删、路径。二进制文件的增删是 "-"，按 0 计入。
+fn parse_numstat(text: &str) -> Vec<(String, u64, u64)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let added = parts.next().unwrap_or("");
+        let removed = parts.next().unwrap_or("");
+        let path = parts.next().unwrap_or("").trim();
+        if path.is_empty() {
+            continue;
+        }
+        let parse = |value: &str| value.trim().parse::<u64>().unwrap_or(0);
+        out.push((path.to_string(), parse(added), parse(removed)));
+    }
+    out
+}
+
+/// 从 `-U0` 的 patch 里抠出新增行样本。只看 '+" 开头且不是文件头的那几行。
+fn added_samples(patch: &str, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in patch.lines() {
+        if out.len() >= limit {
+            break;
+        }
+        if !line.starts_with('+') || line.starts_with("+++") {
+            continue;
+        }
+        let body: String = line.chars().skip(1).take(MAX_SAMPLE_LINE_CHARS).collect();
+        let trimmed = body.trim_end();
+        if trimmed.trim().is_empty() {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
+fn diff_digest(args: &Value) -> Result<Value, String> {
+    let root = root_of(args);
+    let rev = args
+        .get("rev")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("HEAD");
+    let max_files = args
+        .get("maxFiles")
+        .and_then(Value::as_u64)
+        .map(|value| (value as usize).clamp(1, MAX_DIGEST_FILES))
+        .unwrap_or(DEFAULT_DIGEST_FILES);
+    let sample_lines = args
+        .get("sampleLines")
+        .and_then(Value::as_u64)
+        .map(|value| (value as usize).clamp(1, 40))
+        .unwrap_or(DEFAULT_SAMPLE_LINES);
+
+    let mut files = parse_numstat(&run_git(&root, &["diff", "--numstat", rev])?);
+    // 改动最大的排前面：被截断的时候，先看到的一定是最该看的那几个文件。
+    files.sort_by(|left, right| (right.1 + right.2).cmp(&(left.1 + left.2)));
+
+    let total_added: u64 = files.iter().map(|(_, added, _)| *added).sum();
+    let total_removed: u64 = files.iter().map(|(_, _, removed)| *removed).sum();
+    let file_count = files.len();
+
+    let mut digests = Vec::new();
+    for (path, added, removed) in files.iter().take(max_files) {
+        let patch = run_git(&root, &["diff", "-U0", rev, "--", path]).unwrap_or_default();
+        digests.push(json!({
+            "path": path,
+            "added": added,
+            "removed": removed,
+            "sample": added_samples(&patch, sample_lines),
+        }));
+    }
+
+    Ok(json!({
+        "rev": rev,
+        "fileCount": file_count,
+        "returnedFiles": digests.len(),
+        "truncated": file_count > digests.len(),
+        "totalAdded": total_added,
+        "totalRemoved": total_removed,
+        "files": digests,
+    }))
+}
+
+/// 单次最多扫这么多字节：产物内容检查只需要看开头，读全文件会把审计变成一次 IO 事故。
+const MAX_ARTIFACT_SCAN_BYTES: usize = 512 * 1024;
+
+fn artifact_audit(args: &Value) -> Result<Value, String> {
+    let root = root_of(args);
+    let specs = args
+        .get("artifacts")
+        .and_then(Value::as_array)
+        .ok_or("artifacts 必须是数组")?;
+    let mut problems: Vec<String> = Vec::new();
+    for spec in specs {
+        let (path, min_bytes, needles) = match spec {
+            Value::String(value) => (value.trim().to_string(), None, Vec::new()),
+            Value::Object(object) => {
+                let path = object.get("path").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let min_bytes = object.get("minBytes").and_then(Value::as_u64);
+                let needles = object
+                    .get("mustContain")
+                    .map(|value| match value {
+                        Value::String(text) => vec![text.clone()],
+                        Value::Array(items) => items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect(),
+                        _ => Vec::new(),
+                    })
+                    .unwrap_or_default();
+                (path, min_bytes, needles)
+            }
+            _ => return Err("artifacts 的每一项必须是字符串或对象".into()),
+        };
+        if path.is_empty() || path.starts_with('/') || path.contains("..") || path.contains(':') {
+            return Err(format!("产物路径不合法：{path}"));
+        }
+        let file = root.join(&path);
+        if !file.exists() {
+            problems.push(format!("缺失 {path}"));
+            continue;
+        }
+        let size = std::fs::metadata(&file).map(|meta| meta.len()).unwrap_or(0);
+        if file.is_dir() {
+            problems.push(format!("是目录 {path}"));
+            continue;
+        }
+        if let Some(min) = min_bytes {
+            if size < min {
+                problems.push(format!("太小 {path}（{size} < {min} 字节）"));
+                continue;
+            }
+        }
+        if needles.is_empty() {
+            continue;
+        }
+        let content = std::fs::read(&file)
+            .map(|bytes| String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_ARTIFACT_SCAN_BYTES)]).to_string())
+            .unwrap_or_default();
+        for needle in needles {
+            if !content.contains(&needle) {
+                problems.push(format!("内容缺 \"{needle}\" 于 {path}"));
+            }
+        }
+    }
+    let mut kinds: Vec<String> = problems
+        .iter()
+        .map(|problem| problem.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    kinds.sort();
+    Ok(json!({
+        "ok": problems.is_empty(),
+        "problems": problems,
+        "fingerprint": if problems.is_empty() { "artifact:ok".to_string() } else { format!("artifact:{}", kinds.join("|")) },
     }))
 }
 
@@ -573,4 +781,101 @@ fn repo_stats(args: &Value) -> Result<Value, String> {
         "byExtension": by_ext,
         "root": root.to_string_lossy(),
     }))
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::*;
+
+    #[test]
+    fn numstat_跳过空路径且二进制按0计() {
+        let text = "12\t3\tsrc/main.rs\n-\t-\tassets/logo.png\n\n5\t0\tdocs/readme.md\n";
+        let files = parse_numstat(text);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0], ("src/main.rs".to_string(), 12, 3));
+        assert_eq!(files[1], ("assets/logo.png".to_string(), 0, 0));
+        assert_eq!(files[2], ("docs/readme.md".to_string(), 5, 0));
+    }
+
+    #[test]
+    fn 新增样本只取加号行且不取文件头() {
+        let patch = "+++ b/src/main.rs\n@@ -1 +1 @@\n-old\n+new line\n+\n+second";
+        let samples = added_samples(patch, 8);
+        assert_eq!(samples, vec!["new line".to_string(), "second".to_string()]);
+    }
+
+    #[test]
+    fn 新增样本有上限且单行截断() {
+        let long = "x".repeat(MAX_SAMPLE_LINE_CHARS + 50);
+        let patch = format!("+{long}\n+two\n+three");
+        let samples = added_samples(&patch, 2);
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].chars().count(), MAX_SAMPLE_LINE_CHARS);
+    }
+
+    #[test]
+    fn 产物自检分别报缺失_太小_内容不符() {
+        let dir = std::env::temp_dir().join(format!("piforge-audit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs")).expect("mkdir");
+        std::fs::write(dir.join("docs/readme.md"), "npm run dev\n").expect("write");
+
+        let report = artifact_audit(&json!({
+            "root": dir.to_string_lossy(),
+            "artifacts": ["docs/none.md", { "path": "docs/readme.md", "minBytes": 999 }, { "path": "docs/readme.md", "mustContain": ["启动说明"] }]
+        }))
+        .expect("audit");
+        assert_eq!(report["ok"], false);
+        let problems = report["problems"].as_array().expect("problems");
+        assert_eq!(problems.len(), 3);
+        assert!(report["fingerprint"].as_str().unwrap().starts_with("artifact:"));
+
+        let good = artifact_audit(&json!({
+            "root": dir.to_string_lossy(),
+            "artifacts": [{ "path": "docs/readme.md", "minBytes": 3, "mustContain": ["npm run dev"] }]
+        }))
+        .expect("audit");
+        assert_eq!(good["ok"], true);
+        assert_eq!(good["fingerprint"], "artifact:ok");
+
+        let traversal = artifact_audit(&json!({ "root": dir.to_string_lossy(), "artifacts": ["../escape"] }));
+        assert!(traversal.is_err(), "越界路径必须拒绝");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 真仓库上能出摘要且按改动量排序() {
+        let dir = std::env::temp_dir().join(format!("piforge-digest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(status.status.success(), "git {:?} 失败", args);
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("a.txt"), "one\n").expect("write a");
+        std::fs::write(dir.join("b.txt"), "one\n").expect("write b");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").expect("write a2");
+        std::fs::write(dir.join("b.txt"), "one\ntwo\n").expect("write b2");
+        git(&["add", "."]);
+
+        let digest = diff_digest(&json!({ "root": dir.to_string_lossy() })).expect("digest");
+        assert_eq!(digest["fileCount"], 2);
+        assert_eq!(digest["totalAdded"], 3);
+        assert_eq!(digest["files"][0]["path"], "a.txt", "改动最大的排最前");
+        assert_eq!(digest["files"][0]["added"], 2);
+        assert!(digest["files"][0]["sample"].as_array().is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

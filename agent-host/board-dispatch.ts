@@ -1,0 +1,228 @@
+/**
+ * 黑板派活 → 真子 Agent 的 Host 侧兜底。
+ *
+ * 为什么放在 Host 而不是面板：面板那套「见到 assign 就 spawn」只在面板开着时才跑，
+ * 而且要求模型自觉写 `assign`/`@seat`。模型换个说法、面板关掉，活就只停在黑板上，
+ * Task Flow 永远只有四张空席位。这里在写板的唯一出口做一次判定：
+ *   结构化 assign 优先 → 退到 `assign:<seat>` ref / `@seat` 开头 → 都不认就什么都不做。
+ *
+ * 幂等键是 (黑板 seq, 席位)：重连、重放、界面重挂载都不会把同一个席位拉起两次。
+ * 同名子 Agent 已经在跑也直接跳过 —— 人和模型可能同时派同一个活。
+ */
+import type { BoardEntry } from "../contract/domains/board.ts";
+import { parseSeatAssignment } from "../lib/collab/assign.ts";
+import { findSeat, seatBriefing } from "../lib/collab/team.ts";
+import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { getAgentDir } from "./sdk-adapter.ts";
+import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
+
+const spawned = new Map<string, Set<string>>();
+/**
+ * 自动流转的跳数：父会话 id → 已走跳数。
+ *
+ * 只存在内存里、只按父会话计数就够：目标不是精确审计，是给「席位产出又被当成输入」
+ * 这种环路一个硬上限。Host 重启清空无妨 —— 重启本来就断掉了那条链。
+ */
+const flowHops = new Map<string, number>();
+
+export interface DispatchTarget {
+  seat: string;
+  name: string;
+  /** 已经拼好席位任务书的正文（不是黑板原文）。 */
+  task: string;
+}
+
+/**
+ * 从一条黑板记录里读出「该派谁」。拿不准就返回空 —— 认错一条会凭空拉起一个
+ * 子 Agent（真的烧 token、真的改文件），比漏掉十条吵得多。
+ */
+/**
+ * 「新一批派活」的起点：没有子 Agent 在跑、黑板尾部的记录也不再属于旧批次。
+ *
+ * 不按时间窗猜（人会停下来想很久），只看黑板自己有没有标记：一条以 `@席位`
+ * 开头、或带 `assign:<seat>` 的记录就是一轮新派活的入口。
+ */
+export function isNewBatchStart(entry: BoardEntry): boolean {
+  /* 机器生成的催办（gate 的「解除阻塞」）不算新批次：它没有具体活，只是提醒。 */
+  if (isGateNudge(entry)) return false;
+  if (planSeatDispatch(entry).length === 0) return false;
+  return (entry.refs ?? []).every((ref) => !/^batch:/.test(ref));
+}
+
+/**
+ * gate 的自动催办（"gate 还阻塞在这些条件上，请补齐：…"）。
+ *
+ * 这类记录的正文是机器拼的，里头虽然带着席位名单，但不是派活 —— 之前把它当成
+ * 任务派了出去，一口气拉了 3 个 Coder（黑板 #42~#48）。识别它就一句话：
+ * 带 `gate-fix` ref（见 collab-board 的解除阻塞）或正文以 gate 催办开头。
+ */
+export function isGateNudge(entry: BoardEntry): boolean {
+  if ((entry.refs ?? []).some((ref) => ref.trim() === "gate-fix")) return true;
+  return /^gate (还)?阻塞|^Gate is still blocked/i.test(entry.text.trim());
+}
+
+export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
+  /**
+   * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
+   * `@Coder …` 开头或带 `assign:<seat>` ref。所以这里只挡掉明确不是派活的类型，
+   * 不能写死 task —— 写死之后"人派活"这条路永远不触发。
+   * question/answer 也收：人用问句派活（"这块谁来收？@qa"）很常见，
+   * 而认不认得出派活本来就不看类型、只看 assign/mention。
+   */
+  if (entry.kind === "artifact" || entry.kind === "claim" || entry.kind === "grant") return [];
+  if (isGateNudge(entry)) return [];
+  const rows: DispatchTarget[] = [];
+  const seen = new Set<string>();
+  for (const item of entry.assign ?? []) {
+    const seat = findSeat(item.seat);
+    if (!seat || seen.has(seat.id)) continue;
+    const task = item.task.trim();
+    if (!task) continue;
+    seen.add(seat.id);
+    rows.push({ seat: seat.id, name: seat.name, task: seatBriefing(seat, task) });
+  }
+  if (rows.length > 0) return rows;
+
+  const single = parseSeatAssignment(entry);
+  if (!single) return [];
+  const seat = findSeat(single.seatId);
+  const task = single.text.trim();
+  if (!seat || !task) return [];
+  return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, task) }];
+}
+
+/**
+ * 自动流转的下一棒（`PIFORGE_SEAT_AUTOROUTE=1` 才生效）。
+ *
+ * 和 planSeatDispatch 分开：那个读的是「作者明确点名」，这个读的是「上一棒交接给谁」。
+ * 两件事混在一起的话，人在正文里随便提到一个标签就会自动起 Agent。
+ */
+export function planAutoRoute(
+  sessionId: string,
+  entry: BoardEntry,
+  env: Record<string, string | undefined> = process.env,
+): DispatchTarget[] {
+  const seatId = nextSeat({ entry, hops: flowHops.get(sessionId) ?? 0, env });
+  if (!seatId) return [];
+  const seat = findSeat(seatId);
+  if (!seat) return [];
+  return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, seatHandoffTask(entry, seat.id)) }];
+}
+
+export interface BoardDispatchInput {
+  sessionId: string;
+  entry: BoardEntry;
+  cwd: string | null;
+  /** 本会话黑板上已收口的交付 ref（`task:<id>`）：用来判断这个坐席是不是刚干完。 */
+  handledRefs?: ReadonlySet<string>;
+  /** 人点「解除阻塞」这类显式重跑：跳过"刚干完"的判重。 */
+  force?: boolean;
+  /** 测试注入；缺省走真实 spawnSubagent。 */
+  spawn?: (input: Omit<SpawnSubagentInput, "seat">) => Promise<unknown>;
+  /** 测试注入：环境变量（自动流转开关）。 */
+  env?: Record<string, string | undefined>;
+}
+
+function noteFailure(sessionId: string, target: DispatchTarget, reason: string): void {
+  try {
+    getCollabBoard(getAgentDir(), sessionId).post({
+      author: { id: "agent:" + sessionId, name: "主 Agent", role: "parent" },
+      kind: "note",
+      text: target.name + " 自动派活失败：" + reason,
+      summary: "自动派活失败 · " + target.name,
+    });
+  } catch {
+    /* 写板失败不影响派发结果 */
+  }
+}
+
+/**
+ * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
+ */
+export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<string[]> {
+  /**
+   * 明确点名优先：人写了 `@qa` 就是他自己的决定，不该被自动流转改道。
+   * 没有点名时才看上一棒交接给谁。
+   */
+  const explicit = planSeatDispatch(input.entry);
+  const auto = explicit.length === 0 ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env) : [];
+  const targets = explicit.length > 0 ? explicit : auto;
+  if (targets.length === 0) return [];
+  if (!input.cwd) {
+    for (const target of targets) noteFailure(input.sessionId, target, "不知道会话的工作目录");
+    return [];
+  }
+
+  const done = spawned.get(input.sessionId) ?? new Set<string>();
+  spawned.set(input.sessionId, done);
+  const running = new Set(
+    listSubagents()
+      .filter((agent) => agent.parentSessionId === input.sessionId && agent.status === "running")
+      .map((agent) => agent.name),
+  );
+
+  /**
+   * 人开始新一批派活时收掉上一批的清单：
+   * 交付清单原来只认 `task:<id>` 声明、永不退场，于是"新任务开启"之后右栏还挂着
+   * 上一批的 4 个已交付行。这里写一条 `batch:<seq>` 的 task 记录当分代标记，
+   * 面板只渲染本代清单（见 lib/collab/model.ts 的 buildView）。
+   * 只在真派出去的这一条上写，且每个入口只写一次（靠 refs 判重）。
+   */
+  const batchRef = "batch:" + input.entry.seq;
+  if (isNewBatchStart(input.entry)) {
+    try {
+      getCollabBoard(getAgentDir(), input.sessionId).post({
+        author: { id: "agent:" + input.sessionId, name: "主 Agent", role: "parent" },
+        kind: "task",
+        text: "新一批派活",
+        summary: "新一批派活",
+        refs: [batchRef],
+      });
+    } catch {
+      /* 分代标记写不进去不该挡住派活本身 */
+    }
+  }
+
+  const started: string[] = [];
+  for (const target of targets) {
+    const key = input.entry.seq + ":" + target.seat;
+    /**
+     * 派过就不再派同一件事。同名在跑（running）只挡「同一句话派两次」；
+     * 这里额外用交付 ref 判重：上一轮已经收口过的活，同一席位再被别的原因
+     * 触发一次也不该重跑（重跑一次就是一次完整的模型 + 工具开销）。
+     */
+    if (done.has(key) || running.has(target.name)) continue;
+    if (input.handledRefs?.has(deliveryRefFor(target.seat)) && !input.force) continue;
+    done.add(key);
+    try {
+      const spawn = input.spawn ?? spawnSubagent;
+      await spawn({
+        name: target.name,
+        task: target.task,
+        cwd: input.cwd,
+        parentSessionId: input.sessionId,
+      });
+      started.push(target.name);
+      /* 自动流转计跳：只有真拉起了才加，失败重试不该提前吃掉额度。 */
+      if (auto.length > 0) flowHops.set(input.sessionId, (flowHops.get(input.sessionId) ?? 0) + 1);
+    } catch (error) {
+      /* 失败允许重试：同一 seq 下次还能派，否则一次网络抖动就永久丢活。 */
+      done.delete(key);
+      noteFailure(input.sessionId, target, error instanceof Error ? error.message : String(error));
+    }
+  }
+  return started;
+}
+
+export function resetBoardDispatchForTest(): void {
+  spawned.clear();
+  flowHops.clear();
+}
+
+/** 当前父会话已走几跳（面板 / 调试可读；到 MAX_FLOW_HOPS 就停）。 */
+export function flowHopsFor(sessionId: string): number {
+  return flowHops.get(sessionId) ?? 0;
+}
+
+export { MAX_FLOW_HOPS };

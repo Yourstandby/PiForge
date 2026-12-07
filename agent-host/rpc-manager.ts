@@ -35,6 +35,7 @@ import { desktopToolGuardInlineExtension } from "./desktop-tool-guard-extension.
 import { desktopToolSchedulerInlineExtension } from "./desktop-tool-scheduler-extension.ts";
 import { desktopFileOriginInlineExtension } from "./desktop-file-origin-extension.ts";
 import { desktopCollabGuidanceInlineExtension } from "./desktop-collab-guidance-extension.ts";
+import { desktopAutonomyInlineExtension } from "./desktop-autonomy-extension.ts";
 import { desktopToolSearchAlignmentInlineExtension } from "./desktop-tool-search-alignment.ts";
 import {
   applyCacheWarmingPolicy,
@@ -96,11 +97,13 @@ import {
 } from "./ltm/observe-hooks.ts";
 import { FollowUpQueue, type FollowUpQueueSnapshot, type QueuedFollowUp } from "./follow-up-queue.ts";
 import { attachSessionStream } from "./session-events.ts";
+import { mirrorTurnAnswer } from "./board-mirror.ts";
 import {
   observeAgentEvent,
   registerWatchSession,
   forgetWatchSession,
 } from "./watchdog.ts";
+import { forgetSessionActivity, recordSessionActivity } from "./session-activity.ts";
 import type { InterventionDelivery } from "./intervention.ts";
 import { resolveDelivery } from "./intervention.ts";
 import {
@@ -140,6 +143,12 @@ export class AgentSessionWrapper {
   private listeners: EventListener[] = [];
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 正在执行的工具数：长工具静默是合法的，watchdog 不能把它当僵尸。 */
+  private runningToolCalls = 0;
+  /** 僵尸流后台看门狗：不等下一条 prompt 才自愈。 */
+  private stuckWatchdog: ReturnType<typeof setInterval> | null = null;
+  /** 上次僵尸流恢复的时间：同一轮里避免反复 abort。 */
+  private stuckRecoveredAt = 0;
   private onDestroyCallbacks: Array<() => void> = [];
   private _alive = true;
   private _agentMode: AgentMode = DEFAULT_AGENT_MODE;
@@ -157,6 +166,8 @@ export class AgentSessionWrapper {
    */
   private _binding: Promise<void> = Promise.resolve();
   private followUpQueue = new FollowUpQueue();
+  /** 这一轮会话有没有真的说过话 —— 首轮预热据此让路，绝不和真 prompt 抢通道。 */
+  private promptStarted = false;
   private titleGenerationStarted = false;
   private pendingAgentEnd: AgentEvent | null = null;
   /**
@@ -416,6 +427,10 @@ export class AgentSessionWrapper {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastAgentEventAt = Date.now();
       this.resetIdleTimer();
+      /* 工具在跑 ≠ 僵死：只要还有工具没回，静默多久都算合法。 */
+      if (event.type === "tool_execution_start") this.runningToolCalls += 1;
+      else if (event.type === "tool_execution_end") this.runningToolCalls = Math.max(0, this.runningToolCalls - 1);
+      else if (event.type === "agent_end") this.runningToolCalls = 0;
       if (this.lateEventWindowUntil > 0) {
         if (startsNewRun(event.type)) {
           // 新一轮真的开始了：窗口的意义到此为止。
@@ -429,7 +444,28 @@ export class AgentSessionWrapper {
       }
       // 无进展看门狗：纯观测（同步、O(1)、无 IO），既不改事件也不发消息。
       // 它只在自己的内存状态里记时间戳，绝不触碰 prompt / 对话历史。
+      /* 主 Agent 的活动照样进面板：右栏 Director 的工具行、思考与进度都读它。 */
+      recordSessionActivity(this.sessionId, event);
       observeAgentEvent(this.sessionId, event);
+      /**
+       * 协作黑板的兜底镜像：一轮结束就把这轮回答写进板子（见 board-mirror.ts）。
+       * 放在这里而不是 UI 侧：chat / follow_up / 子 Agent 只有这一个共同出口，
+       * 而且写板是本地追加，不花 token、不多一次模型往返。
+       */
+      if (event.type === "agent_end") {
+        try {
+          const mirrorSource = Array.isArray(event.messages)
+            ? (event.messages as unknown[])
+            : (this.inner.sessionManager.getBranch() as unknown[]);
+          mirrorTurnAnswer({
+            sessionId: this.sessionId,
+            turnStartedAt: this.runStartedAt,
+            assistantText: lastAssistantFromBranch(mirrorSource),
+          });
+        } catch (error) {
+          console.error("board mirror failed:", error);
+        }
+      }
       // Best-effort LTM observe when an agent loop settles.
       if (event.type === "agent_end") {
         try {
@@ -458,6 +494,57 @@ export class AgentSessionWrapper {
       this.emitEvent(this.tagUserEcho(event));
     });
     this.resetIdleTimer();
+  }
+
+  /**
+   * 后台僵尸流看门狗（1s 一拍，纯本地判断，无 IO）。
+   *
+   * 以前的 recoverStuckStream 只在**下一条 prompt 到来时**才跑：一旦某轮静默断流，
+   * Host 就永久判 streaming，用户发的每条消息都被静默排队，面板表现为"压根没进展"。
+   * 这里把同一套保守判据搬进后台：
+   *   仍在 streaming + 没有待收尾的 agent_end + 没有在跑的工具 + 静默超过阈值
+   * 才 abort 并把状态清干净，让后续 prompt 能落地。
+   */
+  private startStuckWatchdog(): void {
+    if (this.stuckWatchdog) return;
+    this.stuckWatchdog = setInterval(() => {
+      let streaming = false;
+      try {
+        streaming = this.inner.isStreaming;
+      } catch {
+        streaming = false;
+      }
+      if (!streaming) return;
+      if (this.pendingAgentEnd) return;
+      if (this.runningToolCalls > 0) return;
+      /* 刚恢复过就别再打一遍：stub / isStreaming 未复位的场景会变成每秒 abort。 */
+      if (Date.now() - this.stuckRecoveredAt < 60_000) return;
+      const silentMs = Date.now() - Math.max(this.lastAgentEventAt, this.runStartedAt);
+      if (silentMs < AgentSessionWrapper.stuckSilenceMs) return;
+      console.warn(
+        "[agent-host] stuck stream watchdog; aborting",
+        this.sessionId,
+        Math.round(silentMs / 1000) + "s silent",
+      );
+      this.stuckRecoveredAt = Date.now();
+      void this.recoverStuckStream()
+        .then(() => {
+          this.emitAgentError("上一轮超过 " + Math.round(AgentSessionWrapper.stuckSilenceMs / 1000) + "s 无响应，已自动中止；可以直接重发。");
+        })
+        .catch((error) => {
+          this.stopStuckWatchdog();
+          this.emitAgentError(
+            "上一轮已卡死且宿主无法中止：" + (error instanceof Error ? error.message : String(error)),
+          );
+        });
+    }, 1_000);
+    (this.stuckWatchdog as { unref?: () => void }).unref?.();
+  }
+
+  private stopStuckWatchdog(): void {
+    if (!this.stuckWatchdog) return;
+    clearInterval(this.stuckWatchdog);
+    this.stuckWatchdog = null;
   }
 
   private emitFollowUpQueue(snapshot = this.followUpQueue.snapshot()): FollowUpQueueSnapshot {
@@ -876,6 +963,11 @@ export class AgentSessionWrapper {
     return reasoning;
   }
 
+  /** 预热是否还值得跑：已经有真人 prompt 开头了就不再补一次模型往返。 */
+  get warmStillWanted(): boolean {
+    return !this.promptStarted;
+  }
+
   /** 记录首轮预热结果（恢复会话的预热在 binding 里完成）。 */
   recordPrewarm(result: PrewarmResult): void {
     this.prewarm = result;
@@ -984,11 +1076,13 @@ export class AgentSessionWrapper {
           return null;
         }
         this.suppressQueuedDispatchOnSettled = false;
+        this.promptStarted = true;
         this.expectUserEcho(command);
         // Name the session from its first message while the turn runs, so the
         // `session_info_changed` event lands on an open SSE stream.
         void this.maybeGenerateSessionTitle(command.message as string);
         this.runStartedAt = Date.now();
+        this.startStuckWatchdog();
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)
@@ -1389,7 +1483,9 @@ export class AgentSessionWrapper {
   async destroy(): Promise<void> {
     if (!this._alive) return;
     this._alive = false;
+    forgetSessionActivity(this.sessionId);
     this.stopSettleWatchdog();
+    this.stopStuckWatchdog();
     this.clearQueuedDispatchRetry();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     // Unsubscribe BEFORE aborting. abort() emits terminal events (agent_end,
@@ -1480,6 +1576,29 @@ export function getRpcSessionRegistry(): Map<string, AgentSessionWrapper> {
 }
 
 /** Live sessions (used by health, model refresh and shutdown). */
+/**
+ * 活会话集合变化的通知口（Host 的 agents 主题靠它推快照）。
+ * 刻意极简：只通知"集合变了"，快照由订阅方自己取，避免这里持有视图状态。
+ */
+const sessionChangeListeners = new Set<() => void>();
+
+export function onRpcSessionsChanged(listener: () => void): () => void {
+  sessionChangeListeners.add(listener);
+  return () => {
+    sessionChangeListeners.delete(listener);
+  };
+}
+
+function notifyRpcSessionsChanged(): void {
+  for (const listener of sessionChangeListeners) {
+    try {
+      listener();
+    } catch {
+      /* 通知方的问题不该影响会话生命周期 */
+    }
+  }
+}
+
 export function listRpcSessions(): AgentSessionWrapper[] {
   return [...getRegistry().values()].filter((session) => session.isAlive());
 }
@@ -1510,6 +1629,45 @@ export function requestSessionResourceReload(cwd?: string): void {
  * For new sessions (sessionFile === ""), pi generates its own id.
  * Pass toolNames to pre-configure active tools (empty array = all tools disabled).
  */
+/**
+ * 冷启动窗口里的派发队列。
+ *
+ * ensure 在跑（locks 里有这个会话）时，prompt 不该被拒成 SESSION_NOT_FOUND，
+ * 也不该让调用方等到会话热起来 —— 先入队、立刻回执，会话一热马上投递。
+ * 人感知到的只有一次 RPC 往返。
+ */
+const pendingCommands = new Map<string, Array<Record<string, unknown>>>();
+
+export function queueDuringStart(sessionId: string, command: Record<string, unknown>): boolean {
+  if (!getLocks().get(sessionId)) return false;
+  const bucket = pendingCommands.get(sessionId) ?? [];
+  bucket.push(command);
+  pendingCommands.set(sessionId, bucket);
+  return true;
+}
+
+/**
+ * rust-core 侧件探测结果缓存几秒。
+ *
+ * 这个回调在每次冷启动装载扩展时都会被问一次，答案却要读 MCP 配置文件（磁盘 IO）。
+ * 同一个 agentDir 的答案短时间内不会变，缓存住就少一次同步读。
+ */
+const rustCoreReadyCache = new Map<string, { at: number; ready: boolean }>();
+
+function rustCoreReady(agentDir: string): boolean {
+  const hit = rustCoreReadyCache.get(agentDir);
+  const now = Date.now();
+  if (hit && now - hit.at < 5_000) return hit.ready;
+  let ready = false;
+  try {
+    ready = hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+  } catch {
+    ready = false;
+  }
+  rustCoreReadyCache.set(agentDir, { at: now, ready });
+  return ready;
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -1527,11 +1685,23 @@ export async function startRpcSession(
   if (inflight) return inflight;
 
   const starting = (async () => {
+    /**
+     * 冷启动分段计时（PIFORGE_DEBUG_ENSURE=1）：ensure 要读 jsonl、装几十个扩展、
+     * 起 MCP，必须能一眼看出几十秒花在哪一段，否则只能靠猜去优化。
+     */
+    const t0 = Date.now();
+    const lap = (stage: string) => {
+      if (process.env.PIFORGE_DEBUG_ENSURE === "1") {
+        console.log("[ensure]", sessionId.slice(0, 8), stage, Date.now() - t0 + "ms");
+      }
+    };
+    lap("start");
     const {
       SessionManager,
       getAgentDir,
       DefaultResourceLoader,
     } = await import("./sdk-adapter.ts");
+    lap("sdk-import");
     const agentDir = getAgentDir();
     const desktop = readDesktopSettings(agentDir);
     /**
@@ -1547,6 +1717,7 @@ export async function startRpcSession(
     const sessionManager = sessionFile
       ? SessionManager.open(sessionFile, undefined)
       : SessionManager.create(cwd, undefined);
+    lap("jsonl-open " + (sessionManager.getEntries() as unknown[]).length + " entries");
     // A branch selected while the session was cold must be honored before the
     // first prompt appends to the transcript.
     applyPendingSessionLeaf(sessionId, sessionManager);
@@ -1620,6 +1791,14 @@ export async function startRpcSession(
          * 恰好不声明任何工具 —— 不换的话侧件在脚本里也调不到。
          */
         createMcpExtension({
+          /**
+           * 冷启动不等 MCP 握手。
+           *
+           * 上游默认 startupWaitMs = 10s：任何一个 server 握手慢，整个会话创建
+           * 就陪它等满 10 秒 —— 而这十个 server 里，第一条消息根本用不到几个。
+           * 置 0 后连接在后台继续，工具连上就增量注册；人说话的那一刻不再为它买单。
+           */
+          startupWaitMs: 0,
           loadConfig: (ctx) =>
             applyCoreExposureForMode(
               loadDesktopMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted()),
@@ -1650,7 +1829,13 @@ export async function startRpcSession(
             model: sessionForCompaction?.model,
             modelRuntime: sessionForCompaction?.modelRuntime as never,
           }),
-          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION === "1",
+          /**
+           * 触发策略默认开：`PIFORGE_DESKTOP_COMPACTION=0` 才关。
+           * 硬顶 = 窗口 × 0.8，没有绝对上限（曾经的 120k 成本硬顶已去掉：它让 1M
+           * 窗口的模型在 12% 用量时就被压缩历史）。要压成本用
+           * `PIFORGE_CONTEXT_CEILING_TOKENS` 显式给绝对值。
+           */
+          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION !== "0",
           log:
             process.env.PIFORGE_DEBUG_COMPACT === "1"
               ? (message, detail) => console.log(message, detail ?? "")
@@ -1675,6 +1860,10 @@ export async function startRpcSession(
         desktopCollabGuidanceInlineExtension({
           enabled: () => modeRef.promptAddons?.collab !== false,
         }),
+        // 自主决策约束：阻塞/岔路先自己挑可回滚的路，只有硬边界才问人。
+        desktopAutonomyInlineExtension({
+          enabled: () => modeRef.promptAddons?.collab !== false,
+        }),
         /**
          * 重活优先用 Rust 侧件（search_text / list_files / repo_stats）。
          * 只在侧件真的配好时才注入：没装却教模型去调，只会换来一串「工具不存在」。
@@ -1682,7 +1871,7 @@ export async function startRpcSession(
         desktopRustCoreGuidanceInlineExtension({
           enabled: () => {
             try {
-              return hasCoreMcpServer(readMcpConfig("global", undefined, { agentDir }));
+              return rustCoreReady(agentDir);
             } catch {
               return false;
             }
@@ -1709,6 +1898,7 @@ export async function startRpcSession(
       ],
     });
     await resourceLoader.reload();
+    lap("extensions-reload");
 
     /**
      * Windows 中文乱码修复：pi 的 bash 工具在 Windows 上走 Git Bash，
@@ -1735,6 +1925,7 @@ export async function startRpcSession(
       noTools: "builtin",
     });
 
+    lap("session-create");
     sessionForCompaction = inner as unknown as AgentSessionLike;
     // 缓存保活：把「原始设置 → 有效模式」落到会话上（桌面默认 idle）。
     const cacheWarmingMode = applyCacheWarmingPolicy(
@@ -1769,29 +1960,36 @@ export async function startRpcSession(
     // session_start (e.g. ctx.ui.input) and the caller must be able to return
     // the session id first so the renderer can show the dialog. `send`
     // (prompt path) awaits this promise.
-    wrapper.setBinding(
-      (async () => {
-        if (typeof inner.bindExtensions === "function") {
-          await inner.bindExtensions({
-            uiContext: bridge as unknown as Parameters<NonNullable<AgentSessionLike["bindExtensions"]>>[0]["uiContext"],
-            mode: "rpc",
-          });
+    const bound = (async () => {
+      if (typeof inner.bindExtensions === "function") {
+        await inner.bindExtensions({
+          uiContext: bridge as unknown as Parameters<NonNullable<AgentSessionLike["bindExtensions"]>>[0]["uiContext"],
+          mode: "rpc",
+        });
+      }
+      wrapper.applyAgentMode(agentMode);
+      lap("bound");
+    })();
+    wrapper.setBinding(bound);
+
+    /**
+     * 首轮预热**不挂在 binding 上**：binding 是每条 prompt 的必经等待点，把一次
+     * 真实模型往返塞进去，等于冷启动后的第一条消息白等一个 RTT（几十秒都可能）。
+     * 预热仍然在 applyAgentMode 落地之后跑（前缀才和真实请求一致），但它是旁路：
+     * 真 prompt 一开跑就放弃补这次热身。
+     */
+    void bound
+      .then(async () => {
+        if (cacheWarmingMode === "off" || !wrapper.warmStillWanted) return;
+        if (!hasReplayablePrefix(inner as unknown as AgentSessionLike)) return;
+        if (process.env.PIFORGE_DEBUG_ENSURE === "1") lap("prewarm-start");
+        const result = await warmPromptPrefix(inner as unknown as AgentSessionLike);
+        wrapper.recordPrewarm(result);
+        if (process.env.PIFORGE_DEBUG_CACHE === "1") {
+          console.log("[cache] prewarm", result.sent ? "sent" : "skipped", result.reason);
         }
-        wrapper.applyAgentMode(agentMode);
-        /**
-         * 首轮预热必须在**装载落定之后**：applyAgentMode 之前 `state.tools` 还是
-         * 默认集合（少 tool_search / tool_history_get），重放出的前缀与真实请求
-         * 不一致 —— 写进缓存的是另一条前缀，白付一次写入。
-         */
-        if (cacheWarmingMode !== "off" && hasReplayablePrefix(inner as unknown as AgentSessionLike)) {
-          const result = await warmPromptPrefix(inner as unknown as AgentSessionLike);
-          wrapper.recordPrewarm(result);
-          if (process.env.PIFORGE_DEBUG_CACHE === "1") {
-            console.log("[cache] prewarm", result.sent ? "sent" : "skipped", result.reason);
-          }
-        }
-      })(),
-    );
+      })
+      .catch(() => undefined);
 
     const realSessionId = inner.sessionId as string;
 
@@ -1802,9 +2000,26 @@ export async function startRpcSession(
     // started for the same id during that window can already be registered
     // here. An unconditional delete would evict the live wrapper (P2-4).
     wrapper.onDestroy(() => {
-      if (registry.get(realSessionId) === wrapper) registry.delete(realSessionId);
+      if (registry.get(realSessionId) === wrapper) {
+        registry.delete(realSessionId);
+        notifyRpcSessionsChanged();
+      }
     });
     registry.set(realSessionId, wrapper);
+    notifyRpcSessionsChanged();
+
+    /* 冷启动期间排队的命令：会话一热立刻投，投递失败要报给界面，不能静默吞掉。 */
+    const queued = [
+      ...(pendingCommands.get(sessionId) ?? []),
+      ...(realSessionId === sessionId ? [] : (pendingCommands.get(realSessionId) ?? [])),
+    ];
+    pendingCommands.delete(sessionId);
+    pendingCommands.delete(realSessionId);
+    for (const command of queued) {
+      void wrapper.send(command).catch((error: unknown) => {
+        wrapper.reportError(error instanceof Error ? error.message : String(error));
+      });
+    }
 
     return { session: wrapper, realSessionId };
   })().finally(() => locks.delete(sessionId));

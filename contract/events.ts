@@ -8,9 +8,10 @@ import type { ManagedProcessView } from "./domains/processes.ts";
 import type { TerminalBlock } from "./domains/terminal.ts";
 import type { SubagentSnapshot } from "./domains/subagents.ts";
 import type { HerdrAgentView } from "./domains/herdr.ts";
+import type { SessionActivityView } from "./domains/session-activity.ts";
 
 /** Topics that a client can subscribe to for the whole host lifetime. */
-export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric";
+export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric" | "agents";
 
 /** Wire topic emitted for each global subscription topic. */
 export const GLOBAL_TOPIC_EVENT = {
@@ -19,6 +20,7 @@ export const GLOBAL_TOPIC_EVENT = {
   subagents: "subagents.changed",
   fleet: "fleet.changed",
   fabric: "fabric.changed",
+  agents: "agents.changed",
 } as const;
 
 export interface HostEventPayloads {
@@ -44,6 +46,19 @@ export interface HostEventPayloads {
    */
   "fabric.changed": {
     at: number;
+  };
+  /**
+   * 活着的会话集合：Host 在会话 start/stop 时推一次。
+   * 面板据此知道"主 Agent 在不在跑"，不用再为每一个圆点轮询。
+   */
+  "agents.changed": {
+    sessions: string[];
+    /**
+     * 主 Agent 的活动快照（可选）：老 Host 不推这个字段，面板按空处理。
+     * 放在同一条主题里而不是新开一条流：活会话集合与它的活动天然同频，
+     * 多一条订阅就多一次握手、多一个切栏重连点。
+     */
+    activity?: SessionActivityView[];
   };
   "agent.event": {
     sessionId: string;

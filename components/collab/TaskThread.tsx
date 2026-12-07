@@ -1,0 +1,877 @@
+"use client";
+
+/**
+ * 任务分配 / 汇报面板（设计稿左栏 .chat）。
+ *
+ * 它和主聊天不是一回事：主聊天是「人 ↔ 主 Agent」的对话；这里是**协作流水** ——
+ * 人往黑板上派任务，子 Agent / 舰队在同一个板上认领、提问、交产物。所有行都来自
+ * 真实黑板（/api/board）与子 Agent 的工具调用，输出去处也是黑板本身。
+ *
+ * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
+ * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
+import type { TranslationKey } from "@/lib/i18n";
+import {
+  avatarForId,
+  type CollabAvatar,
+  boardItemShape,
+  shortRef,
+  shortName,
+  visibleRefs,
+  type CollabStreamItem,
+  type StreamGroup,
+} from "@/lib/collab/model";
+import { termLines, termSummary } from "@/lib/collab/term";
+import { useI18n } from "../I18nProvider";
+import {
+  commitAttachments,
+  filesFromDataTransfer,
+  hasFileDrag,
+  toPendingAttachments,
+  type PendingAttachment,
+} from "@/lib/collab/attachment";
+import { type DecisionChoice } from "@/lib/collab/decision";
+import { DecisionPrompt } from "./DecisionPrompt";
+import { LoopApprovalActions } from "./LoopApprovalActions";
+import { AgentAvatar } from "./AgentAvatar";
+import { ToolGroup } from "./ToolGroup";
+import { useStickToBottom } from "./useStickToBottom";
+import { ActivityBar, type ActivityAgent } from "./ActivityBar";
+import { MarkdownView } from "../MarkdownView";
+
+const ROLE_KEY: Record<BoardRole, TranslationKey> = {
+  parent: "collab.role.parent",
+  subagent: "collab.role.subagent",
+  fleet: "collab.role.fleet",
+  worker: "collab.role.worker",
+  remote: "collab.role.remote",
+  user: "collab.role.user",
+};
+
+const KIND_KEY: Record<BoardKind, TranslationKey> = {
+  note: "collab.kind.note",
+  claim: "collab.kind.claim",
+  question: "collab.kind.question",
+  answer: "collab.kind.answer",
+  artifact: "collab.kind.artifact",
+  task: "collab.kind.task",
+  grant: "collab.kind.grant",
+};
+
+const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
+
+
+
+const FILTERS = [
+  { id: "all", key: "collab.filter.all" },
+  { id: "blocked", key: "collab.filter.blocked" },
+  { id: "pending", key: "collab.filter.pending" },
+] as const;
+type FilterId = (typeof FILTERS)[number]["id"];
+
+/** 待批准席位的最小形状（RecruitBar 的 PendingRecruit 与它结构一致）。 */
+interface PendingRecruitRow {
+  id: string;
+  name: string;
+  task: string;
+  decision?: "pending" | "approved" | "rejected";
+}
+
+function clock(at: number): string {
+  const date = new Date(at);
+  return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+function itemMatches(item: CollabStreamItem, filter: FilterId, blockedAuthors: ReadonlySet<string>): boolean {
+  if (filter === "blocked") {
+    return item.boardKind === "question" || blockedAuthors.has(item.authorId);
+  }
+  return true;
+}
+
+/**
+ * 流里的这一行是不是「还挂着那一条提问」。
+ * 流里的黑板行不带 seq（见 CollabStreamItem），所以按正文对齐：同一段文字就是同一条。
+ */
+function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
+  return item.kind === "board" && item.boardKind === "question" && item.text.trim() === question.trim();
+}
+
+function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string | null; sessionId?: string | null }) {
+  const { t } = useI18n();
+
+  if (item.kind === "tool") {
+    /* 右上角是一行**摘要**（`2 failed · 5121ms`），不是一个形容词：
+       设计稿那块写的就是输出里的数字，读的人一眼知道差多少。 */
+    const status = termSummary(item.output ?? "", item.tone);
+    /* 有结果摘录就画成终端块（设计稿的 .term）：命令 + 状态 + 有界输出。 */
+    if (item.output) {
+      return (
+        <div className="term">
+          <div className="term-head">
+            <span className="term-cmd">
+              {item.text}
+              {item.detail ? " " + item.detail : ""}
+            </span>
+            <span className="term-exit">{status}</span>
+          </div>
+          <div className="term-body">
+            {termLines(item.output).map((line, index) => (
+              <span className="tl" key={index} data-k={line.kind}>
+                {line.text}
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="tool">
+        <span className="tool-glyph" aria-hidden="true">
+          ▸
+        </span>
+        <span className="tool-name">{item.text}</span>
+        {item.detail && <span className="tool-args">{item.detail}</span>}
+        <span className="tool-res" data-ok={item.tone === "fail" ? "false" : "true"}>
+          {TONE_MARK[item.tone]}{" "}
+          {t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+        </span>
+      </div>
+    );
+  }
+
+  if (item.kind === "recruit") {
+    // 一张卡只讲一个席位：谁进场 / 什么席位 / 待批准。理由与角色名都不再往下摊。
+    return (
+      <div className="rcruit" data-decision="pending">
+        <div className="rc-top">
+          <span className="rc-glyph" aria-hidden="true">
+            +
+          </span>
+          <span className="rc-id">{item.text}</span>
+          {item.detail && <span className="rc-role">{item.detail}</span>}
+          <span className="rc-chip" data-decision="pending">
+            {t("collab.recruit.pending")}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  const kind = item.boardKind ?? "note";
+  /**
+   * 人审门的提问给两个按钮，其余 question 只是提问。
+   * 认 loop-board 的固定句式（`<taskId> 等你批：…`）—— 这是我们自己写上去的，
+   * 比按作者显示名猜（"自动 loop"）稳。
+   */
+  const approval = kind === "question" && cwd ? /^(\S+) 等你批/.exec(item.text) : null;
+  if (approval) {
+    return (
+      <div className="note" data-tone="blocked">
+        <p className="msg-text">{item.text}</p>
+        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
+      </div>
+    );
+  }
+  /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
+  const shape = boardItemShape(item);
+  /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
+  const tone =
+    shape !== "note"
+      ? undefined
+      : item.tone === "fail" || kind === "question"
+        ? "blocked"
+        : item.tone === "ok" || kind === "answer"
+          ? "ok"
+          : undefined;
+
+  /* 黑板里带换行的 artifact 当作代码块画：文件名取 refs[0]，语言取扩展名。 */
+  if (kind === "artifact" && item.text.includes("\n")) {
+    const file = item.refs?.[0] ?? "artifact";
+    const lang = (file.split(".").pop() ?? "txt").toUpperCase();
+    const lines = item.text.split("\n");
+    return (
+      <div className="code">
+        <div className="code-head">
+          <span className="code-file">{file}</span>
+          <span className="code-lang">{lang}</span>
+        </div>
+        <pre className="code-body">
+          {lines.map((line, index) => (
+            <span className="cl" key={index}>
+              <span className="ln">{index + 1}</span>
+              <span className="sign"> </span>
+              <span className="src">{line}</span>
+            </span>
+          ))}
+        </pre>
+      </div>
+    );
+  }
+
+  if (shape === "note") {
+    /* 叙事行（note / answer / question）是真正的「回复」：交给 MarkdownView 渲染，
+       和主对话同一套插件 + 同一套 .markdown-body 排版（段落、列表、标题、行内代码、
+       代码块、折叠渐隐）。之前这里是把原文塞进 <p class="msg-text"> 再 pre-wrap ——
+       模型的换行被当成段落，段距=行距，编号藏在标点里，四百字就是一面字墙。
+       颜色仍由 .note 继承（data-tone 只决定边框与文字色）。 */
+    return (
+      <div className="note" data-tone={tone}>
+        <MarkdownView text={item.text} />
+      </div>
+    );
+  }
+
+  if (shape === "record") {
+    return (
+      <div className="record">
+        <span className="record-kind">{t(KIND_KEY[kind])}</span>
+        <span className="record-text">{item.text}</span>
+      </div>
+    );
+  }
+
+  const refs = visibleRefs(item.refs);
+  return (
+    <>
+      {/* 「回复 + 附加信息（assign / refs）」的行：正文同样走 MarkdownView，
+          不传 summary —— 摘要一旦优先，正文又被 20 字顶掉，看着像回答没说完。 */}
+      <MarkdownView text={item.text} />
+      {item.assign && item.assign.length > 0 && (
+        <ul className="assign">
+          {item.assign.map((row) => (
+            <li className="assign-row" key={row.seat + "\u0000" + row.task}>
+              <span className="assign-seat">{row.seat}</span>
+              <span className="assign-task">{row.task}</span>
+              {row.files && row.files.length > 0 && (
+                <span className="assign-files">{row.files.slice(0, 3).join(" · ")}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {refs.length > 0 && (
+        /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
+           既扫不出来也点不动。只留文件名，完整路径放 title，多出来的折成 +N。 */
+        <div className="record-refs">
+          {refs.slice(0, 3).map((ref) => (
+            <span className="record-ref" key={ref} title={ref}>
+              {shortRef(ref)}
+            </span>
+          ))}
+          {refs.length > 3 && <span className="record-ref" data-more="true">+{refs.length - 3}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function TaskThread({
+  groups,
+  filter,
+  onFilterChange,
+  onPost,
+  onWarm,
+  posting,
+  postError,
+  error,
+  title,
+  summary,
+  pending,
+  selectedId,
+  blockedAuthors,
+  onPick,
+  decision,
+  onDecide,
+  onApprovePending,
+  onRejectPending,
+  notice,
+  noticeTone = "info",
+  noticeAction,
+  cwd,
+  sessionId,
+  avatars,
+  activeAgents,
+  now,
+  onStopAgent,
+}: {
+  groups: readonly StreamGroup[];
+  filter: FilterId;
+  onFilterChange: (next: FilterId) => void;
+  onPost: (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => void;
+  /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
+  onWarm?: () => void;
+  posting: boolean;
+  postError: string | null;
+  error: string | null;
+  title?: string;
+  summary?: string;
+  pending?: readonly PendingRecruitRow[];
+  /**
+   * 还挂在板上的那个提问 + 抠出来的候选答案：命中它的那一行下面长出选项框。
+   * 传空就是不问人（板上一片安静）。
+   */
+  decision?: { question: string; choices: readonly DecisionChoice[] } | null;
+  /** 点了某个候选：按答复写回黑板（顺带唤醒主 Agent）。 */
+  onDecide?: (choice: DecisionChoice) => void;
+  /** 待批准席位就地批复：批准 = 派生，拒绝 = 只留结论。 */
+  onApprovePending?: (item: PendingRecruitRow) => void;
+  onRejectPending?: (item: PendingRecruitRow) => void;
+  /** 看板 / 任务流里选中的 Agent：他的消息整行高亮（设计稿 .msg[data-target="true"]）。 */
+  selectedId?: string | null;
+  blockedAuthors?: readonly string[];
+  /**
+   * 作者 id → 立绘。左栏（CollabStream）用的是 agent.avatar，右侧任务流以前自己用
+   * avatarForId(authorId) 现算 —— 同一个人在两边会长得不一样。这里改为由调用方
+   * 传同一份 view.agents，缺省才回落到现算（老测试、独立渲染的场景不必都改）。
+   */
+  avatars?: Readonly<Record<string, CollabAvatar>>;
+  /** 点头像旁的名字：在任务流板上打开这个节点。 */
+  onPick?: (agentId: string) => void;
+  /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
+  activeAgents?: readonly ActivityAgent[];
+  /** 秒表当前值，由调用方统一 1s 推进，避免每个组件各起一个定时器。 */
+  now?: number;
+  /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
+  onStopAgent?: (agentId: string) => void;
+  /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
+  notice?: string | null;
+  noticeTone?: "info" | "error";
+  /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
+  noticeAction?: { label: string; onClick: () => void } | undefined;
+  /** 仓库根：人审门的批复要按 cwd 落到对应项目的 .pi 上。 */
+  cwd?: string | null;
+  /** 会话 id：批复要写进这块黑板，别人才看得到"谁批的"。 */
+  sessionId?: string | null;
+}) {
+  const { t } = useI18n();
+  /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
+  const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState<BoardKind>("note");
+  /*
+   * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
+   * 发送那一刻才写进 .pi/collab-attachments —— 粘了不发不该在磁盘上留东西。
+   */
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
+  const [attachError, setAttachError] = useState<string | null>(null);
+  /** 发送时正在把附件写盘：这期间禁用发送按钮，避免重复提交。 */
+  const [committing, setCommitting] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  /**
+   * 缩略图 / 大图预览用的 blob URL。
+   *
+   * 附件此刻还在内存里（没落盘），只能用 createObjectURL 预览；
+   * URL 不会自己释放，附件增删时统一回收，否则贴几十张图会把 blob 全留在内存。
+   */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const previewsRef = useRef<Record<string, string>>({});
+  const objectUrls = useRef<string[]>([]);
+  /** 点缩略图放大看：存 key，null 就是没开。 */
+  const [zoomed, setZoomed] = useState<string | null>(null);
+
+  /** 附件 key：名字 + 字节数，同一张图重复粘贴也不会撞。 */
+  const attachKey = (item: PendingAttachment) => item.name + ":" + item.size;
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const item of attachments) {
+      if (item.kind !== "image") continue;
+      /* 同一张图别重复造 URL：只在还没有预览时创建。 */
+      const key = item.name + ":" + item.size;
+      const existing = previewsRef.current[key];
+      next[key] =
+        existing ??
+        URL.createObjectURL(new Blob([item.bytes as unknown as BlobPart], { type: item.mimeType }));
+      if (!existing) objectUrls.current.push(next[key]);
+    }
+    const keep = new Set(Object.values(next));
+    /* 已经删掉的附件，立即释放它独占的 URL。 */
+    for (const url of objectUrls.current) {
+      if (!keep.has(url)) URL.revokeObjectURL(url);
+    }
+    objectUrls.current = objectUrls.current.filter((url) => keep.has(url));
+    previewsRef.current = next;
+    setPreviews(next);
+  }, [attachments]);
+
+  /* 卸载时把剩下的 URL 一并释放（组件卸载后不会再有人 revoke）。 */
+  useEffect(
+    () => () => {
+      for (const url of objectUrls.current) URL.revokeObjectURL(url);
+      objectUrls.current = [];
+    },
+    [],
+  );
+
+  const takeFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (!cwd || files.length === 0) return;
+      setAttaching(true);
+      setAttachError(null);
+      const failures: string[] = [];
+      try {
+        /* 失败原因逐条收集：静默跳过会让人只看到「上传中」闪一下，然后什么都没有。 */
+        const added = await toPendingAttachments(files, (failure) => {
+          failures.push(failure.name + "：" + failure.reason);
+        });
+        if (added.length > 0) setAttachments((current) => [...current, ...added].slice(0, BOARD_MAX_ATTACHMENTS));
+      } finally {
+        setAttaching(false);
+        if (failures.length > 0) setAttachError(failures.join("；"));
+      }
+    },
+    /* 压缩阶段不写盘，cwd 只在发送时用到（submit 里读最新值），但空依赖会让 lint 报警。 */
+    [cwd],
+  );
+
+  const blocked = new Set(blockedAuthors ?? []);
+  const pendingRows = filter === "pending" ? (pending ?? []) : [];
+  const allItems = groups.flatMap((group) => group.items);
+  const items = allItems.filter((item) => itemMatches(item, filter, blocked));
+  /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
+  const filterCounts: Record<FilterId, number> = {
+    all: allItems.length,
+    blocked: allItems.filter((item) => itemMatches(item, "blocked", blocked)).length,
+    pending: (pending ?? []).length,
+  };
+
+  /**
+   * 连续的同一作者工具调用收成一组（默认折叠）。
+   * 一次 bash 连跑十几条是常态，一行一条会把"这个 Agent 说了什么"挤没；
+   * 叙事（note/question/answer）永远展开，工具只给一行摘要。
+   */
+  type ToolGroup = {
+    key: string;
+    authorId: string;
+    authorName: string;
+    role: BoardRole;
+    at: number;
+    items: CollabStreamItem[];
+  };
+  type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
+  const blocks: RowBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last?.type === "tools" && last.group.authorId === item.authorId) {
+      last.group.items.push(item);
+      last.group.at = item.at;
+      continue;
+    }
+    blocks.push({
+      type: "tools",
+      group: {
+        key: item.id,
+        authorId: item.authorId,
+        authorName: item.authorName,
+        role: item.role,
+        at: item.at,
+        items: [item],
+      },
+    });
+  }
+  const rows = blocks.length;
+
+  /**
+   * 新内容进来时贴底。旧写法无条件滚到底 —— 人正在往上翻历史，来一条消息就被拽回去，
+   * 相当于这段历史永远读不完。现在只在自己本来就贴着底部时才滚。
+   */
+  useEffect(() => {
+    followIfStuck();
+    // scrollHeight 要等这一帧提交完才准，补一次。
+    const raf = requestAnimationFrame(() => followIfStuck());
+    return () => cancelAnimationFrame(raf);
+  }, [rows, followIfStuck]);
+
+  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。 */
+  const focusLatest = () => {
+    scrollToBottom(true);
+  };
+
+  /**
+   * 发送：先把内存里的附件落盘，拿到路径再交给黑板。
+   * 写盘失败会逐条提示原因，成功的照常发送 —— 一张图写不进去不该拦住整条消息。
+   */
+  const submit = () => {
+    const value = text.trim();
+    /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
+    if ((!value && attachments.length === 0) || posting || attaching || committing) return;
+    const pending = attachments;
+    if (pending.length === 0) {
+      onPost(value, kind, undefined);
+      setText("");
+      focusLatest();
+      return;
+    }
+    if (!cwd) {
+      setAttachError(t("collab.composer.attachNoWorkspace"));
+      return;
+    }
+    void (async () => {
+      setCommitting(true);
+      const failures: string[] = [];
+      try {
+        const saved = await commitAttachments(cwd, pending, (failure) => {
+          failures.push(failure.name + "：" + failure.reason);
+        });
+        if (failures.length > 0) {
+          /* 全部失败就停在原地，别把人写好的字也一起吞掉。 */
+          setAttachError(failures.join("；"));
+          if (saved.length === 0) return;
+        }
+        onPost(value, kind, saved.length > 0 ? saved : undefined);
+        /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
+        const savedNames = new Set(saved.map((row) => row.path));
+        setAttachments((current) =>
+          failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
+        );
+        if (failures.length === 0) setText("");
+        focusLatest();
+      } finally {
+        setCommitting(false);
+      }
+    })();
+  };
+
+  return (
+    <section className="chat" aria-label={t("collab.collab")}>
+      <header className="stream-head">
+        <div className="stream-title-wrap">
+          <h2 className="stream-title">{title ?? t("collab.thread")}</h2>
+          {summary && <p className="stream-meta">{summary}</p>}
+        </div>
+        <div className="seg" role="group" aria-label={t("collab.thread")}>
+          {FILTERS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => onFilterChange(option.id)}
+              aria-pressed={filter === option.id}
+            >
+              {t(option.key)}
+              {option.id !== "all" && filterCounts[option.id] > 0 && (
+                <span className="seg-count">{filterCounts[option.id]}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {error && (
+          <span className="msg-flag" style={{ color: "var(--warn-ink)", background: "var(--warn-bg)" }}>
+            {error}
+          </span>
+        )}
+      </header>
+
+      <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
+        {rows === 0 && pendingRows.length === 0 ? (
+          <p className="empty-note">{t("collab.emptyStreamHint")}</p>
+        ) : null}
+
+        {blocks.map((block, index) => {
+          const item = block.type === "item" ? block.item : null;
+          const group = block.type === "tools" ? block.group : null;
+          const authorId = item ? item.authorId : group!.authorId;
+          /**
+           * 同一位作者连着说话时只算「一段」：头像和时间只给第一条，
+           * 后续条目挂在同一条时间轴的轴线上。否则每个人名都重复一遍，
+           * 一屏扫下来分不清哪几条其实是同一个人在一次回答里拆出来的。
+           */
+          const previous = blocks[index - 1];
+          const previousAuthor = previous
+            ? previous.type === "item"
+              ? previous.item.authorId
+              : previous.group.authorId
+            : null;
+          const leading = previousAuthor !== authorId;
+          const authorName = item ? item.authorName : group!.authorName;
+          const role = item ? item.role : group!.role;
+          const at = item ? item.at : group!.at;
+          const flagged = blocked.has(authorId);
+          const key = item ? item.id : group!.key;
+          const tools = group ? group.items : [];
+          return (
+            <article
+              key={key}
+              className="msg"
+              data-target={selectedId === authorId ? "true" : "false"}
+              data-agent={authorId}
+              data-group={leading ? "lead" : "cont"}
+            >
+              {leading && (
+                <AgentAvatar
+                  id={authorId}
+                  avatar={avatars?.[authorId] ?? avatarForId(authorId)}
+                  status={flagged ? "blocked" : "idle"}
+                  size={26}
+                />
+              )}
+              <div className="msg-body">
+                <header className="msg-head">
+                  <button
+                    type="button"
+                    className="msg-name"
+                    title={authorName}
+                    onClick={() => onPick?.(authorId)}
+                  >
+                    {shortName(authorName) || t(ROLE_KEY[role])}
+                  </button>
+                  {t(ROLE_KEY[role]) !== shortName(authorName) && (
+                    <span className="msg-role">{t(ROLE_KEY[role])}</span>
+                  )}
+                  {flagged && (
+                    <span className="msg-flag" style={{ color: "var(--warn-ink)", background: "var(--warn-bg)" }}>
+                      阻塞
+                    </span>
+                  )}
+                  <time className="msg-time">{clock(at)}</time>
+                </header>
+                <div className="msg-blocks">
+                  {item ? (
+                    <>
+                      <Block item={item} cwd={cwd} sessionId={sessionId} />
+                      {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
+                      {decision && onDecide && isOpenQuestion(item, decision.question) && (
+                        <DecisionPrompt
+                          question={decision.question}
+                          choices={decision.choices}
+                          onDecide={onDecide}
+                        />
+                      )}
+                    </>
+                  ) : tools.length === 1 ? (
+                    <Block item={tools[0]!} cwd={cwd} sessionId={sessionId} />
+                  ) : (
+                    <ToolGroup items={tools} renderItem={(item) => <Block item={item} cwd={cwd} sessionId={sessionId} />} />
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+
+        {pendingRows.map((row) => (
+          <article
+            key={row.id}
+            className="msg"
+            data-target={selectedId === row.id ? "true" : "false"}
+            data-agent={row.id}
+          >
+            <span className="msg-body">
+              <div className="rcruit" data-decision={row.decision ?? "pending"}>
+                <div className="rc-top">
+                  <span className="rc-glyph" aria-hidden="true">
+                    +
+                  </span>
+                  <span className="rc-id">{row.name}</span>
+                  <span className="rc-chip" data-decision={row.decision ?? "pending"}>
+                    {row.decision === "approved"
+                      ? t("collab.recruit.approved")
+                      : row.decision === "rejected"
+                        ? t("collab.recruit.rejected")
+                        : t("collab.recruit.pending")}
+                  </span>
+                </div>
+                <p className="rc-reason">{row.task}</p>
+              </div>
+              {/* 待批准就地给两个按钮：批准/拒绝都能点，不用挪到右栏那排节点里找。 */}
+              {!row.decision && (onApprovePending || onRejectPending) && (
+                <DecisionPrompt
+                  question={row.task}
+                  choices={[
+                    { id: "approve", label: t("collab.recruit.approve") },
+                    { id: "reject", label: t("collab.recruit.reject") },
+                  ]}
+                  onDecide={(choice) => {
+                    if (choice.id === "approve") onApprovePending?.(row);
+                    else onRejectPending?.(row);
+                  }}
+                />
+              )}
+            </span>
+          </article>
+        ))}
+      </div>
+
+      {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
+      <ActivityBar
+        agents={activeAgents ?? []}
+        now={now ?? 0}
+        {...(onStopAgent ? { onStop: onStopAgent } : {})}
+        {...(onPick ? { onFocusAgent: onPick } : {})}
+      />
+
+      <form
+        className="composer"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <div className="composer-box">
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onFocus={() => onWarm?.()}
+            /* 截图直接 Ctrl+V：剪贴板里的图片走 files / items 两条路，都要取。 */
+            onPaste={(event) => {
+              const files = filesFromDataTransfer(event.clipboardData);
+              if (files.length === 0) return;
+              event.preventDefault();
+              void takeFiles(files);
+            }}
+            onDragOver={(event) => {
+              if (!hasFileDrag(event.dataTransfer)) return;
+              event.preventDefault();
+              setDropping(true);
+            }}
+            onDragLeave={() => setDropping(false)}
+            onDrop={(event) => {
+              if (!hasFileDrag(event.dataTransfer)) return;
+              event.preventDefault();
+              setDropping(false);
+              void takeFiles(filesFromDataTransfer(event.dataTransfer));
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            rows={2}
+            placeholder={t("collab.composer.placeholder")}
+            aria-label={t("collab.composer.placeholder")}
+            data-dropping={dropping ? "true" : undefined}
+          />
+          {(attachments.length > 0 || attaching || attachError) && (
+            <ul className="attach-list" aria-label={t("collab.composer.attachments")}>
+              {attachments.map((item) => {
+                const key = attachKey(item);
+                const preview = previews[key];
+                return (
+                  <li key={key} className="attach-chip" data-kind={item.kind}>
+                    {/* 图片给缩略图：点了放大看，大图预览走下面的 dialog。 */}
+                    {preview && (
+                      <button
+                        type="button"
+                        className="attach-thumb"
+                        onClick={() => setZoomed(key)}
+                        aria-label={t("collab.composer.previewAttachment")}
+                        title={item.name}
+                      >
+                        {/* 本地 blob，不走 next/image 优化。 */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={preview} alt={item.name} />
+                      </button>
+                    )}
+                    <span className="attach-name" title={item.name}>
+                      {item.kind === "image" ? "" : "▤ "}
+                      {item.name}
+                      <span className="attach-size">{Math.max(1, Math.round(item.size / 1024))} KB</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="attach-remove"
+                      aria-label={t("collab.composer.removeAttachment")}
+                      title={t("collab.composer.removeAttachment")}
+                      onClick={() =>
+                        setAttachments((current) => current.filter((row) => attachKey(row) !== key))
+                      }
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+              {attaching && <li className="attach-chip" data-kind="file">{t("collab.composer.attaching")}</li>}
+              {attachError && (
+                <li className="attach-chip" data-kind="error" role="alert" title={attachError}>
+                  ⚠ {attachError}
+                </li>
+              )}
+            </ul>
+          )}
+          {/*
+            大图预览：用原生 dialog 拿 Esc 关闭、焦点陷阱和 backdrop，
+            点背景或 × 也能关。缩略图太小，人得能看清自己贴的是哪张。
+          */}
+          {zoomed && previews[zoomed] && (
+            <dialog
+              className="attach-zoom"
+              open
+              aria-label={t("collab.composer.previewAttachment")}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setZoomed(null);
+              }}
+              onClose={() => setZoomed(null)}
+            >
+              <button
+                type="button"
+                className="attach-zoom-close"
+                aria-label={t("collab.composer.removeAttachment")}
+                onClick={() => setZoomed(null)}
+              >
+                ×
+              </button>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={previews[zoomed]} alt="" />
+            </dialog>
+          )}
+          <div className="composer-row">
+            <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
+              {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
+                  否则只能等 Agent 有 board 工具时才能推进。 */}
+              {(["note", "claim", "question", "artifact", "answer"] as const).map((option) => (
+                <button key={option} type="button" onClick={() => setKind(option)} aria-pressed={kind === option}>
+                  {t(KIND_KEY[option])}
+                </button>
+              ))}
+            </div>
+            {postError && (
+              <span className="composer-hint" style={{ color: "#B42318" }}>
+                {postError}
+              </span>
+            )}
+            {notice && (
+              <span
+                className="composer-hint"
+                role="status"
+                style={noticeTone === "error" ? { color: "#B42318" } : undefined}
+              >
+                {notice}
+                {noticeAction && (
+                  <button type="button" className="composer-hint" style={{ marginLeft: 6, textDecoration: "underline" }} onClick={noticeAction.onClick}>
+                    {noticeAction.label}
+                  </button>
+                )}
+              </span>
+            )}
+            <span className="composer-hint">{t("collab.composer.hint")}</span>
+            {/* Agent 在跑时发送按钮变成「插入引导」：不阻塞输入，人说话走 steer 而不是排一队。 */}
+            <button
+              type="submit"
+              className="btn-send"
+              data-busy={activeAgents && activeAgents.length > 0 ? "true" : "false"}
+              disabled={posting || attaching || committing || (text.trim().length === 0 && attachments.length === 0)}
+            >
+              {posting
+                ? t("collab.composer.sending")
+                : activeAgents && activeAgents.length > 0
+                  ? t("collab.composer.steer")
+                  : t("collab.composer.send")}
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+export type { FilterId };

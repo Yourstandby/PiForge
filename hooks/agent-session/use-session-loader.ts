@@ -7,6 +7,7 @@ import type { FollowUpQueueSnapshot } from "../../lib/follow-up-queue";
 import type { ContextBudget } from "../../lib/pi-types";
 import type { SessionStats } from "./session-stats.ts";
 import { fetchSession, fetchContext, fetchBranches } from "./session-loader-api.ts";
+import { isTranscriptPrefix } from "./transcript-prefix.ts";
 
 /** Latest-request-wins guard: stale() goes true once a newer call bumps the ref. */
 export function latestRequestStale(ref: { current: number }): () => boolean {
@@ -46,6 +47,18 @@ export interface LoadedSessionState {
   contextThinkingLevel?: string;
 }
 
+export interface SessionLoadOptions {
+  /**
+   * 「事件流刚追加的那一截」优先于磁盘快照。
+   *
+   * agent_end 一到就重载，而宿主恰好在这一刻才把**排队**的消息派发出去：磁盘快照
+   * 里还没有这条 user 消息，SSE 回显却已经到了。按快照覆盖就会把屏幕上刚出现的
+   * 「你」抹掉，直到下一轮结束才补回来 —— 现象就是「排队的消息进了对话却迟迟不显示」。
+   * 只有 agent_end 重载开这个口子；压缩 / 切分支这些「本来就会变短」的路径不传。
+   */
+  keepLiveTail?: boolean;
+}
+
 export function useSessionLoader(isNew: boolean) {
   const [data, setData] = useState<SessionData | null>(null);
   const [loading, setLoading] = useState(!isNew);
@@ -73,6 +86,12 @@ export function useSessionLoader(isNew: boolean) {
   useEffect(() => {
     shownCountRef.current = messages.length;
   }, [messages.length]);
+  /**
+   * 同步镜像：重载回来时要读**此刻**屏幕上的对话，而不是上一次 effect 时的长度。
+   * SSE 追加和重载响应之间的先后完全由网络决定，慢一拍就会把新消息判成「没长出来」。
+   */
+  const liveMessagesRef = useRef<AgentMessage[]>(messages);
+  liveMessagesRef.current = messages;
 
   const loadBranches = useCallback(async (sid: string, filePath?: string | null) => {
     const requestId = ++branchReqIdRef.current;
@@ -88,10 +107,39 @@ export function useSessionLoader(isNew: boolean) {
     }
   }, []);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false): Promise<LoadedSessionState | null> => {
+  const loadSession = useCallback(async (
+    sid: string,
+    showLoading = false,
+    includeState = false,
+    options: SessionLoadOptions = {}
+  ): Promise<LoadedSessionState | null> => {
     const stale = latestRequestStale(loadReqIdRef);
     try {
       if (showLoading) setLoading(true);
+      /**
+       * 首开：先拿尾部窗口上屏（只读文件尾 ≤2MB，成本与文件大小无关），
+       * 再把全量补齐。全量返回时如果界面比首屏又多出了消息（用户刚发/事件追加），
+       * 就不覆盖，避免把正在看的内容抹回旧快照。
+       */
+      const firstOpen = !isNew && loadedSidRef.current !== sid;
+      let firstPaintCount: number | null = null;
+      if (firstOpen) {
+        const head = await fetchSession(sid, includeState, { light: true, tail: 200 }) as
+          | (SessionData & { agentState?: LoadedAgentState })
+          | null;
+        if (stale()) return null;
+        if (head) {
+          loadedSidRef.current = sid;
+          firstPaintCount = head.context.messages.length;
+          setData(head);
+          setActiveLeafId(head.leafId);
+          setMessages(head.context.messages);
+          setEntryIds(head.context.entryIds ?? []);
+          setError(null);
+          /* 内容已经上屏就撤掉「加载会话…」遮罩：不能等全量解析完，否则首屏白等。 */
+          setLoading(false);
+        }
+      }
       const d = await fetchSession(sid, includeState) as SessionData & { agentState?: LoadedAgentState } | null;
       if (stale()) return null;
       if (d === null) {
@@ -112,9 +160,23 @@ export function useSessionLoader(isNew: boolean) {
       // 竞态。保留已有对话，别把整段历史抹成空白。
       const keepShown =
         sameSession && nextMessages.length === 0 && shownCountRef.current > 0;
+      /* 首屏之后界面又长出新消息（用户刚发 / 事件追加）且全量还没追上 → 先别覆盖。 */
+      const grewAfterFirstPaint =
+        firstPaintCount !== null && shownCountRef.current > firstPaintCount && nextMessages.length < shownCountRef.current;
+      /**
+       * 快照只是「屏幕上这段对话的旧前缀」→ 这是一次读盘早于写盘的旧账。
+       * 保留屏幕上的内容（磁盘那次没读到的新尾巴），下一个 agent_end 重载再补齐
+       * entryIds。判定要求前缀逐条对上：真被压缩/换分支时前缀对不上，照旧以磁盘为准。
+       */
+      const liveTail = liveMessagesRef.current;
+      const keepLiveTail =
+        options.keepLiveTail === true &&
+        sameSession &&
+        liveTail.length > nextMessages.length &&
+        isTranscriptPrefix(liveTail, nextMessages);
       setData(d);
       setActiveLeafId(d.leafId);
-      if (!keepShown) {
+      if (!keepShown && !grewAfterFirstPaint && !keepLiveTail) {
         setMessages(nextMessages);
         setEntryIds(d.context.entryIds ?? []);
       }
@@ -132,7 +194,7 @@ export function useSessionLoader(isNew: boolean) {
       // never set loading true — skipping the reset here would wedge it).
       if (!stale()) setLoading(false);
     }
-  }, [loadBranches]);
+  }, [isNew, loadBranches]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     const stale = latestRequestStale(loadContextReqIdRef);

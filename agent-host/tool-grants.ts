@@ -25,6 +25,21 @@ import { DOMAIN_LEGACY_TOOLS, collapseToolName } from "../lib/domain-tools.ts";
 /** 子 Agent 必须有（运行时存在的话）的核心工具：「瞎子」问题的正面解法。 */
 export const CHILD_CORE_TOOLS = ["bash", "read", "write", "edit"] as const;
 
+/**
+ * 席位模式（不继承父 Agent 工具包）下的基线工具：核心四件 + 重活优先的 Rust 侧件
+ * + 黑板。都是"运行时存在才下放"，缺了不报错 —— 席位不会因为没装侧件而憋死。
+ */
+export const SEAT_BASELINE_TOOLS = [
+  "bash",
+  "read",
+  "write",
+  "edit",
+  "search_text",
+  "list_files",
+  "repo_stats",
+  "board",
+] as const;
+
 /** 递归 / UI 副作用工具：无论父 Agent 有没有，都不下放。 */
 const DENIED_TOOLS = new Set([
   // 多态工具里的「派生 / 编排」域：子 Agent 不许再开舰队或工作树（递归）。
@@ -71,6 +86,15 @@ export interface ResolveChildToolsInput {
   available: readonly string[];
   /** 报错文案里怎么称呼这个子 Agent。 */
   name?: string;
+  /**
+   * 是否继承父 Agent 的 activeTools（默认 true）。
+   *
+   * 协作席位的子 Agent 传 false：席位拿的是自己的固定能力 + 父 Agent 显式点名
+   * 的工具，不把主 Agent 那一整套（plan / loop / 任务契约 / 舰队…）整包带下去。
+   * 好处有两层：schema 更短，席位自己的前缀缓存也更稳定 —— 四个席位不会因为
+   * 主 Agent 当天开了什么工具而互相改变前缀。
+   */
+  inheritParent?: boolean;
 }
 
 export interface ResolvedChildTools {
@@ -112,9 +136,9 @@ export function resolveChildTools(input: ResolveChildToolsInput): ResolvedChildT
     );
   }
 
-  const inherited = parentActive.filter(usable);
+  const inherited = input.inheritParent === false ? [] : parentActive.filter(usable);
   const granted = requested.filter(usable);
-  const core = CHILD_CORE_TOOLS.filter(usable);
+  const core = (input.inheritParent === false ? SEAT_BASELINE_TOOLS : CHILD_CORE_TOOLS).filter(usable);
   const tools = canonicalToolOrder([...inherited, ...granted, ...core]);
 
   if (tools.length === 0) {

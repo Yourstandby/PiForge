@@ -53,9 +53,27 @@ test("首 token 之前不报「本轮产出 0」", () => {
   const surface = read("components/ChatSurface.tsx");
   assert.ok(surface.includes('t("chat.waitingFirstTokenShort")'), "要有等待首 token 的文案");
   assert.ok(
-    /chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0[\s\S]{0,200}chat\.waitingFirstTokenShort/.test(
+    /chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0[\s\S]{0,400}\{waitingLabel\}/.test(
       surface,
     ),
     "等待文案只能出现在「跑着但还没产出」的分支",
+  );
+});
+
+test("冷启动与等首 token 分开报", () => {
+  const surface = read("components/ChatSurface.tsx");
+  /**
+   * 会话 id 还没回来时 prompt 压根没进模型队列（SDK/扩展/MCP 还在起），
+   * 这时候说「等待首个 token」是在骗人：必须按启动态单独报，并带上秒数。
+   */
+  assert.ok(
+    /waitingLabel = startingSession[\s\S]{0,300}chat\.startingSessionShort[\s\S]{0,200}chat\.waitingFirstTokenShort/.test(
+      surface,
+    ),
+    "启动中要报「正在启动会话 {seconds}s」，就绪后才退回「等待首个 token」",
+  );
+  assert.ok(
+    /const startingSession = !session && chat\.agentRunning/.test(surface),
+    "启动态 = 还没有会话、但这一轮已经在跑",
   );
 });

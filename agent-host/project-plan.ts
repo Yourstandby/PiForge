@@ -415,6 +415,73 @@ export function retryModeFor(attempt: number): RetryMode {
   return attempt >= MAX_ATTEMPTS ? "fresh-session" : "continue";
 }
 
+/**
+ * 补齐能力后重新武装一个节点。
+ *
+ * 为什么必须归零 sameFingerprint：相同失败指纹的刹车会在第 2 次就把节点判死，
+ * 而「上一次是因为缺 bash 权限才失败、这次已经授权了」根本不算同一个错。
+ * attempt 不动 —— 重试次数照样要计，能力补齐只有次数上限（caller 负责）。
+ */
+export function rearmForCapability(plan: ProjectPlan, taskId: string): ProjectPlan {
+  const node = nodeById(plan, taskId);
+  if (!node) return plan;
+  return replaceNode(plan, taskId, (current) => ({
+    ...current,
+    status: "pending",
+    sameFingerprint: 0,
+    lastFingerprint: null,
+    blockedReason: null,
+  }));
+}
+
+/**
+ * 回到某个任务重做（goto 的任务级等价物）。
+ *
+ * 为什么连下游一起打回：下游是**在旧结论上**验收通过的，上游一改，它们绿得没有意义。
+ * 只回退目标节点，等于留下三个"看起来通过、其实基于错的假设"的节点。
+ *
+ * attempt 不归零：它们是真实花掉的成本，归零会让预算和刹车一起失准。
+ */
+export function reopenForGoto(
+  plan: ProjectPlan,
+  targetTaskId: string,
+): { plan: ProjectPlan; reopened: string[]; found: boolean } {
+  const target = nodeById(plan, targetTaskId);
+  if (!target) return { plan, reopened: [], found: false };
+
+  // 先算传递闭包：谁依赖目标，谁就得跟着重做。
+  const dependents = new Set<string>([targetTaskId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const node of plan.nodes) {
+      if (dependents.has(node.taskId)) continue;
+      if (node.dependsOn.some((dep) => dependents.has(dep))) {
+        dependents.add(node.taskId);
+        grew = true;
+      }
+    }
+  }
+
+  const reopened = plan.nodes
+    .filter((node) => dependents.has(node.taskId) && node.status !== "pending")
+    .map((node) => node.taskId);
+
+  const next = plan.nodes.reduce((acc, node) => {
+    if (!dependents.has(node.taskId)) return acc;
+    return {
+      ...acc,
+      nodes: acc.nodes.map((item) =>
+        item.taskId === node.taskId
+          ? { ...item, status: "pending" as const, sameFingerprint: 0, lastFingerprint: null, blockedReason: null }
+          : item,
+      ),
+    };
+  }, { ...plan, nodes: plan.nodes });
+
+  return { plan: { ...next, updatedAt: Math.max(plan.updatedAt, Date.now()) }, reopened, found: true };
+}
+
 export interface FailureOutcome {
   plan: ProjectPlan;
   blocked: boolean;

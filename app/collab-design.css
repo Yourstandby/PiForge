@@ -1,0 +1,1001 @@
+/* 由 PiForge_UI/App.jsx 的 CSS 常量整块搬来。重跑：node scripts/port-design-css.mjs
+ *
+ * 不要手改本文件 —— 下次重跑就丢。需要偏离设计稿的样式写到
+ * app/collab-patches.css 并在这条链路上后加载。
+ *
+ * 规则见脚本头注释；迁移时的三条硬约束：
+ *   1. 只给 Rule 加 .pf-collab 前缀，@keyframes 帧选择器永不触碰；
+ *   2. html / body / * / #root / ::selection 丢弃，:root 改挂 .pf-collab；
+ *   3. 写盘前自检（括号 / 双点 / 孤立点 / keyframes 数量 / 前缀），不过就 throw。
+ */
+
+.pf-collab code, .pf-collab pre, .pf-collab kbd, .pf-collab .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.pf-collab .app {
+  --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD;
+  --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280;
+  --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9;
+  --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE;
+  --shadow-card: 0 1px 2px rgba(16,24,40,.06);
+  --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28);
+  --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34);
+  --d: 1; --rail-o: .85; --tap-o: .58;
+  height: 100%;
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr);
+  background: var(--bg);
+  overflow: hidden;
+}
+.pf-collab .sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* ---------- top bar ---------- */
+.pf-collab .top {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 12px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.pf-collab .brand { display: flex; align-items: center; gap: 6px; flex: none; }
+.pf-collab .brand-mark {
+  display: grid; place-items: center; width: 20px; height: 20px;
+  border-radius: 6px; background: var(--accent-soft); color: var(--accent);
+}
+.pf-collab .brand-name { font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; }
+.pf-collab .crumbs { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pf-collab .crumb {
+  font: 10.5px/1 "JetBrains Mono", monospace;
+  color: var(--ink-mut); background: var(--sunken);
+  border: 1px solid var(--border); border-radius: 5px;
+  padding: 3px 6px; white-space: nowrap;
+}
+.pf-collab .crumb-sep { color: #B6BDC9; font-size: 11px; }
+.pf-collab .run-state {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
+  letter-spacing: .03em; text-transform: uppercase;
+}
+.pf-collab .run-state i { width: 5px; height: 5px; border-radius: 50%; background: #9AA3B0; }
+.pf-collab .run-state i[data-live="true"] { background: #15803D; box-shadow: 0 0 0 3px rgba(21,128,61,.12); }
+.pf-collab .demo-badge {
+  font: 9px/1 "JetBrains Mono", monospace; letter-spacing: .03em;
+  color: #8A4008; background: #FDF1E3; border: 1px solid #F3DFC6;
+  border-radius: 999px; padding: 3px 7px; white-space: nowrap;
+}
+.pf-collab .stack { display: flex; align-items: center; }
+.pf-collab .stack-av { margin-left: -6px; display: inline-flex; border-radius: 50%; }
+.pf-collab .stack-av:first-child { margin-left: 0; }
+.pf-collab .stack-more {
+  margin-left: 3px; font: 9px/1 "JetBrains Mono", monospace;
+  color: var(--ink-mut); background: var(--sunken);
+  border-radius: 999px; padding: 3px 5px;
+}
+
+/* ---------- split ---------- */
+.pf-collab .split {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------- chat ---------- */
+.pf-collab .chat {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+.pf-collab .stream-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 9px 12px 8px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+.pf-collab .stream-title-wrap { min-width: 0; }
+.pf-collab .stream-title { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; }
+.pf-collab .stream-meta { margin: 1px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .focus-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font: 9.5px/1 "JetBrains Mono", monospace;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid #DDE1FB; border-radius: 999px; padding: 3px 4px 3px 7px;
+}
+.pf-collab .focus-chip button {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  font-size: 9px; padding: 0 2px; border-radius: 999px; line-height: 1;
+}
+.pf-collab .focus-chip button:hover { background: #DDE1FB; }
+.pf-collab .seg {
+  display: inline-flex; margin-left: auto;
+  background: var(--sunken); border: 1px solid var(--border);
+  border-radius: 7px; padding: 1px;
+}
+.pf-collab .seg button {
+  border: 0; background: transparent; cursor: pointer;
+  font: 10px/1 Inter, sans-serif; color: var(--ink-mut);
+  padding: 4px 7px; border-radius: 5px; white-space: nowrap;
+}
+.pf-collab .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: var(--shadow-card); }
+.pf-collab .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .seg-xs button { font-size: 9px; padding: 3px 5px; }
+
+.pf-collab .stream {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 10px 12px 2px;
+  scrollbar-width: thin;
+}
+.pf-collab .msg {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr);
+  gap: 8px; padding: 8px 6px 9px; margin: 0 -6px;
+  border-radius: 8px;
+  border-top: 1px solid transparent;
+}
+.pf-collab .msg + .msg { border-top-color: #EFF1F4; }
+.pf-collab .msg[data-target="true"] { background: #F3F4FF; box-shadow: inset 2px 0 0 var(--accent); }
+.pf-collab .msg-body { min-width: 0; }
+.pf-collab .msg-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.pf-collab .msg-name {
+  border: 0; background: transparent; padding: 0; cursor: pointer;
+  font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink);
+  border-radius: 3px;
+}
+.pf-collab .msg-name:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.pf-collab .msg-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .msg-name-static { cursor: default; }
+.pf-collab .msg-role { font-size: 10px; color: var(--ink-sub); }
+.pf-collab .msg-flag {
+  font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px;
+}
+.pf-collab .msg-time { margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .msg-text { margin: 4px 0 0; font-size: 12.6px; line-height: 1.68; color: var(--ink-2); }
+.pf-collab .msg-blocks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.pf-collab .empty-note {
+  margin: 18px 4px; padding: 14px; text-align: center;
+  font-size: 11.5px; color: var(--ink-sub);
+  border: 1px dashed var(--border-2); border-radius: 9px; background: #FCFCFD;
+}
+
+/* ---------- blocks ---------- */
+.pf-collab .checklist { list-style: none; margin: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+.pf-collab .check-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 7px; align-items: center; padding: 3px 0; }
+.pf-collab .cbox {
+  display: grid; place-items: center; width: 11px; height: 11px;
+  border: 1px solid #C6CDD9; border-radius: 3px; color: #fff; background: #fff;
+}
+.pf-collab .cbox[data-check="done"] { background: var(--accent); border-color: var(--accent); }
+.pf-collab .cbox[data-check="current"] { border-color: var(--accent); background: var(--accent-soft); }
+.pf-collab .cbox[data-check="current"] i { width: 4px; height: 4px; border-radius: 1px; background: var(--accent); }
+.pf-collab .check-label { font-size: 11.5px; color: var(--ink-2); }
+/* 勾选 = 做完了，删除线 = 取消了。共用一条中横会让"做完"看起来像"被删掉"，
+   汉字还会被那条 1px 细线切碎。只有放弃（[data-dropped]）才画删除线。 */
+.pf-collab .check-row[data-check="done"] .check-label { color: var(--ink-sub); }
+.pf-collab .check-row[data-dropped="true"] .check-label { color: var(--ink-mut); text-decoration: line-through; }
+.pf-collab .check-own { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+
+.pf-collab .code { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #FCFCFD; }
+.pf-collab .code-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 9px; background: #F7F8FA; border-bottom: 1px solid var(--border);
+}
+.pf-collab .code-file { font: 9.5px/1.3 "JetBrains Mono", monospace; color: var(--ink-2); }
+.pf-collab .code-lang { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; text-transform: uppercase; }
+.pf-collab .code-body { margin: 0; padding: 6px 0; overflow-x: auto; }
+.pf-collab .cl { display: grid; grid-template-columns: 24px 10px minmax(0, 1fr); font-size: 10.8px; line-height: 1.72; }
+.pf-collab .ln { color: #A6AEBB; text-align: right; padding-right: 6px; user-select: none; }
+.pf-collab .sign { color: #A6AEBB; }
+.pf-collab .cl[data-k="add"] .sign { color: #15803D; }
+.pf-collab .cl[data-k="del"] .sign { color: #B42318; }
+.pf-collab .cl[data-k="add"] .src { color: #14663A; }
+.pf-collab .cl[data-k="del"] .src { color: #8A2A22; }
+.pf-collab .src { white-space: pre; color: var(--ink-2); padding-right: 10px; }
+
+.pf-collab .term { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #FCFCFD; }
+.pf-collab .term-head {
+  display: flex; align-items: center; gap: 8px; padding: 5px 9px;
+  background: #F7F8FA; border-bottom: 1px solid var(--border);
+}
+.pf-collab .term-cmd { font: 9.5px/1.3 "JetBrains Mono", monospace; color: var(--ink-2); }
+.pf-collab .term-exit { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+.pf-collab .term-body { display: flex; flex-direction: column; padding: 6px 9px; }
+.pf-collab .tl { font-size: 10.5px; line-height: 1.72; white-space: pre-wrap; color: var(--ink-mut); }
+.pf-collab .tl[data-k="ok"] { color: #14663A; }
+.pf-collab .tl[data-k="bad"] { color: #8A2A22; }
+.pf-collab .tl[data-k="dim"] { color: #8A93A2; }
+
+.pf-collab .tool {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px;
+  background: #FCFCFD;
+}
+.pf-collab .tool-glyph { color: var(--accent); font-size: 9px; }
+.pf-collab .tool-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink); }
+.pf-collab .tool-args { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
+.pf-collab .tool-res { margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px; }
+.pf-collab .tool-res[data-ok="true"] { color: #14663A; background: #E9F6EE; }
+.pf-collab .tool-res[data-ok="false"] { color: #8A2A22; background: #FCEBEA; }
+
+.pf-collab .note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2); padding: 6px 9px; border-radius: 7px; background: var(--sunken); }
+.pf-collab .note[data-tone="blocked"] { color: #8A4008; background: #FDF3E7; border: 1px solid #F3DFC6; }
+.pf-collab .note[data-tone="ok"] { color: #14663A; background: #EDF7F0; border: 1px solid #D8ECDF; }
+
+/* recruit decision card */
+.pf-collab .rcruit {
+  border: 1px solid #DDE1FB; border-radius: 9px; background: #FBFCFF;
+  padding: 7px 9px;
+}
+.pf-collab .rcruit[data-decision="approved"] { border-color: #D8ECDF; background: #F8FCF9; }
+.pf-collab .rcruit[data-decision="rejected"] { border-color: var(--border); background: #FAFAFB; }
+.pf-collab .rc-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pf-collab .rc-glyph {
+  display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px;
+  background: var(--accent-soft); color: var(--accent); font-size: 10px; line-height: 1;
+}
+.pf-collab .rc-id { font: 10.5px/1 "JetBrains Mono", monospace; color: var(--ink); }
+.pf-collab .rc-role { font-size: 10px; color: var(--ink-sub); }
+.pf-collab .rc-chip { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; padding: 2px 5px; border-radius: 4px; color: #8A4008; background: #FDF1E3; }
+.pf-collab .rc-chip[data-decision="approved"] { color: #14663A; background: #E9F6EE; }
+.pf-collab .rc-chip[data-decision="rejected"] { color: var(--ink-sub); background: var(--sunken); }
+.pf-collab .rc-reason { margin: 5px 0 0; font-size: 10.5px; color: var(--ink-mut); }
+.pf-collab .rc-reason code { font-size: 10px; background: var(--sunken); padding: 1px 4px; border-radius: 3px; }
+.pf-collab .rc-act { display: flex; gap: 5px; margin-top: 7px; }
+
+.pf-collab .record { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 0; }
+.pf-collab .record-kind {
+  font: 8.5px/1 "JetBrains Mono", monospace; letter-spacing: .04em;
+  padding: 2px 5px; border-radius: 4px; color: var(--ink-sub); background: var(--sunken);
+  border: 1px solid var(--border);
+}
+.pf-collab .record-kind[data-kind="release"] { color: #8A4008; background: #FDF1E3; border-color: #F3DFC6; }
+.pf-collab .record-kind[data-kind="recall"] { color: #1B44A8; background: #EAF0FE; border-color: #D8E3FB; }
+.pf-collab .record-text { font: 9.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .record-undo {
+  border: 1px solid var(--border-2); background: #fff; cursor: pointer;
+  font: 9px/1 Inter, sans-serif; color: var(--ink-2);
+  padding: 2px 6px; border-radius: 5px;
+}
+.pf-collab .record-undo:hover { border-color: var(--accent); color: var(--accent); }
+.pf-collab .record-undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .record-done { font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+
+/* ---------- composer ---------- */
+.pf-collab .composer { padding: 8px 12px 10px; background: #fff; border-top: 1px solid var(--border); }
+.pf-collab .composer-box { border: 1px solid var(--border-2); border-radius: 10px; background: #fff; box-shadow: var(--shadow-card); }
+.pf-collab .composer-box:focus-within { border-color: #C3C8F7; box-shadow: 0 0 0 3px rgba(79,70,229,.10); }
+.pf-collab .composer textarea {
+  display: block; width: 100%; border: 0; resize: none; background: transparent;
+  padding: 8px 10px 4px; font: inherit; font-size: 12.5px; color: var(--ink);
+  outline: none;
+}
+.pf-collab .composer textarea::placeholder { color: #96A0B0; }
+.pf-collab .composer-row { display: flex; align-items: center; gap: 8px; padding: 0 8px 7px; }
+.pf-collab .composer-hint { font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .btn-send {
+  margin-left: auto; border: 1px solid var(--accent); background: var(--accent);
+  color: #fff; font: 10.5px/1 Inter, sans-serif; padding: 5px 11px;
+  border-radius: 6px; cursor: pointer;
+}
+.pf-collab .btn-send:disabled { background: #E6E8EE; border-color: #E0E3EA; color: #9AA3B0; cursor: not-allowed; }
+.pf-collab .btn-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 正在跑的时候：按钮改成「插入引导」，换个描边表示这一下不算新开一轮。 */
+.pf-collab .btn-send[data-busy="true"] { background: #fff; border-color: var(--accent); color: var(--accent); }
+
+/* ── 干活状态条 ─────────────────────────────────────────────────────
+   贴在输入框上沿，一行说清「几个在跑、谁、多久」。时长每 30s 变一次，
+   所以人能从数字在动看出是活的；超过 90s 没轮次转义成红字「可能卡住」。 */
+.pf-collab .activity-bar {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 5px 12px; background: #F7F8FB; border-top: 1px solid var(--border);
+  font: 10px/1.4 Inter, sans-serif; color: #4A5262;
+}
+.pf-collab .activity-bar[data-stalled="true"] { background: var(--warn-bg); color: var(--warn-ink); }
+/* 呼吸点：只在真在跑时动，卡住就停住 —— 动画本身就是有意义的信号。 */
+.pf-collab .activity-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #15803D);
+  animation: pf-activity-pulse 1.8s ease-in-out infinite;
+}
+.pf-collab .activity-bar[data-stalled="true"] .activity-dot { background: var(--warn-ink); animation: none; }
+@keyframes pf-activity-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .pf-collab .activity-dot { animation: none; } }
+.pf-collab .activity-count { flex: none; font-weight: 600; color: #2B3242; }
+.pf-collab .activity-list { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; margin: 0; padding: 0; list-style: none; }
+.pf-collab .activity-agent { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pf-collab .activity-name {
+  flex: none; border: 0; background: none; padding: 0; cursor: pointer;
+  font: inherit; font-weight: 600; color: inherit; text-decoration: underline dotted;
+}
+.pf-collab .activity-task { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #6B7280; }
+.pf-collab .activity-flag { flex: none; font: 9px/1 "JetBrains Mono", monospace; color: var(--warn-ink); }
+.pf-collab .activity-elapsed {
+  flex: none; margin-left: auto; font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2;
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed { color: var(--warn-ink); }
+
+/* ---------- board ---------- */
+.pf-collab .board { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); }
+.pf-collab .board-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 9px 12px 8px; background: #fff; border-bottom: 1px solid var(--border);
+}
+.pf-collab .board-title-wrap { min-width: 0; }
+.pf-collab .board-title { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; }
+.pf-collab .board-meta { margin: 1px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .legend { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.pf-collab .legend-item { display: inline-flex; align-items: center; gap: 3px; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
+.pf-collab .legend-item i { width: 5px; height: 5px; border-radius: 50%; }
+.pf-collab .sim {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); background: #fff; border-radius: 6px;
+  font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2);
+  padding: 4px 7px; cursor: pointer;
+}
+.pf-collab .sim i { width: 5px; height: 5px; border-radius: 50%; background: #9AA3B0; }
+.pf-collab .sim i[data-live="true"] { background: #15803D; }
+.pf-collab .sim:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.pf-collab .board-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; scrollbar-width: thin; }
+
+/* recruit bar */
+.pf-collab .recruit-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 6px 8px; margin-bottom: 8px;
+  background: #fff; border: 1px solid var(--border); border-radius: 9px;
+  box-shadow: var(--shadow-card);
+}
+.pf-collab .rb-sig { display: inline-flex; align-items: center; gap: 4px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .rb-sig i { width: 5px; height: 5px; border-radius: 50%; background: #C6CDD9; }
+.pf-collab .rb-sig[data-over="true"] { color: #8A4008; }
+.pf-collab .rb-sig[data-over="true"] i { background: #B45309; }
+.pf-collab .rb-flag { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+.pf-collab .rb-occ { font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
+.pf-collab .rb-go {
+  border: 1px solid var(--border-2); background: #fff; color: var(--ink);
+  font: 10px/1 Inter, sans-serif; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+}
+.pf-collab .rb-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pf-collab .rb-go:disabled { color: #A6AEBB; background: #FAFAFB; cursor: not-allowed; }
+.pf-collab .rb-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .rb-note { flex-basis: 100%; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A4008; display: flex; align-items: center; gap: 8px; }
+.pf-collab .rb-free {
+  border: 1px solid #F3DFC6; background: #FDF1E3; color: #8A4008;
+  font: 9px/1 Inter, sans-serif; padding: 2px 6px; border-radius: 5px; cursor: pointer;
+}
+.pf-collab .rb-free:focus-visible { outline: 2px solid #B45309; outline-offset: 1px; }
+
+/* flow */
+.pf-collab .flow { padding-bottom: 4px; }
+.pf-collab .slot { position: relative; margin-top: 8px; }
+.pf-collab .slot-dir { margin-top: 0; }
+
+.pf-collab .bus { position: relative; margin-top: 6px; }
+.pf-collab .bus::before {
+  content: ""; position: absolute; left: 22px; top: -6px; bottom: 0;
+  width: 1px; background: var(--rail); opacity: var(--rail-o);
+}
+.pf-collab .bus > .slot { margin-left: 54px; }
+.pf-collab .slot::before {
+  content: ""; position: absolute; left: -32px; top: 50%; width: 30px; height: 1px;
+  background: var(--rail); opacity: var(--tap-o);
+}
+.pf-collab .slot::after {
+  content: ""; position: absolute; left: -4px; top: calc(50% - 3px);
+  width: 0; height: 0;
+  border-left: 3px solid var(--rail);
+  border-top: 3px solid transparent; border-bottom: 3px solid transparent;
+  opacity: var(--tap-o);
+}
+.pf-collab .slot-dir::before, .pf-collab .slot-dir::after { display: none; }
+.pf-collab .tick {
+  position: absolute; left: -35px; top: 50%; margin-top: -3px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #fff; border: 1px solid var(--rail);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.pf-collab .tap-label {
+  position: absolute; left: -33px; top: calc(50% - 13px); width: 32px;
+  text-align: center; font: 8px/1 "JetBrains Mono", monospace; letter-spacing: .04em;
+  color: var(--ink-mut); background: var(--canvas);
+  opacity: 0; transition: opacity .14s ease; pointer-events: none;
+}
+.pf-collab .slot[data-hot="true"] .tap-label { opacity: 1; }
+.pf-collab .slot[data-hot="true"]::before, .pf-collab .slot[data-hot="true"]::after { opacity: .95; background: #8A93A2; }
+.pf-collab .slot[data-hot="true"] .tick { border-color: #8A93A2; }
+
+.pf-collab .stem {
+  position: absolute; left: -10px; top: 50%; bottom: -8px; width: 1px;
+  background: var(--rail); opacity: var(--rail-o);
+}
+.pf-collab .kids { position: relative; margin-left: 44px; }
+.pf-collab .kids::before {
+  content: ""; position: absolute; left: 0; top: -8px; bottom: 27px;
+  width: 1px; background: var(--rail); opacity: var(--rail-o);
+}
+.pf-collab .kids > .slot { margin-left: 32px; }
+.pf-collab .kids .tap-label { display: none; }
+
+.pf-collab .bus-end {
+  display: flex; align-items: center; gap: 6px;
+  margin: 10px 0 0 54px; padding-left: 0;
+  font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2;
+}
+.pf-collab .bus-end-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--rail); }
+
+.pf-collab .archived-rows {
+  margin: 10px 0 0; padding-top: 8px;
+  border-top: 1px dashed var(--border-2);
+}
+.pf-collab .archived-cap { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+.pf-collab .arow {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 5px 8px; margin-bottom: 4px;
+  background: #FCFCFD; border: 1px dashed var(--border-2); border-radius: 7px;
+  cursor: pointer; text-align: left;
+}
+.pf-collab .arow:hover { border-color: #C6CDD9; background: #fff; }
+.pf-collab .arow:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .arow-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2); }
+.pf-collab .arow-meta { font-size: 10px; color: var(--ink-sub); }
+.pf-collab .arow-tag { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 5px; }
+.pf-collab .arow-go { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: #A6AEBB; }
+
+/* avatar zoom — double click is the shortcut, the drawer button is the door */
+.pf-collab .avz { display: inline-flex; flex: none; cursor: zoom-in; border-radius: inherit; }
+.pf-collab .node-av.avz { border-radius: 10px; }
+.pf-collab .dr-close.dr-zoom { margin-left: auto; }
+.pf-collab .dr-close.dr-zoom ~ .dr-close { margin-left: 0; }
+.pf-collab .zscrim {
+  position: fixed; inset: 0; z-index: 40;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(15, 23, 41, .42);
+  animation: zIn .14s ease-out;
+}
+@keyframes zIn { from { opacity: 0; } to { opacity: 1; } }
+.pf-collab .zbox {
+  width: min(320px, 92vw);
+  background: #fff; border: 1px solid var(--border-2); border-radius: 12px;
+  box-shadow: 0 18px 48px -20px rgba(16, 24, 40, .5);
+  padding: 11px 14px 10px;
+}
+.pf-collab .z-head { display: flex; align-items: flex-start; gap: 8px; }
+.pf-collab .z-title-wrap { min-width: 0; }
+.pf-collab .z-title { margin: 0; font: 12px/1.3 "JetBrains Mono", monospace; color: var(--ink); }
+.pf-collab .z-sub { margin: 2px 0 0; font-size: 10px; color: var(--ink-sub); }
+.pf-collab .z-close {
+  margin-left: auto; flex: none; width: 22px; height: 22px; line-height: 1;
+  border: 1px solid transparent; border-radius: 5px; background: transparent;
+  color: var(--ink-sub); cursor: pointer; font-size: 11px;
+}
+.pf-collab .z-close:hover { background: var(--sunken); color: var(--ink); }
+.pf-collab .z-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A fixed stage plate: the figure never reflows on mount, keeps its 0.8 upright
+   frame, and stands on the plate's bottom edge instead of floating. */
+.pf-collab .z-stage {
+  margin: 9px 0 8px; padding: 10px 0 14px;
+  display: grid; place-items: end center;
+  height: 300px; border-radius: 10px;
+  background: linear-gradient(#FBFCFE, #F0F3F8);
+  border: 1px solid var(--border);
+}
+.pf-collab .z-stage .av-fig { background: transparent; }
+.pf-collab .z-meta { display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.pf-collab .z-row { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 8px; align-items: center; }
+.pf-collab .z-row dt { margin: 0; font: 8.5px/1.4 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; }
+.pf-collab .z-row dd { margin: 0; font-size: 10.5px; color: var(--ink-2); display: flex; align-items: center; gap: 5px; }
+.pf-collab .z-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.pf-collab .z-foot {
+  margin: 9px 0 0; padding-top: 8px; border-top: 1px solid var(--border);
+  font: 8.5px/1.5 "JetBrains Mono", monospace; color: #A6AEBB;
+}
+.pf-collab .z-foot kbd {
+  font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-2);
+  border: 1px solid var(--border-2); border-bottom-width: 2px; border-radius: 4px;
+  padding: 1px 4px; background: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab .zscrim { animation: none; }
+}
+
+/* capability surface — declared per seat, edited in the drawer, counted on the card */
+.pf-collab .node-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pf-collab .node-caps {
+  flex: none; font: 8px/1 "JetBrains Mono", monospace; letter-spacing: .04em;
+  color: #7C8697; background: var(--sunken); border: 1px solid var(--border);
+  padding: 1px 4px; border-radius: 4px;
+}
+.pf-collab .node-caps[data-warn="true"] { color: #8A4008; background: #FDF1E3; border-color: #F0DCC2; }
+.pf-collab .cap-groups { display: flex; flex-direction: column; gap: 7px; }
+.pf-collab .cap-group-label {
+  margin: 0 0 4px; font: 8px/1 "JetBrains Mono", monospace;
+  color: #A6AEBB; letter-spacing: .06em; text-transform: uppercase;
+}
+.pf-collab .cap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.pf-collab .cap {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px; border-radius: 6px;
+  background: #FCFCFD; border: 1px solid var(--border);
+}
+.pf-collab .cap[data-state="gated"], .pf-collab .cap[data-state="revoked"], .pf-collab .cap[data-state="suspended"] { background: var(--sunken); }
+.pf-collab .cap-glyph { flex: none; width: 10px; text-align: center; font-size: 9px; color: #A6AEBB; }
+.pf-collab .cap[data-state="on"] .cap-glyph { color: var(--accent); }
+.pf-collab .cap[data-state="gated"] .cap-glyph { color: #B45309; }
+.pf-collab .cap-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.pf-collab .cap-id {
+  font: 9.5px/1.25 "JetBrains Mono", monospace; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .cap-sub {
+  font: 8px/1.3 "JetBrains Mono", monospace; color: #A6AEBB;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .cap-calls { flex: none; font: 8px/1 "JetBrains Mono", monospace; color: #98A1AE; }
+.pf-collab .cap-btn {
+  flex: none; cursor: pointer; font: 9px/1 Inter, sans-serif;
+  color: var(--ink-2); background: #fff; border: 1px solid var(--border-2);
+  padding: 3px 6px; border-radius: 5px;
+}
+.pf-collab .cap-btn[aria-pressed="true"] { color: #1B44A8; background: #EAF0FE; border-color: #C9D8FB; }
+.pf-collab .cap-btn:disabled { cursor: default; color: #A6AEBB; background: var(--sunken); border-color: var(--border); }
+.pf-collab .cap-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .cap-x {
+  flex: none; cursor: pointer; font-size: 9px; line-height: 1;
+  color: #A6AEBB; background: transparent; border: 0; padding: 3px 4px; border-radius: 4px;
+}
+.pf-collab .cap-x:hover { color: #B42318; background: #FDECEA; }
+.pf-collab .cap-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .cap-empty { margin: 0; font-size: 9.5px; color: #A6AEBB; }
+.pf-collab .cap-pool { margin-top: 7px; }
+.pf-collab .cap-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pf-collab .cap-chip {
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-2);
+  background: #fff; border: 1px dashed var(--border-2); border-radius: 5px;
+  padding: 4px 6px;
+}
+.pf-collab .cap-chip:hover { color: var(--accent); border-color: var(--accent); background: #EEF0FE; }
+.pf-collab .cap-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .cap-chip-kind { font-size: 7.5px; color: #A6AEBB; letter-spacing: .04em; }
+
+/* node card */
+.pf-collab .node {
+  display: grid; width: 100%; text-align: left;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "av text meta" "av hop hop";
+  gap: 2px 9px;
+  padding: calc(var(--d) * 7px) calc(var(--d) * 9px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  font: inherit;
+  transition: box-shadow .15s ease, border-color .15s ease;
+}
+.pf-collab .node:hover { border-color: var(--border-2); box-shadow: var(--shadow-sel); }
+.pf-collab .node:focus-visible { outline: none; box-shadow: var(--shadow-sel), 0 0 0 3px rgba(79,70,229,.16); }
+.pf-collab .node[data-selected="true"] { border-color: #C3C8F7; box-shadow: var(--shadow-sel), 0 0 0 3px rgba(79,70,229,.10); }
+.pf-collab .node[data-pending="true"] { border-style: dashed; background: #FCFCFD; }
+.pf-collab .node[data-variant="director"] {
+  grid-template-areas: "av text meta" "av hop hop" "grid grid grid";
+  padding: calc(var(--d) * 9px) calc(var(--d) * 10px);
+}
+.pf-collab .node-av { grid-area: av; position: relative; align-self: start; display: inline-flex; }
+.pf-collab .node-dot {
+  position: absolute; right: -1px; bottom: -1px;
+  width: 7px; height: 7px; border-radius: 50%;
+  border: 1.5px solid #fff;
+}
+.pf-collab .node-text { grid-area: text; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pf-collab .node-line { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.pf-collab .node-name { font-size: 12px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
+.pf-collab .node-chip {
+  font: 8.5px/1 "JetBrains Mono", monospace; letter-spacing: .02em;
+  color: #8A4008; background: #FDF1E3; border-radius: 4px; padding: 2px 4px;
+}
+.pf-collab .node-chip[data-tone="recall"] { color: #1B44A8; background: #EAF0FE; }
+.pf-collab .node-role { font-size: 10px; color: var(--ink-sub); }
+.pf-collab .node-log {
+  font: 9.5px/1.5 "JetBrains Mono", monospace; color: var(--ink-mut);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pf-collab .node-meta { grid-area: meta; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 56px; }
+.pf-collab .node-pct { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2); white-space: nowrap; }
+.pf-collab .node-pct-none { color: #A6AEBB; }
+.pf-collab .meter { display: block; width: 42px; height: 3px; border-radius: 2px; background: #EDEFF3; overflow: hidden; }
+.pf-collab .meter-wide { width: 96px; }
+.pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transition: width .32s ease; }
+.pf-collab .node-status { font: 8.5px/1 "JetBrains Mono", monospace; white-space: nowrap; letter-spacing: -.01em; }
+.pf-collab .hop {
+  grid-area: hop; margin-top: 2px;
+  font: 8.5px/1.5 "JetBrains Mono", monospace; color: #8A93A2;
+  letter-spacing: .02em;
+}
+.pf-collab .dir-grid {
+  grid-area: grid; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px;
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
+}
+.pf-collab .dir-task { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pf-collab .dir-task-label {
+  font-size: 10px; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .dir-task[data-check="done"] .dir-task-label { color: var(--ink-sub); }
+.pf-collab .dir-task[data-dropped="true"] .dir-task-label { color: var(--ink-mut); text-decoration: line-through; }
+
+/* ---------- footer ---------- */
+.pf-collab .board-foot {
+  display: flex; align-items: center; gap: 8px;
+  height: 30px; padding: 0 12px;
+  background: #fff; border-top: 1px solid var(--border);
+  font: 9px/1 "JetBrains Mono", monospace; color: #8A93A2;
+}
+.pf-collab .foot-keys { display: inline-flex; align-items: center; gap: 3px; }
+.pf-collab kbd {
+  font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
+  background: var(--sunken); border: 1px solid var(--border);
+  border-radius: 3px; padding: 2px 3px;
+}
+.pf-collab .foot-meta { margin-left: auto; }
+
+/* ---------- drawer ---------- */
+.pf-collab .dr-scrim { position: absolute; inset: 0; background: rgba(15,23,41,.14); z-index: 5; }
+.pf-collab .drawer {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  width: min(366px, 94%);
+  display: flex; flex-direction: column;
+  background: #fff; border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-drawer); z-index: 6;
+  animation: drIn .18s ease-out;
+}
+@keyframes drIn { from { transform: translateX(10px); opacity: .6; } to { transform: none; opacity: 1; } }
+.pf-collab .dr-head {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 10px 9px 12px; border-bottom: 1px solid var(--border);
+}
+.pf-collab .dr-head {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 10px 9px 12px; border-bottom: 1px solid var(--border);
+}
+.pf-collab .dr-avatar-wrap { position: relative; display: inline-flex; flex: none; }
+.pf-collab .dr-av-btn {
+  position: absolute; right: -3px; bottom: -3px;
+  width: 16px; height: 16px; display: grid; place-items: center;
+  border: 1px solid var(--border-2); border-radius: 50%;
+  background: #fff; color: var(--ink-2); cursor: pointer;
+  box-shadow: var(--shadow-card); padding: 0;
+}
+.pf-collab .dr-av-btn:hover { border-color: var(--accent); color: var(--accent); }
+.pf-collab .dr-av-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The illustration img sits at z-index 1 so the tinted ground stays behind the
+   figure; without this the badge would be unhittable. */
+.pf-collab .dr-av-btn { z-index: 2; }
+.pf-collab .dr-title-wrap { min-width: 0; }
+.pf-collab .dr-title { margin: 0; font: 12px/1.3 "JetBrains Mono", monospace; color: var(--ink); }
+.pf-collab .dr-sub { margin: 1px 0 0; font-size: 10px; color: var(--ink-sub); }
+.pf-collab .dr-close {
+  margin-left: auto; border: 1px solid transparent; background: transparent;
+  color: var(--ink-sub); cursor: pointer; border-radius: 5px;
+  width: 22px; height: 22px; line-height: 1; font-size: 11px;
+}
+.pf-collab .dr-close:hover { background: var(--sunken); color: var(--ink); }
+.pf-collab .dr-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .dr-body { flex: 1; min-height: 96px; overflow-y: auto; padding: 10px 12px 12px; scrollbar-width: thin; }
+.pf-collab .dr-grid { display: flex; flex-direction: column; gap: 6px; }
+.pf-collab .dr-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: center; }
+.pf-collab .dr-k { font: 9px/1.4 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .03em; }
+.pf-collab .dr-v { font-size: 11px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+.pf-collab .dr-v.mono { font: 10px/1.4 "JetBrains Mono", monospace; }
+.pf-collab .dr-pct { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .dr-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.pf-collab .dr-label { margin: 0 0 5px; font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; letter-spacing: .04em; text-transform: uppercase; }
+.pf-collab .dr-lineage { margin: 0; font: 9.5px/1.6 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .dr-log {
+  margin: 0; padding: 6px 8px; border-radius: 7px;
+  background: var(--sunken); border: 1px solid var(--border);
+  font: 10px/1.6 "JetBrains Mono", monospace; color: var(--ink-2);
+}
+.pf-collab .dr-edges { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pf-collab .dr-empty { font-size: 10.5px; color: #8A93A2; }
+.pf-collab .dr-edge { display: flex; align-items: center; gap: 6px; }
+.pf-collab .dr-edge-path { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-2); }
+.pf-collab .dr-edge-label { font: 8.5px/1 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .dr-edge-state {
+  margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace;
+  padding: 2px 5px; border-radius: 4px; color: var(--ink-sub); background: var(--sunken);
+}
+.pf-collab .dr-edge-state[data-state="blocked"] { color: #8A4008; background: #FDF1E3; }
+.pf-collab .dr-edge-state[data-state="active"] { color: #1B44A8; background: #EAF0FE; }
+.pf-collab .dr-edge-state[data-state="pending"] { color: #8A4008; background: #FDF1E3; }
+.pf-collab .dr-foot { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); background: #FCFCFD; flex-wrap: wrap; }
+.pf-collab .btn-primary {
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  font: 10.5px/1 Inter, sans-serif; padding: 6px 10px; border-radius: 6px; cursor: pointer;
+}
+.pf-collab .btn-primary:hover { background: #443BD4; }
+.pf-collab .btn-ghost {
+  border: 1px solid var(--border-2); background: #fff; color: var(--ink-2);
+  font: 10.5px/1 Inter, sans-serif; padding: 6px 10px; border-radius: 6px; cursor: pointer;
+}
+.pf-collab .btn-ghost:hover { border-color: #C6CDD9; color: var(--ink); }
+.pf-collab .btn-primary:focus-visible, .pf-collab .btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pf-collab .btn-xs { padding: 4px 8px; font-size: 10px; }
+
+/* picker */
+.pf-collab .picker {
+  padding: 9px 12px 10px; border-bottom: 1px solid var(--border);
+  background: #FBFBFD;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+}
+.pf-collab .pk-head { display: flex; align-items: baseline; gap: 6px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .pk-note { margin-left: auto; color: #A6AEBB; }
+.pf-collab .pk-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 6px; }
+.pf-collab .pk-item {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 3px 2px; min-width: 0;
+  border: 1px solid transparent; border-radius: 7px; background: transparent; cursor: pointer;
+}
+.pf-collab .pk-item:hover { border-color: var(--border-2); background: #fff; }
+.pf-collab .pk-item[aria-pressed="true"] { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 2px rgba(79,70,229,.12); }
+.pf-collab .pk-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .pk-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.pf-collab .pk-upload {
+  border: 1px solid var(--border-2); background: #fff; border-radius: 6px;
+  font: 10px/1 Inter, sans-serif; color: var(--ink-2);
+  padding: 5px 9px; cursor: pointer; position: relative; overflow: hidden;
+}
+.pf-collab .pk-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .pk-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.pf-collab .pk-reset {
+  border: 1px solid var(--border); background: #fff; border-radius: 6px;
+  font: 10px/1 Inter, sans-serif; color: var(--ink-mut);
+  padding: 5px 9px; cursor: pointer;
+}
+.pf-collab .pk-reset:hover { color: var(--ink); border-color: var(--border-2); }
+.pf-collab .pk-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .pk-hint { margin: 7px 0 0; font: 8.5px/1.5 "JetBrains Mono", monospace; color: #8A93A2; }
+.pf-collab .pk-motion { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .pk-motion .seg { margin-left: auto; }
+.pf-collab .pk-err { margin: 6px 0 0; font: 9px/1.4 "JetBrains Mono", monospace; color: #8A2A22; }
+
+/* ---------- avatar ---------- */
+.pf-collab .av {
+  position: relative; display: inline-grid; place-items: center;
+  border-radius: 50%; overflow: hidden; flex: none;
+  background: #F0F2F5;
+}
+.pf-collab .av-ring { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px var(--border-2); }
+.pf-collab .av-pend { filter: saturate(.25) opacity(.85); }
+.pf-collab .av-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Illustration layer: the whole figure is drawn, so the frame is a 0.8 rounded
+   rect, not a circle. contain + a bottom anchor stands the feet on the tinted
+   ground and never crops the head — a bust crop was the rejected option. */
+.pf-collab .av-fig { background: #F4F6F9; --av-body-dur: 5.4s; }
+.pf-collab .av-fig::before {
+  content: ""; position: absolute; left: 50%; bottom: 4%;
+  width: 58%; height: 13%; transform: translateX(-50%);
+  border-radius: 50%; background: var(--st); opacity: .22;
+  filter: blur(2.5px); pointer-events: none;
+}
+.pf-collab .av-photo {
+  position: relative; z-index: 1;
+  width: 100%; height: 100%;
+  object-fit: contain; object-position: 50% 100%;
+  display: block; filter: saturate(.94);
+}
+.pf-collab .av-fig[data-status="thinking"] { --av-body-dur: 4.1s; }
+.pf-collab .av-fig[data-status="idle"] { --av-body-dur: 8.4s; }
+.pf-collab .av-fig[data-motion="idle"] .av-photo, .pf-collab .av-fig[data-motion="scripted"] .av-photo {
+  animation: avBodyY var(--av-body-dur) ease-in-out infinite;
+  animation-delay: var(--av-d, 0s);
+}
+@keyframes avBodyY {
+  0%, 100% { transform: translateY(calc(var(--av-bob, 1.3px) * -0.5 * var(--av-vitality, 1))); }
+  50% { transform: translateY(calc(var(--av-bob, 1.3px) * 0.5 * var(--av-vitality, 1))); }
+}
+.pf-collab .av-init { font: 600 11px/1 Inter, sans-serif; color: var(--ink-mut); }
+.pf-collab .av svg { display: block; }
+.pf-collab .av-shut { opacity: 0; }
+
+/* ---- avatar motion ----------------------------------------------------
+   Three parameters, all expressed in CSS px and converted to user units by
+   --av-k so the amplitude is identical at 20px and at 38px:
+     headY         ±bob (>= 1.6px)   4.2s
+     shoulderScale 1.05              5.6s, phase-offset from the head
+     gaze          ±0.6px            7.4s
+     blink         drawn lid swap    5.4s, de-synced per avatar
+   Anything below ~1.5px is antialiased away, which is why the old 0.12px
+   breathe + scaleY(0.12) blink read as a still image. */
+.pf-collab .av {
+  --av-head-dur: 4.2s; --av-blink-dur: 5.4s; --av-gaze-dur: 7.4s;
+  --av-vitality: var(--ocd-tweak-avatar-vitality, 1);
+}
+.pf-collab .av[data-status="thinking"] { --av-head-dur: 3.2s; --av-blink-dur: 4.1s; --av-gaze-dur: 5.2s; }
+.pf-collab .av[data-status="idle"] { --av-head-dur: 8.4s; --av-blink-dur: 7.4s; --av-gaze-dur: 12s; }
+
+.pf-collab .av[data-motion="idle"] .av-head, .pf-collab .av[data-motion="scripted"] .av-head {
+  animation: avHeadY var(--av-head-dur) ease-in-out infinite;
+  animation-delay: var(--av-d, 0s);
+}
+.pf-collab .av[data-motion="idle"] .av-shoulder, .pf-collab .av[data-motion="scripted"] .av-shoulder {
+  transform-box: fill-box; transform-origin: 50% 100%;
+  animation: avShoulder 5.6s ease-in-out infinite;
+  animation-delay: var(--av-d, 0s);
+}
+.pf-collab .av[data-motion="idle"] .av-gaze, .pf-collab .av[data-motion="scripted"] .av-gaze {
+  animation: avGaze var(--av-gaze-dur) ease-in-out infinite;
+  animation-delay: var(--av-d, 0s);
+}
+.pf-collab .av[data-motion="idle"] .av-open, .pf-collab .av[data-motion="scripted"] .av-open {
+  animation: avLidOpen var(--av-blink-dur) linear infinite;
+  animation-delay: var(--av-d, 0s);
+}
+.pf-collab .av[data-motion="idle"] .av-shut, .pf-collab .av[data-motion="scripted"] .av-shut {
+  animation: avLidShut var(--av-blink-dur) linear infinite;
+  animation-delay: var(--av-d, 0s);
+}
+/* scripted is a faster idle, not a new vocabulary */
+.pf-collab .av[data-motion="scripted"] { --av-head-dur: 2.9s; --av-blink-dur: 3.7s; }
+
+@keyframes avHeadY {
+  0%, 100% { transform: translateY(calc(var(--av-k) * var(--av-bob) * var(--av-vitality, 1) * -1)); }
+  50% { transform: translateY(calc(var(--av-k) * var(--av-bob) * var(--av-vitality, 1))); }
+}
+@keyframes avShoulder {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.05); }
+}
+@keyframes avGaze {
+  0%, 100% { transform: translateX(calc(var(--av-k) * -0.6px)); }
+  50% { transform: translateX(calc(var(--av-k) * 0.6px)); }
+}
+@keyframes avLidOpen {
+  0%, 29% { opacity: 1; }
+  30%, 33% { opacity: 0; }
+  34%, 87% { opacity: 1; }
+  88%, 91% { opacity: 0; }
+  92%, 100% { opacity: 1; }
+}
+@keyframes avLidShut {
+  0%, 29% { opacity: 0; }
+  30%, 33% { opacity: 1; }
+  34%, 87% { opacity: 0; }
+  88%, 91% { opacity: 1; }
+  92%, 100% { opacity: 0; }
+}
+
+/* ---------- gate: the lane's explicit terminus ---------- */
+.pf-collab .gate-slot { position: relative; margin: 22px 0 0 54px; }
+.pf-collab .gate-slot::before {
+  content: ""; position: absolute; left: -32px; top: -22px;
+  width: 1px; height: 22px; background: var(--rail); opacity: var(--rail-o);
+}
+.pf-collab .gate {
+  border: 1px dashed var(--border-2); border-radius: 11px;
+  background: #FCFCFD; padding: 9px 10px;
+  box-shadow: var(--shadow-card);
+}
+.pf-collab .gate[data-state="blocked"] { border-color: #E7C79B; background: #FEFAF4; }
+.pf-collab .gate[data-state="open"], .pf-collab .gate[data-state="ready"] { border-style: solid; border-color: #BEDCC8; background: #F7FCF9; }
+.pf-collab .gate-head { display: flex; align-items: center; gap: 6px; }
+.pf-collab .gate-glyph {
+  flex: none; width: 15px; height: 15px; display: grid; place-items: center;
+  border-radius: 4px; background: var(--sunken); color: var(--ink-mut);
+  font: 9px/1 "JetBrains Mono", monospace;
+}
+.pf-collab .gate[data-state="blocked"] .gate-glyph { background: #FDF1E3; color: #8A4008; }
+.pf-collab .gate[data-state="open"] .gate-glyph, .pf-collab .gate[data-state="ready"] .gate-glyph { background: #E9F6EE; color: #14663A; }
+.pf-collab .gate-title { font-size: 11px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
+.pf-collab .gate-chip {
+  margin-left: auto; padding: 2px 5px; border-radius: 4px;
+  font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); background: var(--sunken);
+}
+.pf-collab .gate-chip[data-state="blocked"] { color: #8A4008; background: #FDF1E3; }
+.pf-collab .gate-chip[data-state="open"], .pf-collab .gate-chip[data-state="ready"] { color: #14663A; background: #E9F6EE; }
+.pf-collab .gate-conds {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px;
+  margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border);
+}
+.pf-collab .gate-cond { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pf-collab .gate-cond-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #C6CDD9; }
+.pf-collab .gate-cond[data-state="ok"] .gate-cond-dot { background: #15803D; }
+.pf-collab .gate-cond[data-state="wait"] .gate-cond-dot { background: #1D4ED8; }
+.pf-collab .gate-cond[data-state="fail"] .gate-cond-dot { background: #B45309; }
+.pf-collab .gate-cond-label {
+  font-size: 9.5px; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .gate-cond-val { margin-left: auto; font: 8.5px/1 "JetBrains Mono", monospace; color: var(--ink-mut); white-space: nowrap; }
+.pf-collab .gate-cond[data-state="fail"] .gate-cond-val { color: #8A4008; }
+.pf-collab .gate-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.pf-collab .gate-note { font: 8.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-mut); }
+.pf-collab .gate-note[data-state="blocked"] { color: #8A4008; }
+.pf-collab .gate-act { margin-left: auto; }
+.pf-collab .gate-go {
+  border: 1px solid var(--border-2); background: #fff; cursor: pointer;
+  font: 9.5px/1 Inter, sans-serif; color: var(--ink-2);
+  padding: 4px 8px; border-radius: 6px;
+}
+.pf-collab .gate-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pf-collab .gate-go:disabled { color: #A6AEBB; background: #F7F8FA; cursor: not-allowed; }
+.pf-collab .gate-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab .gate[data-state="open"] .gate-go:not(:disabled), .pf-collab .gate[data-state="ready"] .gate-go:not(:disabled) { border-color: #15803D; color: #14663A; }
+
+/* ---------- card micro-furniture ---------- */
+.pf-collab .dir-glyph { flex: none; width: 9px; height: 9px; border-radius: 2px; border: 1px solid var(--border-2); background: #fff; }
+.pf-collab .dir-glyph[data-state="done"] { border-color: #15803D; background: #15803D; box-shadow: inset 0 0 0 2.5px #fff; }
+/* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
+   ring: same size, no fill, so done and in-progress never look alike. */
+.pf-collab .dir-glyph[data-state="now"] { border-color: var(--accent); background: #EEF0FE; box-shadow: inset 0 0 0 2px #fff; }
+.pf-collab .node-pct[data-wide="true"] { color: var(--ink-sub); }
+.pf-collab .hop-time { margin-left: 6px; color: #A6AEBB; }
+.pf-collab .board-sub {
+  margin: 2px 0 0; font: 8.5px/1.4 "JetBrains Mono", monospace;
+  color: var(--ink-mut); letter-spacing: .02em;
+}
+.pf-collab .board-sub[data-over="true"] { color: #8A4008; }
+.pf-collab .board-flag {
+  display: inline-flex; align-items: center; gap: 3px;
+  margin-left: 6px; padding: 1px 4px; border-radius: 4px;
+  background: #FDF1E3; color: #8A4008; font: 8.5px/1.3 "JetBrains Mono", monospace;
+}
+
+/* ---------- drawer delivery list ---------- */
+.pf-collab .dr-tasks { display: flex; flex-direction: column; gap: 1px; margin: 3px 0 0; }.pf-collab .dr-task {
+  display: flex; align-items: center; gap: 7px;
+  padding: 3px 0; border-bottom: 1px solid var(--border);
+}
+.pf-collab .dr-task:last-child { border-bottom: 0; }
+.pf-collab .dr-task-box { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; }
+.pf-collab .dr-task-box input {
+  flex: none; width: 11px; height: 11px; margin: 0;
+  accent-color: var(--accent); cursor: pointer;
+}
+.pf-collab .dr-task-box input:disabled { cursor: not-allowed; }
+.pf-collab .dr-task-label {
+  font-size: 10.5px; color: var(--ink-2); line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab .dr-task[data-check="done"] .dr-task-label { color: var(--ink-mut); }
+.pf-collab .dr-task[data-dropped="true"] .dr-task-label { color: var(--ink-mut); text-decoration: line-through; }
+.pf-collab .dr-task[data-check="current"] .dr-task-label { color: var(--ink); font-weight: 500; }
+.pf-collab .dr-task-own { flex: none; font: 8.5px/1 "JetBrains Mono", monospace; color: #A6AEBB; }
+.pf-collab .dr-task-lock {
+  flex: none; padding: 1px 4px; border-radius: 3px;
+  background: #FDF1E3; color: #8A4008; font: 8px/1.3 "JetBrains Mono", monospace;
+}
+
+/* ---------- avatar picker: named models ---------- */
+.pf-collab .pk-name {
+  max-width: 100%; font: 8px/1.15 "JetBrains Mono", monospace; color: var(--ink-mut);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab .av .av-head, .pf-collab .av .av-shoulder, .pf-collab .av .av-gaze, .pf-collab .av .av-open, .pf-collab .av .av-shut, .pf-collab .av svg { animation: none !important; }
+  .pf-collab .av .av-photo { animation: none !important; }
+  .pf-collab .av .av-shut { opacity: 0; }
+  .pf-collab .drawer { animation: none; }
+  .pf-collab .meter-fill { transition: none; }
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 1180px) {
+  .pf-collab .legend-item:nth-child(n + 3) { display: none; }
+  .pf-collab .rb-occ { display: none; }
+}
+@media (max-width: 1000px) {
+  .pf-collab .split { grid-template-columns: minmax(0, 54fr) minmax(0, 46fr); }
+  .pf-collab .legend { display: none; }
+  .pf-collab .dir-grid { grid-template-columns: 1fr; }
+  .pf-collab .node-log { font-size: 9px; }
+  .pf-collab .seg button { padding: 4px 5px; }
+}
+@media (max-width: 820px) {
+  .pf-collab .app { grid-template-rows: 46px minmax(0, 1fr); overflow: auto; }
+  .pf-collab .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(320px, 1fr) minmax(360px, 1fr); overflow: visible; }
+  .pf-collab .chat { border-right: 0; border-bottom: 1px solid var(--border); }
+  .pf-collab .board { min-height: 360px; }
+  .pf-collab .drawer { width: 100%; }
+}

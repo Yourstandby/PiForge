@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck, Undo2, X } from "lucide-react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ContextBudget } from "@/lib/pi-types";
 import { useAgentSession } from "@/hooks/useAgentSession";
@@ -18,10 +18,30 @@ import { PlanProgressCard } from "./PlanProgressCard";
 import { evaluateStreamHealth, type StreamHealth } from "@/hooks/agent-session/stream-health";
 import { promptErrorText, retryActionLabel } from "@/hooks/agent-session/session-busy";
 import { useSessionSplitHint } from "@/hooks/useSessionSplitHint";
+
+/** 分支树签名：内容没变就不 setState —— 断掉 effect → setState → render 的环。 */
+function branchSignature(nodes: readonly SessionTreeNode[]): string {
+  return nodes
+    .map(
+      (node) =>
+        `${node.entry?.id ?? ""}~${node.label ?? ""}~${node.leafId ?? ""}~${branchSignature(node.children)}`,
+    )
+    .join("|");
+}
 import { useSessionScope } from "@/hooks/useSessionScope";
 import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
 import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-view";
+import { planRetract } from "@/lib/session-retract";
+import {
+  applyCheckpointRestore,
+  captureTurnCheckpoint,
+  fetchCheckpointDiff,
+  fetchCheckpointForLeaf,
+  undoCheckpointRestore,
+  type CheckpointDiff,
+  type SessionCheckpointInfo,
+} from "@/lib/session-checkpoint-api";
 import { buildImagineMessage } from "@/lib/imagine-command";
 import { BranchCloneModal, type BranchCloneMode } from "./BranchCloneModal";
 import { BranchNavigator } from "./BranchNavigator";
@@ -227,15 +247,27 @@ function ChatSession({
     targetEntryId?: string;
   }>({ isOpen: false, mode: "branch" });
 
+  /**
+   * 分支树同步：**同内容不 setState**。
+   *
+   * `useAgentSession` 那个 effect 的依赖是 `data?.tree` 与 `commands.handleLeafChange`，
+   * 两者每次渲染都可能是新引用 —— 只要这里无条件 setState，就会
+   * effect → setState → render → effect 无限循环（"Maximum update depth exceeded"，
+   * 开发版控制台刷满红字）。按签名比对后 bail，环就断了。
+   */
+  const branchSignatureRef = useRef("");
   const handleBranchDataChange = useCallback(
     (
       tree: SessionTreeNode[],
       activeLeafId: string | null,
       onLeafChange: (leafId: string | null) => void,
     ) => {
-      setBranchTree(tree);
-      setBranchLeafId(activeLeafId);
       branchLeafChangeRef.current = onLeafChange;
+      setBranchLeafId((current) => (current === activeLeafId ? current : activeLeafId));
+      const signature = branchSignature(tree);
+      if (signature === branchSignatureRef.current) return;
+      branchSignatureRef.current = signature;
+      setBranchTree(tree);
     },
     [],
   );
@@ -257,6 +289,30 @@ function ChatSession({
     images?: AttachedImage[];
     error: string;
   } | null>(null);
+  /**
+   * 刚撤回的那一段：留一条可撤销的凭据。
+   *
+   * 撤回只是把 leaf 移回被撤消息的父节点，文件里什么都没删 —— 所以「撤销」
+   * 就是把它移回这条分支的最深叶子，不需要任何备份或写盘。
+   */
+  const [retractNotice, setRetractNotice] = useState<{
+    restoreLeafId: string;
+    removed: number;
+    /** 撤回落点（= 被撤消息的父 leaf）：文件回滚按它找快照。 */
+    leafId: string | null;
+    /** 这一轮拍到的快照；没有就不显示「回滚文件」（点了也没事发生）。 */
+    checkpoint: SessionCheckpointInfo | null;
+    /** 已回滚时留下的「回滚前现场」快照：有它才能撤销回滚。 */
+    rollbackUndo: SessionCheckpointInfo | null;
+  } | null>(null);
+  /** 文件回滚确认框：先 dry-run 出清单，用户看清了再动手。 */
+  const [fileRollback, setFileRollback] = useState<{
+    leafId: string | null;
+    diff: CheckpointDiff;
+  } | null>(null);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  /** 正在撤回的那条消息：按钮转圈 + 禁用，防连点把 leaf 移两次。 */
+  const [retractingEntryId, setRetractingEntryId] = useState<string | null>(null);
 
   const chat = useAgentSession({
     session,
@@ -765,6 +821,29 @@ function ChatSession({
     };
   }, [session, chat.agentRunning, messages.length]);
 
+  /**
+   * 冷启动 ≠ 等首 token。会话 id 还没回来时，那条 prompt 根本没进 host 的队列
+   * （SDK 加载 / 扩展 reload / MCP 握手都还没走完），这时候显示「等待首个 token」
+   * 是在骗人：用户会以为消息丢了。这里单独记一个启动态并按秒报时。
+   */
+  const [sessionStartupSeconds, setSessionStartupSeconds] = useState(0);
+  const startingSession = !session && chat.agentRunning;
+  useEffect(() => {
+    if (!startingSession) {
+      setSessionStartupSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setSessionStartupSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [startingSession]);
+  /** 等待态文案：启动阶段说「正在启动会话 3s」，之后才回到「等待首个 token」。 */
+  const waitingLabel = startingSession
+    ? t("chat.startingSessionShort", { seconds: sessionStartupSeconds })
+    : t("chat.waitingFirstTokenShort");
+
   const showTranscript = messages.length > 0 || session !== null || Boolean(chat.error);
   /** 真·加载失败（没有任何消息可显示）：用极简卡片替代整个对话界面。 */
   const loadFailed = Boolean(chat.error) && messages.length === 0;
@@ -1060,6 +1139,138 @@ function ChatSession({
     needsInitialBottomRef.current = false;
     pinToBottom(scrollRef.current, 1500);
   }, [pinToBottom]);
+
+  /**
+   * 撤回（Retract）：把 leaf 移回这条提问的父节点，它以及之后的一切都从当前
+   * 分支上离屏。文件不删、不改写，所以「撤销」只是把 leaf 移回来。
+   */
+  const handleRetract = useCallback(
+    async (entryId: string) => {
+      if (actionsBlocked) return;
+      const plan = planRetract(chat.branches?.nodes ?? [], entryId);
+      // 本地乐观气泡还没有 entry id（没进会话），没有可移动的锚点。
+      if (!plan) return;
+      setRetractingEntryId(entryId);
+      try {
+        const result = await handleSwitchBranch(plan.leafId);
+        // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
+        if (!result) return;
+        const sid = session?.id;
+        const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId) : null;
+        setRetractNotice({
+          restoreLeafId: plan.restoreLeafId,
+          removed: plan.removed,
+          leafId: plan.leafId,
+          checkpoint,
+          rollbackUndo: null,
+        });
+        resumeFollow();
+      } finally {
+        setRetractingEntryId(null);
+      }
+    },
+    [actionsBlocked, chat.branches, handleSwitchBranch, resumeFollow, session?.id],
+  );
+
+  /**
+   * 回滚文件（可选的一步，永远要用户明确确认）：
+   * 先 dry-run 出「写回哪些 / 删除哪些」，列表为空就直接说"已经一致"，
+   * 不要弹一个空确认框让人以为坏了。
+   */
+  const handleOpenFileRollback = useCallback(async () => {
+    const notice = retractNotice;
+    const sid = session?.id;
+    if (!notice || !sid) return;
+    try {
+      const diff = await fetchCheckpointDiff(sid, notice.leafId);
+      if (!diff.checkpoint) return;
+      if (diff.restore.length === 0 && diff.remove.length === 0) {
+        setCompactToast({ ok: true, info: true, text: t("chat.retractRollbackEmpty") });
+        return;
+      }
+      setFileRollback({ leafId: notice.leafId, diff });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    }
+  }, [retractNotice, session?.id, t]);
+
+  const handleConfirmFileRollback = useCallback(async () => {
+    const pending = fileRollback;
+    const sid = session?.id;
+    if (!pending || !sid) return;
+    setRollbackBusy(true);
+    try {
+      const result = await applyCheckpointRestore(sid, pending.leafId);
+      setFileRollback(null);
+      // 回滚用掉的是 turn 快照；把「回滚前现场」留在提示条上，撤销回滚从它回来。
+      setRetractNotice((prev) =>
+        prev ? { ...prev, checkpoint: null, rollbackUndo: result.undo } : prev,
+      );
+      setCompactToast({
+        ok: result.failed.length === 0,
+        text: t("chat.retractRollbackDone", {
+          restored: result.restored.length,
+          removed: result.removed.length,
+        }),
+      });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      setRollbackBusy(false);
+    }
+  }, [fileRollback, session?.id, t]);
+
+  /** 撤销回滚：把工作区写回「上一次回滚之前」的现场快照。 */
+  const handleUndoRollback = useCallback(async () => {
+    const undo = retractNotice?.rollbackUndo;
+    const sid = session?.id;
+    if (!sid || !undo) return;
+    setRollbackBusy(true);
+    try {
+      const result = await undoCheckpointRestore(sid, undo.id);
+      setRetractNotice((prev) => (prev ? { ...prev, rollbackUndo: null } : prev));
+      setCompactToast({
+        ok: result.failed.length === 0,
+        text: t("chat.retractRollbackUndone", {
+          restored: result.restored.length,
+          removed: result.removed.length,
+        }),
+      });
+    } catch (error) {
+      setCompactToast({
+        ok: false,
+        text: t("chat.retractRollbackFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    } finally {
+      setRollbackBusy(false);
+    }
+  }, [retractNotice?.rollbackUndo, session?.id, t]);
+
+  /** 撤销撤回：leaf 移回被撤分支的最深叶子，等于刚才什么都没发生。 */
+  const handleUndoRetract = useCallback(async () => {
+    const notice = retractNotice;
+    if (!notice) return;
+    setRetractNotice(null);
+    const result = await handleSwitchBranch(notice.restoreLeafId);
+    if (result) resumeFollow();
+  }, [handleSwitchBranch, resumeFollow, retractNotice]);
+
+  /** 换会话就丢掉撤回提示：撤销点指向的是上一个会话的 leaf。 */
+  useEffect(() => {
+    setRetractNotice(null);
+  }, [session?.id]);
 
   /**
    * 异步撑高（markdown 高亮、代码块、图片解码）会把"刚贴好底"的内容顶上去，
@@ -1896,8 +2107,11 @@ function ChatSession({
               {/* 首 token 之前不报「本轮产出 0」：那只是还没开始吐字，
                   写成 0 会让人以为消息没送到、这轮白跑了。 */}
               {chat.agentRunning && turnOutputTokens + liveTokens === 0 && tokensPerSecond === 0 ? (
-                <span className="tabular-nums" title={t("chat.waitingFirstToken")}>
-                  {t("chat.waitingFirstTokenShort")}
+                <span
+                  className="tabular-nums"
+                  title={startingSession ? t("chat.startingSession") : t("chat.waitingFirstToken")}
+                >
+                  {waitingLabel}
                 </span>
               ) : (
                 <span
@@ -1918,6 +2132,56 @@ function ChatSession({
           <RunningToolsBadge tools={runningTools} className="order-last min-w-0" />
         </div>
       )}
+      {retractNotice && (
+        /* 撤回后立刻给一条可撤销的凭据：内容没删，只是不在当前分支上了。 */
+        <div
+          role="status"
+          data-retract-notice="true"
+          className="mb-1 flex max-w-full min-w-0 shrink-0 items-center gap-1.5 self-start rounded-lg border border-[#E7E9EE] bg-[#F7F8FA] px-2 py-1 text-[11.5px] text-ink-muted"
+        >
+          <Undo2 size={11} strokeWidth={2} className="shrink-0 text-ink-faint" aria-hidden="true" />
+          <span className="min-w-0 truncate" title={t("chat.retracted", { count: retractNotice.removed })}>
+            {t("chat.retracted", { count: retractNotice.removed })}
+          </span>
+          {retractNotice.rollbackUndo && (
+            <button
+              type="button"
+              onClick={() => void handleUndoRollback()}
+              disabled={rollbackBusy}
+              title={t("chat.retractRollbackUndoHint")}
+              className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-[#C2554E] shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#FDECEC] disabled:opacity-50"
+            >
+              {rollbackBusy ? t("chat.retractRollbackBusy") : t("chat.retractRollbackUndo")}
+            </button>
+          )}
+          {retractNotice.checkpoint && (
+            <button
+              type="button"
+              onClick={() => void handleOpenFileRollback()}
+              title={t("chat.retractRollbackHint")}
+              className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#ECECEF] hover:text-ink"
+            >
+              {t("chat.retractRollbackFiles")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleUndoRetract()}
+            className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted shadow-[0_1px_2px_rgba(17,17,17,0.06)] transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          >
+            {t("chat.retractUndo")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRetractNotice(null)}
+            aria-label={t("chat.retractDismiss")}
+            title={t("chat.retractDismiss")}
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          >
+            <X size={11} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <Composer
         value={draft}
         onValueChange={onDraftChange}
@@ -1931,7 +2195,13 @@ function ChatSession({
           // 不管之前翻到多远（这不是自动跟随，是显式意图）。
           resumeFollow();
           void prepareOutgoing(text).then((outgoing) => {
-            if (!outgoing.cancel) void chat.handleSend(outgoing.text, images);
+            if (outgoing.cancel) return;
+            // 手发新消息 = 已经往前走了，撤回提示（含撤销入口）过期。
+            setRetractNotice(null);
+            // 同时给工作区拍一张快照（fire-and-forget，不拖慢发送）：
+            // 只有拍了，这次撤回才可能连文件一起回滚。
+            void captureTurnCheckpoint(session?.id ?? "", chat.branches?.leafId ?? null);
+            void chat.handleSend(outgoing.text, images);
           });
         }}
         onSteer={(text, images) => {
@@ -2045,6 +2315,8 @@ function ChatSession({
         onBranch={handleBranchAt}
         branchSwitch={branchSwitchFor}
         onSwitchBranch={handleSwitchBranch}
+        onRetract={handleRetract}
+        retractingEntryId={retractingEntryId}
         // 进行中/待批准时卡片留在输入框上方，转录里就不重复渲染这一轮的冻结卡片；
         // 跑完 composer 那张消失，冻结卡片才落到该轮末尾并从此不动。
         planCardInComposer={Boolean(chat.planProgress)}
@@ -2059,6 +2331,8 @@ function ChatSession({
       actionsBlocked,
       chat.handleFork,
       chat.forkingEntryId,
+      handleRetract,
+      retractingEntryId,
       chat.nestedToolExecutions,
       chat.planProgress,
       chat.planProgressEnabled,
@@ -2279,6 +2553,66 @@ function ChatSession({
             </div>
           </div>
         </div>
+      )}
+
+      {fileRollback && (
+        <ModalSurface
+          panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-md flex-col overflow-hidden rounded-[14px]"
+          ariaLabelledBy="file-rollback-title"
+        >
+          <div className="flex flex-col gap-2 px-4 pb-3 pt-3.5">
+            <h3 id="file-rollback-title" className="text-[14px] font-semibold text-ink">
+              {t("chat.retractRollbackTitle")}
+            </h3>
+            <p className="text-[12px] leading-relaxed text-ink-muted">
+              {t("chat.retractRollbackHint")}
+            </p>
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-divider bg-[#FAFAFB] px-2.5 py-2 text-[11.5px] leading-5">
+              {fileRollback.diff.restore.length > 0 && (
+                <>
+                  <p className="font-medium text-ink-muted">
+                    {t("chat.retractRollbackRestoreList", { count: fileRollback.diff.restore.length })}
+                  </p>
+                  <ul className="mb-1.5 break-all font-mono text-[11px] text-ink-faint">
+                    {fileRollback.diff.restore.slice(0, 20).map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {fileRollback.diff.remove.length > 0 && (
+                <>
+                  <p className="font-medium text-ink-muted">
+                    {t("chat.retractRollbackRemoveList", { count: fileRollback.diff.remove.length })}
+                  </p>
+                  <ul className="break-all font-mono text-[11px] text-danger">
+                    {fileRollback.diff.remove.slice(0, 20).map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setFileRollback(null)}
+              disabled={rollbackBusy}
+              className="rounded-control border border-border px-3 py-1.5 text-[12px] text-text-muted transition-colors hover:bg-bg-hover hover:text-text disabled:opacity-50"
+            >
+              {t("chat.retractRollbackCancel")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmFileRollback()}
+              disabled={rollbackBusy}
+              className="rounded-control bg-[#C2554E] px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[#A94842] disabled:opacity-50"
+            >
+              {rollbackBusy ? t("chat.retractRollbackBusy") : t("chat.retractRollbackConfirm")}
+            </button>
+          </div>
+        </ModalSurface>
       )}
 
       <BranchCloneModal

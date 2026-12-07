@@ -68,3 +68,45 @@ test("shell commands alone are weak evidence", () => {
   assert.equal(result.verified, false);
   assert.ok(result.evidence.some((line) => line.startsWith("command: npm test")));
 });
+
+test("只读派活（review/investigate）不该把 gate 永久卡死", () => {
+  // Coder/UI/QA 席位是只读的，跑不了测试；报告里指到具体文件 + 真读过 => 已核对。
+  const review = checkSubagentVerification({
+    output: "附件走 processImageFile -> PendingAttachment.bytes，见 lib/collab/attachments.ts:42。",
+    toolCalls: [
+      { name: "read", detail: "lib/collab/attachments.ts", status: "ok" },
+      { name: "grep", detail: "writeAttachment", status: "ok" },
+    ],
+  });
+  assert.equal(review.verified, true);
+  assert.match(review.reason, /只读核对/);
+
+  // 只有空话、没读到任何文件：仍然不算通过。
+  const vague = checkSubagentVerification({
+    output: "看起来没问题。",
+    toolCalls: [{ name: "read", detail: "a.ts", status: "ok" }],
+  });
+  assert.equal(vague.verified, false);
+
+  // 读到文件的调用全失败：也不算。
+  const failedRead = checkSubagentVerification({
+    output: "见 lib/collab/attachments.ts:42。",
+    toolCalls: [{ name: "read", detail: "lib/collab/attachments.ts", status: "error" }],
+  });
+  assert.equal(failedRead.verified, false);
+});
+
+test("声称跑不了测试 / 测试失败时，不退回只读核对", () => {
+  const negated = checkSubagentVerification({
+    output: "I could not run tests, but lib/x.ts:10 looks right.",
+    toolCalls: [{ name: "read", detail: "lib/x.ts", status: "ok" }],
+  });
+  assert.equal(negated.verified, false);
+
+  const failing = checkSubagentVerification({
+    output: "npm test: 2 failed. See lib/x.ts:10.",
+    toolCalls: [{ name: "read", detail: "lib/x.ts", status: "ok" }],
+  });
+  assert.equal(failing.verified, false);
+  assert.match(failing.reason, /失败证据/);
+});

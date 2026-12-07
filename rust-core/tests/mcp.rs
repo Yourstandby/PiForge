@@ -100,7 +100,7 @@ fn initialize_and_list_tools() {
         .collect();
     assert_eq!(
         names,
-        ["search_text", "list_files", "repo_stats", "dir_stats", "session_search"],
+        ["search_text", "list_files", "repo_stats", "dir_stats", "artifact_audit", "diff_digest", "session_search"],
     );
 }
 

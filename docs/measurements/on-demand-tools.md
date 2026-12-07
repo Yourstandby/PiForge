@@ -104,7 +104,9 @@ unexpectedChanges=0`。
 **取值语义（不变，写清楚）**
 
 - `0` → 全部常驻（A 组，前缀 6 988）。
-- `1` → **兼容别名**：`memory` + `orchestrator` 按需（第 3–5 步的历史行为，不是「全按需」）。
+- `1` → **兼容别名**：`memory` 按需（第 3–5 步的历史行为，不是「全按需」）。
+  **2026-12-06 变更**：`orchestrator` 移出按需候选，`fleet` / `orchestrator` 现在是
+  `PINNED_RESIDENT_DOMAINS` —— 环境变量或设置项点名也会被过滤掉，永远常驻声明。
 - 显式列表（`shell` / `browser,shell` / `shell,memory`）→ 列出的域按需，其余常驻。
 - 未设置 → 设置项；设置项也没写过 → 默认 `shell`。
 
@@ -113,8 +115,8 @@ unexpectedChanges=0`。
 
 **设置页**显示的是**实际生效列表 + 来源**（`settings` / `env` / `default`）；
 来源是 `env` 时勾选被禁用并提示「环境变量生效，设置项暂不生效」。
-勾选 `memory` / `orchestrator` 会显示「实测按需是负收益，建议仅无缓存 provider 使用」——
-只提示，不禁止。
+勾选 `memory` 会显示「实测按需是负收益，建议仅无缓存 provider 使用」——只提示，不禁止。
+`fleet` / `orchestrator` 已不在可选列表里（折叠后模型几乎不再派活，见 `PINNED_RESIDENT_DOMAINS`）。
 
 ## 六、结论与边界
 

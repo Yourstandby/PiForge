@@ -22,10 +22,13 @@ import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
   SubagentLifecycleEvent,
+  SubagentThoughtView,
   SubagentToolCallView,
   SubagentView,
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
@@ -37,7 +40,10 @@ import {
   resolveSubagentMaxTurns,
   type GuardTrip,
 } from "./agent-guards.ts";
+import { resolveSubagentBudget, resolveSpawnMaxTurns, type TaskPlanShape } from "./subagent-budget.ts";
+import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
+import { findSeat } from "../lib/collab/team.ts";
 import {
   buildSubagentSystemPrompt,
   resolveSubagentPromptVariant,
@@ -51,10 +57,62 @@ import {
   type ProgressState,
 } from "./progress-guard.ts";
 import { resolveChildSessionDir } from "./session-isolation.ts";
-import { bindBoardScope } from "./board-scope.ts";
+import { closeChildWorkspace, openChildWorkspace, type ChildWorkspace } from "./subagent-worktree.ts";
+import { bindBoardScope, unbindBoardScope } from "./board-scope.ts";
+/** 思考正文的有界截断：面板只画最近几段，别把整条推理搬进事件流。 */
+const THOUGHT_MAX_CHARS = 1600;
+const THOUGHTS_MAX_ITEMS = 8;
+/**
+ * 交付清单的 ref 约定：
+ * 声明写 kind:"task"，收口写 kind:"artifact"，两边都用 task:<子 Agent id>。
+ * 前端 lib/collab/model.ts 的 buildView 按这个前缀配对，别改名。
+ */
+export function deliveryRefFor(agentId: string): string {
+  return "task:" + agentId;
+}
+
+/** 从助手消息里取思考正文：内容块 type=thinking 才计入。 */
+export function thinkingTextOf(message: unknown): string {
+  const content = (message as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content as Array<Record<string, unknown>>) {
+    const value = block.thinking ?? (block.type === "thinking" ? block.text : undefined);
+    if (typeof value === "string" && value.trim()) parts.push(value.trim());
+  }
+  return parts.join("\n\n").slice(-THOUGHT_MAX_CHARS);
+}
+
+/** 该轮用量 → 事件字段（缺 costing 时不塞 0 成本）。 */
+export function usageOf(message: unknown): SubagentThoughtView["usage"] {
+  const usage = (message as { usage?: { input?: number; cacheRead?: number; output?: number; cost?: { total?: number } } } | null)?.usage;
+  if (!usage) return undefined;
+  const out = {
+    input: usage.input ?? 0,
+    cacheRead: usage.cacheRead ?? 0,
+    output: usage.output ?? 0,
+  };
+  const cost = usage.cost?.total;
+  return typeof cost === "number" ? { ...out, cost } : out;
+}
+
+/** 把一轮思考并进记录（有界，去重同轮原文）。 */
+export function pushThought(record: { view: { thoughts?: SubagentThoughtView[] } }, thought: SubagentThoughtView): void {
+  const list = (record.view.thoughts ??= []);
+  list.push(thought);
+  if (list.length > THOUGHTS_MAX_ITEMS) list.splice(0, list.length - THOUGHTS_MAX_ITEMS);
+}
+
 
 const MAX_RUNNING = 4;
+/** 同时存在的完整明细上限（非驻留）。超过后最早的那些先瘦身成摘要。 */
 const MAX_FINISHED = 20;
+/** 摘要上限：瘦身后的记录再按摘要保留这么多条，之后才真正从内存删。 */
+const MAX_SUMMARIES = 200;
+/** 驻留观察上限：只有明确要留的才算，仍然封顶，避免又变成无界增长。 */
+const MAX_RESIDENT = 8;
+/** 瘦身后保留的输出字符数。 */
+const RECLAIM_OUTPUT_CHARS = 4_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const SUBAGENT_TIMEOUT_MS = 15 * 60_000;
 /**
@@ -80,6 +138,8 @@ interface SubagentRecord {
   assistantTurns: number;
   /** 省钱阀门：最近一次观测到的上下文 token。 */
   contextTokens: number | null;
+  /** 派活时定下的上下文预算（显式 / 环境变量 / 按计划估，见 subagent-budget.ts）。 */
+  contextBudget: number;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -93,6 +153,16 @@ interface SubagentRecord {
 }
 
 const records = new Map<string, SubagentRecord>();
+
+/** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */
+function spentTokensForSession(parentSessionId: string): number {
+  let total = 0;
+  for (const record of records.values()) {
+    if (record.view.parentSessionId !== parentSessionId) continue;
+    total += record.usage.input + record.usage.output;
+  }
+  return total;
+}
 const listeners = new Set<(event?: SubagentLifecycleEvent) => void>();
 
 export function onSubagentsChange(listener: (event?: SubagentLifecycleEvent) => void): () => void {
@@ -155,14 +225,101 @@ export async function stopAllSubagents(): Promise<void> {
   }
 }
 
+/**
+ * 收尾回收。
+ *
+ * 两条路分开走，因为「看得见」和「占内存」不是一回事：
+ *  - **驻留观察**（resident，或还有人没读过的）保留完整明细，但数量封顶。
+ *  - 其余终态记录先在原地压成摘要（reclaimed），明细放掉；再从摘要里淘汰最老的。
+ *
+ * 直接 records.delete 会让面板上那一条凭空消失 —— 人刚派出去的活跑完了却查不到结论，
+ * 比内存涨一点难受得多。所以回收的第一动作是瘦身，不是消失。
+ */
 function pruneFinished(): void {
   const finished = [...records.values()]
     .filter((record) => record.view.status !== "running")
     .sort((a, b) => (a.view.endedAt ?? 0) - (b.view.endedAt ?? 0));
-  while (finished.length > MAX_FINISHED) {
-    const oldest = finished.shift();
+
+  const kept = finished.filter((record) => record.view.resident);
+  const plain = finished.filter((record) => !record.view.resident);
+
+  /* 驻留的也不许无限攒：超过上限后最老的自动失去驻留资格。 */
+  while (kept.length > MAX_RESIDENT) {
+    const oldest = kept.shift();
+    if (oldest) oldest.view.resident = false;
+  }
+
+  /* 非驻留的：先放明细（输出/工具/思考/用量），留下能解释「它做过什么」的最小摘要。 */
+  let trimmed = 0;
+  for (const record of plain) {
+    if (trimmed >= MAX_FINISHED) break;
+    const wasReclaimed = record.view.reclaimed === true;
+    trimRecord(record);
+    if (!wasReclaimed) trimmed += 1;
+  }
+
+  /* 摘要也按上限淘汰：这时才真的从 Map 里删。 */
+  const summaries = plain.filter((record) => record.view.reclaimed !== true);
+  while (summaries.length > MAX_SUMMARIES) {
+    const oldest = summaries.shift();
     if (oldest) records.delete(oldest.view.id);
   }
+}
+
+/**
+ * 放掉明细，留摘要。
+ *
+ * 保留 output/error/verification 的**结论**（人要看的就这些），
+ * 丢掉的是可以重新跑一遍得到的或已经没人会读的：逐条工具调用、思考正文、实时输出尾巴。
+ */
+function trimRecord(record: SubagentRecord): void {
+  const view = record.view;
+  if (view.reclaimed) return;
+  view.reclaimed = true;
+  /* 输出留头尾各一段：结论通常在最前面，失败原因通常在最后面。 */
+  view.output = clipMiddle(view.output, RECLAIM_OUTPUT_CHARS);
+  view.toolCalls = [];
+  view.thoughts = undefined;
+  record.lastAssistantText = "";
+  /* 会话已经 dispose 过；这里再确认一次，防止异常路径漏掉。 */
+  try {
+    record.session?.dispose();
+  } catch {
+    /* already gone */
+  }
+  record.session = null;
+}
+
+/** 保留首尾，中间用一行省略号接上：结论在前，报错在后。 */
+function clipMiddle(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  const head = Math.floor(budget * 0.6);
+  const tail = budget - head;
+  return text.slice(0, head) + "\n…（回收时截断 " + (text.length - budget) + " 字）…\n" + text.slice(-tail);
+}
+
+/**
+ * 释放一条记录的运行期资源。终态记录调它即可回收；运行中的记录拒绝（返回 false），
+ * 免得把还在跑的会话关掉。
+ */
+export function reclaimSubagent(id: string): boolean {
+  const record = records.get(id);
+  if (!record || record.view.status === "running") return false;
+  trimRecord(record);
+  notify();
+  return true;
+}
+
+/** 标记驻留观察：父 Agent 或人明确要留着这一位才用的，只有它能挡住回收。 */
+export function setSubagentResident(id: string, resident: boolean): boolean {
+  const record = records.get(id);
+  if (!record) return false;
+  record.view.resident = resident;
+  if (!resident && record.view.status !== "running" && record.view.reclaimed) {
+    /* 解除驻留且已瘦身：没什么可做的，下次 prune 会淘汰它。 */
+  }
+  notify();
+  return true;
 }
 
 function runningCount(): number {
@@ -282,8 +439,17 @@ export interface SpawnSubagentInput {
   maxTurns?: number | null;
   /** 超时覆盖：跨机任务必须 >= 派活方 deadline，否则长任务必被 15 分钟误杀。 */
   timeoutMs?: number;
-  /** 上下文熔断阈值覆盖（续跑带历史，沿用 10k 会在第二轮就打断）。 */
+  /** 上下文预算覆盖（最高优先级；不给就按 plan 自动估，见 subagent-budget.ts）。 */
   contextBudgetTokens?: number;
+  /** 计划形状：显式预算缺失时用它估档（steps 越多、文件越多，给的窗口越大）。 */
+  plan?: TaskPlanShape;
+  /** 当前模型窗口（派活方知道就传，不知道按 200k 兜底）。 */
+  windowTokens?: number;
+  /**
+   * 工作区隔离。缺省：子 agent 拿到 write/edit/bash 时用 `worktree`（每个子 agent
+   * 一份独立工作树），否则 `shared`。并行改文件必须隔离，否则兄弟之间互相覆盖。
+   */
+  isolate?: "worktree" | "shared";
   /**
    * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
    * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
@@ -304,6 +470,75 @@ export interface SpawnSubagentResult {
   messages?: unknown[];
 }
 
+/** 工具结果 → 面板终端块用的有界摘录。 */
+function toolResultExcerpt(result: unknown): string | undefined {
+  const text =
+    typeof result === "string"
+      ? result
+      : Array.isArray(result)
+        ? result
+            .map((part) =>
+              part && typeof part === "object" && "text" in part
+                ? String((part as { text?: unknown }).text ?? "")
+                : "",
+            )
+            .join("\n")
+        : "";
+  const trimmed = text.trim();
+  return trimmed ? trimmed.slice(0, 1_500) : undefined;
+}
+
+type ChildResourceLoaderInstance = InstanceType<typeof DefaultResourceLoader>;
+const childLoaders = new Map<string, Promise<ChildResourceLoaderInstance>>();
+const CHILD_LOADER_CACHE_MAX = 8;
+
+/**
+ * 子 Agent 的轻装资源装载器（带缓存）。
+ *
+ * 它是 noExtensions/noSkills/noPromptTemplates/noThemes/noContextFiles 的装载器，
+ * reload 之后只承载一份 systemPrompt —— 没有会话级状态，只有
+ * (agentDir, cwd, 工具清单) 三个键。实测每次 reload 30–60ms（scripts/bench-subagent-start.mjs），
+ * 四个席位并行 spawn 就是四次纯浪费；按这三个键缓存，第二次起只剩查表。
+ */
+function childResourceLoader(
+  agentDir: string,
+  cwd: string,
+  grants: ResolvedChildTools,
+): Promise<ChildResourceLoaderInstance> {
+  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(",")].join("|");
+  const hit = childLoaders.get(key);
+  if (hit) return hit;
+  const task = (async () => {
+    const loader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      /**
+       * 子 Agent 的唯一一个 inline extension：工具输出闸门（见 subagent-output-guard.ts）。
+       * noExtensions 只禁磁盘扩展，inline 的照常加载 —— 这是「隔离环境里也要有护栏」。
+       */
+      extensionFactories: [createOutputGuardExtension()],
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+      systemPrompt: childSystemPrompt(cwd, grants),
+    });
+    await loader.reload();
+    return loader;
+  })();
+  childLoaders.set(key, task);
+  if (childLoaders.size > CHILD_LOADER_CACHE_MAX) {
+    const oldest = childLoaders.keys().next().value;
+    if (oldest !== undefined && oldest !== key) childLoaders.delete(oldest);
+  }
+  void task.catch(() => {
+    /* 失败不缓存：下一轮 spawn 重新装一次，而不是永远拿到一个坏 promise。 */
+    if (childLoaders.get(key) === task) childLoaders.delete(key);
+  });
+  return task;
+}
+
 export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSubagentResult> {
   const name = input.name?.trim();
   const task = input.task?.trim();
@@ -314,10 +549,17 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 工具授权：缺权限的请求**在这里**就抛出去（spawn_agent 会把它变成工具错误），
    * 子 Agent 不会带着残缺工具跑到熔断再报「我没法执行」。
    */
+  /**
+   * 席位子 Agent 不继承主 Agent 的整包工具（见 resolveChildTools.inheritParent）：
+   * 名字在团队席位表里就按"席位模式"授权 —— 固定四个核心工具 + 父 Agent 点名的，
+   * 剩下的由席位自己的任务书决定要不要再提。
+   */
+  const seat = findSeat(name);
   const grants = resolveChildTools({
     name,
     requested: input.tools,
     parentActive: input.parentActiveTools,
+    inheritParent: !seat,
     available: input.availableTools && input.availableTools.length > 0
       ? input.availableTools
       : DEFAULT_CHILD_TOOLS,
@@ -331,8 +573,31 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
   const id = `subagent-${randomUUID().slice(0, 12)}`;
   const abort = new AbortController();
-  /** 轮数上限：可配置（默认 6）+ 空转阀（连续 5 轮无进展）优先。 */
+  /**
+   * 工作区：能干活的子 agent（write/edit/bash）默认拿一份独立 git worktree。
+   * 隔离失败会在 workspace.note 里说明原因，并退回父目录继续跑 —— 不因为
+   * 「没有 git」就把整个任务拒掉。
+   */
+  const writeCapable = grants.tools.some((tool) => tool === "write" || tool === "edit" || tool === "bash");
+  /** 收尾时填充：working tree 里的改动（unified diff），随报告回传父 agent。 */
+  let worktreePatch = "";
+  /** 子会话 id（建会话后才知道）：收尾时据此解除黑板映射。 */
+  let childSessionId = "";
+  /** 轮数上限：可配置（默认 12）+ 空转阀（连续 5 轮无进展）优先。 */
   const turnLimit = resolveSubagentMaxTurns(process.env);
+  /**
+   * 上下文预算：显式 > 环境变量 > 按计划自动估（见 subagent-budget.ts）。
+   * 会话总额度不够就直接拒绝派活 —— 让主 Agent 收到一句人话，而不是子 Agent
+   * 跑两轮被熔断、看起来像「模型不行」。
+   */
+  const spawnBudget = resolveSubagentBudget({
+    explicitTokens: input.contextBudgetTokens ?? null,
+    plan: input.plan ?? null,
+    windowTokens: input.windowTokens ?? null,
+    sessionSpentTokens: spentTokensForSession(input.parentSessionId),
+    env: process.env,
+  });
+  if (spawnBudget.exhausted) throw new SubagentError(spawnBudget.reason);
   const timeoutMs = input.timeoutMs ?? SUBAGENT_TIMEOUT_MS;
   const record: SubagentRecord = {
     view: {
@@ -354,14 +619,68 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
-    maxTurns: input.maxTurns === undefined ? turnLimit.maxTurns : input.maxTurns,
+    maxTurns: resolveSpawnMaxTurns({
+      explicit: input.maxTurns,
+      plan: input.plan ?? null,
+      tierDefault: spawnBudget.maxTurns,
+      envTurns: turnLimit.source === "env" ? turnLimit.maxTurns : null,
+    }),
+    contextBudget: spawnBudget.tokens,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
     progressThisTurn: false,
   };
   records.set(id, record);
+  /**
+   * 先登记 record 再开工作区：并发上限是靠「已登记的 record 数」判的，一旦把
+   * await 插到 records.set 之前，5 个并行 spawn 会同时看到 0 在跑 → 上限失效。
+   * 代价是面板卡片先以父 cwd 出现，随后被覆盖成真实工作树路径。
+   */
+  const workspace: ChildWorkspace = await openChildWorkspace({
+    cwd: input.cwd,
+    id,
+    isolate: input.isolate ?? (writeCapable ? "worktree" : "shared"),
+  });
+  const workCwd = workspace.cwd;
+  record.view.cwd = workCwd;
+  /** 交付清单两条记录共用的锚点（声明 task / 收口 artifact）。 */
+  const deliveryRef = deliveryRefFor(record.view.id);
   notify({ type: "subagent_started", agent: snapshotView(record), timestamp: Date.now() });
+
+  /**
+   * 一开场就在父会话黑板上留一行：左栏是「谁在干活」的时间轴，只写结束那一条，
+   * 人会以为整轮都是主 Agent 自己做的。正文压成一行，全文不上板 —— 过程看工具行。
+   *
+   * 声明顺序（踩过的坑，别再换）：先 claim（开场），**后** task（交付清单声明）。
+   * 反过来时，claim 的正文是任务书第 1 行（"你是协作面板的「Coder」席位…"），
+   * 黑板镜像那一侧会把它当成"这一轮的最终回答"去覆盖 task 行 —— 面板上就出现
+   * 「Coder · 你是协作面板的「Coder」席位（实现 · 改造）。」这种没有活的清单。
+   */
+  try {
+    const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+    board.post({
+      author: { id: record.view.id, name: record.view.name, role: "subagent" },
+      kind: "claim",
+      text: summarize(task, 60),
+      summary: "开始 · " + summarize(task, 28),
+      refs: ["subagent:" + record.view.id],
+    });
+    /**
+     * 交付清单的一行（Director 卡片的 dir-grid）：声明固定用 task:<id>，
+     * 收口用同 ref 的 artifact —— 前端 model.ts 只认这两条约定。
+     * 顺序不能换：先声明后收口，否则这一行永远停在未完成。
+     */
+    board.post({
+      author: { id: record.view.id, name: record.view.name, role: "subagent" },
+      kind: "task",
+      text: record.view.name + " · " + summarize(task, 32),
+      summary: summarize(task, 32),
+      refs: [deliveryRef, ...(seat ? ["seat:" + seat.id] : [])],
+    });
+  } catch {
+    /* 写板失败不影响子 Agent 启动 */
+  }
 
   const onParentAbort = () => {
     abort.abort();
@@ -390,30 +709,20 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     if (process.env.PIFORGE_DEBUG_SUBAGENT === "1") {
       console.log(`[subagent] session isolation: ${isolation.reason}`);
     }
-    const resourceLoader = new DefaultResourceLoader({
-      cwd: input.cwd,
-      agentDir,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true,
-      systemPrompt: childSystemPrompt(input.cwd, grants),
-    });
-    await resourceLoader.reload();
+    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants);
 
     const runtime = await getSharedAuxRuntime();
     /**
      * 续跑的关键一步：**先**把上一轮的消息写进 session manager，再建会话。
      * 顺序反了（先建会话后 append）在部分实现里会让新消息拿不到这些历史。
      */
-    const sessionManager = SessionManager.inMemory(input.cwd);
+    const sessionManager = SessionManager.inMemory(workCwd);
     for (const message of input.history ?? []) {
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
     }
     const { session } = await createHostAgentSession({
-      cwd: input.cwd,
+      cwd: workCwd,
       agentDir,
       modelRuntime: runtime,
       sessionManager,
@@ -423,11 +732,13 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       tools: grants.tools,
     });
     record.session = session;
+    /** 子会话 id 要在解绑时复用，先在本地留一份。 */
+    childSessionId = sessionManager.getSessionId();
     /**
      * 黑板接线：子会话的写入落到**父会话**那块黑板上，作者身份保留自己的名字。
      * 少了这一行，四个并行子 agent 会各写一份自己的黑板 —— 看着在协作，其实互相瞎。
      */
-    bindBoardScope(sessionManager.getSessionId(), {
+    bindBoardScope(childSessionId, {
       root: input.parentSessionId,
       role: "subagent",
       name: input.name,
@@ -510,7 +821,9 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
           : record.contextTokens;
         record.contextTokens = contextTokens ?? null;
-        const breach = checkContextBreaker(record.contextTokens, input.contextBudgetTokens);
+        // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
+        // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
+        const breach = checkContextBreaker(record.contextTokens, record.contextBudget);
         if (breach.breached) {
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
@@ -536,12 +849,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         const text = textOfContent(event.message.content);
         record.lastAssistantText = text.trim() || record.lastAssistantText;
         appendOutput(record, text);
-        if (text.trim()) {
+        /* 思考与用量：面板要画「思考过程 · N 段 · tokens · 费用」，这里落定后随事件带回。
+           以前只把 text 与 usage 累加在内部，流水里永远看不到推理。 */
+        const thinking = thinkingTextOf(event.message);
+        const thought: SubagentThoughtView | undefined = thinking
+          ? {
+              at: Date.now(),
+              turn: nextTurn,
+              thinking,
+              ...(usageOf(event.message) ? { usage: usageOf(event.message)! } : {}),
+            }
+          : undefined;
+        if (thought) pushThought(record, thought);
+        if (text.trim() || thought) {
           notify({
             type: "subagent_output",
             id: record.view.id,
             name: record.view.name,
             text: text.trim(),
+            ...(thought ? { thought } : {}),
             timestamp: Date.now(),
           });
         }
@@ -584,6 +910,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         if (call) {
           call.status = event.isError ? "error" : "ok";
           call.endedAt = Date.now();
+          const result = toolResultExcerpt(event.result);
+          if (result) call.result = result;
           notify({
             type: "subagent_output",
             id: record.view.id,
@@ -630,14 +958,95 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       // Session already gone.
     }
     record.session = null;
+    /**
+     * 收尾顺序：先 dispose 会话（放开工作树里的文件句柄），再收 diff、再回收工作树。
+     * 反过来在 Windows 上会撞「文件被占用」，补丁直接丢。
+     */
+    try {
+      worktreePatch = await closeChildWorkspace(workspace);
+    } catch (error) {
+      worktreePatch =
+        "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
+    }
     record.view.verification = checkSubagentVerification({
       output: record.view.output,
       toolCalls: record.view.toolCalls,
     });
+    /**
+     * 结论写回父会话的黑板：面板左栏"每个子 Agent 回话"靠的就是这条记录。
+     * 不写的话，左栏只剩工具调用行，看不到它到底得出了什么结论。
+     */
+    try {
+      const summary = (finalText || record.view.output || record.view.error || (ok ? "(no text output)" : "执行失败，无输出"))
+        .trim()
+        .slice(0, 4_000);
+      const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+      if (summary) {
+        /* 人只读 summary 那一行；全文进 detail，抽屉里展开看。 */
+        const oneLine = summarize(summary, 39);
+        board.post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: ok ? "answer" : "note",
+          text: oneLine,
+          summary: oneLine,
+          detail: summary,
+          refs: ["subagent:" + record.view.id],
+        });
+      }
+      /**
+       * 卡住/翻轮的子 Agent → 转成一条 question，进主 Agent 的待办。
+       *
+       * 以前它只更新 gate 的 verify，条件就永久红着等人来点 —— 而真正的判断权在
+       * 主 Agent 手里（它知道上下文，能决定重跑、换打法还是自己接手）。这里把
+       * "需要人/主 Agent 拿主意"显式写进黑板：主 Agent 下次读板就会看到它。
+       * 只在真的没干完时写，成功收工不写，免得把正常的报告也变成待办。
+       */
+      if (!ok) {
+        const reason = (record.guardTrip ?? "failed") as GuardTrip | "failed";
+        board.post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: "question",
+          // 「处置」而不是「判断」：按自主决策约束，主 Agent 直接接手
+          // （缩小重派 / 换打法 / 自己干），只有硬边界（发布、删数据、越权）才升级给人。
+          text: record.view.name + " 没跑完（" + reason + "），由你处置：" + summarize(summary || "没跑完", 60),
+          summary: "需处置 · " + record.view.name + " · " + reason,
+          detail: summary || undefined,
+          refs: ["subagent:" + record.view.id, "need-help"],
+        });
+      }
+      /**
+       * 收口交付清单：artifact + 同一个 task:<id> ref，前端据此把那一行勾上。
+       * 只有真跑完（ok）才勾：失败/取消的交付品不该显得"已交付"。
+       */
+      if (ok) {
+        board.post({
+          author: { id: record.view.id, name: record.view.name, role: "subagent" },
+          kind: "artifact",
+          text: summarize(finalText || record.view.output || "(no text output)", 60),
+          summary: "交付 · " + summarize(finalText || record.view.output || "", 28),
+          refs: [deliveryRef],
+        });
+      }
+    } catch {
+      /* 黑板写失败不影响子 Agent 的结论与回传 */
+    }
+    /**
+     * 解绑放在**所有**黑板写入之后：映射表是进程级 Map（上限 512，按插入淘汰），
+     * 不清掉的话，映射被淘汰后这个已归档的子会话若还有异步写入，会回落到
+     * board=自己的空黑板 —— 表现为「随便多出一条谁也没写的流水」。
+     */
+    unbindBoardScope(childSessionId);
     notify({ type: "subagent_finished", agent: snapshotView(record), timestamp: Date.now() });
   }
 
   const agent = snapshotView(record);
+  /**
+   * 隔离说明与补丁跟着结果一起回父 agent：父 agent 才知道改动在哪、要不要 git apply。
+   * 这两段故意不走 condenseReport 的 1200 字符预算，否则 diff 会被摘要吃掉。
+   */
+  const workspaceBlock = worktreePatch
+    ? `\n\n${workspace.note}\n\n${worktreePatch}`
+    : `\n\n${workspace.note}`;
   if (ok) {
     /**
      * 省钱阀门三：回给主 Agent 的永远是极简摘要（原始输出只在面板里）。
@@ -655,7 +1064,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
 ${report.text}
 
-${verificationLine}`,
+${verificationLine}${workspaceBlock}`,
       messages: finalMessages,
     };
   }
@@ -673,7 +1082,7 @@ ${verificationLine}`,
       lastAction: lastEffectiveAction(record.view.toolCalls),
       reason,
       timedOut: record.timedOut,
-    }),
+    }) + workspaceBlock,
     error: reason,
   };
 }

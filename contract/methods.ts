@@ -260,6 +260,14 @@ export interface AgentHostMethods {
     };
     result: { sessionId: string; live: boolean };
   };
+  /**
+   * 只建会话、不派发 prompt：新标签页切到协作时先把 sessionId 要到手，
+   * 免得黑板 / 派活 / 事件流在第一条消息之前无处可落。
+   */
+  "session.reserve": {
+    params: { cwd: string };
+    result: { sessionId: string; cwd: string; sessionFile: string | null };
+  };
   "agent.command": {
     params: { sessionId: string; command: AgentCommandDto };
     result: { data: unknown };
@@ -398,6 +406,21 @@ export interface AgentHostMethods {
     params: { id: string };
     result: { ok: boolean };
   };
+  /** 回收一条已收尾子 Agent 的明细（运行中的会被拒绝）。 */
+  "subagents.reclaim": {
+    params: { id: string };
+    result: { ok: boolean };
+  };
+  /** 钉住保留：只有 resident 的终态记录不参与自动回收。 */
+  "subagents.resident": {
+    params: { id: string; resident: boolean };
+    result: { ok: boolean };
+  };
+  /** 人从面板派一个子 Agent（不 await 完成，进度走 subagents SSE）。 */
+  "subagents.spawn": {
+    params: { sessionId: string; cwd: string; name: string; task: string };
+    result: { started: boolean };
+  };
 
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
@@ -502,6 +525,59 @@ export interface AgentHostMethods {
         refs?: string[];
       }>;
     };
+  };
+
+  /** 人从面板往黑板写一条；作者角色由 Host 写成 user。 */
+  "board.post": {
+    params: { sessionId: string; text: string; kind?: string; refs?: string[]; name?: string };
+    result: {
+      entry: {
+        seq: number;
+        at: number;
+        author: { id: string; name: string; role: string };
+        kind: string;
+        text: string;
+        refs?: string[];
+      };
+      head: number;
+    };
+  };
+
+  /**
+   * 人审门批复（协作面板的按钮走这条）。Host 是 .pi 的唯一写者，UI 只发决定。
+   * 拒绝却没给 feedback 时 Host 直接报错 —— 没有理由的打回等于让 worker 再猜一次。
+   */
+  /** loop 的只读快照：迭代账本 + 每任务最近一轮（含匹配到的技能名）。 */
+  "loop.status": {
+    params: { cwd: string };
+    result: {
+      iteration: {
+        current: {
+          id: string;
+          requirement: string;
+          startedAt: number;
+          finishedAt: number | null;
+          outcome: string | null;
+          verified: number;
+          total: number;
+          inheritance: string;
+        } | null;
+        history: Array<{ id: string; requirement: string; outcome: string | null; verified: number; total: number }>;
+      };
+      tasks: Array<{
+        taskId: string;
+        rounds: number;
+        lastEvent: string | null;
+        lastOk: boolean | null;
+        lastFingerprint: string | null;
+        skills: string[];
+      }>;
+    };
+  };
+
+  "loop.decide": {
+    params: { cwd: string; taskId: string; decision: "approve" | "reject"; feedback?: string; sessionId?: string };
+    result: { ok: boolean; text: string; taskId: string; decision: string; wasPending: boolean };
   };
 
   // ---- fleet agent profiles (persistent, manually managed) ----
@@ -774,6 +850,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "terminal.shellFinish",
   "agent.create",
   "agent.ensure",
+  "session.reserve",
   "agent.command",
   "agent.state",
   "agent.keepAlive",
@@ -799,6 +876,9 @@ export const IMPLEMENTED_HOST_METHODS = [
   "decision.classify",
   "subagents.list",
   "subagents.stop",
+  "subagents.spawn",
+  "subagents.reclaim",
+  "subagents.resident",
   "env.probe",
   "toolOutput.read",
   "sessions.getBranches",
@@ -808,6 +888,9 @@ export const IMPLEMENTED_HOST_METHODS = [
   "herdr.spawn",
   "herdr.stop",
   "board.read",
+  "board.post",
+  "loop.decide",
+  "loop.status",
   "fleet.list",
   "fleet.save",
   "fleet.delete",

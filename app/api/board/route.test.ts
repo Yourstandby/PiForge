@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GET } from "./route.ts";
+import { GET, POST } from "./route.ts";
 
 function stubClient(handler: (method: string, params: Record<string, unknown>) => unknown) {
   const previous = globalThis.__piforgeAgentHostClient;
@@ -43,6 +43,37 @@ test("GET /api/board 忽略非数字的 since/limit", async () => {
   try {
     await GET(new Request("http://localhost/api/board?sessionId=s1&since=abc&limit=xyz"));
     assert.deepEqual(stub.calls[0]?.params, { sessionId: "s1" });
+  } finally {
+    stub.restore();
+  }
+});
+
+test("POST /api/board proxies board.post and requires text", async () => {
+  const stub = stubClient(() => ({
+    entry: { seq: 7, at: 1, author: { id: "user:local", name: "You", role: "user" }, kind: "note", text: "hi" },
+    head: 7,
+  }));
+  try {
+    const res = await POST(
+      new Request("http://localhost/api/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "s1", text: "hi", kind: "claim" }),
+      }),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(stub.calls[0]?.method, "board.post");
+    assert.deepEqual(stub.calls[0]?.params, { sessionId: "s1", text: "hi", kind: "claim" });
+
+    const missing = await POST(
+      new Request("http://localhost/api/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "s1" }),
+      }),
+    );
+    assert.equal(missing.status, 400);
+    assert.equal(stub.calls.length, 1);
   } finally {
     stub.restore();
   }
