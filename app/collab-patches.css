@@ -297,6 +297,12 @@
 .pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
+/* 缩略图是按钮不是链接：点开走 ImageLightbox，别再整页跳到 /api/files。 */
+.pf-collab.pf-collab .attachment-thumb {
+  display: block; padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0;
+}
+.pf-collab.pf-collab .attachment-thumb:hover img { border-color: var(--accent); }
+.pf-collab.pf-collab .attachment-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab.pf-collab .attachment-file { font: 10px/1.4 "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; }
 
 /* ── 正文排版重排 ─────────────────────────────────────────────────────────────
@@ -366,22 +372,8 @@
   display: grid; place-items: center; border: 1px solid var(--surface, #fff);
 }
 .pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove:hover { background: var(--danger, #B42318); }
-/* 大图预览 */
-.pf-collab.pf-collab .attach-zoom {
-  position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
-  width: auto; height: auto; max-width: 92vw; max-height: 88vh;
-  background: transparent; overflow: visible; cursor: zoom-out;
-}
-.pf-collab.pf-collab .attach-zoom::backdrop { background: rgba(15, 23, 42, 0.72); }
-.pf-collab.pf-collab .attach-zoom img {
-  display: block; max-width: 92vw; max-height: 88vh; border-radius: 6px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); cursor: default;
-}
-.pf-collab.pf-collab .attach-zoom-close {
-  position: absolute; top: -32px; right: 0; width: 28px; height: 28px; border-radius: 50%;
-  border: 0; background: rgba(255, 255, 255, 0.9); color: #111827; font-size: 16px;
-  line-height: 1; cursor: pointer; display: grid; place-items: center;
-}
+/* 大图预览改走对话里的 ImageLightbox（Tailwind + portal 到 body），
+   这里原来的 .attach-zoom / .attach-zoom-close 已无引用，一并删掉避免死样式。 */
 
 /* ── 协作工作台：栏宽 / 字号底线 / 顶栏席位计数 ────────────────────────────────
    三条都偏离设计稿，全部集中在补丁层，design.css 保持生成即用。
@@ -398,9 +390,12 @@
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); }
 }
 
-/* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。 */
+/* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。
+   margin-left:auto 原来挂在被删掉的 .run-state 身上（design.css 第 56 行），那是顶栏
+   唯一的 auto —— 少了它整簇（计数 / 面板徽标 / 头像堆叠）会紧贴在按钮后面悬在栏中间，
+   右边空出半条。所以这条 auto 必须跟着语义一起搬到新元素上。 */
 .pf-collab.pf-collab .run-count {
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
   letter-spacing: .02em; white-space: nowrap;
 }
@@ -476,6 +471,21 @@
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-count { color: var(--ink); }
 :root[data-theme="dark"] .pf-collab.pf-collab .record-ref { color: var(--ink-2); background: var(--sunken); border-color: var(--border); }
 :root[data-theme="dark"] .pf-collab.pf-collab .av { background: var(--sunken); }
+/* triage 条的计数小标是白底字面量，夜晚模式下会亮成一块补丁。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .triage-count { background: var(--sunken); }
+/* picker（头像选择面板）与头像子元素同样是亮色字面量：#FBFBFD 底板、#fff 悬停、
+   #A6AEBB/#8A93A2 灰字，夜晚模式下整块会亮成补丁。底板换成 --paper（比 --sunken 浅一层，
+   仍与列表分隔），悬停/选中换 --surface，灰字落到语义令牌上。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .picker { background: var(--paper); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-item:hover,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-item[aria-pressed="true"],
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-upload,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-reset { background: var(--surface); border-color: var(--border-2); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-note,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-hint { color: var(--ink-faint); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-err { color: var(--danger-ink); }
+:root[data-theme="dark"] .pf-collab.pf-collab .av-fig { background: var(--sunken); }
+:root[data-theme="dark"] .pf-collab.pf-collab .av-ring { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--border-2); }
 
 /* ── 入口聚合条（TriageBar） ──────────────────────────────────────────────────
    贴在 activity-bar 与输入框之间：三类「等我拍板」的信号收成一行。

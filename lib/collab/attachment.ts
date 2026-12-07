@@ -9,7 +9,7 @@
  */
 import type { BoardAttachment } from "@contract/domains/board";
 import { isImageFileLike } from "@/lib/composer-files";
-import { imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
+import { encodeImageForModel, imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
 /* 纯函数单独放一个文件：附件模块依赖 @/ 别名与浏览器 API，测试环境加载不了。 */
 import { base64Bytes } from "./attachment-bytes";
 
@@ -320,6 +320,53 @@ const MIME_BY_EXT: Record<string, string> = {
   svg: "image/svg+xml",
   avif: "image/avif",
 };
+
+/** 一次派发最多附几张图：再多就是拿 token 换噪点，也让模型挑不出重点。 */
+export const MAX_DISPATCH_IMAGES = 4;
+
+/**
+ * 黑板附件 → 可预览 URL。
+ *
+ * `/api/files` 只认绝对路径（相对路径会被当成盘符根，见 route 里
+ * `filePathFromSegments`），所以必须把 cwd 拼在前面 —— 少这一步就是 404，
+ * 图上只有一个破图标。
+ */
+export function attachmentHref(cwd: string | null | undefined, path: string): string {
+  const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
+  return "/api/files/" + base.split(/[\\/]+/).map(encodeURIComponent).join("/");
+}
+
+/**
+ * 黑板里的图片附件 → prompt 的 `images` 字段（ImageContent）。
+ *
+ * 这是「贴图能不能被看见」的分界线：主对话发 prompt 时把图编进 images，
+ * 协作对话以前只把路径写进正文，模型得自己 read；模型答「看不到」时，
+ * 人以为图没贴上，其实图一直在盘上。现在两处同一条链路。
+ *
+ * 任何一张读失败都只是少一张图，不阻断派发 —— 正文里的路径仍然可 read。
+ */
+export async function boardImagesForModel(
+  cwd: string | null | undefined,
+  attachments: readonly BoardAttachment[] | undefined,
+): Promise<{ type: "image"; data: string; mimeType: string }[]> {
+  const out: { type: "image"; data: string; mimeType: string }[] = [];
+  for (const item of attachments ?? []) {
+    if (item.kind !== "image") continue;
+    if (out.length >= MAX_DISPATCH_IMAGES) break;
+    try {
+      const response = await fetch(attachmentHref(cwd, item.path));
+      if (!response.ok) continue;
+      const blob = await response.blob();
+      const name = item.name || "image.png";
+      const file = new File([blob], name, { type: blob.type || mimeForName(name) });
+      const encoded = await encodeImageForModel(file);
+      out.push({ type: "image", data: encoded.data, mimeType: encoded.mimeType });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
 
 /**
  * 由文件名推 MIME。

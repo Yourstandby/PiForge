@@ -25,7 +25,7 @@ import {
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
-import { mimeForName } from "@/lib/collab/attachment";
+import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
@@ -73,10 +73,7 @@ function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined 
 function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (items.length === 0) return null;
-  const href = (path: string): string => {
-    const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
-    return "/api/files/" + base.split("/").map(encodeURIComponent).join("/");
-  };
+  const href = (path: string): string => attachmentHref(cwd, path);
   /* 只把同一条消息里的图片收进同一个查看器，← → 才能在本条内换图。 */
   const images = items.filter((item) => item.kind === "image");
   return (

@@ -359,7 +359,8 @@ function SurfaceLive({
         await setThinkingLevel(sessionId, "off");
         loweredThinking.current = true;
       }
-      return post(text, kind, undefined, { dispatch: true, attachments });
+      /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
+      return post(text, kind, undefined, { dispatch: true, attachments, cwd });
     })()
       .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {

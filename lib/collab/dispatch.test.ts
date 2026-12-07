@@ -92,6 +92,22 @@ test("没有放行词的短消息仍然只许回答", () => {
   assert.equal(allowsWork({ ...entry, text: "帮我落实" }), true);
 });
 
+test("图随消息送达时说「已直接给出、不必 read」，说不清就是模型答看不到的根因", () => {
+  const withImages: BoardEntry = {
+    ...entry,
+    attachments: [
+      { kind: "image", path: ".pi/collab-attachments/a.jpg", name: "a.jpg", size: 1 },
+      { kind: "image", path: ".pi/collab-attachments/b.jpg", name: "b.jpg", size: 1 },
+    ],
+  };
+  const delivered = buildDispatchMessage(withImages, 2);
+  assert.match(delivered, /其中 2 张图已随本条消息直接给出/);
+  assert.ok(!delivered.includes("本轮消息本身不含图片"));
+  /* 一张都没送到（取字节失败）时必须老实要求 read，不能让模型以为能看见。 */
+  const missing = buildDispatchMessage(withImages, 0);
+  assert.match(missing, /图片未能随消息带过来，必须先 read/);
+});
+
 test("没有 refs 时不写空 refs 段", () => {
   assert.ok(!buildDispatchMessage({ ...entry, refs: undefined }).includes("refs="));
 });

@@ -13,6 +13,13 @@
 import type { BoardEntry } from "@contract/domains/board";
 import { TEAM_SEATS } from "./team.ts";
 
+/**
+ * 随 prompt 一起送到模型的一张图（pi/agent-host 的 ImageContent 形状）。
+ * 类型在这里声明而不是去 import attachment.ts：那个模块绑着浏览器 API 与 @/ 别名，
+ * 测试环境（node --test）加载不了，dispatch 就再也测不动了。
+ */
+export type DispatchImage = { type: "image"; data: string; mimeType: string };
+
 export type DispatchMode = "prompt" | "follow_up";
 
 /** 冷启动要加载大会话，给足 3 分钟；热会话通常 <100ms 返回。 */
@@ -53,17 +60,33 @@ export function allowsWork(entry: BoardEntry): boolean {
   return GO_AHEAD.test(entry.text);
 }
 
-export function buildDispatchMessage(entry: BoardEntry): string {
+export function buildDispatchMessage(entry: BoardEntry, visibleImages = 0): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
-  /* 附件只给路径：模型要看图/看文件就 read 那个路径，别指望正文里带内容。
-     写清「必须先读」与带附件的数量：人问「你能看到这张图吗」时，模型若跳过 read
-     就会照实回答「看不到」——那是真的没看，不是图片没送到。 */
+  /**
+   * 附件怎么描述，取决于图有没有真的随消息给出（= prompt 的 images 字段）。
+   *
+   * 以前一律写「本轮消息本身不含图片，必须先 read」：图和正文不同路，
+   * 模型照实回「看不到」，人以为贴图功能没做。现在有几张送到了就说几张，
+   * 只有**送不到**的那部分才要求 read —— 描述必须与实际投递一致。
+   */
+  const paths = (entry.attachments ?? []).map((item) => item.path).join("、");
+  const imageCount = (entry.attachments ?? []).filter((item) => item.kind === "image").length;
   const files =
     entry.attachments && entry.attachments.length > 0
       ? "\n附件 " +
         entry.attachments.length +
-        " 个（本轮消息本身不含图片：动手回答前必须先 read 下面这些路径，不要凭文件名猜，也不要说看不到）：" +
-        entry.attachments.map((item) => item.path).join("、")
+        " 个（" +
+        (visibleImages > 0
+          ? "其中 " +
+            visibleImages +
+            " 张图已随本条消息直接给出，可以直接看，不必再 read" +
+            (imageCount > visibleImages ? "；剩下 " + (imageCount - visibleImages) + " 张图未送达，要 read" : "") +
+            (entry.attachments.length > imageCount ? "；文件类附件要 read" : "")
+          : imageCount > 0
+            ? "图片未能随消息带过来，必须先 read 下面这些路径，不要凭文件名猜，也不要说看不到"
+            : "只是路径，需要时 read 下面这些路径，不要凭文件名猜") +
+        "）：" +
+        paths
       : "";
   if (isQuickAsk(entry)) {
     /* 短消息默认只约束篇幅，不约束手脚：问句照旧"先结论、不拆解"；一旦正文里出现
@@ -240,11 +263,19 @@ export async function dispatchBoardEntry(
   sessionId: string,
   entry: BoardEntry,
   timeoutMs = DISPATCH_TIMEOUT_MS,
+  /**
+   * 已编码好的图片附件（由调用方用 cwd 读盘 + 降采样得到，见 boardImagesForModel）。
+   * 传进来而不是在这里读：这个模块要保持能在 node 测试里跑。
+   */
+  images: readonly DispatchImage[] = [],
 ): Promise<DispatchMode> {
-  const message = buildDispatchMessage(entry);
+  /* 正文里「几张图已给出」必须与实际投递一致，否则模型会照实答「看不到」。 */
+  const message = buildDispatchMessage(entry, images.length);
   const clientMessageId = "board-" + entry.seq + "-" + Date.now();
+  /* 和主对话同一条链路：images 一路到 agent-host 的 prompt 分支 → 模型的 ImageContent。 */
+  const withImages = images.length > 0 ? { images } : {};
   try {
-    await postCommand(sessionId, { type: "prompt", message, clientMessageId }, timeoutMs);
+    await postCommand(sessionId, { type: "prompt", message, clientMessageId, ...withImages }, timeoutMs);
     return "prompt";
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
@@ -255,7 +286,7 @@ export async function dispatchBoardEntry(
       throw new Error("唤醒超时：会话可能在冷启动或模型无响应。打开一次「单 Agent」把会话热起来，再重发。");
     }
     if (/streaming|busy|E_BUSY|in progress/i.test(text)) {
-      await postCommand(sessionId, { type: "follow_up", message }, FOLLOW_UP_TIMEOUT_MS);
+      await postCommand(sessionId, { type: "follow_up", message, ...withImages }, FOLLOW_UP_TIMEOUT_MS);
       return "follow_up";
     }
     throw new Error(text);

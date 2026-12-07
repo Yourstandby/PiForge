@@ -275,6 +275,23 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
   return processImageOnMainThread(file);
 }
 
+/**
+ * 只编码成「发给模型的那份」，不造任何 object URL。
+ *
+ * 派发（黑板附件 → prompt 的 images 字段）用这条：`processImageFile`
+ * 会额外给两张 object URL 供 UI 预览，派发侧没有人来 revoke，贴几十张图
+ * 就等于把整批位图焊在内存里。
+ */
+export async function encodeImageForModel(file: File): Promise<{ data: string; mimeType: string }> {
+  const offThread = await processImageOffThread(file, WORKER_OPTIONS).catch(() => null);
+  if (offThread) return { data: offThread.data, mimeType: offThread.mimeType };
+  const processed = await processImageOnMainThread(file);
+  /* 主线程回落版为 UI 造了两条 URL，这里顺手释放。 */
+  URL.revokeObjectURL(processed.previewUrl);
+  if (processed.originalUrl !== processed.previewUrl) URL.revokeObjectURL(processed.originalUrl);
+  return { data: processed.data, mimeType: processed.mimeType };
+}
+
 export async function processImageOnMainThread(file: File): Promise<ProcessedImage> {
   const originalBytes = file.size;
 

@@ -30,6 +30,7 @@ import {
   clipboardHasImage,
   filesFromDataTransfer,
   hasFileDrag,
+  attachmentHref,
   imageFromClipboard,
   mimeForName,
   toPendingAttachments,
@@ -277,7 +278,8 @@ function Block({
            图片走 /api/files 读原文件（附件目录不在 public 下），点击开大图。 */
         <div className="record-attachments">
           {item.attachments.map((file) => {
-            const href = "/api/files/" + file.path;
+            /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
+            const href = attachmentHref(cwd, file.path);
             /* 本条记录里的全部图片：查看器要能在这组里 ← → 翻。 */
             const imageFiles = (item.attachments ?? []).filter((row) => row.kind === "image");
             return file.kind === "image" ? (
@@ -287,7 +289,7 @@ function Block({
                 className="record-attach-thumb"
                 onClick={() =>
                   onPreviewImages?.(
-                    imageFiles.map((row) => ({ src: "/api/files/" + row.path, name: row.name })),
+                    imageFiles.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
                     imageFiles.findIndex((row) => row.path === file.path),
                   )
                 }
