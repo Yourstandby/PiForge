@@ -65,6 +65,12 @@ const SpawnAgentParams = Type.Object({
         "Explicit context budget for the child, in tokens. Highest priority — pass it when you know the task must hold large files in view.",
     }),
   ),
+  maxTurns: Type.Optional(
+    Type.Number({
+      description:
+        "Hard cap on the child's assistant turns. Omit to let planSteps/scopeFiles/taskKind pick the tier (probe 6 / normal 12 / heavy 20 / sweep 30).",
+    }),
+  ),
 });
 
 function summaryOfTask(task: string): string {
@@ -104,6 +110,7 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             ...(params.tools && params.tools.length > 0 ? { tools: [...params.tools] } : {}),
             ...(params.isolate ? { isolate: params.isolate } : {}),
             ...(params.contextTokens ? { contextBudgetTokens: params.contextTokens } : {}),
+            ...(params.maxTurns ? { maxTurns: params.maxTurns } : {}),
             ...(params.planSteps || params.scopeFiles || params.taskKind
               ? {
                   plan: {

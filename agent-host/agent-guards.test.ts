@@ -117,8 +117,23 @@ test("ok:false report names the trip, the turn count and the last effective acti
   assert.match(turns, /turns: 6\/6/);
   assert.match(turns, /last_action: read agent-host\/agent-guards\.ts（ok）/);
   assert.match(turns, /subagent-abc123/);
-  assert.match(turns, /拆成 2–3 个更小的子任务/);
+  // 零改动 = 寻路失败：交接单必须这么说，否则主 Agent 会以为「加轮数就行」。
+  assert.match(turns, /全程没有任何文件改动/);
   assert.match(turns, /herdr_spawn/);
+
+  // 有改动时交接单要报「干了多少」，让主 Agent 先 apply 再续派剩下的。
+  const handoff = buildSubagentFailureReport({
+    id: "subagent-abc123",
+    name: "Coder",
+    status: "cancelled",
+    trip: "turns",
+    turns: 12,
+    maxTurns: 12,
+    lastAction: "edit agent-host/subagents.ts（ok）",
+    changedFiles: ["agent-host/subagents.ts", "agent-host/agent-guards.ts"],
+  });
+  assert.match(handoff, /已改 2 个文件（agent-host\/subagents\.ts \/ agent-host\/agent-guards\.ts）/);
+  assert.match(handoff, /先 apply/);
 
   // 空转路径：也是 need_help，但建议与轮数路径不同。
   assert.match(progress, /status: need_help/);

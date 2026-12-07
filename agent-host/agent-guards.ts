@@ -230,6 +230,8 @@ export interface SubagentFailureInput {
   lastAction: string | null;
   /** 原始原因（guard 原文 / 异常文本）。 */
   reason?: string | null;
+  /** 已落定的改动文件（去重、有界）：轮数触顶时主 Agent 靠它判断「干了多少、要不要续派」。 */
+  changedFiles?: string[];
   timedOut?: boolean;
 }
 
@@ -248,16 +250,25 @@ export function buildSubagentFailureReport(input: SubagentFailureInput): string 
     if (input.timedOut) return "超时被中断";
     if (input.trip === "turns") return "轮数上限已用满，需要主 Agent 接手";
     if (input.trip === "progress") return "连续多轮无进展，已按空转中断";
-    if (input.trip === "context") return "单轮上下文超限（10k tokens 熔断）";
+    if (input.trip === "context") return "单轮上下文超限（超过本档上下文预算）";
     if (input.status === "cancelled") return "被主 Agent 取消";
     return "执行失败";
   })();
   const nextSteps = (() => {
     if (input.trip === "turns") {
+      /**
+       * 交接单：轮数触顶时 finally 仍会收工作树 diff，所以「干到哪」是可观测的。
+       * 有改动 → 让主 Agent 先 apply 再续派；零改动 → 那是寻路失败，加轮数没用。
+       */
+      const files = input.changedFiles ?? [];
+      const head =
+        files.length > 0
+          ? `已改 ${files.length} 个文件（${files.slice(0, 5).join(" / ")}${files.length > 5 ? " 等" : ""}），补丁见回包 workspace 段：先 apply，再只续派剩下的部分。`
+          : "全程没有任何文件改动 —— 这一半路是在寻路而不是在干活，加轮数不解决问题。";
       return (
-        "拆成 2–3 个更小的子任务重派（每个任务只对应一个函数/文件），" +
-        "或在 taskPrompt 里直接给 file:line 锚点省掉寻路轮数；" +
-        "需要接着同一段上下文时改用 herdr_spawn 常驻舰队 Agent（无硬轮数上限）。"
+        head +
+        "续派请新建子 Agent 接手，并在 taskPrompt 里直接给 file:line 锚点省掉寻路轮数；" +
+        "需要反复试错的长活改用 herdr_spawn 常驻舰队 Agent（无硬轮数上限）。"
       );
     }
     if (input.trip === "progress") {

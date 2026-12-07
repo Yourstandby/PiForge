@@ -61,7 +61,10 @@ export function resolveTier(plan?: TaskPlanShape | null): TaskTier {
   if (files >= 3 || steps >= 2) return "normal";
   /* 完全没给计划信息时按 normal（12 轮）兜底，不猜「小任务」：
      猜小会把本来能跑完的活提前掐死，那是比多花钱更糟的失败。 */
-  if (plan === undefined || plan === null) return "normal";
+  /* 只给了 kind（例如 taskKind:"impl"）却没给数字 —— 不能据此判「小任务」。
+     旧逻辑会掉进 probe（6 轮），比什么都不传（normal 12 轮）更糟：多写一个参数
+     反而少给一半轮数。没有数字一律 normal 兜底。 */
+  if (files <= 0 && steps <= 0) return "normal";
   return files <= 2 && steps <= 1 ? "probe" : "normal";
 }
 

@@ -376,6 +376,21 @@ function lastEffectiveAction(calls: SubagentToolCallView[]): string | null {
   return null;
 }
 
+/**
+ * 已落定的改动文件（续派交接单要用）：只认真正写盘的 edit / write / apply_patch，
+ * 且状态必须是 ok —— 失败的写入不能算「已改」，否则主 Agent 会误判进度。
+ */
+function changedFilesOf(calls: SubagentToolCallView[]): string[] {
+  const seen = new Set<string>();
+  for (const call of calls) {
+    if (call.name !== "edit" && call.name !== "write" && call.name !== "apply_patch") continue;
+    if (call.status !== "ok") continue;
+    const path = call.detail?.trim();
+    if (path) seen.add(path);
+  }
+  return [...seen];
+}
+
 function appendOutput(record: SubagentRecord, text: string): void {
   const trimmed = text.trim();
   if (!trimmed) return;
@@ -1080,6 +1095,7 @@ ${verificationLine}${workspaceBlock}`,
       turns: record.assistantTurns,
       maxTurns: record.maxTurns,
       lastAction: lastEffectiveAction(record.view.toolCalls),
+      changedFiles: changedFilesOf(record.view.toolCalls),
       reason,
       timedOut: record.timedOut,
     }) + workspaceBlock,

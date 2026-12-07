@@ -400,7 +400,9 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     assert.ok(used >= 13, `应至少跑 13 轮才触发上限，实际 ${used} 轮`);
     assert.match(result.text, /last_action: read/);
     assert.match(result.text, /herdr_spawn/);
-    assert.match(result.text, /拆成 2–3 个更小的子任务/);
+    // 交接单口径：这个子 Agent 只读了一次文件就触顶 → 必须点明「零改动 = 寻路失败」，
+  // 而不是给一句泛泛的「拆成 2–3 个更小的子任务」（主 Agent 读了会以为加轮数就行）。
+  assert.match(result.text, /全程没有任何文件改动/);
     assert.doesNotMatch(result.text, /was cancelled\./, "禁止再出现静默取消的空话");
   } finally {
     await env.cleanup();
