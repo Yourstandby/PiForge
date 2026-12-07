@@ -408,6 +408,7 @@ function appendOutput(record: SubagentRecord, text: string): void {
 function childSystemPrompt(
   cwd: string,
   grants: ResolvedChildTools,
+  turnBudget: number | null,
   variant: SubagentPromptVariant = resolveSubagentPromptVariant().variant,
 ): string {
   return buildSubagentSystemPrompt({
@@ -415,6 +416,7 @@ function childSystemPrompt(
     toolSummary: childToolSummary(grants.tools, grants.denied),
     variant,
     role: "subagent",
+    turnBudget,
   });
 }
 
@@ -520,8 +522,10 @@ function childResourceLoader(
   agentDir: string,
   cwd: string,
   grants: ResolvedChildTools,
+  turnBudget: number | null,
 ): Promise<ChildResourceLoaderInstance> {
-  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(",")].join("|");
+  /** 键里必须带 turnBudget：不同轮数预算的 systemPrompt 文本不同，缓存串味等于给了错的预算。 */
+  const key = [agentDir, cwd, grants.tools.join(","), grants.denied.join(","), "turns:" + (turnBudget ?? "none")].join("|");
   const hit = childLoaders.get(key);
   if (hit) return hit;
   const task = (async () => {
@@ -538,7 +542,7 @@ function childResourceLoader(
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: childSystemPrompt(cwd, grants),
+      systemPrompt: childSystemPrompt(cwd, grants, turnBudget),
     });
     await loader.reload();
     return loader;
@@ -725,7 +729,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     if (process.env.PIFORGE_DEBUG_SUBAGENT === "1") {
       console.log(`[subagent] session isolation: ${isolation.reason}`);
     }
-    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants);
+    const resourceLoader = await childResourceLoader(agentDir, workCwd, grants, record.maxTurns);
 
     const runtime = await getSharedAuxRuntime();
     /**
@@ -1103,6 +1107,7 @@ ${verificationLine}${workspaceBlock}`,
       maxTurns: record.maxTurns,
       lastAction: lastEffectiveAction(record.view.toolCalls),
       changedFiles: changedFilesOf(record.view.toolCalls),
+      conclusion: record.lastAssistantText,
       reason,
       timedOut: record.timedOut,
     }) + workspaceBlock,

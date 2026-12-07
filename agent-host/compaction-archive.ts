@@ -7,10 +7,8 @@
  * 为什么能力不降：摘要里给的是 `路径 + 字符数 + 首行预览`，模型需要细节时按路径 `read` 回来。
  * 自然语言摘要丢的是"具体内容"，索引丢的只是"在内存里"这件事。
  */
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { MessageLike } from "./compaction-plan.ts";
+import { storeText, textOfContent } from "./content-store.ts";
 
 const DEFAULT_MIN_CHARS = 2_000;
 const DEFAULT_MAX_ENTRIES = 40;
@@ -37,14 +35,6 @@ export interface ArchiveOptions {
   maxEntries?: number;
 }
 
-function textOf(content: unknown): string | null {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return null;
-  const parts = content as Array<{ type?: string; text?: string }>;
-  if (parts.some((part) => part.type !== "text")) return null;
-  return parts.map((part) => part.text ?? "").join("");
-}
-
 function previewOf(text: string): string {
   const firstLine = text.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
   return firstLine.length > PREVIEW_CHARS ? `${firstLine.slice(0, PREVIEW_CHARS)}…` : firstLine;
@@ -66,20 +56,17 @@ export function archiveMessages(messages: readonly MessageLike[], options: Archi
   for (const message of messages) {
     if (entries.length >= maxEntries) break;
     if (!isToolResult(message)) continue;
-    const text = textOf((message as { content?: unknown }).content);
+    const text = textOfContent((message as { content?: unknown }).content);
     if (text === null || text.length < minChars) continue;
-    const sha = createHash("sha256").update(text).digest("hex").slice(0, 16);
-    mkdirSync(options.storeDir, { recursive: true });
-    const file = join(options.storeDir, `${sha}.txt`);
-    if (!existsSync(file)) writeFileSync(file, text, "utf8");
+    const stored = storeText(options.storeDir, text);
     entries.push({
-      sha,
-      chars: text.length,
+      sha: stored.sha,
+      chars: stored.chars,
       toolName: (message as { toolName?: string }).toolName ?? null,
-      path: file,
+      path: stored.path,
       preview: previewOf(text),
     });
-    bytes += text.length;
+    bytes += stored.chars;
   }
   return { entries, bytes };
 }

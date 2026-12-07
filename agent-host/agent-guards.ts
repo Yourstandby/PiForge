@@ -232,6 +232,13 @@ export interface SubagentFailureInput {
   reason?: string | null;
   /** 已落定的改动文件（去重、有界）：轮数触顶时主 Agent 靠它判断「干了多少、要不要续派」。 */
   changedFiles?: string[];
+  /**
+   * 子 Agent 最后一轮的结论原文（bounded）。
+   *
+   * 撞线时最容易浪费的就是这段：它可能已经把「根因 + 建议」写完了，只差一轮没说完，
+   * 而回包如果只给 diff，主 Agent 得自己重新读一遍代码才能得出同样的结论。
+   */
+  conclusion?: string | null;
   timedOut?: boolean;
 }
 
@@ -289,11 +296,13 @@ export function buildSubagentFailureReport(input: SubagentFailureInput): string 
     return "先看 reason：缺文件/缺权限就补上再重派，同一输入不要原样重试。";
   })();
 
+  const conclusion = (input.conclusion ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
   const lines = [
     `Sub-agent "${input.name}" (${input.id}) 未交付：${headline}`,
     `status: ${status}`,
     `turns: ${input.turns}/${limit}`,
     `last_action: ${lastAction}`,
+    ...(conclusion ? [`conclusion: ${conclusion}`] : []),
     `reason: ${(input.reason ?? "unknown error").replace(/\s+/g, " ").trim()}`,
     `next_steps: ${nextSteps}`,
   ];

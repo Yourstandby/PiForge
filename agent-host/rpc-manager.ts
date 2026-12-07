@@ -79,6 +79,7 @@ import { desktopHerdrInlineExtension } from "./desktop-herdr-extension.ts";
 import { desktopPluginInlineExtension } from "./desktop-plugin-extension.ts";
 import { desktopOrchestratorInlineExtension } from "./desktop-orchestrator-extension.ts";
 import { desktopCompactionInlineExtension } from "./desktop-compaction-extension.ts";
+import { contextPagingEnabled, contextStoreDir } from "./context-paging.ts";
 import { compactionSummaryInstructions } from "./compaction-plan.ts";
 import { compactSkipReason, compactSkipReasonFromError } from "./compaction-gate.ts";
 import { describeContextBudget } from "./context-budget.ts";
@@ -1677,7 +1678,7 @@ function rustCoreReady(agentDir: string): boolean {
 function archiveDirFor(session: unknown): string | undefined {
   try {
     const dir = (session as { sessionManager?: { getSessionDir?: () => string } } | null)?.sessionManager?.getSessionDir?.();
-    return typeof dir === "string" && dir.length > 0 ? `${dir}/ctx` : undefined;
+    return typeof dir === "string" && dir.length > 0 ? contextStoreDir(dir) : undefined;
   } catch {
     return undefined;
   }
@@ -1845,8 +1846,7 @@ export async function startRpcSession(
            * 压缩档案目录：即将被丢弃的工具输出原文先落盘，摘要末尾给可寻址索引。
            * 与运行期外置共用同一个开关（`PIFORGE_CONTEXT_PAGING=0` 时整条路关掉）。
            */
-          archiveDir:
-            process.env.PIFORGE_CONTEXT_PAGING === "0" ? undefined : archiveDirFor(sessionForCompaction),
+          archiveDir: contextPagingEnabled() ? archiveDirFor(sessionForCompaction) : undefined,
           getTarget: () => ({
             model: sessionForCompaction?.model,
             modelRuntime: sessionForCompaction?.modelRuntime as never,

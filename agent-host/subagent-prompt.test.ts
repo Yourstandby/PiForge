@@ -6,6 +6,7 @@ import {
   TOOL_PHASE_EXEMPTION,
   buildSubagentSystemPrompt,
   resolveSubagentPromptVariant,
+  turnBudgetContract,
 } from "./subagent-prompt.ts";
 
 const base = { cwd: "D:\\repo", toolSummary: "Tools granted: bash, read." };
@@ -76,6 +77,27 @@ test("同一输入输出稳定（对照实验需要逐字节可比）", () => {
   assert.equal(first, second);
   // 不掺任何时间戳 / 随机量
   assert.equal(/\d{4}-\d{2}-\d{2}T/.test(first), false);
+});
+
+test("轮数预算：告诉了才写，且只在倒数第二轮要求收口", () => {
+  assert.equal(turnBudgetContract(null), null, "无硬上限（常驻舰队）不写预算契约");
+  assert.equal(turnBudgetContract(2), null, "太小的预算写进去只会挤占正文");
+  const text = turnBudgetContract(12);
+  assert.ok(text);
+  assert.match(text, /hard limit of 12 assistant turns/);
+  assert.match(text, /Start wrapping up on turn 11/, "收口点必须早于上限，否则等于没提醒");
+
+  assert.match(buildSubagentSystemPrompt({ ...base, variant: "contract", turnBudget: 12 }), /Turn budget: you have a hard limit of 12/);
+  assert.doesNotMatch(
+    buildSubagentSystemPrompt({ ...base, variant: "contract" }),
+    /Turn budget:/,
+    "没给预算就不许凭空写一个数进去",
+  );
+  assert.doesNotMatch(
+    buildSubagentSystemPrompt({ ...base, variant: "legacy", turnBudget: 12 }),
+    /Turn budget:/,
+    "legacy 变体必须与改造前逐字节一致，不能混进新契约",
+  );
 });
 
 test("fleet 与 subagent 只有开场白不同，约束部分一致", () => {

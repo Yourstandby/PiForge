@@ -10,10 +10,8 @@
  *
  * 前缀稳定性（决定 cacheRead 命中率）：一个条目一旦外置就不再回滚，占位符一旦写出就不变。
  */
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SessionManager } from "./sdk-adapter.ts";
+import { readStoredText, storeTextCached, textOfContent } from "./content-store.ts";
 
 /** 占位符前缀：既是人读的标记，也是"这条已经外置过"的判据。 */
 export const EXTERNALIZED_MARKER = "[pi-externalized";
@@ -53,15 +51,6 @@ interface EntryLike {
   message?: { role?: string; content?: unknown };
 }
 
-/** 只处理"纯文本"内容：混了图片/其它类型的工具结果不动（外置会丢二进制）。 */
-function textOf(content: unknown): string | null {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return null;
-  const parts = content as Array<{ type?: string; text?: string }>;
-  if (parts.some((part) => part.type !== "text")) return null;
-  return parts.map((part) => part.text ?? "").join("");
-}
-
 export function placeholderFor(sha: string, chars: number, file: string): string {
   return `${EXTERNALIZED_MARKER} ${chars} 字符 → ${file}] 原文完整保留在磁盘，需要时用 read 打开该文件。`;
 }
@@ -71,15 +60,23 @@ export function isExternalizedPlaceholder(text: string): boolean {
 }
 
 export function readExternalized(storeDir: string, sha: string): string | null {
-  const file = join(storeDir, `${sha}.txt`);
-  return existsSync(file) ? readFileSync(file, "utf8") : null;
+  return readStoredText(storeDir, sha);
 }
 
 /**
  * 把历史里体积超阈值的 toolResult 正文外置到磁盘。幂等：已外置的条目（已有 context_edit）
  * 会被跳过，所以可以每轮调用。
  */
-export function externalizeToolResults(manager: SessionManager, options: ExternalizeOptions): ExternalizeResult {
+/** 跨轮状态：`written` 是已落盘的 sha，避免每轮对每条结果重打 syscall。 */
+export interface ExternalizeState {
+  written?: Set<string>;
+}
+
+export function externalizeToolResults(
+  manager: SessionManager,
+  options: ExternalizeOptions,
+  state?: ExternalizeState,
+): ExternalizeResult {
   const minChars = options.minChars ?? DEFAULT_MIN_CHARS;
   const keepRecent = Math.max(0, options.keepRecent ?? DEFAULT_KEEP_RECENT);
   const maxPerPass = Math.max(0, options.maxPerPass ?? DEFAULT_MAX_PER_PASS);
@@ -103,17 +100,14 @@ export function externalizeToolResults(manager: SessionManager, options: Externa
   const refs: ExternalizedRef[] = [];
   let bytes = 0;
   for (const entry of targets) {
-    const text = textOf(entry.message?.content);
+    const text = textOfContent(entry.message?.content);
     if (text === null || text.length < minChars || isExternalizedPlaceholder(text)) continue;
-    const sha = createHash("sha256").update(text).digest("hex").slice(0, 16);
-    mkdirSync(options.storeDir, { recursive: true });
-    const file = join(options.storeDir, `${sha}.txt`);
-    if (!existsSync(file)) writeFileSync(file, text, "utf8");
+    const stored = storeTextCached(options.storeDir, text, state?.written ?? new Set<string>());
     manager.appendContextEdit(entry.id as string, {
-      content: [{ type: "text", text: placeholderFor(sha, text.length, file) }],
+      content: [{ type: "text", text: placeholderFor(stored.sha, stored.chars, stored.path) }],
     } as never);
-    refs.push({ targetId: entry.id as string, sha, chars: text.length, path: file });
-    bytes += text.length;
+    refs.push({ targetId: entry.id as string, sha: stored.sha, chars: stored.chars, path: stored.path });
+    bytes += stored.chars;
   }
   return { refs, bytes };
 }

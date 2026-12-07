@@ -135,6 +135,23 @@ test("ok:false report names the trip, the turn count and the last effective acti
   assert.match(handoff, /已改 2 个文件（agent-host\/subagents\.ts \/ agent-host\/agent-guards\.ts）/);
   assert.match(handoff, /先 apply/);
 
+  // 结论残片也要带回来：撞线前它可能已经把根因写完了，只差一轮没说完。
+  const withConclusion = buildSubagentFailureReport({
+    id: "subagent-abc123",
+    name: "Coder",
+    status: "cancelled",
+    trip: "turns",
+    turns: 12,
+    maxTurns: 12,
+    lastAction: "edit agent-host/subagents.ts（ok）",
+    conclusion: "根因是 resolveTier 在 plan 只带 kind 时落到 probe。\n下一步：改 subagent-budget.ts:64。",
+  });
+  assert.match(withConclusion, /conclusion: 根因是 resolveTier/);
+  assert.match(withConclusion, /下一步：改 subagent-budget\.ts:64/);
+  // 结论必须压成一行：报告是给模型看的结构化行，多行会把后面的 status/reason 挤成正文。
+  assert.match(withConclusion, /conclusion: 根因是[^\n]+下一步/);
+  assert.equal(withConclusion.match(/conclusion:/g)?.length, 1);
+
   // 空转路径：也是 need_help，但建议与轮数路径不同。
   assert.match(progress, /status: need_help/);
   assert.match(progress, /turns: 5\/6/);

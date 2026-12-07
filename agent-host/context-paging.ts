@@ -14,6 +14,16 @@ export function contextPagingEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return env.PIFORGE_CONTEXT_PAGING !== "0";
 }
 
+/**
+ * 外置目录 = `<会话目录>/ctx`。
+ *
+ * 必须只有这一处拼法：运行期外置、压缩归档、以及 rpc-manager 传参都用它。
+ * 曾经分成 `join(dir,"ctx")` 与 `\`${dir}/ctx\`` 两处手写，改目录结构时必然漏一个。
+ */
+export function contextStoreDir(sessionDir: string): string {
+  return join(sessionDir, "ctx");
+}
+
 export interface ContextPagerOptions {
   sessionManager: SessionManager;
   /** 默认 `<sessionDir>/ctx`。 */
@@ -32,7 +42,9 @@ export interface ContextPager {
 
 export function createContextPager(options: ContextPagerOptions): ContextPager {
   const sessionManager = options.sessionManager;
-  const storeDir = options.storeDir ?? join(sessionManager.getSessionDir(), "ctx");
+  const storeDir = options.storeDir ?? contextStoreDir(sessionManager.getSessionDir());
+  /** 已落盘的 sha：跨轮复用，避免每轮对每条大结果重打 `existsSync`。 */
+  const written = new Set<string>();
   let moved = 0;
   let chars = 0;
   return {
@@ -43,7 +55,7 @@ export function createContextPager(options: ContextPagerOptions): ContextPager {
           storeDir,
           ...(options.minChars === undefined ? {} : { minChars: options.minChars }),
           ...(options.keepRecent === undefined ? {} : { keepRecent: options.keepRecent }),
-        });
+        }, { written });
         moved += result.refs.length;
         chars += result.bytes;
         return result;

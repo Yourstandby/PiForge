@@ -104,3 +104,13 @@ test("占位符自识别，不会把占位符当成原文再外置一次", () =>
   assert.equal(isExternalizedPlaceholder(text), true);
   assert.equal(isExternalizedPlaceholder("正常输出"), false);
 });
+
+test("外置不可逆：再跑一次投影逐字节不变（cacheRead 前缀稳定性）", () => {
+  const { manager, storeDir } = setup(5, 2000);
+  const project = () => JSON.stringify((manager as unknown as { buildSessionContext(): unknown }).buildSessionContext());
+  externalizeToolResults(manager, { storeDir, minChars: 1000, keepRecent: 2 });
+  const first = project();
+  const again = externalizeToolResults(manager, { storeDir, minChars: 1000, keepRecent: 2 });
+  assert.equal(again.refs.length, 0, "第二次不应再外置任何条目");
+  assert.equal(project(), first, "投影必须逐字节一致，否则 cacheRead 全部失效");
+});
