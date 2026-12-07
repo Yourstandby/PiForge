@@ -13,6 +13,7 @@
  */
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { contentToText } from "./ltm/observe-hooks.ts";
+import { archiveMessages, renderArchiveSection } from "./compaction-archive.ts";
 import {
   CONTEXT_BUDGET_RATIO,
   KEEP_RECENT_ROUNDS,
@@ -54,6 +55,12 @@ export interface HistoryCompactionOptions {
    * 置 false 时只接管摘要正文，何时压缩仍由 pi 的 shouldCompact 决定。
    */
   autoTrigger?: boolean;
+  /**
+   * 压缩档案目录。给了就把"即将被丢弃"的工具结果原文先落到这里，并在摘要末尾
+   * 追加一份可寻址索引 —— 模型需要细节时 `read` 回来，能力不降。
+   * 不给则保持旧行为（纯自然语言摘要）。
+   */
+  archiveDir?: string;
   /** 测试注入：直接产出摘要正文（不传则真调模型）。 */
   summarize?: (input: {
     messages: readonly MessageLike[];
@@ -192,6 +199,14 @@ export function createDesktopCompactionFactory(options: HistoryCompactionOptions
         signal: event.signal,
       });
       const filePaths = extractFilePaths(messages);
+      /**
+       * 先把要丢弃的工具输出原文落盘，再在摘要末尾给出索引。
+       * 顺序不能反过来：这几个 entry 返回给 pi 之后就不再属于 JS 堆，
+       * 事后再想拿正文已经晚了。
+       */
+      const archive = options.archiveDir
+        ? archiveMessages(messages, { storeDir: options.archiveDir })
+        : null;
       const assembled = assembleCompactionSummary(raw, {
         modifiedFiles: filePaths.modifiedFiles,
         readFiles: filePaths.readFiles,
@@ -204,9 +219,20 @@ export function createDesktopCompactionFactory(options: HistoryCompactionOptions
         chars: assembled.summary.length,
         fallback: assembled.fallback,
       });
+      const summaryWithArchive =
+        archive && archive.entries.length > 0
+          ? `${assembled.summary}\n\n${renderArchiveSection(archive.entries)}`
+          : assembled.summary;
+      if (archive && archive.entries.length > 0) {
+        log("[compaction] archived tool output", {
+          entries: archive.entries.length,
+          chars: archive.bytes,
+          dir: options.archiveDir,
+        });
+      }
       return {
         compaction: {
-          summary: assembled.summary,
+          summary: summaryWithArchive,
           firstKeptEntryId,
           tokensBefore: event.preparation?.tokensBefore ?? 0,
           details: {

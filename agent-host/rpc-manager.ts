@@ -1668,6 +1668,21 @@ function rustCoreReady(agentDir: string): boolean {
   return ready;
 }
 
+/**
+ * 压缩档案目录 = `<会话目录>/ctx`。
+ *
+ * 单独抽出来是因为压缩回调拿到的 session 是刻意放宽成 `never` 的（它可能还没建好），
+ * 直接点属性会 typecheck 失败；这里统一兜住"没会话 / 没目录 / 抛错"三种情况。
+ */
+function archiveDirFor(session: unknown): string | undefined {
+  try {
+    const dir = (session as { sessionManager?: { getSessionDir?: () => string } } | null)?.sessionManager?.getSessionDir?.();
+    return typeof dir === "string" && dir.length > 0 ? `${dir}/ctx` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -1826,6 +1841,12 @@ export async function startRpcSession(
         // `PIFORGE_DESKTOP_COMPACTION=1` 时接管，默认关。
         desktopCompactionInlineExtension({
           getEntries: () => (sessionForCompaction?.sessionManager.getBranch() ?? []) as never,
+          /**
+           * 压缩档案目录：即将被丢弃的工具输出原文先落盘，摘要末尾给可寻址索引。
+           * 与运行期外置共用同一个开关（`PIFORGE_CONTEXT_PAGING=0` 时整条路关掉）。
+           */
+          archiveDir:
+            process.env.PIFORGE_CONTEXT_PAGING === "0" ? undefined : archiveDirFor(sessionForCompaction),
           getTarget: () => ({
             model: sessionForCompaction?.model,
             modelRuntime: sessionForCompaction?.modelRuntime as never,
