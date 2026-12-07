@@ -38,6 +38,13 @@ const checks = [
   { label: "静态直出 index.html", file: path.join(resourcesDir, "static", "index.html"), mustExist: true },
   { label: "静态直出 chunks", file: path.join(resourcesDir, "static", "_next", "static", "chunks"), mustExist: true },
   { label: "Agent Host 入口", file: path.join(resourcesDir, "standalone", "agent-host", "index.js"), mustExist: true },
+  // Pi SDK 文档随包：系统提示按 getPackageDir() 给出 <包目录>/docs 与 /examples，
+  // 打包后 getPackageDir() 就是 agent-host/。少一份 = 模型点开提示里的路径拿到 ENOENT。
+  {
+    label: "Pi SDK 文档（docs/codemode.md）",
+    file: path.join(resourcesDir, "standalone", "agent-host", "docs", "codemode.md"),
+    mustExist: true,
+  },
   // node_modules 已被裁剪：只留"按路径读文件"的几项，纯 JS 依赖都在 bundle 里。
   // 这几条是运行期真的会读的文件，删任何一条都会变成"Host 起得来但某个功能 ENOENT"。
   {
