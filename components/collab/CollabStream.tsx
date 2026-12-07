@@ -12,7 +12,7 @@
  * 分隔线、角色标签全和设计稿差一截 —— 右栏 TaskThread 用的是类名，于是左右两栏
  * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { BoardAttachment, BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
@@ -25,7 +25,9 @@ import {
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
+import { mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
+import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
@@ -61,22 +63,39 @@ function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined 
   return undefined;
 }
 
-/** 附件条：图片给缩略图（点击开原图），文件给可点路径。正文里不带内容。 */
+/**
+ * 附件条：图片给缩略图，点开走对话里同一套 ImageLightbox
+ * （滚轮/按钮缩放、拖拽平移、旋转、下载、复制、← → 换图、Esc 关闭）。
+ *
+ * 以前这里是 `<a target="_blank">`：点一下整页跳去 /api/files，回来对话位置全丢，
+ * 也没法放大细看。现在只在查看器里操作，人不会被带离对话。
+ */
 function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (items.length === 0) return null;
   const href = (path: string): string => {
     const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
     return "/api/files/" + base.split("/").map(encodeURIComponent).join("/");
   };
+  /* 只把同一条消息里的图片收进同一个查看器，← → 才能在本条内换图。 */
+  const images = items.filter((item) => item.kind === "image");
   return (
+    <>
     <ul className="attachments">
       {items.map((item) => (
         <li key={item.path} className="attachment" data-kind={item.kind}>
           {item.kind === "image" ? (
-            <a href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
+            <button
+              type="button"
+              className="attachment-thumb"
+              title={item.path}
+              aria-label={item.name}
+              onClick={() => setOpenIndex(images.findIndex((row) => row.path === item.path))}
+            >
               {/* 直接走 /api/files 预览流：不额外做上传，附件已经落盘。 */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={href(item.path)} alt={item.name} loading="lazy" />
-            </a>
+            </button>
           ) : (
             <a className="attachment-file" href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
               ▤ {item.name}
@@ -85,6 +104,20 @@ function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?
         </li>
       ))}
     </ul>
+    {/* 查看器 portal 到 body，挂在 <ul> 里只是可读性问题；放外面免得 <li> 语义被污染。 */}
+    {openIndex !== null && openIndex >= 0 && (
+        <ImageLightbox
+          images={images.map((image) => ({
+            data: "",
+            mimeType: mimeForName(image.name),
+            previewUrl: href(image.path),
+          }))}
+          index={openIndex}
+          onIndexChange={setOpenIndex}
+          onClose={() => setOpenIndex(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -172,7 +205,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
           {visibleRefs(item.refs).slice(0, 2).map((ref) => (
             <li
               key={ref}
-              className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[9px] leading-4 text-[#6B7280]"
+              className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[10px] leading-4 text-[#6B7280]"
             >
               {shortRef(ref)}
             </li>

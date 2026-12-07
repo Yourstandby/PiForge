@@ -309,3 +309,25 @@ export function isImageAttachment(name: string, mimeType: string | undefined): b
 export function hasFileDrag(data: DataTransfer | null): boolean {
   return Boolean(data && Array.from(data.types ?? []).includes("Files"));
 }
+
+const MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
+
+/**
+ * 由文件名推 MIME。
+ *
+ * 黑板附件只存 name + path，没有 MIME：查看器要靠它决定下载文件的后缀
+ * （jpg 存成 .png 打不开）。推不出来时按 png 处理，交给浏览器按内容嗅探。
+ */
+export function mimeForName(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  return MIME_BY_EXT[ext] ?? "image/png";
+}

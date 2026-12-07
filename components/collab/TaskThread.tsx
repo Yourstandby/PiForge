@@ -31,10 +31,12 @@ import {
   filesFromDataTransfer,
   hasFileDrag,
   imageFromClipboard,
+  mimeForName,
   toPendingAttachments,
   type PendingAttachment,
 } from "@/lib/collab/attachment";
 import { type DecisionChoice } from "@/lib/collab/decision";
+import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
@@ -106,13 +108,16 @@ function Block({
   item,
   cwd,
   sessionId,
-  onPreviewImage,
+  onPreviewImages,
 }: {
   item: CollabStreamItem;
   cwd?: string | null;
   sessionId?: string | null;
-  /** 点记录里的缩略图 → 交给外层预览层（与输入框的贴图预览共用一套）。 */
-  onPreviewImage?: (src: string, name: string) => void;
+  /**
+   * 点记录里的缩略图 → 交给外层查看器。
+   * 传的是**本条记录里的整组图**（不止被点的那张），查看器里才能 ← → 换图。
+   */
+  onPreviewImages?: (images: readonly { src: string; name: string }[], index: number) => void;
 }) {
   const { t } = useI18n();
 
@@ -273,12 +278,19 @@ function Block({
         <div className="record-attachments">
           {item.attachments.map((file) => {
             const href = "/api/files/" + file.path;
+            /* 本条记录里的全部图片：查看器要能在这组里 ← → 翻。 */
+            const imageFiles = (item.attachments ?? []).filter((row) => row.kind === "image");
             return file.kind === "image" ? (
               <button
                 key={file.path}
                 type="button"
                 className="record-attach-thumb"
-                onClick={() => onPreviewImage?.(href, file.name)}
+                onClick={() =>
+                  onPreviewImages?.(
+                    imageFiles.map((row) => ({ src: "/api/files/" + row.path, name: row.name })),
+                    imageFiles.findIndex((row) => row.path === file.path),
+                  )
+                }
                 title={file.name}
                 aria-label={t("collab.composer.previewAttachment")}
               >
@@ -412,13 +424,38 @@ export function TaskThread({
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const previewsRef = useRef<Record<string, string>>({});
   const objectUrls = useRef<string[]>([]);
-  /** 点缩略图放大看：存 key，null 就是没开。 */
-  const [zoomed, setZoomed] = useState<string | null>(null);
-  /** 记录里附图的预览：与输入框贴图预览共用同一个原生 dialog（同一个 Esc 语义）。 */
-  const [zoomUrl, setZoomUrl] = useState<{ src: string; name: string } | null>(null);
-  const zoomRecord = useCallback((src: string, name: string) => setZoomUrl({ src, name }), []);
-  /* 同一层预览：待发附件用内存 blob，记录里附图用 /api/files 原文件。 */
-  const zoomSrc = (zoomed ? previews[zoomed] : undefined) ?? zoomUrl?.src ?? null;
+  /**
+   * 大图查看器（待发附件 + 记录里附图共用一个）。
+   *
+   * 直接复用对话里的 `ImageLightbox`：缩放/平移/旋转/下载/复制/← → 都在里面，
+   * 和主聊天同一套手势与快捷键 —— 以前这里是个只有一张 <img> 的原生 dialog，
+   * 连放大都做不到，同一张图在两个界面里能做的事完全不同。
+   */
+  const [viewer, setViewer] = useState<{ images: { src: string; name: string }[]; index: number } | null>(
+    null,
+  );
+  const openViewer = useCallback(
+    (images: readonly { src: string; name: string }[], index: number) => {
+      if (images.length === 0) return;
+      setViewer({ images: [...images], index: Math.max(0, Math.min(index, images.length - 1)) });
+    },
+    [],
+  );
+  /** 记录里附图：同一套查看器，单图时 ← → 自然禁用。 */
+  const previewRecord = useCallback(
+    (images: readonly { src: string; name: string }[], index: number) => openViewer(images, index),
+    [openViewer],
+  );
+  /** 待发附件（还没落盘，只有内存 blob）：整组一起交给查看器。 */
+  const previewPending = useCallback(
+    (key: string) => {
+      const rows = attachments
+        .filter((item) => item.kind === "image" && previews[attachKey(item)])
+        .map((item) => ({ key: attachKey(item), src: previews[attachKey(item)]!, name: item.name }));
+      openViewer(rows, rows.findIndex((row) => row.key === key));
+    },
+    [attachments, previews, openViewer],
+  );
 
   /** 附件 key：名字 + 字节数，同一张图重复粘贴也不会撞。 */
   const attachKey = (item: PendingAttachment) => item.name + ":" + item.size;
@@ -500,10 +537,25 @@ export function TaskThread({
     if (!host) return;
     const target = host.querySelector<HTMLElement>(".rcruit[data-decision=\"pending\"]");
     if (!target) return;
+    /* 上一次跳转留下的高亮先撤掉 —— 否则点两次会有两条横线同时亮着。 */
+    host.querySelectorAll<HTMLElement>("[data-triage-focus]").forEach((stale) => {
+      stale.removeAttribute("data-triage-focus");
+    });
     target.scrollIntoView({ block: "center", behavior: "smooth" });
-    target.closest<HTMLElement>(".msg")?.setAttribute("data-triage-focus", "true");
+    const card = target.closest<HTMLElement>(".msg");
+    if (!card) return;
+    card.setAttribute("data-triage-focus", "true");
+    /* css 里那句「短促的提示」得有人收尾：1.6s 后自己撤掉，别留常亮横线。 */
+    window.setTimeout(() => card.removeAttribute("data-triage-focus"), 1600);
   }, [scrollRef]);
   const allItems = groups.flatMap((group) => group.items);
+  /**
+   * triage 条里那条「未决提问」只在提问还挂在流上时才算未决：
+   * 答完之后 decision 这层 prop 还在，但卡片里的 DecisionPrompt 已经不渲染了，
+   * 条上再挂着「等你回话」就是假信号。基准与卡片同一个 isOpenQuestion。
+   */
+  const openQuestion =
+    decision && allItems.some((item) => isOpenQuestion(item, decision.question)) ? decision.question : null;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
@@ -714,7 +766,7 @@ export function TaskThread({
                 <div className="msg-blocks">
                   {item ? (
                     <>
-                      <Block item={item} cwd={cwd} sessionId={sessionId} {...(zoomRecord ? { onPreviewImage: zoomRecord } : {})} />
+                      <Block item={item} cwd={cwd} sessionId={sessionId} onPreviewImages={previewRecord} />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
                       {decision && onDecide && isOpenQuestion(item, decision.question) && (
                         <DecisionPrompt
@@ -790,7 +842,7 @@ export function TaskThread({
           卡片里的 DecisionPrompt 全部保留 —— 这里只做导航，不替卡片做决定。 */}
       <TriageBar
         pending={waitingPending}
-        question={decision?.question ?? null}
+        question={openQuestion}
         notice={notice ?? null}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
@@ -861,12 +913,12 @@ export function TaskThread({
                 const preview = previews[key];
                 return (
                   <li key={key} className="attach-chip" data-kind={item.kind}>
-                    {/* 图片给缩略图：点了放大看，大图预览走下面的 dialog。 */}
+                    {/* 图片给缩略图：点了进查看器（与记录里附图、主聊天同一套）。 */}
                     {preview && (
                       <button
                         type="button"
                         className="attach-thumb"
-                        onClick={() => setZoomed(key)}
+                        onClick={() => previewPending(key)}
                         aria-label={t("collab.composer.previewAttachment")}
                         title={item.name}
                       >
@@ -903,39 +955,21 @@ export function TaskThread({
             </ul>
           )}
           {/*
-            大图预览：用原生 dialog 拿 Esc 关闭、焦点陷阱和 backdrop，
-            点背景或 × 也能关。缩略图太小，人得能看清自己贴的是哪张。
+            大图预览：复用对话里的 ImageLightbox（portal 到 body，Esc / 点背景关闭）。
+            缩略图太小，人得能看清自己贴的是哪张，还要能放大、旋转、复制。
           */}
-          {zoomSrc && (
-            <dialog
-              className="attach-zoom"
-              open
-              aria-label={t("collab.composer.previewAttachment")}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  setZoomed(null);
-                  setZoomUrl(null);
-                }
-              }}
-              onClose={() => {
-                setZoomed(null);
-                setZoomUrl(null);
-              }}
-            >
-              <button
-                type="button"
-                className="attach-zoom-close"
-                aria-label={t("common.close")}
-                onClick={() => {
-                  setZoomed(null);
-                  setZoomUrl(null);
-                }}
-              >
-                ×
-              </button>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={zoomSrc} alt={zoomUrl?.name ?? ""} />
-            </dialog>
+          {viewer && (
+            <ImageLightbox
+              images={viewer.images.map((image) => ({
+                data: "",
+                /* 查看器用 MIME 推下载扩展名；附件名带扩展名，直接读它。 */
+                mimeType: mimeForName(image.name),
+                previewUrl: image.src,
+              }))}
+              index={viewer.index}
+              onIndexChange={(index) => setViewer((current) => (current ? { ...current, index } : current))}
+              onClose={() => setViewer(null)}
+            />
           )}
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
