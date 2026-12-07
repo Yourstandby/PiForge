@@ -36,6 +36,9 @@ export interface ImageLightboxProps {
   onClose: () => void;
 }
 
+/** 退场动画时长（ms）。与 app/globals.css 里 .lightbox-root[data-closing] 的 duration 必须一致。 */
+const LIGHTBOX_EXIT_MS = 120;
+
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 8;
 const ZOOM_STEP = 1.25;
@@ -102,6 +105,34 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /*
+   * 关闭要走退场动画，但要等动画播完才真正卸载。
+   *
+   * 这两行必须和其余 hook 放在一起：下面有 `if (!image) return null` 的早退分支，
+   * 挂在早退之后的 hook 会在「有图 → 无图」的渲染之间换掉 hook 数量（rules-of-hooks）。
+   */
+  const closing = useRef(false);
+  const [dismissed, setDismissed] = useState(false);
+  /**
+   * 关闭的统一入口：先播退场（120ms，遮罩淡出 + 画面缩 3%），到点才真正卸载。
+   *
+   * 为什么不把 onClose 改成延时调用：关闭入口有四处（Esc、点遮罩、工具条按钮、
+   * 右键菜单），改调用方等于同一段延时抄四遍；这里包一层，调用约定不变。
+   * 上一张/下一张走 onIndexChange，不经过这里，切图不受影响。
+   * 系统关掉动效时直接关，不多等这 120ms。
+   */
+  const requestClose = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    const reduced =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      onClose();
+      return;
+    }
+    setDismissed(true);
+    window.setTimeout(onClose, LIGHTBOX_EXIT_MS);
+  }, [onClose]);
 
   const paintScaleLabel = useCallback(() => {
     const value = scaleRef.current;
@@ -222,7 +253,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
           event.preventDefault();
           // 菜单开着时 Esc 先关菜单，再关查看器。
           if (menu) setMenu(null);
-          else onClose();
+          else requestClose();
           break;
         case "ArrowLeft":
           event.preventDefault();
@@ -257,7 +288,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [go, menu, onClose, resetView, rotate, zoomBy]);
+  }, [go, menu, requestClose, resetView, rotate, zoomBy]);
 
   // 手势热路径（滚轮缩放 / 拖动平移）走原生监听：
   //   - wheel 必须是非 passive，否则 preventDefault 无效（React 根部注册的 wheel 是 passive）；
@@ -367,7 +398,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
     { label: t("lightbox.copy"), icon: <Copy size={13} strokeWidth={2} />, run: () => void copy() },
     { label: t("lightbox.download"), icon: <Download size={13} strokeWidth={2} />, run: download },
     { label: t("lightbox.openInTab"), icon: <ExternalLink size={13} strokeWidth={2} />, run: openInTab },
-    { label: t("common.close"), icon: <X size={13} strokeWidth={2} />, run: onClose },
+    { label: t("common.close"), icon: <X size={13} strokeWidth={2} />, run: requestClose },
   ];
 
   // 遮罩不用 backdrop-blur：全窗口 backdrop-filter 每次合成都要整屏重采样，纯亏帧。
@@ -376,13 +407,14 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
       role="dialog"
       aria-modal="true"
       aria-label={t("lightbox.title")}
-      className="fixed inset-0 z-[1300] flex flex-col bg-black/85"
+      className="lightbox-root fixed inset-0 z-[1300] flex flex-col bg-black/85"
+      data-closing={dismissed ? "true" : undefined}
       onClick={(event) => {
         if (menu) {
           setMenu(null);
           return;
         }
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
       onContextMenu={openContextMenu}
     >
@@ -430,7 +462,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
             className="ml-1 flex h-8 w-8 items-center justify-center rounded-md bg-white/10 text-white transition-colors hover:bg-white/20"
             title={t("common.close")}
             aria-label={t("common.close")}
-            onClick={onClose}
+            onClick={requestClose}
           >
             <X size={16} strokeWidth={2.2} />
           </button>
@@ -440,11 +472,11 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
       {/* 画布：拖动平移 / 滚轮缩放 / 双击 1x↔2x */}
       <div
         ref={stageRef}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+        className="lightbox-stage relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
         style={{ touchAction: "none" }}
         onDoubleClick={toggleZoom}
         onClick={(event) => {
-          if (event.target === event.currentTarget) onClose();
+          if (event.target === event.currentTarget) requestClose();
         }}
       >
         {/* 渐进加载：先拿缩略图占位（同帧可见），原图解码完再淡入 —— 打开大图不再白屏，
