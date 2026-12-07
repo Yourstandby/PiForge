@@ -27,8 +27,10 @@ import { termLines, termSummary } from "@/lib/collab/term";
 import { useI18n } from "../I18nProvider";
 import {
   commitAttachments,
+  clipboardHasImage,
   filesFromDataTransfer,
   hasFileDrag,
+  imageFromClipboard,
   toPendingAttachments,
   type PendingAttachment,
 } from "@/lib/collab/attachment";
@@ -720,12 +722,28 @@ export function TaskThread({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onFocus={() => onWarm?.()}
-            /* 截图直接 Ctrl+V：剪贴板里的图片走 files / items 两条路，都要取。 */
+            /*
+             * 截图 / 复制图片直接 Ctrl+V。
+             *
+             * 光看 data.files 是不够的：复制网页图片时 Chromium 只给一个 image/* blob，
+             * files 与 file 项都为空 —— 老实现命中不到，事件照常落进 textarea，
+             * 人就在对话框里看到一串「无意义的字符」，而图根本没进去。
+             * 所以：只要剪贴板里有图就拦下这次粘贴，把图交给附件。
+             */
             onPaste={(event) => {
               const files = filesFromDataTransfer(event.clipboardData);
-              if (files.length === 0) return;
+              if (files.length > 0) {
+                event.preventDefault();
+                void takeFiles(files);
+                return;
+              }
+              if (!clipboardHasImage(event.clipboardData)) return;
               event.preventDefault();
-              void takeFiles(files);
+              void (async () => {
+                const image = await imageFromClipboard(event.clipboardData);
+                if (image) await takeFiles([image]);
+                else setAttachError(t("collab.composer.pasteImageFailed"));
+              })();
             }}
             onDragOver={(event) => {
               if (!hasFileDrag(event.dataTransfer)) return;
