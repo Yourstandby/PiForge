@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   EVIDENCE_TTL_MS,
+  RECOVERY_PROBE_EVERY_LAUNCHES,
   SOFTWARE_LAUNCHES_THRESHOLD,
   describeReEvaluation,
   emptyEvidence,
@@ -78,7 +79,7 @@ test("PIFORGE_GPU_MODE 可强制覆盖三个模式", () => {
 test("证据文件损坏 / 版本不符 → 当作没有证据（绝不因为坏文件关掉硬件加速）", () => {
   assert.equal(parseGpuEvidence(null), null);
   assert.equal(parseGpuEvidence("not json"), null);
-  assert.equal(parseGpuEvidence('{"version":3,"softwareLaunches":9}'), null, "未知版本");
+  assert.equal(parseGpuEvidence('{"version":4,"softwareLaunches":9}'), null, "未知版本");
   assert.equal(parseGpuEvidence('{"version":2,"lastGpuCompositing":"enabled"}'), null, "缺计数 → 视为损坏");
   assert.equal(parseGpuEvidence('{"version":2,"softwareLaunches":9}')?.softwareLaunches, 2, "有计数就接受（夹到阈值）");
   assert.equal(parseGpuEvidence('{"version":1}'), null);
@@ -89,8 +90,9 @@ test("证据文件损坏 / 版本不符 → 当作没有证据（绝不因为坏
 
 test("emptyEvidence 是干净起点", () => {
   assert.deepEqual(emptyEvidence(), {
-    version: 2,
+    version: 3,
     softwareLaunches: 0,
+    degradedLaunches: 0,
     lastGpuCompositing: null,
     probedAt: 0,
     gpuFeatureStatus: null,
@@ -145,6 +147,65 @@ test("describeReEvaluation 只在模式/依据变化时输出一行（可 grep�
   const expired = resolveGpuMode({ evidence: { ...nogpuEvidence(), probedAt: NOW - EVIDENCE_TTL_MS - 1 }, env: {}, now: NOW });
   assert.equal(expired.code, "expired");
   assert.match(String(describeReEvaluation({ mode: "nogpu", code: "consecutive_software" }, expired)), /nogpu→default, reason=expired/);
+});
+
+test("降级轮的软件合成不计入证据（否则 --disable-gpu 会自我证实，永远回不来）", () => {
+  let evidence = recordGpuObservation(null, { compositing: "disabled_software" }, NOW);
+  evidence = recordGpuObservation(evidence, { compositing: "disabled_software" }, NOW + 1);
+  const before = evidence.softwareLaunches;
+
+  // 带着 --disable-gpu 跑的那一轮：一定观测到 disabled_software
+  evidence = recordGpuObservation(evidence, { compositing: "disabled_software", degraded: true }, NOW + 2);
+  assert.equal(evidence.softwareLaunches, before, "计数被冻结，不因自己关掉 GPU 而增长");
+  assert.equal(evidence.degradedLaunches, 1, "降级轮次单独计数");
+});
+
+test("连续降级到阈值 → 放行一轮真实探测（机器好了能回来）", () => {
+  let evidence = nogpuEvidence();
+  for (let i = 0; i < RECOVERY_PROBE_EVERY_LAUNCHES; i += 1) {
+    evidence = recordGpuObservation(evidence, { compositing: "disabled_software", degraded: true }, NOW + i);
+  }
+  assert.equal(evidence.degradedLaunches, RECOVERY_PROBE_EVERY_LAUNCHES);
+  const probe = resolveGpuMode({ evidence, env: {}, now: NOW + 100 });
+  assert.equal(probe.mode, "default");
+  assert.equal(probe.code, "recovery_probe");
+  assert.deepEqual(probe.switches, [], "探测轮必须真的不关 GPU");
+});
+
+test("探测轮看到硬件合成 → 计数与降级计数一起清零，回到默认", () => {
+  let evidence = nogpuEvidence();
+  for (let i = 0; i < RECOVERY_PROBE_EVERY_LAUNCHES; i += 1) {
+    evidence = recordGpuObservation(evidence, { compositing: "disabled_software", degraded: true }, NOW + i);
+  }
+  assert.equal(resolveGpuMode({ evidence, env: {}, now: NOW + 100 }).code, "recovery_probe");
+
+  evidence = recordGpuObservation(evidence, { compositing: "enabled" }, NOW + 200);
+  assert.equal(evidence.softwareLaunches, 0);
+  assert.equal(evidence.degradedLaunches, 0, "探测成功后退回正常观察节奏");
+  assert.equal(resolveGpuMode({ evidence, env: {}, now: NOW + 300 }).mode, "default");
+});
+
+test("探测轮仍是软件合成 → 继续降级，但下一轮还能再探测（不死循环也不锁死）", () => {
+  let evidence = nogpuEvidence();
+  for (let i = 0; i < RECOVERY_PROBE_EVERY_LAUNCHES; i += 1) {
+    evidence = recordGpuObservation(evidence, { compositing: "disabled_software", degraded: true }, NOW + i);
+  }
+  evidence = recordGpuObservation(evidence, { compositing: "disabled_software" }, NOW + 50);
+  assert.equal(evidence.degradedLaunches, 0);
+  assert.equal(resolveGpuMode({ evidence, env: {}, now: NOW + 60 }).mode, "nogpu");
+});
+
+test("v2 老证据迁移为「已降级足够久」→ 升级后第一次启动就重探（卡在软件渲染的用户立刻自愈）", () => {
+  const legacy = JSON.stringify({
+    version: 2,
+    softwareLaunches: 2,
+    lastGpuCompositing: "disabled_software",
+    probedAt: NOW,
+    decision: { mode: "nogpu", code: "consecutive_software" },
+  });
+  const parsed = parseGpuEvidence(legacy);
+  assert.equal(parsed?.degradedLaunches, RECOVERY_PROBE_EVERY_LAUNCHES);
+  assert.equal(resolveGpuMode({ evidence: parsed, env: {}, now: NOW + 1 }).code, "recovery_probe");
 });
 
 function nogpuEvidence() {
