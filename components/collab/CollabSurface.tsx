@@ -41,6 +41,7 @@ import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { AgentAvatar } from "./AgentAvatar";
+import { choicesFromText, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
@@ -303,6 +304,47 @@ function SurfaceLive({
       .finally(() => setPosting(false));
   };
 
+  /**
+   * 待批准席位：批准即派生，拒绝只留结论。
+   * 卡不删行 —— 就地变绿/变灰，人一眼看到「刚才那条批了」。
+   */
+  const approvePending = (item: PendingRecruit) => {
+    setPending((previous) =>
+      previous.map((row) => (row.id === item.id ? { ...row, decision: "approved" as const } : row)).slice(-8),
+    );
+    void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
+  };
+  const rejectPending = (item: PendingRecruit) => {
+    setPending((previous) =>
+      previous.map((row) => (row.id === item.id ? { ...row, decision: "rejected" as const } : row)).slice(-8),
+    );
+  };
+
+  /**
+   * 还挂在板上的提问 → 一行可点的候选答案。
+   *
+   * 抠不出选项时给两个通用出口（继续 / 等我补充）：空白的选择框比没有框更让人不敢点，
+   * 而这两句恰好是模型最需要的两种放行。
+   */
+  const askEntry = openQuestion(board);
+  const decision = askEntry
+    ? {
+        question: askEntry.text,
+        choices: ((): DecisionChoice[] => {
+          const parsed = choicesFromText(askEntry.text);
+          if (parsed.length > 0) return parsed;
+          return [
+            { id: "go", label: t("collab.decision.goAhead") },
+            { id: "hold", label: t("collab.decision.holdOn") },
+          ];
+        })(),
+      }
+    : null;
+  /** 选了就走答复路径：写回黑板 + 唤醒主 Agent，和人在输入框里打一句是同一件事。 */
+  const decideQuestion = (choice: DecisionChoice) => {
+    send(choice.label, "answer");
+  };
+
   /** 机器记录：只写黑板，不唤醒 Agent。 */
   const record = (text: string, kind: BoardKind, refs?: string[]) => {
     void post(text, kind, refs).catch((cause: unknown) => {
@@ -529,6 +571,10 @@ function SurfaceLive({
               blocked: view.counts.blocked,
             })}
             pending={pending}
+            decision={decision}
+            onDecide={decideQuestion}
+            onApprovePending={approvePending}
+            onRejectPending={rejectPending}
             selectedId={selectedId}
             blockedAuthors={agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id)}
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
@@ -568,21 +614,8 @@ function SurfaceLive({
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
-            onApprovePending={(item) => {
-              setPending((previous) =>
-                previous
-                  .map((row) => (row.id === item.id ? { ...row, decision: "approved" as const } : row))
-                  .slice(-8),
-              );
-              void spawnRecruit({ name: item.name, task: item.task }).catch(() => undefined);
-            }}
-            onRejectPending={(item) =>
-              setPending((previous) =>
-                previous
-                  .map((row) => (row.id === item.id ? { ...row, decision: "rejected" as const } : row))
-                  .slice(-8),
-              )
-            }
+            onApprovePending={approvePending}
+            onRejectPending={rejectPending}
             live={live}
             onToggleLive={() => setLive((value) => !value)}
             decomposing={decomposeAnchor !== null && !stuck}
