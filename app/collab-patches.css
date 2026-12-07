@@ -15,7 +15,6 @@
  *   - .pf-collab .split { grid-template-columns: minmax(0, 1fr) clamp(360px, 38%, 560px) }  // 设计稿: minmax(0, 55fr) minmax(0, 45fr)
  *   - .pf-collab .split { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr) }  // 设计稿: minmax(0, 1fr)（测试比对的是设计稿最后一条 .split＝820px 单列档；设计稿基准实为 55fr/45fr）
  *   - .pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr) }  // 设计稿: minmax(0, 1fr)；本条在 @media (max-width: 1180px) 里，与上一条 62fr/38fr 作用域不同、各自生效，故分开登记
- *   - .pf-collab .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(320px, 1fr) minmax(360px, 1fr); overflow: visible }  // 设计稿: 820 档同名同值 —— 提权后的 62/38 压过了设计稿的单列档，必须原样再声明一次
  *   - .pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr) }  // 设计稿: 26px minmax(0, 1fr)
  *   - .pf-collab .msg { gap: 10px }  // 设计稿: 8px
  *   - .pf-collab .msg { padding: 10px 8px 12px }  // 设计稿: 8px 6px 9px
@@ -398,18 +397,6 @@
 @media (max-width: 1180px) {
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); }
 }
-/* 820 档单列堆叠：设计稿在 @media (max-width: 820px) 里把 .split 改成上下两行，
-   但补丁层的 .split 是 .pf-collab.pf-collab 提权写法 —— 比设计稿多一层类，与断点
-   无关、恒定生效，于是 820 以下照样被按 62/38 劈成左右两栏，每栏只剩一条缝，
-   右栏卡片全部竖着挤扁。这里把设计稿的 820 档原样再说一遍，窄窗才堆得起来。
-   （1000 档只隐藏 legend，栏宽沿用上面的 60/40，不在这里重复。） */
-@media (max-width: 820px) {
-  .pf-collab.pf-collab .split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(320px, 1fr) minmax(360px, 1fr);
-    overflow: visible;
-  }
-}
 
 /* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。 */
 .pf-collab.pf-collab .run-count {
@@ -644,16 +631,3 @@
   border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
 }
 .pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-/* ── 任务流节点上的贴图缩略图 ────────────────────────────────────────────────
-   右栏按席位画节点，不渲染记录正文，所以人贴在黑板上的图原本在右边完全没有落点。
-   缩略图挂在 node-log 下面一行：尺寸压到 44×32，不改变节点卡的高度节奏。 */
-.pf-collab.pf-collab .node-attachments { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
-.pf-collab.pf-collab .node-attach {
-  width: 44px; height: 32px; object-fit: cover; border-radius: 4px;
-  border: 1px solid var(--border); background: var(--sunken); display: block;
-}
-.pf-collab.pf-collab .node-attach-file {
-  font: 10px/1.2 "JetBrains Mono", monospace; color: var(--ink-faint);
-  max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}

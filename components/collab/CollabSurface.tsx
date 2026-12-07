@@ -44,9 +44,6 @@ import { choicesFromText, openQuestion, type DecisionChoice } from "@/lib/collab
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
-/** 主 Agent（Director）在视图里的稳定 id：人贴的图挂在它那张卡上。 */
-const parentIdForAttach = (sessionId: string) => "session:" + sessionId;
-
 export function CollabSurface({
   sessionId,
   cwd,
@@ -249,22 +246,6 @@ function SurfaceLive({
   }, [agentRunning]);
   /** 上一次派发过的 gate 阻塞项签名：同一组不再重复派发。 */
   const [lastGateFix, setLastGateFix] = useState<string | null>(null);
-  /**
-   * 板上最近一条带附件的记录（人贴的图）→ 挂到对应的席位卡上。
-   *
-   * 右栏任务流是按「席位」画的，本身不渲染记录正文，所以贴图在板上原本没有落点：
-   * 人在左栏看得见缩略图，右边那排节点还是一句任务文本。这里取最近一条带附件
-   * 的黑板记录（人写的才算，作者是主 Agent 的转发不算），挂到父节点卡上。
-   */
-  const latestAttachment = (() => {
-    for (let i = board.length - 1; i >= 0; i -= 1) {
-      const entry = board[i]!;
-      if (entry.attachments && entry.attachments.length > 0 && entry.author.role === "user") {
-        return { authorId: `session:${sessionId}`, files: entry.attachments };
-      }
-    }
-    return null;
-  })();
 
   const agents: CollabAgent[] = view.agents.map((agent) =>
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
@@ -277,13 +258,7 @@ function SurfaceLive({
     byId[agent.id] = agent;
     avatarsById[agent.id] = agent.avatar;
   }
-  /* 最近一条贴图挂到主 Agent（Director）卡上：人贴图总是发给它的。 */
-  const agentCards = latestAttachment
-    ? agents.map((agent) =>
-        agent.id === parentIdForAttach(sessionId) ? { ...agent, attachments: latestAttachment.files } : agent,
-      )
-    : agents;
-  const boardView = { ...view, agents: agentCards, byId };
+  const boardView = { ...view, agents, byId };
 
   const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
   const capsOf = (agent: CollabAgent): CollabCap[] => {
