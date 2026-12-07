@@ -29,6 +29,27 @@
  *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
  *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
  *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
+ *
+ *   活动条（activity-bar，2026-01 重做「谁能跑」）：设计稿画的是一排等宽灰字，
+ *   谁在跑看不出来、时长与正文同色。这些偏离都在不增加信息量的前提下降噪，逐条理由：
+ *   - .pf-collab .activity-bar { gap: 9px }  // 设计稿: 8px（人数与时长靠 tabular-nums 对齐，多给 1px）
+ *   - .pf-collab .activity-bar { padding: 7px 12px }  // 设计稿: 5px 12px（它贴在输入框上沿，上下各多 2px 才不粘字）
+ *   - .pf-collab .activity-bar { background: linear-gradient(180deg, #F8F9FC 0%, #F4F6FA 100%) }  // 设计稿: #F7F8FB（渐变让这条"寄存器"落在输入框之下而不是浮在上面；暗色另有纯色覆盖）
+ *   - .pf-collab .activity-bar { color: var(--ink-2) }  // 设计稿: #4A5262（令牌化，否则暗色主题下这层字直接看不见）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { background: var(--sunken-2) }  // 设计稿: var(--warn-bg)（卡住只是"这轮慢了点"，不是警告面板：中性底 + 左侧 2px 警示竖线才配得上这个语气）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { color: var(--ink-2) }  // 设计稿: var(--warn-ink)（橙色只留在状态点与时长上，整条发橙会抢走主线注意力）
+ *   - .pf-collab .activity-dot { width: 7px }  // 设计稿: 6px（配 3px 光晕后 6px 显得太细，像误触的圆点）
+ *   - .pf-collab .activity-dot { height: 7px }  // 设计稿: 6px（同上）
+ *   - .pf-collab .activity-count { color: var(--ink) }  // 设计稿: #2B3242（令牌化，暗色主题下写死的深灰等于没有）
+ *   - .pf-collab .activity-list { gap: 12px }  // 设计稿: 10px（席位之间有 1px 分隔竖线，两侧各留 6px 才不贴线）
+ *   - .pf-collab .activity-agent { gap: 5px }  // 设计稿: 4px（状态点与名字之间给 1px 呼吸，否则挤成一个字）
+ *   - .pf-collab .activity-name { color: var(--ink) }  // 设计稿: inherit（药丸底要压住名字，不能跟着父级灰走）
+ *   - .pf-collab .activity-name { background: var(--surface) }  // 设计稿: none（名字从虚线下划线改成实心药丸：点击区域更大，与右栏节点卡同一套语言）
+ *   - .pf-collab .activity-name { border: 1px solid var(--border) }  // 设计稿: 0（药丸需要描边才在白底上成形）
+ *   - .pf-collab .activity-name { padding: 1px 6px }  // 设计稿: 0（同上，药丸的内边距）
+ *   - .pf-collab .activity-name { text-decoration: none }  // 设计稿: underline dotted（虚线暗示"文本链接"，而这是个按钮；悬停改底色）
+ *   - .pf-collab .activity-task { color: var(--ink-mut) }  // 设计稿: #6B7280（令牌化 + 降一级色：任务文本不该与名字等重）
+ *   - .pf-collab .activity-elapsed { color: var(--ink-mut) }  // 设计稿: #8A93A2（令牌化；时长要能一眼找到，但不抢名字）
  */
 
 /* 注：设计稿的 .workspace-root 是 portal 到 body 的窗口根。协作页没有 portal，
