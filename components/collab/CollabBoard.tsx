@@ -175,6 +175,26 @@ function NodeCard({
         {(agent.error || (agent.task && agent.task !== roleText)) && (
           <span className="node-log">{agent.error ?? agent.task}</span>
         )}
+        {agent.attachments && agent.attachments.length > 0 && (
+          /* 人贴在黑板上的图：任务流是按席位画的，记录正文不在这里落地，
+             所以缩略图直接挂在节点卡的任务行下面 —— 不然右边那排节点永远只有一句话。 */
+          <span className="node-attachments">
+            {agent.attachments.slice(0, 3).map((file) => {
+              const href = "/api/files/" + file.path;
+              return file.kind === "image" ? (
+                // eslint-disable-next-line @next/next/no-img-element -- 附件走接口读原文件，不经 next/image
+                <img key={file.path} className="node-attach" src={href} alt={file.name} title={file.name} loading="lazy" />
+              ) : (
+                <span key={file.path} className="node-attach-file" title={file.path}>
+                  ▤ {file.name}
+                </span>
+              );
+            })}
+            {agent.attachments.length > 3 && (
+              <span className="node-attach-file">+{agent.attachments.length - 3}</span>
+            )}
+          </span>
+        )}
       </span>
       <span className="node-meta">
         {pctText ? (

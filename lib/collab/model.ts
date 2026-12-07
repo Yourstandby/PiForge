@@ -36,6 +36,8 @@ export interface CollabAgent {
   status: CollabStatus;
   state: CollabState;
   task: string;
+  /** 这一轮人类贴在黑板上的图片/文件（只存路径）：节点卡上画缩略图，不用点开抽屉才看见。 */
+  attachments?: readonly BoardAttachment[];
   startedAt: number;
   endedAt: number | null;
   /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
