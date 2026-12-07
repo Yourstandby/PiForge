@@ -44,6 +44,7 @@ import {
   recordGpuObservation,
   resolveGpuMode,
   type GpuEvidence,
+  mergeDisableFeatures,
 } from "./gpu-preference";
 import { getAppIconPath } from "./app-icon";
 import { applyTitleBarOverlayTheme, titleBarOverlayOptions } from "./title-bar-overlay";
@@ -140,6 +141,20 @@ function readGpuEvidence(): GpuEvidence | null {
 const gpuEvidenceAtBoot = readGpuEvidence();
 const gpuDecision = resolveGpuMode({ evidence: gpuEvidenceAtBoot, env: process.env });
 for (const name of gpuDecision.switches) app.commandLine.appendSwitch(name);
+
+/**
+ * audio 不单独起进程。Chromium 默认把 audio service 放在独立子进程，本机实测
+ * 空转占 106.5 MB RSS / 0% CPU（PiForge 里大部分时间没有音频）。关掉
+ * `AudioServiceOutOfProcess` 后音频解码回到 browser 进程内，功能不变，只是
+ * 不再常驻那个进程。
+ *
+ * 必须与 GPU 策略**合并**同一个 `disable-features`：`appendSwitch` 同名会覆盖，
+ * 直接写会把 `resolveGpuMode` 放进去的特性列表冲掉。
+ */
+app.commandLine.appendSwitch(
+  "disable-features",
+  mergeDisableFeatures(app.commandLine.getSwitchValue("disable-features"), "AudioServiceOutOfProcess"),
+);
 
 /**
  * 决策轨迹：只在**模式或依据变化**时输出一行

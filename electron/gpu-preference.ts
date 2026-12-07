@@ -287,3 +287,21 @@ function readDecision(value: unknown): { mode: GpuMode; code: GpuDecisionCode } 
   if (!codes.includes(candidate.code as GpuDecisionCode)) return null;
   return { mode: candidate.mode as GpuMode, code: candidate.code as GpuDecisionCode };
 }
+
+/**
+ * 把额外的 Chromium 特性开关并入 `--disable-features`。
+ *
+ * 必须是**合并**而不是覆盖：`app.commandLine.appendSwitch` 遇到同名开关会整串替换，
+ * 直接写 `appendSwitch("disable-features", "AudioServiceOutOfProcess")` 会把
+ * `resolveGpuMode` 已经放进去的特性冲掉（静默的，日志里看不出来）。
+ */
+export function mergeDisableFeatures(existing: string | undefined, ...extra: string[]): string {
+  const merged = new Set(
+    (existing ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+  );
+  for (const entry of extra) merged.add(entry);
+  return [...merged].join(",");
+}
