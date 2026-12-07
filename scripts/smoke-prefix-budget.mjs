@@ -157,7 +157,7 @@ function run(args, env = {}, key) {
 // 阈值来自 bench/prefix-baseline.json（codemode:only），不再写死数字。
 // 注意本地 Windows 的 sys 段比 CI 高约 430 tok（平台/路径描述），本地直接跑这条
 // 可能触发告警或失败，以 CI 数字为准。
-// 应用默认已改为 `on`，所以这里必须显式传 `--codemode only` 才能保住这个基线。
+// 应用默认就是 `only`；这里仍显式传参，避免默认值再被改动时这条基线悄悄失效。
 const budget = await run([
   "--mode",
   "host",
@@ -176,7 +176,7 @@ const budget = await run([
 ], {}, "codemode:only");
 if (budget !== 0) process.exit(budget);
 
-// 应用默认（codemode `on`）：普通工具逐条声明，前缀比 `only` 明显更大。
+// 显式 `on`（逐条声明）：普通工具逐条声明，前缀比 `only` 明显更大。
 // 这里先锁行为契约（`bash` 必须在声明集合里），预算等实测值落地后再收紧：
 //   node scripts/measure-prefix.mjs --mode host --codemode on --turns 4 --summary
 // 把测得的 max prefix 写进 PIFORGE_PREFIX_BUDGET_ON（CI 变量）或直接替换下面的常量。

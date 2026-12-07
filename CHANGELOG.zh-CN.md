@@ -29,6 +29,8 @@
 - **asar 校验加了两条**：路径只允许 `package.json` / `build/` / `electron/`（平台 `files` 只写否定项时 electron-builder 会 prepend `**/*`，整个仓库被塞进 asar，实测 2.4 GB）；`build/icon.*` 必须带真的 PNG/ICO/ICNS 魔数。
 - **所有打包入口都经 `scripts/build-installer.mjs`**（`pack` / `pack:mac` / `dist` / `dist:mac`）：它对 `release/` 上互斥锁，并先清掉上次的 unpacked 目录 —— 两个构建不能再同时写同一个 `app.asar`。
 
+- **codemode 呈现方式默认改回 `only`**（v0.11.0–v0.13.0 默认 `on`）：普通工具不再逐条声明给模型，读/查/改只能在一个脚本里批量发出。显式选过「照常声明工具」（`codemodeMode: "on"`）的配置不受影响。
+
 ### 为什么
 
 2026-12-01 打出来一个坏包：68 个文件里 66 个 SHA256 与归档头对不上，长度却全对（数据区整体错位 22204 字节）。Electron 于是读到垃圾 `package.json`，**在 `main.js` 跑第一行之前就退出** —— 双击没反应、不弹窗、`logs/main.log` 一个字不写、Windows 事件日志也干净。布局冒烟当时全绿，所以 CI 看不出坏。

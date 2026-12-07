@@ -69,18 +69,20 @@ test("validateDesktopSettingsBody", () => {
   assert.match(validateDesktopSettingsBody({ codemodeMaxWorkers: "4" })!, /codemodeMaxWorkers/);
 });
 
-test("Codemode defaults on with tools declared normally", () => {
+test("Codemode defaults on with script-only tools (batch execution layer)", () => {
   const defaults = defaultDesktopSettings();
   assert.equal(defaults.codemodeEnabled, true);
-  // 默认 `on`：工具逐条声明，脚本只是第二种调用方式（`only` 会让界面在长脚本期间空转）。
-  assert.equal(defaults.codemodeMode, "on");
+  // 默认 `only`：普通工具不逐条声明，读/查/改只能在一个脚本里批量发出。
+  // 逐条声明要显式选 `on`（v0.11.0–v0.13.0 曾把它当默认，代价是每轮重发一整套 schema
+  // 且每条命令各一次往返，见 lib/desktop-settings.ts 注释）。
+  assert.equal(defaults.codemodeMode, "only");
   // 池大小默认不落盘：交给 PI_CODEMODE_MAX_WORKERS / SDK 的 2。
   assert.equal(defaults.codemodeMaxWorkers, undefined);
 
   // Invalid mode falls back to the default instead of silently dropping the field.
-  assert.equal(mergeDesktopSettings({ codemodeMode: "nope" }).codemodeMode, "on");
-  // 老用户显式写过的 `only` 不被默认值覆盖。
-  assert.equal(mergeDesktopSettings({ codemodeMode: "only" }).codemodeMode, "only");
+  assert.equal(mergeDesktopSettings({ codemodeMode: "nope" }).codemodeMode, "only");
+  // 显式选过 `on`（逐条声明）的老配置不被默认值覆盖。
+  assert.equal(mergeDesktopSettings({ codemodeMode: "on" }).codemodeMode, "on");
   // Explicit opt-out still wins over the new default.
   assert.equal(mergeDesktopSettings({ codemodeEnabled: false }).codemodeEnabled, false);
 

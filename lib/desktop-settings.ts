@@ -158,9 +158,15 @@ export function defaultDesktopSettings(): DesktopSettings {
     defaultToolPreset: DEFAULT_TOOL_PRESET,
     // 批量执行层默认开：模型一次脚本内做完全部读/查/并行调用，而不是逐个工具往返。
     codemodeEnabled: true,
-    // 默认 `on`：工具照常逐条声明给模型，脚本只是第二种调用方式 ——
-    // `only` 会让工具输出只能整批返回，长命令期间界面空转，故不作默认。
-    codemodeMode: "on",
+    // 默认 `only`：普通工具不再逐条声明，模型只能在一个脚本里把读/查/改批量发出去。
+    //
+    // 曾经反过来（v0.11.0 默认 `on`，理由是"脚本内输出只能整批返回，长命令期间界面
+    // 空转"）。实测这条代价被两件事抵掉了：脚本内调用现在有进度回传
+    // （`codemode-progress.ts` + 嵌套 `tool_call` 事件），而 `on` 的代价是**每轮
+    // 重发一整套工具 schema + 每条命令各一次往返** —— 模型看见 `bash`/`read`/`edit`
+    // 就逐个调，codemode 退化成单调用包装器（多付 VM 启动 + 代码块 + 三个失败面）。
+    // 要逐条声明可显式选「照常声明工具」（`codemodeMode: "on"`），老配置不受影响。
+    codemodeMode: "only",
     // Browser capabilities are explicit opt-ins for the agent.
     browserReadEnabled: false,
     browserInteractEnabled: false,

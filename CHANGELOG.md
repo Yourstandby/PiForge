@@ -29,6 +29,8 @@ Entries are organized around "what changed / did any default change / how to use
 - **The asar check also validates paths and image magic**: entries outside `package.json` / `build/` / `electron/` are reported (a platform `files` list made only of negations makes electron-builder prepend `**/*`, which packed the whole repo into a 2.4 GB asar), and `build/icon.*` must start with real PNG/ICO/ICNS magic.
 - **All packaging entry points now go through `scripts/build-installer.mjs`** (`pack`, `pack:mac`, `dist`, `dist:mac`), which takes a lock on `release/` and deletes the previous unpacked output first — two overlapping builds can no longer write the same `app.asar`.
 
+- **Codemode presentation defaults back to `only`** (it was `on` from v0.11.0 to v0.13.0): ordinary tools are no longer declared to the model, so reads, searches and edits must leave in one script. Configurations that explicitly picked "Declared normally" (`codemodeMode: "on"`) are unaffected.
+
 ### Why
 
 A package built on 2026-12-01 shipped with a corrupt `app.asar`: 66 of 68 entries failed their recorded SHA256 while every length matched, because the data region had shifted by 22204 bytes. Electron therefore read a garbage `package.json` and exited **before `main.js` ran a single line** — double-clicking did nothing, no window, not one byte in `logs/main.log`, and nothing in the Windows event log. The layout smoke test was fully green, so the bad package looked fine to CI.
