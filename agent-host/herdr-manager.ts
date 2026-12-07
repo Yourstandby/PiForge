@@ -26,6 +26,7 @@ import type {
   SubagentVerification,
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
+import { createContextPager } from "./context-paging.ts";
 import { assertTransition, isTerminalStatus } from "./process-state.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
@@ -300,6 +301,11 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
     });
     await resourceLoader.reload();
     const sessionManager = SessionManager.inMemory(record.cwd);
+    /** 每轮结束把大工具输出搬到磁盘：长驻 Agent 的上下文成本主要在这里。 */
+    const contextPager = createContextPager({
+      sessionManager,
+      onError: (error) => console.error("[herdr] context paging failed", error),
+    });
     const { session } = await createHostAgentSession({
       cwd: record.cwd,
       agentDir,
@@ -328,6 +334,7 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
     notifyHerdr();
 
     session.subscribe((event) => {
+      if (event.type === "message_end") contextPager.afterTurn();
       if (event.type === "message_end" && event.message.role === "assistant") {
         /** 省钱阀门：单轮上下文熔断（舰队 Agent 常驻，更要防止越聊越贵）。 */
         const usage = event.message.usage;

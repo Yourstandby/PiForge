@@ -18,6 +18,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { createContextPager } from "./context-paging.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
@@ -732,6 +733,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
      * 顺序反了（先建会话后 append）在部分实现里会让新消息拿不到这些历史。
      */
     const sessionManager = SessionManager.inMemory(workCwd);
+    /** 每次 message_end 把大工具输出搬到磁盘（3 轮上限下收益小，但同一条通路必须有覆盖）。 */
+    const contextPager = createContextPager({
+      sessionManager,
+      onError: (error) => console.error("[subagent] context paging failed", error),
+    });
     for (const message of input.history ?? []) {
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
@@ -775,6 +781,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       input.onProgress?.(note);
     };
     unsubscribe = session.subscribe((event) => {
+      if (event.type === "message_end") contextPager.afterTurn();
       if (event.type === "message_update") {
         // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
         const chars = assistantTextLength(event.message);
