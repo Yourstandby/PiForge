@@ -423,3 +423,89 @@
 /* 席位小标和 inline code 在正文里出现，也要能读。 */
 .pf-collab.pf-collab .assign-seat { font-size: 11px; line-height: 1.45; }
 .pf-collab.pf-collab .rc-reason code { font-size: 11px; }
+
+/* ── 夜晚模式 ──────────────────────────────────────────────────────────────────
+   令牌挂在 .pf-collab 自己身上（见第 43 行那串），globals.css 的
+   :root[data-theme="dark"] 只覆盖 window 令牌，管不到这里 —— 所以切夜晚模式时
+   协作页一直是全白。这一层把同一组变量按 Frost Night 的色相重挂一遍。
+
+   值取自 app/globals.css 的夜晚令牌：底色 #14161a 起、表面逐级抬到 #272c34，
+   主色换成更亮的 #6ea0ff（深底上的 #4F46E5 看不清），语义色保持色相只提亮。 */
+:root[data-theme="dark"] .pf-collab.pf-collab {
+  --bg: #14161a; --surface: #191c21; --sunken: #22262d; --canvas: #171a20;
+  --ink: #d7dbe2; --ink-2: #c2c8d2; --ink-mut: #98a1ad; --ink-sub: #98a1ad;
+  --border: #2b3038; --border-2: #333941; --rail: #3a414b;
+  --accent: var(--ocd-tweak-accent-color, #6ea0ff); --accent-soft: #1e2f4d;
+  --paper: #1b1f25; --paper-2: #191c21; --sunken-2: #20242b;
+  --ink-faint: #6d7683; --ink-mono: #6d7683; --ink-dim: #5a626d;
+  --rule-2: #3a414b; --line-soft: #262a31; --accent-line: #2c3f63; --accent-focus: #3a5480;
+  --ok-ink: #5ec27d; --ok-ink-deep: #7dd39a; --ok-bg: #1c3328; --ok-line: #2c4b3a;
+  --warn-ink: #d9b072; --warn-bg: #332b1c; --warn-border: #4a3d26; --warn-line: #3d3222;
+  --amber-ink: #d9a86a;
+  --danger-ink: #e88b8b; --danger-ink-deep: #f0a3a3; --danger-bg: #3a2222;
+  --info-ink: #8cb4ff; --info-bg: #1e2c45;
+  --shadow-card: 0 1px 2px rgba(0,0,0,.4);
+  --shadow-sel: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px -12px rgba(0,0,0,.7);
+  --shadow-drawer: -16px 0 34px -22px rgba(0,0,0,.75);
+}
+
+/* 浅色字面量兜底。design.css 里有大量写死的 #fff / #FBFBFD / #E8EAEE，
+   它们不读令牌，只能按选择器映射 —— 只覆盖协作页实际渲染到的那些，不写通配。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .top,
+:root[data-theme="dark"] .pf-collab.pf-collab .stream-head,
+:root[data-theme="dark"] .pf-collab.pf-collab .board-head,
+:root[data-theme="dark"] .pf-collab.pf-collab .composer,
+:root[data-theme="dark"] .pf-collab.pf-collab .composer-box,
+:root[data-theme="dark"] .pf-collab.pf-collab .checklist,
+:root[data-theme="dark"] .pf-collab.pf-collab .recruit-bar,
+:root[data-theme="dark"] .pf-collab.pf-collab .drawer,
+:root[data-theme="dark"] .pf-collab.pf-collab .rcruit,
+:root[data-theme="dark"] .pf-collab.pf-collab .seg button[aria-pressed="true"] { background: var(--surface); border-color: var(--border); }
+:root[data-theme="dark"] .pf-collab.pf-collab .board { background: var(--canvas); }
+:root[data-theme="dark"] .pf-collab.pf-collab .code,
+:root[data-theme="dark"] .pf-collab.pf-collab .term { background: var(--paper); border-color: var(--border); }
+:root[data-theme="dark"] .pf-collab.pf-collab .msg + .msg { border-top-color: var(--line-soft); }
+:root[data-theme="dark"] .pf-collab.pf-collab .msg:hover { background: #1d2127; }
+:root[data-theme="dark"] .pf-collab.pf-collab .msg[data-target="true"] { background: #1e2c45; }
+:root[data-theme="dark"] .pf-collab.pf-collab .seg { background: var(--sunken); border-color: var(--border); }
+:root[data-theme="dark"] .pf-collab.pf-collab .composer textarea { color: var(--ink); }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-bar { background: #1c2027; border-top-color: var(--border); color: var(--ink-2); }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-count { color: var(--ink); }
+:root[data-theme="dark"] .pf-collab.pf-collab .record-ref { color: var(--ink-2); background: var(--sunken); border-color: var(--border); }
+:root[data-theme="dark"] .pf-collab.pf-collab .av { background: var(--sunken); }
+
+/* ── 入口聚合条（TriageBar） ──────────────────────────────────────────────────
+   贴在 activity-bar 与输入框之间：三类「等我拍板」的信号收成一行。
+   零信号时组件返回 null，这里不需要 :empty 之类的兜底。 */
+.pf-collab.pf-collab .triage-bar {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 5px 12px; background: var(--warn-bg); border-top: 1px solid var(--warn-border);
+}
+.pf-collab.pf-collab .triage-list { display: flex; align-items: center; gap: 14px; min-width: 0; flex-wrap: wrap; }
+.pf-collab.pf-collab .triage-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pf-collab.pf-collab .triage-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn-ink); }
+.pf-collab.pf-collab .triage-row[data-kind="question"] .triage-dot { background: var(--accent); }
+.pf-collab.pf-collab .triage-row[data-kind="notice"] .triage-dot { background: var(--danger-ink); }
+.pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--warn-ink); white-space: nowrap; }
+.pf-collab.pf-collab .triage-count {
+  font: 10px/1 "JetBrains Mono", monospace; color: var(--warn-ink);
+  background: rgba(255,255,255,.55); border-radius: 4px; padding: 2px 5px;
+}
+.pf-collab.pf-collab .triage-detail {
+  font-size: 11px; line-height: 1.4; color: var(--ink-mut);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch;
+}
+.pf-collab.pf-collab .triage-jump {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left;
+}
+.pf-collab.pf-collab .triage-jump[data-static="true"] { cursor: default; }
+.pf-collab.pf-collab .triage-jump:hover .triage-label { text-decoration: underline; text-underline-offset: 2px; }
+.pf-collab.pf-collab .triage-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.pf-collab.pf-collab .triage-action {
+  border: 1px solid var(--accent-line); background: var(--surface); color: var(--accent);
+  font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 5px; cursor: pointer;
+}
+.pf-collab.pf-collab .triage-action:hover { background: var(--accent-soft); }
+/* 跳转后给目标卡一个短促的提示：滚到哪儿了得看得出来。 */
+.pf-collab.pf-collab .msg[data-triage-focus="true"] { box-shadow: inset 2px 0 0 var(--accent); }

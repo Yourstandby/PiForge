@@ -41,6 +41,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import { ActivityBar, type ActivityAgent } from "./ActivityBar";
+import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -433,6 +434,20 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
+  /**
+   * triage 条里的「待批准 N」不跟过滤器走：切到「全部」时那些卡不在 DOM 里，
+   * 但人仍然该看见「还有 2 张等我批」。真要点过去才算数 —— 所以这里拿全量。
+   */
+  const waitingPending = (pending ?? []).filter((row) => !row.decision);
+  /** 点 triage 第一行：滚到第一张待批卡。卡没渲染（过滤器不是 pending）时不动。 */
+  const scrollToFirstPending = useCallback(() => {
+    const host = scrollRef.current;
+    if (!host) return;
+    const target = host.querySelector<HTMLElement>(".rcruit[data-decision=\"pending\"]");
+    if (!target) return;
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.closest<HTMLElement>(".msg")?.setAttribute("data-triage-focus", "true");
+  }, [scrollRef]);
   const allItems = groups.flatMap((group) => group.items);
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
@@ -708,6 +723,16 @@ export function TaskThread({
         now={now ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
+      />
+
+      {/* 入口聚合：三类「等我拍板」的信号收成一条概览。零信号时它自己返回 null。
+          卡片里的 DecisionPrompt 全部保留 —— 这里只做导航，不替卡片做决定。 */}
+      <TriageBar
+        pending={waitingPending}
+        question={decision?.question ?? null}
+        notice={notice ?? null}
+        {...(noticeAction ? { noticeAction } : {})}
+        {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
       />
 
       <form
