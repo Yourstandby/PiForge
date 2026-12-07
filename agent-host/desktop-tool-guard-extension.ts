@@ -152,6 +152,27 @@ export const TURN_SELF_CHECK_HINT =
 export const TURN_BUDGET_EXHAUSTED_HINT =
   "[tool-guard] 本轮 24 次调用已用完（约两个满载批次）：停止新的探测，先交付可验证的结论与剩余待办，留给下一轮继续。";
 
+/** codemode 的工具名（与 `desktop-codemode-observer-extension` 同一口径）。 */
+const CODEMODE_TOOL_NAME = "codemode";
+
+/**
+ * codemode 的「单调用脚本」提醒（每用户轮最多一次）。
+ *
+ * 为什么需要：脚本化只在**一次编排 ≥2–3 个调用**时才省往返。实测（真实会话 12 个
+ * 脚本 12 个单调用；`node scripts/measure-long-session.mjs --scenario rounds
+ * --codemode only` 同样 12/12）模型默认写的就是 `await tools.bash(...)` 一条，于是
+ * 每轮多付沙箱启动 + 代码块，轮次一个不少。这条只提醒一次、不改结果正文，与并行
+ * 提醒同一机制。
+ */
+export const CODEMODE_SINGLE_CALL_HINT =
+  "[tool-guard] 这个脚本只调了 1 个工具：codemode 的收益从 2–3 个调用起，单调用等于多付一层沙箱与代码块。" +
+  "下一批把互相独立的读取/查询并进同一个脚本；真有串行依赖再拆轮。";
+
+/** 数一个脚本里出现了几次 `tools.<name>(`（模型写的是纯 JS 源，只能文本数）。 */
+export function countScriptToolCalls(code: string): number {
+  return (code.match(/tools\.[A-Za-z_$][\w$]*\s*\(/g) ?? []).length;
+}
+
 /** 每用户轮计数：`use` 返回该次调用结束后应追加的提醒，`reset` 在新用户轮开始时调用。 */
 export function createTurnBudgetTracker(
   softLimit: number = TURN_BUDGET.softLimit,
@@ -184,6 +205,9 @@ export interface ToolGuardStats {
   peakParallel: number;
   turnSelfChecks: number;
   turnBudgetHits: number;
+  /** 落到 codemode 亏损区（单调用脚本）的次数，以及实际发出的提醒次数。 */
+  singleCallScripts: number;
+  singleCallHints: number;
 }
 
 export function emptyToolGuardStats(): ToolGuardStats {
@@ -196,6 +220,8 @@ export function emptyToolGuardStats(): ToolGuardStats {
     peakParallel: 0,
     turnSelfChecks: 0,
     turnBudgetHits: 0,
+    singleCallScripts: 0,
+    singleCallHints: 0,
   };
 }
 
@@ -255,6 +281,8 @@ export function createDesktopToolGuardFactory(
     const tracker = createParallelTracker(config.maxParallel);
     const turnBudget = createTurnBudgetTracker();
     const stats = emptyToolGuardStats();
+    /** 单调用脚本提醒每轮只发一次：重复提醒只是噪音（与并行提醒同一口径）。 */
+    let singleCallHinted = false;
     /** toolCallId → 待追加到该条结果尾部的提示（并行提醒 / 轮预算提醒）。 */
     const pendingAdvisory = new Map<string, string[]>();
 
@@ -267,6 +295,7 @@ export function createDesktopToolGuardFactory(
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
     pi.on("before_agent_start", () => {
       turnBudget.reset();
+      singleCallHinted = false;
     });
 
     pi.on("tool_call", (event) => {
@@ -284,6 +313,18 @@ export function createDesktopToolGuardFactory(
         appendAdvisory(event.toolCallId, budgetHint);
         if (budgetHint === TURN_SELF_CHECK_HINT) stats.turnSelfChecks += 1;
         else stats.turnBudgetHits += 1;
+      }
+
+      if (event.toolName === CODEMODE_TOOL_NAME) {
+        const code = String((event.input as Record<string, unknown>).code ?? "");
+        if (countScriptToolCalls(code) <= 1) {
+          stats.singleCallScripts += 1;
+          if (!singleCallHinted) {
+            singleCallHinted = true;
+            stats.singleCallHints += 1;
+            appendAdvisory(event.toolCallId, CODEMODE_SINGLE_CALL_HINT);
+          }
+        }
       }
 
       const advisory = tracker.begin(event.toolCallId, Boolean(event.parentToolCallId));

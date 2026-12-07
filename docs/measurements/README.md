@@ -19,6 +19,7 @@ npm run measure:prefix -- --probe orchestrator:status   # 真调一次多态工�
 npm run measure:prefix -- --codemode off              # 关掉 codemode（工具照常声明）再量
 npm run smoke:prefix-budget                             # 护栏：默认 `only` 前缀 ≤7600 + 命中率 ≥90%、显式 `on` 的声明契约、按需域探针（需 --codemode off）
 npm run measure:long-session                            # 30 轮真实模型会话（需要 auth.json）
+node scripts/measure-long-session.mjs --scenario rounds --turns 4 --codemode only   # 轮次 A/B（见 rounds-ab.md）
 npm run measure:increment                               # 工具结果去重 A/B（记录型 provider）
 ```
 

@@ -6,6 +6,8 @@ import {
   TURN_BUDGET,
   TURN_BUDGET_EXHAUSTED_HINT,
   TURN_SELF_CHECK_HINT,
+  CODEMODE_SINGLE_CALL_HINT,
+  countScriptToolCalls,
   createDesktopToolGuardFactory,
   createParallelTracker,
   createTurnBudgetTracker,
@@ -19,6 +21,41 @@ import {
 } from "./desktop-tool-guard-extension.ts";
 
 const CONFIG: ToolGuardConfig = { ...DEFAULT_TOOL_GUARD };
+
+test("countScriptToolCalls counts tool calls in a script, not the surrounding JS", () => {
+  assert.equal(countScriptToolCalls("const r = await tools.bash({command: 'ls'}); console.log(r.output);"), 1);
+  assert.equal(
+    countScriptToolCalls("await Promise.allSettled([tools.read({path:'a'}), tools.bash({command:'ls'})]);"),
+    2,
+  );
+  assert.equal(countScriptToolCalls("return ALL_TOOLS.length;"), 0, "没有 tools.* 调用就是 0，不能当成 1");
+});
+
+test("a single-call codemode script gets one batching reminder per user turn", () => {
+  const hooks = hookInto();
+  const single = { code: "const r = await tools.bash({command: 'ls'}); console.log(r.output);" };
+  hooks.call({ toolName: "codemode", toolCallId: "s1", input: single });
+  const first = hooks.result({ toolCallId: "s1", content: [{ type: "text", text: "Script completed" }], isError: false }) as {
+    content: { text: string }[];
+  };
+  assert.match(first.content.map((b) => b.text).join("\n"), /只调了 1 个工具/);
+
+  // 同一轮里第二个单调用脚本不再重复唠叨（正文原样，不加块）。
+  hooks.call({ toolName: "codemode", toolCallId: "s2", input: single });
+  assert.equal(hooks.result({ toolCallId: "s2", content: [], isError: false }), undefined);
+
+  // 新用户轮：重新提醒一次。
+  hooks.start();
+  hooks.call({ toolName: "codemode", toolCallId: "s3", input: single });
+  const again = hooks.result({ toolCallId: "s3", content: [], isError: false }) as { content: { text: string }[] };
+  assert.match(again.content.map((b) => b.text).join("\n"), /只调了 1 个工具/);
+
+  // 真正批量的脚本不该被念。
+  const batch = { code: "await Promise.all([tools.read({path:'a'}), tools.read({path:'b'}), tools.read({path:'c'})]);" };
+  hooks.call({ toolName: "codemode", toolCallId: "s4", input: batch });
+  assert.equal(hooks.result({ toolCallId: "s4", content: [], isError: false }), undefined);
+  assert.equal(CODEMODE_SINGLE_CALL_HINT.includes("2–3 个调用"), true);
+});
 
 test("a shell call without timeout gets a default instead of running forever", () => {
   const input: Record<string, unknown> = { command: "grep -rn foo ." };
@@ -215,6 +252,8 @@ test("stats start empty and the advisory text names the actual numbers", () => {
     peakParallel: 0,
     turnSelfChecks: 0,
     turnBudgetHits: 0,
+    singleCallScripts: 0,
+    singleCallHints: 0,
   });
   assert.match(parallelAdvisory(25, 8), /并行 25 个调用（建议 ≤8）/);
   assert.match(parallelAdvisory(25, 8), /codemode/);

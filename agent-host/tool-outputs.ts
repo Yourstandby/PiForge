@@ -23,7 +23,7 @@ import {
  * 超过它就换成「头尾预览 + 指针」，剩下的交给 `tool_history_get` 按页读。
  */
 export const TOOL_OUTPUT_MAX_BYTES = DEFAULT_TOOL_OUTPUT_BUDGET.maxBytes;
-/** 主阈值：超过 4000 字符就走「落盘 + 头尾预览」。 */
+/** 主阈值：超过 24000 字符（= DEFAULT_MAX_CHARS）就走「落盘 + 头尾预览」。 */
 export const TOOL_OUTPUT_MAX_CHARS = DEFAULT_TOOL_OUTPUT_BUDGET.maxChars;
 export const TOOL_OUTPUT_MAX_LINES = DEFAULT_TOOL_OUTPUT_BUDGET.maxLines;
 export const PREVIEW_HEAD_LINES = 40;

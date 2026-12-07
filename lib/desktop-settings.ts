@@ -166,6 +166,10 @@ export function defaultDesktopSettings(): DesktopSettings {
     // 重发一整套工具 schema + 每条命令各一次往返** —— 模型看见 `bash`/`read`/`edit`
     // 就逐个调，codemode 退化成单调用包装器（多付 VM 启动 + 代码块 + 三个失败面）。
     // 要逐条声明可显式选「照常声明工具」（`codemodeMode: "on"`），老配置不受影响。
+    //
+    // **别再靠翻这个默认值降轮次**：同一组 4 个固定任务、每臂 3 跑，`only` 13 轮 vs
+    // `on` 15 轮、墙钟同量级（`docs/measurements/rounds-ab.md`）。轮次来自「一次搜索
+    // 一条命令」和「一个 edit 一轮」，改的是 `prompts/` 里的规则与工具输出额度。
     codemodeMode: "only",
     // Browser capabilities are explicit opt-ins for the agent.
     browserReadEnabled: false,

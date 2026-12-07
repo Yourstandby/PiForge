@@ -15,7 +15,7 @@
 export interface ToolOutputBudget {
   /** 硬上限：行数（防止成千上万行短日志）。 */
   maxLines: number;
-  /** 硬上限：字符数。**主预算**：4000 字符 ≈ 1000 tokens。 */
+  /** 硬上限：字符数（**主预算**；默认档 24000 字符 ≈ 6000 tokens，见 DEFAULT_MAX_CHARS）。 */
   maxChars: number;
   /** 保留头部字符数。 */
   headChars: number;
@@ -49,19 +49,23 @@ export const DEFAULT_TOOL_OUTPUT_BUDGET: ToolOutputBudget = {
 };
 
 /**
- * `read` 是文件内容，需要**连续性**（模型会照着改代码），所以只留头部，
- * 行数放宽到 300 行；超出部分用 `offset` / `grep` 续读。
+ * `read` 是文件内容，需要**连续性**（模型会照着改代码），所以留头大尾小；
+ * 超出部分用 `offset` / `grep` 续读。
+ *
+ * 为什么是 7 600 而不是默认的 24 000：`read` 的输出要能被模型**照着改代码**，
+ * 截断一次就多一轮往返（实测真实文件按 4 000 字符切，读一个 300 行的模块要 3–5 轮）。
+ * 又不能超过 `context-externalize` 的 8 000 字符阈值 —— 一过阈值，模型刚读完的结果
+ * 就被换成占位符，改代码时又得读回来，等于凭空多一轮。两条约束把上限夹在 7 600，
+ * `tool-output-budget.test.ts` 里有断言钉住这个关系。
  */
 export const READ_TOOL_OUTPUT_BUDGET: ToolOutputBudget = {
-  maxLines: 120,
-  maxChars: 4_000,
-  // read 的重点是「从上往下能直接改代码」，所以头部配额更大；
-  // 尾部保留一段用于看函数收尾，中间靠 offset / grep 续读。
-  headChars: 3_000,
-  tailChars: 1_000,
-  maxBytes: 4_000,
-  headLines: 300,
-  tailLines: 0,
+  maxLines: 240,
+  maxChars: 7_600,
+  headChars: 6_000,
+  tailChars: 1_600,
+  maxBytes: 7_600,
+  headLines: 200,
+  tailLines: 40,
   strategy: "head-tail",
 };
 
@@ -133,7 +137,7 @@ export function toolOutputBudget(
   const base = toolName && FILE_CONTENT_TOOLS.has(toolName) ? READ_TOOL_OUTPUT_BUDGET : DEFAULT_TOOL_OUTPUT_BUDGET;
   const setting = resolveToolOutputChars(env);
   // 默认路径直接返回各自档位的常量：DEFAULT_MAX_CHARS 只定义「常规工具」的额度，
-  // 不能把 read 的 4000/3000/1000 档位按比例放大（那会让 read 从 120 行变成 720 行）。
+  // 不能把 read 的 7 600/6 000/1 600 档位按比例放大（那会让 read 从 240 行变成 1 440 行）。
   if (setting.source === "default") return base;
   return withCharsLimit(base, setting.maxChars);
 }
