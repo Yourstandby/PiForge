@@ -509,3 +509,21 @@
 .pf-collab.pf-collab .triage-action:hover { background: var(--accent-soft); }
 /* 跳转后给目标卡一个短促的提示：滚到哪儿了得看得出来。 */
 .pf-collab.pf-collab .msg[data-triage-focus="true"] { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* ── 抽屉内联放大 ──────────────────────────────────────────────────────────────
+   原来放大镜会另起一层 .zscrim/.zbox 弹层，和抽屉叠在一起，Esc 有两层语义。
+   现在放大只是抽屉内部的一块：立绘 + 三行元信息，再点一次收回。 */
+.pf-collab.pf-collab .dr-zoom-stage {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px 12px 12px;
+  background: var(--paper); border-bottom: 1px solid var(--border);
+}
+.pf-collab.pf-collab .dr-zoom-meta {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; max-width: 260px; margin: 0;
+}
+.pf-collab.pf-collab .dr-zoom-meta > div { display: flex; align-items: baseline; gap: 8px; }
+.pf-collab.pf-collab .dr-zoom-meta dt { flex: none; width: 34px; font-size: 11px; line-height: 1.5; color: var(--ink-faint); }
+.pf-collab.pf-collab .dr-zoom-meta dd {
+  margin: 0; display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 11px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
+}

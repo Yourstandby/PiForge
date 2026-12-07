@@ -18,7 +18,6 @@ import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
 import {
   CAP_POOL,
-  STATUS_COLOR,
   capPoolFor,
   defaultCaps,
   type CollabAgent,
@@ -44,13 +43,6 @@ import { AgentAvatar } from "./AgentAvatar";
 import { choicesFromText, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
-
-const STATUS_KEY = {
-  working: "collab.status.working",
-  blocked: "collab.status.blocked",
-  thinking: "collab.status.thinking",
-  idle: "collab.status.idle",
-} as const;
 
 export function CollabSurface({
   sessionId,
@@ -191,7 +183,6 @@ function SurfaceLive({
   const [filter, setFilter] = useState<FilterId>("all");
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
-  const [zoomId, setZoomId] = useState<string | null>(null);
 
   /* ---- 会话内交互状态：模型里没有落点，但设计稿有按钮 ---- */
   const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
@@ -286,19 +277,15 @@ function SurfaceLive({
   const capsByAgent: Record<string, CollabCap[]> = {};
   for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);
 
-  /* esc 逐层关闭：先放大视图，再详情抽屉 —— 页脚与 z-foot 都这么写。 */
+  /* esc 只剩一层：关详情抽屉。放大视图已经收进抽屉内部，不再另起弹层。 */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (zoomId) {
-        setZoomId(null);
-        return;
-      }
       if (selectedId) setSelectedId(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoomId, selectedId]);
+  }, [selectedId]);
 
   const selected = selectedId ? byId[selectedId] ?? null : null;
   const children = agents.slice(1);
@@ -322,7 +309,6 @@ function SurfaceLive({
         : dispatchState.state === "error"
           ? dispatchState.message ?? "派发失败"
           : null;
-  const zoomed = zoomId ? byId[zoomId] ?? null : null;
 
   /**
    * 解除阻塞写的是指令（task），不是提问（question）。
@@ -689,7 +675,6 @@ function SurfaceLive({
             now={now}
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
-            onZoom={setZoomId}
             onGateFix={gateFix}
             onGateRelease={gateRelease}
             pending={pending}
@@ -733,7 +718,6 @@ function SurfaceLive({
                     onDetach={(cap) => detachCap(selected, cap)}
                     onUploadAvatar={() => uploadAvatar(selected)}
                     onPin={pinAgent}
-                    onZoom={() => setZoomId(selected.id)}
                     onClose={() => setSelectedId(null)}
                     onLocate={(agentId) => setSelectedId(agentId)}
                     {...(onOpenSession ? { onOpenSession } : {})}
@@ -762,52 +746,6 @@ function SurfaceLive({
 
         {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 
-        {zoomed && (
-          <div className="zscrim" onClick={() => setZoomId(null)} aria-hidden="true">
-            <div
-              className="zbox"
-              role="dialog"
-              aria-modal="true"
-              aria-label={t("collab.zoom.title") + " " + zoomed.name}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <header className="z-head">
-                <div className="z-title-wrap">
-                  <h3 className="z-title">{zoomed.name}</h3>
-                  <p className="z-sub">
-                    {zoomed.role ?? zoomed.task}
-                  </p>
-                </div>
-                <button type="button" className="z-close" onClick={() => setZoomId(null)} aria-label={t("common.close")}>
-                  ✕
-                </button>
-              </header>
-              <div className="z-stage">
-                <AgentAvatar id={zoomed.id} avatar={zoomed.avatar} status={zoomed.status} size={252} />
-              </div>
-              <dl className="z-meta">
-                <div className="z-row">
-                  <dt>模型</dt>
-                  <dd>{zoomed.avatar.illusId} · 拟人（非官方）</dd>
-                </div>
-                <div className="z-row">
-                  <dt>状态</dt>
-                  <dd>
-                    <i className="z-dot" aria-hidden="true" style={{ background: STATUS_COLOR[zoomed.status] }} />
-                    {t(STATUS_KEY[zoomed.status])}
-                  </dd>
-                </div>
-                <div className="z-row">
-                  <dt>进度</dt>
-                  <dd>{zoomed.progress}%</dd>
-                </div>
-              </dl>
-              <p className="z-foot">
-                双击任意头像放大 · <kbd>esc</kbd> 关闭
-              </p>
-            </div>
-          </div>
-        )}
 
       </div>
     </div>
