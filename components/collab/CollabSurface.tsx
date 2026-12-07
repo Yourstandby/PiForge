@@ -56,6 +56,8 @@ export function CollabSurface({
   sessionId,
   cwd,
   reserving = false,
+  reserveError = null,
+  onRetryReserve,
   onOpenSession,
   onExit,
 }: {
@@ -63,6 +65,9 @@ export function CollabSurface({
   cwd: string | null;
   /** 正在向 host 预留空会话（新标签页切到协作的那一刻）。 */
   reserving?: boolean;
+  /** 预留失败的原因：不能静默 —— 静默的失败看起来和「没点过」一模一样。 */
+  reserveError?: string | null;
+  onRetryReserve?: () => void;
   onOpenSession?: (sessionId: string) => void;
   /** 切回「单 Agent」：与标签栏那个开关共用一条状态链路。 */
   onExit?: () => void;
@@ -70,6 +75,14 @@ export function CollabSurface({
   const { t } = useI18n();
   if (!sessionId) {
     if (reserving) return <ReserveWaiting />;
+    if (reserveError) {
+      return (
+        <ReserveFailed
+          message={reserveError}
+          {...(onRetryReserve ? { onRetry: onRetryReserve } : {})}
+        />
+      );
+    }
     return (
       <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-[#E8EAEE] bg-white px-4 text-center">
         <p className="text-[11.5px] font-medium text-[#5A6272]">{t("collab.noSession")}</p>
@@ -119,6 +132,32 @@ function ReserveWaiting() {
         {t("collab.reserving", { seconds })}
       </p>
       <p className="text-[10.5px] leading-4 text-[#9AA3B0]">{t("collab.reservingHint")}</p>
+    </div>
+  );
+}
+
+/**
+ * 预留失败态。
+ *
+ * 以前这里是静默 catch，于是「host 版本旧了 / 路由没注册 / cwd 不可用」全都表现成
+ * 那块「还没有打开会话」的空态 —— 用户只会觉得协作功能坏了、连原因都看不到。
+ * 现在把真实原因摆出来，并给一个重试入口（重试是幂等的：拿不到 id 就再要不就是了）。
+ */
+function ReserveFailed({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-2 border-l border-[#E8EAEE] bg-white px-4 text-center">
+      <p className="text-[11.5px] font-medium text-danger">{t("collab.reserveFailed")}</p>
+      <p className="max-w-[420px] break-words text-[10.5px] leading-4 text-[#9AA3B0]">{message}</p>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="rounded-md bg-[#F1F7FF] px-2 py-1 text-[11px] font-medium text-accent-strong transition-colors hover:bg-[#E3EEFE]"
+        >
+          {t("collab.reserveRetry")}
+        </button>
+      )}
     </div>
   );
 }
