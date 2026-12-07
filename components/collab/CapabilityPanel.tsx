@@ -80,7 +80,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
     >
       <header className="flex shrink-0 items-center gap-1.5 border-b border-divider px-3 py-2">
         <h3 className="text-[12px] font-semibold text-ink">{t("collab.caps.title")}</h3>
-        <span className="rounded-[4px] bg-bg-subtle px-1 font-mono text-[10px] leading-4 text-ink-muted">
+        <span className="rounded-[4px] bg-bg-subtle px-1 font-mono text-[11px] leading-4 text-ink-muted">
           {t("collab.caps.scope")}
         </span>
         <button
@@ -94,7 +94,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-        <h4 className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-faint">MCP</h4>
+        <h4 className="mb-1 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-faint">MCP</h4>
         {rows.length === 0 ? (
           <p className="text-[11px] leading-5 text-ink-faint">{t("collab.caps.empty")}</p>
         ) : (

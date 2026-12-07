@@ -101,11 +101,11 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
           {current && (
             <span className="mb-1 block text-[11px] leading-4 text-ink-soft">
               <b className="font-medium text-ink">{current.id}</b>：{current.requirement}
-              <span className="ml-1 font-mono text-[10px] text-ink-faint">继承 {current.inheritance}</span>
+              <span className="ml-1 font-mono text-[11px] text-ink-faint">继承 {current.inheritance}</span>
             </span>
           )}
           {status.iteration.history.length > 0 && (
-            <span className="mb-1 block font-mono text-[10px] leading-4 text-ink-faint">
+            <span className="mb-1 block font-mono text-[11px] leading-4 text-ink-faint">
               历史：
               {status.iteration.history
                 .slice(-4)
@@ -118,7 +118,7 @@ export function LoopIterationBar({ cwd }: { cwd: string | null }) {
           ) : (
             <span className="block max-h-48 overflow-auto">
               {tasks.map((task) => (
-                <span key={task.taskId} className="flex items-baseline gap-1 py-[1px] font-mono text-[9px] leading-4">
+                <span key={task.taskId} className="flex items-baseline gap-1 py-[1px] font-mono text-[11px] leading-4">
                   <span className="text-ink">{task.taskId}</span>
                   <span className="text-ink-faint">第 {task.rounds} 轮</span>
                   <span className={task.lastOk === false ? "text-warning" : "text-success"}>

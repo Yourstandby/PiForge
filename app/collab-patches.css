@@ -484,8 +484,11 @@
 :root[data-theme="dark"] .pf-collab.pf-collab .pk-note,
 :root[data-theme="dark"] .pf-collab.pf-collab .pk-hint { color: var(--ink-faint); }
 :root[data-theme="dark"] .pf-collab.pf-collab .pk-err { color: var(--danger-ink); }
-:root[data-theme="dark"] .pf-collab.pf-collab .av-fig { background: var(--sunken); }
-:root[data-theme="dark"] .pf-collab.pf-collab .av-ring { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--border-2); }
+/* 曾经这里还有两条暗色规则指向 `.av-fig` / `.av-ring` —— 这两个类只存在于设计稿
+   （PiForge_UI/App.jsx + app/collab-design.css），真实头像组件
+   components/collab/AgentAvatar.tsx 用的是 Tailwind 字面量，从来没挂过它们，
+   于是成了两条「写给空气的样式」（design-css.test 的孤儿检查因此一直红）。
+   真要做暗色头像，该改的是 AgentAvatar 的色值走令牌，而不是在这里补类。 */
 
 /* ── 入口聚合条（TriageBar） ──────────────────────────────────────────────────
    贴在 activity-bar 与输入框之间：三类「等我拍板」的信号收成一行。
