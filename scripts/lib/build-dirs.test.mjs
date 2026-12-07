@@ -36,6 +36,12 @@ test("tag 被清洗：路径分隔符/空格/点被剥掉，长度截断", () =>
   assert.ok(dirs.out.startsWith(repoRoot));
 });
 
+test("next.config.ts 把 Turbopack root 钉在项目根（standalone 构建的 tailwind 解析依赖它）", () => {
+  const source = readFileSync(path.join(repoRoot, "next.config.ts"), "utf8");
+  // 少了这条，turbopack 会把 root 探测到父目录，`@import "tailwindcss"` 解析失败。
+  assert.match(source, /turbopack: \{ root: projectRoot \}/);
+});
+
 test("next.config.ts 的 distDir 与 build-dirs 用同一套 tag 规则（防漂移）", () => {
   const source = readFileSync(path.join(repoRoot, "next.config.ts"), "utf8");
   assert.match(source, /PIFORGE_BUILD_TAG/);

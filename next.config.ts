@@ -51,7 +51,17 @@ export default function config(phase: string): NextConfig {
     ...(staticExport ? { pageExtensions: ["tsx"] } : {}),
     // The dev-only floating "N" ball never ships in a build; hide it in dev too.
     devIndicators: false,
-    turbopack: {},
+    /**
+     * Turbopack 的 workspace root 必须钉死，别让它自己探测。
+     *
+     * 不写这条时，standalone 构建（`output: "standalone"`）会把 root 判到项目的
+     * **父目录**（这里是 `D:\Pi`），于是 CSS 里 `@import "tailwindcss"` 这种 bare
+     * import 从父目录开始解析，报 `Can't resolve 'tailwindcss' in 'D:\Pi'`，整个
+     * build 直接挂。静态导出那条路径不触发（所以 `npm run build` 一直绿、只有
+     * `build:standalone` 红），排查时极易误判成依赖没装。
+     * 钉在 projectRoot 后两条路径行为一致；`build-dirs.test.mjs` 有断言防回退。
+     */
+    turbopack: { root: projectRoot },
     serverExternalPackages: ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-mcp"],
     allowedDevOrigins: ["127.0.0.1", "localhost", "192.168.*.*"],
     outputFileTracingIncludes: {

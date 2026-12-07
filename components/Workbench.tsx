@@ -191,6 +191,10 @@ export function Workbench() {
   const releaseCollabSessionRef = useRef<(key: string) => void>(() => undefined);
   /** 正在预留会话的标签（画等待态用；null = 没有进行中的预留）。 */
   const [reservingTabKey, setReservingTabKey] = useState<string | null>(null);
+  /** 预留失败的原因（按标签）：失败必须可见，否则和「压根没点过」长得一模一样。 */
+  const [reserveFailure, setReserveFailure] = useState<{ key: string; message: string } | null>(
+    null,
+  );
   const handleCollaborationChange = useCallback(
     (next: CollaborationMode) => {
       setCollabEnabled(next === "collab");
@@ -850,14 +854,23 @@ ${fenced}`
     if (!target || reservingRef.current === key) return;
     reservingRef.current = key;
     setReservingTabKey(key);
+    setReserveFailure(null);
     void (async () => {
       try {
         const reserved = await reserveSession(target);
         reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
         // 走既有的「新会话建好了」通道认领：标签换身份但不重挂面板。
         adoptReservedRef.current(key, reservedSessionInfo(reserved));
-      } catch {
-        /* 建不出来就停在原来的空态，不打扰用户正在写的东西 */
+      } catch (error) {
+        /**
+         * 失败要显示出来。以前这里静默吞掉，于是「host 版本旧了 / 路由没注册 /
+         * cwd 不可用」全都长成那块「还没有打开会话」的空态，看起来就是功能坏了、
+         * 连为什么都不知道。面板会把它连同重试按钮一起画出来。
+         */
+        setReserveFailure({
+          key,
+          message: error instanceof Error ? error.message : String(error),
+        });
       } finally {
         if (reservingRef.current === key) reservingRef.current = null;
         setReservingTabKey((current) => (current === key ? null : current));
@@ -1432,6 +1445,12 @@ ${fenced}`
                   sessionId={activeTab?.session?.id ?? null}
                   cwd={activeCwd}
                   reserving={reservingTabKey !== null && reservingTabKey === activeKey}
+                  reserveError={
+                    reserveFailure && reserveFailure.key === activeKey
+                      ? reserveFailure.message
+                      : null
+                  }
+                  onRetryReserve={() => ensureCollabSessionRef.current()}
                   onOpenSession={openSessionById}
                   onExit={() => handleCollaborationChange("single")}
                 />
