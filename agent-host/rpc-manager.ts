@@ -1819,10 +1819,11 @@ export async function startRpcSession(
         // 跨会话改动署名：别的会话改过的文件，read 时尾部多一行"谁改的"。
         // 必须排在去重之后（去重先判等，署名再追加文本，顺序反了会污染去重哈希）。
         desktopFileOriginInlineExtension(),
-        // 上下文压缩：**何时压**仍交给 pi 自己的策略（`shouldCompact` +
-        // `DEFAULT_COMPACTION_SETTINGS`，按模型窗口算），PiForge 只接管**摘要正文**，
-        // 让它固定输出简洁的中文检查点（pi 内置提示词是英文的 Goal/Progress 模板）。
-        // `PIFORGE_DESKTOP_COMPACTION=1` 才连触发策略一起接管（窗口 / 预算 / 硬顶），A/B 用。
+        // 上下文压缩：**何时压**交给 pi 自己的策略（`shouldCompact` =
+        // `contextWindow - reserveTokens`，1M 窗口约 983k 才触发），PiForge 只接管
+        // **摘要正文**，让它固定输出简洁的中文检查点（pi 内置提示词是英文模板）。
+        // 自研触发策略（窗口 × 0.8 / 成本硬顶 / 2h 会话）只在
+        // `PIFORGE_DESKTOP_COMPACTION=1` 时接管，默认关。
         desktopCompactionInlineExtension({
           getEntries: () => (sessionForCompaction?.sessionManager.getBranch() ?? []) as never,
           getTarget: () => ({
@@ -1830,12 +1831,15 @@ export async function startRpcSession(
             modelRuntime: sessionForCompaction?.modelRuntime as never,
           }),
           /**
-           * 触发策略默认开：`PIFORGE_DESKTOP_COMPACTION=0` 才关。
-           * 硬顶 = 窗口 × 0.8，没有绝对上限（曾经的 120k 成本硬顶已去掉：它让 1M
-           * 窗口的模型在 12% 用量时就被压缩历史）。要压成本用
-           * `PIFORGE_CONTEXT_CEILING_TOKENS` 显式给绝对值。
+           * 默认**不**接管触发时机，交给 pi 原生 `shouldCompact`。
+           *
+           * 0522804 曾把这里改成默认接管并加了 15k 成本硬顶：动机是 1M 窗口下 pi
+           * 永远不触发、长会话每轮重放旧工具输出很贵。但代价是对 1M 窗口模型每
+           * 15k token 就压一次历史，正常对话被反复打断（一次会话能压两次）。
+           * 现在反过来：默认原生，要省钱用 `PIFORGE_DESKTOP_COMPACTION=1` 显式打开，
+           * 或用 `PIFORGE_CONTEXT_CEILING_TOKENS` 给一个自己认可的绝对值。
            */
-          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION !== "0",
+          autoTrigger: process.env.PIFORGE_DESKTOP_COMPACTION === "1",
           log:
             process.env.PIFORGE_DEBUG_COMPACT === "1"
               ? (message, detail) => console.log(message, detail ?? "")
