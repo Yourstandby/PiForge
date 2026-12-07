@@ -530,3 +530,83 @@
   margin: 0; display: inline-flex; align-items: center; gap: 5px; min-width: 0;
   font-size: 11px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
 }
+
+/* ── 在跑提示条（ActivityBar）美化 ────────────────────────────────────────────
+   原来是「一排等宽字挤在灰条里」：谁在跑看不出来（只有虚线下划线），
+   时长和正文同色、眼睛找不到，多个席位时任务文本互相挤压。
+   改法都落在不改变信息量的地方：
+   · 每个人的名字前加一个状态点，跑=绿、卡=橙；名字从虚线下划线改成实心底色药丸，
+     点击区域更大，也跟右栏节点卡片的语言一致；
+   · 任务文本降一级色、限一行、加 hover 全量 title，不再占用主线注意力；
+   · 时长与大数字用等宽 tabular-nums 靠右，卡住时整条变色并给左侧 2px 警示条；
+   · 停止按钮独立成描边按钮，hover 才上色 —— 常驻但不抢眼。 */
+.pf-collab.pf-collab .activity-bar {
+  gap: 9px; padding: 7px 12px;
+  background: linear-gradient(180deg, #F8F9FC 0%, #F4F6FA 100%);
+  border-top: 1px solid var(--border);
+  font-size: 11px; line-height: 1.5; color: var(--ink-2);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] {
+  background: var(--warn-bg);
+  border-left: 2px solid var(--warn-ink);
+  color: var(--warn-ink);
+}
+.pf-collab.pf-collab .activity-dot {
+  width: 7px; height: 7px; flex: none;
+  box-shadow: 0 0 0 3px rgba(21,128,61,.14);
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-dot {
+  box-shadow: 0 0 0 3px rgba(217,176,114,.22);
+}
+.pf-collab.pf-collab .activity-count {
+  font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap;
+}
+.pf-collab.pf-collab .activity-list { gap: 12px; }
+.pf-collab.pf-collab .activity-agent { gap: 5px; }
+.pf-collab.pf-collab .activity-agent + .activity-agent {
+  padding-left: 12px; border-left: 1px solid var(--line-soft);
+}
+.pf-collab.pf-collab .activity-name {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 5px; padding: 1px 6px; text-decoration: none;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+.pf-collab.pf-collab .activity-name::before {
+  content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ok-ink); flex: none;
+}
+.pf-collab.pf-collab .activity-agent[data-stalled="true"] .activity-name::before { background: var(--warn-ink); }
+.pf-collab.pf-collab .activity-name:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+.pf-collab.pf-collab .activity-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab.pf-collab .activity-task {
+  color: var(--ink-mut); font-size: 11px;
+  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab.pf-collab .activity-flag {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-border);
+}
+.pf-collab.pf-collab .activity-elapsed {
+  font-size: 10.5px; color: var(--ink-mut);
+  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
+  color: var(--warn-ink); background: rgba(255,255,255,.6);
+}
+/* 停止：常驻但低对比，hover 才升起来。 */
+.pf-collab.pf-collab .activity-bar .seg-xs button {
+  font-size: 11px; padding: 2px 8px; border-radius: 5px;
+  color: var(--ink-2); background: var(--surface); border: 1px solid var(--border);
+}
+.pf-collab.pf-collab .activity-bar .seg-xs button:hover:not(:disabled) {
+  color: var(--danger-ink); border-color: var(--danger-bg); background: var(--danger-bg);
+}
+/* 暗色：渐变底与白内阴影在深底上会发脏，换成纯色 + 深内阴影。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-bar {
+  background: #1c2027; box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-name { background: #22262d; border-color: #2b3038; }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-elapsed { background: #22262d; }
