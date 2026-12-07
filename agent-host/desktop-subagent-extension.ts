@@ -71,6 +71,18 @@ const SpawnAgentParams = Type.Object({
         "Hard cap on the child's assistant turns. Omit to let planSteps/scopeFiles/taskKind pick the tier (probe 6 / normal 12 / heavy 20 / sweep 30).",
     }),
   ),
+  keepWorktree: Type.Optional(
+    Type.Boolean({
+      description:
+        "Keep the child's git worktree after it finishes instead of reclaiming it. The report then carries '[worktree kept at <path>]' — pass that path as reuseWorktree to the follow-up spawn so it continues on the same tree instead of you applying a diff.",
+    }),
+  ),
+  reuseWorktree: Type.Optional(
+    Type.String({
+      description:
+        "Absolute path of a worktree kept by a previous spawn. The child works directly in it, so yesterday's edits are already there — do not apply the earlier patch on top.",
+    }),
+  ),
 });
 
 function summaryOfTask(task: string): string {
@@ -111,6 +123,8 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             ...(params.isolate ? { isolate: params.isolate } : {}),
             ...(params.contextTokens ? { contextBudgetTokens: params.contextTokens } : {}),
             ...(params.maxTurns ? { maxTurns: params.maxTurns } : {}),
+            ...(params.keepWorktree ? { keepWorktree: true } : {}),
+            ...(params.reuseWorktree ? { reuseWorktree: params.reuseWorktree } : {}),
             ...(params.planSteps || params.scopeFiles || params.taskKind
               ? {
                   plan: {

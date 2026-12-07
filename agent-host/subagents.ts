@@ -469,6 +469,16 @@ export interface SpawnSubagentInput {
    */
   isolate?: "worktree" | "shared";
   /**
+   * 续派：复用上一轮 `keepWorktree` 留下的工作树（绝对路径，来自上一轮回包的
+   * `[worktree kept at ...]`）。复用成功后不需要 apply 任何补丁。
+   */
+  reuseWorktree?: string;
+  /**
+   * 收尾时保留工作树（默认收完就删）。回包里会写 `[worktree kept at <path>]`，
+   * 主 Agent 拿这个路径续派即可。
+   */
+  keepWorktree?: boolean;
+  /**
    * 进度回调：只在真实事件上触发（第几轮、正在跑哪个工具）。
    * 跨机派活用它把远端干活的进度推回发起方，不做任何猜测性上报。
    */
@@ -661,6 +671,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     cwd: input.cwd,
     id,
     isolate: input.isolate ?? (writeCapable ? "worktree" : "shared"),
+    ...(input.reuseWorktree ? { reusePath: input.reuseWorktree } : {}),
   });
   const workCwd = workspace.cwd;
   record.view.cwd = workCwd;
@@ -989,7 +1000,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
      * 反过来在 Windows 上会撞「文件被占用」，补丁直接丢。
      */
     try {
-      worktreePatch = await closeChildWorkspace(workspace);
+      worktreePatch = await closeChildWorkspace(workspace, { keep: input.keepWorktree });
     } catch (error) {
       worktreePatch =
         "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
