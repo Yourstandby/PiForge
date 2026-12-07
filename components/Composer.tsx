@@ -1087,6 +1087,7 @@ export function Composer({
           }}
           rows={1}
           placeholder={t("composer.placeholder")}
+          title={`${t("composer.shortcut")}\n${t("composer.shortcutQueue")}`}
           aria-label={t("composer.inputLabel")}
           className="block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
         />
