@@ -296,7 +296,15 @@ export function CollabStream({
         ref={scrollRef}
         className="stream"
         role="log"
-        aria-live="polite"
+        /*
+         * 只播新增的那一条，不播整块。
+         *
+         * 原来 aria-live 挂在滚动容器上：任何一次重渲染（每秒 tick、选人高亮、
+         * 折叠某组）都会让读屏把可见区域整段重读。改成容器只声明 aria-live="off"，
+         * 由「最新一组」自己带 aria-live="polite" —— 新记录落进最新一组时它才变化，
+         * 历史组不参与播报。aria-relevant="additions" 保留，翻历史时不会重读。
+         */
+        aria-live="off"
         aria-label={t("collab.stream")}
         /* 人翻上去看历史时，新消息不该带 announcement，否则读屏会把整段历史重读。 */
         aria-relevant="additions"
@@ -308,7 +316,7 @@ export function CollabStream({
             {t("collab.emptyStreamHint")}
           </p>
         ) : (
-          groups.map((group) => (
+          groups.map((group, index) => (
             <article
               key={group.key}
               className="msg"
@@ -316,6 +324,8 @@ export function CollabStream({
               data-agent={group.authorId}
               /* 在跑的人头像外圈呼吸靠它（styles 里 ::after 挂在帧上）。 */
               data-status={statusOf?.(group.authorId) ?? "idle"}
+              /* 只有最后（最新）一组负责播报：新记录总是落在这里。 */
+              aria-live={index === groups.length - 1 ? "polite" : "off"}
             >
               <AgentAvatar
                 id={group.authorId}
