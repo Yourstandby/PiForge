@@ -197,11 +197,15 @@ export function Workbench() {
   const handleCollaborationChange = useCallback(
     (next: CollaborationMode) => {
       setCollabEnabled(next === "collab");
-      // 切到协作时把面板展开：界面已经在那儿了，不该还要人再点一次。
-      if (next === "collab") {
-        setRightPanelOpen(true);
-        ensureCollabSessionRef.current();
-      }
+      /**
+       * 这里**不要**碰 rightPanelOpen。
+       *
+       * 协作模式是把中栏切成「聊天 | 任务流」，右栏宽度被强制归零（见下面
+       * `rightPanelOpen && !collabSurface ? width : 0`）—— 收敛时打开右栏在协作界面里
+       * 一个像素都看不见，唯一的效果是退出协作时它突然弹出来，看起来像"默认打开右栏"。
+       * 右栏是单 Agent 视图的设置，协作没有理由改它：进之前收着，回来就该还是收着。
+       */
+      if (next === "collab") ensureCollabSessionRef.current();
     },
     [setCollabEnabled],
   );
@@ -1493,7 +1497,10 @@ ${fenced}`
                 ? rightPanelWidth
                 : 0,
           }}
-          aria-hidden={!rightPanelOpen}
+          /* 协作模式下宽度归 0，但面板并没有卸载：不加 inert 的话里面那排按钮
+             仍然能被 Tab 聚焦，焦点会跑到看不见的地方。 */
+          aria-hidden={!rightPanelOpen || collabSurface}
+          inert={!rightPanelOpen || collabSurface}
         >
           {rightPanelOpen && !compact && !collabSurface && (
             <div
