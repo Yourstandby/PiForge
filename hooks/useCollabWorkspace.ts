@@ -343,6 +343,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
               state: "error",
               message: cause instanceof Error ? cause.message : String(cause),
             });
+            /**
+             * 派发失败就把「在跑」收回去。
+             *
+             * 以前只记录错误：agentRunning 停在 true，状态条于是继续显示
+             * 一位永远不动的在跑席位（还带着一个荒谬的时长），人以为活干着、
+             * 其实一个字都没派出去。失败即不忙，这是唯一诚实的说法。
+             */
+            setAgentRunning(false);
           });
       }
       return { entry };

@@ -387,6 +387,7 @@ export function TaskThread({
   onRejectPending,
   notice,
   noticeTone = "info",
+  noticeRaw,
   noticeAction,
   cwd,
   sessionId,
@@ -461,6 +462,8 @@ export function TaskThread({
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
   noticeTone?: "info" | "error";
+  /** 报错原文（折叠进 title）：人要看得出是哪种失败，但不该被整串堆在界面上。 */
+  noticeRaw?: string | null;
   /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
   noticeAction?: { label: string; onClick: () => void } | undefined;
   /** 仓库根：人审门的批复要按 cwd 落到对应项目的 .pi 上。 */
@@ -1163,18 +1166,21 @@ export function TaskThread({
                 </button>
               ))}
             </div>
-            {postError && (
-              <span className="composer-hint" style={{ color: "#B42318" }}>
-                {postError}
-              </span>
-            )}
-            {notice && (
+            {/*
+              错误只在这里出现一次。
+
+              以前 postError 与 notice 各占一行、TriageBar 再复述一遍 —— 一次 503
+              在屏幕上变成三段几乎一样的红字，人只看出"报错了"，看不出该点哪个。
+              现在：写板失败归 postError，派发失败归 notice，两者互斥（有其一即可）。
+            */}
+            {(postError || notice) && (
               <span
                 className="composer-hint"
                 role="status"
+                title={noticeRaw ?? undefined}
                 style={noticeTone === "error" ? { color: "#B42318" } : undefined}
               >
-                {notice}
+                {postError ?? notice}
                 {noticeAction && (
                   <button type="button" className="composer-hint" style={{ marginLeft: 6, textDecoration: "underline" }} onClick={noticeAction.onClick}>
                     {noticeAction.label}
@@ -1182,7 +1188,7 @@ export function TaskThread({
                 )}
               </span>
             )}
-            <span className="composer-hint">{t("collab.composer.hint")}</span>
+            {!postError && !notice && <span className="composer-hint">{t("collab.composer.hint")}</span>}
             {/*
               有 Agent 在跑时按钮是「派活」，不是「插入引导」。
 
@@ -1199,9 +1205,11 @@ export function TaskThread({
             >
               {posting
                 ? t("collab.composer.sending")
-                : activeAgents && activeAgents.length > 0
-                  ? t("collab.composer.dispatch")
-                  : t("collab.composer.send")}
+                : noticeTone === "error"
+                  ? t("collab.composer.send")
+                  : activeAgents && activeAgents.length > 0
+                    ? t("collab.composer.dispatch")
+                    : t("collab.composer.send")}
             </button>
           </div>
         </div>

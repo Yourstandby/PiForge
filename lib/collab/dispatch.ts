@@ -182,6 +182,17 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
  * 这条信息是"看起来没反应"的正面解药：人以为消息丢了，其实它在等这一轮结束。
  * 读不到就返回 0（界面只说"已排队"，不编造具体位次）。
  */
+/** 把 Host 的原始报错换成一句人话；原文留在 hint 里供排查。 */
+export function humanizeDispatchError(message: string): { text: string; raw: string | null } {
+  const raw = message.trim();
+  if (/timed out|timeout|ETIMEDOUT/i.test(raw) || /\b5\d\d\b/.test(raw)) {
+    return { text: "Host 没有响应（服务可能正在重启）。可以稍等几秒重试，或回单 Agent 把会话唤醒一次。", raw };
+  }
+  if (/NEEDS_TRUST/i.test(raw)) return { text: "会话还没完成授权：去单 Agent 发一条消息，再回来派活。", raw };
+  if (/session not found|ENOENT|not running/i.test(raw)) return { text: "会话不在了（可能已关闭或重启）。新开一个会话再派。", raw };
+  if (/fetch failed|network|ECONNREFUSED/i.test(raw)) return { text: "连不上本地 Host：确认 PiForge 主进程还在运行。", raw };
+  return { text: raw, raw: null };
+}
 export async function probeFollowUpDepth(sessionId: string): Promise<number> {
   try {
     return await withTimeout(async (signal) => {

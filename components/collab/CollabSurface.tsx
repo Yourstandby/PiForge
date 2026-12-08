@@ -36,7 +36,7 @@ import {
   type MotionMode,
 } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
-import { abortSession, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
@@ -350,8 +350,12 @@ function SurfaceLive({
             "，本轮结束自动开跑"
           : "已派发 · 主 Agent 开始处理"
         : dispatchState.state === "error"
-          ? dispatchState.message ?? "派发失败"
+          ? humanizeDispatchError(dispatchState.message ?? "派发失败").text
           : null;
+
+  /** 原始报错（折叠在提示的 title 里）：人要看得出是哪一种失败，但不该占版面。 */
+  const noticeRaw =
+    dispatchState.state === "error" ? humanizeDispatchError(dispatchState.message ?? "").raw : null;
 
   /**
    * 解除阻塞写的是指令（task），不是提问（question）。
@@ -775,6 +779,7 @@ function SurfaceLive({
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
             noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
+            noticeRaw={noticeRaw}
             {...(dispatchState.state === "error" && onExit
               ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }
               : stuck
