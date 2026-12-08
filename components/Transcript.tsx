@@ -44,6 +44,7 @@ import {
   isToolsExecuting,
   lastBlockIsText,
   pendingToolCount,
+  pickFinalTextIndex,
   type ProcessBlock,
   type RoundProcess,
   type RoundProcessGroup,
@@ -2120,6 +2121,7 @@ function AssistantBlocks({
   onFork,
   forkingEntryId,
   foldDefault = false,
+  isRoundFinalText = false,
 }: {
   blocks: TurnBlock[];
   nestedExecutions?: Record<string, NestedExecutionView>;
@@ -2151,6 +2153,11 @@ function AssistantBlocks({
   forkingEntryId?: string | null;
   /** 协作模式：最终回复默认只显示首段（工具过程、失败、流式输出都不折）。 */
   foldDefault?: boolean;
+  /**
+   * 本条消息里最后那段文字，是不是**整轮**的最后一段文字（= 最终回复的候选）。
+   * 只有它才配叫「最终回复」，其余文字一律是中间叙述。
+   */
+  isRoundFinalText?: boolean;
 }) {
   const { t } = useI18n();
   if (blocks.length === 0) {
@@ -2161,21 +2168,6 @@ function AssistantBlocks({
         </ReactMarkdown>
       </>
     );
-  }
-
-  // 「最终结果」= 出现过工具/思考之后的那段文字（通常是最后一段）
-  let finalTextIndex = -1;
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    if (blocks[index].kind === "text") {
-      finalTextIndex = index;
-      break;
-    }
-  }
-  if (finalTextIndex >= 0) {
-    const hasProcessBefore = blocks
-      .slice(0, finalTextIndex)
-      .some((block) => block.kind === "tool" || block.kind === "thinking");
-    if (!hasProcessBefore) finalTextIndex = -1;
   }
 
   const groups: RoundProcessGroup[] = roundProcess
@@ -2190,6 +2182,18 @@ function AssistantBlocks({
         }),
       );
   const hasProcess = groups.length > 0;
+
+  /**
+   * 「最终结果」= 出现过工具/思考之后的那段文字。
+   *
+   * 两处都不能只看本条 blocks：
+   * 1. **哪段是最终回复**要看整轮 —— 过程常常在**上一条** assistant 消息里（pi 把工具
+   *    调用单独存一条）。只看本条就会把最后一整段总结判成中间叙述，折进「推导过程」
+   *    里藏起来：用户看到的就是「总结不见了」。
+   * 2. **前面有没有过程**同样要看整轮聚合出来的 groups，理由同上。
+   * 反过来，本条不是整轮最后一段文字，就一定是推导过程，不做候选。
+   */
+  const finalTextIndex = pickFinalTextIndex(blocks, { isRoundFinalText, hasProcess, live });
 
   // 纯文字/图片（没有思考也没有工具）：不套折叠框，直接渲染
   if (!hasProcess) {
@@ -2402,8 +2406,11 @@ function firstParagraphOf(text: string): string {
  * 协作模式下「中间栏只承担结论」的折叠体。
  *
  * 为什么不是把回答截成一行：一句话常常说不清问题（这正是当场否决过的方案）。
- * 所以默认显示**完整的首段**，剩下的折起来；点一下是全量，全文始终在 DOM 里，
- * Ctrl+F、复制、读屏拿到的都是完整内容 —— 折叠只是视觉上的高度收缩。
+ * 所以默认显示**完整的首段**，剩下的折起来；点一下才是全量。
+ *
+ * 注意折叠态**只把首段交给 Markdown**（不是渲染后用 CSS 藏住），代价是收起时
+ * 隐藏部分不在 DOM 里 —— Ctrl+F、复制、读屏都拿不到。所以「展开全文」按钮必须
+ * 一直可见、带 aria-expanded，底部还有一道渐隐，保证「下面还有」一眼可见。
  */
 function FoldableMarkdown({
   text,
@@ -2888,6 +2895,8 @@ interface TurnRowProps {
   retracting: boolean;
   /** 协作模式：回答正文默认只显示首段（用户提问、工具失败、流式输出都不折）。 */
   foldDefault?: boolean;
+  /** 本条消息承载整轮最后一段文字（只有它可能是「最终回复」）。 */
+  isRoundFinalText: boolean;
 }
 
 function TurnRowImpl({
@@ -2922,6 +2931,7 @@ function TurnRowImpl({
   onRetract,
   retracting,
   foldDefault = false,
+  isRoundFinalText,
 }: TurnRowProps) {
   const { t } = useI18n();
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
@@ -3126,6 +3136,7 @@ function TurnRowImpl({
             onFork={onFork}
             forkingEntryId={forking ? entryId : null}
             foldDefault={foldDefault}
+            isRoundFinalText={isRoundFinalText}
           />
         </div>
       )}
@@ -3175,6 +3186,7 @@ function areTurnRowPropsEqual(prev: TurnRowProps, next: TurnRowProps): boolean {
   if (prev.turn !== next.turn) return false;
   if (prev.index !== next.index) return false;
   if (prev.isLastOfRound !== next.isLastOfRound) return false;
+  if (prev.isRoundFinalText !== next.isRoundFinalText) return false;
   if (prev.roundKey !== next.roundKey) return false;
   if (prev.firstInList !== next.firstInList) return false;
   if (prev.markdownComponents !== next.markdownComponents) return false;
@@ -3637,6 +3649,8 @@ export function Transcript({
   const roundInfo = useMemo(() => {
     const roundKeyOf: number[] = new Array(turns.length).fill(-1);
     const lastAssistantOfRound = new Map<number, number>();
+    /** 每一轮里承载最后一段文字的那条 assistant（= 最终回复的归属，其余都是推导）。 */
+    const lastTextOfRound = new Map<number, number>();
     /** 每一轮里参与过程聚合的 assistant 轮次（按轮分组，给 process 缓存做失效判断）。 */
     const roundTurns = new Map<number, TranscriptTurnView[]>();
     let currentKey = -1;
@@ -3649,6 +3663,9 @@ export function Transcript({
       if (currentKey < 0) return;
       roundKeyOf[index] = currentKey;
       lastAssistantOfRound.set(currentKey, index);
+      if (turn.blocks.some((block) => block.kind === "text")) {
+        lastTextOfRound.set(currentKey, index);
+      }
       roundTurns.get(currentKey)?.push(turn);
     });
 
@@ -3759,7 +3776,7 @@ export function Transcript({
     }
     cache.totals = nextTotalsCache;
 
-    return { roundKeyOf, processes, lastAssistantOfRound, totals };
+    return { roundKeyOf, processes, lastAssistantOfRound, lastTextOfRound, totals };
   }, [turns, messages, entryIds]);
 
   /**
@@ -3792,6 +3809,9 @@ export function Transcript({
         const roundKey = roundInfo.roundKeyOf[index] ?? -1;
         const isLastOfRound =
           roundKey >= 0 && roundInfo.lastAssistantOfRound.get(roundKey) === index;
+        /** 整轮最后一段文字落在这条消息上：只有它可能是「最终回复」。 */
+        const isRoundFinalText =
+          roundKey >= 0 && roundInfo.lastTextOfRound.get(roundKey) === index;
         // 同一轮里除最后一条 assistant 消息外，如果不含文字就没有内容可渲染
         // （它们的思考/工具已经聚合到本轮最后一个过程块里），直接跳过避免巨大留白。
         if (
@@ -3820,6 +3840,7 @@ export function Transcript({
             turn={turn}
             index={index}
             isLastOfRound={isLastOfRound}
+            isRoundFinalText={isRoundFinalText}
             roundKey={roundKey}
             roundProcess={roundKey >= 0 ? roundInfo.processes.get(roundKey) : undefined}
             usageTotals={isLastOfRound && roundKey >= 0 ? roundInfo.totals.get(roundKey) : undefined}

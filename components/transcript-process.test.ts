@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   groupProcessBlocks,
+  pickFinalTextIndex,
   isThinkingLive,
   isToolsExecuting,
   lastBlockIsText,
@@ -50,6 +51,41 @@ test("只有思考、没有工具时也保留该组", () => {
   const groups = groupProcessBlocks([thinking("A"), thinking("B")]);
   assert.equal(groups.length, 2);
   assert.deepEqual(groups.map((g) => g.tools.length), [0, 0]);
+});
+
+test("总结不再被折成「推导过程」：过程在别的消息里，本条只有文字", () => {
+  // 复现线上 bug：pi 把工具调用单独存一条，最后一条消息只有文字，前面没有过程；
+  // 只看本条就会把整段总结判成中间叙述，收进「推导过程 · 1 段」里 —— 总结消失。
+  const blocks = [{ kind: "text" }, { kind: "text" }];
+  assert.equal(
+    pickFinalTextIndex(blocks, { isRoundFinalText: true, hasProcess: true }),
+    1,
+  );
+});
+
+test("本条不是整轮最后一段文字 → 一定是推导过程", () => {
+  const blocks = [{ kind: "text" }, { kind: "tool" }];
+  assert.equal(pickFinalTextIndex(blocks, { isRoundFinalText: false, hasProcess: true }), -1);
+});
+
+test("整轮没有任何过程（纯文字回答）→ 不走最终回复分支", () => {
+  assert.equal(
+    pickFinalTextIndex([{ kind: "text" }], { isRoundFinalText: true, hasProcess: false }),
+    -1,
+  );
+});
+
+test("流式中途文字后面又跟上工具 → 不算结论", () => {
+  const blocks = [{ kind: "text" }, { kind: "tool" }];
+  assert.equal(
+    pickFinalTextIndex(blocks, { isRoundFinalText: true, hasProcess: true, live: true }),
+    -1,
+  );
+  // 结算后它确实是整轮最后一段话：宁可显示成结论，也不能藏起来。
+  assert.equal(
+    pickFinalTextIndex(blocks, { isRoundFinalText: true, hasProcess: true, live: false }),
+    0,
+  );
 });
 
 test("空输入不产生分组", () => {
