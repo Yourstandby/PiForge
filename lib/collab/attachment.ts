@@ -337,13 +337,20 @@ export const MAX_DISPATCH_IMAGES = 4;
 /**
  * 黑板附件 → 可预览 URL。
  *
- * `/api/files` 只认绝对路径（相对路径会被当成盘符根，见 route 里
- * `filePathFromSegments`），所以必须把 cwd 拼在前面 —— 少这一步就是 404，
- * 图上只有一个破图标。
+ * 两个都必须带上，缺一个就是破图：
+ *
+ * 1. **绝对路径**：`/api/files` 只认绝对路径，相对路径会被当成盘符根
+ *    （见 route 里 `filePathFromSegments`）。
+ * 2. **`?type=read`**：route 的 `type` 缺省值是 `"list"` —— 不带它就不会走
+ *    "这是文件、按扩展名给 Content-Type"那条分支，而是去做目录列举，
+ *    返回的响应浏览器当不了图片。缩略图因此一直显示破图，而文件本身是好的。
+ *    仓库里读图的地方（FileViewer / FloatingFileViewer）全都带这个参数，
+ *    只有这里漏了 —— 也就是"贴图落盘正确、面板永远显示破图"的根因。
  */
 export function attachmentHref(cwd: string | null | undefined, path: string): string {
   const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
-  return "/api/files/" + base.split(/[\\/]+/).map(encodeURIComponent).join("/");
+  const encoded = base.split(/[\\/]+/).map(encodeURIComponent).join("/");
+  return "/api/files/" + encoded + "?type=read";
 }
 
 /**
