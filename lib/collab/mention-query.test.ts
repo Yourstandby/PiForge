@@ -7,7 +7,12 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterMentionCandidates, mentionQueryAt, moveMentionCursor } from "./mention.ts";
+import {
+  dedupeMentionCandidates,
+  filterMentionCandidates,
+  mentionQueryAt,
+  moveMentionCursor,
+} from "./mention.ts";
 
 test("行首的 @ 触发，query 为空", () => {
   assert.deepEqual(mentionQueryAt("@", 1), { start: 0, query: "" });
@@ -50,6 +55,24 @@ test("在跑的排在归档前面：多数时候找的是现在能干活的", ()
     { id: "a", name: "Abe", archived: false },
   ];
   assert.deepEqual(filterMentionCandidates(agents, "").map((a) => a.name), ["Abe", "Zed"]);
+});
+
+test("同名候选只留一个：两行一模一样的人只会让人选错", () => {
+  const rows = [
+    { id: "subagent:1", name: "Coder" },
+    { id: "seat:coder", name: "Coder" },
+    { id: "seat:ui", name: "UI" },
+  ];
+  const deduped = dedupeMentionCandidates(rows);
+  assert.deepEqual(deduped.map((row) => row.id), ["subagent:1", "seat:ui"]);
+});
+
+test("去重不区分大小写与首尾空格", () => {
+  const rows = [
+    { id: "a", name: "UI" },
+    { id: "b", name: " ui " },
+  ];
+  assert.equal(dedupeMentionCandidates(rows).length, 1);
 });
 
 test("键盘循环：末尾继续往下回到首项，首项往上回到末尾", () => {

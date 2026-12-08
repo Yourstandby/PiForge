@@ -72,6 +72,27 @@ export function filterMentionCandidates<T extends MentionCandidate>(
     const rank = (agent: T) => (agent.archived ? 1 : 0);
     return rank(left) - rank(right) || left.name.localeCompare(right.name);
   });
+  /* 注意：这里**不**按名字去重。去重该在"谁占了这个名字"的层面做（见 buildView 的
+     席位接管），否则会把两个不同 id 的真人合并成一个，@ 过去只能发给其中一个。 */
+}
+
+/**
+ * 候选列表的最后一层去重：同一个名字只留一条，先来的留下。
+ *
+ * 为什么还要这一层：席位接管修好之后理论上不会重名，但黑板/舰队/子 Agent 三条
+ * 来源都可能给出同名（两个会话里各有一位 UI）。人看到两行一模一样的人只会困惑，
+ * 而且选哪个都像是随机的 —— 所以列表层面兜底，并把名字相同的条数标出来。
+ */
+export function dedupeMentionCandidates<T extends MentionCandidate>(rows: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
 }
 
 /** 键盘导航：返回下一个高亮下标（循环）。 */

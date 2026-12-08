@@ -699,11 +699,16 @@ export function buildView(input: CollabViewInput): CollabView {
    */
   const seats: CollabAgent[] = [];
   if (input.team) {
-    const activeNames = new Set(
-      children.filter((child) => child.state === "active").map((child) => child.name.toLowerCase()),
-    );
+    /**
+     * 席位被同名 Agent 接管的本意：真实派生进场后，那张"等待分配任务"的空卡就该消失。
+     *
+     * 上一版只统计 state === "active" 的：一旦那个子 Agent 跑完归档，占位席位又
+     * 重新出现 —— 界面上于是同时挂着「Coder（已归档）」和一张空白的「Coder」，
+     * 连 @ 候选里也会出现两个 Coder。归档同样代表"这个人已经存在过"，照样接管。
+     */
+    const takenNames = new Set(children.map((child) => child.name.toLowerCase()));
     for (const seat of TEAM_SEATS) {
-      if (activeNames.has(seat.name.toLowerCase())) continue;
+      if (takenNames.has(seat.name.toLowerCase())) continue;
       const id = "seat:" + seat.id;
       seats.push({
         id,

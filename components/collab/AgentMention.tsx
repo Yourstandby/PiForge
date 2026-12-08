@@ -17,6 +17,7 @@ import { useMemo } from "react";
 
 import type { CollabAgent } from "@/lib/collab/model";
 import {
+  dedupeMentionCandidates,
   filterMentionCandidates as filterCandidates,
   mentionQueryAt,
   moveMentionCursor,
@@ -36,14 +37,18 @@ export function filterMentionCandidates(
   query: string,
 ): CollabAgent[] {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  return filterCandidates(
+  const rows = filterCandidates(
     agents.map((agent) => ({
       id: agent.id,
       name: agent.name,
       archived: agent.state === "archived",
     })),
     query,
-  ).map((row) => byId.get(row.id)!);
+  );
+  /* 同名兜底去重：席位接管修好之后理论上不该重名，但子 Agent / 舰队 / 黑板三条
+     来源都可能给出同名的两个人（两个会话各有一位 UI）。人看到两行一样的人只会
+     困惑，选哪个都像随机，所以列表层面只留第一个。 */
+  return dedupeMentionCandidates(rows).map((row) => byId.get(row.id)!);
 }
 
 export function AgentMentionPicker({
