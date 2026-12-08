@@ -26,8 +26,12 @@ import {
   BOARD_MAX_ATTACHMENTS,
   BOARD_MAX_AUTHOR_ID_CHARS,
   BOARD_MAX_AUTHOR_NAME_CHARS,
+  BOARD_DEFAULT_LEASE_MS,
   BOARD_MAX_ENTRIES,
+  BOARD_MAX_LEASE_FILES,
+  BOARD_MAX_LEASE_MS,
   BOARD_MAX_PAGE,
+  BOARD_MIN_LEASE_MS,
   BOARD_MAX_REF_CHARS,
   BOARD_MAX_REFS,
   BOARD_MAX_TEXT_CHARS,
@@ -38,10 +42,12 @@ import {
   type BoardAttachment,
   type BoardAuthor,
   type BoardEntry,
+  type BoardLease,
   type BoardKind,
   type BoardPage,
   type BoardQuery,
 } from "../contract/domains/board.ts";
+import { claimTtl, foldLeases, leaseConflicts, readLease } from "../lib/collab/lease.ts";
 
 export class BoardError extends Error {
   constructor(message: string) {
@@ -63,6 +69,16 @@ export interface BoardPostInput {
   attachments?: unknown;
   /** 派活明细：谁做什么。缺省不带 —— 叙事记录不需要它。 */
   assign?: unknown;
+  /**
+   * 文件租约：只挂在 kind="claim" 上。写入口会拿它和当前占用表比对，
+   * 冲突直接抛 BoardError —— 让冲突在**写之前**暴露，而不是合并时爆炸。
+   */
+  lease?: unknown;
+  /**
+   * 显式抢锁：目标文件当前处于 stalled（租约过期）时才允许接手。
+   * 不带它 = 拒绝；带了但没人 stalled = 也拒绝（防止把"抢"当常规手段）。
+   */
+  steal?: unknown;
 }
 
 export type BoardListener = (entry: BoardEntry) => void;
@@ -210,6 +226,60 @@ function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
   return items;
 }
 
+/**
+ * 租约校验：写入口的唯一闸门。
+ *
+ * 刻意严格（与 assign 同一条理由：半截租约比没有租约更糟 —— 读者会以为
+ * 这几个文件有人管）。但有一处**只放宽不报错**：ttl 非法时落缺省而不是
+ * 拒绝，因为租约是基础设施，不该让一次参数手误把整条投稿打回。
+ *
+ * holderId 强制等于 author.id：租约不可转让，也不许替别人占文件。
+ */
+function sanitizeLease(
+  raw: unknown,
+  holder: BoardAuthor,
+  kind: BoardKind,
+  now: number,
+  steal: boolean,
+): BoardLease | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) throw new BoardError("lease must be an object");
+  if (kind !== "claim") {
+    throw new BoardError('lease is only allowed on kind="claim" records');
+  }
+  const files = Array.isArray(raw.files)
+    ? raw.files
+        .filter((file): file is string => typeof file === "string")
+        .map((file) => file.trim())
+        .filter(Boolean)
+    : [];
+  if (files.length === 0) throw new BoardError("lease.files is required and must not be empty");
+  if (files.length > BOARD_MAX_LEASE_FILES) {
+    throw new BoardError("lease.files must be at most " + BOARD_MAX_LEASE_FILES + " items");
+  }
+  for (const file of files) {
+    /* 租约是路径级的：绝对路径 / 跳出仓库 / 目录通配都没有可判定的意义。 */
+    if (file.includes("..")) throw new BoardError("lease.files must stay inside the workspace");
+    if (/^[/\\]|^[A-Za-z]:/.test(file)) throw new BoardError("lease.files must be relative paths");
+    if (file.length > BOARD_MAX_REF_CHARS) {
+      throw new BoardError("lease.files entries must be at most " + BOARD_MAX_REF_CHARS + " characters");
+    }
+  }
+  const state = raw.state === "released" ? "released" : "held";
+  const ttl = claimTtl(raw.ttl, BOARD_MIN_LEASE_MS, BOARD_MAX_LEASE_MS, BOARD_DEFAULT_LEASE_MS);
+  return {
+    files,
+    holderId: holder.id,
+    holderName: holder.name,
+    /* 发号之后才知道自己的 seq：post 里补上，不在这里猜。 */
+    acquiredSeq: 0,
+    acquiredAt: now,
+    expiresAt: now + ttl,
+    state,
+    ...(steal ? { steal: true as const } : {}),
+  };
+}
+
 function sanitizeKind(raw: unknown): BoardKind {
   const kind = String(raw);
   if (!(BOARD_KINDS as readonly string[]).includes(kind)) {
@@ -276,6 +346,8 @@ function parseLine(line: string): BoardEntry | null {
     /* 附件必须一起回放：漏了它，Host 一重启缩略图就消失、模型读板也拿不到路径，
        看起来就是"图存了，但谁都不认"。 */
     const attachments = readAttachments(parsed.attachments);
+    /* 租约必须回放：漏了它，Host 一重启文件锁全部消失，冲突判定退化成空。 */
+    const lease = readLease(parsed.lease);
     return {
       seq,
       at: typeof parsed.at === "number" ? parsed.at : 0,
@@ -291,6 +363,7 @@ function parseLine(line: string): BoardEntry | null {
       ...(refs && refs.length > 0 ? { refs } : {}),
       ...(attachments ? { attachments } : {}),
       ...(assign ? { assign } : {}),
+      ...(lease ? { lease } : {}),
     };
   } catch {
     // 半截写入 / 被外部改坏的单行：跳过，不能连累整块黑板。
@@ -343,9 +416,33 @@ export class CollabBoard {
     const refs = sanitizeRefs(input.refs);
     const attachments = sanitizeAttachments(input.attachments);
     const assign = sanitizeAssign(input.assign);
+    /**
+     * 租约冲突：**在发号之前**拒绝，所以失败不烧 seq。
+     *
+     * 折叠只看内存里现有的记录（环形缓冲最近 500 条就够：更早的租约必然已过期，
+     * 过期会转 stalled，而 stalled 同样会被判定出来 —— 见 lib/collab/lease.ts）。
+     */
+    const now = Date.now();
+    const steal = input.steal === true;
+    const lease = sanitizeLease(input.lease, author, kind, now, steal);
+    if (lease && lease.state === "held") {
+      const fold = foldLeases(this.entries.slice(this.start), now);
+      const conflicts = leaseConflicts(fold, lease.files, lease.holderId);
+      /* steal 只对 stalled 有效：占用中的文件，抢锁也拒（否则红线形同虚设）。 */
+      const blocking = steal ? conflicts.filter((item) => !item.stalled) : conflicts;
+      if (blocking.length > 0) {
+        const detail = blocking
+          .map((item) => {
+            const state = item.stalled ? "已过期，可显式 steal" : "占用中";
+            return item.path + " ← " + item.holderName + "（" + state + "）";
+          })
+          .join("；");
+        throw new BoardError((steal ? "steal rejected: " : "lease conflict: ") + detail);
+      }
+    }
     const entry: BoardEntry = {
       seq: this.nextSeq++,
-      at: Date.now(),
+      at: now,
       author,
       kind,
       text,
@@ -354,6 +451,8 @@ export class CollabBoard {
       refs,
       ...(attachments ? { attachments } : {}),
       ...(assign ? { assign } : {}),
+      /* acquiredSeq 在发号之后才确定：写在自己这条记录上，释放/过期靠它定位。 */
+      ...(lease ? { lease: { ...lease, acquiredSeq: this.nextSeq - 1 } } : {}),
     };
     let line = "";
     try {
