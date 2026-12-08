@@ -10,11 +10,21 @@
 import type { BoardAttachment } from "@contract/domains/board";
 import { isImageFileLike } from "@/lib/composer-files";
 import { encodeImageForModel, imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
+import { ATTACHMENT_DIR } from "@/lib/attachments/plan";
 /* 纯函数单独放一个文件：附件模块依赖 @/ 别名与浏览器 API，测试环境加载不了。 */
 import { base64Bytes } from "./attachment-bytes";
 
-/** 附件目录：跟着项目走，但整目录 gitignore 掉，不污染工作树。 */
-const ATTACHMENT_DIR = ".pi/collab-attachments";
+/**
+ * 附件目录与主对话共用同一个常量（`lib/attachments/plan.ts` 的 `.pi/attachments`）。
+ *
+ * 这里原来是各写一份的 `.pi/collab-attachments`。两份目录都不进工作树，差别看着
+ * 只有一行 —— 但在按目录做策略的机器上（企业 DLP 加密、目录白名单、备份与审计
+ * 范围）差别是致命的：主对话贴图正常，协作栏贴进来的图落盘即被加密，再读回来
+ * 是密文，于是「图一直在盘上，但人和模型打开都是坏的」。同一件事只该有一个目录。
+ *
+ * 压图链路本来就是共用的（processImageFile / encodeImageForModel），所以除目录之外
+ * 协作侧与主对话没有任何处理差异，改这一行即等价。
+ */
 
 /** 附件落地失败的原因：只用来给人看，不参与控制流。 */
 export type AttachmentFailure = { name: string; reason: string };

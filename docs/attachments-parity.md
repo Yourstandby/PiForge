@@ -9,7 +9,7 @@
 | 能力 | 主对话 | 协作对话栏 |
 |---|---|---|
 | 贴图进模型 | base64 → `ImageContent`（Host 侧压缩） | 落盘 → `encodeImageForModel` → `ImageContent` |
-| 贴非图文件 | `resolveFilePlan`：工作区内引用 / ≤12KB 文本内联 / 其余落盘 `.pi/attachments/` | 一律落盘 `.pi/collab-attachments/` + 「用 read 工具读」 |
+| 贴非图文件 | `resolveFilePlan`：工作区内引用 / ≤12KB 文本内联 / 其余落盘 `.pi/attachments/` | 一律落盘 `.pi/attachments/`（与主对话同目录）+ 「用 read 工具读」 |
 | 对话流里显示图片 | `contentImages(message.content)` 从 image block 抠，拼 data URL | 记录挂路径，`attachmentHref()` 走 `/api/files` |
 | 点开大图 | `ImageLightbox` | 同一个组件 |
 | 历史里文件附件可见 | ✗ 只有提示词里一段文字 | ✓ `▤ 文件名`，可点开 |

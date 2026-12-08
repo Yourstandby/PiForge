@@ -123,7 +123,7 @@ test("post 带上附件：路径进记录、也进读板回显（否则派发时
     const board = getCollabBoard(env.root, "main");
     const scope = resolveBoardScope("main");
     const attachments = [
-      { kind: "image", path: ".pi/collab-attachments/x-image.jpg", name: "x.jpg", size: 2048 },
+      { kind: "image", path: ".pi/attachments/x-image.jpg", name: "x.jpg", size: 2048 },
     ];
     const posted = await runBoardAction(board, scope, "main", {
       action: "post",
@@ -132,7 +132,7 @@ test("post 带上附件：路径进记录、也进读板回显（否则派发时
       attachments,
     });
     assert.deepEqual(posted.details.entries[0]?.attachments, attachments);
-    assert.match(posted.text, /\[附件 \.pi\/collab-attachments\/x-image\.jpg\]/);
+    assert.match(posted.text, /\[附件 \.pi\/attachments\/x-image\.jpg\]/);
     const read = await runBoardAction(board, scope, "main", { action: "read", since: 0 });
     assert.deepEqual(read.details.entries[0]?.attachments, attachments);
   } finally {

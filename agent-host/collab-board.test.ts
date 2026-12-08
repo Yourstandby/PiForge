@@ -302,12 +302,12 @@ test("附件：落盘后能原样读回，重放（Host 重启）不丢路径", 
       kind: "note",
       text: "看看这张图",
       attachments: [
-        { kind: "image", path: ".pi/collab-attachments/a-image.jpg", name: "a.jpg", size: 1234 },
-        { kind: "file", path: ".pi/collab-attachments/b.log", name: "b.log" },
+        { kind: "image", path: ".pi/attachments/a-image.jpg", name: "a.jpg", size: 1234 },
+        { kind: "file", path: ".pi/attachments/b.log", name: "b.log" },
       ],
     });
     assert.equal(entry.attachments?.length, 2);
-    assert.equal(entry.attachments?.[0]?.path, ".pi/collab-attachments/a-image.jpg");
+    assert.equal(entry.attachments?.[0]?.path, ".pi/attachments/a-image.jpg");
     /* 关键回归：parseLine 以前整段漏了 attachments，重启后模型拿到的记录里就没有路径。 */
     resetCollabBoardsForTest();
     const replayed = getCollabBoard("/tmp/agent", "session-attach").read({ since: 0 }).entries[0];

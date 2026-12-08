@@ -96,8 +96,8 @@ test("图随消息送达时说「已直接给出、不必 read」，说不清就
   const withImages: BoardEntry = {
     ...entry,
     attachments: [
-      { kind: "image", path: ".pi/collab-attachments/a.jpg", name: "a.jpg", size: 1 },
-      { kind: "image", path: ".pi/collab-attachments/b.jpg", name: "b.jpg", size: 1 },
+      { kind: "image", path: ".pi/attachments/a.jpg", name: "a.jpg", size: 1 },
+      { kind: "image", path: ".pi/attachments/b.jpg", name: "b.jpg", size: 1 },
     ],
   };
   const delivered = buildDispatchMessage(withImages, 2);

@@ -105,6 +105,61 @@ function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
   return item.kind === "board" && item.boardKind === "question" && item.text.trim() === question.trim();
 }
 
+/**
+ * 附件条：贴在消息里的图必须以缩略图出现，不能只剩一行文件名 —— 人回头翻记录
+ * 认不出当时贴的是哪张。
+ *
+ * 单独抽成组件是因为它不该跟「正文形状」绑定：note / record / artifact / 人审提问
+ * 各有一条自己的渲染分支，附件若只挂在某一个分支里，其余分支就整组吞掉图片
+ * （左栏流水踩过同一个坑，右栏这里也漏了）。形状分支只管正文，附件条挂在所有分支外面。
+ */
+function RecordAttachments({
+  item,
+  cwd,
+  onPreviewImages,
+}: {
+  item: CollabStreamItem;
+  cwd?: string | null;
+  onPreviewImages?: (images: readonly { src: string; name: string }[], index: number) => void;
+}) {
+  const { t } = useI18n();
+  const files = item.attachments ?? [];
+  if (files.length === 0) return null;
+  /* 本条记录里的全部图片：查看器要能在这组里 ← → 翻。 */
+  const images = files.filter((row) => row.kind === "image");
+  return (
+    /* 图片走 /api/files 读原文件（附件目录不在 public 下），点击开大图。 */
+    <div className="record-attachments">
+      {files.map((file) => {
+        /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
+        const href = attachmentHref(cwd, file.path);
+        return file.kind === "image" ? (
+          <button
+            key={file.path}
+            type="button"
+            className="record-attach-thumb"
+            onClick={() =>
+              onPreviewImages?.(
+                images.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
+                images.findIndex((row) => row.path === file.path),
+              )
+            }
+            title={file.name}
+            aria-label={t("collab.composer.previewAttachment")}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={href} alt={file.name} loading="lazy" />
+          </button>
+        ) : (
+          <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
+            ▤ {file.name}
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
 function Block({
   item,
   cwd,
@@ -189,10 +244,13 @@ function Block({
   const approval = kind === "question" && cwd ? /^(\S+) 等你批/.exec(item.text) : null;
   if (approval) {
     return (
-      <div className="note" data-tone="blocked">
-        <p className="msg-text">{item.text}</p>
-        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
-      </div>
+      <>
+        <div className="note" data-tone="blocked">
+          <p className="msg-text">{item.text}</p>
+          <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
   /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
@@ -213,21 +271,24 @@ function Block({
     const lang = (file.split(".").pop() ?? "txt").toUpperCase();
     const lines = item.text.split("\n");
     return (
-      <div className="code">
-        <div className="code-head">
-          <span className="code-file">{file}</span>
-          <span className="code-lang">{lang}</span>
+      <>
+        <div className="code">
+          <div className="code-head">
+            <span className="code-file">{file}</span>
+            <span className="code-lang">{lang}</span>
+          </div>
+          <pre className="code-body">
+            {lines.map((line, index) => (
+              <span className="cl" key={index}>
+                <span className="ln">{index + 1}</span>
+                <span className="sign"> </span>
+                <span className="src">{line}</span>
+              </span>
+            ))}
+          </pre>
         </div>
-        <pre className="code-body">
-          {lines.map((line, index) => (
-            <span className="cl" key={index}>
-              <span className="ln">{index + 1}</span>
-              <span className="sign"> </span>
-              <span className="src">{line}</span>
-            </span>
-          ))}
-        </pre>
-      </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
@@ -237,19 +298,27 @@ function Block({
        代码块、折叠渐隐）。之前这里是把原文塞进 <p class="msg-text"> 再 pre-wrap ——
        模型的换行被当成段落，段距=行距，编号藏在标点里，四百字就是一面字墙。
        颜色仍由 .note 继承（data-tone 只决定边框与文字色）。 */
+    /* 附件条挂在形状分支外面：贴图 + 一句话（note）是最常见的发图方式，
+       以前这条分支直接 return，图整组被吞，看着像没贴上。 */
     return (
-      <div className="note" data-tone={tone}>
-        <MarkdownView text={item.text} />
-      </div>
+      <>
+        <div className="note" data-tone={tone}>
+          <MarkdownView text={item.text} />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
   if (shape === "record") {
     return (
-      <div className="record">
-        <span className="record-kind">{t(KIND_KEY[kind])}</span>
-        <span className="record-text">{item.text}</span>
-      </div>
+      <>
+        <div className="record">
+          <span className="record-kind">{t(KIND_KEY[kind])}</span>
+          <span className="record-text">{item.text}</span>
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
@@ -272,41 +341,7 @@ function Block({
           ))}
         </ul>
       )}
-      {item.attachments && item.attachments.length > 0 && (
-        /* 贴进对话的图必须以缩略图出现在正文上方：只留一行文件名的话，
-           人回头翻记录根本无法确认自己当时贴的是哪张。
-           图片走 /api/files 读原文件（附件目录不在 public 下），点击开大图。 */
-        <div className="record-attachments">
-          {item.attachments.map((file) => {
-            /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
-            const href = attachmentHref(cwd, file.path);
-            /* 本条记录里的全部图片：查看器要能在这组里 ← → 翻。 */
-            const imageFiles = (item.attachments ?? []).filter((row) => row.kind === "image");
-            return file.kind === "image" ? (
-              <button
-                key={file.path}
-                type="button"
-                className="record-attach-thumb"
-                onClick={() =>
-                  onPreviewImages?.(
-                    imageFiles.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
-                    imageFiles.findIndex((row) => row.path === file.path),
-                  )
-                }
-                title={file.name}
-                aria-label={t("collab.composer.previewAttachment")}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={href} alt={file.name} loading="lazy" />
-              </button>
-            ) : (
-              <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
-                ▤ {file.name}
-              </a>
-            );
-          })}
-        </div>
-      )}
+      <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       {refs.length > 0 && (
         /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
            既扫不出来也点不动。只留文件名，完整路径放 title，多出来的折成 +N。 */
@@ -408,7 +443,8 @@ export function TaskThread({
   const [kind, setKind] = useState<BoardKind>("note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
-   * 发送那一刻才写进 .pi/collab-attachments —— 粘了不发不该在磁盘上留东西。
+   * 发送那一刻才落盘（与主对话同一目录 .pi/attachments，见 lib/collab/attachment.ts）
+   * —— 粘了不发不该在磁盘上留东西。
    */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);

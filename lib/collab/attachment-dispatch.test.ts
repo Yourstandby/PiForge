@@ -14,11 +14,11 @@ const base: BoardEntry = {
 test("附件路径随派发消息带给 Agent（不内联内容）", () => {
   const message = buildDispatchMessage({
     ...base,
-    attachments: [{ kind: "image", path: ".pi/collab-attachments/a.png", name: "a.png", size: 10 }],
+    attachments: [{ kind: "image", path: ".pi/attachments/a.png", name: "a.png", size: 10 }],
   });
   assert.match(message, /附件 1 个/);
   assert.match(message, /必须先 read/);
-  assert.match(message, /\.pi\/collab-attachments\/a\.png/);
+  assert.match(message, /\.pi\/attachments\/a\.png/);
 });
 
 test("没有附件时不写空的附件段", () => {
