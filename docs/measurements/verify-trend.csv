@@ -15,3 +15,4 @@ timestamp,profile,ok,total_ms,steps
 2026-11-29T02:17:35.267Z,full,1,226800,node-env=337|lint=49344|typecheck=7072|sdk-imports=401|test=90624|test-processes=33638|agent-host=15099|smoke-agent-host=30285
 2026-12-03T00:47:59.122Z,ci,1,107905,node-env=187|agents-budget=222|fabric-budget=234|lint=27524|typecheck=3823|sdk-imports=228|test=54156|test-processes=21531
 2026-12-03T00:52:13.878Z,ci,1,98139,node-env=158|agents-budget=279|fabric-budget=172|lint=19756|typecheck=3314|sdk-imports=232|test=50826|test-processes=23402
+2026-12-08T06:15:05.852Z,ci,0,309499,node-env=368|agents-budget=434|fabric-budget=617|lint=94620|typecheck=11352|sdk-imports=1275|test=200833
