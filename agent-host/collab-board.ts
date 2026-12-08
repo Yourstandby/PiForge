@@ -47,6 +47,7 @@ import {
   type BoardPage,
   type BoardQuery,
 } from "../contract/domains/board.ts";
+import { checkAssignContract, describeViolations } from "../lib/collab/contract.ts";
 import { claimTtl, foldLeases, leaseConflicts, readLease } from "../lib/collab/lease.ts";
 
 export class BoardError extends Error {
@@ -195,6 +196,19 @@ function sanitizeAttachments(raw: unknown): BoardAttachment[] | undefined {
   return out;
 }
 
+/**
+ * 派活契约的写入口校验。
+ *
+ * 与 sanitizeAssign 分工：那个只管「字段形状对不对」，这里管「几条分工之间
+ * 自相矛盾吗」。合并成一条会让错误信息含糊（「assign 不合法」到底是哪一种），
+ * 而且形状校验必须逐条做，契约校验必须整体看 —— 两种遍历不该挤在一个循环里。
+ */
+function assertAssignContract(assign: BoardAssignment[]): void {
+  const violations = checkAssignContract(assign);
+  if (violations.length === 0) return;
+  throw new BoardError("assign contract violation: " + describeViolations(violations));
+}
+
 function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) throw new BoardError("assign must be an array");
@@ -223,6 +237,8 @@ function sanitizeAssign(raw: unknown): BoardAssignment[] | undefined {
       : [];
     return { seat, task, ...(files.length > 0 ? { files } : {}) } satisfies BoardAssignment;
   });
+  /* 形状都对了才看契约：免得一条畸形记录把真正的冲突挤掉。 */
+  assertAssignContract(items);
   return items;
 }
 
