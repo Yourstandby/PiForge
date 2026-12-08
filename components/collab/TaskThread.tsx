@@ -22,6 +22,7 @@ import {
   visibleRefs,
   type CollabAgent,
   type CollabStreamItem,
+  type CollabTriageSignal,
   type StreamGroup,
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
@@ -373,6 +374,8 @@ export function TaskThread({
   title,
   summary,
   pending,
+  /** 视图模型：只要它的 triage（租约过期 / 未验交付）两个信号，别的都从别的 prop 来。 */
+  triage = [],
   selectedId,
   blockedAuthors,
   onPick,
@@ -418,6 +421,8 @@ export function TaskThread({
   title?: string;
   summary?: string;
   pending?: readonly PendingRecruitRow[];
+  /** 等人做决定的两类信号（租约过期 / 未验交付）：triage 条上各占一行。 */
+  triage?: readonly CollabTriageSignal[];
   /**
    * 还挂在板上的那个提问 + 抠出来的候选答案：命中它的那一行下面长出选项框。
    * 传空就是不问人（板上一片安静）。
@@ -652,6 +657,11 @@ export function TaskThread({
    */
   const openQuestion =
     decision && allItems.some((item) => isOpenQuestion(item, decision.question)) ? decision.question : null;
+  /*
+   * 等人做决定的两类信号由模型层算好（buildView.triage）：租约过期与未验交付。
+   * 组件不再自己折叠一遍 —— 那会变成第二份真相，和徽标显示的对不上。
+   */
+  const triageSignals = triage;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
@@ -952,6 +962,7 @@ export function TaskThread({
       <TriageBar
         pending={waitingPending}
         question={openQuestion}
+        signals={triageSignals}
         notice={notice ?? null}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}

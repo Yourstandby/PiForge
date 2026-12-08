@@ -13,6 +13,22 @@
  */
 import { useI18n } from "../I18nProvider";
 
+/**
+ * 第三类信号：黑板上的「需要人做决定」的两件事。
+ *
+ * 为什么单独一条而不是并进 pending / question：
+ *   - stalled 是**租约过期**（会话崩了、文件占着没人放），处理动作是「接手或等人回来」；
+ *   - unverified 是**交付了但没验**，处理动作是「补跑校验或找另一个席位复核」。
+ * 两者都与「批准谁加入」节奏不同，混进同一行会让人不知道先做哪个。
+ */
+export interface TriageSignal {
+  /** 机器码：决定图标与文案，也是测试的断言点。 */
+  code: "stalled" | "unverified";
+  count: number;
+  /** 明细（文件名 / 交付标题），一行截断显示。 */
+  detail?: string;
+}
+
 /** 待批准席位的最小形状：只用到名字，不需要整个 PendingRecruitRow。 */
 export interface TriagePending {
   id: string;
@@ -24,6 +40,7 @@ export function TriageBar({
   pending = [],
   denyReason,
   question,
+  signals = [],
   notice,
   noticeAction,
   onScrollToPending,
@@ -34,6 +51,8 @@ export function TriageBar({
   denyReason?: string | undefined;
   /** 还挂在板上的提问原文；空 = 没有人在等我回话。 */
   question?: string | null;
+  /** 租约过期 / 未验交付：等着人做决定的那两类（零信号时整条不渲染）。 */
+  signals?: readonly TriageSignal[];
   /** 派发失败 / 卡住的提示。 */
   notice?: string | null;
   /** 失败时的下一步按钮。 */
@@ -45,11 +64,12 @@ export function TriageBar({
 
   const waiting = pending.filter((row) => !row.decision);
   const pendingCount = waiting.length;
+  const activeSignals = signals.filter((signal) => signal.count > 0);
   const hasQuestion = typeof question === "string" && question.trim().length > 0;
   const hasNotice = typeof notice === "string" && notice.trim().length > 0;
 
   /* 零信号：整条不渲染。空白的「0 件事在等你」比没有这条更吵。 */
-  if (pendingCount === 0 && !hasQuestion && !hasNotice) return null;
+  if (pendingCount === 0 && !hasQuestion && !hasNotice && activeSignals.length === 0) return null;
 
   const names = waiting
     .map((row) => row.name.trim())
@@ -94,6 +114,23 @@ export function TriageBar({
             </span>
           </div>
         )}
+
+        {activeSignals.map((signal) => (
+          <div className="triage-row" data-kind={signal.code} key={signal.code}>
+            <span className="triage-dot" aria-hidden="true" />
+            <span className="triage-label">
+              {signal.code === "stalled"
+                ? t("collab.triage.stalled")
+                : t("collab.triage.unverified")}
+            </span>
+            <span className="triage-count">{signal.count}</span>
+            {signal.detail && (
+              <span className="triage-detail" title={signal.detail}>
+                {signal.detail}
+              </span>
+            )}
+          </div>
+        ))}
 
         {hasNotice && (
           <div className="triage-row" data-kind="notice">

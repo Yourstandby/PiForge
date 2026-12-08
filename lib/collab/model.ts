@@ -12,7 +12,8 @@ import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
-import { describeEvidence, verifyTone } from "./evidence.ts";
+import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
+import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 
@@ -257,6 +258,18 @@ export interface CollabStats {
   failedTools: number;
 }
 
+/**
+ * 一条「等人做决定」的信号（渲染层决定文案，模型层只给机器码）。
+ *
+ * 只收两类**必须人处理**的：租约过期（文件占着没人放）与未验交付。
+ * 其余（子 Agent 在跑、提问没答）已经有各自的卡片，不在这里重复。
+ */
+export interface CollabTriageSignal {
+  code: "stalled" | "unverified";
+  count: number;
+  detail?: string;
+}
+
 export interface CollabView {
   /** DFS 序：主 Agent 在前，子级按启动时间排；渲染顺序即数组顺序。 */
   agents: CollabAgent[];
@@ -270,6 +283,8 @@ export interface CollabView {
   tasks: CollabTask[];
   /** 按 agentId 分组的授权面。 */
   caps: Record<string, CollabCap[]>;
+  /** 等人做决定的两类信号（租约过期 / 未验交付）；空数组 = 没有。 */
+  triage: CollabTriageSignal[];
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -680,6 +695,36 @@ export interface CollabViewInput {
   } | null;
 }
 
+/**
+ * 从黑板折叠「等人做决定」的信号。
+ *
+ * 为什么放在模型层而不是组件里：这两条判定（租约过期、收口没验过）已经有单测，
+ * 让组件再算一遍就是第二份真相，迟早和徽标显示的不一致。
+ */
+export function triageSignals(entries: readonly BoardEntry[], now: number): CollabTriageSignal[] {
+  const out: CollabTriageSignal[] = [];
+  const stalled = foldLeases(entries, now).stalled;
+  if (stalled.size > 0) {
+    const files = [...stalled.keys()].sort();
+    const holders = [...new Set([...stalled.values()].map((lease) => lease.holderName))];
+    out.push({
+      code: "stalled",
+      count: stalled.size,
+      detail: files.slice(0, 3).join(", ") + (files.length > 3 ? " +" + (files.length - 3) : "") +
+        " ← " + holders.slice(0, 3).join("、"),
+    });
+  }
+  const unverified = unverifiedArtifacts(entries);
+  if (unverified.length > 0) {
+    out.push({
+      code: "unverified",
+      count: unverified.length,
+      detail: unverified.slice(0, 2).map((entry) => entry.summary?.trim() || entry.text.trim().slice(0, 24)).join(" · "),
+    });
+  }
+  return out;
+}
+
 export function buildView(input: CollabViewInput): CollabView {
   const { sessionId } = input;
   const children: CollabAgent[] = [];
@@ -1031,6 +1076,7 @@ export function buildView(input: CollabViewInput): CollabView {
     groups: groupStream(visible),
     handoffs,
     gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    triage: triageSignals(input.board, input.now),
     stats: {
       files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
       openQuestions,

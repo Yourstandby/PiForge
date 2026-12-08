@@ -652,6 +652,7 @@ function SurfaceLive({
             cwd={cwd}
             sessionId={sessionId}
             groups={view.groups}
+            triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}
             onPost={send}
