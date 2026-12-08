@@ -41,10 +41,24 @@ interface DisplayBlock {
 /** Lines kept per block in the DOM; older output stays in the server buffer. */
 const MAX_RENDER_LINES = 400;
 
+/**
+ * Last `maxLines` lines of `text`.
+ *
+ * Counts newlines backwards instead of `split("\n")`: a 4 MB shell buffer is
+ * ~37k lines, and splitting it allocated 37k strings on every render just to
+ * throw all but 400 away (§perf: scripts/perf-hotpaths.mjs).
+ */
 function tailLines(text: string, maxLines: number): { text: string; clipped: boolean } {
-  const lines = text.split("\n");
-  if (lines.length <= maxLines) return { text, clipped: false };
-  return { text: lines.slice(lines.length - maxLines).join("\n"), clipped: true };
+  let index = text.length;
+  let segments = 1;
+  while (segments <= maxLines) {
+    const newline = index === 0 ? -1 : text.lastIndexOf("\n", index - 1);
+    if (newline === -1) return { text, clipped: false };
+    if (segments === maxLines) return { text: text.slice(newline + 1), clipped: true };
+    segments += 1;
+    index = newline;
+  }
+  return { text, clipped: false };
 }
 
 const STATUS_COLOR: Record<TerminalBlockStatus, string> = {
@@ -78,7 +92,12 @@ const AnsiText = memo(function AnsiText({ text }: { text: string }) {
 
 const BlockView = memo(function BlockView({ block }: { block: DisplayBlock }) {
   const { t } = useI18n();
-  const { text, clipped } = tailLines(block.text, MAX_RENDER_LINES);
+  // Memoised: the panel re-renders on every poll, the tail only changes when the
+  // buffer does.
+  const { text, clipped } = useMemo(
+    () => tailLines(block.text, MAX_RENDER_LINES),
+    [block.text],
+  );
   const prompt = block.kind === "shell" ? "$" : "▸";
   return (
     <div className="border-b border-dashed border-[#ECEEF3] px-2.5 py-1.5 last:border-b-0">
