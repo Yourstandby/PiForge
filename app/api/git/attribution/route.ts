@@ -1,8 +1,10 @@
 import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
 import { authorizeHostPath, hostFileAccessError } from "../../../../lib/host-files.ts";
+import path from "node:path";
 import { GitStatusError, readGitSnapshot } from "../../../../lib/git-status.ts";
 import { buildRepoAttribution, recentSessionsInRepo } from "../../../../agent-host/session-attribution-io.ts";
+import { toRepoRelative } from "../../../../agent-host/session-attribution.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -33,19 +35,29 @@ export async function GET(req: Request) {
     if (!snapshot.repoRoot) {
       return NextResponse.json({ repoRoot: null, paths: [], summary: null, notGitRepo: true });
     }
-    const changed = snapshot.files.map((file) => file.path);
+    const repoRoot = snapshot.repoRoot;
+    const toRepo = (p: string) => toRepoRelative(repoRoot, path.resolve(cwd, p)) ?? p;
+    const toCwd = (p: string) => {
+      const relative = path.relative(cwd, path.join(repoRoot, p)).replace(/\\/g, "/");
+      return relative || p;
+    };
+    const changed = snapshot.files.map((file) => toRepo(file.path));
     const others = recentSessionsInRepo({ repoRoot: snapshot.repoRoot }).map((session) => ({
       sessionId: session.sessionId,
       name: session.sessionId.slice(0, 8),
     }));
     const attribution = await buildRepoAttribution({
-      repoRoot: snapshot.repoRoot,
+      repoRoot,
       cwd,
       sessionId: sessionId ?? "",
       changed,
       others,
     });
-    return NextResponse.json(attribution);
+    // 文件树的 key 是 cwd 相对的（与 /api/git/status 一致），这里换回去。
+    return NextResponse.json({
+      ...attribution,
+      paths: attribution.paths.map((entry) => ({ ...entry, path: toCwd(entry.path) })),
+    });
   } catch (error) {
     if (error instanceof GitStatusError && error.code === "NOT_GIT_REPOSITORY") {
       return NextResponse.json({ repoRoot: null, paths: [], summary: null, notGitRepo: true });

@@ -18,6 +18,7 @@ import path from "node:path";
 
 import { getSessionsDir } from "./agent-dir.ts";
 import { readCheckpointStore } from "../lib/session-checkpoints.ts";
+import { parsePorcelainZ } from "../lib/git-status.ts";
 import {
   attributeChanges,
   summarizeAttribution,
@@ -302,6 +303,20 @@ export async function collectSessionAccount(input: {
   });
   const baseline = await baselinePreexistingRepoPaths({ repoRoot: input.repoRoot, sessionId: input.sessionId });
   return { account: { name: input.name, kind: input.kind, claimed }, baseline };
+}
+
+/** 仓库根目录；不是 git 仓库时返回 null。 */
+export async function repoRootFor(cwd: string): Promise<string | null> {
+  const result = await git(["rev-parse", "--show-toplevel"], cwd);
+  const root = result.stdout.trim();
+  return result.code === 0 && root ? root : null;
+}
+
+/** 工作区当前变化的仓库相对路径（一次 git status，不经过 UI 的 worker）。 */
+export async function changedPathsInRepo(repoRoot: string): Promise<string[]> {
+  const result = await git(["status", "--porcelain=v1", "-z"], repoRoot);
+  if (result.code !== 0) return [];
+  return parsePorcelainZ(result.stdout).map((entry) => entry.path);
 }
 
 export interface RepoSession {
