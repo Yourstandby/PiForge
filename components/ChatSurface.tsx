@@ -81,6 +81,14 @@ function lastAssistantText(messages: AgentMessage[]): string | undefined {
 
 interface Props {
   session: SessionInfo | null;
+  /**
+   * 协作模式：中间栏与右侧任务流看的是同一批内容，这里只承担**结论**。
+   *
+   * 不是把回答截断成一行 —— 那样"一句话说不清问题时"人就没法读。改成首段可见 +
+   * 展开全文：默认只渲染到第一个空行（或一段合理的字数），想读全就点开，
+   * 全文始终在 DOM 里（Ctrl+F、复制、读屏都拿得到）。
+   */
+  condenseTurns?: boolean;
   newSessionCwd: string | null;
   draft: string;
   modelsRefreshKey?: number;
@@ -210,15 +218,17 @@ const MAX_NAV_TICKS = 9;
 /** 回弹后蓝条落回的位置：第 5 格（0 基下标 4）。 */
 const NAV_WINDOW_CENTER = Math.floor(MAX_NAV_TICKS / 2);
 
-export function ChatSurface(props: Props) {
+export function ChatSurface({ condenseTurns = false, ...props }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
-  return <ChatSession key={reloadKey} {...props} onReload={reload} />;
+  /* 显式透传而不是塞进 ...props：它参与下面那个 useMemo 的依赖，漏了就不重算。 */
+  return <ChatSession key={reloadKey} {...props} condenseTurns={condenseTurns} onReload={reload} />;
 }
 
 function ChatSession({
   session,
   newSessionCwd,
+  condenseTurns = false,
   draft,
   modelsRefreshKey,
   onDraftChange,
@@ -2294,6 +2304,7 @@ function ChatSession({
   const transcriptNode = useMemo(
     () => (
       <Transcript
+        condenseTurns={condenseTurns}
         revealTurn={pendingJump?.turnIndex ?? null}
         precomputedTurns={visibleTurns}
         liveTurn={chat.agentRunning}
@@ -2351,6 +2362,7 @@ function ChatSession({
       handleBranchAt,
       branchSwitchFor,
       handleSwitchBranch,
+      condenseTurns,
     ],
   );
 

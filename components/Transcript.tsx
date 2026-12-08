@@ -2119,6 +2119,7 @@ function AssistantBlocks({
   onBranch,
   onFork,
   forkingEntryId,
+  foldDefault = false,
 }: {
   blocks: TurnBlock[];
   nestedExecutions?: Record<string, NestedExecutionView>;
@@ -2148,6 +2149,8 @@ function AssistantBlocks({
   onBranch?: (entryId: string) => void | Promise<void>;
   onFork?: (entryId: string) => void;
   forkingEntryId?: string | null;
+  /** 协作模式：最终回复默认只显示首段（工具过程、失败、流式输出都不折）。 */
+  foldDefault?: boolean;
 }) {
   const { t } = useI18n();
   if (blocks.length === 0) {
@@ -2279,11 +2282,21 @@ function AssistantBlocks({
             {t("transcript.finalReply")}
           </div>
           <div className="text-[14px] leading-7 text-ink">
-            <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
-              {normalizeMarkdownSource(
-                (blocks[finalTextIndex] as Extract<TurnBlock, { kind: "text" }>).text,
-              )}
-            </ReactMarkdown>
+            <FoldableMarkdown
+              text={(blocks[finalTextIndex] as Extract<TurnBlock, { kind: "text" }>).text}
+              components={markdownComponents}
+              /* 只在"这一轮什么都不缺"时折叠：有工具失败、有未完成调用、
+                 或还在流式输出 —— 都属于必须读全才能判断的情况，不折。 */
+              fold={
+                foldDefault &&
+                !live &&
+                !blocks.some(
+                  (block) =>
+                    block.kind === "tool" &&
+                    (block.result as { isError?: boolean } | undefined)?.isError === true,
+                )
+              }
+            />
           </div>
         </div>
       )}
@@ -2313,6 +2326,68 @@ const LAZY_HYDRATE_DELAY_MS = 80;
  * - 重新靠近：滚动停 80ms 后再水合（拖拽期间不逐帧挂载）。
  * `pin`（正在流式输出的那一轮）永不卸载。
  */
+/**
+ * 折叠阈值：正文里「第一段」之外的字符数超过这个值才值得折。
+ * 低于它的回答（一句话汇报、短结论）折了反而多一次点击。
+ */
+const FOLD_MIN_CHARS = 260;
+
+/** 折叠的边界：第一个空行。整段就是一段时退化成按字数判断。 */
+function firstParagraphOf(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  const blank = trimmed.search(/\n\s*\n/);
+  return blank > 0 ? trimmed.slice(0, blank) : trimmed;
+}
+
+/**
+ * 协作模式下「中间栏只承担结论」的折叠体。
+ *
+ * 为什么不是把回答截成一行：一句话常常说不清问题（这正是当场否决过的方案）。
+ * 所以默认显示**完整的首段**，剩下的折起来；点一下是全量，全文始终在 DOM 里，
+ * Ctrl+F、复制、读屏拿到的都是完整内容 —— 折叠只是视觉上的高度收缩。
+ */
+function FoldableMarkdown({
+  text,
+  components,
+  fold = false,
+}: {
+  text: string;
+  components: Components;
+  /** 是否允许折叠（调用方已经排除了失败/流式这些不该折的情况）。 */
+  fold?: boolean;
+}) {
+  const { t } = useI18n();
+  const head = useMemo(() => firstParagraphOf(text), [text]);
+  const foldable = fold && text.trim().length - head.length >= FOLD_MIN_CHARS;
+  const [open, setOpen] = useState(!foldable);
+  /**
+   * 不折的时候走完整正文；折起来的时候只把**首段**交给 Markdown，
+   * 其余在展开后才渲染 —— 这样长回答不会先在 DOM 里铺开再被 CSS 藏住，
+   * 首屏的解析与高亮开销也跟着降下来。
+   */
+  const source = foldable && !open ? head : text;
+  return (
+    <>
+      <div className="turn-fold-body" data-folded={foldable && !open ? "true" : "false"}>
+        <ReactMarkdown {...MARKDOWN_PLUGINS} components={components}>
+          {normalizeMarkdownSource(source)}
+        </ReactMarkdown>
+      </div>
+      {foldable && (
+        <button
+          type="button"
+          className="turn-fold-toggle"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+        >
+          {open ? t("transcript.foldLess") : t("transcript.foldMore")}
+        </button>
+      )}
+    </>
+  );
+}
+
 function LazyTurnBody({ pin = false, children }: { pin?: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const activeRef = useRef(true);
@@ -2753,6 +2828,8 @@ interface TurnRowProps {
   onRetract?: (entryId: string) => void;
   /** 本条的撤回请求正在路上：按钮转圈并禁用，避免连点。 */
   retracting: boolean;
+  /** 协作模式：回答正文默认只显示首段（用户提问、工具失败、流式输出都不折）。 */
+  foldDefault?: boolean;
 }
 
 function TurnRowImpl({
@@ -2786,6 +2863,7 @@ function TurnRowImpl({
   onSwitchBranch,
   onRetract,
   retracting,
+  foldDefault = false,
 }: TurnRowProps) {
   const { t } = useI18n();
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
@@ -2989,6 +3067,7 @@ function TurnRowImpl({
             onBranch={onBranch}
             onFork={onFork}
             forkingEntryId={forking ? entryId : null}
+            foldDefault={foldDefault}
           />
         </div>
       )}
@@ -3104,6 +3183,7 @@ export function Transcript({
   streamingMessage,
   planCardInComposer,
   planCardsEnabled,
+  condenseTurns = false,
 }: {
   messages: AgentMessage[];
   /** 1:1 with `messages`：React 渲染用的稳定 key（下标会随插入平移，不能当下标用）。 */
@@ -3169,8 +3249,17 @@ export function Transcript({
    * 缺省 true，保持旧行为。
    */
   planCardsEnabled?: boolean;
+  /**
+   * 协作模式：中间栏只承担「结论」，每轮默认只显示到第一个空行，其余折起来。
+   *
+   * 不是截断成一行 —— 一句话说不清问题时人还得能读。折叠只发生在 CSS/渲染边界：
+   * 全文始终在 DOM 里（Ctrl+F、复制、读屏都拿得到），点「展开全文」就是全量。
+   * 失败、阻塞、提问这三类永不折叠（见 CONDENSE_NEVER_FOLD）。
+   */
+  condenseTurns?: boolean;
 }) {
   const { locale, t } = useI18n();
+  /* 协作模式默认折叠：只影响「回答正文」，用户提问、工具失败、流式输出永不折叠。 */
   /** 中文界面用人民币符号，其余用美元。 */
   const currencySymbol = locale.startsWith("zh") ? "¥" : "$";
   const markdownComponents = useMemo(
@@ -3697,6 +3786,7 @@ export function Transcript({
             onFork={onFork}
             forking={Boolean(entryId) && forkingEntryId === entryId}
             busy={busy}
+            foldDefault={condenseTurns}
             onBranch={onBranch}
             branchSwitch={branchSwitch}
             onSwitchBranch={onSwitchBranch}
