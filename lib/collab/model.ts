@@ -13,7 +13,7 @@ import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@c
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
 import { describeEvidence, verifyTone } from "./evidence.ts";
-import { reviewFindings } from "./review.ts";
+import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -104,7 +104,7 @@ export interface CollabStreamItem {
    * 三档而不是两档：none = 改了但没验（假完成的主要来源），ok = 验过且通过，
    * fail = 验过但红了（**真阻塞**，比没验过更该被看见）。判据见 evidence.ts。
    */
-  evidence?: { tone: "none" | "ok" | "fail"; label: string };
+  evidence?: EvidenceBadge;
   /**
    * 这条属于该 Agent 的第几轮。
    *
@@ -316,6 +316,23 @@ export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
  * 这个判断必须只有一份，否则左栏流水和右栏线程里同一条记录会长成两个样子。
  */
 export const NOTE_BLOCK_MAX_CHARS = 60;
+/**
+ * 交证徽标：只在有话说的时候给（见 boardItem 的 evidence 折叠）。
+ *
+ * 三档对应三种下一步：ok = 可以放过；none = 补跑校验或找另一个席位复核；
+ * fail = 先修红再谈交付。文案给中英两版不现实（模型层没有 i18n 上下文），
+ * 所以这里只给稳定机器码 + 极短标签，组件按 tone 决定要显示什么。
+ */
+export type EvidenceTone = "ok" | "fail" | "none";
+
+export interface EvidenceBadge {
+  tone: EvidenceTone;
+  /** 一行摘要（`commit ea506b9 · verify ok×1`）。 */
+  label: string;
+  /** 是否已经被作者之外的人复核过（review:<seat> 锚点）。 */
+  reviewed: boolean;
+}
+
 const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
 
 export type BoardItemShape = "note" | "record" | "text";
@@ -592,8 +609,10 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
     ...(() => {
       const tone = verifyTone(entry);
       const label = describeEvidence(entry);
-      if (tone === "none" && !label) return {};
-      return { evidence: { tone, label } };
+      const reviewed = isReviewed(entry);
+      /* 什么都没发生（普通 note、没锚点）就不挂徽标：噪声不是信息。 */
+      if (tone === "none" && !label && !reviewed) return {};
+      return { evidence: { tone, label, reviewed } };
     })(),
   };
 }

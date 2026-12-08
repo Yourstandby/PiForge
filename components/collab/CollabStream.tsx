@@ -52,6 +52,47 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
   grant: "collab.kind.grant",
 };
 
+/**
+ * 交证徽标（设计稿里没有，按既有 .record-kind 的视觉语言补：小方块 + 一行字）。
+ *
+ * 三档颜色有明确含义，不要合并：
+ *   ok   = 验过且通过（可以放过）
+ *   fail = 验过但红了（**先修红**，比没验过更该被看见）
+ *   none = 交了口但没验（最常见的假完成）
+ * 复核另给一个独立小标记：验过 ≠ 被人看过，两件事混在一起就分不清该叫谁来。
+ */
+function EvidenceBadges({ evidence }: { evidence: CollabStreamItem["evidence"] }) {
+  if (!evidence) return null;
+  const { tone, label, reviewed } = evidence;
+  const toneText = tone === "ok" ? "已验" : tone === "fail" ? "验失败" : "未验";
+  return (
+    <span className="ml-1 inline-flex flex-wrap items-center gap-1 align-middle">
+      <span
+        className="rounded px-1 font-mono text-[10px] leading-4"
+        data-evidence={tone}
+        style={{
+          background: tone === "ok" ? "#ECFDF3" : tone === "fail" ? "#FEF2F2" : "#F7F8FA",
+          color: tone === "ok" ? "#067647" : tone === "fail" ? "#B42318" : "#6B7280",
+        }}
+        title={label || toneText}
+      >
+        {toneText}
+        {label ? " · " + label : ""}
+      </span>
+      {reviewed && (
+        <span
+          className="rounded px-1 font-mono text-[10px] leading-4"
+          data-evidence="reviewed"
+          style={{ background: "#EFF6FF", color: "#1D4ED8" }}
+          title="有作者之外的席位复核过"
+        >
+          已复核
+        </span>
+      )}
+    </span>
+  );
+}
+
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
 /**
@@ -195,6 +236,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
         <div className="record">
           <span className="record-kind">{t(KIND_KEY[kind])}</span>
           <span className="record-text">{item.text}</span>
+          <EvidenceBadges evidence={item.evidence} />
         </div>
         {/* 短记录（claim / task / grant）以前只有一行灰字，贴的图会被吞掉：
             人贴图问"这个怎么改"就是一条 claim，右栏看得见、左栏全丢。
@@ -208,6 +250,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
     <>
       <p className="msg-text">{item.text}</p>
       <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
+      <EvidenceBadges evidence={item.evidence} />
       {visibleRefs(item.refs).length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1">
           {visibleRefs(item.refs).slice(0, 2).map((ref) => (
