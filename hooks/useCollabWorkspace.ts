@@ -402,7 +402,16 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
         now,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, now],
+    /**
+     * now 刻意**不在**依赖里。
+     *
+     * 它在 buildView 里只影响三处与时间有关的判定（进行中调用、租约过期、triage），
+     * 而这三处都自带分钟级容差；把它放进依赖，每秒一次的时间推进就会让
+     * view / groups / caps / gate 整张图重算一遍，消费 view 的子树也全部重渲染。
+     * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
+     */
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

@@ -33,6 +33,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { EvidenceBadges } from "./EvidenceBadges";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
+import { useElapsed } from "./useElapsed";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
   parent: "collab.role.parent",
@@ -124,6 +125,12 @@ function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?
 
 function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }) {
   const { t } = useI18n();
+  /*
+   * 秒表只能挂在组件顶部：hooks 不许在后面那串条件分支里调用
+   * （rules-of-hooks）。这里只判断"是不是运行中的工具行"，
+   * 真正要不要走针交给 useElapsed 自己——不是运行中就立即停表，不挂定时器。
+   */
+  const live = useElapsed(item.at, item.kind === "tool" && item.tone === "running");
   // 思考卡：默认折叠一行「思考过程 · N 段 · tokens · 费用」，点开看推理原文。
   if (item.thought) {
     const { tokens, cost, turn } = item.thought;
@@ -143,8 +150,12 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
     );
   }
   if (item.kind === "tool") {
-    /* 耗时写法与折叠后的组行同一份（formatToolDuration），两处不许各说各的。 */
-    const duration = formatToolDuration(item.durationMs);
+    /*
+     * 运行中的那一行没有 durationMs（派生层不再注入 now，见 toolItem 注释），
+     * 由这一行自己的秒表补上；跑完的行照旧用派生层算好的定值。
+     * 耗时写法与折叠后的组行同一份（formatToolDuration），两处不许各说各的。
+     */
+    const duration = formatToolDuration(item.durationMs ?? live);
     return (
       /* data-tone 给样式层一个语义钩子：失败的工具调用原来和成功同一个灰，
          一次 bash 报错在流水里完全看不出来。字形与左侧竖线按 tone 上色。 */

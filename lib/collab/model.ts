@@ -633,11 +633,19 @@ function lastActivityAt(
   return at;
 }
 
-function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
+/**
+ * 工具行 → 流水项。
+ *
+ * 不收 now：运行中的调用原先用「now」当结束时刻来算耗时，那会让整个 buildView
+ * 依赖 now —— 每秒推进一次 now 就等于每秒重算整张图（agents/stream/caps/gate/...），
+ * 而里面真正需要随秒变化的只有「读到多长时间」这一处。现在运行中的调用不带耗时，
+ * 由渲染层用自己的时钟补（见 CollabStream 的 LiveDuration）。
+ */
+function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
-  /* 正在跑的那条用注入的 now 收尾：派生层不读系统时间，见 CollabViewInput.now 的注释。 */
-  const ended = call.endedAt ?? (call.status === "running" ? now : null);
+  /* 只认真正的结束时刻：运行中的调用不给耗时，渲染层用实时时钟补，派生层于是不必知道 now。 */
+  const ended = call.endedAt;
   return {
     id: `tool:${agent.id}:${call.id}`,
     at: call.startedAt,
@@ -648,7 +656,7 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): 
     text: call.name,
     ...(call.detail ? { detail: call.detail } : {}),
     ...(call.result ? { output: call.result } : {}),
-    ...(ended ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
+    ...(ended !== null ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
     tone,
   };
 }
@@ -767,6 +775,13 @@ export interface CollabViewInput {
    * 正在跑的工具耗时会自己往上长，面板却不知道它变了（没有重渲染），于是卡在
    * 某个随机数上；测试里也没法钉死任何与时间相关的行为。这里要的是函数纯度：
    * 同一份 (数据, now) 永远给出同一个视图，刷新由调用方按秒驱动。
+   */
+  /**
+   * 「现在」的时刻，由调用方注入。
+   *
+   * ⚠️ 它只影响**与时间有关的判定**（进行中调用的时长、租约过期、triage 信号），
+   * 不再参与工具行的耗时计算。原因见 toolItem 的注释：把它塞进流水派生之后，
+   * 每秒推进一次 now 就等于每秒重算整张图，而面板只需要「时长」那一处变。
    */
   now: number;
   /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
@@ -1144,11 +1159,11 @@ export function buildView(input: CollabViewInput): CollabView {
   for (const entry of input.board) stream.push(boardItem(entry, parentId));
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
-  for (const call of parentCalls) stream.push(toolItem(parent, call, input.now));
+  for (const call of parentCalls) stream.push(toolItem(parent, call));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
-    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call, input.now));
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;
