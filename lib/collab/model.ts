@@ -483,10 +483,11 @@ function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
   return "idle";
 }
 
-function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
+function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
-  const ended = call.endedAt ?? (call.status === "running" ? Date.now() : null);
+  /* 正在跑的那条用注入的 now 收尾：派生层不读系统时间，见 CollabViewInput.now 的注释。 */
+  const ended = call.endedAt ?? (call.status === "running" ? now : null);
   return {
     id: `tool:${agent.id}:${call.id}`,
     at: call.startedAt,
@@ -600,6 +601,15 @@ export interface CollabViewInput {
   board: readonly BoardEntry[];
   /** 流里最多留多少条：黑板本身是日志，面板只需要看得见的那一段。 */
   streamLimit?: number;
+  /**
+   * "现在"的时刻，由调用方注入。
+   *
+   * 为什么不让派生层自己调 Date.now()：那样同一份输入两次调用会给出不同结果 ——
+   * 正在跑的工具耗时会自己往上长，面板却不知道它变了（没有重渲染），于是卡在
+   * 某个随机数上；测试里也没法钉死任何与时间相关的行为。这里要的是函数纯度：
+   * 同一份 (数据, now) 永远给出同一个视图，刷新由调用方按秒驱动。
+   */
+  now: number;
   /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
   team?: boolean;
   /**
@@ -838,11 +848,11 @@ export function buildView(input: CollabViewInput): CollabView {
   for (const entry of input.board) stream.push(boardItem(entry, parentId));
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
-  for (const call of parentCalls) stream.push(toolItem(parent, call));
+  for (const call of parentCalls) stream.push(toolItem(parent, call, input.now));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
-    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call, input.now));
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;

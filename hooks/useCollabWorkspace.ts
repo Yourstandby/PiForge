@@ -309,8 +309,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         team: true,
         parentWorking: agentRunning,
         parentActivity,
+        /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
+        now,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, now],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

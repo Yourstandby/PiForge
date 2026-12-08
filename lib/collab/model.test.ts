@@ -22,8 +22,15 @@ function entry(seq: number, kind: BoardEntry["kind"], at: number, text = "t"): B
   return { seq, at, kind, text, author: { id: "a1", name: "A1", role: "subagent" } };
 }
 
+/**
+ * 派生视图是纯函数：同一份数据 + 同一个 now 必须得出同一个结果。
+ * 固定时刻而不是 Date.now()，否则与时长相关的断言会随运行时刻漂。
+ */
+const FIXED_NOW = 1_000_000;
+
+
 test("buildView 把主 Agent 放第一位，子级按启动时间排", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     sessionTitle: "重构鉴权",
     subagents: [
@@ -44,7 +51,7 @@ test("buildView 把主 Agent 放第一位，子级按启动时间排", () => {
 });
 
 test("只收本会话派生的 agent，别的会话不串台", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [
       subagent({ id: "a", name: "A" }),
@@ -57,7 +64,7 @@ test("只收本会话派生的 agent，别的会话不串台", () => {
 });
 
 test("状态与归档：运行中带工具是 working，完成未校验是 blocked + unverified", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [
       subagent({
@@ -95,14 +102,14 @@ test("状态与归档：运行中带工具是 working，完成未校验是 block
 });
 
 test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉", () => {
-  const idle = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  const idle = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
   assert.equal(idle.agents[0]!.status, "idle");
 
-  const running = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [], parentWorking: true });
+  const running = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [], parentWorking: true });
   assert.equal(running.agents[0]!.status, "working");
 
   // 子 Agent 卡住是更强的信号：活跃态不能把它盖成一片绿。
-  const blocked = buildView({
+  const blocked = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [subagent({ id: "x", name: "X", status: "failed", endedAt: 5_000 })],
     fleet: [],
@@ -113,7 +120,7 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
 });
 
 test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到父节点", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [],
     fleet: [],
@@ -143,14 +150,14 @@ test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到�
 });
 
 test("gate：没有子 Agent 时 verify 视为通过（空集不阻塞）", () => {
-  const view = buildView({ sessionId: "s1", subagents: [], fleet: [], board: [] });
+  const view = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
   assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
   // 空板仍然卡在「没有交付物」上，这是真实缺口，不是逻辑缺陷。
   assert.deepEqual(view.gate.blockedBy, ["deliver"]);
 });
 
 test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () => {
-  const blocked = buildView({
+  const blocked = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [subagent({ id: "a", name: "A" })],
     fleet: [],
@@ -164,7 +171,7 @@ test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () =>
    */
   assert.deepEqual(blocked.gate.blockedBy, ["deliver", "quiet", "idle"]);
 
-  const open = buildView({
+  const open = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [
       subagent({
@@ -183,7 +190,7 @@ test("gate：四个条件全过才 open，阻塞项按条件顺序列出", () =>
 });
 
 test("流按时间排，黑板与工具调用都在；同作者 2 分钟内并组", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [
       subagent({
@@ -225,7 +232,7 @@ test("头像与时长派生稳定", () => {
 
 test("交付清单：task 声明 + 同 ref 的 artifact 收口", () => {
   const author = { id: "a1", name: "A1", role: "parent" as const };
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [],
     fleet: [],
@@ -244,7 +251,7 @@ test("交付清单：task 声明 + 同 ref 的 artifact 收口", () => {
   );
 });
 test("被人停掉的子 Agent 不算未通过校验，gate 的 verify 不再永久卡住", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     sessionTitle: "重构鉴权",
     subagents: [subagent({ id: "u", name: "UI", status: "cancelled", endedAt: 2_000 })],
@@ -277,7 +284,7 @@ test("visibleRefs 过滤内部锚点，保留真实引用", () => {
 test("主 Agent 的席位名恒为 Director：口语名不再漏成「第二个主 Agent」", () => {
   // 旧记录 / 别的入口写进来的名字五花八门，都归到同一个固定席位。
   const names = ["主 Agent", "Director", "0f8bc2a1-1111-2222", "parent-agent"];
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [],
     fleet: [],
@@ -295,7 +302,7 @@ test("主 Agent 的席位名恒为 Director：口语名不再漏成「第二个�
 
 test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
   // 正文才是回答；summary 只是「这条讲什么」的提醒，顶替正文会被硬切成半句。
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [],
     fleet: [],
@@ -316,7 +323,7 @@ test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
 });
 
 test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但没过校验」", () => {
-  const view = buildView({
+  const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
     subagents: [subagent({ id: "z", name: "Z", status: "completed", endedAt: 3_000 })],
     fleet: [],
