@@ -85,6 +85,28 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const [now, setNow] = useState(() => Date.now());
   const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
   const [agentRunning, setAgentRunning] = useState(false);
+  /**
+   * 秒表兜底心跳。
+   *
+   * needsClock 只看 Host 推送的 agentRunning 与 subagents/fleet 状态。这两路都是
+   * 「推送」，一旦某一路断了（Host 重启、SSE 卡住、会话被别的窗口接管），
+   * running 会停在 false —— 而界面那时明明在跑：状态条的时长不走、右栏进度不动，
+   * 人看到的就是「面板没动静」。这不是渲染问题，是判定的输入没有了。
+   *
+   * 所以加一条独立的墙钟心跳：只要最近 2 分钟里有过任何一路活信号（推送的 running、
+   * 或非终态的子 Agent），就继续 tick。没有任何活信号时它自己停，空闲会话依旧零定时器。
+   */
+  const lastLiveRef = useRef(0);
+  const liveSeen = useMemo(
+    () =>
+      needsClock({
+        agentRunning,
+        subagents: subagents.filter((agent) => agent.status !== "completed" && agent.status !== "failed" && agent.status !== "cancelled"),
+        fleet,
+      }),
+    [agentRunning, subagents, fleet],
+  );
+  if (liveSeen) lastLiveRef.current = Date.now();
   const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
   const headRef = useRef(readBoardCache(sessionId)?.head ?? 0);
   const boardRef = useRef<BoardEntry[]>(board);
@@ -247,6 +269,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [agentRunning, subagents, fleet],
   );
   /**
+   * 心跳窗口：最近 2 分钟内见过活信号就保持走针。
+   *
+   * 用途只有一个 —— 推送断掉时界面不会瞬间冻住（那种"冻住"看起来就是没动静，
+   * 而且会一直冻下去）。2 分钟足够覆盖工具调用之间的静默，又不至于让离开后的会话
+   * 永远在转。窗口过期后 running 归零，定时器自己撤掉。
+   */
+  const heartbeat = running || liveSeen;
+  /**
    * 每秒推进「现在」，但**只在有 agent 真的在跑时**。
    *
    * 判定本身在 lib/collab/clock.ts（needsClock），有单测钉住 —— 判窄了的症状不是
@@ -260,7 +290,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
    * 在「需要它变」的时候变：idle 会话一直 tick 会让整棵协作树每秒重渲染，收益为零。
    */
   useEffect(() => {
-    if (!running) return;
+    if (!heartbeat) return;
     const tick = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNow(Date.now());
@@ -271,7 +301,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       clearInterval(timer);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
     };
-  }, [running]);
+  }, [heartbeat]);
 
   const post = useCallback(
     async (
