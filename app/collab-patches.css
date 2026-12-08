@@ -976,3 +976,12 @@
   --collab-evidence-reviewed-ink: #93C5FD;
 }
 
+
+/* ── Gate 必须排在泳道末尾 ─────────────────────────────────────────────────
+   Gate 是「整条泳道的终点」。原来它夹在节点卡列表中间，第 5 个节点的卡片直接盖住
+   它的下半截：条件列表与「解除阻塞」按钮被压在底下点不着。DOM 顺序已在 JSX 里
+   收口到列表末尾，这里再给一条顺序兜底 —— 将来谁把 Gate 塞回中间，也不会再被盖住。
+   用 order 而不是 position/z-index：前者只改视觉顺序，网格与高度计算都不受影响。 */
+.pf-collab.pf-collab .bus > .gate-slot { order: 1; }
+.pf-collab.pf-collab .bus > .slot { order: 0; }
+
