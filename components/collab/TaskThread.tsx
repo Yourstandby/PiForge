@@ -20,6 +20,7 @@ import {
   shortRef,
   shortName,
   visibleRefs,
+  type CollabAgent,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -41,6 +42,7 @@ import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
+import { AgentMentionPicker, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import { ActivityBar, type ActivityAgent } from "./ActivityBar";
@@ -360,6 +362,7 @@ function Block({
 
 export function TaskThread({
   groups,
+  agents = [],
   filter,
   onFilterChange,
   onPost,
@@ -384,13 +387,29 @@ export function TaskThread({
   sessionId,
   avatars,
   activeAgents,
-  now,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
+  /**
+   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
+   *
+   * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
+   */
+  agents?: readonly CollabAgent[];
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
-  onPost: (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => void;
+  /**
+   * 提交一条记录。
+   *
+   * `mentions` 是被 `@` 选中的人和 id：写板时变成 refs（`assign:<id>`），
+   * 让"这条是给谁的"成为事实而不是从正文里解析出来的猜测。
+   */
+  onPost: (
+    text: string,
+    kind: BoardKind,
+    attachments?: readonly BoardAttachment[],
+    mentions?: readonly AgentMention[],
+  ) => void;
   /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
   onWarm?: () => void;
   posting: boolean;
@@ -422,8 +441,6 @@ export function TaskThread({
   onPick?: (agentId: string) => void;
   /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
   activeAgents?: readonly ActivityAgent[];
-  /** 秒表当前值，由调用方统一 1s 推进，避免每个组件各起一个定时器。 */
-  now?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -447,6 +464,18 @@ export function TaskThread({
    * —— 粘了不发不该在磁盘上留东西。
    */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  /**
+   * 已选中的 `@` 提及（绑定 id 的 chip）。
+   *
+   * 不把 `@名字` 塞进正文当文本：名字会重名、会改名、会被归档，纯文本只能靠
+   * 字符串去猜收件人，猜错时人在界面上看不出任何异常。这里留 id，正文里插一段
+   * 可读的名字，提交时把 id 变成 refs —— 事实与展示分开。
+   */
+  const [mentions, setMentions] = useState<AgentMention[]>([]);
+  /** 正在输入的 `@xxx`（null = 没在选人）。 */
+  const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attaching, setAttaching] = useState(false);
   /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -528,6 +557,35 @@ export function TaskThread({
     },
     [],
   );
+
+  /**
+   * 选中一位 agent：把正在输入的 `@xxx` 换成 `@名字 `，并记下它的 id。
+   *
+   * 重复选同一个人只保留一条（避免 refs 里出现两份相同的 assign）。
+   * 光标落到插入片段之后，人可以接着写。
+   */
+  const pickMention = useCallback((agent: CollabAgent) => {
+    const caret = textareaRef.current?.selectionStart ?? text.length;
+    const active = mentionQueryAt(text, caret);
+    const inserted = "@" + agent.name + " ";
+    const next = active
+      ? text.slice(0, active.start) + inserted + text.slice(caret)
+      : text + inserted;
+    setText(next);
+    setMentions((current) =>
+      current.some((row) => row.id === agent.id) ? current : [...current, { id: agent.id, name: agent.name }],
+    );
+    setMentionQuery(null);
+    setMentionIndex(0);
+    /* 光标摆到插入片段之后：不这么做会停在原地，接着打字就把 chip 覆盖了。 */
+    const at = (active ? active.start : text.length) + inserted.length;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(at, at);
+    });
+  }, [text, setText]);
 
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
@@ -668,7 +726,7 @@ export function TaskThread({
     if ((!value && attachments.length === 0) || posting || attaching || committing) return;
     const pending = attachments;
     if (pending.length === 0) {
-      onPost(value, kind, undefined);
+      onPost(value, kind, undefined, mentions);
       setText("");
       focusLatest();
       return;
@@ -695,7 +753,7 @@ export function TaskThread({
           setAttachError(failures.join("；"));
           if (saved.length === 0) return;
         }
-        onPost(value, kind, saved.length > 0 ? saved : undefined);
+        onPost(value, kind, saved.length > 0 ? saved : undefined, mentions);
         /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
         const savedNames = new Set(saved.map((row) => row.path));
         setAttachments((current) =>
@@ -893,10 +951,30 @@ export function TaskThread({
         }}
       >
         <div className="composer-box">
+          {/* 候选浮层贴在输入框上沿：它属于输入行为，不属于消息流。 */}
+          {mentionQuery && (
+            <AgentMentionPicker
+              agents={agents}
+              query={mentionQuery.query}
+              /* 高亮下标归输入框持有：浮层与键盘是两套事件源，各存一份就会
+                 「按 ↓ 屏幕没变化、回车却选了别人」。 */
+              activeIndex={mentionIndex}
+              onActiveChange={setMentionIndex}
+              onPick={pickMention}
+            />
+          )}
           <textarea
+            ref={textareaRef}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setText(next);
+              /* 光标刚打过 `@` 就必须出候选：等着别的信号（比如 onKeyUp）会慢一拍，
+                 人已经开始打字了浮层才出现。 */
+              setMentionQuery(mentionQueryAt(next, event.target.selectionStart ?? next.length));
+            }}
             onFocus={() => onWarm?.()}
+            onBlur={() => setMentionQuery(null)}
             /*
              * 截图 / 复制图片直接 Ctrl+V。
              *
@@ -933,6 +1011,29 @@ export function TaskThread({
               void takeFiles(filesFromDataTransfer(event.dataTransfer));
             }}
             onKeyDown={(event) => {
+              /* 候选浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送，
+                 人还在选人就发出去了。 */
+              if (mentionQuery) {
+                const candidates = filterMentionCandidates(agents, mentionQuery.query).slice(0, 8);
+                if (candidates.length > 0) {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    const delta = event.key === "ArrowDown" ? 1 : -1;
+                    setMentionIndex((index) => moveMentionCursor(index, delta, candidates.length));
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === "Tab") {
+                    event.preventDefault();
+                    pickMention(candidates[Math.min(mentionIndex, candidates.length - 1)]!);
+                    return;
+                  }
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setMentionQuery(null);
+                  return;
+                }
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 submit();

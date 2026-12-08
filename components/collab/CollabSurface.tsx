@@ -360,7 +360,23 @@ function SurfaceLive({
   };
 
   /** 人写的记录：写板 + 唤醒主 Agent（机器记录不派发）。 */
-  const send = (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => {
+  /**
+   * `mentions` = 人在输入框里用 `@` 选中的人（带 id）。
+   *
+   * 它们以 `assign:<id>` 写进 refs：这样"这条是给谁的"是板上的一条事实，
+   * 而不是下游从正文里正则解析 `@名字` 猜出来的——名字会重名、会改名，
+   * 猜错时人看不出任何异常。正文里仍保留 `@名字` 供人阅读。
+   */
+  const send = (
+    text: string,
+    kind: BoardKind,
+    attachments?: readonly BoardAttachment[],
+    mentions?: readonly { id: string; name: string }[],
+  ) => {
+    const refs =
+      mentions && mentions.length > 0
+        ? Array.from(new Set(mentions.map((row) => `assign:${row.id}`)))
+        : undefined;
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -371,7 +387,7 @@ function SurfaceLive({
         loweredThinking.current = true;
       }
       /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
-      return post(text, kind, undefined, { dispatch: true, attachments, cwd });
+      return post(text, kind, refs, { dispatch: true, attachments, cwd });
     })()
       .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {
@@ -639,6 +655,8 @@ function SurfaceLive({
             filter={filter}
             onFilterChange={setFilter}
             onPost={send}
+            /* `@` 候选来源：Task Flow 里的真实 agent，含已归档（人要找人接着改）。 */
+            agents={view.agents}
             onWarm={warm}
             posting={posting}
             postError={postError}
@@ -659,7 +677,6 @@ function SurfaceLive({
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
             avatars={avatarsById}
             activeAgents={activeAgents}
-            now={now}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}

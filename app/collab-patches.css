@@ -58,6 +58,13 @@
  *   - .pf-collab .activity-list { gap: 12px }  // 设计稿: 10px（席位之间有 1px 分隔竖线，两侧各留 6px 才不贴线）
  *   - .pf-collab .activity-agent { gap: 5px }  // 设计稿: 4px（状态点与名字之间给 1px 呼吸，否则挤成一个字）
  *   - .pf-collab .activity-name { color: var(--ink) }  // 设计稿: inherit（药丸底要压住名字，不能跟着父级灰走）
+ *
+ *   输入框的 @ 候选（2026-02，设计稿没有这个交互）：浮层贴在输入框上沿外，
+ *   候选行只用底色高亮（键盘上下移动时行高不该抖），归档项右侧标出来。
+ *   - .pf-collab .composer-box { position: relative }  // 设计稿: 无（浮层定位锚点）
+ *   - .pf-collab .mention-list  // 设计稿: 无（新交互：@ 选人）
+ *   - .pf-collab .mention-row[data-active="true"]  // 设计稿: 无（同一行，只换底色）
+ *   - .pf-collab .mention-archived  // 设计稿: 无（已归档席位要能一眼认出）
  *   - .pf-collab .activity-name { background: var(--surface) }  // 设计稿: none（名字从虚线下划线改成实心药丸：点击区域更大，与右栏节点卡同一套语言）
  *   - .pf-collab .activity-name { border: 1px solid var(--border) }  // 设计稿: 0（药丸需要描边才在白底上成形）
  *   - .pf-collab .activity-name { padding: 1px 6px }  // 设计稿: 0（同上，药丸的内边距）
@@ -319,6 +326,36 @@
 
 /* 协作对话框的附件/* 协作对话框的附件：贴图/拖文件后先落盘（.pi/collab-attachments），只把路径交给黑板。 */
 .pf-collab.pf-collab .composer-box textarea[data-dropping="true"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
+
+/* ── 输入框的 @ 选人浮层 ──────────────────────────────────────────────────────
+   浮层锚在 .composer-box 上、提到输入框上沿之外，不挤压输入框高度。
+   候选行只用底色高亮：键盘 ↑↓ 移动时行高不能抖，否则高亮跟着跳。 */
+.pf-collab.pf-collab .composer-box { position: relative; }
+.pf-collab.pf-collab .mention-list {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 20;
+  margin: 0; padding: 4px; list-style: none; max-height: 208px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px -14px rgba(16,24,40,.42);
+}
+.pf-collab.pf-collab .mention-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px;
+  font-size: 11px; line-height: 1.6; color: var(--ink-2); cursor: pointer;
+}
+.pf-collab.pf-collab .mention-row[data-active="true"] { background: var(--accent-soft); color: var(--ink); }
+.pf-collab.pf-collab .mention-name { font-weight: 600; color: var(--ink); }
+.pf-collab.pf-collab .mention-role {
+  font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-faint);
+  background: var(--sunken); border-radius: 4px; padding: 1px 4px;
+}
+/* 已归档靠右独立成标签：人不该选完才发现对方已收工。 */
+.pf-collab.pf-collab .mention-archived {
+  margin-left: auto; font-size: 9.5px; color: var(--ink-faint);
+  border: 1px dashed var(--border); border-radius: 4px; padding: 0 4px;
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .mention-list {
+  background: var(--sunken-2); border-color: var(--border);
+  box-shadow: 0 8px 24px -14px rgba(0,0,0,.6);
+}
 .pf-collab.pf-collab .attach-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attach-chip {
   display: inline-flex; align-items: center; gap: 4px; max-width: 220px;
