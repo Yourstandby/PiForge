@@ -953,3 +953,26 @@
 }
 /* 上面那条错误选择器（.msg-avatar）在本文件里已改成无效写法，这里显式声明不生效。 */
 
+
+/* ── 交证徽标的语义色 ──────────────────────────────────────────────────────
+   徽标原来把 6 个十六进制直接写在组件里；暗色主题下它们不跟随，于是「已验绿」
+   在深色背景上依然是浅色卡，和周围对不上。收到变量里，组件只引用。 */
+:root {
+  --collab-evidence-ok-bg: #ECFDF3;
+  --collab-evidence-ok-ink: #067647;
+  --collab-evidence-fail-bg: #FEF2F2;
+  --collab-evidence-fail-ink: #B42318;
+  --collab-evidence-none-bg: var(--sunken);
+  --collab-evidence-none-ink: var(--ink-mut);
+  --collab-evidence-reviewed-bg: #EFF6FF;
+  --collab-evidence-reviewed-ink: #1D4ED8;
+}
+:root[data-theme="dark"] {
+  --collab-evidence-ok-bg: #0B2B1E;
+  --collab-evidence-ok-ink: #6EE7B7;
+  --collab-evidence-fail-bg: #3A1113;
+  --collab-evidence-fail-ink: #FCA5A5;
+  --collab-evidence-reviewed-bg: #12203A;
+  --collab-evidence-reviewed-ink: #93C5FD;
+}
+

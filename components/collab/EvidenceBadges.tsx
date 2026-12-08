@@ -29,8 +29,9 @@ export function EvidenceBadges({ evidence }: { evidence?: EvidenceLike | undefin
         className="rounded px-1 font-mono text-[10px] leading-4"
         data-evidence={tone}
         style={{
-          background: tone === "ok" ? "#ECFDF3" : tone === "fail" ? "#FEF2F2" : "#F7F8FA",
-          color: tone === "ok" ? "#067647" : tone === "fail" ? "#B42318" : "#6B7280",
+          /* 语义色来自 CSS 变量（app/collab-patches.css）：主题切换时跟着变。 */
+          background: `var(--collab-evidence-${tone}-bg)`,
+          color: `var(--collab-evidence-${tone}-ink)`,
         }}
         title={label || toneText}
       >
@@ -41,7 +42,10 @@ export function EvidenceBadges({ evidence }: { evidence?: EvidenceLike | undefin
         <span
           className="rounded px-1 font-mono text-[10px] leading-4"
           data-evidence="reviewed"
-          style={{ background: "#EFF6FF", color: "#1D4ED8" }}
+          style={{
+            background: "var(--collab-evidence-reviewed-bg)",
+            color: "var(--collab-evidence-reviewed-ink)",
+          }}
           title="有作者之外的席位复核过"
         >
           已复核
