@@ -70,12 +70,31 @@ export function isStalled(agent: ActivityAgent): boolean {
   return agent.quietMs >= STALL_MS;
 }
 
+/**
+ * 「我刚发的那条，主 Agent 接住了没」的一段声明。
+ *
+ * 和下面那些在跑的席位是同一件事的两段：接手（还没有任何可见活动）先说一句
+ * 「已交给谁、正在做什么」，跑起来之后由真实席位接管。少了这一句，人从发出消息
+ * 到第一行工具出现之间是纯空白 —— 那段最容易让人以为没发出去，于是再发一遍。
+ */
+export type ActivityHandoff = {
+  /** 接手的人是谁（主 Agent 一般叫 Director）。 */
+  name: string;
+  /** 它在做什么（「正在读黑板、拆解任务」），事实来源由父层提供。 */
+  note: string;
+  /** 已经交给它多久了（毫秒）：没有秒数的等待会被读成「卡住」。 */
+  waitedMs: number;
+};
+
 export function ActivityBar({
   agents,
+  handoff,
   onStop,
   stopping,
   onFocusAgent,
 }: {
+  /** 刚派出去、还没有可见活动的那一段：先给一句「已交给 X」。 */
+  handoff?: ActivityHandoff | null;
   agents: readonly ActivityAgent[];
   /* 这里没有 now：每位自带 quietMs/elapsedMs，由 pickActiveAgents 按当前时刻算好。
      上一版整条只印一个最长时长，多席位时没人知道那个数字是谁的。 */
@@ -85,12 +104,30 @@ export function ActivityBar({
   onFocusAgent?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  if (agents.length === 0) return null;
+  /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
+  const pendingHandoff = agents.length === 0 ? handoff ?? null : null;
+  if (!pendingHandoff && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
   /* 只摊开前几位，但人数用全量 —— 折叠不该把「7 个在跑」读成「4 个」。 */
   const shown = agents.slice(0, MAX_ROWS);
   const hidden = agents.length - shown.length;
+
+  if (pendingHandoff) {
+    return (
+      <div className="activity-bar" data-handoff="true" data-stalled="false">
+        <span className="activity-dot" aria-hidden="true" />
+        {/* 朗读只播「已交给谁」：等待秒数每秒都在变，整条 aria-live 会把读屏器刷满。 */}
+        <span className="activity-count" role="status" aria-live="polite">
+          {t("collab.activity.handoff", { name: pendingHandoff.name })}
+        </span>
+        <span className="activity-task">{pendingHandoff.note}</span>
+        <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.handoffHint")}>
+          {formatElapsed(pendingHandoff.waitedMs)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="activity-bar" data-stalled={anyStalled ? "true" : "false"}>

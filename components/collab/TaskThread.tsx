@@ -47,7 +47,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
-import { ActivityBar, type ActivityAgent } from "./ActivityBar";
+import { ActivityBar, type ActivityAgent, type ActivityHandoff } from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
@@ -392,6 +392,7 @@ export function TaskThread({
   sessionId,
   avatars,
   activeAgents,
+  handoff,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
@@ -450,6 +451,8 @@ export function TaskThread({
   onPick?: (agentId: string) => void;
   /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
   activeAgents?: readonly ActivityAgent[];
+  /** 刚发出、主 Agent 还没产出可见活动的那一段：状态条先给一句「已交给 X」。 */
+  handoff?: ActivityHandoff | null;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -964,6 +967,7 @@ export function TaskThread({
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
       <ActivityBar
         agents={activeAgents ?? []}
+        handoff={handoff ?? null}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />

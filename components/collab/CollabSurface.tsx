@@ -26,6 +26,8 @@ import {
   type CollabCap,
   type CollabTask,
   GATE_RELEASED_REF,
+  recallRef,
+  releaseRef,
 } from "@/lib/collab/model";
 import {
   getMotionMode,
@@ -198,8 +200,15 @@ function SurfaceLive({
    */
   const [taskDone, setTaskDone] = useState<Record<string, "pending" | "ok" | "failed">>({});
   const [archivedIds, setArchivedIds] = useState<Record<string, boolean>>({});
-  const [releasedIds, setReleasedIds] = useState<Record<string, boolean>>({});
-  const [recalls, setRecalls] = useState<Record<string, number>>({});
+  /**
+   * 召回次数与名额释放不再是本地计数器，和 gateReleased 同一条规矩：事实归黑板。
+   *
+   * 原来 setRecalls 自增、刷新归零，于是抽屉里「已召回 3 次 · 复用历史上下文」
+   * 会在面板重启后凭空消失，右栏的「名额已释放」也一样。现在两者都由 view 折叠
+   * `recall:<agentId>` / `release:<agentId>` 锚点得出，组件只负责把锚点写出去。
+   */
+  const releasedIds = view.released;
+  const recalls = view.recalls;
   const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
   /**
    * 动效档位同样存在 localStorage：render 期直读会让 data-motion 在服务端与
@@ -309,6 +318,24 @@ function SurfaceLive({
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
   const stack = agents.slice(0, 6);
   const extra = agents.length - stack.length;
+  /**
+   * 刚发出、主 Agent 还没有任何可见活动的那一段。
+   *
+   * 事实来源是已有的 dispatchState（写板 → 唤醒 → 已派发），不再新增一个本地开关：
+   * 多一个开关就多一处会和真相打架的地方。真实席位一旦有活动（activeAgents 非空）
+   * 状态条就切到席位视图，这一段自动退场 —— 见 ActivityBar 的 pendingHandoff。
+   */
+  const handoff =
+    activeAgents.length > 0
+      ? null
+      : dispatchState.state === "sent" && decomposeAnchor !== null
+        ? {
+            name: parent.name,
+            note: "正在读黑板、拆解任务",
+            waitedMs: Math.max(0, now - decomposeAnchor),
+          }
+        : null;
+
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -504,12 +531,11 @@ function SurfaceLive({
   };
   const recallAgent = (agent: CollabAgent) => {
     setArchivedIds((previous) => ({ ...previous, [agent.id]: false }));
-    setRecalls((previous) => ({ ...previous, [agent.id]: (previous[agent.id] ?? 0) + 1 }));
-    record("重新召回 " + agent.name, "note");
+    /* 锚点跟着这条记录走：一次召回一条，次数就是 view.recalls 折叠出的条数。 */
+    record("重新召回 " + agent.name, "note", [recallRef(agent.id)]);
   };
   const releaseAgent = (agent: CollabAgent) => {
-    setReleasedIds((previous) => ({ ...previous, [agent.id]: true }));
-    record("释放名额 " + agent.name, "note");
+    record("释放名额 " + agent.name, "note", [releaseRef(agent.id)]);
   };
   /**
    * 钉住保留。
@@ -730,6 +756,7 @@ function SurfaceLive({
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
             avatars={avatarsById}
             activeAgents={activeAgents}
+            handoff={handoff}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}
