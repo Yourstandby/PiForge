@@ -44,6 +44,14 @@ export interface CollabAgent {
   /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
   progress: number;
   turns: number;
+  /**
+   * 最近一次「真的动了」的时刻（新工具调用 / 落定一轮思考）。
+   *
+   * 为什么必须有它：状态条原来拿 startedAt 当心跳，算出的是「本轮已跑多久」，
+   * 一轮跑满 90s 就被判成停滞 —— 而且每帧都在涨，红点永远撤不掉，最后印出
+   * 「4990h55m 可能卡住」这种不可能存在的时长。停滞只能由「多久没动」得出。
+   */
+  lastActiveAt: number;
   verified: boolean;
   unverified: boolean;
   /**
@@ -294,6 +302,15 @@ export interface CollabView {
   evidenceByTask: Record<string, EvidenceBadge>;
   /** Gate 已被放行过（黑板上有 gate:released 记录）。刷新不丢。 */
   gateReleased: boolean;
+  /**
+   * agentId → 被召回次数（黑板上 `recall:<agentId>` 锚点的条数）。
+   *
+   * 和 gateReleased 同一条规矩：次数是**状态事实**，事实归黑板。组件自己记一个
+   * 计数器，刷新就归零 —— 抽屉里「已召回 3 次 · 复用历史上下文」会凭空消失。
+   */
+  recalls: Record<string, number>;
+  /** agentId → 名额已释放（黑板上有 `release:<agentId>` 记录）。刷新不丢。 */
+  released: Record<string, boolean>;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -550,6 +567,29 @@ function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
   return "idle";
 }
 
+/**
+ * 一位 Agent 最近一次「真的动了」的时刻：工具调用（开始或收尾）与落定轮次里取最大值。
+ *
+ * 没有单独心跳字段的子 Agent 只能这样推：工具调用之间常有一分钟静默，
+ * 但那时工具还在 running，起点时间戳仍然在，不会被误判成停滞。
+ * 一个什么都没跑过的新 Agent 退回 startedAt —— 至少时长是真的在走。
+ */
+function lastActivityAt(
+  startedAt: number,
+  calls: readonly SubagentToolCallView[],
+  thoughts: readonly SubagentThoughtView[] | undefined,
+): number {
+  let at = Number.isFinite(startedAt) ? startedAt : 0;
+  for (const call of calls) {
+    if (call.startedAt > at) at = call.startedAt;
+    if (call.endedAt !== null && call.endedAt > at) at = call.endedAt;
+  }
+  for (const thought of thoughts ?? []) {
+    if (thought.at > at) at = thought.at;
+  }
+  return at;
+}
+
 function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
@@ -744,6 +784,54 @@ export function gateReleased(entries: readonly BoardEntry[]): boolean {
   return entries.some((entry) => (entry.refs ?? []).some((ref) => ref.trim() === GATE_RELEASED_REF));
 }
 
+/**
+ * 召回锚点：`recall:<agentId>`。一条记录 = 召回一次，次数就是锚点条数。
+ *
+ * 同一个道理再写一遍：抽屉里的召回次数原来是组件里的 useState，刷新归零，
+ * 而「这位被召回过几次」是人判断它可不可信的依据之一 —— 不能随面板重启蒸发。
+ */
+export const RECALL_REF_PREFIX = "recall:";
+/** 释放名额锚点：`release:<agentId>`。有任意一条 = 已释放（不复用历史上下文）。 */
+export const RELEASE_REF_PREFIX = "release:";
+
+export function recallRef(agentId: string): string {
+  return RECALL_REF_PREFIX + agentId;
+}
+
+export function releaseRef(agentId: string): string {
+  return RELEASE_REF_PREFIX + agentId;
+}
+
+/** 从黑板折叠「每位被召回了几次」：只数带对应锚点的记录，其余一概不看。 */
+export function recallCounts(entries: readonly BoardEntry[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const entry of entries) {
+    for (const ref of entry.refs ?? []) {
+      const value = ref.trim();
+      if (!value.startsWith(RECALL_REF_PREFIX)) continue;
+      const agentId = value.slice(RECALL_REF_PREFIX.length);
+      if (!agentId) continue;
+      out[agentId] = (out[agentId] ?? 0) + 1;
+    }
+  }
+  return out;
+}
+
+/** 从黑板折叠「哪些名额已释放」：一条锚点即成立，重复记录不会让状态翻回去。 */
+export function releasedAgents(entries: readonly BoardEntry[]): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const entry of entries) {
+    for (const ref of entry.refs ?? []) {
+      const value = ref.trim();
+      if (!value.startsWith(RELEASE_REF_PREFIX)) continue;
+      const agentId = value.slice(RELEASE_REF_PREFIX.length);
+      if (!agentId) continue;
+      out[agentId] = true;
+    }
+  }
+  return out;
+}
+
 export function triageSignals(entries: readonly BoardEntry[], now: number): CollabTriageSignal[] {
   const out: CollabTriageSignal[] = [];
   const stalled = foldLeases(entries, now).stalled;
@@ -805,6 +893,7 @@ export function buildView(input: CollabViewInput): CollabView {
       task: view.task,
       startedAt: view.startedAt,
       endedAt: view.endedAt,
+      lastActiveAt: lastActivityAt(view.startedAt, view.toolCalls, view.thoughts),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.toolCalls.length,
       verified,
@@ -838,6 +927,8 @@ export function buildView(input: CollabViewInput): CollabView {
       task: view.task,
       startedAt: view.startedAt,
       endedAt: view.endedAt ?? view.finishedAt,
+      /* fleet 自己有 lastActivityAt（最近一次开始/结束一轮），比子 Agent 更准。 */
+      lastActiveAt: Math.max(view.lastActivityAt, lastActivityAt(view.startedAt, view.toolCalls, view.thoughts)),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.turns,
       verified,
@@ -888,6 +979,7 @@ export function buildView(input: CollabViewInput): CollabView {
         task: seat.task,
         startedAt: 0,
         endedAt: null,
+        lastActiveAt: 0,
         progress: 0,
         turns: 0,
         verified: false,
@@ -958,6 +1050,12 @@ export function buildView(input: CollabViewInput): CollabView {
     task: "",
     startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
     endedAt: null,
+    /* 主 Agent 的心跳取它自己最近一次工具/思考；一次都没动过就退回 startedAt（下面兜底）。 */
+    lastActiveAt: lastActivityAt(
+      children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
+      parentCalls,
+      input.parentActivity?.thoughts ?? [],
+    ),
     /*
      * 有子 Agent 时量的是"通过校验的比例"；没有子 Agent 时退回交付清单比例，
      * 否则一个人干完全程（就没派过活）的会话，Director 卡片的进度条永远停在 0。
@@ -977,6 +1075,7 @@ export function buildView(input: CollabViewInput): CollabView {
     children: children.map((child) => child.id),
   };
   if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
+  if (!Number.isFinite(parent.lastActiveAt)) parent.lastActiveAt = parent.startedAt;
 
   const agents = [parent, ...children, ...seats];
   const byId: Record<string, CollabAgent> = {};
@@ -1136,6 +1235,8 @@ export function buildView(input: CollabViewInput): CollabView {
     triage: triageSignals(input.board, input.now),
     evidenceByTask: evidenceByTask(input.board),
     gateReleased: gateReleased(input.board),
+    recalls: recallCounts(input.board),
+    released: releasedAgents(input.board),
     stats: {
       files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
       openQuestions,
