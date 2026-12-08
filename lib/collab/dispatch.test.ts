@@ -57,6 +57,18 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
   assert.match(message, /assign:<coder\|ui\|qa\|ops>/);
 });
 
+/**
+ * 文件边界必须写进派发文案本身。
+ *
+ * 这条不是文风问题：多路派活共享同一个 checkout，边界含糊时两个 worker 会改到
+ * 同一批文件，冲突只能靠人工回滚。所以「改动范围：」被要求成正文首行的固定前缀，
+ * 而不是一句劝告。
+ */
+test("派活正文强制带「改动范围：」前缀", () => {
+  const message = buildDispatchMessage(entry);
+  assert.match(message, /派活正文首行必须是「改动范围：/, "没有边界要求就等于鼓励撞车");
+});
+
 test("seatRoster 覆盖四个席位与它们的固定能力", () => {
   const roster = seatRoster();
   for (const name of ["Coder", "UI", "QA", "Ops"]) assert.ok(roster.includes(name + "（"), name);

@@ -107,6 +107,15 @@ export function buildDispatchMessage(entry: BoardEntry, visibleImages = 0): stri
     "席位：" + seatRoster() + "。",
     "派活：默认 fleet 的 launch（常驻、能续问、改动就在当前工作区）；只读调查用 spawn_agent，跨多文件大重构才用 orchestrator 的 spawn。",
     "board post 的 refs 写 assign:<coder|ui|qa|ops>，正文写清这次只动哪些文件（fleet 共享同一个 checkout）。拆完每步回写 board。",
+    /*
+     * 文件范围从「建议」升成「格式要求」。
+     *
+     * 背景：多路派活共用同一个 checkout，范围只要含糊，两个 worker 就会改到
+     * 同一批文件上，冲突只能靠人工回滚。以前这句是"写清只动哪些文件"——
+     * 读起来像劝告，模型经常只写一句任务描述就派出去。改成要求正文首行带
+     * 固定的「改动范围：」前缀，主 Agent 自己也会因此先想清楚边界。
+     */
+    "派活正文首行必须是「改动范围：<glob 或文件列表>」，再写任务与验收命令；没有这一行就等于没界定边界，两个 worker 会撞在同一个文件上。",
   ].join("\n");
 }
 
