@@ -317,6 +317,27 @@ function SurfaceLive({
    * question，于是按一次 gate 就多一条未决，永远打不开。
    */
   const gateFix = () => {
+    /*
+     * 跳转按第一个未通过条件的 id 决定，而不是笼统「催一次」。
+     *
+     * 之前无论卡在哪一条都发同一句催办：卡在 deliver 时该做的是去黑板交东西，
+     * 卡在 quiet 时该做的是回答那条提问，两种动作完全不同。按 id 分流之后，
+     * 人看到的下一步与 Gate 上红着的那一行严格对应。
+     */
+    const first = view.gate.blockedBy[0];
+    if (first === "quiet") {
+      const open = view.triage.find((signal) => signal.code === "open-question");
+      if (open) {
+        send(t("collab.gate.fixPrefix") + " " + open.detail, "note");
+        return;
+      }
+    }
+    if (first === "reviewed") {
+      /* 复核缺位：把还在等复核的交付列出来，让另一个席位去看，而不是催作者再跑一遍。 */
+      const pending = view.gate.conditions.find((condition) => condition.id === "reviewed");
+      send(t("collab.gate.fixPrefix") + " " + t("collab.gate.reviewed") + " " + (pending?.value ?? ""), "note");
+      return;
+    }
     /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
        也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
     const key = view.gate.blockedBy.join("|");
