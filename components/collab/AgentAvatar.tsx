@@ -65,6 +65,12 @@ export function AgentAvatar({
         className="pointer-events-none absolute bottom-[3%] left-1/2 h-[13%] w-[58%] -translate-x-1/2 rounded-full blur-[2px]"
         style={{ background: resolved.hue, opacity: 0.22 }}
       />
+      {/*
+        立绘图是**白底** webp，不是透明底。原来只给外壳加了 rounded + overflow，
+        img 自身仍是直角矩形且 object-contain 会在两侧留出背景 —— 于是头像外框
+        与图之间露出一圈白方框（抽屉里那几张尤其明显，因为尺寸大）。
+        这里给 img 自己同样的圆角与底色，白底就等于外框底色，方框消失。
+      */}
       {/* eslint-disable-next-line @next/next/no-img-element -- 固定 256px webp，next/image 的优化器在这里只多一层 IPC */}
       <img
         src={resolved.dataUrl ?? `/collab/${resolved.illusId}.webp`}
@@ -75,7 +81,8 @@ export function AgentAvatar({
         decoding="async"
         draggable={false}
         className={
-          (motion === "off" ? "" : "collab-bob ") + "relative z-10 h-full w-full object-contain object-bottom"
+          (motion === "off" ? "" : "collab-bob ") +
+          "relative z-10 h-full w-full rounded-[28%] bg-[#F4F6F9] object-contain object-bottom"
         }
         style={{ animationDelay: `${((size % 7) * -0.7).toFixed(1)}s` }}
       />
