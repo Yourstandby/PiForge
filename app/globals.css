@@ -1762,38 +1762,6 @@ html[data-window-hidden="true"] *::after {
   .interim-toggle { transition: none; }
 }
 
-/* 协作模式：中间栏只承担结论。回答正文默认显示到第一个空行，其余折起来。
-   折叠不隐藏信息：全文在展开后渲染，点一下就是全量（按钮带 aria-expanded）。
-   失败、工具出错、流式输出这三种情况由调用方排除，永不折叠。 */
-.turn-fold-body[data-folded="true"] {
-  /* 折起来时底部加一道渐隐，让人一眼看出"下面还有"，不是话说到一半断了。 */
-  mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
-}
-.turn-fold-toggle {
-  margin-top: 6px;
-  padding: 2px 8px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--accent-strong, #2563eb);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  cursor: pointer;
-  transition: background-color .12s ease, border-color .12s ease;
-}
-.turn-fold-toggle:hover {
-  background: var(--sunken-2, #f7f8fa);
-  border-color: var(--border, #e5e7eb);
-}
-.turn-fold-toggle:focus-visible {
-  outline: 2px solid var(--accent, #3b82f6);
-  outline-offset: 1px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .turn-fold-toggle { transition: none; }
-}
-
 /* 图片查看器开合：原来点开是硬切，双击放大 8 倍后一下子跳走，眼睛跟丢。
    进入 160ms（遮罩淡入 + 画面从 96% 长到 100%），退场 120ms（遮罩淡出 + 缩 3%）。
    只动 opacity / scale —— 布局尺寸从头到尾没变，不会挤动下面的对话。

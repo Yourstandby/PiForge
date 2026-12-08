@@ -1441,8 +1441,6 @@ ${fenced}`
                     onOpenGitDiff={handleOpenGitDiff}
                     onOpenFile={handleOpenChatFile}
                     onSessionForked={handleSessionForked}
-                    /* 协作模式：中间栏与右侧任务流展示同一批内容，这一栏只承担结论。 */
-                    condenseTurns={collabSurface}
                   />
                 </div>
               );
