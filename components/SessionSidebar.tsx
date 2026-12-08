@@ -6,7 +6,7 @@ import { SidebarHeader } from "./session-sidebar/SidebarHeader";
 import { SessionTreeItem } from "./session-sidebar/SessionTree";
 import { ProjectGroup } from "./session-sidebar/ProjectGroup";
 import { SidebarIcon } from "./session-sidebar/SidebarIcon";
-import { applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
+import { applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, projectRootOf, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
 import { formatDateBucketLabel, groupSessionNodesByDate, type SessionDateGroup } from "./session-sidebar/date-groups";
 import { dateGroupContainsSession, dateGroupOpen, dateGroupOpenByDefault, dateGroupStateKey } from "./session-sidebar/session-preview";
 import { SortableProjects } from "./session-sidebar/SortableProjects";
@@ -156,7 +156,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const sortedProjects = useMemo(() => sortProjects(projects, preferences.sortMode, preferences.projectOrder, locale), [projects, preferences.sortMode, preferences.projectOrder, locale]);
   const visibleProjects = useMemo(() => searchProjects(sortedProjects, searchQuery), [sortedProjects, searchQuery]);
   const searching = !!searchQuery.trim();
-  const activeProjectKey = selectedCwd ? projectKey(selectedCwd) : null;
+  const activeProjectKey = selectedCwd ? projectKey(projectRootOf(selectedCwd)) : null;
   /** 最近活跃的 N 个项目默认展开，其余收进「其他项目」收纳盒。 */
   const recentKeys = useMemo(() => recentProjectKeys(sortedProjects), [sortedProjects]);
   /**
@@ -218,11 +218,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [setPreferences]);
 
   const addProject = useCallback((cwd: string) => {
-    const key = projectKey(cwd);
+    // 偏好里的 key 一律是「项目根」：分组用 projectRootOf，隐藏 / 展开 / 排序也必须
+    // 用同一把尺子，否则移除一个 UUID 目录后再看它所属的项目就是另一个 key。
+    const key = projectKey(projectRootOf(cwd));
     pendingProjectRef.current = key;
     setPreferences((previous) => ({
       ...previous,
-      paths: previous.paths.some((path) => projectKey(path) === key) ? previous.paths : [...previous.paths, cwd],
+      paths: previous.paths.some((path) => projectKey(projectRootOf(path)) === key) ? previous.paths : [...previous.paths, cwd],
       // 重新添加同一个目录 = 撤销「从侧栏移除」。
       hiddenProjects: previous.hiddenProjects.filter((hidden) => hidden !== key),
     }));
@@ -251,7 +253,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
   const newSession = useCallback((cwd: string) => {
     setSearchQuery("");
-    setExpanded(projectKey(cwd), true);
+    setExpanded(projectKey(projectRootOf(cwd)), true);
     onNewSession?.("", cwd);
   }, [onNewSession, setExpanded]);
 
@@ -262,7 +264,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const session = allSessions.find((item) => item.id === selectedSessionId);
     if (!session) return;
     revealedSessionRef.current = selectedSessionId;
-    setExpanded(projectKey(session.cwd), true);
+    setExpanded(projectKey(projectRootOf(session.cwd)), true);
   }, [selectedSessionId, allSessions, setExpanded]);
 
   const restoredRef = useRef(false);

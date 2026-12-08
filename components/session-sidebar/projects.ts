@@ -36,14 +36,41 @@ export function isAgentWorktreeCwd(cwd: string): boolean {
   return AGENT_WORKTREE_PATH.test(cwd);
 }
 
+/**
+ * 项目根：cwd 里第一个「工具私有目录」（以 `.` 开头的路径段）之后的一切都属于
+ * 程序自己的存储，不该在侧栏各占一行。
+ *
+ * 起因：open_design 每建一个设计工程就在 `<repo>/.od-projects/<uuid>` 下开会话，
+ * 侧栏于是把每个 UUID 都当成一个项目；用户「从侧栏移除」后，下一个工程换了新
+ * UUID，又冒出一行——看起来像移除失效，实际是另一个 key。
+ *
+ * 边界刻意选窄：只用点目录当信号（`.od-projects` / `.pi` / `.git` / `.cache`），
+ * 不做「归到最近的已知项目」那种推断 —— 那会把 `D:/Foo/packages/app` 并进
+ * `D:/Foo`，用户就没法把两个工程分开看了。点目录段恰好是最后一段时不截断，
+ * 用户真的直接在某 `.xxx` 目录里工作时保留它自己的身份。
+ */
+export function projectRootOf(cwd: string): string {
+  const raw = (cwd ?? "").trim();
+  if (!raw) return raw;
+  const normalized = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!normalized) return raw;
+  const segments = normalized.split("/");
+  const cut = segments.findIndex((segment, index) => index > 0 && index < segments.length - 1 && /^\.[^.]/.test(segment));
+  if (cut <= 0) return raw;
+  return segments.slice(0, cut).join("/") || raw;
+}
+
 export function sessionTitle(session: SessionInfo): string {
   return session.name || session.firstMessage || session.id.slice(0, 12);
 }
 
 export function groupProjects(sessions: SessionInfo[], paths: string[] = []): SidebarProject[] {
   const byPath = new Map<string, SidebarProject>();
-  const ensureProject = (cwd: string): SidebarProject | undefined => {
-    if (isAgentWorktreeCwd(cwd)) return undefined;
+  const ensureProject = (rawCwd: string): SidebarProject | undefined => {
+    // 先摘掉子 agent 的工作树：它们的父目录是用户家目录，若先归并会把整片
+    // `~/.pi/orchestrator-worktrees/*` 塞进 `~` 这个项目里。
+    if (isAgentWorktreeCwd(rawCwd)) return undefined;
+    const cwd = projectRootOf(rawCwd);
     const key = projectKey(cwd);
     let project = byPath.get(key);
     if (!project) {
@@ -199,6 +226,25 @@ export function applyProjectSettings(projects: SidebarProject[], names: Record<s
   });
   // 没有任何改动时保持原数组引用，下游 memo 才不会白跑一遍。
   return changed ? next : projects;
+}
+
+/**
+ * 把「本窗口这次真正改动的字段」合并进磁盘上最新的偏好，而不是整份快照覆盖写。
+ *
+ * 所有 BrowserWindow 共用同一个 partition，`pi-sidebar-projects-v1` 是同一个 key：
+ * 旧窗口点一次「展开项目」就把整份偏好写回去，把新窗口里刚写的 `hiddenProjects`
+ * 一起抹掉——这就是「从侧栏移除后又出现」的另一条路径。分字段合并把损失限制在
+ * 同一字段的并发（`expanded` 丢一条记录无害），跨字段互不覆盖。
+ */
+export function mergePreferencePatch(persisted: SidebarPreferences, previous: SidebarPreferences, next: SidebarPreferences): SidebarPreferences {
+  let merged = persisted;
+  for (const key of Object.keys(next) as (keyof SidebarPreferences)[]) {
+    if (next[key] === previous[key]) continue;
+    if (merged[key] === next[key]) continue;
+    if (merged === persisted) merged = { ...persisted };
+    (merged as Record<keyof SidebarPreferences, unknown>)[key] = next[key];
+  }
+  return merged;
 }
 
 export function moveProject(keys: string[], source: string, target: string): string[] {
