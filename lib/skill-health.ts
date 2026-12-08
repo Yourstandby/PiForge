@@ -11,6 +11,8 @@
  * 读日志（.pi/skill-reads.jsonl），所以这里的函数全是纯函数，可测。
  */
 
+import { join } from "node:path";
+
 export type SkillHealthState = "active" | "dormant" | "suspect" | "stale";
 
 /** 距上次被读超过这么久即判 dormant。 */
@@ -197,10 +199,35 @@ export function extractReferencedPaths(body: string | undefined): string[] {
   return [...found];
 }
 
+/**
+ * 引用路径存在性：先按 skill 自己所在目录解析，再回退到项目根。
+ *
+ * 外部技能（~/.agents/skills/<name>、npm 包）正文里的 `references/motions.md`
+ * 只相对它自己的目录存在，只拿项目根去判会把它们全部误判成 stale，
+ * 面板上就是整片「过期」。
+ */
+export function referencedPathExists(
+  target: string,
+  dirs: Array<string | undefined>,
+  exists: (candidate: string) => boolean,
+): boolean {
+  return dirs.some((dir) => Boolean(dir) && exists(join(dir as string, target)));
+}
+
 export interface ClassifyOptions {
   now?: number;
   /** 默认认为都存在（UI 侧传入真实的 fs 检查）。 */
   exists?: (target: string) => boolean;
+  /**
+   * 是否按路径存在性判 stale，默认 true。
+   *
+   * 只对项目级技能（.pi/skills）成立：那儿引用的就是本仓库的文件，删了就是删了。
+   * 外部技能（~/.agents/skills、npm 包）的正文里混着「要求写出的产物路径」
+   * （src/port.rs、docs/ui-workflow/00-need-summary.md）、兄弟技能链接
+   * （pick-ui-library/SKILL.md），以及 React/Next.js 这种被当成路径的普通词 ——
+   * 实测一半装在 ~/.agents/skills 的技能被判 stale，而且一条都不是能修的。
+   */
+  checkReferences?: boolean;
 }
 
 export function classifySkillHealth(
@@ -213,13 +240,16 @@ export function classifySkillHealth(
   const now = Number.isFinite(options.now) ? Number(options.now) : Date.now();
   const current = stat ?? EMPTY_SKILL_STAT;
 
-  const referenced = extractReferencedPaths(meta.body);
-  const missing = referenced.filter((target) => !exists(target));
-  if (referenced.length > 0 && missing.length === referenced.length) {
-    reasons.push("引用的路径全部不存在：" + missing.slice(0, 3).join(", "));
-    return { state: "stale", reasons };
+  const checkReferences = options.checkReferences !== false;
+  if (checkReferences) {
+    const referenced = extractReferencedPaths(meta.body);
+    const missing = referenced.filter((target) => !exists(target));
+    if (referenced.length > 0 && missing.length === referenced.length) {
+      reasons.push("引用的路径全部不存在：" + missing.slice(0, 3).join(", "));
+      return { state: "stale", reasons };
+    }
+    if (missing.length > 0) reasons.push("部分引用已不存在：" + missing.slice(0, 3).join(", "));
   }
-  if (missing.length > 0) reasons.push("部分引用已不存在：" + missing.slice(0, 3).join(", "));
 
   if (current.uses >= SUSPECT_MIN_USES && current.failures / current.uses >= SUSPECT_FAILURE_RATIO) {
     reasons.push("归因失败 " + current.failures + "/" + current.uses);
@@ -244,6 +274,17 @@ export interface AdmissionResult {
   ok: boolean;
   errors: string[];
   warnings: string[];
+}
+
+/**
+ * 三条硬准入只针对 Piforge 自己写的项目级 skill（.pi/skills/<name>）。
+ *
+ * 装在 ~/.agents/skills 或 npm 包里的技能由上游作者维护（那边还有 hash lock），
+ * 拿「必须有 ## 验证 段 / description ≤200」去要求它们，只会让面板里每一行
+ * 都挂一条既改不掉又不该管的红字。
+ */
+export function admissionAppliesTo(origin: string | undefined): boolean {
+  return origin === "pi";
 }
 
 /**

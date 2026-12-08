@@ -15,6 +15,11 @@ token 上升 + 模型选错率上升。所以每个 skill 都要能被淘汰。
 分界线：**常驻规则进 AGENTS.md，条件触发的流程进 skill。** skill 是按需召回的，
 把必须始终生效的规则放进 skill 就是赌它被读到。
 
+**适用范围：只对 `.pi/skills/<name>` 生效。** 装在 `~/.agents/skills` 或 npm 包里的技能
+由上游作者维护（那边还有 hash lock），拿「必须有 `## 验证` 段 / description ≤ 200」去要求
+它们，只会让面板里每一行都挂一条既改不掉又不该管的红字。这类技能
+`admission.applicable = false`：UI 不显示徽章，也不计入「需处理」。
+
 ## 四态
 
 | 状态 | 判据 | 精度 |
@@ -27,11 +32,22 @@ token 上升 + 模型选错率上升。所以每个 skill 都要能被淘汰。
 
 判定顺序即此表顺序：越靠前越确定。
 
+`stale` 的路径存在性按 **skill 自己所在目录 → 项目根** 的顺序解析。外部技能正文里的
+`references/motions.md` 只相对它自身存在，只拿项目根去判会把它们整片判成「过期」。
+
+而且 **`stale` 只对项目级技能判**（`classifySkillHealth({ checkReferences: origin === "pi" })`）。
+外部技能正文里混着「要求写出的产物路径」（`src/port.rs`、`docs/ui-workflow/00-need-summary.md`）、
+兄弟技能链接（`pick-ui-library/SKILL.md`）、以及 `React/Next.js` 这种被误当路径的普通词 ——
+实测 `~/.agents/skills` 里一半技能被判 stale，且一条都不是本机能修的。所以外部技能只走
+`dormant` / `suspect` / `active` 三态。
+
 ## 忽略（人工覆盖机器判定）
 
 `dormant` / `suspect` 是概率判定，会误伤，所以允许人工忽略。记录在项目级
 `.pi/skill-dismissals.json`（随提交入库 —— 这是团队判断，不是本机偏好）。
 
+- 只给 `.pi/skills` 里的技能出「忽略」按钮：忽略记录按项目 skill 目录取正文 hash，
+  全局技能没有可写的位置（给了按钮只会点出 404）
 - 记录形如 `{ name: { hash, at } }`，`hash` 是 SKILL.md 正文的 sha256 前 16 位
 - **内容一变，忽略自动失效**：所以不需要额外的过期规则，也不会有「改了但没人知道」
 - 用 content hash 而不是 mtime：mtime 在 clone / checkout 后必然变化，忽略会在每台
