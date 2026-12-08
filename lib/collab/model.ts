@@ -344,6 +344,19 @@ const ACTIVITY_GAP_MS = 5 * 60_000;
  * 一条几十项的面板；这里再叠加间隔上限，跨轮的会自然断开，点开不会翻到上一轮去。
  * 失败/进行中的组由渲染层自动展开（见 CollabStream），不在这里决定。
  */
+/**
+ * 工具耗时的显示写法：不到 1s 出毫秒，其上一律一位小数的秒。
+ *
+ * 逐条工具行（CollabStream）和折起来那一组的总耗时（ToolGroup）共用这一份：
+ * 两处各写一份的后果不是「难看」，是慢慢分叉 —— 一边 400ms 写成「0s」、
+ * 另一边写成「0.4 s」，同一条链在两个位置说自己跑了多久说得不一样。
+ * 0 / 负值 / 缺值都返回 undefined：没跑过的东西不配有耗时。
+ */
+export function formatToolDuration(durationMs: number | undefined): string | undefined {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return undefined;
+  return durationMs < 1000 ? `${Math.round(durationMs)} ms` : `${(durationMs / 1000).toFixed(1)} s`;
+}
+
 export function groupActivity(items: readonly CollabStreamItem[]): StreamBlock[] {
   const blocks: StreamBlock[] = [];
   for (const item of items) {

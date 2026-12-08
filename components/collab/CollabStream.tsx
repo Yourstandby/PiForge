@@ -18,6 +18,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
+  formatToolDuration,
   groupActivity,
   shortName,
   shortRef,
@@ -139,6 +140,8 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
     );
   }
   if (item.kind === "tool") {
+    /* 耗时写法与折叠后的组行同一份（formatToolDuration），两处不许各说各的。 */
+    const duration = formatToolDuration(item.durationMs);
     return (
       /* data-tone 给样式层一个语义钩子：失败的工具调用原来和成功同一个灰，
          一次 bash 报错在流水里完全看不出来。字形与左侧竖线按 tone 上色。 */
@@ -148,10 +151,10 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
         </span>
         <span className="tool-name">{item.text}</span>
         {item.detail && <span className="tool-args">{item.detail}</span>}
-        {typeof item.durationMs === "number" && (
+        {duration && (
           <span className="tool-args">
             {item.tone === "running" ? "…" : ""}
-            {item.durationMs < 1000 ? `${item.durationMs} ms` : `${(item.durationMs / 1000).toFixed(1)} s`}
+            {duration}
           </span>
         )}
       </div>
