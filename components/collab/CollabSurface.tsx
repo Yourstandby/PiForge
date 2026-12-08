@@ -16,6 +16,7 @@ import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
+import { gateFixDraft } from "@/lib/collab/gate-fix";
 import {
   CAP_POOL,
   capPoolFor,
@@ -333,32 +334,29 @@ function SurfaceLive({
    */
   const gateFix = () => {
     /*
-     * 跳转按第一个未通过条件的 id 决定，而不是笼统「催一次」。
-     *
-     * 之前无论卡在哪一条都发同一句催办：卡在 deliver 时该做的是去黑板交东西，
-     * 卡在 quiet 时该做的是回答那条提问，两种动作完全不同。按 id 分流之后，
-     * 人看到的下一步与 Gate 上红着的那一行严格对应。
+     * 发哪种指令由 gate 上**第一个**未通过条件决定，规则本体在 lib/collab/gate-fix.ts
+     * （卡 quiet 就回答那条提问、卡 reviewed 就叫别的席位复核、其余照原样催一次），
+     * 组件这边只挑文案。分流搬出去是因为它错过一次：三种情况发过同一句催办。
      */
-    const first = view.gate.blockedBy[0];
-    if (first === "quiet") {
-      const open = view.triage.find((signal) => signal.code === "open-question");
-      if (open) {
-        send(t("collab.gate.fixPrefix") + " " + open.detail, "note");
-        return;
-      }
+    const draft = gateFixDraft(view);
+    if (draft.kind === "answer-question") {
+      /* 拿不到提问原文时不拼那个空格，免得发出一条只有前缀的空话。 */
+      send(t("collab.gate.fixPrefix") + (draft.detail ? " " + draft.detail : ""), "note");
+      return;
     }
-    if (first === "reviewed") {
+    if (draft.kind === "ask-review") {
       /* 复核缺位：把还在等复核的交付列出来，让另一个席位去看，而不是催作者再跑一遍。 */
-      const pending = view.gate.conditions.find((condition) => condition.id === "reviewed");
-      send(t("collab.gate.fixPrefix") + " " + t("collab.gate.reviewed") + " " + (pending?.value ?? ""), "note");
+      send(
+        t("collab.gate.fixPrefix") + " " + t("collab.gate.reviewed") + (draft.value ? " " + draft.value : ""),
+        "note",
+      );
       return;
     }
     /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
        也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
-    const key = view.gate.blockedBy.join("|");
-    if (lastGateFix === key) return;
-    setLastGateFix(key);
-    const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
+    if (lastGateFix === draft.key) return;
+    setLastGateFix(draft.key);
+    const items = draft.ids.map((id) => t("collab.gate." + id as never)).join(" · ");
     /**
      * 发 note 而不是 task：这是机器生成的催办，不是人派的活。
      * 以前写 task 时，面板会把它当成一条带活的任务记录，子 Agent 读到"gate 还阻塞在
