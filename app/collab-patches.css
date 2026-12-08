@@ -818,3 +818,57 @@
   .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: none; opacity: 1; }
 }
 :root[data-theme="dark"] .pf-collab.pf-collab .msg:hover { background: var(--sunken-2); }
+
+/* ── 长会话渲染隔离 ────────────────────────────────────────────────────────
+   黑板内存只留 500 条（BOARD_MAX_ENTRIES），但 DOM 是全量渲染的：一条记录一组节点，
+   而且屏幕外的节点仍在参与布局与绘制。content-visibility: auto 让浏览器跳过不在
+   视口内的子树布局/绘制，滚动回来时再补算。
+
+   两个刻意的取值：
+   · 用 .msg / .record / .note 三个块级行，不用 .msg-text —— 后者是行内正文，
+     对它做跳过会让段落高度估算失效，滚动条乱跳。
+   · contain-intrinsic-size 给一个接近真实行高的估值：低估会让滚动条变长再回缩，
+     高估会留下空白。96px ≈ 两行正文 + 头像行。
+
+   不让它碰 .tool（工具组）与 .msg-tools-fold：那两块有高度动画与折叠逻辑，
+   跳过渲染会让首次展开时闪一下。 */
+.pf-collab.pf-collab .msg,
+.pf-collab.pf-collab .record,
+.pf-collab.pf-collab .note {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+/* 正在流式输出的那一条不跳过：文字高频变化，跳过反而每帧重算。 */
+.pf-collab.pf-collab .msg[data-streaming="true"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+
+/* ── 长会话渲染隔离 ────────────────────────────────────────────────────────
+   黑板内存只留 500 条（BOARD_MAX_ENTRIES），但 DOM 是全量渲染的：一条记录一组节点，
+   屏幕外的节点仍在参与布局与绘制。content-visibility: auto 让浏览器跳过不在视口内的
+   子树布局/绘制，滚动回来时再补算。
+
+   两个刻意的取值：
+   · 用块级行（.msg / .record / .note），不用 .msg-text —— 后者是行内正文，
+     对它做跳过会让段落高度估算失效，滚动条乱跳。
+   · contain-intrinsic-size 给接近真实行高的估值：低估会让滚动条变长再回缩，
+     高估会留下空白。96px ≈ 两行正文 + 头像行。
+
+   不让它碰 .tool 与 .msg-tools-fold：那两块有高度动画与折叠逻辑，
+   跳过渲染会让首次展开时闪一下。 */
+.pf-collab.pf-collab .msg,
+.pf-collab.pf-collab .record,
+.pf-collab.pf-collab .note {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+/* 正在流式输出的那一条不跳过：文字高频变化，跳过反而每帧重算。 */
+.pf-collab.pf-collab .msg[data-streaming="true"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
