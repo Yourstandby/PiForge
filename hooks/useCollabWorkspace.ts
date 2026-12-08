@@ -212,13 +212,28 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       fleet.some((agent) => agent.status === "running" || agent.status === "starting"),
     [agentRunning, subagents, fleet],
   );
+  /**
+   * 每秒推进「现在」，但**只在有 agent 真的在跑时**。
+   *
+   * 原来只看 running（有 agent 在跑就 tick），这一步本来就是对的；补的是另外两件事：
+   *   1. 窗口隐藏时不 tick —— preload 已经为装饰动画做了同样的事（data-window-hidden），
+   *      托盘里的面板不该每秒重算一次视图；
+   *   2. 回到前台立刻补一次，否则切回来要等最多 1 秒，耗时数会显示成旧值。
+   * 注意 now 是 buildView 的输入之一（同一份 数据+now 必须同一个视图），所以只能
+   * 在「需要它变」的时候变：idle 会话一直 tick 会让整棵协作树每秒重渲染，收益为零。
+   */
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => {
+    const tick = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNow(Date.now());
-    }, 1_000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1_000);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
+    };
   }, [running]);
 
   const post = useCallback(

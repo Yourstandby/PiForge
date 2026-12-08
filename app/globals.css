@@ -1094,7 +1094,6 @@ body,
   pointer-events: none;
   opacity: 0.25;
   animation: piforge-tool-running 1.6s ease-in-out infinite;
-  will-change: opacity, transform;
 }
 /* 上下文越硬顶：环外面呼吸一圈红晕，不用文字也能看见「该压了」 */
 @keyframes piforge-context-alert {
@@ -1112,7 +1111,6 @@ body,
   border-radius: 9999px;
   /* 旧实现动画 box-shadow（重绘）；现在只动合成属性。 */
   animation: piforge-context-alert 1.4s ease-in-out infinite;
-  will-change: opacity, transform;
 }
 
 /* 窗口隐藏 / 被托盘接管时暂停一切装饰动画。
