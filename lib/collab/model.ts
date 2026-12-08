@@ -13,6 +13,7 @@ import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@c
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
 import { describeEvidence, verifyTone } from "./evidence.ts";
+import { reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -129,7 +130,11 @@ export interface StreamGroup {
   items: CollabStreamItem[];
 }
 
-export type GateConditionId = "verify" | "deliver" | "quiet" | "idle";
+/**
+ * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
+ * —— 两个不同的问题，别混成一个 id。
+ */
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -927,17 +932,40 @@ export function buildView(input: CollabViewInput): CollabView {
    * 通过校验」，在跑的那个既没通过也没失败，不该算阻塞证据。
    */
   const verifyPass = unverified.length === 0;
+  /**
+   * 复核：收口记录里有多少被**作者之外**的人看过。
+   *
+   * 没有收口记录时判 pass（空集不阻塞，与 verify 的 vacuously true 同一理由）：
+   * 一条都没交付的时候说「没人复核」纯属噪声，真正该红的是 deliver。
+   */
+  const findings = reviewFindings(input.board);
+  const reviewedCount = findings.filter((item) => item.reviewed).length;
+  const reviewSummary = {
+    pass: findings.length === 0 || reviewedCount === findings.length,
+    value: reviewedCount + "/" + findings.length,
+  };
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",
       pass: verifyPass,
       value: `${children.filter((child) => child.verified).length}/${children.length}`,
     },
+    /* 复核闸门默认**不阻塞**：存量记录里没人带 review: 锚点，一开就全场变红。
+       PIFORGE_REVIEW_GATE=1 才把它算进 blockedBy —— 与 SEAT_AUTOROUTE 同一惯例。 */
+    { id: "reviewed", pass: reviewSummary.pass, value: reviewSummary.value },
     { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
   ];
-  const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
+  /**
+   * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
+   * 但默认不进 blockedBy。开关见 REVIEW_GATE_ENV 的注释。
+   */
+  const reviewGateOn = process.env.PIFORGE_REVIEW_GATE === "1" || process.env.PIFORGE_REVIEW_GATE === "true";
+  const blockedBy = conditions
+    .filter((condition) => !condition.pass)
+    .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
+    .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
   const capByKey = new Map<string, CollabCap>();

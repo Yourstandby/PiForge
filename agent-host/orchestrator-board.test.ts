@@ -106,6 +106,65 @@ test("worker 的黑板请求由 Host 分 seq 并回包（跨进程不再撞号�
   }
 });
 
+test("租约跟着 worker 的板请求跨进程：锁落在 Host 上，不是 worker 的内存幻觉", async () => {
+  const root = mkdtempSync(join(tmpdir(), "piforge-board-lease-ipc-"));
+  const previous = process.env[AGENT_DIR_ENV];
+  process.env[AGENT_DIR_ENV] = join(root, "agent");
+  setCollabBoardRootForTest(join(root, "agent", "collab"));
+  resetCollabBoardsForTest();
+  resetOrchestratorForTest();
+  let config: OrchestratorWorkerConfig | null = null;
+  let handlers: WorkerLaunchHandlers | null = null;
+  const sent: OrchestratorWorkerMessage[] = [];
+  const launch: LaunchOrchestratorWorker = (nextConfig, nextHandlers) => {
+    config = nextConfig;
+    handlers = nextHandlers;
+    return { pid: 778, kill: () => {}, send: (message) => sent.push(message) };
+  };
+  try {
+    await spawnOrchestratorTask(
+      { cwd: "D:/repo", task: "改 ansi", name: "ansi", parentSessionId: "main-session" },
+      {
+        worktreeRoot: join(root, "trees"),
+        authorizeTarget: async (path) => path,
+        createWorktree: fakeWorktree(),
+        launchWorker: launch,
+      },
+    );
+    assert.ok(config && handlers);
+    const post = async (requestId: string, input: Record<string, unknown>) => {
+      handlers!.onMessage({ type: "board", requestId, op: "post", input });
+      await wait(80);
+      const frame = sent.find((message) => message.type === "board-result" && message.requestId === requestId);
+      assert.ok(frame && frame.type === "board-result");
+      return frame;
+    };
+
+    // 模型侧只给文件列表：租约由 Host 的写入口归一化并落盘。
+    const held = await post("lease-1", { kind: "claim", text: "我改 lib/ansi.ts", lease: ["lib/ansi.ts"] });
+    assert.equal(held.ok, true, held.error);
+    assert.equal(held.entries?.[0]?.lease?.state, "held");
+    assert.deepEqual(held.entries?.[0]?.lease?.files, ["lib/ansi.ts"]);
+
+    // 释放也走同一条线：负号前缀只有 Host 解释，worker 不藏第二套语义。
+    const released = await post("lease-2", { kind: "claim", text: "交回", lease: ["-lib/ansi.ts"] });
+    assert.equal(released.ok, true, released.error);
+    assert.equal(released.entries?.[0]?.lease?.state, "released");
+    assert.deepEqual(released.entries?.[0]?.lease?.files, ["lib/ansi.ts"]);
+
+    // 落盘的是 Host 那块板：重启回放能救回同一条租约（见 collab-board-lease 的回放用例）。
+    const board = getCollabBoard(join(root, "agent"), "main-session");
+    assert.equal(board.read({ since: 0 }).entries.at(-1)?.lease?.state, "released");
+  } finally {
+    resetOrchestratorForTest();
+    setCollabBoardRootForTest(null);
+    resetCollabBoardsForTest();
+    if (previous === undefined) delete process.env[AGENT_DIR_ENV];
+    else process.env[AGENT_DIR_ENV] = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("读一块还空着的黑板也会回一帧，worker 不会退化成空等", async () => {
   const root = mkdtempSync(join(tmpdir(), "piforge-board-ipc2-"));
   const previous = process.env[AGENT_DIR_ENV];

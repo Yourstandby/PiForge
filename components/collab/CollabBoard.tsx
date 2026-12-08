@@ -34,6 +34,7 @@ const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
 
 const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   verify: "collab.gate.verify",
+  reviewed: "collab.gate.reviewed",
   deliver: "collab.gate.deliver",
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
