@@ -7,7 +7,7 @@
  * 连线 / tick / 交接标签全部由 CSS 的 .slot/.bus/.stem 生成，组件只负责 DOM 与
  * 数据属性，不再手写坐标。
  */
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   STATUS_COLOR,
@@ -41,20 +41,7 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   idle: "collab.gate.idle",
 };
 
-function NodeCard({
-  agent,
-  tasks,
-  caps,
-  selected,
-  onSelect,
-  onHover,
-  onZoom,
-  now,
-  gate,
-  recalls = 0,
-  next = null,
-  parallel = 0,
-}: {
+type NodeCardProps = {
   agent: CollabAgent;
   tasks: readonly CollabTask[];
   caps: readonly CollabCap[];
@@ -69,7 +56,30 @@ function NodeCard({
   next?: { name: string; label?: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
-}) {
+};
+
+/**
+ * 节点卡 memo。
+ *
+ * 板上每有一个 agent 就有一张卡，而 buildView 每次数据变动都会产出新的 agents
+ * 数组；不做 memo 时「任何一处改动 → 全部卡重算 + 重渲染」。这里只有真正影响
+ * 这张卡的输入变动才重画，且**刻意忽略 now**：时长与进度已经下沉到叶子组件的
+ * 秒表（useElapsed），节点卡本身不该因为时间推进而重画。
+ */
+const NodeCard = memo(function NodeCard({
+  agent,
+  tasks,
+  caps,
+  selected,
+  onSelect,
+  onHover,
+  onZoom,
+  now,
+  gate,
+  recalls = 0,
+  next = null,
+  parallel = 0,
+}: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,6 +244,32 @@ function NodeCard({
       )}
     </button>
   );
+}, sameNodeCard);
+
+/**
+ * 比较函数：只比真正决定这张卡长相的输入。
+ *
+ * 为什么不用默认的浅比较：父层每次渲染都会新建 tasks/caps 的切分结果与回调，
+ * 浅比较必然判定"变了"，memo 就等于没有。这里按值比较 —— tasks 比 id+done，
+ * caps 比 id 列表，回调只比引用（父层已经用 useCallback 固定）。
+ */
+function sameNodeCard(prev: NodeCardProps, next: NodeCardProps): boolean {
+  if (prev.agent !== next.agent) return false;
+  if (prev.selected !== next.selected) return false;
+  if (prev.gate !== next.gate) return false;
+  if (prev.recalls !== next.recalls) return false;
+  if (prev.parallel !== next.parallel) return false;
+  if (prev.next?.name !== next.next?.name || prev.next?.label !== next.next?.label) return false;
+  if (prev.tasks.length !== next.tasks.length) return false;
+  for (let index = 0; index < prev.tasks.length; index += 1) {
+    if (prev.tasks[index]!.id !== next.tasks[index]!.id) return false;
+    if (prev.tasks[index]!.done !== next.tasks[index]!.done) return false;
+  }
+  if (prev.caps.length !== next.caps.length) return false;
+  for (let index = 0; index < prev.caps.length; index += 1) {
+    if (prev.caps[index]!.id !== next.caps[index]!.id) return false;
+  }
+  return true;
 }
 
 function PendingNode({
@@ -457,6 +493,11 @@ export function CollabBoard({
    */
   const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
   const [hovered, setHovered] = useState<string | null>(null);
+  /**
+   * 回调引用必须稳定：NodeCard 是 memo 的，父层每次渲染新建箭头函数会把它
+   * 全部判成"变了"，memo 就等于没有。
+   */
+  const handleHover = useCallback((agentId: string | null) => setHovered(agentId), []);
   const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
@@ -502,13 +543,23 @@ export function CollabBoard({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  /** 交接去向查表：从 handoffs 里找这个节点交给谁，卡片 hop 直接写名字。 */
-  const nextOf = (agentId: string): { name: string; label?: string } | null => {
-    const handoff = view.handoffs.find((item) => item.from === agentId);
-    const target = handoff ? view.byId[handoff.to] : undefined;
-    if (!target) return null;
-    return { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
-  };
+  /**
+   * 交接去向查表：一次算完，别在每个节点里各 find 一遍。
+   *
+   * 原来 nextOf 是每张卡各扫一遍 view.handoffs —— N 个节点就是 N×M，而且它返回
+   * 新对象，让 memo 的浅比较每次都不相等。这里按 handoffs 折叠成一张表，
+   * 同样的输入得到同样的引用，memo 才真的生效。
+   */
+  const nextByAgent = useMemo(() => {
+    const out: Record<string, { name: string; label?: string }> = {};
+    for (const handoff of view.handoffs) {
+      const target = view.byId[handoff.to];
+      if (!target) continue;
+      out[handoff.from] = { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
+    }
+    return out;
+  }, [view.handoffs, view.byId]);
+  const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
 
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
@@ -536,7 +587,7 @@ export function CollabBoard({
           caps={caps[agent.id] ?? []}
           selected={selectedId === agent.id}
           onSelect={onSelect}
-          onHover={setHovered}
+          onHover={handleHover}
           now={now}
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
@@ -599,7 +650,7 @@ export function CollabBoard({
               caps={caps[parent.id] ?? []}
               selected={selectedId === parent.id}
               onSelect={onSelect}
-              onHover={setHovered}
+              onHover={handleHover}
               now={now}
               gate={view.gate}
               recalls={recalls[parent.id] ?? 0}
