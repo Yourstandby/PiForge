@@ -124,3 +124,38 @@ export function trimHistoricalImages(
   }
   return { edited: editedCount, omitted };
 }
+
+export interface ImageHistoryPass {
+  /** 每轮调用一次；全局关掉或出错都返回 null。 */
+  pass(): TrimImageResult | null;
+}
+
+/**
+ * 会话侧的接入层：把「开关 + 保留条数 + 出错吞掉」这三件事收成一处。
+ *
+ * 主会话、子 Agent、舰队会话是三条独立的订阅链（rpc-manager / subagents /
+ * herdr-manager），各写一份 env 判断和 try/catch 迟早会漂移成三种行为 ——
+ * 这里跟 context-paging 的 createContextPager 保持同一个形状。
+ */
+export function createImageHistoryPass(
+  manager: SessionManagerLike,
+  options: {
+    keep?: number;
+    env?: Record<string, string | undefined>;
+    onError?: (error: unknown) => void;
+  } = {},
+): ImageHistoryPass {
+  return {
+    pass() {
+      const env = options.env ?? process.env;
+      if (!imageHistoryEnabled(env)) return null;
+      try {
+        return trimHistoricalImages(manager, { keep: options.keep ?? keepImageTurns(env) });
+      } catch (error) {
+        /* 省钱是优化，不是出话的前置条件：一次 append 失败不该让这一轮报错。 */
+        options.onError?.(error);
+        return null;
+      }
+    },
+  };
+}

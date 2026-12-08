@@ -80,7 +80,7 @@ import { desktopPluginInlineExtension } from "./desktop-plugin-extension.ts";
 import { desktopOrchestratorInlineExtension } from "./desktop-orchestrator-extension.ts";
 import { desktopCompactionInlineExtension } from "./desktop-compaction-extension.ts";
 import { contextPagingEnabled, contextStoreDir } from "./context-paging.ts";
-import { imageHistoryEnabled, keepImageTurns, trimHistoricalImages } from "./image-history.ts";
+import { createImageHistoryPass } from "./image-history.ts";
 import { compactionSummaryInstructions } from "./compaction-plan.ts";
 import { compactSkipReason, compactSkipReasonFromError } from "./compaction-gate.ts";
 import { describeContextBudget } from "./context-budget.ts";
@@ -472,12 +472,12 @@ export class AgentSessionWrapper {
          * 更早的用 context_edit 换成占位符 —— 只在投影时替换，会话文件与界面里的图都不动，
          * 变的只有发给模型的上下文。失败必须吞掉：省钱是优化，不是出话的前置条件。
          */
-        if (imageHistoryEnabled()) {
-          try {
-            const manager = this.inner.sessionManager;
-            if (manager) trimHistoricalImages(manager, { keep: keepImageTurns() });
-          } catch (error) {
-            console.error("image history trim failed:", error);
+        {
+          const historyManager = this.inner.sessionManager;
+          if (historyManager) {
+            createImageHistoryPass(historyManager, {
+              onError: (error) => console.error("image history trim failed:", error),
+            }).pass();
           }
         }
       }

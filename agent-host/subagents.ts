@@ -19,6 +19,7 @@ import {
   getAgentDir,
 } from "./sdk-adapter.ts";
 import { createContextPager } from "./context-paging.ts";
+import { createImageHistoryPass } from "./image-history.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
@@ -754,6 +755,10 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       sessionManager,
       onError: (error) => console.error("[subagent] context paging failed", error),
     });
+    /** 图片同理：子会话里收到的图（协作派发带过来的）也只留最近几轮的真图。 */
+    const imageHistory = createImageHistoryPass(sessionManager, {
+      onError: (error) => console.error("[subagent] image history trim failed", error),
+    });
     for (const message of input.history ?? []) {
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
@@ -797,7 +802,10 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       input.onProgress?.(note);
     };
     unsubscribe = session.subscribe((event) => {
-      if (event.type === "message_end") contextPager.afterTurn();
+      if (event.type === "message_end") {
+        contextPager.afterTurn();
+        imageHistory.pass();
+      }
       if (event.type === "message_update") {
         // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
         const chars = assistantTextLength(event.message);

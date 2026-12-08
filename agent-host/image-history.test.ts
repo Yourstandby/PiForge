@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   IMAGE_OMITTED_MARKER,
+  createImageHistoryPass,
   imageHistoryEnabled,
   imagePlaceholder,
   keepImageTurns,
@@ -79,6 +80,33 @@ test("maxPerPass 限制单次改写条数，剩下的留给下一轮", () => {
   const branch: Entry[] = [userWithImage("m1", "a"), userWithImage("m2", "b"), userWithImage("m3", "c")];
   const manager = makeManager(branch);
   assert.deepEqual(trimHistoricalImages(manager, { keep: 0, maxPerPass: 1 }), { edited: 1, omitted: 1 });
+});
+
+test("createImageHistoryPass：开关、出错都退回 null，不抛给调用方", () => {
+  const branch: Entry[] = [userWithImage("m1", "a"), userWithImage("m2", "b")];
+  const manager = makeManager(branch);
+  const pass = createImageHistoryPass(manager, { keep: 0, env: {}, onError: () => {} });
+  assert.deepEqual(pass.pass(), { edited: 2, omitted: 2 });
+  /* 已经全部省略：再跑一遍是空操作。 */
+  assert.deepEqual(pass.pass(), { edited: 0, omitted: 0 });
+
+  const off = createImageHistoryPass(makeManager([userWithImage("m3", "c")]), {
+    env: { PIFORGE_IMAGE_HISTORY: "0" },
+  });
+  assert.equal(off.pass(), null);
+
+  const errors: unknown[] = [];
+  const broken = createImageHistoryPass(
+    {
+      getBranch: () => {
+        throw new Error("branch exploded");
+      },
+      appendContextEdit: () => {},
+    },
+    { env: {}, onError: (error) => errors.push(error) },
+  );
+  assert.equal(broken.pass(), null);
+  assert.equal(errors.length, 1);
 });
 
 test("占位符自识别 + 环境开关", () => {
