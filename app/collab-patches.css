@@ -1077,3 +1077,27 @@
   transform: translateX(-6px);
 }
 .pf-collab.pf-collab .app[data-motion="off"] .slot[data-flow]::before { background: var(--rail); opacity: var(--tap-o); }
+
+/* 5) 立绘不许浮出面：.av 只有 position: relative、没有 z-index，
+      于是它和抽屉(5/6)、Gate(2)、浮层(20)在同一个层叠上下文里抢同一层。
+      再叠加 .av-photo 上的 filter 与 transform 动画 —— 两者都会各自创建层叠上下文，
+      任何祖先一变高度，立绘就画到面板之上（截图里白底方框压在面板上就是这么来的）。
+
+      三条修法各自负责一头：
+        a. 卡片/节点自己开层叠上下文（isolation），内部的立绘再高也出不了卡片；
+        b. 抽屉、遮罩、放大舞台同样 isolate —— 它们的 z-index 才有意义；
+        c. 立绘内部一律压到 0：av-fig 的地面光晕、av-photo 都只在自己框里排队。 */
+/* 只锚实现里真的存在的类（avatars 走 Tailwind，不带 .av/.av-fig/.av-photo）。 */
+.pf-collab.pf-collab .node,
+.pf-collab.pf-collab .slot,
+.pf-collab.pf-collab .node-av { isolation: isolate; }
+
+.pf-collab.pf-collab .node-av { z-index: 0; }
+
+/* 抽屉与遮罩：立绘再大也只能画在它们里面。 */
+.pf-collab.pf-collab .drawer,
+.pf-collab.pf-collab .dr-scrim { isolation: isolate; }
+
+/* 抽屉里的头像按钮原本靠 z-index:2 压住立绘 img；有了上面的 isolate，
+   这层 2 只在按钮自己的框里，不会再把整张立绘顶到面板之上。 */
+.pf-collab.pf-collab .dr-av-btn { z-index: 2; }
