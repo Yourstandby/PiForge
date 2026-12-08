@@ -17,9 +17,15 @@ import type {
 import {
   PLAN_MAX_STEPS,
   PLAN_TOOL_NAME,
+  applyPlanCall,
   readPlanSteps,
   readPlanUpdate,
+  type PlanProgress,
 } from "../lib/plan-progress.ts";
+import { needsPlanEvent, planEventRefs } from "../lib/collab/plan-events.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { resolveBoardScope } from "./board-scope.ts";
+import { getAgentDir } from "./agent-dir.ts";
 
 /** 与输出风格同一注入机制（promptGuidelines 是提示词的稳定尾段，前缀缓存不抖）。 */
 export const PLAN_PROGRESS_GUIDELINES: readonly string[] = [
@@ -69,6 +75,63 @@ export type DesktopPlanExtensionOptions = {
   enabled?: () => boolean;
 };
 
+/** 每个会话最后一份计划：只用来判「状态有没有迁移」，不是第二份状态存储。 */
+const lastPlanBySession = new Map<string, PlanProgress | null>();
+/** 与 board-scope 的 MAX_SCOPES 同一量级：会话再多也不会把内存拖住。 */
+const MAX_TRACKED_SESSIONS = 512;
+
+export interface PlanToolContext {
+  sessionManager?: { getSessionId?: () => string };
+  cwd?: string;
+}
+
+/** 测试钩子。 */
+export function resetPlanEventsForTest(): void {
+  lastPlanBySession.clear();
+}
+
+/**
+ * 计划只把**两个时刻**写进黑板：开始与全部收尾（见 lib/collab/plan-events.ts）。
+ *
+ * 写盘失败一律吞掉：计划的真正载体是消息流，黑板是给兄弟 agent 的广播；
+ * 广播失败不该让「列个计划」这个动作本身失败。
+ */
+function recordPlanEvent(ctx: PlanToolContext | undefined, args: Record<string, unknown>): void {
+  try {
+    const sessionId = ctx?.sessionManager?.getSessionId?.();
+    if (!sessionId) return;
+    const previous = lastPlanBySession.get(sessionId) ?? null;
+    const next = applyPlanCall(previous, args);
+    if (!next) return;
+    lastPlanBySession.delete(sessionId);
+    lastPlanBySession.set(sessionId, next);
+    while (lastPlanBySession.size > MAX_TRACKED_SESSIONS) {
+      const oldest = lastPlanBySession.keys().next();
+      if (oldest.done) break;
+      lastPlanBySession.delete(oldest.value);
+    }
+    const kind = needsPlanEvent(previous, next);
+    if (!kind) return;
+    const scope = resolveBoardScope(sessionId);
+    const board = getCollabBoard(getAgentDir(), scope.board);
+    const remaining = next.done + next.dropped;
+    const text =
+      kind === "open"
+        ? "计划 " + next.total + " 步：" + next.steps.map((step) => step.title).join(" → ")
+        : "计划收尾：完成 " + next.done + " / 放弃 " + next.dropped + " / 共 " + next.total;
+    const summary = kind === "open" ? "计划 " + next.total + " 步已列出" : "计划已收尾 " + remaining + "/" + next.total;
+    board.post({
+      author: { id: sessionId, name: scope.name, role: scope.role },
+      kind: "task",
+      text,
+      summary,
+      refs: planEventRefs(kind, next.total),
+    });
+  } catch {
+    /* 黑板不可用不该让 plan 工具失败。 */
+  }
+}
+
 export function createDesktopPlanFactory(
   options?: DesktopPlanExtensionOptions
 ): ExtensionFactory {
@@ -93,7 +156,7 @@ export function createDesktopPlanFactory(
         "用户界面会把最后一次调用渲染成输入框上方的进度卡片。",
       promptSnippet: "Maintain the task plan checklist shown above the composer",
       parameters: PlanParams,
-      async execute(_toolCallId: string, params: unknown) {
+      async execute(_toolCallId: string, params: unknown, _signal?: unknown, _onUpdate?: unknown, ctx?: PlanToolContext) {
         const args = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
         const steps = readPlanSteps(args.steps);
         const update = readPlanUpdate(args.update);
@@ -103,6 +166,7 @@ export function createDesktopPlanFactory(
             { error: "invalid_plan" }
           );
         }
+        recordPlanEvent(ctx, args);
         return result("ok");
       },
     });
