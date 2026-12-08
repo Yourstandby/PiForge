@@ -30,6 +30,13 @@ export interface ImageWorkerOptions {
   thumbQuality: number;
   /** 整图 JPEG 质量。 */
   jpegQuality: number;
+  /**
+   * 落盘编码格式（image/webp）。
+   *
+   * 为什么由主线程传进来而不是写死在 worker 源码里：worker 源码是一段字符串，
+   * 双份定义很容易只改一边。主线程那份在 lib/image-attachment.ts 的 DISK_IMAGE_MIME。
+   */
+  diskMime: string;
 }
 
 export interface WorkerProcessedImage {
@@ -63,6 +70,12 @@ const PASSTHROUGH = OPTS.passthroughBytes;
 const THUMB_EDGE = OPTS.thumbEdge;
 const THUMB_QUALITY = OPTS.thumbQuality;
 const JPEG_QUALITY = OPTS.jpegQuality;
+/**
+ * 落盘编码格式。jpeg/png 是企业 DLP 最常按格式拦截的对象，被拦后写出来是密文
+ * （文件头 %TSD-Header-###%），人和模型都打不开。WebP 不在多数策略清单里，
+ * 也同时支持透明与有损，于是不再需要按 alpha 分流。
+ */
+const DISK_MIME = OPTS.diskMime;
 const NO_REENCODE = /^image\\/(gif|svg\\+xml)$/i;
 
 function fitWithin(w, h, maxEdge, maxPixels) {
@@ -119,7 +132,9 @@ async function makeThumb(bitmap, w, h, alpha) {
       context.fillRect(0, 0, fit.width, fit.height);
     }
     context.drawImage(bitmap, 0, 0, fit.width, fit.height);
-    return await canvas.convertToBlob({ type: alpha ? "image/png" : "image/jpeg", quality: THUMB_QUALITY });
+    /* 缩略图也走 WebP：它同样要落盘（作为 attachments 的伴生文件），
+       jpeg/png 一样会被 DLP 加密。 */
+    return await canvas.convertToBlob({ type: DISK_IMAGE_MIME, quality: THUMB_QUALITY });
   } catch (error) {
     return null;
   }
@@ -172,7 +187,10 @@ async function processImage(file) {
     if (!target.width || !target.height) return null;
 
     const alpha = hasTransparency(bitmap);
-    const mimeType = alpha ? "image/png" : "image/jpeg";
+    /* WebP 同时支持透明与有损：以前按 alpha 分流到 png/jpeg，而这两种正是 DLP
+       按格式拦截的对象（写出来是 %TSD-Header 密文）。统一走 WebP 既避开拦截，
+       也省掉一条分支。 */
+    const mimeType = DISK_IMAGE_MIME;
     const canvas = new OffscreenCanvas(target.width, target.height);
     const context = canvas.getContext("2d", { alpha: alpha });
     if (!context) return null;

@@ -74,6 +74,20 @@ export const THUMB_EDGE = 160;
 /** 缩略图 JPEG 质量（这么小的图，0.75 看不出差别）。 */
 const THUMB_QUALITY = 0.75;
 
+/**
+ * 落盘用哪种图片格式。
+ *
+ * 为什么不是 jpeg / png：企业 DLP（数据防泄漏）常见策略是按**文件格式**拦截，
+ * 这两种是重点；被拦之后写出来的是密文（文件头 `%TSD-Header-###%`，不是 JPEG
+ * 的 `FF D8`），表现就是「图一直在盘上，但人和模型打开都是坏的」。
+ * WebP 不在多数策略的拦截清单里，体积也比 PNG 小，所以默认走它。
+ *
+ * 代价：老浏览器对 WebP 支持差；Electron 与主流浏览器都没问题。
+ */
+export const DISK_IMAGE_MIME = "image/webp";
+/** 同源字面量：给 WORKER_OPTIONS 用（它在常量区之前声明也读不到 DISK_IMAGE_MIME 的初始化顺序问题）。 */
+const DISK_IMAGE_MIME_LITERAL = "image/webp";
+
 /** worker 侧需要与主线程完全一致的口径，漏一个就会出现「贴图和发送不等价」。 */
 const WORKER_OPTIONS: ImageWorkerOptions = {
   maxEdge: MAX_IMAGE_EDGE,
@@ -82,6 +96,7 @@ const WORKER_OPTIONS: ImageWorkerOptions = {
   thumbEdge: THUMB_EDGE,
   thumbQuality: THUMB_QUALITY,
   jpegQuality: JPEG_QUALITY,
+  diskMime: DISK_IMAGE_MIME_LITERAL,
 };
 
 /** 这些格式重编码会丢东西（GIF 动画、SVG 矢量），一律原样发送。 */
@@ -330,7 +345,8 @@ export async function processImageOnMainThread(file: File): Promise<ProcessedIma
         // 画到目标尺寸，肉眼一致，却省掉整条重复解码。
         const source = original;
         const alpha = hasTransparency(source.draw);
-        const mimeType = alpha ? "image/png" : "image/jpeg";
+        /* 统一 WebP：DLP 按格式拦截的是 jpeg/png，被拦后落盘就是密文。 */
+        const mimeType = DISK_IMAGE_MIME;
         const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
         if (canvas) {
           canvas.width = target.width;

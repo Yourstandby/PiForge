@@ -15,6 +15,7 @@ const OPTIONS: ImageWorkerOptions = {
   thumbEdge: 160,
   thumbQuality: 0.75,
   jpegQuality: 0.92,
+  diskMime: "image/webp",
 };
 
 test("worker source compiles as a classic script", () => {
