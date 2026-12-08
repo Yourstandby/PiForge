@@ -290,6 +290,8 @@ export interface CollabView {
   caps: Record<string, CollabCap[]>;
   /** 等人做决定的两类信号（租约过期 / 未验交付）；空数组 = 没有。 */
   triage: CollabTriageSignal[];
+  /** 交付 id → 交证：右栏交付清单与左栏流水共用这一份，别各算一遍。 */
+  evidenceByTask: Record<string, EvidenceBadge>;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -706,6 +708,26 @@ export interface CollabViewInput {
  * 为什么放在模型层而不是组件里：这两条判定（租约过期、收口没验过）已经有单测，
  * 让组件再算一遍就是第二份真相，迟早和徽标显示的不一致。
  */
+/**
+ * 交付 id → 交证。右栏交付清单据此显示徽标，和左栏流水用同一份折叠结果。
+ *
+ * 取**最后一条**收口记录：同一项交付可能重交过，人关心的是最新那次验没验过。
+ */
+export function evidenceByTask(entries: readonly BoardEntry[]): Record<string, EvidenceBadge> {
+  const out: Record<string, EvidenceBadge> = {};
+  for (const entry of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if (entry.kind !== "artifact") continue;
+    const task = (entry.refs ?? []).map((ref) => ref.trim()).find((ref) => ref.startsWith("task:"));
+    if (!task) continue;
+    const tone = verifyTone(entry);
+    const label = describeEvidence(entry);
+    const reviewed = isReviewed(entry);
+    if (tone === "none" && !label && !reviewed) continue;
+    out[task.slice(5)] = { tone, label, reviewed };
+  }
+  return out;
+}
+
 export function triageSignals(entries: readonly BoardEntry[], now: number): CollabTriageSignal[] {
   const out: CollabTriageSignal[] = [];
   const stalled = foldLeases(entries, now).stalled;
@@ -1096,6 +1118,7 @@ export function buildView(input: CollabViewInput): CollabView {
     handoffs,
     gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
     triage: triageSignals(input.board, input.now),
+    evidenceByTask: evidenceByTask(input.board),
     stats: {
       files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
       openQuestions,

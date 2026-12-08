@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "../../contract/domains/board.ts";
-import { buildView } from "./model.ts";
+import { buildView, evidenceByTask } from "./model.ts";
 
 const author = { id: "coder", name: "Coder", role: "subagent" as const };
 const other = { id: "qa", name: "QA", role: "subagent" as const };
@@ -82,3 +82,18 @@ test("没有收口记录时 reviewed 判 pass（空集不阻塞）", () => {
   const view = streamOf([entry(1, "note", [])]);
   assert.equal(view.gate.conditions.find((c) => c.id === "reviewed")?.pass, true);
 });
+
+test("evidenceByTask：交付 id 映射到交证，同一项重交取最后一次", () => {
+  const entries: BoardEntry[] = [
+    { seq: 1, at: 1, author, kind: "artifact", text: "a", refs: ["task:cli"] },
+    { seq: 2, at: 2, author, kind: "artifact", text: "b", refs: ["task:cli", "verify:0:npm test"] },
+    { seq: 3, at: 3, author, kind: "artifact", text: "c", refs: ["task:docs"] },
+    { seq: 4, at: 4, author, kind: "note", text: "无锚点的备注", refs: [] },
+  ];
+  const map = evidenceByTask(entries);
+  assert.equal(map.cli?.tone, "ok", "同一项交付重交过，人关心最新那次验没验过");
+  /* 一条锚点都没有的收口（没验、没复核）不产生条目：挂一个空的「未验」只是在吵。 */
+  assert.equal(map.docs, undefined);
+  assert.equal(Object.keys(map).length, 1);
+});
+

@@ -31,6 +31,7 @@ import {
 import { useI18n } from "../I18nProvider";
 import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
+import { EvidenceBadges, type EvidenceLike } from "./EvidenceBadges";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
   working: "collab.status.working",
@@ -78,6 +79,7 @@ export function CollabDrawer({
   now,
   gate,
   tasks = [],
+  evidenceByTask,
   caps = [],
   pool = [],
   recalls = 0,
@@ -106,6 +108,8 @@ export function CollabDrawer({
   gate?: CollabGate;
   /** 交付清单（黑板 task: 声明 + artifact 收口）；done 可被勾选覆盖。 */
   tasks?: readonly CollabTask[];
+  /** 交付 id → 交证（label/tone/reviewed）：由 view 折叠后传进来，组件不自己算。 */
+  evidenceByTask?: Readonly<Record<string, EvidenceLike>>;
   caps?: readonly CollabCap[];
   /** 池子里还没接入的能力（cap-pool）。 */
   pool?: readonly CollabCapDecl[];
@@ -463,6 +467,9 @@ export function CollabDrawer({
                       onChange={() => onToggleTask?.(task)}
                     />
                     <span className="dr-task-label">{task.label}</span>
+                  {/* 交付行的交证：同一条交付在左栏显示「验失败」、这里什么都不显示，
+                      就是两个地方讲两个故事。evidenceByTask 由调用方从 view 折叠好的记录取。 */}
+                  <EvidenceBadges evidence={evidenceByTask?.[task.id]} />
                   </label>
                   <span className="dr-task-own">{task.id}</span>
                 </li>

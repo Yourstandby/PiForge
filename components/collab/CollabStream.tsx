@@ -30,6 +30,7 @@ import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
+import { EvidenceBadges } from "./EvidenceBadges";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 
@@ -52,46 +53,7 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
   grant: "collab.kind.grant",
 };
 
-/**
- * 交证徽标（设计稿里没有，按既有 .record-kind 的视觉语言补：小方块 + 一行字）。
- *
- * 三档颜色有明确含义，不要合并：
- *   ok   = 验过且通过（可以放过）
- *   fail = 验过但红了（**先修红**，比没验过更该被看见）
- *   none = 交了口但没验（最常见的假完成）
- * 复核另给一个独立小标记：验过 ≠ 被人看过，两件事混在一起就分不清该叫谁来。
- */
-function EvidenceBadges({ evidence }: { evidence: CollabStreamItem["evidence"] }) {
-  if (!evidence) return null;
-  const { tone, label, reviewed } = evidence;
-  const toneText = tone === "ok" ? "已验" : tone === "fail" ? "验失败" : "未验";
-  return (
-    <span className="ml-1 inline-flex flex-wrap items-center gap-1 align-middle">
-      <span
-        className="rounded px-1 font-mono text-[10px] leading-4"
-        data-evidence={tone}
-        style={{
-          background: tone === "ok" ? "#ECFDF3" : tone === "fail" ? "#FEF2F2" : "#F7F8FA",
-          color: tone === "ok" ? "#067647" : tone === "fail" ? "#B42318" : "#6B7280",
-        }}
-        title={label || toneText}
-      >
-        {toneText}
-        {label ? " · " + label : ""}
-      </span>
-      {reviewed && (
-        <span
-          className="rounded px-1 font-mono text-[10px] leading-4"
-          data-evidence="reviewed"
-          style={{ background: "#EFF6FF", color: "#1D4ED8" }}
-          title="有作者之外的席位复核过"
-        >
-          已复核
-        </span>
-      )}
-    </span>
-  );
-}
+/* 徽标已抽到 ./EvidenceBadges（右栏交付卡也用它，两处不能各画一套）。 */
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 

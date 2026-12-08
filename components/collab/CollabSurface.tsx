@@ -753,6 +753,7 @@ function SurfaceLive({
                     now={now}
                     gate={view.gate}
                     tasks={tasks}
+                    evidenceByTask={view.evidenceByTask}
                     caps={capsByAgent[selected.id] ?? []}
                     pool={capPoolFor(capsByAgent[selected.id] ?? [])}
                     recalls={recalls[selected.id] ?? 0}
