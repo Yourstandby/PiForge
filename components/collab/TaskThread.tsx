@@ -39,6 +39,7 @@ import {
   type PendingAttachment,
 } from "@/lib/collab/attachment";
 import { type DecisionChoice } from "@/lib/collab/decision";
+import { describeAttachFailures, postReset, submitBlock } from "@/lib/collab/composer-submit.ts";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
@@ -732,8 +733,21 @@ export function TaskThread({
    */
   const submit = () => {
     const value = text.trim();
-    /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
-    if ((!value && attachments.length === 0) || posting || attaching || committing) return;
+    const blocked = submitBlock({
+      text: value,
+      attachments: attachments.length,
+      posting,
+      attaching,
+      committing,
+      hasWorkspace: Boolean(cwd),
+    });
+    /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
+       否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
+    if (blocked === "no-workspace") {
+      setAttachError(t("collab.composer.attachNoWorkspaceKeep", { count: attachments.length }));
+      return;
+    }
+    if (blocked) return;
     const pending = attachments;
     /*
      * 只发「正文里还留着 `@名字`」的那几条。
@@ -751,36 +765,28 @@ export function TaskThread({
       focusLatest();
       return;
     }
-    if (!cwd) {
-      /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
-         否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
-      setAttachError(
-        pending.length > 0
-          ? t("collab.composer.attachNoWorkspaceKeep", { count: pending.length })
-          : t("collab.composer.attachNoWorkspace"),
-      );
-      return;
-    }
+
     void (async () => {
       setCommitting(true);
-      const failures: string[] = [];
+      const failures: { name: string; reason: string }[] = [];
       try {
-        const saved = await commitAttachments(cwd, pending, (failure) => {
-          failures.push(failure.name + "：" + failure.reason);
+        const saved = await commitAttachments(cwd!, pending, (failure) => {
+          failures.push({ name: failure.name, reason: failure.reason });
         });
         if (failures.length > 0) {
           /* 全部失败就停在原地，别把人写好的字也一起吞掉。 */
-          setAttachError(failures.join("；"));
+          setAttachError(describeAttachFailures(failures));
           if (saved.length === 0) return;
         }
         onPost(value, kind, saved.length > 0 ? saved : undefined, live);
-        /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
-        const savedNames = new Set(saved.map((row) => row.path));
+        /* 清什么、留什么由 postReset 决定：附件没全写进去时正文与提及都得留着。 */
+        const reset = postReset({ saved: saved.map((row) => row.path), failures });
         setAttachments((current) =>
-          failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
+          reset.keepAttachmentNames.length === 0
+            ? []
+            : current.filter((row) => reset.keepAttachmentNames.includes(row.name)),
         );
-        /* 正文留着（因为有附件没写进去）时，提及也得留着 —— 它们还属于那段字。 */
-        if (failures.length === 0) {
+        if (reset.clearText) {
           setText("");
           setMentions([]);
         }
