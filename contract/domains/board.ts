@@ -137,10 +137,11 @@ export interface BoardLease {
    * 记在这条新记录上，原记录不动 —— 抢锁要留痕。
    */
   steal?: boolean;
-  /** 提交锚点（kind="artifact" 时可选）：验证与提交的证据来源。 */
-  commit?: string;
-  /** 验证证据：命令 + 退出码。没有它，任务不进 done。 */
-  verify?: { command: string; exitCode: number };
+  /*
+   * 提交/校验证据**不在这里**：那是记录级的，用 refs 的
+   * `commit:<sha>` 与 `verify:<exit>:<cmd>` 表达（见 lib/collab/evidence.ts）。
+   * 租约只管「谁占着哪些文件」，塞进证据会让两种生命周期混在一起。
+   */
 }
 
 export interface BoardQuery {

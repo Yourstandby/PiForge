@@ -12,6 +12,7 @@ import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
+import { describeEvidence, verifyTone } from "./evidence.ts";
 import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -96,6 +97,13 @@ export interface CollabStreamItem {
   thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
+  /**
+   * 交证（黑板记录才有）：commit / verify 的折叠结论。
+   *
+   * 三档而不是两档：none = 改了但没验（假完成的主要来源），ok = 验过且通过，
+   * fail = 验过但红了（**真阻塞**，比没验过更该被看见）。判据见 evidence.ts。
+   */
+  evidence?: { tone: "none" | "ok" | "fail"; label: string };
   /**
    * 这条属于该 Agent 的第几轮。
    *
@@ -575,6 +583,13 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
     tone,
     ...(entry.refs ? { refs: entry.refs } : {}),
     ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+    /* 交证只给「有话说」的记录：普通 note 挂个 none 徽标只是噪声。 */
+    ...(() => {
+      const tone = verifyTone(entry);
+      const label = describeEvidence(entry);
+      if (tone === "none" && !label) return {};
+      return { evidence: { tone, label } };
+    })(),
   };
 }
 
