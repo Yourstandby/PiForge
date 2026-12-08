@@ -185,7 +185,16 @@ function SurfaceLive({
   const [postError, setPostError] = useState<string | null>(null);
 
   /* ---- 会话内交互状态：模型里没有落点，但设计稿有按钮 ---- */
-  const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
+  /**
+   * 交付清单的勾选：**乐观界面状态**，但落地必须是一条黑板记录。
+   *
+   * 为什么不能只 setState：Gate 的 deliver 条件读的是黑板上的 artifact，
+   * 只改本地 map 的话人勾了、Gate 还红着 —— 一个看起来像验收、实际什么都不影响的死按钮。
+   * 为什么不能只写黑板：写盘 + 派发有往返，点一下要等一个 RTT 才出勾，手感像卡住。
+   * 所以是 pending / ok / failed 三档：pending 用本地值立刻反馈，落地后由 view 覆盖，
+   * failed 回滚并给一行提示。
+   */
+  const [taskDone, setTaskDone] = useState<Record<string, "pending" | "ok" | "failed">>({});
   const [archivedIds, setArchivedIds] = useState<Record<string, boolean>>({});
   const [releasedIds, setReleasedIds] = useState<Record<string, boolean>>({});
   const [recalls, setRecalls] = useState<Record<string, number>>({});
@@ -260,7 +269,12 @@ function SurfaceLive({
   }
   const boardView = { ...view, agents, byId };
 
-  const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
+  const tasks: CollabTask[] = view.tasks.map((task) => {
+    const local = taskDone[task.id];
+    /* ok 之后完全听服务端：那时黑板已有 artifact，view 才是最新事实。 */
+    if (local === "pending" || local === "failed") return { ...task, done: local === "pending" };
+    return task;
+  });
   const capsOf = (agent: CollabAgent): CollabCap[] => {
     const recorded = view.caps[agent.id];
     if (recorded && recorded.length > 0) return [...recorded, ...(extraCaps[agent.id] ?? [])];
@@ -465,8 +479,21 @@ function SurfaceLive({
     });
   };
 
+  /**
+   * 勾选交付：本地先落 pending（立刻出勾），同时往黑板写 artifact。
+   *
+   * 只对**未完成**的项写入：取消勾选在「交付物已存在」的语义下没有对应记录，
+   * 硬造一条 revoke 会让 deliver 条件变得可以人为抹掉 —— 那不是验收，是擦黑板。
+   */
   const toggleTask = (task: CollabTask) => {
-    setTaskDone((previous) => ({ ...previous, [task.id]: !task.done }));
+    if (task.done) return;
+    setTaskDone((previous) => ({ ...previous, [task.id]: "pending" }));
+    void post(t("collab.task.accept") + " " + task.label, "artifact", ["task:" + task.id])
+      .then(() => setTaskDone((previous) => ({ ...previous, [task.id]: "ok" })))
+      .catch(() => {
+        /* 回滚：黑板没写成，勾不能留着，否则人以为已经验收了。 */
+        setTaskDone((previous) => ({ ...previous, [task.id]: "failed" }));
+      });
   };
 
   const archiveAgent = (agent: CollabAgent) => {
