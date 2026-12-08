@@ -498,6 +498,49 @@ export function shortName(name: string): string {
  * 给人看的锚点：纯序号（`#4`）是 Agent 自己回溯用的，渲染出来只有一行莫名其妙的
  * 灰字，看着像正文残片。内部锚点不外显，其余照旧。
  */
+/**
+ * 一条 ref 是不是文件路径。
+ *
+ * 宁可漏认也不乱认：把 agentId（subagent-9f3a4b2c）当成文件，板头的文件数就会
+ * 跟着派活人数涨；漏掉一个没有扩展名的路径只是少算一个，不会误导人。
+ */
+export function isFileRef(ref: string): boolean {
+  const value = ref.trim();
+  if (value.length === 0) return false;
+  if (/^#\d+$/.test(value)) return false;
+  /* 内部锚点：recall:/release:/gate:/task:/batch:/assign: 都是状态事实，不是文件。 */
+  if (/^[a-z-]+:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) return false;
+  /* 路径特征：带分隔符，或带扩展名且不含空白。 */
+  if (/[\\/]/.test(value)) return !/\s/.test(value);
+  return /\.[a-z0-9]{1,8}$/i.test(value);
+}
+
+export function fileRefs(refs: readonly string[] | undefined): string[] {
+  return (refs ?? []).filter(isFileRef);
+}
+
+/**
+ * 视图里出现过的文件：黑板上的路径锚点 + 子 Agent / fleet 实际动过的文件。
+ *
+ * 第二个来源是这次要修的：子 Agent 的工具调用（bash / edit / write）里带着
+ * 真文件路径，那才是"派活之后到底碰了哪些文件"的事实。只看黑板 refs 时，
+ * 面板在派活前后显示的是同一组数字 —— 看起来就像右栏没联动。
+ */
+export function touchedFiles(
+  board: readonly BoardEntry[],
+  agents: readonly { toolCalls: readonly SubagentToolCallView[] }[],
+): string[] {
+  const out = new Set<string>(fileRefs(board.flatMap((entry) => entry.refs ?? [])));
+  for (const agent of agents) {
+    for (const call of agent.toolCalls) {
+      for (const ref of call.refs ?? []) {
+        if (isFileRef(ref)) out.add(ref.trim());
+      }
+    }
+  }
+  return [...out];
+}
+
 export function visibleRefs(refs: readonly string[] | undefined): string[] {
   return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
 }
@@ -1238,7 +1281,8 @@ export function buildView(input: CollabViewInput): CollabView {
     recalls: recallCounts(input.board),
     released: releasedAgents(input.board),
     stats: {
-      files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
+      /* 只数真文件，并把子 Agent 动过的文件算进来：派活之后板头数字必须跟着变。 */
+      files: touchedFiles(input.board, [...input.subagents, ...input.fleet]).length,
       openQuestions,
       failedTools: stream.filter((item) => item.kind === "tool" && item.tone === "fail").length,
     },

@@ -620,6 +620,17 @@ function SurfaceLive({
       setDecomposeAnchor(null);
       return;
     }
+    /**
+     * 主 Agent 不再在跑 = 这一轮已经收工或被人停掉。
+     *
+     * 以前只认「板上出现新记录」和「主 Agent 跑了工具」，于是被中途停掉、
+     * 或跑完没落板的轮次会让「正在拆解…」永久挂在右栏，和左栏的 Idle 对着干。
+     * Host 推送的 agentRunning 是唯一真相：它落下去就撤占位。
+     */
+    if (!agentRunning) {
+      setDecomposeAnchor(null);
+      return;
+    }
     if (board.some((entry) => entry.seq > decomposeAnchor)) {
       setDecomposeAnchor(null);
       return;
@@ -631,7 +642,7 @@ function SurfaceLive({
     ) {
       setDecomposeAnchor(null);
     }
-  }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId]);
+  }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId, agentRunning]);
 
   const spawnedAssignments = useRef<Set<number>>(new Set());
   useEffect(() => {

@@ -16,6 +16,14 @@ export interface SubagentToolCallView {
   endedAt: number | null;
   /** Truncated command/path/pattern, used for verification evidence. */
   detail?: string;
+  /**
+   * 这次调用碰过的文件路径（edit/write 的目标、bash 里能认出来的路径、交付文件）。
+   *
+   * 缺省 = Host 没采到，不是「没碰文件」。协作面板板头那格「N files」只认它和
+   * 黑板的路径锚点 —— 以前数的是 refs 总条数，派几个人就凭空多几个文件，
+   * 而子 Agent 真正改过的文件永远是 0。
+   */
+  refs?: string[];
   /** 结果摘录（有界）：面板把它画成终端块，不是完整日志。 */
   result?: string;
 }
