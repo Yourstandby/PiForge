@@ -871,7 +871,6 @@ export function TaskThread({
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
       <ActivityBar
         agents={activeAgents ?? []}
-        now={now ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />

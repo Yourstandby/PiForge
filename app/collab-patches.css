@@ -37,10 +37,12 @@
  *   - .pf-collab .msg-name { color: var(--ink) }  // 设计稿: 继承正文灰（名字是这条记录的锚点，得比正文重一级）
  *   - .pf-collab .msg-role { color: var(--ink-faint) }  // 设计稿: 未单列（角色标签再降一级，三级层级才拉得开）
  *   - .pf-collab .msg-text { color: var(--ink-2) }  // 设计稿: 未单列（正文比名字淡、比元信息实）
+ *   - .pf-collab .msg .msg-name:hover { color: var(--accent) }  // 设计稿: 无（名字本身是按钮，行悬停时也得看得出能点；前缀多一个 .msg 才压得过下面的 .msg:hover .msg-name）
  *   - .pf-collab .msg { transition: background-color .16s ease }  // 设计稿: 无（悬停整条用底色点出"当前在读哪一条"）
  *   - .pf-collab .msg:hover { background: var(--paper-2) }  // 设计稿: 无（同上）
  *   - .pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: … }  // 设计稿: 无（工具组在跑时要能看出还活着）
  *   - 语义色工具行 .tool[data-tone]  // 设计稿: 无（失败的工具调用原来和成功同一个灰）
+ *   - .pf-collab .record-attach-thumb:hover { background: #2a3038 }（仅暗色）  // 设计稿: 无 hover 底色（暗色下缩略图底 --sunken 已比页面亮，只加边框看不出来）
  *
  *   活动条（activity-bar，2026-01 重做「谁能跑」）：设计稿画的是一排等宽灰字，
  *   谁在跑看不出来、时长与正文同色。这些偏离都在不增加信息量的前提下降噪，逐条理由：
@@ -62,6 +64,8 @@
  *   - .pf-collab .activity-name { text-decoration: none }  // 设计稿: underline dotted（虚线暗示"文本链接"，而这是个按钮；悬停改底色）
  *   - .pf-collab .activity-task { color: var(--ink-mut) }  // 设计稿: #6B7280（令牌化 + 降一级色：任务文本不该与名字等重）
  *   - .pf-collab .activity-elapsed { color: var(--ink-mut) }  // 设计稿: #8A93A2（令牌化；时长要能一眼找到，但不抢名字）
+ *   - .pf-collab .activity-stop  // 设计稿: 无（停止从「整条一个」拆成「每位一个」后新增：描边按钮常驻，hover 才上 danger 色，:disabled 降到 .55 表示停止中）
+ *   - .pf-collab .activity-more  // 设计稿: 无（超过 4 位折成「另有 N 个」时新增：与 .activity-elapsed 同档底色 + tabular-nums，读起来是计数而不是席位）
  */
 
 /* 注：设计稿的 .workspace-root 是 portal 到 body 的窗口根。协作页没有 portal，
@@ -644,13 +648,31 @@
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
   color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
 }
-/* 停止：常驻但低对比，hover 才升起来。 */
-.pf-collab.pf-collab .activity-bar .seg-xs button {
-  font-size: 11px; padding: 2px 8px; border-radius: 5px;
+/* 停止：常驻但低对比，hover 才升起来。
+   ActivityBar 把停止从「整条一个 .seg-xs」改成「每位一个 .activity-stop」之后，
+   这里必须跟着换选择器：还是 .seg-xs button 的话按钮会落回浏览器默认外观
+   （灰底 3D 边框），一行里最刺眼的反而是最不该吸引注意的那个。 */
+.pf-collab.pf-collab .activity-stop {
+  flex: none; font: inherit; font-size: 11px; line-height: 1.5;
+  padding: 1px 7px; border-radius: 5px; cursor: pointer;
   color: var(--ink-2); background: var(--surface); border: 1px solid var(--border);
+  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
 }
-.pf-collab.pf-collab .activity-bar .seg-xs button:hover:not(:disabled) {
+.pf-collab.pf-collab .activity-stop:hover:not(:disabled) {
   color: var(--danger-ink); border-color: var(--danger-bg); background: var(--danger-bg);
+}
+.pf-collab.pf-collab .activity-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 停止中：保持宽度不变（文案换成「停止中…」），但要明显不可再点。 */
+.pf-collab.pf-collab .activity-stop:disabled { cursor: default; opacity: .55; }
+
+/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。 */
+.pf-collab.pf-collab .activity-more {
+  flex: none; font-size: 10.5px; color: var(--ink-mut); white-space: nowrap;
+  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
+  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
 }
 /* 暗色：渐变底与白内阴影在深底上会发脏，换成纯色 + 深内阴影。 */
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-bar {
@@ -677,6 +699,10 @@
   border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
 }
 .pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 暗色：缩略图底是 --sunken(#22262d)，本来就比页面底亮一档，亮色的 hover 只加
+   边框在深底上几乎看不出来。这里单独给一档更亮的 hover 底色，别沿用 .msg 的
+   --sunken-2（那比 --sunken 更暗，会把缩略图按下去而不是点亮）。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .record-attach-thumb:hover { background: #2a3038; }
 /* 新到的图：缩略图从半透明淡入，配合下面 .attachment-thumb 的淡入曲线。
    只动 opacity —— 布局在首帧就是最终尺寸，不会把流顶一下。 */
 .pf-collab.pf-collab .record-attach-thumb img,
@@ -696,7 +722,6 @@
   color: var(--ink);
   transition: color .12s ease;
 }
-.pf-collab.pf-collab .msg-name:hover { color: var(--accent); }
 /* 角色：再降一级，三级层级（名字 / 正文 / 角色）才拉得开。 */
 .pf-collab.pf-collab .msg-role { color: var(--ink-faint); }
 /* 正文：比名字淡、比元信息实 —— 中间那一级。 */
@@ -706,6 +731,10 @@
 .pf-collab.pf-collab .msg { transition: background-color .16s ease; }
 .pf-collab.pf-collab .msg:hover { background: var(--paper-2); }
 .pf-collab.pf-collab .msg:hover .msg-name { color: var(--ink); }
+/* 名字是按钮：指针压在名字上时得给强调色。这条与上面那条同为 5 类权重（.msg 只是
+   把权重补到齐平，压不过去），同权取后者，所以必须写在它下面 —— 写在上面时，行
+   悬停那条会把名字刷回 --ink，设计稿 .msg-name:hover 的强调色等于永远看不到。 */
+.pf-collab.pf-collab .msg .msg-name:hover { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .msg,
   .pf-collab.pf-collab .msg-name,
