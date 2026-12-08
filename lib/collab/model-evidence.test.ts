@@ -97,3 +97,27 @@ test("evidenceByTask：交付 id 映射到交证，同一项重交取最后一�
   assert.equal(Object.keys(map).length, 1);
 });
 
+
+test("gate 放行：黑板上有 gate:released 就算放过，刷新不丢", () => {
+  const before = buildView({ now: 1_000, sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(before.gateReleased, false);
+
+  const after = buildView({
+    now: 1_000,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [{ seq: 1, at: 1, author, kind: "artifact", text: "放行", refs: ["gate:released"] }],
+  });
+  assert.equal(after.gateReleased, true);
+  /* 用锚点而不是 answer：对话语义的 answer 不该被当成状态事实读取。 */
+  const viaAnswer = buildView({
+    now: 1_000,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [{ seq: 1, at: 1, author, kind: "answer", text: "放行", refs: [] }],
+  });
+  assert.equal(viaAnswer.gateReleased, false);
+});
+

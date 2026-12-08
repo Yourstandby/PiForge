@@ -24,6 +24,7 @@ import {
   type CollabAvatar,
   type CollabCap,
   type CollabTask,
+  GATE_RELEASED_REF,
 } from "@/lib/collab/model";
 import {
   getMotionMode,
@@ -370,12 +371,15 @@ function SurfaceLive({
    *
    * 之前只写了 post 就完事，界面无从知道"人按过放行"，于是 Gate 卡片的文案
    * 只能写死成"已放行 10% 灰度"—— 刚打开面板、一份交付物都没有的时候也这么说，
-   * 与下面那行 "0 追踪" 自相矛盾。现在有 gateReleased 这一份事实可依。
+   * 与下面那行 "0 追踪" 自相矛盾。
+   *
+   * 现在这条事实来自黑板（gate:released 锚点 + view 折叠），不再是一个 useState：
+   * 本地 state 刷新就丢，而「这批交付已经放行过」是必须活过刷新的团队事实。
    */
-  const [gateReleased, setGateReleased] = useState(false);
   const gateRelease = () => {
-    setGateReleased(true);
-    send(t("collab.gate.releasePost"), "answer");
+    void post(t("collab.gate.releasePost"), "artifact", [GATE_RELEASED_REF]).catch((cause: unknown) => {
+      setPostError(cause instanceof Error ? cause.message : String(cause));
+    });
   };
 
   /**
@@ -755,7 +759,7 @@ function SurfaceLive({
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
             onGateRelease={gateRelease}
-            gateReleased={gateReleased}
+            gateReleased={view.gateReleased}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */

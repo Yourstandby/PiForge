@@ -292,6 +292,8 @@ export interface CollabView {
   triage: CollabTriageSignal[];
   /** 交付 id → 交证：右栏交付清单与左栏流水共用这一份，别各算一遍。 */
   evidenceByTask: Record<string, EvidenceBadge>;
+  /** Gate 已被放行过（黑板上有 gate:released 记录）。刷新不丢。 */
+  gateReleased: boolean;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -728,6 +730,20 @@ export function evidenceByTask(entries: readonly BoardEntry[]): Record<string, E
   return out;
 }
 
+/**
+ * Gate 放行的锚点：`gate:released`。
+ *
+ * 为什么不用 question/answer：那是「谁问了、谁答了」的对话语义。Gate 放行不是对话，
+ * 它是一条**状态事实**（人确认了这批交付可以走）。塞进 answer 里，
+ * 面板读不出「当前是否已放行」，只能靠组件自己记一个 useState —— 刷新就丢。
+ */
+export const GATE_RELEASED_REF = "gate:released";
+
+/** 从黑板折叠「Gate 是否已被放行」：有任意一条带 gate:released 的记录即算。 */
+export function gateReleased(entries: readonly BoardEntry[]): boolean {
+  return entries.some((entry) => (entry.refs ?? []).some((ref) => ref.trim() === GATE_RELEASED_REF));
+}
+
 export function triageSignals(entries: readonly BoardEntry[], now: number): CollabTriageSignal[] {
   const out: CollabTriageSignal[] = [];
   const stalled = foldLeases(entries, now).stalled;
@@ -1119,6 +1135,7 @@ export function buildView(input: CollabViewInput): CollabView {
     gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
     triage: triageSignals(input.board, input.now),
     evidenceByTask: evidenceByTask(input.board),
+    gateReleased: gateReleased(input.board),
     stats: {
       files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
       openQuestions,
