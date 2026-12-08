@@ -417,7 +417,10 @@ export function CollabDrawer({
         <div className="dr-section">
           <p className="dr-label">当前日志</p>
           <p className="dr-log">
-            {formatDuration((agent.endedAt ?? now) - agent.startedAt)} ·{" "}
+            {/* startedAt 为 0 的记录（占位席位 / 归档的旧数据）没有起点：
+                硬减 now - 0 会印出「+99093h28m」这种不可能成立的读数，跟当初状态条
+                那个 4990h 是同一个坑。没有真实起点就干脆不印耗时。 */}
+            {agent.startedAt > 0 ? formatDuration((agent.endedAt ?? now) - agent.startedAt) + " · " : ""}
             {agent.error ?? (agent.task || "—")}
           </p>
           {latestDetail?.detail && (
