@@ -18,7 +18,14 @@ import path from "node:path";
 
 import { getSessionsDir } from "./agent-dir.ts";
 import { readCheckpointStore } from "../lib/session-checkpoints.ts";
-import { toRepoRelative, type AttributionAccount } from "./session-attribution.ts";
+import {
+  attributeChanges,
+  summarizeAttribution,
+  toRepoRelative,
+  type AttributedPath,
+  type AttributionAccount,
+  type AttributionSummary,
+} from "./session-attribution.ts";
 
 /** 会产生文件写入的工具名。新增写类工具时只改这里。 */
 export const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -93,25 +100,28 @@ export function findSessionFile(sessionId: string, sessionsRoot = getSessionsDir
     }
     for (const file of files) {
       const full = path.join(dir, file);
-      if (sessionIdFromHeader(full) === sessionId) return full;
+      if (readHeader(full).id === sessionId) return full;
     }
   }
   return null;
 }
 
-function sessionIdFromHeader(file: string): string | null {
+function readHeader(file: string): { id: string | null; cwd: string | null } {
   let handle: number | undefined;
   try {
     handle = openSync(file, "r");
     const buffer = Buffer.allocUnsafe(HEADER_BYTES);
     const bytesRead = readSync(handle, buffer, 0, HEADER_BYTES, 0);
-    if (bytesRead === 0) return null;
+    if (bytesRead === 0) return { id: null, cwd: null };
     const text = buffer.subarray(0, bytesRead).toString("utf8");
     const newline = text.indexOf("\n");
-    const header = JSON.parse(newline === -1 ? text : text.slice(0, newline)) as { id?: unknown };
-    return typeof header.id === "string" ? header.id : null;
+    const header = JSON.parse(newline === -1 ? text : text.slice(0, newline)) as { id?: unknown; cwd?: unknown };
+    return {
+      id: typeof header.id === "string" ? header.id : null,
+      cwd: typeof header.cwd === "string" && header.cwd ? header.cwd : null,
+    };
   } catch {
-    return null;
+    return { id: null, cwd: null };
   } finally {
     if (handle !== undefined) closeSync(handle);
   }
@@ -292,6 +302,124 @@ export async function collectSessionAccount(input: {
   });
   const baseline = await baselinePreexistingRepoPaths({ repoRoot: input.repoRoot, sessionId: input.sessionId });
   return { account: { name: input.name, kind: input.kind, claimed }, baseline };
+}
+
+export interface RepoSession {
+  sessionId: string;
+  file: string;
+  mtimeMs: number;
+}
+
+/**
+ * 落在同一个仓库上的其它会话（按文件 mtime 取最近的）。
+ *
+ * 刻意不 import listRpcSessions：那条链会拉进整个 SDK barrel（首导入约 1.3 s），
+ * 而这条路由是文件树刷新时调的。代价是只看落盘的会话——子 agent / 席位是
+ * in-memory，不在这里出现（它们走黑板汇总那条路）。
+ */
+export function recentSessionsInRepo(input: {
+  repoRoot: string;
+  sessionsRoot?: string;
+  withinMs?: number;
+  limit?: number;
+  caseInsensitive?: boolean;
+}): RepoSession[] {
+  const sessionsRoot = input.sessionsRoot ?? getSessionsDir();
+  const withinMs = input.withinMs ?? 12 * 60 * 60 * 1000;
+  const limit = input.limit ?? 8;
+  const now = Date.now();
+  let dirNames: string[];
+  try {
+    dirNames = readdirSync(sessionsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const found: RepoSession[] = [];
+  for (const name of dirNames) {
+    const dir = path.join(sessionsRoot, name);
+    let files: string[];
+    try {
+      files = readdirSync(dir).filter((file) => file.endsWith(".jsonl"));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const full = path.join(dir, file);
+      let mtimeMs: number;
+      try {
+        mtimeMs = statSync(full).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (now - mtimeMs > withinMs) continue;
+      const header = readHeader(full);
+      if (!header.id || !header.cwd) continue;
+      if (!samePath(header.cwd, input.repoRoot)) continue;
+      found.push({ sessionId: header.id, file: full, mtimeMs });
+    }
+  }
+  return found.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
+}
+
+export interface RepoAttribution {
+  repoRoot: string;
+  /** 最早那张 turn 快照的 commit；null = 该会话没有基线。 */
+  baselineCommit: string | null;
+  paths: AttributedPath[];
+  summary: AttributionSummary;
+}
+
+/**
+ * 一个仓库 + 一个会话的完整归属视图。
+ *
+ * changed 由调用方注入（readGitStatus 的 3s 缓存与 worker 都在那边），
+ * others 也只接受路径清单：这个函数只做"拼装 + 判定"，不自己去扫盘。
+ */
+export async function buildRepoAttribution(input: {
+  repoRoot: string;
+  cwd: string;
+  sessionId: string;
+  changed: string[];
+  others?: Array<{ sessionId: string; name: string; kind?: AttributionAccount["kind"] }>;
+  caseInsensitive?: boolean;
+}): Promise<RepoAttribution> {
+  const caseInsensitive = input.caseInsensitive ?? process.platform === "win32";
+  const me = await collectSessionAccount({
+    repoRoot: input.repoRoot,
+    cwd: input.cwd,
+    sessionId: input.sessionId,
+    name: input.sessionId,
+    kind: "session",
+    caseInsensitive,
+  });
+  const others = (input.others ?? []).filter((other) => other.sessionId && other.sessionId !== input.sessionId);
+  const accounts: AttributionAccount[] = [];
+  for (const other of others) {
+    const collected = await collectSessionAccount({
+      repoRoot: input.repoRoot,
+      cwd: input.cwd,
+      sessionId: other.sessionId,
+      name: other.name,
+      kind: other.kind ?? "session",
+      caseInsensitive,
+    });
+    if (collected.account.claimed.length > 0) accounts.push(collected.account);
+  }
+  const paths = attributeChanges({
+    changed: input.changed,
+    written: me.account.claimed,
+    previous: me.baseline.paths,
+    others: accounts,
+    caseInsensitive,
+  });
+  return {
+    repoRoot: input.repoRoot,
+    baselineCommit: me.baseline.baselineCommit,
+    paths,
+    summary: summarizeAttribution(paths),
+  };
 }
 
 /** 读取 JSONL 全部记录（测试与一次性分析用，走增量缓存之外的全量解析）。 */
