@@ -96,6 +96,14 @@ export interface CollabStreamItem {
   thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
+  /**
+   * 这条属于该 Agent 的第几轮。
+   *
+   * 协作栏默认只给「每轮一行」：一轮里的工具调用不再各自成行，而是收进同一个折叠组。
+   * 靠轮次而不是靠时间窗口来收 —— 时间窗口会把跨轮的连续调用误并成一组，人点开只看到
+   * 一堆跨轮的面板，看不出"这一轮干了什么"。
+   */
+  turn?: number;
   tone: StreamTone;
   refs?: readonly string[];
   /** 派活明细：谁做什么。有它时正文下面画卡片，读者不必从散文里解析分工。 */
@@ -319,6 +327,46 @@ export interface StreamToolGroup {
 export type StreamBlock =
   | { type: "item"; item: CollabStreamItem }
   | { type: "tools"; group: StreamToolGroup };
+
+/** 一次连续活动（一个 Agent 的一轮）里，最多把多少条工具/思考收进同一组。 */
+const ACTIVITY_GROUP_MAX = 60;
+/** 相邻两条工具调用超过这个间隔就认为换了一轮（工具之间常有几十秒静默）。 */
+const ACTIVITY_GAP_MS = 5 * 60_000;
+
+/**
+ * 把一个 Agent 的一段连续工具/思考行收成**一组**，正文行（board / recruit）不参与。
+ *
+ * 目的不是"少显示几行"，而是让协作栏只呈现每轮的两端：
+ *   - 开始：Agent 的第一条工具行（带工具名，人一眼知道它在干什么）；
+ *   - 结束：最后一条 + 总条数、失败数、耗时（点开才看完整来回）。
+ *
+ * 和 `groupTools` 的区别：那个按"连续同作者"切，一个跑了一小时的 Agent 会得到
+ * 一条几十项的面板；这里再叠加间隔上限，跨轮的会自然断开，点开不会翻到上一轮去。
+ * 失败/进行中的组由渲染层自动展开（见 CollabStream），不在这里决定。
+ */
+export function groupActivity(items: readonly CollabStreamItem[]): StreamBlock[] {
+  const blocks: StreamBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    const prev = last?.type === "tools" ? last.group.items[last.group.items.length - 1] : undefined;
+    if (
+      prev &&
+      last?.type === "tools" &&
+      prev.authorId === item.authorId &&
+      item.at - prev.at <= ACTIVITY_GAP_MS &&
+      last.group.items.length < ACTIVITY_GROUP_MAX
+    ) {
+      last.group.items.push(item);
+      continue;
+    }
+    blocks.push({ type: "tools", group: { key: item.id, items: [item] } });
+  }
+  return blocks;
+}
 
 /**
  * 按时间顺序把 items 切成「正文条目 / 连续工具组」。

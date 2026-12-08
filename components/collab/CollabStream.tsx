@@ -18,7 +18,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
-  groupTools,
+  groupActivity,
   shortName,
   shortRef,
   visibleRefs,
@@ -328,7 +328,7 @@ export function CollabStream({
                     groupTools 的切分不变，左右两栏仍是同一套规则。
                   */}
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
-                  {groupTools(group.items).map((block) =>
+                  {groupActivity(group.items).map((block) =>
                     block.type === "item" ? (
                       <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
                     ) : block.group.items.length === 1 ? (

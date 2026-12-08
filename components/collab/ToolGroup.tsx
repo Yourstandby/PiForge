@@ -18,12 +18,23 @@ export function ToolGroup({
   items: readonly CollabStreamItem[];
   renderItem: (item: CollabStreamItem) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   const failed = items.filter((item) => item.tone === "fail").length;
   const last = items[items.length - 1]!;
+  /**
+   * 出错的组默认展开：折叠的前提是"这条链一切正常、不需要你看"。
+   * 一组里有失败还折着，人就永远不知道自己刚被跳过了什么 —— 这是唯一值得主动打断的地方。
+   */
+  const [open, setOpen] = useState(failed > 0);
   /* 组里还有没跑完的：折起来的一行必须看得出"它还活着"，否则十分钟没结果和
      跑完了长得一模一样（字形给一个呼吸动画，样式层 .msg-tools-fold.is-running）。 */
   const running = items.some((item) => item.tone === "running");
+  /* 这一组从第一条开始到最后一条结束的总耗时：人判断"这轮是不是卡了"就靠它。 */
+  const durationMs = (() => {
+    const start = items[0]?.at;
+    if (typeof start !== "number") return undefined;
+    const end = items.reduce((max, item) => Math.max(max, item.at + (item.durationMs ?? 0)), start);
+    return end > start ? end - start : undefined;
+  })();
   const toggle = () => setOpen((value) => !value);
 
   return (
@@ -49,6 +60,9 @@ export function ToolGroup({
           <span className="tool-res" data-ok="false">
             {failed} 失败
           </span>
+        )}
+        {typeof durationMs === "number" && durationMs > 0 && (
+          <span className="tool-args">{Math.round(durationMs / 1000)}s</span>
         )}
       </div>
       {open &&
