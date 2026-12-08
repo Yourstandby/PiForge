@@ -9,7 +9,7 @@
  */
 import { useState, type ReactNode } from "react";
 
-import type { CollabStreamItem } from "@/lib/collab/model";
+import { formatToolDuration, type CollabStreamItem } from "@/lib/collab/model";
 
 export function ToolGroup({
   items,
@@ -28,11 +28,13 @@ export function ToolGroup({
      跑完了长得一模一样（字形给一个呼吸动画，样式层 .msg-tools-fold.is-running）。 */
   const running = items.some((item) => item.tone === "running");
   /* 这一组从第一条开始到最后一条结束的总耗时：人判断"这轮是不是卡了"就靠它。 */
-  const durationMs = (() => {
+  const duration = (() => {
     const start = items[0]?.at;
     if (typeof start !== "number") return undefined;
     const end = items.reduce((max, item) => Math.max(max, item.at + (item.durationMs ?? 0)), start);
-    return end > start ? end - start : undefined;
+    /* 与逐条工具行同一份写法（formatToolDuration，<1s 出毫秒）：一律取整到秒的话，
+       一串 400ms 的调用会显示成「0s」，读起来像这一轮什么都没干。 */
+    return formatToolDuration(end - start);
   })();
   const toggle = () => setOpen((value) => !value);
 
@@ -61,9 +63,7 @@ export function ToolGroup({
             {failed} 失败
           </span>
         )}
-        {typeof durationMs === "number" && durationMs > 0 && (
-          <span className="tool-args">{Math.round(durationMs / 1000)}s</span>
-        )}
+        {duration && <span className="tool-args">{duration}</span>}
       </div>
       {open &&
         items.map((item) => (

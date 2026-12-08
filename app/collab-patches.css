@@ -65,6 +65,11 @@
  *   - .pf-collab .mention-list  // 设计稿: 无（新交互：@ 选人）
  *   - .pf-collab .mention-row[data-active="true"]  // 设计稿: 无（同一行，只换底色）
  *   - .pf-collab .mention-archived  // 设计稿: 无（已归档席位要能一眼认出）
+ *
+ *   能力风险标识（2026-02）：有对外副作用的技能/MCP 需要 Gate 放行，
+ *   界面上用一颗灰点提示，不加弹窗也不加红条 —— 人不该被这个打断，
+ *   但"为什么点不动"必须能查（原因在 title 里）。
+ *   - .pf-collab .cap-risk  // 设计稿: 无（新状态：需要 Gate）
  *   - .pf-collab .activity-name { background: var(--surface) }  // 设计稿: none（名字从虚线下划线改成实心药丸：点击区域更大，与右栏节点卡同一套语言）
  *   - .pf-collab .activity-name { border: 1px solid var(--border) }  // 设计稿: 0（药丸需要描边才在白底上成形）
  *   - .pf-collab .activity-name { padding: 1px 6px }  // 设计稿: 0（同上，药丸的内边距）
@@ -169,7 +174,27 @@
 /* ---------- gate: the lane's explicit terminus ----------
    Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
    地方去，也不该在内容少的时候飘在中间、底下空出一片。 */
-.pf-collab.pf-collab .gate-slot { position: sticky; bottom: 0; z-index: 1; }
+/*
+ * Gate 贴住面板底部，但**不能压住节点卡里的立绘**。
+ *
+ * 原来给的是 position: sticky + z-index: 1 且没有背景色：立绘（.node-av 是
+ * position: relative，同样在 z-index: auto 层）与 Gate 抢同一层，滚动时立绘会
+ * 透出来盖在 Gate 上，看起来像「Gate 被头像刺穿」。
+ *
+ * 两处修正：
+ *   1. z-index 提到 2（仍在抽屉的 5/6 之下），让 Gate 稳定在节点卡之上；
+ *   2. 自己带不透明底色 —— sticky 元素没有背景，滚动经过的内容会从它底下透出来，
+ *      这跟层级无关，是 sticky 的固有行为。
+ */
+.pf-collab.pf-collab .gate-slot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--canvas);
+  /* 上下各留一点渐隐，滚动经过的内容不会硬切在卡片边缘。 */
+  padding: 6px 0 2px;
+  margin-top: 14px;
+}
 /* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
    ring: same size, no fill, so done and in-progress never look alike. */
 .pf-collab.pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface); }
@@ -331,6 +356,22 @@
    浮层锚在 .composer-box 上、提到输入框上沿之外，不挤压输入框高度。
    候选行只用底色高亮：键盘 ↑↓ 移动时行高不能抖，否则高亮跟着跳。 */
 .pf-collab.pf-collab .composer-box { position: relative; }
+
+/* 能力行的风险标识：一颗灰点，不占行高、不抢视觉。原因在 title 上。 */
+.pf-collab.pf-collab .cap-risk {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--ink-dim, #a6aebb);
+  cursor: help;
+}
+/* 已经被 Gate 挡住时点亮成警示色：这时它是"当前状态"，不只是提示。 */
+.pf-collab.pf-collab .cap[data-state="gated"] .cap-risk {
+  background: var(--warn-ink);
+  box-shadow: 0 0 0 2px rgba(217, 176, 114, .22);
+}
 .pf-collab.pf-collab .mention-list {
   position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 20;
   margin: 0; padding: 4px; list-style: none; max-height: 208px; overflow-y: auto;
@@ -797,3 +838,119 @@
   .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: none; opacity: 1; }
 }
 :root[data-theme="dark"] .pf-collab.pf-collab .msg:hover { background: var(--sunken-2); }
+
+/* ── 长会话渲染隔离 ────────────────────────────────────────────────────────
+   黑板内存只留 500 条（BOARD_MAX_ENTRIES），但 DOM 是全量渲染的：一条记录一组节点，
+   屏幕外的节点仍在参与布局与绘制。content-visibility: auto 让浏览器跳过不在视口内的
+   子树布局/绘制，滚动回来时再补算。
+
+   两个刻意的取值：
+   · 用块级行（.msg / .record / .note），不用 .msg-text —— 后者是行内正文，
+     对它做跳过会让段落高度估算失效，滚动条乱跳。
+   · contain-intrinsic-size 给接近真实行高的估值：低估会让滚动条变长再回缩，
+     高估会留下空白。96px ≈ 两行正文 + 头像行。
+
+   不让它碰 .tool 与 .msg-tools-fold：那两块有高度动画与折叠逻辑，
+   跳过渲染会让首次展开时闪一下。
+
+   用 :where() 压到 0 特异性：这条只负责跳过离屏渲染，不参与任何视觉样式，
+   所以必须压到 0-0-0——逗号分隔的 .pf-collab.pf-collab 写法每条各自 0-2-0，
+   虽然当前属性不冲突，但下次谁在这条里加个 background 就会静默盖掉设计稿。 */
+:where(.pf-collab.pf-collab) :where(.msg, .record, .note) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+/* 正在流式输出的那一条不跳过：文字高频变化，跳过反而每帧重算。 */
+.pf-collab.pf-collab .msg[data-streaming="true"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+
+/* ── 动效补强：新记录落位 / 交证徽标闪现 / 在跑节点呼吸 ─────────────────────
+   设计稿已有的动效（头像 idle/scripted、工具运行中脉冲、光箱）保持不动，这里只补
+   三处「状态变化没有视觉提示」的地方。三条共同前提：
+     · 只用 transform / opacity：合成器能做的事，不回主线程；
+     · 时长 120–200ms：短到不像卡顿，长到看得见；
+     · 全部尊重 prefers-reduced-motion 与 data-motion="off"。 */
+
+/* 1) 新到达的一条记录：从下方 4px 落位。
+      只在新增时播 —— 靠 React 挂载新节点触发，历史节点不会重播。
+      不用 animation-fill-mode: both：播完就放手，免得节点长期带一个合成层。 */
+@keyframes pf-record-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pf-collab.pf-collab .msg,
+.pf-collab.pf-collab .note {
+  animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 2) 交证徽标：从「未验」变「已验」时闪一下绿。
+      颜色变化本身太静，人容易漏看；给一个一次性的高亮，不循环。 */
+@keyframes pf-evidence-pop {
+  0% {
+    transform: scale(0.94);
+    box-shadow: 0 0 0 0 rgb(6 118 71 / 0.45);
+  }
+  60% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 5px rgb(6 118 71 / 0);
+  }
+  100% {
+    transform: none;
+    box-shadow: 0 0 0 0 rgb(6 118 71 / 0);
+  }
+}
+.pf-collab.pf-collab [data-evidence="ok"] {
+  animation: pf-evidence-pop 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.pf-collab.pf-collab [data-evidence="fail"] {
+  animation: pf-evidence-pop 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 3) 在跑的 agent 头像外圈呼吸：**已移除**。
+   原来给 .msg-av-frame::after / .stack-av::after 画一圈 2px 的呼吸光环，
+   实测在流式区域里会脱离头像、拉成横跨整栏的大椭圆（伪元素继承的 border-radius
+   在无固定尺寸的父级上算成了椭圆），视觉噪音远大于信息量。
+   在跑状态已有三处表达：状态点颜色、Task Flow 的「N active」计数、ActivityBar。
+   这里保留注释而不留空规则——将来谁想加回来，先读这段。 */
+
+/* ── 交证徽标的语义色 ──────────────────────────────────────────────────────
+   徽标原来把 6 个十六进制直接写在组件里；暗色主题下它们不跟随，于是「已验绿」
+   在深色背景上依然是浅色卡，和周围对不上。收到变量里，组件只引用。 */
+:root {
+  --collab-evidence-ok-bg: #ECFDF3;
+  --collab-evidence-ok-ink: #067647;
+  --collab-evidence-fail-bg: #FEF2F2;
+  --collab-evidence-fail-ink: #B42318;
+  --collab-evidence-none-bg: var(--sunken);
+  --collab-evidence-none-ink: var(--ink-mut);
+  --collab-evidence-reviewed-bg: #EFF6FF;
+  --collab-evidence-reviewed-ink: #1D4ED8;
+}
+:root[data-theme="dark"] {
+  --collab-evidence-ok-bg: #0B2B1E;
+  --collab-evidence-ok-ink: #6EE7B7;
+  --collab-evidence-fail-bg: #3A1113;
+  --collab-evidence-fail-ink: #FCA5A5;
+  --collab-evidence-reviewed-bg: #12203A;
+  --collab-evidence-reviewed-ink: #93C5FD;
+}
+
+
+/* ── Gate 必须排在泳道末尾 ─────────────────────────────────────────────────
+   Gate 是「整条泳道的终点」。原来它夹在节点卡列表中间，第 5 个节点的卡片直接盖住
+   它的下半截：条件列表与「解除阻塞」按钮被压在底下点不着。DOM 顺序已在 JSX 里
+   收口到列表末尾，这里再给一条顺序兜底 —— 将来谁把 Gate 塞回中间，也不会再被盖住。
+   用 order 而不是 position/z-index：前者只改视觉顺序，网格与高度计算都不受影响。 */
+.pf-collab.pf-collab .bus > .gate-slot { order: 1; }
+.pf-collab.pf-collab .bus > .slot { order: 0; }
+

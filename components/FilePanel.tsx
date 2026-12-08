@@ -386,6 +386,7 @@ export function FilePanel({
                 <FileExplorer
                   key={cwd}
                   cwd={cwd}
+                  sessionId={sessionId ?? null}
                   refreshKey={explorerRefreshKey}
                   reveal={fileReveal}
                   onOpenFile={handleOpenFile}

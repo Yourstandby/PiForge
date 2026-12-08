@@ -22,6 +22,7 @@ import {
   visibleRefs,
   type CollabAgent,
   type CollabStreamItem,
+  type CollabTriageSignal,
   type StreamGroup,
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
@@ -38,6 +39,7 @@ import {
   type PendingAttachment,
 } from "@/lib/collab/attachment";
 import { type DecisionChoice } from "@/lib/collab/decision";
+import { describeAttachFailures, postReset, submitBlock } from "@/lib/collab/composer-submit.ts";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
@@ -45,7 +47,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
-import { ActivityBar, type ActivityAgent } from "./ActivityBar";
+import { ActivityBar, type ActivityAgent, type ActivityHandoff } from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
@@ -373,6 +375,9 @@ export function TaskThread({
   title,
   summary,
   pending,
+  statusOf,
+  /** 视图模型：只要它的 triage（租约过期 / 未验交付）两个信号，别的都从别的 prop 来。 */
+  triage = [],
   selectedId,
   blockedAuthors,
   onPick,
@@ -387,6 +392,7 @@ export function TaskThread({
   sessionId,
   avatars,
   activeAgents,
+  handoff,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
@@ -396,6 +402,8 @@ export function TaskThread({
    * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
    */
   agents?: readonly CollabAgent[];
+  /** 作者 id → 状态：只用来给「在跑的人」头加呼吸外圈。 */
+  statusOf?: (agentId: string) => string;
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
   /**
@@ -418,6 +426,8 @@ export function TaskThread({
   title?: string;
   summary?: string;
   pending?: readonly PendingRecruitRow[];
+  /** 等人做决定的两类信号（租约过期 / 未验交付）：triage 条上各占一行。 */
+  triage?: readonly CollabTriageSignal[];
   /**
    * 还挂在板上的那个提问 + 抠出来的候选答案：命中它的那一行下面长出选项框。
    * 传空就是不问人（板上一片安静）。
@@ -441,6 +451,8 @@ export function TaskThread({
   onPick?: (agentId: string) => void;
   /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
   activeAgents?: readonly ActivityAgent[];
+  /** 刚发出、主 Agent 还没产出可见活动的那一段：状态条先给一句「已交给 X」。 */
+  handoff?: ActivityHandoff | null;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -652,6 +664,11 @@ export function TaskThread({
    */
   const openQuestion =
     decision && allItems.some((item) => isOpenQuestion(item, decision.question)) ? decision.question : null;
+  /*
+   * 等人做决定的两类信号由模型层算好（buildView.triage）：租约过期与未验交付。
+   * 组件不再自己折叠一遍 —— 那会变成第二份真相，和徽标显示的对不上。
+   */
+  const triageSignals = triage;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
@@ -722,8 +739,21 @@ export function TaskThread({
    */
   const submit = () => {
     const value = text.trim();
-    /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
-    if ((!value && attachments.length === 0) || posting || attaching || committing) return;
+    const blocked = submitBlock({
+      text: value,
+      attachments: attachments.length,
+      posting,
+      attaching,
+      committing,
+      hasWorkspace: Boolean(cwd),
+    });
+    /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
+       否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
+    if (blocked === "no-workspace") {
+      setAttachError(t("collab.composer.attachNoWorkspaceKeep", { count: attachments.length }));
+      return;
+    }
+    if (blocked) return;
     const pending = attachments;
     /*
      * 只发「正文里还留着 `@名字`」的那几条。
@@ -741,36 +771,28 @@ export function TaskThread({
       focusLatest();
       return;
     }
-    if (!cwd) {
-      /* 有附件却没有工作区：附件会整批丢掉。这一句必须点名「附件」，
-         否则人只看到一句泛泛的「还没有工作区」，不知道图没跟着走。 */
-      setAttachError(
-        pending.length > 0
-          ? t("collab.composer.attachNoWorkspaceKeep", { count: pending.length })
-          : t("collab.composer.attachNoWorkspace"),
-      );
-      return;
-    }
+
     void (async () => {
       setCommitting(true);
-      const failures: string[] = [];
+      const failures: { name: string; reason: string }[] = [];
       try {
-        const saved = await commitAttachments(cwd, pending, (failure) => {
-          failures.push(failure.name + "：" + failure.reason);
+        const saved = await commitAttachments(cwd!, pending, (failure) => {
+          failures.push({ name: failure.name, reason: failure.reason });
         });
         if (failures.length > 0) {
           /* 全部失败就停在原地，别把人写好的字也一起吞掉。 */
-          setAttachError(failures.join("；"));
+          setAttachError(describeAttachFailures(failures));
           if (saved.length === 0) return;
         }
         onPost(value, kind, saved.length > 0 ? saved : undefined, live);
-        /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
-        const savedNames = new Set(saved.map((row) => row.path));
+        /* 清什么、留什么由 postReset 决定：附件没全写进去时正文与提及都得留着。 */
+        const reset = postReset({ saved: saved.map((row) => row.path), failures });
         setAttachments((current) =>
-          failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
+          reset.keepAttachmentNames.length === 0
+            ? []
+            : current.filter((row) => reset.keepAttachmentNames.includes(row.name)),
         );
-        /* 正文留着（因为有附件没写进去）时，提及也得留着 —— 它们还属于那段字。 */
-        if (failures.length === 0) {
+        if (reset.clearText) {
           setText("");
           setMentions([]);
         }
@@ -844,6 +866,8 @@ export function TaskThread({
               data-target={selectedId === authorId ? "true" : "false"}
               data-agent={authorId}
               data-group={leading ? "lead" : "cont"}
+              /* 在跑的人头像外圈呼吸（styles 里 ::after 挂在 .msg-av-frame 上）。 */
+              data-status={flagged ? "blocked" : (statusOf?.(authorId) ?? "idle")}
             >
               {leading && (
                 <AgentAvatar
@@ -943,6 +967,7 @@ export function TaskThread({
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
       <ActivityBar
         agents={activeAgents ?? []}
+        handoff={handoff ?? null}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />
@@ -952,6 +977,7 @@ export function TaskThread({
       <TriageBar
         pending={waitingPending}
         question={openQuestion}
+        signals={triageSignals}
         notice={notice ?? null}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}

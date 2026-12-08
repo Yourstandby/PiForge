@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import { ILLUS, capStateOf, type CollabCapDecl } from "@/lib/collab/model";
+import { capabilityRisk } from "@/lib/collab/capability-risk";
 import {
   resolveAvatar,
   setAvatarDataUrl,
@@ -30,6 +31,7 @@ import {
 import { useI18n } from "../I18nProvider";
 import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
+import { EvidenceBadges, type EvidenceLike } from "./EvidenceBadges";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
   working: "collab.status.working",
@@ -46,6 +48,7 @@ const SEAT_KEY: Record<CollabAgent["seat"], TranslationKey> = {
 
 const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   verify: "collab.gate.verify",
+  reviewed: "collab.gate.reviewed",
   deliver: "collab.gate.deliver",
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
@@ -76,6 +79,7 @@ export function CollabDrawer({
   now,
   gate,
   tasks = [],
+  evidenceByTask,
   caps = [],
   pool = [],
   recalls = 0,
@@ -104,6 +108,8 @@ export function CollabDrawer({
   gate?: CollabGate;
   /** 交付清单（黑板 task: 声明 + artifact 收口）；done 可被勾选覆盖。 */
   tasks?: readonly CollabTask[];
+  /** 交付 id → 交证（label/tone/reviewed）：由 view 折叠后传进来，组件不自己算。 */
+  evidenceByTask?: Readonly<Record<string, EvidenceLike>>;
   caps?: readonly CollabCap[];
   /** 池子里还没接入的能力（cap-pool）。 */
   pool?: readonly CollabCapDecl[];
@@ -461,6 +467,9 @@ export function CollabDrawer({
                       onChange={() => onToggleTask?.(task)}
                     />
                     <span className="dr-task-label">{task.label}</span>
+                  {/* 交付行的交证：同一条交付在左栏显示「验失败」、这里什么都不显示，
+                      就是两个地方讲两个故事。evidenceByTask 由调用方从 view 折叠好的记录取。 */}
+                  <EvidenceBadges evidence={evidenceByTask?.[task.id]} />
                   </label>
                   <span className="dr-task-own">{task.id}</span>
                 </li>
@@ -538,6 +547,14 @@ export function CollabDrawer({
                       {rows.map(({ cap, state }) => {
                         const locked = state === "gated" || state === "suspended" || state === "pending";
                         const on = state === "on";
+                        /**
+                         * 风险标识：这条能力能不能改变工作区之外的东西。
+                         *
+                         * 灰点而不是弹窗/红条：授权失败或需要 Gate 时，打断人没有意义
+                         * （他们正在看别的东西）；但"为什么点不动"必须能查 —— 原因在
+                         * title 里，鼠标一停就能读到。
+                         */
+                        const risk = capabilityRisk(kind, cap.id);
                         return (
                           <li className="cap" key={kind + ":" + cap.id} data-state={state} data-kind={kind}>
                             <span className="cap-glyph" aria-hidden="true">
@@ -548,12 +565,27 @@ export function CollabDrawer({
                               <span className="cap-sub">{cap.label}</span>
                             </span>
                             <span className="cap-calls">{kind}</span>
+                            {/* 灰点 = 这条能力有对外副作用，需要 Gate 才生效。 */}
+                            {risk.gated && (
+                              <span
+                                className="cap-risk"
+                                data-gated="true"
+                                title={risk.reason ?? "需要 Gate 放行"}
+                                aria-label={risk.reason ?? "需要 Gate 放行"}
+                              />
+                            )}
                             <button
                               type="button"
                               className="cap-btn"
                               aria-pressed={on}
                               disabled={locked || !canEditCaps || !onGrant}
-                              title={state === "gated" ? "等 gate 放行后可用" : on ? "撤销该授权" : "授予该能力"}
+                              title={
+                                state === "gated"
+                                  ? risk.reason ?? "等 gate 放行后可用"
+                                  : on
+                                    ? "撤销该授权"
+                                    : "授予该能力"
+                              }
                               onClick={() => onGrant?.(cap, !on)}
                             >
                               {locked ? CAP_STATE_LABEL[state] : on ? t("collab.caps.revoke") : t("collab.caps.grant")}

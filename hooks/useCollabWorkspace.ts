@@ -16,6 +16,7 @@ import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/b
 import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
+import { needsClock } from "@/lib/collab/clock";
 import {
   EMPTY_FLEET,
   EMPTY_SUBAGENTS,
@@ -88,6 +89,42 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const headRef = useRef(readBoardCache(sessionId)?.head ?? 0);
   const boardRef = useRef<BoardEntry[]>(board);
   const feed = useMemo(() => boardFeed(sessionId), [sessionId]);
+  /**
+   * 取消暂停时要补一次拉取。
+   *
+   * 暂停期间订阅被换成 NO_SUBSCRIBE，推送全丢；恢复时 getSnapshot 只是"当前快照"，
+   * 断连那段时间 Host 写入的记录本地一条都没有 —— 面板就停在最后一帧，看着像不渲染。
+   * 这里把 head 之后的部分补回来（与首屏同一个增量接口，seq 去重）。
+   */
+  const wasPaused = useRef(paused);
+  useEffect(() => {
+    if (!wasPaused.current || paused) {
+      wasPaused.current = paused;
+      return;
+    }
+    wasPaused.current = paused;
+    let cancelled = false;
+    const query = new URLSearchParams({ sessionId, limit: "100" });
+    if (headRef.current > 0) query.set("since", String(headRef.current));
+    void fetch("/api/board?" + query.toString(), { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { head?: number; entries?: BoardEntry[] } | null) => {
+        if (cancelled || !data || !Array.isArray(data.entries) || data.entries.length === 0) return;
+        const seen = new Set(boardRef.current.map((row) => row.seq));
+        const merged = boardRef.current
+          .concat(data.entries.filter((row) => !seen.has(row.seq)))
+          .slice(-MAX_BOARD);
+        boardRef.current = merged;
+        setBoard(merged);
+        const head = Math.max(headRef.current, typeof data.head === "number" ? data.head : 0);
+        headRef.current = head;
+        writeBoardCache(sessionId, merged, head);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [paused, sessionId]);
   /* 黑板推送：Host 一写文件，几十毫秒内到面板；暂停时不订阅。 */
   const frame = useSyncExternalStore(
     paused ? NO_SUBSCRIBE : feed.subscribe,
@@ -206,19 +243,34 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
    * 主 Agent 也算：否则它跑着的时候右栏 Director 的时间与状态都冻住。
    */
   const running = useMemo(
-    () =>
-      agentRunning ||
-      subagents.some((agent) => agent.status === "running") ||
-      fleet.some((agent) => agent.status === "running" || agent.status === "starting"),
+    () => needsClock({ agentRunning, subagents, fleet }),
     [agentRunning, subagents, fleet],
   );
+  /**
+   * 每秒推进「现在」，但**只在有 agent 真的在跑时**。
+   *
+   * 判定本身在 lib/collab/clock.ts（needsClock），有单测钉住 —— 判窄了的症状不是
+   * 报错而是界面冻住：now 不变 → buildView 的 memo 一直返回同一份视图。
+   *
+   * 这一版补的两件事：
+   *   1. 窗口隐藏时不 tick —— preload 已经为装饰动画做了同样的事（data-window-hidden），
+   *      托盘里的面板不该每秒重算一次视图；
+   *   2. 回到前台立刻补一次，否则切回来要等最多 1 秒，耗时数会显示成旧值。
+   * 注意 now 是 buildView 的输入之一（同一份 数据+now 必须同一个视图），所以只能
+   * 在「需要它变」的时候变：idle 会话一直 tick 会让整棵协作树每秒重渲染，收益为零。
+   */
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => {
+    const tick = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNow(Date.now());
-    }, 1_000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1_000);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
+    };
   }, [running]);
 
   const post = useCallback(

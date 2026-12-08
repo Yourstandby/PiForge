@@ -34,6 +34,7 @@ const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
 
 const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   verify: "collab.gate.verify",
+  reviewed: "collab.gate.reviewed",
   deliver: "collab.gate.deliver",
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
@@ -653,6 +654,16 @@ export function CollabBoard({
             />
           ) : null}
 
+          {/*
+            * Gate 是「整条泳道的终点」，必须排在所有节点之后。
+            *
+            * 原来它夹在节点卡列表中间（第 4 个节点与第 5 个之间）：第 5 个节点的卡片
+            * 直接盖住了 Gate 的下半截，条件列表与「解除阻塞」按钮全被压在底下点不着。
+            * 这里显式收口到列表末尾 —— 视觉上也不该出现「终点之后还有节点」。
+            *
+            * 同时加一条 CSS 兜底（app/collab-patches.css 的 .bus > .gate-slot { order }）：
+            * 万一将来别的分支把 Gate 塞回中间，flex order 也会把它压到末尾。
+            */}
           <p className="bus-end">
             <span className="bus-end-dot" aria-hidden="true" />
             {view.handoffs.length} tracks · {view.handoffs.length} handoffs

@@ -18,6 +18,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
+  formatToolDuration,
   groupActivity,
   shortName,
   shortRef,
@@ -29,6 +30,7 @@ import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
+import { EvidenceBadges } from "./EvidenceBadges";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 
@@ -50,6 +52,8 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
   task: "collab.kind.task",
   grant: "collab.kind.grant",
 };
+
+/* 徽标已抽到 ./EvidenceBadges（右栏交付卡也用它，两处不能各画一套）。 */
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
 
@@ -139,6 +143,8 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
     );
   }
   if (item.kind === "tool") {
+    /* 耗时写法与折叠后的组行同一份（formatToolDuration），两处不许各说各的。 */
+    const duration = formatToolDuration(item.durationMs);
     return (
       /* data-tone 给样式层一个语义钩子：失败的工具调用原来和成功同一个灰，
          一次 bash 报错在流水里完全看不出来。字形与左侧竖线按 tone 上色。 */
@@ -148,10 +154,10 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
         </span>
         <span className="tool-name">{item.text}</span>
         {item.detail && <span className="tool-args">{item.detail}</span>}
-        {typeof item.durationMs === "number" && (
+        {duration && (
           <span className="tool-args">
             {item.tone === "running" ? "…" : ""}
-            {item.durationMs < 1000 ? `${item.durationMs} ms` : `${(item.durationMs / 1000).toFixed(1)} s`}
+            {duration}
           </span>
         )}
       </div>
@@ -192,6 +198,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
         <div className="record">
           <span className="record-kind">{t(KIND_KEY[kind])}</span>
           <span className="record-text">{item.text}</span>
+          <EvidenceBadges evidence={item.evidence} />
         </div>
         {/* 短记录（claim / task / grant）以前只有一行灰字，贴的图会被吞掉：
             人贴图问"这个怎么改"就是一条 claim，右栏看得见、左栏全丢。
@@ -205,6 +212,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
     <>
       <p className="msg-text">{item.text}</p>
       <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
+      <EvidenceBadges evidence={item.evidence} />
       {visibleRefs(item.refs).length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1">
           {visibleRefs(item.refs).slice(0, 2).map((ref) => (
@@ -228,8 +236,11 @@ export function CollabStream({
   onToggleFollow,
   error,
   onSelectAgent,
+  statusOf,
 }: {
   groups: readonly StreamGroup[];
+  /** 作者 id → 当前状态：只用来给「在跑的人」头加一圈呼吸，没有就不动。 */
+  statusOf?: (agentId: string) => string;
   /** 仓库根：附件预览要按它拼 /api/files 路径（缺省时按相对路径直读）。 */
   cwd?: string | null;
   follow: boolean;
@@ -285,7 +296,15 @@ export function CollabStream({
         ref={scrollRef}
         className="stream"
         role="log"
-        aria-live="polite"
+        /*
+         * 只播新增的那一条，不播整块。
+         *
+         * 原来 aria-live 挂在滚动容器上：任何一次重渲染（每秒 tick、选人高亮、
+         * 折叠某组）都会让读屏把可见区域整段重读。改成容器只声明 aria-live="off"，
+         * 由「最新一组」自己带 aria-live="polite" —— 新记录落进最新一组时它才变化，
+         * 历史组不参与播报。aria-relevant="additions" 保留，翻历史时不会重读。
+         */
+        aria-live="off"
         aria-label={t("collab.stream")}
         /* 人翻上去看历史时，新消息不该带 announcement，否则读屏会把整段历史重读。 */
         aria-relevant="additions"
@@ -297,8 +316,17 @@ export function CollabStream({
             {t("collab.emptyStreamHint")}
           </p>
         ) : (
-          groups.map((group) => (
-            <article key={group.key} className="msg" data-target="false" data-agent={group.authorId}>
+          groups.map((group, index) => (
+            <article
+              key={group.key}
+              className="msg"
+              data-target="false"
+              data-agent={group.authorId}
+              /* 在跑的人头像外圈呼吸靠它（styles 里 ::after 挂在帧上）。 */
+              data-status={statusOf?.(group.authorId) ?? "idle"}
+              /* 只有最后（最新）一组负责播报：新记录总是落在这里。 */
+              aria-live={index === groups.length - 1 ? "polite" : "off"}
+            >
               <AgentAvatar
                 id={group.authorId}
                 avatar={avatarForId(group.authorId)}

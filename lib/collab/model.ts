@@ -12,6 +12,9 @@ import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
+import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
+import { foldLeases } from "./lease.ts";
+import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -41,6 +44,14 @@ export interface CollabAgent {
   /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
   progress: number;
   turns: number;
+  /**
+   * 最近一次「真的动了」的时刻（新工具调用 / 落定一轮思考）。
+   *
+   * 为什么必须有它：状态条原来拿 startedAt 当心跳，算出的是「本轮已跑多久」，
+   * 一轮跑满 90s 就被判成停滞 —— 而且每帧都在涨，红点永远撤不掉，最后印出
+   * 「4990h55m 可能卡住」这种不可能存在的时长。停滞只能由「多久没动」得出。
+   */
+  lastActiveAt: number;
   verified: boolean;
   unverified: boolean;
   /**
@@ -97,6 +108,13 @@ export interface CollabStreamItem {
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
   /**
+   * 交证（黑板记录才有）：commit / verify 的折叠结论。
+   *
+   * 三档而不是两档：none = 改了但没验（假完成的主要来源），ok = 验过且通过，
+   * fail = 验过但红了（**真阻塞**，比没验过更该被看见）。判据见 evidence.ts。
+   */
+  evidence?: EvidenceBadge;
+  /**
    * 这条属于该 Agent 的第几轮。
    *
    * 协作栏默认只给「每轮一行」：一轮里的工具调用不再各自成行，而是收进同一个折叠组。
@@ -121,7 +139,11 @@ export interface StreamGroup {
   items: CollabStreamItem[];
 }
 
-export type GateConditionId = "verify" | "deliver" | "quiet" | "idle";
+/**
+ * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
+ * —— 两个不同的问题，别混成一个 id。
+ */
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -244,6 +266,23 @@ export interface CollabStats {
   failedTools: number;
 }
 
+/**
+ * 一条「等人做决定」的信号（渲染层决定文案，模型层只给机器码）。
+ *
+ * 只收两类**必须人处理**的：租约过期（文件占着没人放）与未验交付。
+ * 其余（子 Agent 在跑、提问没答）已经有各自的卡片，不在这里重复。
+ */
+export interface CollabTriageSignal {
+  /**
+   * open-question：还挂在板上的提问（没有配套 answer）。
+   * 归到模型层而不是组件里算 —— TaskThread 原来用文本比对判「这条问句还没答」，
+   * 和 TriageBar 说的不是同一件事，于是条上挂着「等你回话」而卡片里已经没了。
+   */
+  code: "stalled" | "unverified" | "open-question";
+  count: number;
+  detail?: string;
+}
+
 export interface CollabView {
   /** DFS 序：主 Agent 在前，子级按启动时间排；渲染顺序即数组顺序。 */
   agents: CollabAgent[];
@@ -257,6 +296,21 @@ export interface CollabView {
   tasks: CollabTask[];
   /** 按 agentId 分组的授权面。 */
   caps: Record<string, CollabCap[]>;
+  /** 等人做决定的两类信号（租约过期 / 未验交付）；空数组 = 没有。 */
+  triage: CollabTriageSignal[];
+  /** 交付 id → 交证：右栏交付清单与左栏流水共用这一份，别各算一遍。 */
+  evidenceByTask: Record<string, EvidenceBadge>;
+  /** Gate 已被放行过（黑板上有 gate:released 记录）。刷新不丢。 */
+  gateReleased: boolean;
+  /**
+   * agentId → 被召回次数（黑板上 `recall:<agentId>` 锚点的条数）。
+   *
+   * 和 gateReleased 同一条规矩：次数是**状态事实**，事实归黑板。组件自己记一个
+   * 计数器，刷新就归零 —— 抽屉里「已召回 3 次 · 复用历史上下文」会凭空消失。
+   */
+  recalls: Record<string, number>;
+  /** agentId → 名额已释放（黑板上有 `release:<agentId>` 记录）。刷新不丢。 */
+  released: Record<string, boolean>;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -303,6 +357,23 @@ export const BOARD_KIND_COLOR: Record<BoardKind, string> = {
  * 这个判断必须只有一份，否则左栏流水和右栏线程里同一条记录会长成两个样子。
  */
 export const NOTE_BLOCK_MAX_CHARS = 60;
+/**
+ * 交证徽标：只在有话说的时候给（见 boardItem 的 evidence 折叠）。
+ *
+ * 三档对应三种下一步：ok = 可以放过；none = 补跑校验或找另一个席位复核；
+ * fail = 先修红再谈交付。文案给中英两版不现实（模型层没有 i18n 上下文），
+ * 所以这里只给稳定机器码 + 极短标签，组件按 tone 决定要显示什么。
+ */
+export type EvidenceTone = "ok" | "fail" | "none";
+
+export interface EvidenceBadge {
+  tone: EvidenceTone;
+  /** 一行摘要（`commit ea506b9 · verify ok×1`）。 */
+  label: string;
+  /** 是否已经被作者之外的人复核过（review:<seat> 锚点）。 */
+  reviewed: boolean;
+}
+
 const RECORD_KINDS: ReadonlySet<BoardKind> = new Set(["claim", "task", "artifact", "grant"]);
 
 export type BoardItemShape = "note" | "record" | "text";
@@ -344,6 +415,19 @@ const ACTIVITY_GAP_MS = 5 * 60_000;
  * 一条几十项的面板；这里再叠加间隔上限，跨轮的会自然断开，点开不会翻到上一轮去。
  * 失败/进行中的组由渲染层自动展开（见 CollabStream），不在这里决定。
  */
+/**
+ * 工具耗时的显示写法：不到 1s 出毫秒，其上一律一位小数的秒。
+ *
+ * 逐条工具行（CollabStream）和折起来那一组的总耗时（ToolGroup）共用这一份：
+ * 两处各写一份的后果不是「难看」，是慢慢分叉 —— 一边 400ms 写成「0s」、
+ * 另一边写成「0.4 s」，同一条链在两个位置说自己跑了多久说得不一样。
+ * 0 / 负值 / 缺值都返回 undefined：没跑过的东西不配有耗时。
+ */
+export function formatToolDuration(durationMs: number | undefined): string | undefined {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return undefined;
+  return durationMs < 1000 ? `${Math.round(durationMs)} ms` : `${(durationMs / 1000).toFixed(1)} s`;
+}
+
 export function groupActivity(items: readonly CollabStreamItem[]): StreamBlock[] {
   const blocks: StreamBlock[] = [];
   for (const item of items) {
@@ -483,6 +567,29 @@ function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
   return "idle";
 }
 
+/**
+ * 一位 Agent 最近一次「真的动了」的时刻：工具调用（开始或收尾）与落定轮次里取最大值。
+ *
+ * 没有单独心跳字段的子 Agent 只能这样推：工具调用之间常有一分钟静默，
+ * 但那时工具还在 running，起点时间戳仍然在，不会被误判成停滞。
+ * 一个什么都没跑过的新 Agent 退回 startedAt —— 至少时长是真的在走。
+ */
+function lastActivityAt(
+  startedAt: number,
+  calls: readonly SubagentToolCallView[],
+  thoughts: readonly SubagentThoughtView[] | undefined,
+): number {
+  let at = Number.isFinite(startedAt) ? startedAt : 0;
+  for (const call of calls) {
+    if (call.startedAt > at) at = call.startedAt;
+    if (call.endedAt !== null && call.endedAt > at) at = call.endedAt;
+  }
+  for (const thought of thoughts ?? []) {
+    if (thought.at > at) at = thought.at;
+  }
+  return at;
+}
+
 function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
@@ -562,6 +669,15 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
     tone,
     ...(entry.refs ? { refs: entry.refs } : {}),
     ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+    /* 交证只给「有话说」的记录：普通 note 挂个 none 徽标只是噪声。 */
+    ...(() => {
+      const tone = verifyTone(entry);
+      const label = describeEvidence(entry);
+      const reviewed = isReviewed(entry);
+      /* 什么都没发生（普通 note、没锚点）就不挂徽标：噪声不是信息。 */
+      if (tone === "none" && !label && !reviewed) return {};
+      return { evidence: { tone, label, reviewed } };
+    })(),
   };
 }
 
@@ -628,6 +744,132 @@ export interface CollabViewInput {
   } | null;
 }
 
+/**
+ * 从黑板折叠「等人做决定」的信号。
+ *
+ * 为什么放在模型层而不是组件里：这两条判定（租约过期、收口没验过）已经有单测，
+ * 让组件再算一遍就是第二份真相，迟早和徽标显示的不一致。
+ */
+/**
+ * 交付 id → 交证。右栏交付清单据此显示徽标，和左栏流水用同一份折叠结果。
+ *
+ * 取**最后一条**收口记录：同一项交付可能重交过，人关心的是最新那次验没验过。
+ */
+export function evidenceByTask(entries: readonly BoardEntry[]): Record<string, EvidenceBadge> {
+  const out: Record<string, EvidenceBadge> = {};
+  for (const entry of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if (entry.kind !== "artifact") continue;
+    const task = (entry.refs ?? []).map((ref) => ref.trim()).find((ref) => ref.startsWith("task:"));
+    if (!task) continue;
+    const tone = verifyTone(entry);
+    const label = describeEvidence(entry);
+    const reviewed = isReviewed(entry);
+    if (tone === "none" && !label && !reviewed) continue;
+    out[task.slice(5)] = { tone, label, reviewed };
+  }
+  return out;
+}
+
+/**
+ * Gate 放行的锚点：`gate:released`。
+ *
+ * 为什么不用 question/answer：那是「谁问了、谁答了」的对话语义。Gate 放行不是对话，
+ * 它是一条**状态事实**（人确认了这批交付可以走）。塞进 answer 里，
+ * 面板读不出「当前是否已放行」，只能靠组件自己记一个 useState —— 刷新就丢。
+ */
+export const GATE_RELEASED_REF = "gate:released";
+
+/** 从黑板折叠「Gate 是否已被放行」：有任意一条带 gate:released 的记录即算。 */
+export function gateReleased(entries: readonly BoardEntry[]): boolean {
+  return entries.some((entry) => (entry.refs ?? []).some((ref) => ref.trim() === GATE_RELEASED_REF));
+}
+
+/**
+ * 召回锚点：`recall:<agentId>`。一条记录 = 召回一次，次数就是锚点条数。
+ *
+ * 同一个道理再写一遍：抽屉里的召回次数原来是组件里的 useState，刷新归零，
+ * 而「这位被召回过几次」是人判断它可不可信的依据之一 —— 不能随面板重启蒸发。
+ */
+export const RECALL_REF_PREFIX = "recall:";
+/** 释放名额锚点：`release:<agentId>`。有任意一条 = 已释放（不复用历史上下文）。 */
+export const RELEASE_REF_PREFIX = "release:";
+
+export function recallRef(agentId: string): string {
+  return RECALL_REF_PREFIX + agentId;
+}
+
+export function releaseRef(agentId: string): string {
+  return RELEASE_REF_PREFIX + agentId;
+}
+
+/** 从黑板折叠「每位被召回了几次」：只数带对应锚点的记录，其余一概不看。 */
+export function recallCounts(entries: readonly BoardEntry[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const entry of entries) {
+    for (const ref of entry.refs ?? []) {
+      const value = ref.trim();
+      if (!value.startsWith(RECALL_REF_PREFIX)) continue;
+      const agentId = value.slice(RECALL_REF_PREFIX.length);
+      if (!agentId) continue;
+      out[agentId] = (out[agentId] ?? 0) + 1;
+    }
+  }
+  return out;
+}
+
+/** 从黑板折叠「哪些名额已释放」：一条锚点即成立，重复记录不会让状态翻回去。 */
+export function releasedAgents(entries: readonly BoardEntry[]): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const entry of entries) {
+    for (const ref of entry.refs ?? []) {
+      const value = ref.trim();
+      if (!value.startsWith(RELEASE_REF_PREFIX)) continue;
+      const agentId = value.slice(RELEASE_REF_PREFIX.length);
+      if (!agentId) continue;
+      out[agentId] = true;
+    }
+  }
+  return out;
+}
+
+export function triageSignals(entries: readonly BoardEntry[], now: number): CollabTriageSignal[] {
+  const out: CollabTriageSignal[] = [];
+  const stalled = foldLeases(entries, now).stalled;
+  if (stalled.size > 0) {
+    const files = [...stalled.keys()].sort();
+    const holders = [...new Set([...stalled.values()].map((lease) => lease.holderName))];
+    out.push({
+      code: "stalled",
+      count: stalled.size,
+      detail: files.slice(0, 3).join(", ") + (files.length > 3 ? " +" + (files.length - 3) : "") +
+        " ← " + holders.slice(0, 3).join("、"),
+    });
+  }
+  /* 未决提问：一条 answer 只抵消一条 question，按时间顺序配对。 */
+  let open = 0;
+  let lastQuestion = "";
+  for (const entry of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if (entry.kind === "question") {
+      open += 1;
+      lastQuestion = (entry.summary?.trim() || entry.text.trim()).slice(0, 40);
+    } else if (entry.kind === "answer" && open > 0) {
+      open -= 1;
+    }
+  }
+  if (open > 0) {
+    out.push({ code: "open-question", count: open, detail: lastQuestion });
+  }
+  const unverified = unverifiedArtifacts(entries);
+  if (unverified.length > 0) {
+    out.push({
+      code: "unverified",
+      count: unverified.length,
+      detail: unverified.slice(0, 2).map((entry) => entry.summary?.trim() || entry.text.trim().slice(0, 24)).join(" · "),
+    });
+  }
+  return out;
+}
+
 export function buildView(input: CollabViewInput): CollabView {
   const { sessionId } = input;
   const children: CollabAgent[] = [];
@@ -651,6 +893,7 @@ export function buildView(input: CollabViewInput): CollabView {
       task: view.task,
       startedAt: view.startedAt,
       endedAt: view.endedAt,
+      lastActiveAt: lastActivityAt(view.startedAt, view.toolCalls, view.thoughts),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.toolCalls.length,
       verified,
@@ -684,6 +927,8 @@ export function buildView(input: CollabViewInput): CollabView {
       task: view.task,
       startedAt: view.startedAt,
       endedAt: view.endedAt ?? view.finishedAt,
+      /* fleet 自己有 lastActivityAt（最近一次开始/结束一轮），比子 Agent 更准。 */
+      lastActiveAt: Math.max(view.lastActivityAt, lastActivityAt(view.startedAt, view.toolCalls, view.thoughts)),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.turns,
       verified,
@@ -734,6 +979,7 @@ export function buildView(input: CollabViewInput): CollabView {
         task: seat.task,
         startedAt: 0,
         endedAt: null,
+        lastActiveAt: 0,
         progress: 0,
         turns: 0,
         verified: false,
@@ -804,6 +1050,12 @@ export function buildView(input: CollabViewInput): CollabView {
     task: "",
     startedAt: children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
     endedAt: null,
+    /* 主 Agent 的心跳取它自己最近一次工具/思考；一次都没动过就退回 startedAt（下面兜底）。 */
+    lastActiveAt: lastActivityAt(
+      children.reduce((min, child) => Math.min(min, child.startedAt), Number.POSITIVE_INFINITY),
+      parentCalls,
+      input.parentActivity?.thoughts ?? [],
+    ),
     /*
      * 有子 Agent 时量的是"通过校验的比例"；没有子 Agent 时退回交付清单比例，
      * 否则一个人干完全程（就没派过活）的会话，Director 卡片的进度条永远停在 0。
@@ -823,6 +1075,7 @@ export function buildView(input: CollabViewInput): CollabView {
     children: children.map((child) => child.id),
   };
   if (!Number.isFinite(parent.startedAt)) parent.startedAt = 0;
+  if (!Number.isFinite(parent.lastActiveAt)) parent.lastActiveAt = parent.startedAt;
 
   const agents = [parent, ...children, ...seats];
   const byId: Record<string, CollabAgent> = {};
@@ -899,17 +1152,40 @@ export function buildView(input: CollabViewInput): CollabView {
    * 通过校验」，在跑的那个既没通过也没失败，不该算阻塞证据。
    */
   const verifyPass = unverified.length === 0;
+  /**
+   * 复核：收口记录里有多少被**作者之外**的人看过。
+   *
+   * 没有收口记录时判 pass（空集不阻塞，与 verify 的 vacuously true 同一理由）：
+   * 一条都没交付的时候说「没人复核」纯属噪声，真正该红的是 deliver。
+   */
+  const findings = reviewFindings(input.board);
+  const reviewedCount = findings.filter((item) => item.reviewed).length;
+  const reviewSummary = {
+    pass: findings.length === 0 || reviewedCount === findings.length,
+    value: reviewedCount + "/" + findings.length,
+  };
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",
       pass: verifyPass,
       value: `${children.filter((child) => child.verified).length}/${children.length}`,
     },
+    /* 复核闸门默认**不阻塞**：存量记录里没人带 review: 锚点，一开就全场变红。
+       PIFORGE_REVIEW_GATE=1 才把它算进 blockedBy —— 与 SEAT_AUTOROUTE 同一惯例。 */
+    { id: "reviewed", pass: reviewSummary.pass, value: reviewSummary.value },
     { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
   ];
-  const blockedBy = conditions.filter((condition) => !condition.pass).map((condition) => condition.id);
+  /**
+   * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
+   * 但默认不进 blockedBy。开关见 REVIEW_GATE_ENV 的注释。
+   */
+  const reviewGateOn = process.env.PIFORGE_REVIEW_GATE === "1" || process.env.PIFORGE_REVIEW_GATE === "true";
+  const blockedBy = conditions
+    .filter((condition) => !condition.pass)
+    .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
+    .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
   const capByKey = new Map<string, CollabCap>();
@@ -918,14 +1194,23 @@ export function buildView(input: CollabViewInput): CollabView {
     const refs = entry.refs ?? [];
     const revoked = refs.includes("revoke");
     for (const ref of refs) {
-      const parts = ref.split(":");
-      if (parts[0] !== "cap" || parts.length < 4) continue;
-      const kind = parts[2];
+      /* 从右往左切：agentId 自己带冒号（seat:coder / subagent:xxx）。
+         老写法 parts[1] 会把 seat:coder 截成 "seat"，于是 UI 上"Coder 已授予"
+         和宿主实际给出去的授权对不上 —— 界面上完全看不出来。 */
+      if (!ref.startsWith("cap:")) continue;
+      const rest = ref.slice(4);
+      const lastColon = rest.lastIndexOf(":");
+      if (lastColon < 0) continue;
+      const id = rest.slice(lastColon + 1);
+      const beforeId = rest.slice(0, lastColon);
+      const kindColon = beforeId.lastIndexOf(":");
+      if (kindColon < 0) continue;
+      const kind = beforeId.slice(kindColon + 1);
       if (kind !== "skill" && kind !== "mcp") continue;
-      const id = parts.slice(3).join(":");
-      const key = `${parts[1]}|${kind}|${id}`;
-      capByKey.set(key, {
-        agentId: parts[1]!,
+      const agentId = beforeId.slice(0, kindColon);
+      if (!agentId || !id) continue;
+      capByKey.set(`${agentId}|${kind}|${id}`, {
+        agentId,
         kind,
         id,
         label: entry.text || id,
@@ -947,6 +1232,11 @@ export function buildView(input: CollabViewInput): CollabView {
     groups: groupStream(visible),
     handoffs,
     gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    triage: triageSignals(input.board, input.now),
+    evidenceByTask: evidenceByTask(input.board),
+    gateReleased: gateReleased(input.board),
+    recalls: recallCounts(input.board),
+    released: releasedAgents(input.board),
     stats: {
       files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
       openQuestions,

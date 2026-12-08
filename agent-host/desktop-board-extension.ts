@@ -30,31 +30,35 @@ const KIND_LITERALS = BOARD_KINDS.map((kind) => Type.Literal(kind));
 
 const BoardParams = Type.Object({
   action: Type.Union([Type.Literal("post"), Type.Literal("read"), Type.Literal("wait")], {
-    description: "post 写一条；read 取新记录；wait 等新记录",
+    description: "post 写 / read 读 / wait 等",
   }),
-  text: Type.Optional(Type.String({ description: "post：正文（≤4000）" })),
+  text: Type.Optional(Type.String({ description: "正文" })),
   kind: Type.Optional(
     Type.Union(KIND_LITERALS, {
-      description: "post：" + BOARD_KINDS.join(" / ") + "（默认 note）",
+      description: BOARD_KINDS.join("/") + "，默认 note",
     }),
   ),
-  refs: Type.Optional(Type.Array(Type.String(), { description: "锚点：路径/commit" })),
+  refs: Type.Optional(Type.Array(Type.String(), { description: "路径/commit" })),
   assign: Type.Optional(
     Type.Array(
       Type.Object({
-        seat: Type.String({ description: "席位/agent 名：Coder / UI / QA / Ops 或子 agent 显示名" }),
-        task: Type.String({ description: "这一位具体做什么，一句话" }),
+        seat: Type.String({ description: "席位名（Coder/UI/QA/Ops 或子 agent）" }),
+        task: Type.String({ description: "做什么，一句话" }),
         files: Type.Optional(Type.Array(Type.String(), { description: "改动文件" })),
       }),
-      { description: "post：派活明细（≤12 条）" },
+      { description: "派活（≤12 条）" },
     ),
   ),
-  summary: Type.Optional(Type.String({ description: "post：一行汇报（≤40 字），流只渲染它" })),
-  detail: Type.Optional(Type.String({ description: "post：全文" })),
-  since: Type.Optional(Type.Number({ description: "read/wait：seq > since（传上次 head）" })),
-  limit: Type.Optional(Type.Number({ description: "read：条数（默认 50）" })),
-  timeoutMs: Type.Optional(Type.Number({ description: "wait：毫秒（默认 30000）" })),
-  authorId: Type.Optional(Type.String({ description: "只看某作者" })),
+  lease: Type.Optional(
+    Type.Array(Type.String(), { description: "claim 占文件；-前缀=释放" }),
+  ),
+  steal: Type.Optional(Type.Boolean({ description: "接过期占位" })),
+  summary: Type.Optional(Type.String({ description: "一行汇报≤40字" })),
+  detail: Type.Optional(Type.String({ description: "全文" })),
+  since: Type.Optional(Type.Number({ description: "seq>since（上次 head）" })),
+  limit: Type.Optional(Type.Number({ description: "条数，默认50" })),
+  timeoutMs: Type.Optional(Type.Number({ description: "等待毫秒" })),
+  authorId: Type.Optional(Type.String({ description: "按作者" })),
 });
 
 export function createDesktopBoardFactory(): ExtensionFactory {

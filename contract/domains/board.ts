@@ -100,9 +100,50 @@ export interface BoardEntry {
   attachments?: BoardAttachment[];
   /** 派活明细（可选）：谁做什么、碰哪些文件。 */
   assign?: BoardAssignment[];
+  /** 文件租约（可选，只挂在 claim 记录上）：谁占了哪些文件、到什么时候。 */
+  lease?: BoardLease;
 }
 
 /** 读黑板：`since` 是「我已经看到第几条」，不是页码。 */
+export const BOARD_LEASE_STATES = ["held", "released", "stalled"] as const;
+export type BoardLeaseState = (typeof BOARD_LEASE_STATES)[number];
+
+/** 租约类别只允许挂在 claim 记录上：别的 kind 带 lease 会让折叠规则含糊。 */
+export const BOARD_LEASE_KIND = "claim" as const;
+/** 租约时长上限 6 小时：再长就不是「租」，是需要人过目的长任务。 */
+export const BOARD_MAX_LEASE_MS = 6 * 60 * 60 * 1000;
+/** 租约时长下限 1 分钟：太短的租约会让正常一轮编辑中途过期。 */
+export const BOARD_MIN_LEASE_MS = 60 * 1000;
+/** 缺省租约：30 分钟够一次多文件改动，又不会在会话崩掉后长期占位。 */
+export const BOARD_DEFAULT_LEASE_MS = 30 * 60 * 1000;
+/** 一次认领最多声明几个文件（与派活的 files 上限一致）。 */
+export const BOARD_MAX_LEASE_FILES = BOARD_MAX_ASSIGN_FILES;
+
+export interface BoardLease {
+  /** 认领的文件（相对仓库根）。 */
+  files: string[];
+  /** 持有人：与 author.id 一致。租约**不可转让** —— 转让会绕过「谁改的」审计。 */
+  holderId: string;
+  holderName: string;
+  /** 生效的那条记录 seq：过期/释放都靠它定位，不靠时间戳比较先后。 */
+  acquiredSeq: number;
+  acquiredAt: number;
+  expiresAt: number;
+  state: BoardLeaseState;
+  /** 转 stalled 的时刻：只由折叠时计算，用来在面板上标黄。 */
+  stalledAt?: number;
+  /**
+   * 抢占：持有人已 stalled 时，别人显式带 steal 才能接手。
+   * 记在这条新记录上，原记录不动 —— 抢锁要留痕。
+   */
+  steal?: boolean;
+  /*
+   * 提交/校验证据**不在这里**：那是记录级的，用 refs 的
+   * `commit:<sha>` 与 `verify:<exit>:<cmd>` 表达（见 lib/collab/evidence.ts）。
+   * 租约只管「谁占着哪些文件」，塞进证据会让两种生命周期混在一起。
+   */
+}
+
 export interface BoardQuery {
   /** 只返回 seq > since 的记录。缺省 0 = 从头。 */
   since?: number;
@@ -133,3 +174,15 @@ export const BOARD_MAX_AUTHOR_NAME_CHARS = 60;
 export const BOARD_MAX_PAGE = 200;
 /** wait 的最长阻塞时间：再长就该让 agent 去做别的事，而不是挂着。 */
 export const BOARD_MAX_WAIT_MS = 120_000;
+
+/**
+ * 认领租约（lease）：把「我要改这几个文件」从一句提示变成有归属、有时限的占用。
+ *
+ * 为什么需要：黑板现在只解决「看见了什么」，冲突靠人眼发现、靠合并时爆炸。
+ * 文件级租约让冲突在**写之前**暴露，而且崩溃的会话不会把文件永久锁死。
+ *
+ * 三条设计红线：
+ *  1. 粒度是**文件**，不是目录。目录级（尤其仓库根）等于一把全局锁。
+ *  2. 过期**不自动释放**，而是转 "stalled"：静默释放会让丢了的工作不留痕。
+ *  3. 只追加：释放是再写一条 claim（state="released"），不改原记录。
+ */

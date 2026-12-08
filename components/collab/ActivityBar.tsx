@@ -7,14 +7,18 @@ import { useI18n } from "../I18nProvider";
  * 「正在干活」提示条：贴在输入框上方，不在对话流里插行。
  *
  * 四条设计约束（都是踩过的坑）：
- *  1. 必须能看出是「在跑」还是「卡死」—— 所以每一位自带时长、在走且停滞会变红。
+ *  1. 必须能看出是「在跑」还是「卡死」—— 所以每一位分两个时长：本轮已跑多久
+ *     （只增）与「距最近一次活动多久」（会清零）。判定停滞只看后者。
  *     只画个转圈动画分不出这两种，动画永远在转。
+ *
+ *     上一版把「本轮已跑时长」当成心跳，一轮跑满 90s 就永久变红，还把已跑时长
+ *     直接印成 elapsed ——— 于是出现过「4990h55m · 可能卡住」这种不可能存在的读数。
  *  2. 不抢阅读 —— 不插进流里、不自动展开工具明细，一行说清谁在做什么。
  *  3. 停止入口常驻，且必须绑在具体的人身上 —— 一个不知道停谁的「停止」等于让人不敢点。
  *  4. 数字必须是真的 —— 超过摊开上限时显式给「+N」，不能把 7 个在跑说成 4 个。
  */
 
-/** 多久没有新轮次算停滞。工具调用之间常有几十秒静默，阈值低了会误报。 */
+/** 多久没有任何新活动算停滞。工具调用之间常有几十秒静默，阈值低了会误报。 */
 const STALL_MS = 90_000;
 
 /** 一行最多摊开几位；再多折成「另有 N 个」。 */
@@ -35,8 +39,10 @@ export type ActivityAgent = {
   id: string;
   name: string;
   task: string;
-  /** 距这一位最近一次活动的毫秒数（turns 变化或刚开始）。 */
-  lastAt: number;
+  /** 距这一位最近一次活动（新工具/新思考）的毫秒数：停滞判定只认它。 */
+  quietMs: number;
+  /** 这一轮已经跑了多久：只增，不参与停滞判定。 */
+  elapsedMs: number;
 };
 
 /** 从视图里挑出真正在跑的席位：占位席位和终态的都不算。 */
@@ -46,23 +52,51 @@ export function pickActiveAgents(
 ): ActivityAgent[] {
   return agents
     .filter((agent) => !agent.placeholder && (agent.status === "working" || agent.status === "thinking"))
-    .map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      task: agent.task,
-      /* 没有独立心跳时用 startedAt 兜底：至少时长是真的在走。 */
-      lastAt: Math.max(0, now - agent.startedAt),
-    }));
+    .map((agent) => {
+      /* 0 表示「从没动过」：那时用 startedAt 兜底，别让刚派下来的活一上线就是红的。 */
+      const beat = agent.lastActiveAt > 0 ? agent.lastActiveAt : agent.startedAt;
+      return {
+        id: agent.id,
+        name: agent.name,
+        task: agent.task,
+        quietMs: beat > 0 ? Math.max(0, now - beat) : 0,
+        elapsedMs: agent.startedAt > 0 ? Math.max(0, now - agent.startedAt) : 0,
+      };
+    });
 }
+
+/** 停滞 = 既在跑、又超过阈值没有新活动（由 quietMs 单独判定，与已跑时长无关）。 */
+export function isStalled(agent: ActivityAgent): boolean {
+  return agent.quietMs >= STALL_MS;
+}
+
+/**
+ * 「我刚发的那条，主 Agent 接住了没」的一段声明。
+ *
+ * 和下面那些在跑的席位是同一件事的两段：接手（还没有任何可见活动）先说一句
+ * 「已交给谁、正在做什么」，跑起来之后由真实席位接管。少了这一句，人从发出消息
+ * 到第一行工具出现之间是纯空白 —— 那段最容易让人以为没发出去，于是再发一遍。
+ */
+export type ActivityHandoff = {
+  /** 接手的人是谁（主 Agent 一般叫 Director）。 */
+  name: string;
+  /** 它在做什么（「正在读黑板、拆解任务」），事实来源由父层提供。 */
+  note: string;
+  /** 已经交给它多久了（毫秒）：没有秒数的等待会被读成「卡住」。 */
+  waitedMs: number;
+};
 
 export function ActivityBar({
   agents,
+  handoff,
   onStop,
   stopping,
   onFocusAgent,
 }: {
+  /** 刚派出去、还没有可见活动的那一段：先给一句「已交给 X」。 */
+  handoff?: ActivityHandoff | null;
   agents: readonly ActivityAgent[];
-  /* 这里没有 now：每位自带 lastAt，由 pickActiveAgents 按当前时刻算好。
+  /* 这里没有 now：每位自带 quietMs/elapsedMs，由 pickActiveAgents 按当前时刻算好。
      上一版整条只印一个最长时长，多席位时没人知道那个数字是谁的。 */
   /** 中断这一位；不给就只显示状态。 */
   onStop?: (agentId: string) => void;
@@ -70,12 +104,30 @@ export function ActivityBar({
   onFocusAgent?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  if (agents.length === 0) return null;
+  /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
+  const pendingHandoff = agents.length === 0 ? handoff ?? null : null;
+  if (!pendingHandoff && agents.length === 0) return null;
 
-  const anyStalled = agents.some((agent) => agent.lastAt >= STALL_MS);
+  const anyStalled = agents.some(isStalled);
   /* 只摊开前几位，但人数用全量 —— 折叠不该把「7 个在跑」读成「4 个」。 */
   const shown = agents.slice(0, MAX_ROWS);
   const hidden = agents.length - shown.length;
+
+  if (pendingHandoff) {
+    return (
+      <div className="activity-bar" data-handoff="true" data-stalled="false">
+        <span className="activity-dot" aria-hidden="true" />
+        {/* 朗读只播「已交给谁」：等待秒数每秒都在变，整条 aria-live 会把读屏器刷满。 */}
+        <span className="activity-count" role="status" aria-live="polite">
+          {t("collab.activity.handoff", { name: pendingHandoff.name })}
+        </span>
+        <span className="activity-task">{pendingHandoff.note}</span>
+        <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.handoffHint")}>
+          {formatElapsed(pendingHandoff.waitedMs)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="activity-bar" data-stalled={anyStalled ? "true" : "false"}>
@@ -86,9 +138,9 @@ export function ActivityBar({
       </span>
       <ul className="activity-list">
         {shown.map((agent) => {
-          const isStalled = agent.lastAt >= STALL_MS;
+          const stalled = isStalled(agent);
           return (
-            <li key={agent.id} className="activity-agent" data-stalled={isStalled ? "true" : "false"}>
+            <li key={agent.id} className="activity-agent" data-stalled={stalled ? "true" : "false"}>
               <button
                 type="button"
                 className="activity-name"
@@ -100,10 +152,15 @@ export function ActivityBar({
               <span className="activity-task" title={agent.task}>
                 {agent.task}
               </span>
-              {isStalled && <span className="activity-flag">{t("collab.activity.stalled")}</span>}
+              {/* 红标带的是「多久没动静」——只说 stalled 不给秒数，人没法判断该再等等还是该停。 */}
+              {stalled && (
+                <span className="activity-flag">
+                  {t("collab.activity.stalled")} · {formatElapsed(agent.quietMs)}
+                </span>
+              )}
               {/* 每位一个时长：整条只给「最长的一个」时，多席位下那个数字到底是谁的没人知道。 */}
               <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.elapsedHint")}>
-                {formatElapsed(agent.lastAt)}
+                {formatElapsed(agent.elapsedMs)}
               </span>
               {onStop && (
                 <button

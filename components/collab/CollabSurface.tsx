@@ -16,6 +16,7 @@ import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
+import { gateFixDraft } from "@/lib/collab/gate-fix";
 import {
   CAP_POOL,
   capPoolFor,
@@ -24,6 +25,9 @@ import {
   type CollabAvatar,
   type CollabCap,
   type CollabTask,
+  GATE_RELEASED_REF,
+  recallRef,
+  releaseRef,
 } from "@/lib/collab/model";
 import {
   getMotionMode,
@@ -185,10 +189,26 @@ function SurfaceLive({
   const [postError, setPostError] = useState<string | null>(null);
 
   /* ---- 会话内交互状态：模型里没有落点，但设计稿有按钮 ---- */
-  const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
+  /**
+   * 交付清单的勾选：**乐观界面状态**，但落地必须是一条黑板记录。
+   *
+   * 为什么不能只 setState：Gate 的 deliver 条件读的是黑板上的 artifact，
+   * 只改本地 map 的话人勾了、Gate 还红着 —— 一个看起来像验收、实际什么都不影响的死按钮。
+   * 为什么不能只写黑板：写盘 + 派发有往返，点一下要等一个 RTT 才出勾，手感像卡住。
+   * 所以是 pending / ok / failed 三档：pending 用本地值立刻反馈，落地后由 view 覆盖，
+   * failed 回滚并给一行提示。
+   */
+  const [taskDone, setTaskDone] = useState<Record<string, "pending" | "ok" | "failed">>({});
   const [archivedIds, setArchivedIds] = useState<Record<string, boolean>>({});
-  const [releasedIds, setReleasedIds] = useState<Record<string, boolean>>({});
-  const [recalls, setRecalls] = useState<Record<string, number>>({});
+  /**
+   * 召回次数与名额释放不再是本地计数器，和 gateReleased 同一条规矩：事实归黑板。
+   *
+   * 原来 setRecalls 自增、刷新归零，于是抽屉里「已召回 3 次 · 复用历史上下文」
+   * 会在面板重启后凭空消失，右栏的「名额已释放」也一样。现在两者都由 view 折叠
+   * `recall:<agentId>` / `release:<agentId>` 锚点得出，组件只负责把锚点写出去。
+   */
+  const releasedIds = view.released;
+  const recalls = view.recalls;
   const [extraCaps, setExtraCaps] = useState<Record<string, CollabCap[]>>({});
   /**
    * 动效档位同样存在 localStorage：render 期直读会让 data-motion 在服务端与
@@ -260,7 +280,12 @@ function SurfaceLive({
   }
   const boardView = { ...view, agents, byId };
 
-  const tasks: CollabTask[] = view.tasks.map((task) => ({ ...task, done: taskDone[task.id] ?? task.done }));
+  const tasks: CollabTask[] = view.tasks.map((task) => {
+    const local = taskDone[task.id];
+    /* ok 之后完全听服务端：那时黑板已有 artifact，view 才是最新事实。 */
+    if (local === "pending" || local === "failed") return { ...task, done: local === "pending" };
+    return task;
+  });
   const capsOf = (agent: CollabAgent): CollabCap[] => {
     const recorded = view.caps[agent.id];
     if (recorded && recorded.length > 0) return [...recorded, ...(extraCaps[agent.id] ?? [])];
@@ -293,6 +318,24 @@ function SurfaceLive({
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
   const stack = agents.slice(0, 6);
   const extra = agents.length - stack.length;
+  /**
+   * 刚发出、主 Agent 还没有任何可见活动的那一段。
+   *
+   * 事实来源是已有的 dispatchState（写板 → 唤醒 → 已派发），不再新增一个本地开关：
+   * 多一个开关就多一处会和真相打架的地方。真实席位一旦有活动（activeAgents 非空）
+   * 状态条就切到席位视图，这一段自动退场 —— 见 ActivityBar 的 pendingHandoff。
+   */
+  const handoff =
+    activeAgents.length > 0
+      ? null
+      : dispatchState.state === "sent" && decomposeAnchor !== null
+        ? {
+            name: parent.name,
+            note: "正在读黑板、拆解任务",
+            waitedMs: Math.max(0, now - decomposeAnchor),
+          }
+        : null;
+
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -317,12 +360,30 @@ function SurfaceLive({
    * question，于是按一次 gate 就多一条未决，永远打不开。
    */
   const gateFix = () => {
+    /*
+     * 发哪种指令由 gate 上**第一个**未通过条件决定，规则本体在 lib/collab/gate-fix.ts
+     * （卡 quiet 就回答那条提问、卡 reviewed 就叫别的席位复核、其余照原样催一次），
+     * 组件这边只挑文案。分流搬出去是因为它错过一次：三种情况发过同一句催办。
+     */
+    const draft = gateFixDraft(view);
+    if (draft.kind === "answer-question") {
+      /* 拿不到提问原文时不拼那个空格，免得发出一条只有前缀的空话。 */
+      send(t("collab.gate.fixPrefix") + (draft.detail ? " " + draft.detail : ""), "note");
+      return;
+    }
+    if (draft.kind === "ask-review") {
+      /* 复核缺位：把还在等复核的交付列出来，让另一个席位去看，而不是催作者再跑一遍。 */
+      send(
+        t("collab.gate.fixPrefix") + " " + t("collab.gate.reviewed") + (draft.value ? " " + draft.value : ""),
+        "note",
+      );
+      return;
+    }
     /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
        也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
-    const key = view.gate.blockedBy.join("|");
-    if (lastGateFix === key) return;
-    setLastGateFix(key);
-    const items = view.gate.blockedBy.map((id) => t("collab.gate." + id as never)).join(" · ");
+    if (lastGateFix === draft.key) return;
+    setLastGateFix(draft.key);
+    const items = draft.ids.map((id) => t("collab.gate." + id as never)).join(" · ");
     /**
      * 发 note 而不是 task：这是机器生成的催办，不是人派的活。
      * 以前写 task 时，面板会把它当成一条带活的任务记录，子 Agent 读到"gate 还阻塞在
@@ -335,12 +396,15 @@ function SurfaceLive({
    *
    * 之前只写了 post 就完事，界面无从知道"人按过放行"，于是 Gate 卡片的文案
    * 只能写死成"已放行 10% 灰度"—— 刚打开面板、一份交付物都没有的时候也这么说，
-   * 与下面那行 "0 追踪" 自相矛盾。现在有 gateReleased 这一份事实可依。
+   * 与下面那行 "0 追踪" 自相矛盾。
+   *
+   * 现在这条事实来自黑板（gate:released 锚点 + view 折叠），不再是一个 useState：
+   * 本地 state 刷新就丢，而「这批交付已经放行过」是必须活过刷新的团队事实。
    */
-  const [gateReleased, setGateReleased] = useState(false);
   const gateRelease = () => {
-    setGateReleased(true);
-    send(t("collab.gate.releasePost"), "answer");
+    void post(t("collab.gate.releasePost"), "artifact", [GATE_RELEASED_REF]).catch((cause: unknown) => {
+      setPostError(cause instanceof Error ? cause.message : String(cause));
+    });
   };
 
   /**
@@ -444,8 +508,21 @@ function SurfaceLive({
     });
   };
 
+  /**
+   * 勾选交付：本地先落 pending（立刻出勾），同时往黑板写 artifact。
+   *
+   * 只对**未完成**的项写入：取消勾选在「交付物已存在」的语义下没有对应记录，
+   * 硬造一条 revoke 会让 deliver 条件变得可以人为抹掉 —— 那不是验收，是擦黑板。
+   */
   const toggleTask = (task: CollabTask) => {
-    setTaskDone((previous) => ({ ...previous, [task.id]: !task.done }));
+    if (task.done) return;
+    setTaskDone((previous) => ({ ...previous, [task.id]: "pending" }));
+    void post(t("collab.task.accept") + " " + task.label, "artifact", ["task:" + task.id])
+      .then(() => setTaskDone((previous) => ({ ...previous, [task.id]: "ok" })))
+      .catch(() => {
+        /* 回滚：黑板没写成，勾不能留着，否则人以为已经验收了。 */
+        setTaskDone((previous) => ({ ...previous, [task.id]: "failed" }));
+      });
   };
 
   const archiveAgent = (agent: CollabAgent) => {
@@ -454,12 +531,11 @@ function SurfaceLive({
   };
   const recallAgent = (agent: CollabAgent) => {
     setArchivedIds((previous) => ({ ...previous, [agent.id]: false }));
-    setRecalls((previous) => ({ ...previous, [agent.id]: (previous[agent.id] ?? 0) + 1 }));
-    record("重新召回 " + agent.name, "note");
+    /* 锚点跟着这条记录走：一次召回一条，次数就是 view.recalls 折叠出的条数。 */
+    record("重新召回 " + agent.name, "note", [recallRef(agent.id)]);
   };
   const releaseAgent = (agent: CollabAgent) => {
-    setReleasedIds((previous) => ({ ...previous, [agent.id]: true }));
-    record("释放名额 " + agent.name, "note");
+    record("释放名额 " + agent.name, "note", [releaseRef(agent.id)]);
   };
   /**
    * 钉住保留。
@@ -639,7 +715,7 @@ function SurfaceLive({
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
-              <span key={agent.id} className="stack-av">
+              <span key={agent.id} className="stack-av" data-status={agent.status}>
                 <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
               </span>
             ))}
@@ -652,11 +728,14 @@ function SurfaceLive({
             cwd={cwd}
             sessionId={sessionId}
             groups={view.groups}
+            triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}
             onPost={send}
             /* `@` 候选来源：Task Flow 里的真实 agent，含已归档（人要找人接着改）。 */
             agents={view.agents}
+            /* 在跑的人头像外圈呼吸：左栏（TaskThread 里的流）据此加 data-status。 */
+            statusOf={(agentId) => view.byId[agentId]?.status ?? "idle"}
             onWarm={warm}
             posting={posting}
             postError={postError}
@@ -677,6 +756,7 @@ function SurfaceLive({
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
             avatars={avatarsById}
             activeAgents={activeAgents}
+            handoff={handoff}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}
@@ -706,7 +786,7 @@ function SurfaceLive({
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
             onGateRelease={gateRelease}
-            gateReleased={gateReleased}
+            gateReleased={view.gateReleased}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
@@ -731,6 +811,7 @@ function SurfaceLive({
                     now={now}
                     gate={view.gate}
                     tasks={tasks}
+                    evidenceByTask={view.evidenceByTask}
                     caps={capsByAgent[selected.id] ?? []}
                     pool={capPoolFor(capsByAgent[selected.id] ?? [])}
                     recalls={recalls[selected.id] ?? 0}

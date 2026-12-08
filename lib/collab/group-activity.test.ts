@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { CollabStreamItem } from "./model.ts";
-import { groupActivity } from "./model.ts";
+import { formatToolDuration, groupActivity } from "./model.ts";
 
 /**
  * 协作栏「每轮只出两端」的分组守卫。
@@ -69,4 +69,20 @@ test("单条工具行也成组（渲染层据此统一给出耗时与失败数�
   const blocks = groupActivity([tool({ id: "t1", at: 1_000 })]);
   assert.equal(blocks.length, 1);
   assert.equal(blocks[0]!.type, "tools");
+});
+
+/**
+ * 折起来那一行（以及展开后的逐条行）写耗时的守卫。
+ *
+ * 两处共用 formatToolDuration，因为分开写会分叉出「0s」和「0.4 s」两个版本 ——
+ * 这不是排版洁癖：一串 400ms 的调用显示成「0s」，读起来像这一轮什么都没干。
+ */
+test("耗时写法：<1s 出毫秒，≥1s 出一位小数秒，没跑过的不出", () => {
+  assert.equal(formatToolDuration(400), "400 ms");
+  assert.equal(formatToolDuration(999), "999 ms");
+  assert.equal(formatToolDuration(1_000), "1.0 s");
+  assert.equal(formatToolDuration(65_400), "65.4 s");
+  assert.equal(formatToolDuration(0), undefined);
+  assert.equal(formatToolDuration(-1), undefined);
+  assert.equal(formatToolDuration(undefined), undefined);
 });

@@ -47,6 +47,7 @@ import { resolveSubagentBudget, resolveSpawnMaxTurns, type TaskPlanShape } from 
 import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
 import { findSeat } from "../lib/collab/team.ts";
+import { resolveCapabilities, type CapabilityGrant } from "./seat-capabilities.ts";
 import {
   buildSubagentSystemPrompt,
   resolveSubagentPromptVariant,
@@ -445,6 +446,16 @@ export interface SpawnSubagentInput {
   tools?: string[];
   /** 父 Agent 当前 activeTools：默认继承，不再"只读阉割"。 */
   parentActiveTools?: string[];
+  /**
+   * 父 Agent 的能力表（skill / MCP）。席位招募的子 Agent 继承它 ——
+   * "席位自己招募的人也具备同样的本事"这条产品决定就在这里落地。
+   */
+  parentCapabilities?: readonly CapabilityGrant[];
+  /**
+   * 运行期授予（黑板上的 grant 记录，已解析）。优先级最高，撤销能压过席位预设：
+   * 主 Agent 临时收走的权限，不该被子 Agent 的席位预设又加回来。
+   */
+  grantedCapabilities?: readonly CapabilityGrant[];
   /** 运行时全量工具注册表（不是存根目录）。 */
   availableTools?: string[];
   /**
@@ -587,6 +598,19 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 剩下的由席位自己的任务书决定要不要再提。
    */
   const seat = findSeat(name);
+  /**
+   * 技能 / MCP：席位预设 + 父级继承（见 seat-capabilities.ts）。
+   *
+   * 之前这里只算工具，TeamSeat 上写着的 skills/mcp 完全没人读 —— 面板印着
+   * "S2 M1"，派出去的子 Agent 实际一个技能都没有。现在算出来，写进任务书：
+   * SDK 只能通过 prompt 文本与工具清单影响子 Agent，技能要在任务书里点名，
+   * 它才知道自己该用哪套打法（详见 seatBriefing 的注释）。
+   */
+  const capabilities = resolveCapabilities({
+    name,
+    ...(input.parentCapabilities ? { parent: input.parentCapabilities } : {}),
+    ...(input.grantedCapabilities ? { granted: input.grantedCapabilities } : {}),
+  });
   const grants = resolveChildTools({
     name,
     requested: input.tools,
@@ -970,7 +994,23 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       }
     });
 
-    await session.prompt(task);
+    /**
+     * 能力段写进首轮任务书。
+     *
+     * SDK 只能通过 prompt 文本影响子 Agent 的行为（`prompt(text)` 不接受 skill 参数），
+     * 所以"带着什么本事上场"必须由话讲清 —— 否则席位卡上印着 S2 M1，它自己不知道，
+     * 自然不会去用。这段只在真有技能/MCP 时追加，空表不写废话。
+     */
+    const capabilityLine = [
+      capabilities.skills.length > 0 ? "skill " + capabilities.skills.join(", ") : "",
+      capabilities.mcp.length > 0 ? "MCP " + capabilities.mcp.join(", ") : "",
+    ]
+      .filter(Boolean)
+      .join("；");
+    const briefing = capabilityLine
+      ? task + "\n\n（你的能力：" + capabilityLine + "。需要时用 tool_search 找对应工具再动手。）"
+      : task;
+    await session.prompt(briefing);
 
     const cancelled = abort.signal.aborted;
     record.view.status = cancelled ? "cancelled" : "completed";

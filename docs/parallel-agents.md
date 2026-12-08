@@ -112,3 +112,28 @@ npm run setup:hooks    # 每个 clone 一次：git config core.hooksPath .githoo
 
 `--changed` 的测试选择分三档降级：同名同目录 test → 同目录全部 test → 反向引用（git grep）命中的 test。
 宁可多跑几个，也不出现「绿了但没测」。
+
+## 10. 同一项目里并发两个对话：改动归属
+
+共享 checkout 时最容易崩的不是文件冲突，而是**模型拿 `git status` 当镜子**：镜子里有别人的
+改动，它只能说「有不是我做的改动」。归属层就是为了把那面脏镜子换成有标注的镜子。
+
+四档（`agent-host/session-attribution.ts`，纯函数，判定优先级从上到下）：
+
+| 档 | 含义 | 数据来源 |
+|---|---|---|
+| `mine` | 本会话写过 | 会话 JSONL 的 `toolCall.arguments.path`（增量 tail） |
+| `other` | 其他账户认领 | 同仓库落盘会话的同一份写入记录 |
+| `previous` | 会话开始前就脏 | 最早那张 turn 快照对父提交的 `diff-tree` |
+| `unclaimed` | 基线之后出现但没人认领 | 手工改 / 脚本 / formatter 产物 |
+
+`mine ∩ other` 同时成立时仍归 `mine`，但 `contested` 置真——宁可显示冲突，也不给一个自信的
+错误答案。
+
+消费方：`GET /api/git/attribution?cwd=&sessionId=`（文件树徽标旁的圆点）与
+`before_agent_start` 注入的摘要（`agent-host/desktop-attribution-extension.ts`）。摘要**只在
+变化时**追加，且**只在真有并发会话时**才计算——两条都是前缀缓存的硬约束。
+
+已知边界：子 agent / 席位是 `SessionManager.inMemory()`，不落盘，所以它们不出现在「其他账户」
+里；席位归属要走黑板汇总（`unbindBoardScope` 的 dispose 出口）。给 bash 的席位，写入只能归到
+树、归不到席位——两个席位同时改同一文件时四档会显示 `contested`，判定不出谁覆盖了谁。

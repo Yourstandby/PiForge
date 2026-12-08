@@ -291,6 +291,9 @@
   font: 10px/1.4 Inter, sans-serif; color: #4A5262;
 }
 .pf-collab .activity-bar[data-stalled="true"] { background: var(--warn-bg); color: var(--warn-ink); }
+/* 「已交给 X」：不是警告，是确认。底色比在跑略亮一档，让人一眼分出「已接住」与「在跑」。 */
+.pf-collab .activity-bar[data-handoff="true"] { background: var(--ok-bg, #EEF7F1); color: #2B3242; border-top-color: #CFE7D8; }
+.pf-collab .activity-bar[data-handoff="true"] .activity-count { color: var(--ok, #15803D); }
 /* 呼吸点：只在真在跑时动，卡住就停住 —— 动画本身就是有意义的信号。 */
 .pf-collab .activity-dot {
   flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #15803D);

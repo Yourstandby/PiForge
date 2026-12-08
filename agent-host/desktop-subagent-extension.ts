@@ -16,6 +16,10 @@ import type {
 import type { Model } from "./sdk-adapter.ts";
 import { SPAWN_AGENT_TOOL_NAME } from "./aux-tool-names.ts";
 import { SubagentError, spawnSubagent } from "./subagents.ts";
+import { capabilitiesForAgent, parseBoardCapabilities } from "./board-capabilities.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { BOARD_MAX_ENTRIES } from "../contract/domains/board.ts";
+import { getAgentDir } from "./sdk-adapter.ts";
 import { ToolGrantError } from "./tool-grants.ts";
 
 export { SPAWN_AGENT_TOOL_NAME };
@@ -113,6 +117,24 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
       defaultActive: false,
       async execute(_toolCallId, params, signal, _onUpdate, ctx) {
         const task = params.taskPrompt?.trim() ?? "";
+        /**
+         * 黑板上的授权 → 子 Agent 的能力表。
+         *
+         * 读失败只当作"没有额外授权"：黑板不存在是常态（没用过协作的会话），
+         * 为此把整个派活拒掉，等于让"没有黑板"变成一种错误状态。
+         */
+        const sessionId = ctx.sessionManager.getSessionId();
+        let grantedCapabilities: ReturnType<typeof capabilitiesForAgent> = [];
+        try {
+          const board = getCollabBoard(getAgentDir(), sessionId);
+          /* 取全量快照：授权是"当前状态"，只取最近 20 条会读到半截状态。
+             BOARD_MAX_ENTRIES 是内存上限，够用且不碰磁盘全量。 */
+          const page = board.read({ since: 0, limit: BOARD_MAX_ENTRIES });
+          const parsed = parseBoardCapabilities(page.entries);
+          grantedCapabilities = capabilitiesForAgent(parsed, params.name);
+        } catch {
+          grantedCapabilities = [];
+        }
         try {
           const result = await spawnSubagent({
             name: params.name,
@@ -120,6 +142,7 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             cwd: ctx.cwd,
             parentSessionId: ctx.sessionManager.getSessionId(),
             ...(params.tools && params.tools.length > 0 ? { tools: [...params.tools] } : {}),
+            ...(grantedCapabilities.length > 0 ? { grantedCapabilities } : {}),
             ...(params.isolate ? { isolate: params.isolate } : {}),
             ...(params.contextTokens ? { contextBudgetTokens: params.contextTokens } : {}),
             ...(params.maxTurns ? { maxTurns: params.maxTurns } : {}),

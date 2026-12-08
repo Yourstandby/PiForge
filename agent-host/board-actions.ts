@@ -20,6 +20,17 @@ export interface BoardActionInput {
   refs?: string[];
   /** 派活明细（post 专用）：谁做什么。结构见 contract/domains/board.ts。 */
   assign?: unknown;
+  /**
+   * 文件租约（post 专用，只配 kind="claim"）。
+   *
+   * 对外收窄成一个字符串数组（文件列表）而不是对象：工具声明每轮都进前缀，
+   * 一个嵌套对象要多花一百多字符。内部调用方仍可直接给完整对象。
+   */
+  lease?: unknown;
+  /** 释放而不是占用：与 lease 一起用，等价于 lease.state="released"。 */
+  release?: boolean;
+  /** 显式抢锁：目标文件当前 stalled（租约过期）时才被接受。 */
+  steal?: boolean;
   /** 附件（post 专用）：人贴的图/文件，只带落地路径。缺了它就是"模型看不到图"的根因。 */
   attachments?: unknown;
   since?: number;
@@ -52,13 +63,56 @@ function formatEntry(entry: BoardEntry): string {
   const files = entry.attachments && entry.attachments.length > 0
     ? " [附件 " + entry.attachments.map((item) => item.path).join(", ") + "]"
     : "";
-  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}${files}${assign}`;
+  /*
+   * 租约必须跟着回显：下一条读板的 agent 若看不到「谁占着哪些文件」，
+   * 它只会撞进一次拒绝，然后重新试一遍 —— 回显一次就省掉那整整一轮。
+   * 只写路径与持有人，不写毫秒时间戳（每轮进上下文，token 要省）。
+   */
+  const lease = entry.lease
+    ? " {lease: " +
+      entry.lease.files.join(",") +
+      " @" +
+      entry.lease.holderName +
+      " " +
+      entry.lease.state +
+      "}"
+    : "";
+  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}${files}${assign}${lease}`;
 }
 
 function formatPage(page: BoardPage): string {
   const header = `board head=${page.head} — ${page.entries.length} 条`;
   if (page.entries.length === 0) return header;
   return [header, ...page.entries.map(formatEntry)].join("\n");
+}
+
+/**
+ * 把两种入参形态收敛成 BoardPostInput.lease：
+ *  - 字符串数组（工具调用）：文件列表，release=true 时表示释放；
+ *  - 对象（内部调用/测试）：原样交给写入口校验。
+ *
+ * 不在这里做路径与数量校验：写入口是唯一闸门，重复校验只会漏掉一处。
+ */
+function normalizeLeaseInput(raw: unknown, release?: boolean): unknown {
+  if (!Array.isArray(raw)) return raw;
+  /**
+   * `-前缀=释放`：工具声明每轮都进前缀，一个独立的 release 布尔要多花几十字符，
+   * 而负号在路径里不可能自然出现（路径首字符是 - 的极端情况用 release 参数或对象兜底）。
+   */
+  const files: string[] = [];
+  let negated = release === true;
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("-")) {
+      negated = true;
+      files.push(trimmed.slice(1).trim());
+    } else {
+      files.push(trimmed);
+    }
+  }
+  return { files, ...(negated ? { state: "released" } : {}) };
 }
 
 export async function runBoardAction(
@@ -96,6 +150,8 @@ export async function runBoardAction(
       ...(input.refs ? { refs: input.refs } : {}),
       ...(input.assign === undefined ? {} : { assign: input.assign }),
       ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+      ...(input.lease === undefined ? {} : { lease: normalizeLeaseInput(input.lease, input.release) }),
+      ...(input.steal === true ? { steal: true } : {}),
     });
     return {
       text: `posted ${formatEntry(entry)}`,

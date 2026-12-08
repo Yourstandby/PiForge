@@ -45,6 +45,9 @@
   "exclude": [
     "node_modules",
     "release",
+    "release-next",
+    "release-verify",
+    "release-sizecheck",
     "tmp"
   ]
 }

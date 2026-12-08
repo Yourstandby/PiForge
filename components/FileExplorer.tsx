@@ -9,6 +9,7 @@ import { encodeFilePathForApi, getRelativeFilePath, joinFilePath } from "@/lib/f
 import { computeRevealChain } from "@/lib/file-reveal";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
+import type { AttributionBucket } from "../agent-host/session-attribution.ts";
 
 interface FileEntry {
   name: string;
@@ -34,13 +35,37 @@ interface Props {
   onAtMention?: (relativePath: string) => void;
   /** 聊天里的文件链接：展开祖先目录、滚动到该文件并高亮。nonce 变化即触发。 */
   reveal?: { path: string; nonce: number } | null;
+  /** 当前会话 id：归属判定要知道哪些写入是本会话的。 */
+  sessionId?: string | null;
 }
 
 interface GitMark {
   status: string;
   index: string;
   worktree: string;
+  /** 归属：这个改动是谁的（来自 /api/git/attribution）。 */
+  attribution?: AttributionBucket;
 }
+
+/**
+ * 归属圆点：和徽标字母并排，只给"有归属"的文件画。
+ *
+ * mine 绿 / other 紫 / previous 中性灰 / unclaimed 橙。previous 刻意用灰——
+ * 会话开始前就脏的文件会长期存在，用告警色会让这个指示器很快被无视。
+ */
+const ATTRIBUTION_COLOR: Record<AttributionBucket, string> = {
+  mine: "var(--success)",
+  other: "#7C5BD6",
+  previous: "#A0AEC0",
+  unclaimed: "#C05621",
+};
+
+const ATTRIBUTION_TITLE_KEY = {
+  mine: "file.attribution.mine",
+  other: "file.attribution.other",
+  previous: "file.attribution.previous",
+  unclaimed: "file.attribution.unclaimed",
+} as const;
 
 type GitStatusMap = Record<string, GitMark>;
 
@@ -512,6 +537,19 @@ function TreeNode({
         >
           {node.name}
         </span>
+        {directMark?.attribution && (
+          <span
+            title={t(ATTRIBUTION_TITLE_KEY[directMark.attribution])}
+            style={{
+              flexShrink: 0,
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              background: ATTRIBUTION_COLOR[directMark.attribution],
+              marginRight: 3,
+            }}
+          />
+        )}
         {mark && (
           <button
             type="button"
@@ -628,7 +666,7 @@ function TreeNode({
   );
 }
 
-export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMention, reveal }: Props) {
+export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMention, reveal, sessionId }: Props) {
   const [roots, setRoots] = useState<FileNode[]>([]);
   const { t } = useI18n();
   const [loading, setLoading] = useState(true);
@@ -709,12 +747,28 @@ export function FileExplorer({ cwd, onOpenFile, onOpenDiff, refreshKey, onAtMent
     let cancelled = false;
     const load = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      fetch(`/api/git/status?cwd=${encodeURIComponent(cwd)}`)
-        .then((res) => res.json())
-        .then((data: { files?: Array<{ path: string; status: string; index: string; worktree: string }> }) => {
+      const attributionUrl =
+        `/api/git/attribution?cwd=${encodeURIComponent(cwd)}` +
+        (sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : "");
+      // 两次请求并行：归属只是给状态加一层标注，它失败不能把 git status 一起拖掉。
+      Promise.all([
+        fetch(`/api/git/status?cwd=${encodeURIComponent(cwd)}`).then((res) => res.json()),
+        fetch(attributionUrl)
+          .then((res) => res.json())
+          .catch(() => null),
+      ])
+        .then(([data, attribution]: [
+          { files?: Array<{ path: string; status: string; index: string; worktree: string }> },
+          { paths?: Array<{ path: string; bucket: AttributionBucket }> } | null,
+        ]) => {
           if (cancelled) return;
+          const owners = new Map<string, AttributionBucket>();
+          for (const entry of attribution?.paths ?? []) owners.set(entry.path, entry.bucket);
           const next: GitStatusMap = {};
-          for (const file of data.files ?? []) next[file.path] = file;
+          for (const file of data.files ?? []) {
+            const bucket = owners.get(file.path);
+            next[file.path] = bucket ? { ...file, attribution: bucket } : file;
+          }
           setGitStatus(next);
         })
         .catch(() => {

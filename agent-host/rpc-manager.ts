@@ -24,6 +24,7 @@ import {
 } from "../lib/approval-policy.ts";
 import { ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { desktopApprovalInlineExtension, type AgentModeRef } from "./desktop-approval-extension.ts";
+import { createDesktopAttributionExtension } from "./desktop-attribution-extension.ts";
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
 
@@ -1799,6 +1800,8 @@ export async function startRpcSession(
     const handoffBlock = resolveHandoffEnabled(agentDir, cwd, desktop)
       ? buildHandoffBlock(cwd)
       : null;
+    // 归属摘要要会话 id，而会话是这之后才建出来的：先放个可回填的引用。
+    const attributionRef = { sessionId: "" };
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir,
@@ -1836,6 +1839,7 @@ export async function startRpcSession(
             ),
         }),
         desktopApprovalInlineExtension(modeRef),
+        createDesktopAttributionExtension(attributionRef, cwd),
         // tool_search 结果必须只含可调用的 wire name（旧注册名会让模型调不通）。
         desktopToolSearchAlignmentInlineExtension(),
         // 每轮增量去重：重复 read / 重复命令只回一句或尾部差异（错误永远完整返回）。
@@ -1966,6 +1970,7 @@ export async function startRpcSession(
 
     lap("session-create");
     sessionForCompaction = inner as unknown as AgentSessionLike;
+    attributionRef.sessionId = inner.sessionId;
     // 缓存保活：把「原始设置 → 有效模式」落到会话上（桌面默认 idle）。
     const cacheWarmingMode = applyCacheWarmingPolicy(
       inner as unknown as AgentSessionLike,
