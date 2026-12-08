@@ -918,14 +918,23 @@ export function buildView(input: CollabViewInput): CollabView {
     const refs = entry.refs ?? [];
     const revoked = refs.includes("revoke");
     for (const ref of refs) {
-      const parts = ref.split(":");
-      if (parts[0] !== "cap" || parts.length < 4) continue;
-      const kind = parts[2];
+      /* 从右往左切：agentId 自己带冒号（seat:coder / subagent:xxx）。
+         老写法 parts[1] 会把 seat:coder 截成 "seat"，于是 UI 上"Coder 已授予"
+         和宿主实际给出去的授权对不上 —— 界面上完全看不出来。 */
+      if (!ref.startsWith("cap:")) continue;
+      const rest = ref.slice(4);
+      const lastColon = rest.lastIndexOf(":");
+      if (lastColon < 0) continue;
+      const id = rest.slice(lastColon + 1);
+      const beforeId = rest.slice(0, lastColon);
+      const kindColon = beforeId.lastIndexOf(":");
+      if (kindColon < 0) continue;
+      const kind = beforeId.slice(kindColon + 1);
       if (kind !== "skill" && kind !== "mcp") continue;
-      const id = parts.slice(3).join(":");
-      const key = `${parts[1]}|${kind}|${id}`;
-      capByKey.set(key, {
-        agentId: parts[1]!,
+      const agentId = beforeId.slice(0, kindColon);
+      if (!agentId || !id) continue;
+      capByKey.set(`${agentId}|${kind}|${id}`, {
+        agentId,
         kind,
         id,
         label: entry.text || id,

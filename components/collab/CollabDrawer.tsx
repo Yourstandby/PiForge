@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import { ILLUS, capStateOf, type CollabCapDecl } from "@/lib/collab/model";
+import { capabilityRisk } from "@/lib/collab/capability-risk";
 import {
   resolveAvatar,
   setAvatarDataUrl,
@@ -538,6 +539,14 @@ export function CollabDrawer({
                       {rows.map(({ cap, state }) => {
                         const locked = state === "gated" || state === "suspended" || state === "pending";
                         const on = state === "on";
+                        /**
+                         * 风险标识：这条能力能不能改变工作区之外的东西。
+                         *
+                         * 灰点而不是弹窗/红条：授权失败或需要 Gate 时，打断人没有意义
+                         * （他们正在看别的东西）；但"为什么点不动"必须能查 —— 原因在
+                         * title 里，鼠标一停就能读到。
+                         */
+                        const risk = capabilityRisk(kind, cap.id);
                         return (
                           <li className="cap" key={kind + ":" + cap.id} data-state={state} data-kind={kind}>
                             <span className="cap-glyph" aria-hidden="true">
@@ -548,12 +557,27 @@ export function CollabDrawer({
                               <span className="cap-sub">{cap.label}</span>
                             </span>
                             <span className="cap-calls">{kind}</span>
+                            {/* 灰点 = 这条能力有对外副作用，需要 Gate 才生效。 */}
+                            {risk.gated && (
+                              <span
+                                className="cap-risk"
+                                data-gated="true"
+                                title={risk.reason ?? "需要 Gate 放行"}
+                                aria-label={risk.reason ?? "需要 Gate 放行"}
+                              />
+                            )}
                             <button
                               type="button"
                               className="cap-btn"
                               aria-pressed={on}
                               disabled={locked || !canEditCaps || !onGrant}
-                              title={state === "gated" ? "等 gate 放行后可用" : on ? "撤销该授权" : "授予该能力"}
+                              title={
+                                state === "gated"
+                                  ? risk.reason ?? "等 gate 放行后可用"
+                                  : on
+                                    ? "撤销该授权"
+                                    : "授予该能力"
+                              }
                               onClick={() => onGrant?.(cap, !on)}
                             >
                               {locked ? CAP_STATE_LABEL[state] : on ? t("collab.caps.revoke") : t("collab.caps.grant")}
