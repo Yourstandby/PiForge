@@ -13,6 +13,7 @@ import {
   truncateToolOutput,
 } from "./tool-output-budget.ts";
 import { shouldPersistToolOutput } from "./tool-outputs.ts";
+import { DEFAULT_EXTERNALIZE_MIN_CHARS } from "./context-externalize.ts";
 
 function lines(count: number): string {
   return Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
@@ -22,8 +23,9 @@ test("budgets are the documented hard caps", () => {
   assert.equal(DEFAULT_TOOL_OUTPUT_BUDGET.maxChars, 24_000);
   assert.equal(DEFAULT_TOOL_OUTPUT_BUDGET.headChars, 9_000);
   assert.equal(DEFAULT_TOOL_OUTPUT_BUDGET.tailChars, 9_000);
-  assert.equal(READ_TOOL_OUTPUT_BUDGET.maxChars, 4_000);
-  assert.equal(READ_TOOL_OUTPUT_BUDGET.headChars, 3_000);
+  assert.equal(READ_TOOL_OUTPUT_BUDGET.maxChars, 7_600);
+  assert.equal(READ_TOOL_OUTPUT_BUDGET.headChars, 6_000);
+  assert.ok(READ_TOOL_OUTPUT_BUDGET.maxChars > 4_000, "read 档不能退回 4 000：读一个 300 行的模块要 3–5 轮");
   assert.equal(toolOutputBudget("read"), READ_TOOL_OUTPUT_BUDGET);
   assert.equal(toolOutputBudget("bash"), DEFAULT_TOOL_OUTPUT_BUDGET);
   assert.equal(toolOutputBudget(undefined), DEFAULT_TOOL_OUTPUT_BUDGET);
@@ -73,6 +75,16 @@ test("char cap wins even when the line count is small", () => {
   assert.match(result.text, /已截断/);
 });
 
+test("read 档的截断输出必须低于工具结果外置阈值", () => {
+  // 为什么钉住这条：一过阈值，模型刚读完的正文就被换成占位符，
+  // 改代码时要再 read 一遍 —— 凭空多一轮往返，而这正是轮次膨胀的主因之一。
+  const truncated = truncateToolOutput(lines(1_000), READ_TOOL_OUTPUT_BUDGET);
+  assert.ok(
+    truncated.text.length < DEFAULT_EXTERNALIZE_MIN_CHARS,
+    `read 输出 ${truncated.text.length} 字符已达外置阈值 ${DEFAULT_EXTERNALIZE_MIN_CHARS}`,
+  );
+});
+
 test("read budget keeps a long head plus a short tail", () => {
   const text = lines(1_000);
   const result = truncateToolOutput(text, READ_TOOL_OUTPUT_BUDGET);
@@ -118,7 +130,7 @@ test("truncation notice wording is stable", () => {
   );
   assert.equal(
     truncationNotice(1_234, READ_TOOL_OUTPUT_BUDGET, 900),
-    "[...已截断 1234 行 / 900 字符...]（已保留前 3000 字符 + 后 1000 字符）",
+    "[...已截断 1234 行 / 900 字符...]（已保留前 6000 字符 + 后 1600 字符）",
   );
   // 引导必须指向「一次脚本批量读 / 工具翻页」，而不是让模型逐条 read。
   assert.match(TRUNCATION_HINT, /codemode/);

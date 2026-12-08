@@ -529,7 +529,15 @@ export interface AgentHostMethods {
 
   /** 人从面板往黑板写一条；作者角色由 Host 写成 user。 */
   "board.post": {
-    params: { sessionId: string; text: string; kind?: string; refs?: string[]; name?: string };
+    params: {
+      sessionId: string;
+      text: string;
+      kind?: string;
+      refs?: string[];
+      name?: string;
+      /** 人贴的图片/文件：[{kind, path, name, size}]，只传路径不传内容。 */
+      attachments?: { kind: string; path: string; name: string; size?: number }[];
+    };
     result: {
       entry: {
         seq: number;
@@ -538,6 +546,7 @@ export interface AgentHostMethods {
         kind: string;
         text: string;
         refs?: string[];
+        attachments?: { kind: string; path: string; name: string; size?: number }[];
       };
       head: number;
     };

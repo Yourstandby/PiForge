@@ -20,6 +20,7 @@ import {
   shortRef,
   shortName,
   visibleRefs,
+  type CollabAgent,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
@@ -30,14 +31,18 @@ import {
   clipboardHasImage,
   filesFromDataTransfer,
   hasFileDrag,
+  attachmentHref,
   imageFromClipboard,
+  mimeForName,
   toPendingAttachments,
   type PendingAttachment,
 } from "@/lib/collab/attachment";
 import { type DecisionChoice } from "@/lib/collab/decision";
+import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
+import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import { ActivityBar, type ActivityAgent } from "./ActivityBar";
@@ -102,7 +107,76 @@ function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
   return item.kind === "board" && item.boardKind === "question" && item.text.trim() === question.trim();
 }
 
-function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string | null; sessionId?: string | null }) {
+/**
+ * 附件条：贴在消息里的图必须以缩略图出现，不能只剩一行文件名 —— 人回头翻记录
+ * 认不出当时贴的是哪张。
+ *
+ * 单独抽成组件是因为它不该跟「正文形状」绑定：note / record / artifact / 人审提问
+ * 各有一条自己的渲染分支，附件若只挂在某一个分支里，其余分支就整组吞掉图片
+ * （左栏流水踩过同一个坑，右栏这里也漏了）。形状分支只管正文，附件条挂在所有分支外面。
+ */
+function RecordAttachments({
+  item,
+  cwd,
+  onPreviewImages,
+}: {
+  item: CollabStreamItem;
+  cwd?: string | null;
+  onPreviewImages?: (images: readonly { src: string; name: string }[], index: number) => void;
+}) {
+  const { t } = useI18n();
+  const files = item.attachments ?? [];
+  if (files.length === 0) return null;
+  /* 本条记录里的全部图片：查看器要能在这组里 ← → 翻。 */
+  const images = files.filter((row) => row.kind === "image");
+  return (
+    /* 图片走 /api/files 读原文件（附件目录不在 public 下），点击开大图。 */
+    <div className="record-attachments">
+      {files.map((file) => {
+        /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
+        const href = attachmentHref(cwd, file.path);
+        return file.kind === "image" ? (
+          <button
+            key={file.path}
+            type="button"
+            className="record-attach-thumb"
+            onClick={() =>
+              onPreviewImages?.(
+                images.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
+                images.findIndex((row) => row.path === file.path),
+              )
+            }
+            title={file.name}
+            aria-label={t("collab.composer.previewAttachment")}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={href} alt={file.name} loading="lazy" />
+          </button>
+        ) : (
+          <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
+            ▤ {file.name}
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function Block({
+  item,
+  cwd,
+  sessionId,
+  onPreviewImages,
+}: {
+  item: CollabStreamItem;
+  cwd?: string | null;
+  sessionId?: string | null;
+  /**
+   * 点记录里的缩略图 → 交给外层查看器。
+   * 传的是**本条记录里的整组图**（不止被点的那张），查看器里才能 ← → 换图。
+   */
+  onPreviewImages?: (images: readonly { src: string; name: string }[], index: number) => void;
+}) {
   const { t } = useI18n();
 
   if (item.kind === "tool") {
@@ -172,10 +246,13 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
   const approval = kind === "question" && cwd ? /^(\S+) 等你批/.exec(item.text) : null;
   if (approval) {
     return (
-      <div className="note" data-tone="blocked">
-        <p className="msg-text">{item.text}</p>
-        <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
-      </div>
+      <>
+        <div className="note" data-tone="blocked">
+          <p className="msg-text">{item.text}</p>
+          <LoopApprovalActions cwd={cwd as string} taskId={approval[1]!} sessionId={sessionId} />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
   /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
@@ -196,21 +273,24 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
     const lang = (file.split(".").pop() ?? "txt").toUpperCase();
     const lines = item.text.split("\n");
     return (
-      <div className="code">
-        <div className="code-head">
-          <span className="code-file">{file}</span>
-          <span className="code-lang">{lang}</span>
+      <>
+        <div className="code">
+          <div className="code-head">
+            <span className="code-file">{file}</span>
+            <span className="code-lang">{lang}</span>
+          </div>
+          <pre className="code-body">
+            {lines.map((line, index) => (
+              <span className="cl" key={index}>
+                <span className="ln">{index + 1}</span>
+                <span className="sign"> </span>
+                <span className="src">{line}</span>
+              </span>
+            ))}
+          </pre>
         </div>
-        <pre className="code-body">
-          {lines.map((line, index) => (
-            <span className="cl" key={index}>
-              <span className="ln">{index + 1}</span>
-              <span className="sign"> </span>
-              <span className="src">{line}</span>
-            </span>
-          ))}
-        </pre>
-      </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
@@ -220,19 +300,27 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
        代码块、折叠渐隐）。之前这里是把原文塞进 <p class="msg-text"> 再 pre-wrap ——
        模型的换行被当成段落，段距=行距，编号藏在标点里，四百字就是一面字墙。
        颜色仍由 .note 继承（data-tone 只决定边框与文字色）。 */
+    /* 附件条挂在形状分支外面：贴图 + 一句话（note）是最常见的发图方式，
+       以前这条分支直接 return，图整组被吞，看着像没贴上。 */
     return (
-      <div className="note" data-tone={tone}>
-        <MarkdownView text={item.text} />
-      </div>
+      <>
+        <div className="note" data-tone={tone}>
+          <MarkdownView text={item.text} />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
   if (shape === "record") {
     return (
-      <div className="record">
-        <span className="record-kind">{t(KIND_KEY[kind])}</span>
-        <span className="record-text">{item.text}</span>
-      </div>
+      <>
+        <div className="record">
+          <span className="record-kind">{t(KIND_KEY[kind])}</span>
+          <span className="record-text">{item.text}</span>
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
     );
   }
 
@@ -255,6 +343,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
           ))}
         </ul>
       )}
+      <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       {refs.length > 0 && (
         /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
            既扫不出来也点不动。只留文件名，完整路径放 title，多出来的折成 +N。 */
@@ -273,6 +362,7 @@ function Block({ item, cwd, sessionId }: { item: CollabStreamItem; cwd?: string 
 
 export function TaskThread({
   groups,
+  agents = [],
   filter,
   onFilterChange,
   onPost,
@@ -297,13 +387,29 @@ export function TaskThread({
   sessionId,
   avatars,
   activeAgents,
-  now,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
+  /**
+   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
+   *
+   * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
+   */
+  agents?: readonly CollabAgent[];
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
-  onPost: (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => void;
+  /**
+   * 提交一条记录。
+   *
+   * `mentions` 是被 `@` 选中的人和 id：写板时变成 refs（`assign:<id>`），
+   * 让"这条是给谁的"成为事实而不是从正文里解析出来的猜测。
+   */
+  onPost: (
+    text: string,
+    kind: BoardKind,
+    attachments?: readonly BoardAttachment[],
+    mentions?: readonly AgentMention[],
+  ) => void;
   /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
   onWarm?: () => void;
   posting: boolean;
@@ -335,8 +441,6 @@ export function TaskThread({
   onPick?: (agentId: string) => void;
   /** 正在跑的席位：输入框上方那行状态条（不在对话流里插行）。 */
   activeAgents?: readonly ActivityAgent[];
-  /** 秒表当前值，由调用方统一 1s 推进，避免每个组件各起一个定时器。 */
-  now?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -356,9 +460,22 @@ export function TaskThread({
   const [kind, setKind] = useState<BoardKind>("note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
-   * 发送那一刻才写进 .pi/collab-attachments —— 粘了不发不该在磁盘上留东西。
+   * 发送那一刻才落盘（与主对话同一目录 .pi/attachments，见 lib/collab/attachment.ts）
+   * —— 粘了不发不该在磁盘上留东西。
    */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  /**
+   * 已选中的 `@` 提及（绑定 id 的 chip）。
+   *
+   * 不把 `@名字` 塞进正文当文本：名字会重名、会改名、会被归档，纯文本只能靠
+   * 字符串去猜收件人，猜错时人在界面上看不出任何异常。这里留 id，正文里插一段
+   * 可读的名字，提交时把 id 变成 refs —— 事实与展示分开。
+   */
+  const [mentions, setMentions] = useState<AgentMention[]>([]);
+  /** 正在输入的 `@xxx`（null = 没在选人）。 */
+  const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attaching, setAttaching] = useState(false);
   /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -374,8 +491,38 @@ export function TaskThread({
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const previewsRef = useRef<Record<string, string>>({});
   const objectUrls = useRef<string[]>([]);
-  /** 点缩略图放大看：存 key，null 就是没开。 */
-  const [zoomed, setZoomed] = useState<string | null>(null);
+  /**
+   * 大图查看器（待发附件 + 记录里附图共用一个）。
+   *
+   * 直接复用对话里的 `ImageLightbox`：缩放/平移/旋转/下载/复制/← → 都在里面，
+   * 和主聊天同一套手势与快捷键 —— 以前这里是个只有一张 <img> 的原生 dialog，
+   * 连放大都做不到，同一张图在两个界面里能做的事完全不同。
+   */
+  const [viewer, setViewer] = useState<{ images: { src: string; name: string }[]; index: number } | null>(
+    null,
+  );
+  const openViewer = useCallback(
+    (images: readonly { src: string; name: string }[], index: number) => {
+      if (images.length === 0) return;
+      setViewer({ images: [...images], index: Math.max(0, Math.min(index, images.length - 1)) });
+    },
+    [],
+  );
+  /** 记录里附图：同一套查看器，单图时 ← → 自然禁用。 */
+  const previewRecord = useCallback(
+    (images: readonly { src: string; name: string }[], index: number) => openViewer(images, index),
+    [openViewer],
+  );
+  /** 待发附件（还没落盘，只有内存 blob）：整组一起交给查看器。 */
+  const previewPending = useCallback(
+    (key: string) => {
+      const rows = attachments
+        .filter((item) => item.kind === "image" && previews[attachKey(item)])
+        .map((item) => ({ key: attachKey(item), src: previews[attachKey(item)]!, name: item.name }));
+      openViewer(rows, rows.findIndex((row) => row.key === key));
+    },
+    [attachments, previews, openViewer],
+  );
 
   /** 附件 key：名字 + 字节数，同一张图重复粘贴也不会撞。 */
   const attachKey = (item: PendingAttachment) => item.name + ":" + item.size;
@@ -411,9 +558,50 @@ export function TaskThread({
     [],
   );
 
+  /**
+   * 选中一位 agent：把正在输入的 `@xxx` 换成 `@名字 `，并记下它的 id。
+   *
+   * 重复选同一个人只保留一条（避免 refs 里出现两份相同的 assign）。
+   * 光标落到插入片段之后，人可以接着写。
+   */
+  const pickMention = useCallback((agent: CollabAgent) => {
+    const caret = textareaRef.current?.selectionStart ?? text.length;
+    const active = mentionQueryAt(text, caret);
+    const inserted = "@" + agent.name + " ";
+    const next = active
+      ? text.slice(0, active.start) + inserted + text.slice(caret)
+      : text + inserted;
+    setText(next);
+    setMentions((current) =>
+      current.some((row) => row.id === agent.id) ? current : [...current, { id: agent.id, name: agent.name }],
+    );
+    setMentionQuery(null);
+    setMentionIndex(0);
+    /* 光标摆到插入片段之后：不这么做会停在原地，接着打字就把 chip 覆盖了。 */
+    const at = (active ? active.start : text.length) + inserted.length;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(at, at);
+    });
+  }, [text, setText]);
+
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
-      if (!cwd || files.length === 0) return;
+      if (files.length === 0) return;
+      /**
+       * 没有工作区就**不收**附件，而且要当场说清楚。
+       *
+       * 以前这里是静默 return：图压好了、缩略图也挂上了，发送时 submit 在同一个
+       * cwd 判断上早退，附件整批丢掉——人只看到「贴上了」和「没发出去」两件事，
+       * 中间没有任何线索（板上那条记录的 attachments 就是 undefined）。
+       * 入口堵死比事后报错省事：现在连缩略图都不会出现。
+       */
+      if (!cwd) {
+        setAttachError(t("collab.composer.attachNoWorkspace"));
+        return;
+      }
       setAttaching(true);
       setAttachError(null);
       const failures: string[] = [];
@@ -429,7 +617,7 @@ export function TaskThread({
       }
     },
     /* 压缩阶段不写盘，cwd 只在发送时用到（submit 里读最新值），但空依赖会让 lint 报警。 */
-    [cwd],
+    [cwd, t],
   );
 
   const blocked = new Set(blockedAuthors ?? []);
@@ -445,10 +633,25 @@ export function TaskThread({
     if (!host) return;
     const target = host.querySelector<HTMLElement>(".rcruit[data-decision=\"pending\"]");
     if (!target) return;
+    /* 上一次跳转留下的高亮先撤掉 —— 否则点两次会有两条横线同时亮着。 */
+    host.querySelectorAll<HTMLElement>("[data-triage-focus]").forEach((stale) => {
+      stale.removeAttribute("data-triage-focus");
+    });
     target.scrollIntoView({ block: "center", behavior: "smooth" });
-    target.closest<HTMLElement>(".msg")?.setAttribute("data-triage-focus", "true");
+    const card = target.closest<HTMLElement>(".msg");
+    if (!card) return;
+    card.setAttribute("data-triage-focus", "true");
+    /* css 里那句「短促的提示」得有人收尾：1.6s 后自己撤掉，别留常亮横线。 */
+    window.setTimeout(() => card.removeAttribute("data-triage-focus"), 1600);
   }, [scrollRef]);
   const allItems = groups.flatMap((group) => group.items);
+  /**
+   * triage 条里那条「未决提问」只在提问还挂在流上时才算未决：
+   * 答完之后 decision 这层 prop 还在，但卡片里的 DecisionPrompt 已经不渲染了，
+   * 条上再挂着「等你回话」就是假信号。基准与卡片同一个 isOpenQuestion。
+   */
+  const openQuestion =
+    decision && allItems.some((item) => isOpenQuestion(item, decision.question)) ? decision.question : null;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
@@ -522,9 +725,19 @@ export function TaskThread({
     /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
     if ((!value && attachments.length === 0) || posting || attaching || committing) return;
     const pending = attachments;
+    /*
+     * 只发「正文里还留着 `@名字`」的那几条。
+     *
+     * 两个人人会撞上的场景：选完人又把正文里的 `@Coder` 删掉；或者上一条发给 Coder，
+     * 这一条忘了删 chip。照原样发上去，refs 里就多一条谁都没提到的 assign —— 界面上
+     * 完全看不出来，收件人却已经被指派了。所以提交时以正文为唯一真相。
+     */
+    const live = aliveMentions(value, mentions);
     if (pending.length === 0) {
-      onPost(value, kind, undefined);
+      onPost(value, kind, undefined, live);
       setText("");
+      /* 提及跟着正文一起清：留着的话，下一条没 @ 的消息会继续带着上一条的收件人。 */
+      setMentions([]);
       focusLatest();
       return;
     }
@@ -550,13 +763,17 @@ export function TaskThread({
           setAttachError(failures.join("；"));
           if (saved.length === 0) return;
         }
-        onPost(value, kind, saved.length > 0 ? saved : undefined);
+        onPost(value, kind, saved.length > 0 ? saved : undefined, live);
         /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
         const savedNames = new Set(saved.map((row) => row.path));
         setAttachments((current) =>
           failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
         );
-        if (failures.length === 0) setText("");
+        /* 正文留着（因为有附件没写进去）时，提及也得留着 —— 它们还属于那段字。 */
+        if (failures.length === 0) {
+          setText("");
+          setMentions([]);
+        }
         focusLatest();
       } finally {
         setCommitting(false);
@@ -659,7 +876,7 @@ export function TaskThread({
                 <div className="msg-blocks">
                   {item ? (
                     <>
-                      <Block item={item} cwd={cwd} sessionId={sessionId} />
+                      <Block item={item} cwd={cwd} sessionId={sessionId} onPreviewImages={previewRecord} />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
                       {decision && onDecide && isOpenQuestion(item, decision.question) && (
                         <DecisionPrompt
@@ -726,7 +943,6 @@ export function TaskThread({
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}
       <ActivityBar
         agents={activeAgents ?? []}
-        now={now ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />
@@ -735,7 +951,7 @@ export function TaskThread({
           卡片里的 DecisionPrompt 全部保留 —— 这里只做导航，不替卡片做决定。 */}
       <TriageBar
         pending={waitingPending}
-        question={decision?.question ?? null}
+        question={openQuestion}
         notice={notice ?? null}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
@@ -749,10 +965,30 @@ export function TaskThread({
         }}
       >
         <div className="composer-box">
+          {/* 候选浮层贴在输入框上沿：它属于输入行为，不属于消息流。 */}
+          {mentionQuery && (
+            <AgentMentionPicker
+              agents={agents}
+              query={mentionQuery.query}
+              /* 高亮下标归输入框持有：浮层与键盘是两套事件源，各存一份就会
+                 「按 ↓ 屏幕没变化、回车却选了别人」。 */
+              activeIndex={mentionIndex}
+              onActiveChange={setMentionIndex}
+              onPick={pickMention}
+            />
+          )}
           <textarea
+            ref={textareaRef}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setText(next);
+              /* 光标刚打过 `@` 就必须出候选：等着别的信号（比如 onKeyUp）会慢一拍，
+                 人已经开始打字了浮层才出现。 */
+              setMentionQuery(mentionQueryAt(next, event.target.selectionStart ?? next.length));
+            }}
             onFocus={() => onWarm?.()}
+            onBlur={() => setMentionQuery(null)}
             /*
              * 截图 / 复制图片直接 Ctrl+V。
              *
@@ -789,6 +1025,29 @@ export function TaskThread({
               void takeFiles(filesFromDataTransfer(event.dataTransfer));
             }}
             onKeyDown={(event) => {
+              /* 候选浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送，
+                 人还在选人就发出去了。 */
+              if (mentionQuery) {
+                const candidates = filterMentionCandidates(agents, mentionQuery.query).slice(0, 8);
+                if (candidates.length > 0) {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    const delta = event.key === "ArrowDown" ? 1 : -1;
+                    setMentionIndex((index) => moveMentionCursor(index, delta, candidates.length));
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === "Tab") {
+                    event.preventDefault();
+                    pickMention(candidates[Math.min(mentionIndex, candidates.length - 1)]!);
+                    return;
+                  }
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setMentionQuery(null);
+                  return;
+                }
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 submit();
@@ -806,12 +1065,12 @@ export function TaskThread({
                 const preview = previews[key];
                 return (
                   <li key={key} className="attach-chip" data-kind={item.kind}>
-                    {/* 图片给缩略图：点了放大看，大图预览走下面的 dialog。 */}
+                    {/* 图片给缩略图：点了进查看器（与记录里附图、主聊天同一套）。 */}
                     {preview && (
                       <button
                         type="button"
                         className="attach-thumb"
-                        onClick={() => setZoomed(key)}
+                        onClick={() => previewPending(key)}
                         aria-label={t("collab.composer.previewAttachment")}
                         title={item.name}
                       >
@@ -848,30 +1107,21 @@ export function TaskThread({
             </ul>
           )}
           {/*
-            大图预览：用原生 dialog 拿 Esc 关闭、焦点陷阱和 backdrop，
-            点背景或 × 也能关。缩略图太小，人得能看清自己贴的是哪张。
+            大图预览：复用对话里的 ImageLightbox（portal 到 body，Esc / 点背景关闭）。
+            缩略图太小，人得能看清自己贴的是哪张，还要能放大、旋转、复制。
           */}
-          {zoomed && previews[zoomed] && (
-            <dialog
-              className="attach-zoom"
-              open
-              aria-label={t("collab.composer.previewAttachment")}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) setZoomed(null);
-              }}
-              onClose={() => setZoomed(null)}
-            >
-              <button
-                type="button"
-                className="attach-zoom-close"
-                aria-label={t("collab.composer.removeAttachment")}
-                onClick={() => setZoomed(null)}
-              >
-                ×
-              </button>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previews[zoomed]} alt="" />
-            </dialog>
+          {viewer && (
+            <ImageLightbox
+              images={viewer.images.map((image) => ({
+                data: "",
+                /* 查看器用 MIME 推下载扩展名；附件名带扩展名，直接读它。 */
+                mimeType: mimeForName(image.name),
+                previewUrl: image.src,
+              }))}
+              index={viewer.index}
+              onIndexChange={(index) => setViewer((current) => (current ? { ...current, index } : current))}
+              onClose={() => setViewer(null)}
+            />
           )}
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>

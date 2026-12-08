@@ -9,12 +9,22 @@
  */
 import type { BoardAttachment } from "@contract/domains/board";
 import { isImageFileLike } from "@/lib/composer-files";
-import { imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
+import { encodeImageForModel, imageExtensionForMime, processImageFile } from "@/lib/image-attachment";
+import { ATTACHMENT_DIR } from "@/lib/attachments/plan";
 /* 纯函数单独放一个文件：附件模块依赖 @/ 别名与浏览器 API，测试环境加载不了。 */
 import { base64Bytes } from "./attachment-bytes";
 
-/** 附件目录：跟着项目走，但整目录 gitignore 掉，不污染工作树。 */
-const ATTACHMENT_DIR = ".pi/collab-attachments";
+/**
+ * 附件目录与主对话共用同一个常量（`lib/attachments/plan.ts` 的 `.pi/attachments`）。
+ *
+ * 这里原来是各写一份的 `.pi/collab-attachments`。两份目录都不进工作树，差别看着
+ * 只有一行 —— 但在按目录做策略的机器上（企业 DLP 加密、目录白名单、备份与审计
+ * 范围）差别是致命的：主对话贴图正常，协作栏贴进来的图落盘即被加密，再读回来
+ * 是密文，于是「图一直在盘上，但人和模型打开都是坏的」。同一件事只该有一个目录。
+ *
+ * 压图链路本来就是共用的（processImageFile / encodeImageForModel），所以除目录之外
+ * 协作侧与主对话没有任何处理差异，改这一行即等价。
+ */
 
 /** 附件落地失败的原因：只用来给人看，不参与控制流。 */
 export type AttachmentFailure = { name: string; reason: string };
@@ -308,4 +318,80 @@ export function isImageAttachment(name: string, mimeType: string | undefined): b
 /** 有文件在拖：用来决定 drop 时 preventDefault（否则窗口会导航到该文件）。 */
 export function hasFileDrag(data: DataTransfer | null): boolean {
   return Boolean(data && Array.from(data.types ?? []).includes("Files"));
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
+
+/** 一次派发最多附几张图：再多就是拿 token 换噪点，也让模型挑不出重点。 */
+export const MAX_DISPATCH_IMAGES = 4;
+
+/**
+ * 黑板附件 → 可预览 URL。
+ *
+ * 两个都必须带上，缺一个就是破图：
+ *
+ * 1. **绝对路径**：`/api/files` 只认绝对路径，相对路径会被当成盘符根
+ *    （见 route 里 `filePathFromSegments`）。
+ * 2. **`?type=read`**：route 的 `type` 缺省值是 `"list"` —— 不带它就不会走
+ *    "这是文件、按扩展名给 Content-Type"那条分支，而是去做目录列举，
+ *    返回的响应浏览器当不了图片。缩略图因此一直显示破图，而文件本身是好的。
+ *    仓库里读图的地方（FileViewer / FloatingFileViewer）全都带这个参数，
+ *    只有这里漏了 —— 也就是"贴图落盘正确、面板永远显示破图"的根因。
+ */
+export function attachmentHref(cwd: string | null | undefined, path: string): string {
+  const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
+  const encoded = base.split(/[\\/]+/).map(encodeURIComponent).join("/");
+  return "/api/files/" + encoded + "?type=read";
+}
+
+/**
+ * 黑板里的图片附件 → prompt 的 `images` 字段（ImageContent）。
+ *
+ * 这是「贴图能不能被看见」的分界线：主对话发 prompt 时把图编进 images，
+ * 协作对话以前只把路径写进正文，模型得自己 read；模型答「看不到」时，
+ * 人以为图没贴上，其实图一直在盘上。现在两处同一条链路。
+ *
+ * 任何一张读失败都只是少一张图，不阻断派发 —— 正文里的路径仍然可 read。
+ */
+export async function boardImagesForModel(
+  cwd: string | null | undefined,
+  attachments: readonly BoardAttachment[] | undefined,
+): Promise<{ type: "image"; data: string; mimeType: string }[]> {
+  const out: { type: "image"; data: string; mimeType: string }[] = [];
+  for (const item of attachments ?? []) {
+    if (item.kind !== "image") continue;
+    if (out.length >= MAX_DISPATCH_IMAGES) break;
+    try {
+      const response = await fetch(attachmentHref(cwd, item.path));
+      if (!response.ok) continue;
+      const blob = await response.blob();
+      const name = item.name || "image.png";
+      const file = new File([blob], name, { type: blob.type || mimeForName(name) });
+      const encoded = await encodeImageForModel(file);
+      out.push({ type: "image", data: encoded.data, mimeType: encoded.mimeType });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+/**
+ * 由文件名推 MIME。
+ *
+ * 黑板附件只存 name + path，没有 MIME：查看器要靠它决定下载文件的后缀
+ * （jpg 存成 .png 打不开）。推不出来时按 png 处理，交给浏览器按内容嗅探。
+ */
+export function mimeForName(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  return MIME_BY_EXT[ext] ?? "image/png";
 }

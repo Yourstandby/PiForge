@@ -20,6 +20,8 @@ export interface BoardActionInput {
   refs?: string[];
   /** 派活明细（post 专用）：谁做什么。结构见 contract/domains/board.ts。 */
   assign?: unknown;
+  /** 附件（post 专用）：人贴的图/文件，只带落地路径。缺了它就是"模型看不到图"的根因。 */
+  attachments?: unknown;
   since?: number;
   limit?: number;
   timeoutMs?: number;
@@ -46,7 +48,11 @@ function formatEntry(entry: BoardEntry): string {
   const assign = entry.assign && entry.assign.length > 0
     ? " {assign: " + entry.assign.map((item) => item.seat + "=" + item.task).join("; ") + "}"
     : "";
-  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}${assign}`;
+  /* 附件路径必须跟着回显：子 Agent 读板时只有正文，没有路径就永远读不到那张图。 */
+  const files = entry.attachments && entry.attachments.length > 0
+    ? " [附件 " + entry.attachments.map((item) => item.path).join(", ") + "]"
+    : "";
+  return `#${entry.seq} ${entry.author.role}/${entry.author.name} [${entry.kind}] ${entry.text}${refs}${files}${assign}`;
 }
 
 function formatPage(page: BoardPage): string {
@@ -89,6 +95,7 @@ export async function runBoardAction(
       ...(input.detail ? { detail: input.detail } : {}),
       ...(input.refs ? { refs: input.refs } : {}),
       ...(input.assign === undefined ? {} : { assign: input.assign }),
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     });
     return {
       text: `posted ${formatEntry(entry)}`,

@@ -29,6 +29,50 @@
  *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
  *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
  *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
+ *
+ *   流水条目的可达性（2026-02）：设计稿把「谁说的」和「说了什么」画成同一级灰，
+ *   键盘用户也拿不到头像以外的落点。下面几条只改层级与可达性，不改任何内容：
+ *   - .pf-collab .msg-name { min-height: 22px }  // 设计稿未给高度（原样内联，点击区只有 11px 高一行字）
+ *   - .pf-collab .msg-name { display: inline-flex; align-items: center }  // 设计稿: 行内按钮（同上，为撑起可点高度）
+ *   - .pf-collab .msg-name { color: var(--ink) }  // 设计稿: 继承正文灰（名字是这条记录的锚点，得比正文重一级）
+ *   - .pf-collab .msg-role { color: var(--ink-faint) }  // 设计稿: 未单列（角色标签再降一级，三级层级才拉得开）
+ *   - .pf-collab .msg-text { color: var(--ink-2) }  // 设计稿: 未单列（正文比名字淡、比元信息实）
+ *   - .pf-collab .msg .msg-name:hover { color: var(--accent) }  // 设计稿: 无（名字本身是按钮，行悬停时也得看得出能点；前缀多一个 .msg 才压得过下面的 .msg:hover .msg-name）
+ *   - .pf-collab .msg { transition: background-color .16s ease }  // 设计稿: 无（悬停整条用底色点出"当前在读哪一条"）
+ *   - .pf-collab .msg:hover { background: var(--paper-2) }  // 设计稿: 无（同上）
+ *   - .pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: … }  // 设计稿: 无（工具组在跑时要能看出还活着）
+ *   - 语义色工具行 .tool[data-tone]  // 设计稿: 无（失败的工具调用原来和成功同一个灰）
+ *   - .pf-collab .record-attach-thumb:hover { background: #2a3038 }（仅暗色）  // 设计稿: 无 hover 底色（暗色下缩略图底 --sunken 已比页面亮，只加边框看不出来）
+ *
+ *   活动条（activity-bar，2026-01 重做「谁能跑」）：设计稿画的是一排等宽灰字，
+ *   谁在跑看不出来、时长与正文同色。这些偏离都在不增加信息量的前提下降噪，逐条理由：
+ *   - .pf-collab .activity-bar { gap: 9px }  // 设计稿: 8px（人数与时长靠 tabular-nums 对齐，多给 1px）
+ *   - .pf-collab .activity-bar { padding: 7px 12px }  // 设计稿: 5px 12px（它贴在输入框上沿，上下各多 2px 才不粘字）
+ *   - .pf-collab .activity-bar { background: linear-gradient(180deg, #F8F9FC 0%, #F4F6FA 100%) }  // 设计稿: #F7F8FB（渐变让这条"寄存器"落在输入框之下而不是浮在上面；暗色另有纯色覆盖）
+ *   - .pf-collab .activity-bar { color: var(--ink-2) }  // 设计稿: #4A5262（令牌化，否则暗色主题下这层字直接看不见）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { background: var(--sunken-2) }  // 设计稿: var(--warn-bg)（卡住只是"这轮慢了点"，不是警告面板：中性底 + 左侧 2px 警示竖线才配得上这个语气）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { color: var(--ink-2) }  // 设计稿: var(--warn-ink)（橙色只留在状态点与时长上，整条发橙会抢走主线注意力）
+ *   - .pf-collab .activity-dot { width: 7px }  // 设计稿: 6px（配 3px 光晕后 6px 显得太细，像误触的圆点）
+ *   - .pf-collab .activity-dot { height: 7px }  // 设计稿: 6px（同上）
+ *   - .pf-collab .activity-count { color: var(--ink) }  // 设计稿: #2B3242（令牌化，暗色主题下写死的深灰等于没有）
+ *   - .pf-collab .activity-list { gap: 12px }  // 设计稿: 10px（席位之间有 1px 分隔竖线，两侧各留 6px 才不贴线）
+ *   - .pf-collab .activity-agent { gap: 5px }  // 设计稿: 4px（状态点与名字之间给 1px 呼吸，否则挤成一个字）
+ *   - .pf-collab .activity-name { color: var(--ink) }  // 设计稿: inherit（药丸底要压住名字，不能跟着父级灰走）
+ *
+ *   输入框的 @ 候选（2026-02，设计稿没有这个交互）：浮层贴在输入框上沿外，
+ *   候选行只用底色高亮（键盘上下移动时行高不该抖），归档项右侧标出来。
+ *   - .pf-collab .composer-box { position: relative }  // 设计稿: 无（浮层定位锚点）
+ *   - .pf-collab .mention-list  // 设计稿: 无（新交互：@ 选人）
+ *   - .pf-collab .mention-row[data-active="true"]  // 设计稿: 无（同一行，只换底色）
+ *   - .pf-collab .mention-archived  // 设计稿: 无（已归档席位要能一眼认出）
+ *   - .pf-collab .activity-name { background: var(--surface) }  // 设计稿: none（名字从虚线下划线改成实心药丸：点击区域更大，与右栏节点卡同一套语言）
+ *   - .pf-collab .activity-name { border: 1px solid var(--border) }  // 设计稿: 0（药丸需要描边才在白底上成形）
+ *   - .pf-collab .activity-name { padding: 1px 6px }  // 设计稿: 0（同上，药丸的内边距）
+ *   - .pf-collab .activity-name { text-decoration: none }  // 设计稿: underline dotted（虚线暗示"文本链接"，而这是个按钮；悬停改底色）
+ *   - .pf-collab .activity-task { color: var(--ink-mut) }  // 设计稿: #6B7280（令牌化 + 降一级色：任务文本不该与名字等重）
+ *   - .pf-collab .activity-elapsed { color: var(--ink-mut) }  // 设计稿: #8A93A2（令牌化；时长要能一眼找到，但不抢名字）
+ *   - .pf-collab .activity-stop  // 设计稿: 无（停止从「整条一个」拆成「每位一个」后新增：描边按钮常驻，hover 才上 danger 色，:disabled 降到 .55 表示停止中）
+ *   - .pf-collab .activity-more  // 设计稿: 无（超过 4 位折成「另有 N 个」时新增：与 .activity-elapsed 同档底色 + tabular-nums，读起来是计数而不是席位）
  */
 
 /* 注：设计稿的 .workspace-root 是 portal 到 body 的窗口根。协作页没有 portal，
@@ -282,6 +326,36 @@
 
 /* 协作对话框的附件/* 协作对话框的附件：贴图/拖文件后先落盘（.pi/collab-attachments），只把路径交给黑板。 */
 .pf-collab.pf-collab .composer-box textarea[data-dropping="true"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
+
+/* ── 输入框的 @ 选人浮层 ──────────────────────────────────────────────────────
+   浮层锚在 .composer-box 上、提到输入框上沿之外，不挤压输入框高度。
+   候选行只用底色高亮：键盘 ↑↓ 移动时行高不能抖，否则高亮跟着跳。 */
+.pf-collab.pf-collab .composer-box { position: relative; }
+.pf-collab.pf-collab .mention-list {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 20;
+  margin: 0; padding: 4px; list-style: none; max-height: 208px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px -14px rgba(16,24,40,.42);
+}
+.pf-collab.pf-collab .mention-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px;
+  font-size: 11px; line-height: 1.6; color: var(--ink-2); cursor: pointer;
+}
+.pf-collab.pf-collab .mention-row[data-active="true"] { background: var(--accent-soft); color: var(--ink); }
+.pf-collab.pf-collab .mention-name { font-weight: 600; color: var(--ink); }
+.pf-collab.pf-collab .mention-role {
+  font: 9px/1 "JetBrains Mono", monospace; color: var(--ink-faint);
+  background: var(--sunken); border-radius: 4px; padding: 1px 4px;
+}
+/* 已归档靠右独立成标签：人不该选完才发现对方已收工。 */
+.pf-collab.pf-collab .mention-archived {
+  margin-left: auto; font-size: 9.5px; color: var(--ink-faint);
+  border: 1px dashed var(--border); border-radius: 4px; padding: 0 4px;
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .mention-list {
+  background: var(--sunken-2); border-color: var(--border);
+  box-shadow: 0 8px 24px -14px rgba(0,0,0,.6);
+}
 .pf-collab.pf-collab .attach-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attach-chip {
   display: inline-flex; align-items: center; gap: 4px; max-width: 220px;
@@ -297,6 +371,12 @@
 .pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
+/* 缩略图是按钮不是链接：点开走 ImageLightbox，别再整页跳到 /api/files。 */
+.pf-collab.pf-collab .attachment-thumb {
+  display: block; padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0;
+}
+.pf-collab.pf-collab .attachment-thumb:hover img { border-color: var(--accent); }
+.pf-collab.pf-collab .attachment-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab.pf-collab .attachment-file { font: 10px/1.4 "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; }
 
 /* ── 正文排版重排 ─────────────────────────────────────────────────────────────
@@ -366,22 +446,8 @@
   display: grid; place-items: center; border: 1px solid var(--surface, #fff);
 }
 .pf-collab.pf-collab .attach-chip[data-kind="image"] .attach-remove:hover { background: var(--danger, #B42318); }
-/* 大图预览 */
-.pf-collab.pf-collab .attach-zoom {
-  position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
-  width: auto; height: auto; max-width: 92vw; max-height: 88vh;
-  background: transparent; overflow: visible; cursor: zoom-out;
-}
-.pf-collab.pf-collab .attach-zoom::backdrop { background: rgba(15, 23, 42, 0.72); }
-.pf-collab.pf-collab .attach-zoom img {
-  display: block; max-width: 92vw; max-height: 88vh; border-radius: 6px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); cursor: default;
-}
-.pf-collab.pf-collab .attach-zoom-close {
-  position: absolute; top: -32px; right: 0; width: 28px; height: 28px; border-radius: 50%;
-  border: 0; background: rgba(255, 255, 255, 0.9); color: #111827; font-size: 16px;
-  line-height: 1; cursor: pointer; display: grid; place-items: center;
-}
+/* 大图预览改走对话里的 ImageLightbox（Tailwind + portal 到 body），
+   这里原来的 .attach-zoom / .attach-zoom-close 已无引用，一并删掉避免死样式。 */
 
 /* ── 协作工作台：栏宽 / 字号底线 / 顶栏席位计数 ────────────────────────────────
    三条都偏离设计稿，全部集中在补丁层，design.css 保持生成即用。
@@ -398,9 +464,12 @@
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); }
 }
 
-/* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。 */
+/* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。
+   margin-left:auto 原来挂在被删掉的 .run-state 身上（design.css 第 56 行），那是顶栏
+   唯一的 auto —— 少了它整簇（计数 / 面板徽标 / 头像堆叠）会紧贴在按钮后面悬在栏中间，
+   右边空出半条。所以这条 auto 必须跟着语义一起搬到新元素上。 */
 .pf-collab.pf-collab .run-count {
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
   letter-spacing: .02em; white-space: nowrap;
 }
@@ -476,23 +545,41 @@
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-count { color: var(--ink); }
 :root[data-theme="dark"] .pf-collab.pf-collab .record-ref { color: var(--ink-2); background: var(--sunken); border-color: var(--border); }
 :root[data-theme="dark"] .pf-collab.pf-collab .av { background: var(--sunken); }
+/* triage 条的计数小标是白底字面量，夜晚模式下会亮成一块补丁。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .triage-count { background: var(--sunken); }
+/* picker（头像选择面板）与头像子元素同样是亮色字面量：#FBFBFD 底板、#fff 悬停、
+   #A6AEBB/#8A93A2 灰字，夜晚模式下整块会亮成补丁。底板换成 --paper（比 --sunken 浅一层，
+   仍与列表分隔），悬停/选中换 --surface，灰字落到语义令牌上。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .picker { background: var(--paper); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-item:hover,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-item[aria-pressed="true"],
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-upload,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-reset { background: var(--surface); border-color: var(--border-2); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-note,
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-hint { color: var(--ink-faint); }
+:root[data-theme="dark"] .pf-collab.pf-collab .pk-err { color: var(--danger-ink); }
+/* 曾经这里还有两条暗色规则指向 `.av-fig` / `.av-ring` —— 这两个类只存在于设计稿
+   （PiForge_UI/App.jsx + app/collab-design.css），真实头像组件
+   components/collab/AgentAvatar.tsx 用的是 Tailwind 字面量，从来没挂过它们，
+   于是成了两条「写给空气的样式」（design-css.test 的孤儿检查因此一直红）。
+   真要做暗色头像，该改的是 AgentAvatar 的色值走令牌，而不是在这里补类。 */
 
 /* ── 入口聚合条（TriageBar） ──────────────────────────────────────────────────
    贴在 activity-bar 与输入框之间：三类「等我拍板」的信号收成一行。
    零信号时组件返回 null，这里不需要 :empty 之类的兜底。 */
 .pf-collab.pf-collab .triage-bar {
   display: flex; align-items: center; gap: 10px; min-width: 0;
-  padding: 5px 12px; background: var(--warn-bg); border-top: 1px solid var(--warn-border);
+  padding: 5px 12px; background: var(--sunken-2); border-top: 1px solid var(--border);
 }
 .pf-collab.pf-collab .triage-list { display: flex; align-items: center; gap: 14px; min-width: 0; flex-wrap: wrap; }
 .pf-collab.pf-collab .triage-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pf-collab.pf-collab .triage-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn-ink); }
 .pf-collab.pf-collab .triage-row[data-kind="question"] .triage-dot { background: var(--accent); }
 .pf-collab.pf-collab .triage-row[data-kind="notice"] .triage-dot { background: var(--danger-ink); }
-.pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--warn-ink); white-space: nowrap; }
+.pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--ink); white-space: nowrap; }
 .pf-collab.pf-collab .triage-count {
-  font: 10px/1 "JetBrains Mono", monospace; color: var(--warn-ink);
-  background: rgba(255,255,255,.55); border-radius: 4px; padding: 2px 5px;
+  font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px;
 }
 .pf-collab.pf-collab .triage-detail {
   font-size: 11px; line-height: 1.4; color: var(--ink-mut);
@@ -530,3 +617,183 @@
   margin: 0; display: inline-flex; align-items: center; gap: 5px; min-width: 0;
   font-size: 11px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
 }
+
+/* ── 在跑提示条（ActivityBar）美化 ────────────────────────────────────────────
+   原来是「一排等宽字挤在灰条里」：谁在跑看不出来（只有虚线下划线），
+   时长和正文同色、眼睛找不到，多个席位时任务文本互相挤压。
+   改法都落在不改变信息量的地方：
+   · 每个人的名字前加一个状态点，跑=绿、卡=橙；名字从虚线下划线改成实心底色药丸，
+     点击区域更大，也跟右栏节点卡片的语言一致；
+   · 任务文本降一级色、限一行、加 hover 全量 title，不再占用主线注意力；
+   · 时长与大数字用等宽 tabular-nums 靠右，卡住时整条变色并给左侧 2px 警示条；
+   · 停止按钮独立成描边按钮，hover 才上色 —— 常驻但不抢眼。 */
+.pf-collab.pf-collab .activity-bar {
+  gap: 9px; padding: 7px 12px;
+  background: linear-gradient(180deg, #F8F9FC 0%, #F4F6FA 100%);
+  border-top: 1px solid var(--border);
+  font-size: 11px; line-height: 1.5; color: var(--ink-2);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+}
+/* 卡住不再整条铺橙底：那是"警告面板"的语气，而这里只是"这一轮慢了点"。
+   改成中性底 + 左侧一条窄的警示竖线 + 橙色只在文字与状态点上出现。 */
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] {
+  background: var(--sunken-2);
+  border-left: 2px solid var(--warn-ink);
+  color: var(--ink-2);
+}
+.pf-collab.pf-collab .activity-dot {
+  width: 7px; height: 7px; flex: none;
+  box-shadow: 0 0 0 3px rgba(21,128,61,.14);
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-dot {
+  box-shadow: 0 0 0 3px rgba(217,176,114,.22);
+}
+.pf-collab.pf-collab .activity-count {
+  font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap;
+}
+.pf-collab.pf-collab .activity-list { gap: 12px; }
+.pf-collab.pf-collab .activity-agent { gap: 5px; }
+.pf-collab.pf-collab .activity-agent + .activity-agent {
+  padding-left: 12px; border-left: 1px solid var(--line-soft);
+}
+.pf-collab.pf-collab .activity-name {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 5px; padding: 1px 6px; text-decoration: none;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+.pf-collab.pf-collab .activity-name::before {
+  content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ok-ink); flex: none;
+}
+.pf-collab.pf-collab .activity-agent[data-stalled="true"] .activity-name::before { background: var(--warn-ink); }
+.pf-collab.pf-collab .activity-name:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+.pf-collab.pf-collab .activity-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab.pf-collab .activity-task {
+  color: var(--ink-mut); font-size: 11px;
+  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-collab.pf-collab .activity-flag {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-border);
+}
+.pf-collab.pf-collab .activity-elapsed {
+  font-size: 10.5px; color: var(--ink-mut);
+  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
+  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+}
+/* 停止：常驻但低对比，hover 才升起来。
+   ActivityBar 把停止从「整条一个 .seg-xs」改成「每位一个 .activity-stop」之后，
+   这里必须跟着换选择器：还是 .seg-xs button 的话按钮会落回浏览器默认外观
+   （灰底 3D 边框），一行里最刺眼的反而是最不该吸引注意的那个。 */
+.pf-collab.pf-collab .activity-stop {
+  flex: none; font: inherit; font-size: 11px; line-height: 1.5;
+  padding: 1px 7px; border-radius: 5px; cursor: pointer;
+  color: var(--ink-2); background: var(--surface); border: 1px solid var(--border);
+  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+.pf-collab.pf-collab .activity-stop:hover:not(:disabled) {
+  color: var(--danger-ink); border-color: var(--danger-bg); background: var(--danger-bg);
+}
+.pf-collab.pf-collab .activity-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 停止中：保持宽度不变（文案换成「停止中…」），但要明显不可再点。 */
+.pf-collab.pf-collab .activity-stop:disabled { cursor: default; opacity: .55; }
+
+/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。 */
+.pf-collab.pf-collab .activity-more {
+  flex: none; font-size: 10.5px; color: var(--ink-mut); white-space: nowrap;
+  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
+  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+}
+/* 暗色：渐变底与白内阴影在深底上会发脏，换成纯色 + 深内阴影。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-bar {
+  background: #1c2027; box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-name { background: #22262d; border-color: #2b3038; }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-elapsed { background: #22262d; }
+
+/* ── 记录里的附件缩略图 ──────────────────────────────────────────────────────
+   贴进对话的图必须以缩略图出现在正文上方：只留一行文件名，回头翻记录根本
+   认不出当时贴的是哪张。尺寸与输入框的 .attach-thumb 对齐（48px），
+   点开走同一套原生长图预览。 */
+.pf-collab.pf-collab .record-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pf-collab.pf-collab .record-attach-thumb {
+  flex: 0 0 auto; width: 88px; height: 64px; padding: 0; cursor: zoom-in;
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
+  background: var(--sunken); display: grid; place-items: center;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.pf-collab.pf-collab .record-attach-thumb img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.pf-collab.pf-collab .record-attach-thumb:hover {
+  border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
+}
+.pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 暗色：缩略图底是 --sunken(#22262d)，本来就比页面底亮一档，亮色的 hover 只加
+   边框在深底上几乎看不出来。这里单独给一档更亮的 hover 底色，别沿用 .msg 的
+   --sunken-2（那比 --sunken 更暗，会把缩略图按下去而不是点亮）。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .record-attach-thumb:hover { background: #2a3038; }
+/* 新到的图：缩略图从半透明淡入，配合下面 .attachment-thumb 的淡入曲线。
+   只动 opacity —— 布局在首帧就是最终尺寸，不会把流顶一下。 */
+.pf-collab.pf-collab .record-attach-thumb img,
+.pf-collab.pf-collab .attachment-thumb img { animation: collab-thumb-in .18s ease-out both; }
+@keyframes collab-thumb-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── 流水条目的层级与可达性 ──────────────────────────────────────────────────
+   设计稿把「谁说的」「说了什么」「是什么角色」画成同一级灰字，扫读时抓不到锚点；
+   名字那一下点击区又只有一行字高，键盘用户很难命中。下面只调层级、可点高度与
+   悬停反馈，信息一条不增不减。 */
+/* 名字：从继承正文灰提到主墨色，并给足 22px 的可点高度（原样内联只有 11px 高）。 */
+.pf-collab.pf-collab .msg-name {
+  display: inline-flex; align-items: center; min-height: 22px;
+  color: var(--ink);
+  transition: color .12s ease;
+}
+/* 角色：再降一级，三级层级（名字 / 正文 / 角色）才拉得开。 */
+.pf-collab.pf-collab .msg-role { color: var(--ink-faint); }
+/* 正文：比名字淡、比元信息实 —— 中间那一级。 */
+.pf-collab.pf-collab .msg-text { color: var(--ink-2); }
+/* 悬停整条：底色点出"当前在读哪一条"，颜色过渡 160ms，鼠标扫过不闪。
+   圆角沿用设计稿的 8px，不在这里重设（重设就是一次没人要的偏离）。 */
+.pf-collab.pf-collab .msg { transition: background-color .16s ease; }
+.pf-collab.pf-collab .msg:hover { background: var(--paper-2); }
+.pf-collab.pf-collab .msg:hover .msg-name { color: var(--ink); }
+/* 名字是按钮：指针压在名字上时得给强调色。这条与上面那条同为 5 类权重（.msg 只是
+   把权重补到齐平，压不过去），同权取后者，所以必须写在它下面 —— 写在上面时，行
+   悬停那条会把名字刷回 --ink，设计稿 .msg-name:hover 的强调色等于永远看不到。 */
+.pf-collab.pf-collab .msg .msg-name:hover { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg,
+  .pf-collab.pf-collab .msg-name,
+  .pf-collab.pf-collab .record-attach-thumb img,
+  .pf-collab.pf-collab .attachment-thumb img { transition: none; animation: none; }
+}
+
+/* ── 工具行：失败与进行中要看得出来 ──────────────────────────────────────────
+   原来成功/失败/进行中都是同一个灰字，一次 bash 失败和一次 bash 成功扫读没有区别。
+   只在左侧留一条 2px 语义竖线 + 对应的字形颜色，行高与字号不动（不制造跳动）。 */
+.pf-collab.pf-collab .tool[data-tone="fail"] { border-left: 2px solid var(--danger-ink); padding-left: 6px; }
+.pf-collab.pf-collab .tool[data-tone="fail"] .tool-name { color: var(--danger-ink); }
+.pf-collab.pf-collab .tool[data-tone="fail"] .tool-glyph { color: var(--danger-ink); }
+.pf-collab.pf-collab .tool[data-tone="ok"] .tool-glyph { color: var(--ok-ink); }
+.pf-collab.pf-collab .tool[data-tone="running"] .tool-glyph { color: var(--accent); }
+/* 收起来的工具组在跑时，那个小三角也要动：不然"十分钟没出结果"和"跑完了"长得一样。 */
+.pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: collab-pulse 1.4s ease-in-out infinite; }
+@keyframes collab-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: none; opacity: 1; }
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .msg:hover { background: var(--sunken-2); }

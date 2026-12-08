@@ -8,7 +8,7 @@ import { SidebarIcon } from "./SidebarIcon";
 import { ProjectTintDot } from "../ProjectTintDot";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 
-export function ProjectGroup({ project, expanded, active, duplicateName, onToggle, onNewSession, onRename, onRemove, children, dragHandle, dragging = false }: {
+export function ProjectGroup({ project, expanded, active, duplicateName, onToggle, onNewSession, onRename, onRemove, onDeleteProject, children, dragHandle, dragging = false }: {
   project: SidebarProject;
   expanded: boolean;
   active: boolean;
@@ -19,6 +19,8 @@ export function ProjectGroup({ project, expanded, active, duplicateName, onToggl
   onRename: (name: string) => void;
   /** 从侧栏移除该项目（只隐藏显示，会话与磁盘目录都保留）。 */
   onRemove: () => void;
+  /** 删除项目：连对话历史一起处理（确认框里选归档或永久删除）。 */
+  onDeleteProject?: () => void;
   children: ReactNode;
   dragHandle?: ReactNode;
   dragging?: boolean;
@@ -58,13 +60,15 @@ export function ProjectGroup({ project, expanded, active, duplicateName, onToggl
     onRename(renameValue);
   };
 
+  // 「移除」是视图操作、「删除项目」是数据操作：两者分开，后者才带确认框。
   const actions = [
-    { label: t("sidebar.renameProject"), icon: "pencil" as const, run: () => {
+    { label: t("sidebar.renameProject"), icon: "pencil" as const, danger: false, run: () => {
       cancelRenameRef.current = false;
       setRenameValue(project.name);
       setRenaming(true);
     } },
-    { label: t("sidebar.removeProject"), icon: "trash" as const, run: onRemove },
+    { label: t("sidebar.removeProject"), icon: "trash" as const, danger: false, run: onRemove },
+    ...(onDeleteProject ? [{ label: t("sidebar.deleteProject"), icon: "trash" as const, danger: true, run: onDeleteProject }] : []),
   ];
 
   return (
@@ -153,10 +157,10 @@ export function ProjectGroup({ project, expanded, active, duplicateName, onToggl
         >
           {actions.map((action) => (
             <button
-              key={action.icon}
+              key={action.label}
               role="menuitem"
               tabIndex={-1}
-              className={action.icon === "trash" ? "sidebar-menu-danger" : undefined}
+              className={action.danger ? "sidebar-menu-danger" : undefined}
               onClick={() => { setMenuPos(null); action.run(); }}
             >
               <SidebarIcon name={action.icon} size={14} />{action.label}

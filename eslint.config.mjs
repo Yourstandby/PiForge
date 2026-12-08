@@ -19,6 +19,10 @@ const eslintConfig = [
       // esbuild 单文件 host 产物（~15MB 单行），解析会让 eslint 直接 OOM。
       "agent-host/bundle/**",
       "release/**",
+      // 本地打包 / 体积核对产物（.gitignore 里已有 /release-verify/ 与 /release-sizecheck/）：
+      // 漏掉时 `npm run lint` 会去解析 win-unpacked 里的 chunk，报几百条噪声错误。
+      "release-verify/**",
+      "release-sizecheck/**",
       "out/**",
       "coverage/**",
       "tmp/**",

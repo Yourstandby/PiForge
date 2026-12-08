@@ -34,11 +34,11 @@ export const OUTPUT_STYLE_BLOCK = OUTPUT_STYLE_GUIDELINES.join("\n");
  * `desktop-tool-guard-extension.ts`（`TURN_BUDGET` + `createTurnBudgetTracker`）。
  */
 export const BATCHING_RULES: readonly string[] = [
-  "合并调用：同一消息里的多个调用并行执行，墙钟时间由往返次数决定；互不依赖的读取同批塞满，能脚本化的用一次 codemode 脚本跑完；edit / write / git commit 不与读取混批。",
+  "合并调用：同一消息里的多个调用并行执行，墙钟时间由往返次数决定；互不依赖的读取同批塞满，能脚本化的用一次 codemode 脚本跑完；同一批改动里的多个 edit 也可以同批（互不依赖、不同文件或不同位置），但 edit / write / git commit 不与读取混批。",
   "先引用后补测：本会话已测过的数字与结论直接引用，只补真正缺口；禁止重跑已跑过的命令。",
   "调用预算按批次计（写死）：简单 1 批，普通 2–3 批，调研 3–4 批；单批并行 ≤12；到顶先交付结论，再列剩余待办。",
   "每批自检：够交付就停手，不够也只许再发一批。",
   "大目录红线：禁止对项目根跑 du -sh 与全量 grep -r；扫描限子目录、排除 node_modules/release，并加 timeout 30。",
-  "输出摘要：单条命令用 head / uniq / Select-Object -First 摘要，禁止整篇回放；要全文先写文件再定向读。",
+  "搜代码一次带上下文：用 `rg -n -C 3`（或 `-A 8`）一次拿到命中行与周边，禁止「先 grep 取行号、再 sed 看内容」这种两轮做法；输出用 head / uniq / Select-Object -First 摘要，禁止整篇回放；要全文先写文件再定向读。",
   "报错先读完 traceback 再改，同一命令不要原样重试；一轮改动做完再统一验证。",
 ];

@@ -15,7 +15,7 @@
  * 扩展在 `tool_result` 里给，不进 system prompt。
  */
 export const COLLAB_GUIDELINES: readonly string[] = [
-  "这个项目目录可能同时有多个 pi 会话在改。动手前先看共享状态：`git status --short` 与 `git log --oneline -5`，能看出别人已经做到哪一步。",
+  "这个项目目录可能同时有多个 pi 会话在改。**要写/改文件之前**先看一次共享状态：一条命令同时取 `git status --short` 与 `git log --oneline -5`（不要拆成两轮），能看出别人已经做到哪一步。**只读调查不用先跑** —— 那只是白白多一次往返。",
   "每完成一个可验证的小步就提交一次（`git add -A && git commit -m \"...\"`，信息写清改了什么、为什么）；提交历史是跨会话唯一可靠的共享记录，未提交的改动别人看不见。",
   "`read` 结果里可能带一行 `Note: ... by another session ...` 的署名：那说明该文件刚被别的会话改过。覆盖前先 `git diff -- <path>`，确认不会丢掉对方的工作。",
   "派活默认走 fleet（`fleet` 的 launch 动作）：它常驻、能续问、改动当场落在你眼前的工作区；只有「跨多文件重构、要求主仓绝对干净、交付要一个可评审分支」才用 `orchestrator` 的 spawn，只读调查用 `spawn_agent`。fleet 共享同一个 checkout，所以派活必须把文件范围写进黑板 assign 的正文，否则两个 fleet 会撞在同一批文件上。",

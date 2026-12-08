@@ -98,8 +98,16 @@ function NodeCard({
       : agent.inbound
         ? "→ " + agent.inbound
         : "";
-  /* 没有子 Agent 时主管的 startedAt 是 0：照旧算会印出一个五十多年的时长。 */
-  const time = agent.startedAt > 0 ? formatDuration((agent.endedAt ?? now) - agent.startedAt) : "";
+  /*
+   * 时长只在「这一位真的干过活」时才印。
+   *
+   * 判据不是 startedAt > 0：占位席位确实给 0，但真实子 Agent 的 startedAt 是它
+   * 入场时刻，一个等了 14 小时才领到活的席位会从入场开始计时，人看到「14h」以为
+   * 卡死了 —— 那 14 小时里它什么都没做。有工具调用或已进终态才算干了活。
+   */
+  const worked = agent.toolTotal > 0 || archived;
+  const time =
+    worked && agent.startedAt > 0 ? formatDuration((agent.endedAt ?? now) - agent.startedAt) : "";
   /**
    * 角色行。默认席位没有 role 时会退化成任务文本（"等待分配任务"），
    * 而下面那行 node-log 也印任务 —— 同一句话连印两遍，读起来像渲染坏了。
@@ -107,6 +115,14 @@ function NodeCard({
    */
   const roleText =
     agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]));
+  /**
+   * 空位席位（还没派活的默认席位）只该有一行身份，不该把「等待分配任务」印两遍。
+   *
+   * 上一版把占位席位的 task 与 role 一起填成同一句话（team.ts 的 seat.task 没人覆盖），
+   * 副标题与 node-log 于是同一行写两遍，四张卡就是八行同样的字 —— 看着像渲染坏了。
+   * 占位时整行任务文案都不画：它没有任务可报，状态点已经说了「Idle」。
+   */
+  const showTask = Boolean(agent.task) && agent.task !== roleText;
   /** 主管的 meter 量的是交付清单比例；子 Agent 量的是工具进度。 */
   const meterPct = isDir ? (tasks.length > 0 ? Math.round((doneTasks / tasks.length) * 100) : 0) : pct;
 
@@ -172,7 +188,7 @@ function NodeCard({
             </span>
           )}
         </span>
-        {(agent.error || (agent.task && agent.task !== roleText)) && (
+        {(agent.error || (showTask && !agent.placeholder)) && (
           <span className="node-log">{agent.error ?? agent.task}</span>
         )}
       </span>
@@ -260,10 +276,13 @@ function PendingNode({
 
 function GateCard({
   gate,
+  released,
   onFix,
   onRelease,
 }: {
   gate: CollabGate;
+  /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
+  released?: boolean;
   onFix?: () => void;
   onRelease?: () => void;
 }) {
@@ -271,10 +290,23 @@ function GateCard({
   const tone = gate.state === "open" ? "open" : "blocked";
   const failed = gate.conditions.filter((condition) => !condition.pass).length;
   const blockedBy = gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · ");
+  /**
+   * 放行那一句必须由数据决定，不能写死。
+   *
+   * 上一版无条件印「已放行 10% 灰度 · Ops 接管」：Gate 刚打开、黑板上一份交付物都
+   * 没有的时候，卡片照样宣称已放行，下面还挂着 "0 追踪 · 0 handoffs" —— 说的和做的
+   * 是两件事。现在只有真的放行过（onRelease 记下来的）才这么说，否则如实报计数。
+   *
+   * 同理，放行按钮不能写死 disabled：上一版钉死成 disabled，onRelease 永远不触发，
+   * gateReleased 于是恒为 false —— 文案说「条件已满足 — 放行即交接」，那颗按钮却
+   * 点不动，等于把人请到一个没有门的门口。只有按过之后才该锁住。
+   */
   const note =
     tone === "blocked"
       ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed + " 条未达"
-      : "已放行 10% 灰度 · Ops 接管";
+      : released
+        ? "已放行 10% 灰度 · Ops 接管"
+        : t("collab.gate.readyHint");
   return (
     <div className="gate-slot">
       <div className="gate" data-state={tone} role="group" aria-label={"Gate · 灰度准入 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
@@ -306,7 +338,7 @@ function GateCard({
                 {t("collab.gate.unblock")}
               </button>
             ) : (
-              <button type="button" className="gate-go" onClick={onRelease} disabled>
+              <button type="button" className="gate-go" onClick={onRelease} disabled={Boolean(released)}>
                 {t("collab.gate.release")}
               </button>
             )}
@@ -319,13 +351,11 @@ function GateCard({
 
 function ArchivedRow({
   agents,
-  now,
   selectedId,
   released = {},
   onSelect,
 }: {
   agents: readonly CollabAgent[];
-  now: number;
   selectedId: string | null;
   released?: Record<string, boolean>;
   onSelect: (agentId: string) => void;
@@ -364,6 +394,7 @@ export function CollabBoard({
   onSelect,
   onGateFix,
   onGateRelease,
+  gateReleased,
   onZoom,
   pending = [],
   onApprovePending,
@@ -384,6 +415,8 @@ export function CollabBoard({
   onSelect: (agentId: string) => void;
   onGateFix?: () => void;
   onGateRelease?: () => void;
+  /** 人真的按过放行：Gate 卡片的文案据此决定说"已放行"还是"条件已满足"。 */
+  gateReleased?: boolean;
   onZoom?: (agentId: string) => void;
   pending?: readonly PendingRecruit[];
   onApprovePending?: (item: PendingRecruit) => void;
@@ -614,6 +647,7 @@ export function CollabBoard({
           {view.agents.length > 1 ? (
             <GateCard
               gate={view.gate}
+              released={gateReleased}
               {...(onGateFix ? { onFix: onGateFix } : {})}
               {...(onGateRelease ? { onRelease: onGateRelease } : {})}
             />
@@ -627,7 +661,6 @@ export function CollabBoard({
           {archived.length > 0 && (
             <ArchivedRow
               agents={archived}
-              now={now}
               selectedId={selectedId}
               released={released}
               onSelect={onSelect}

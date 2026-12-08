@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SessionInfo } from "../../lib/types";
-import { applyProjectSettings, defaultSidebarPreferences, groupProjects, moveProject, parseSidebarPreferences, partitionProjects, projectExpanded, projectKey, recentProjectKeys, searchProjects, sortProjects } from "./projects.ts";
+import { applyProjectSettings, defaultSidebarPreferences, groupProjects, mergePreferencePatch, moveProject, parseSidebarPreferences, partitionProjects, projectExpanded, projectKey, projectRootOf, recentProjectKeys, searchProjects, sortProjects } from "./projects.ts";
 
 function session(id: string, cwd: string, name = id, parentSessionId?: string): SessionInfo {
   return { id, cwd, name, parentSessionId, path: id + ".jsonl", created: "2026-10-01T00:00:00Z", modified: "2026-10-15T00:00:00Z", firstMessage: "", messageCount: 2 };
@@ -64,6 +64,26 @@ test("agent worktrees never show up as sidebar projects", () => {
     session("worker", "C:/Users/me/.pi/orchestrator-worktrees/PiForge-23c1a60d"),
   ], ["C:/Users/me/.pi/orchestrator-worktrees/PiForge-ecad36df"]);
   assert.deepEqual(projects.map((project) => project.cwd), ["D:/Pi/PiForge"]);
+});
+
+test("tool-owned dot directories fold into the nearest visible project", () => {
+  // 真实数据：open_design 每建一个设计工程就在 .od-projects/<uuid> 下开会话。
+  const root = "D:/Pi/open_design/open-design";
+  const sessions = [
+    session("design-a", `${root}/.od-projects/331a7a1c-c41d-4ba7-9dd8-e1f86e70df88`),
+    session("design-b", `${root}/.od-projects/b6e1ed13-b344-48db-9f15-63c4409beadf`),
+    session("repo", root),
+  ];
+  const projects = groupProjects(sessions, [`${root}/.od-projects/bb07a6ae-a676-4b7c-a5ad-1d9ad6b3743c`]);
+  assert.deepEqual(projects.map((project) => project.cwd), [root]);
+  assert.equal(projects[0].key, projectKey(root));
+  assert.equal(projects[0].sessions.length, 3);
+  assert.equal(projectRootOf("D:\\Pi\\PiForge\\.git\\worktrees\\x"), "D:/Pi/PiForge");
+  assert.equal(projectRootOf("D:\\Pi\\PiForge\\.cache"), "D:\\Pi\\PiForge\\.cache");
+  assert.equal(projectRootOf("D:/Pi/PiForge"), "D:/Pi/PiForge");
+  assert.equal(projectRootOf(""), "");
+  // Windows 归并与 POSIX 大小写语义保持一致：同一个根只出一次。
+  assert.equal(projectKey(projectRootOf("d:/PI/open_design/open-design/.OD-projects/x")), projectKey("D:/Pi/open_design/open-design"));
 });
 
 test("cross-project forks stay in their own working directory", () => {
@@ -152,6 +172,22 @@ test("manual moves preserve every project and handle stale keys or newly added f
   const projects = groupProjects([], ["D:/Alpha", "D:/Beta", "D:/New2", "D:/New10"]);
   assert.deepEqual(sortProjects(projects, "manual", ["deleted", "d:/beta", "d:/alpha"]).map((project) => project.name), ["Beta", "Alpha", "New2", "New10"]);
   assert.deepEqual(sortProjects(projects, "name").map((project) => project.name), ["Alpha", "Beta", "New2", "New10"]);
+});
+
+test("merged preference patches never overwrite another window's field", () => {
+  const previous = { ...defaultSidebarPreferences, hiddenProjects: [] as string[], sortMode: "name" as const };
+  // 窗口 B 刚把 d:/gone 加进 hiddenProjects。
+  const persisted = { ...previous, hiddenProjects: ["d:/gone"] };
+  // 窗口 A 里只改了排序，它内存里的 hiddenProjects 还是空的。
+  const next = { ...previous, sortMode: "recent" as const };
+  const merged = mergePreferencePatch(persisted, previous, next);
+  assert.equal(merged.sortMode, "recent");
+  assert.deepEqual(merged.hiddenProjects, ["d:/gone"]);
+  // 没有任何字段变化时保持磁盘引用，下游 memo 不被打破。
+  assert.equal(mergePreferencePatch(persisted, previous, previous), persisted);
+  // 同一字段的并发：后写者赢，这是可接受的唯一残留。
+  const bothHidden = { ...previous, hiddenProjects: ["d:/mine"] };
+  assert.deepEqual(mergePreferencePatch(persisted, previous, bothHidden).hiddenProjects, ["d:/mine"]);
 });
 
 test("old preferences migrate to name sorting and manual order survives storage validation", () => {

@@ -44,6 +44,7 @@ import {
   isToolsExecuting,
   lastBlockIsText,
   pendingToolCount,
+  pickFinalTextIndex,
   type ProcessBlock,
   type RoundProcess,
   type RoundProcessGroup,
@@ -2119,6 +2120,7 @@ function AssistantBlocks({
   onBranch,
   onFork,
   forkingEntryId,
+  isRoundFinalText = false,
 }: {
   blocks: TurnBlock[];
   nestedExecutions?: Record<string, NestedExecutionView>;
@@ -2148,6 +2150,11 @@ function AssistantBlocks({
   onBranch?: (entryId: string) => void | Promise<void>;
   onFork?: (entryId: string) => void;
   forkingEntryId?: string | null;
+  /**
+   * 本条消息里最后那段文字，是不是**整轮**的最后一段文字（= 最终回复的候选）。
+   * 只有它才配叫「最终回复」，其余文字一律是中间叙述。
+   */
+  isRoundFinalText?: boolean;
 }) {
   const { t } = useI18n();
   if (blocks.length === 0) {
@@ -2158,21 +2165,6 @@ function AssistantBlocks({
         </ReactMarkdown>
       </>
     );
-  }
-
-  // 「最终结果」= 出现过工具/思考之后的那段文字（通常是最后一段）
-  let finalTextIndex = -1;
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    if (blocks[index].kind === "text") {
-      finalTextIndex = index;
-      break;
-    }
-  }
-  if (finalTextIndex >= 0) {
-    const hasProcessBefore = blocks
-      .slice(0, finalTextIndex)
-      .some((block) => block.kind === "tool" || block.kind === "thinking");
-    if (!hasProcessBefore) finalTextIndex = -1;
   }
 
   const groups: RoundProcessGroup[] = roundProcess
@@ -2187,6 +2179,18 @@ function AssistantBlocks({
         }),
       );
   const hasProcess = groups.length > 0;
+
+  /**
+   * 「最终结果」= 出现过工具/思考之后的那段文字。
+   *
+   * 两处都不能只看本条 blocks：
+   * 1. **哪段是最终回复**要看整轮 —— 过程常常在**上一条** assistant 消息里（pi 把工具
+   *    调用单独存一条）。只看本条就会把最后一整段总结判成中间叙述，折进「推导过程」
+   *    里藏起来：用户看到的就是「总结不见了」。
+   * 2. **前面有没有过程**同样要看整轮聚合出来的 groups，理由同上。
+   * 反过来，本条不是整轮最后一段文字，就一定是推导过程，不做候选。
+   */
+  const finalTextIndex = pickFinalTextIndex(blocks, { isRoundFinalText, hasProcess, live });
 
   // 纯文字/图片（没有思考也没有工具）：不套折叠框，直接渲染
   if (!hasProcess) {
@@ -2260,17 +2264,14 @@ function AssistantBlocks({
           />
         ))}
 
-      {interimText.map((block, index) =>
-        block.kind === "text" ? (
-          <ReactMarkdown
-            key={`interim-${index}`}
-            {...MARKDOWN_PLUGINS}
-            components={markdownComponents}
-          >
-            {normalizeMarkdownSource(block.text)}
-          </ReactMarkdown>
-        ) : null,
-      )}
+      {/* 中间叙述（推导过程）：说明「为什么这么判断」，不是噪音，但也不该和最终回复
+          等权重。以前它整段铺在正文里，一段命令之后冒出七八行，读起来像自问自答。
+          现在收成一行「N 段推导」，默认收起 —— 想核对判断依据时点开就是全文。 */}
+      <InterimNarration
+        blocks={interimText}
+        components={markdownComponents}
+        stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
+      />
 
       {finalTextIndex >= 0 && blocks[finalTextIndex].kind === "text" && (
         <div className="mt-2">
@@ -2278,6 +2279,9 @@ function AssistantBlocks({
             <span className="h-1 w-1 rounded-full bg-accent" aria-hidden="true" />
             {t("transcript.finalReply")}
           </div>
+          {/* 最终回复**永远全文渲染**：它是这一轮唯一要读的东西，折起来等于让人
+              多点一次才能看到结论（协作模式的中间栏以前只显示首段，读着像话说到
+              一半）。要收的只有上面的推导过程 —— 那是依据，不是结论。 */}
           <div className="text-[14px] leading-7 text-ink">
             <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
               {normalizeMarkdownSource(
@@ -2313,6 +2317,67 @@ const LAZY_HYDRATE_DELAY_MS = 80;
  * - 重新靠近：滚动停 80ms 后再水合（拖拽期间不逐帧挂载）。
  * `pin`（正在流式输出的那一轮）永不卸载。
  */
+/**
+ * 中间叙述：一轮里「最终回复」之前的那些文字段。
+ *
+ * 它证明的是「我为什么这么判断」（先查了什么、发现了什么、因此改口），删掉它人只剩
+ * 结论；可它整段铺开时，一段命令后面冒出七八行，读起来像在自问自答。
+ *
+ * 折中：收成一行「N 段推导」，默认收起，点开才是全文。读屏与 Ctrl+F 用展开后的内容，
+ * 收起时只给一行摘要 —— 折叠的是视觉高度，不是信息本身的可达性。
+ */
+function InterimNarration({
+  blocks,
+  components,
+  stateKey,
+}: {
+  blocks: readonly TurnBlock[];
+  components: Components;
+  stateKey?: string;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? false);
+  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
+  const segments = blocks.filter(
+    (block): block is Extract<TurnBlock, { kind: "text" }> => block.kind === "text",
+  );
+  useEffect(() => {
+    if (!userToggledRef.current) writeStickyOpen(stateKey, open);
+  }, [open, stateKey]);
+  if (segments.length === 0) return null;
+  return (
+    <div className="interim-narration">
+      <button
+        type="button"
+        className="interim-toggle"
+        onClick={() => {
+          userToggledRef.current = true;
+          setOpen((value) => !value);
+        }}
+        aria-expanded={open}
+      >
+        <span className="interim-glyph" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        {t("transcript.interim", { count: String(segments.length) })}
+      </button>
+      {open && (
+        <div className="interim-body">
+          {segments.map((block, index) => (
+            <ReactMarkdown
+              key={`interim-${index}`}
+              {...MARKDOWN_PLUGINS}
+              components={components}
+            >
+              {normalizeMarkdownSource(block.text)}
+            </ReactMarkdown>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LazyTurnBody({ pin = false, children }: { pin?: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const activeRef = useRef(true);
@@ -2753,6 +2818,8 @@ interface TurnRowProps {
   onRetract?: (entryId: string) => void;
   /** 本条的撤回请求正在路上：按钮转圈并禁用，避免连点。 */
   retracting: boolean;
+  /** 本条消息承载整轮最后一段文字（只有它可能是「最终回复」）。 */
+  isRoundFinalText: boolean;
 }
 
 function TurnRowImpl({
@@ -2786,6 +2853,7 @@ function TurnRowImpl({
   onSwitchBranch,
   onRetract,
   retracting,
+  isRoundFinalText,
 }: TurnRowProps) {
   const { t } = useI18n();
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
@@ -2989,6 +3057,7 @@ function TurnRowImpl({
             onBranch={onBranch}
             onFork={onFork}
             forkingEntryId={forking ? entryId : null}
+            isRoundFinalText={isRoundFinalText}
           />
         </div>
       )}
@@ -3038,6 +3107,7 @@ function areTurnRowPropsEqual(prev: TurnRowProps, next: TurnRowProps): boolean {
   if (prev.turn !== next.turn) return false;
   if (prev.index !== next.index) return false;
   if (prev.isLastOfRound !== next.isLastOfRound) return false;
+  if (prev.isRoundFinalText !== next.isRoundFinalText) return false;
   if (prev.roundKey !== next.roundKey) return false;
   if (prev.firstInList !== next.firstInList) return false;
   if (prev.markdownComponents !== next.markdownComponents) return false;
@@ -3490,6 +3560,8 @@ export function Transcript({
   const roundInfo = useMemo(() => {
     const roundKeyOf: number[] = new Array(turns.length).fill(-1);
     const lastAssistantOfRound = new Map<number, number>();
+    /** 每一轮里承载最后一段文字的那条 assistant（= 最终回复的归属，其余都是推导）。 */
+    const lastTextOfRound = new Map<number, number>();
     /** 每一轮里参与过程聚合的 assistant 轮次（按轮分组，给 process 缓存做失效判断）。 */
     const roundTurns = new Map<number, TranscriptTurnView[]>();
     let currentKey = -1;
@@ -3502,6 +3574,9 @@ export function Transcript({
       if (currentKey < 0) return;
       roundKeyOf[index] = currentKey;
       lastAssistantOfRound.set(currentKey, index);
+      if (turn.blocks.some((block) => block.kind === "text")) {
+        lastTextOfRound.set(currentKey, index);
+      }
       roundTurns.get(currentKey)?.push(turn);
     });
 
@@ -3612,7 +3687,7 @@ export function Transcript({
     }
     cache.totals = nextTotalsCache;
 
-    return { roundKeyOf, processes, lastAssistantOfRound, totals };
+    return { roundKeyOf, processes, lastAssistantOfRound, lastTextOfRound, totals };
   }, [turns, messages, entryIds]);
 
   /**
@@ -3645,6 +3720,9 @@ export function Transcript({
         const roundKey = roundInfo.roundKeyOf[index] ?? -1;
         const isLastOfRound =
           roundKey >= 0 && roundInfo.lastAssistantOfRound.get(roundKey) === index;
+        /** 整轮最后一段文字落在这条消息上：只有它可能是「最终回复」。 */
+        const isRoundFinalText =
+          roundKey >= 0 && roundInfo.lastTextOfRound.get(roundKey) === index;
         // 同一轮里除最后一条 assistant 消息外，如果不含文字就没有内容可渲染
         // （它们的思考/工具已经聚合到本轮最后一个过程块里），直接跳过避免巨大留白。
         if (
@@ -3673,6 +3751,7 @@ export function Transcript({
             turn={turn}
             index={index}
             isLastOfRound={isLastOfRound}
+            isRoundFinalText={isRoundFinalText}
             roundKey={roundKey}
             roundProcess={roundKey >= 0 ? roundInfo.processes.get(roundKey) : undefined}
             usageTotals={isLastOfRound && roundKey >= 0 ? roundInfo.totals.get(roundKey) : undefined}

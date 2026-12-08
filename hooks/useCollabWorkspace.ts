@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
+import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import {
@@ -63,7 +64,8 @@ export interface CollabWorkspaceData {
     text: string,
     kind: BoardKind,
     refs?: string[],
-    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
+    /** `cwd` 供派发时把图片附件读成 ImageContent（见 dispatchBoardEntry）。 */
+    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
   dispatchState: DispatchState;
@@ -224,7 +226,11 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       text: string,
       kind: BoardKind,
       refs?: string[],
-      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[] },
+      /**
+       * `cwd` 只用于派发时把附件读成 ImageContent：`/api/files` 只认绝对路径，
+       * 少了它图片附件就取不到，模型只能看到一行路径。
+       */
+      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
     ) => {
       /**
        * 同一条内容 10 秒内重复提交 → 认成同一条。
@@ -270,7 +276,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       /* 写板之后才唤醒：后台派发，写板立即返回，UI 不会停在「发送中」。 */
       if (options?.dispatch && entry) {
         setDispatchState({ state: "sending" });
-        void dispatchBoardEntry(sessionId, entry)
+        /* 附件先读成 ImageContent：/api/files 只认绝对路径，所以必须带 cwd。 */
+        void boardImagesForModel(options?.cwd ?? null, entry.attachments)
+          .catch(() => [])
+          .then((images) => dispatchBoardEntry(sessionId, entry, undefined, images))
           .then(async (mode) => {
             /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
             const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
@@ -300,8 +309,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         team: true,
         parentWorking: agentRunning,
         parentActivity,
+        /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
+        now,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, now],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

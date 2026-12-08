@@ -16,7 +16,15 @@ import { readStoredText, storeTextCached, textOfContent } from "./content-store.
 /** 占位符前缀：既是人读的标记，也是"这条已经外置过"的判据。 */
 export const EXTERNALIZED_MARKER = "[pi-externalized";
 
-const DEFAULT_MIN_CHARS = 8_000;
+/**
+ * 外置阈值：低于它的工具结果保持原样子。
+ *
+ * 导出原因：`tool-output-budget.ts` 的 `read` 档必须低于这个值 —— 一过阈值，
+ * 模型刚读完的正文就被换成占位符，再改代码时要再读一遍，凭空多一轮往返。
+ * 这条关系由 `tool-output-budget.test.ts` 钉住，改任何一边都会红。
+ */
+export const DEFAULT_EXTERNALIZE_MIN_CHARS = 8_000;
+const DEFAULT_MIN_CHARS = DEFAULT_EXTERNALIZE_MIN_CHARS;
 const DEFAULT_KEEP_RECENT = 2;
 const DEFAULT_MAX_PER_PASS = 32;
 

@@ -12,6 +12,9 @@
  *   node scripts/measure-long-session.mjs --model deepseek-flash --turns 30 \
  *     --pause-every 10 --pause-ms 60000 --out docs/measurements/long-session.json
  *
+ *   # 轮次 A/B：codemode 呈现方式（on / only / off），报告里多出 rounds / callsInScripts
+ *   node scripts/measure-long-session.mjs --scenario rounds --turns 4 --codemode only
+ *
  *   # 对比旧版本：先 git worktree add tmp/v082 v0.8.2 && 在那里 build:agent-host
  *   node scripts/measure-long-session.mjs --host tmp/v082/agent-host/dist/agent-host/index.js \
  *     --label v0.8.2 --out docs/measurements/long-session-v082.json
@@ -51,6 +54,16 @@ const maxMedianInput = Number(valueOf("--max-median-input") ?? 0);
 const envApiKey = process.env.DEEPSEEK_API_KEY?.trim();
 /** 第 8 步 A/B 用：把 prompt 换成「中频域（shell）真的会被调用 4 次」的一组。 */
 const scenario = valueOf("--scenario") ?? "default";
+/**
+ * `--codemode on|only|off`：只写进临时 agentDir 的 desktop-settings.json，
+ * 用来 A/B「工具逐条声明」vs「只在脚本里调用」的轮次差异。不传则跟随仓库默认值。
+ */
+const codemodeArg = valueOf("--codemode");
+if (codemodeArg !== undefined && !["on", "only", "off"].includes(codemodeArg)) {
+  throw new Error("--codemode expects on | only | off");
+}
+/** 标签后缀：同一份报告里能直接看出这次跑的是哪档 codemode。 */
+const runLabel = codemodeArg ? `${label}:codemode=${codemodeArg}` : label;
 const TIMEOUT_MS = 180_000;
 
 /** 30 轮的任务脚本：每轮都真的需要工具，且第 3 / 17 轮会触发按需域激活。 */
@@ -121,7 +134,23 @@ const ON_DEMAND_PROMPTS = [
   "总结：刚才这些轮里你一共调用过哪些工具（名字列表）。",
 ];
 
-const PROMPTS = scenario === "on-demand" ? ON_DEMAND_PROMPTS : DEFAULT_PROMPTS;
+/**
+ * 轮次 A/B 专用任务：四个「探索 + 结论」型任务，彼此依赖步数不同，
+ * 都要求多步读/查但不改文件 —— 轮次差异只来自「一轮里能塞几次调用」。
+ */
+const ROUND_PROMPTS = [
+  "找出 agent-host/tool-output-budget.ts 里默认输出预算的常量值，并说明它被哪个环境变量覆盖；只给文件:行号与数值。",
+  "统计 agent-host 目录下有多少个非测试文件提到 codemode，列出其中 3 个文件名。",
+  "在 docs/measurements 下找三份提到「cacheRead 中位」的文档，各给一句结论。",
+  "读 scripts/verify.mjs 的 --changed 分支，说明它怎么挑测试文件；只给结论。",
+];
+
+const PROMPTS =
+  scenario === "on-demand"
+    ? ON_DEMAND_PROMPTS
+    : scenario === "rounds"
+      ? ROUND_PROMPTS
+      : DEFAULT_PROMPTS;
 
 /** 从会话 JSONL 里统计工具调用次数（用来确认 A/B 的调用序列/频率）。 */
 function tallyToolCalls(sessionFile) {
@@ -153,6 +182,46 @@ function tallyToolCalls(sessionFile) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 从会话 JSONL 里数**轮次**：一条 assistant 消息 = 一轮（一次模型往返）。
+ *
+ * 同时数顶层工具调用与脚本内嵌套调用 —— 后者才是 codemode 是否赚到的判据：
+ * 「一轮一个 await tools.bash」是亏损区间，「一轮 3+ 调用」才省往返。
+ */
+function summarizeRounds(sessionFile) {
+  const stats = { rounds: 0, topLevelCalls: {}, nestedCalls: {}, scripts: 0, scriptsWithOneCall: 0 };
+  if (!sessionFile || !existsSync(sessionFile)) return stats;
+  const lines = readFileSync(sessionFile, "utf8").split(String.fromCharCode(10)).filter(Boolean);
+  for (const line of lines) {
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.type !== "message" || !entry.message) continue;
+    const message = entry.message;
+    if (message.role === "assistant") stats.rounds += 1;
+    const parts = Array.isArray(message.content) ? message.content : [];
+    for (const part of parts) {
+      if (part.type !== "toolCall") continue;
+      const name = typeof part.name === "string" ? part.name : part.toolName;
+      if (typeof name !== "string") continue;
+      stats.topLevelCalls[name] = (stats.topLevelCalls[name] ?? 0) + 1;
+      if (name !== "codemode") continue;
+      const code = String((part.arguments ?? part.input ?? {}).code ?? "");
+      const nested = code.match(/tools\.[A-Za-z_$][\w$]*\s*\(/g) ?? [];
+      stats.scripts += 1;
+      if (nested.length <= 1) stats.scriptsWithOneCall += 1;
+      for (const match of nested) {
+        const tool = match.slice("tools.".length, -1).trim();
+        stats.nestedCalls[tool] = (stats.nestedCalls[tool] ?? 0) + 1;
+      }
+    }
+  }
+  return stats;
 }
 
 function createEndpoint() {
@@ -279,6 +348,19 @@ const sourceAuth = path.join(
     path.join(agentDir, "settings.json"),
     `${JSON.stringify({ defaultProvider: provider, defaultModel: modelId, defaultProjectTrust: "always", cacheWarming: "idle" }, null, 2)}\n`
   );
+  if (codemodeArg) {
+    // 只用临时 agentDir，不动用户的 ~/.pi；显式写死一档，下面两跑才能真的分组。
+    writeFileSync(
+      path.join(agentDir, "desktop-settings.json"),
+      `${JSON.stringify(
+        codemodeArg === "off"
+          ? { codemodeEnabled: false }
+          : { codemodeEnabled: true, codemodeMode: codemodeArg },
+        null,
+        2
+      )}\n`
+    );
+  }
 
   const endpoint = createEndpoint();
   const token = `long-${Math.random().toString(36).slice(2)}`;
@@ -299,6 +381,7 @@ const sourceAuth = path.join(
   /** 最后一次 agent.state（会话文件路径、缓存状态都在里面）。 */
   let state = null;
   let sessionToolTally = {};
+  let sessionRounds = { rounds: 0, topLevelCalls: {}, nestedCalls: {}, scripts: 0, scriptsWithOneCall: 0 };
   try {
     await waitForReady(child, logs);
     const client = await createClient(endpoint);
@@ -318,6 +401,7 @@ const sourceAuth = path.join(
 
     let previous = null;
     for (let turn = 1; turn <= turns; turn += 1) {
+      const turnStart = Date.now();
       if (turn > 1) {
         const ready = await waitIdle(client, sessionId);
         if (!ready) throw new Error(`turn ${turn}: session never became idle`);
@@ -353,6 +437,7 @@ const sourceAuth = path.join(
         turn,
         delta,
         contextTokens,
+        wallMs: Date.now() - turnStart,
         cacheHitRate:
           delta.cacheRead + delta.cacheWrite + delta.input > 0
             ? (delta.cacheRead / (delta.cacheRead + delta.cacheWrite + delta.input)) * 100
@@ -367,6 +452,7 @@ const sourceAuth = path.join(
     }
     // 会话文件在临时 agentDir 里，必须在清理前读。
     sessionToolTally = tallyToolCalls(state?.sessionFile);
+    sessionRounds = summarizeRounds(state?.sessionFile);
   } finally {
     try {
       child.kill();
@@ -413,15 +499,43 @@ const sourceAuth = path.join(
         : Math.round((inputs[inputs.length / 2 - 1] + inputs[inputs.length / 2]) / 2);
 
   const toolTally = sessionToolTally;
+  const scriptCount = sessionRounds.scripts;
   const report = {
-    label,
+    label: runLabel,
     provider,
     modelId,
     turns,
+    codemode: codemodeArg ?? "(repo default)",
     measuredAt: new Date().toISOString(),
     stableTurns: stable.length,
     stableHitRate: Number(hitRate.toFixed(2)),
     medianInputTokens: medianInput,
+    /** 轮次口径：一条 assistant 消息 = 一次模型往返。 */
+    rounds: sessionRounds.rounds,
+    roundsPerTurn: turns > 0 ? Number((sessionRounds.rounds / turns).toFixed(2)) : null,
+    callsPerRound:
+      sessionRounds.rounds > 0 && Object.keys(sessionRounds.topLevelCalls).length > 0
+        ? Number(
+            (
+              Object.values(sessionRounds.topLevelCalls).reduce((sum, n) => sum + n, 0) /
+              sessionRounds.rounds
+            ).toFixed(2)
+          )
+        : null,
+    scripts: scriptCount,
+    callsInsideScripts:
+      scriptCount > 0
+        ? Number(
+            (
+              Object.values(sessionRounds.nestedCalls).reduce((sum, n) => sum + n, 0) / scriptCount
+            ).toFixed(2)
+          )
+        : null,
+    singleCallScripts: sessionRounds.scriptsWithOneCall,
+    nestedCalls: sessionRounds.nestedCalls,
+    wallSecondsPerTurn: rows.length > 0
+      ? Number((rows.reduce((sum, row) => sum + (row.wallMs ?? 0), 0) / rows.length / 1000).toFixed(1))
+      : null,
     scenario,
     toolTally,
     totals: { ...totals, denominator },
@@ -434,6 +548,14 @@ const sourceAuth = path.join(
   }
   console.log(`\n稳定段（${stable.length} 轮）cacheRead 命中率: ${hitRate.toFixed(1)}%`);
   console.log(`median uncached input per stable turn: ${medianInput} tok`);
+  console.log(
+    `rounds: ${report.rounds} total（${report.roundsPerTurn}/turn）· calls/round ${report.callsPerRound ?? "-"} · wall ${report.wallSecondsPerTurn ?? "-"}s/turn`
+  );
+  if (report.scripts > 0) {
+    console.log(
+      `codemode: ${report.scripts} 脚本 · 脚本内平均 ${report.callsInsideScripts} 次调用 · 单调用脚本 ${report.singleCallScripts}/${report.scripts}`
+    );
+  }
   console.log(
     `tool calls: ${Object.entries(toolTally)
       .sort((a, b) => b[1] - a[1])

@@ -27,6 +27,7 @@ import type {
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import { createContextPager } from "./context-paging.ts";
+import { createImageHistoryPass } from "./image-history.ts";
 import { assertTransition, isTerminalStatus } from "./process-state.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
@@ -306,6 +307,10 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       sessionManager,
       onError: (error) => console.error("[herdr] context paging failed", error),
     });
+    /** 舰队 Agent 常驻，图片更该按轮次收口（同一份实现，只有日志前缀不同）。 */
+    const imageHistory = createImageHistoryPass(sessionManager, {
+      onError: (error) => console.error("[herdr] image history trim failed", error),
+    });
     const { session } = await createHostAgentSession({
       cwd: record.cwd,
       agentDir,
@@ -334,7 +339,10 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
     notifyHerdr();
 
     session.subscribe((event) => {
-      if (event.type === "message_end") contextPager.afterTurn();
+      if (event.type === "message_end") {
+        contextPager.afterTurn();
+        imageHistory.pass();
+      }
       if (event.type === "message_end" && event.message.role === "assistant") {
         /** 省钱阀门：单轮上下文熔断（舰队 Agent 常驻，更要防止越聊越贵）。 */
         const usage = event.message.usage;

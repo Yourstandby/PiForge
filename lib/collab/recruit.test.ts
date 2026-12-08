@@ -5,7 +5,7 @@ import { TEAM_SEATS } from "./team.ts";
 import { activeSubagents, realSubagents, recruitBlocked, resolveRecruitLimits } from "./recruit.ts";
 
 const view = (over: Partial<Parameters<typeof buildView>[0]> = {}) =>
-  buildView({ sessionId: "s1", subagents: [], fleet: [], board: [], team: true, ...over });
+  buildView({ now: 1_000_000, sessionId: "s1", subagents: [], fleet: [], board: [], team: true, ...over });
 
 test("默认席位是空位：全部带 placeholder，不占招募名额", () => {
   const seats = view().agents.filter((agent) => agent.id.startsWith("seat:"));

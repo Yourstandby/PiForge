@@ -32,7 +32,9 @@ test("Composer walks prompt history with ArrowUp/ArrowDown", () => {
   const src = read("components/Composer.tsx");
   assert.match(src, /stepHistory\(historyIndex, "older", history\.length\)/);
   assert.match(src, /stepHistory\(historyIndex, "newer", history\.length\)/);
-  assert.match(src, /rememberPrompt\(text\)/);
+  // 只校验「提交时确实记了历史」，不绑死实参名：正文变量从 text 改名成
+  // typed（只记人打的字）时，这条护栏不该跟着报红。
+  assert.match(src, /rememberPrompt\(\w+\)/);
 });
 
 test("Esc still aborts the active tab only", () => {

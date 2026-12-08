@@ -36,7 +36,7 @@ export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; t
 
   if (done) {
     return (
-      <p className="mt-1 text-[10px] text-[#6B7280]">
+      <p className="mt-1 text-[11px] leading-4 text-[#6B7280]">
         {done === "approve"
           ? "已批准。重跑 loop_run 会接着往下派。"
           : "已打回，意见进了反馈账本。重跑 loop_run 会带着它重派。"}
@@ -50,7 +50,7 @@ export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; t
         type="button"
         disabled={busy}
         onClick={() => void decide("approve")}
-        className="rounded border border-[#C9E3D3] bg-[#F2FAF5] px-2 py-[2px] text-[10px] leading-4 text-[#2F6B4F] disabled:opacity-50"
+        className="rounded border border-[#C9E3D3] bg-[#F2FAF5] px-2 py-[2px] text-[11px] leading-4 text-[#2F6B4F] disabled:opacity-50"
       >
         批准
       </button>
@@ -61,11 +61,11 @@ export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; t
           const reason = typeof window === "undefined" ? null : window.prompt("要改什么？（打回必须写理由）");
           if (reason && reason.trim()) void decide("reject", reason.trim());
         }}
-        className="rounded border border-[#E8EAEE] bg-white px-2 py-[2px] text-[10px] leading-4 text-[#6B7280] disabled:opacity-50"
+        className="rounded border border-[#E8EAEE] bg-white px-2 py-[2px] text-[11px] leading-4 text-[#6B7280] disabled:opacity-50"
       >
         打回
       </button>
-      {error && <span className="text-[10px] text-[#B4433A]">{error}</span>}
+      {error && <span className="text-[11px] text-[#B4433A]">{error}</span>}
     </div>
   );
 }

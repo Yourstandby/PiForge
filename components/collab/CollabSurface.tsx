@@ -330,7 +330,18 @@ function SurfaceLive({
      */
     send(t("collab.gate.fixPrefix") + " " + items, "note");
   };
-  const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
+  /**
+   * Gate 放行：往黑板写一条 post，**同时**记下这一次放行。
+   *
+   * 之前只写了 post 就完事，界面无从知道"人按过放行"，于是 Gate 卡片的文案
+   * 只能写死成"已放行 10% 灰度"—— 刚打开面板、一份交付物都没有的时候也这么说，
+   * 与下面那行 "0 追踪" 自相矛盾。现在有 gateReleased 这一份事实可依。
+   */
+  const [gateReleased, setGateReleased] = useState(false);
+  const gateRelease = () => {
+    setGateReleased(true);
+    send(t("collab.gate.releasePost"), "answer");
+  };
 
   /**
    * 招募席位走 fleet（herdr.spawn），不是一次性 subagent。
@@ -349,7 +360,23 @@ function SurfaceLive({
   };
 
   /** 人写的记录：写板 + 唤醒主 Agent（机器记录不派发）。 */
-  const send = (text: string, kind: BoardKind, attachments?: readonly BoardAttachment[]) => {
+  /**
+   * `mentions` = 人在输入框里用 `@` 选中的人（带 id）。
+   *
+   * 它们以 `assign:<id>` 写进 refs：这样"这条是给谁的"是板上的一条事实，
+   * 而不是下游从正文里正则解析 `@名字` 猜出来的——名字会重名、会改名，
+   * 猜错时人看不出任何异常。正文里仍保留 `@名字` 供人阅读。
+   */
+  const send = (
+    text: string,
+    kind: BoardKind,
+    attachments?: readonly BoardAttachment[],
+    mentions?: readonly { id: string; name: string }[],
+  ) => {
+    const refs =
+      mentions && mentions.length > 0
+        ? Array.from(new Set(mentions.map((row) => `assign:${row.id}`)))
+        : undefined;
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -359,7 +386,8 @@ function SurfaceLive({
         await setThinkingLevel(sessionId, "off");
         loweredThinking.current = true;
       }
-      return post(text, kind, undefined, { dispatch: true, attachments });
+      /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
+      return post(text, kind, refs, { dispatch: true, attachments, cwd });
     })()
       .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
       .catch((cause: unknown) => {
@@ -580,7 +608,7 @@ function SurfaceLive({
               onClick={() => setCapsOpen((value) => !value)}
               aria-pressed={capsOpen}
               className={
-                "h-5 rounded-[6px] border px-1.5 text-[10px] leading-none transition-colors " +
+                "h-5 rounded-[6px] border px-1.5 text-[11px] leading-none transition-colors " +
                 (capsOpen
                   ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
                   : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]")
@@ -592,7 +620,7 @@ function SurfaceLive({
               <button
                 type="button"
                 onClick={onExit}
-                className="h-5 rounded-[6px] px-1.5 text-[10px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
+                className="h-5 rounded-[6px] px-1.5 text-[11px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
               >
                 {t("collab.switchSingle")}
               </button>
@@ -627,6 +655,8 @@ function SurfaceLive({
             filter={filter}
             onFilterChange={setFilter}
             onPost={send}
+            /* `@` 候选来源：Task Flow 里的真实 agent，含已归档（人要找人接着改）。 */
+            agents={view.agents}
             onWarm={warm}
             posting={posting}
             postError={postError}
@@ -647,7 +677,6 @@ function SurfaceLive({
             /* 与左栏（CollabStream）共用同一份立绘：同一个人在两边长得一样。 */
             avatars={avatarsById}
             activeAgents={activeAgents}
-            now={now}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}
@@ -677,6 +706,7 @@ function SurfaceLive({
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
             onGateRelease={gateRelease}
+            gateReleased={gateReleased}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
@@ -737,7 +767,7 @@ function SurfaceLive({
           />
         </div>
 
-        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[9px] text-[#9AA3B0]">
+        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[10px] text-[#9AA3B0]">
           <span className="truncate">{t("collab.footer.ops")}</span>
           <span className="ml-auto shrink-0">
             {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}

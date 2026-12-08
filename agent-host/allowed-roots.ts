@@ -181,13 +181,42 @@ export async function authorizePath(
     try {
       realPath = await realpath(target);
     } catch {
-      let realParent: string;
-      try {
-        realParent = await realpath(path.dirname(target));
-      } catch {
+      /*
+       * 父目录也可能还不存在：上传附件第一次落到一个新目录（.pi/attachments）
+       * 时，只有真正的 writeFile 才会 mkdir，而授权发生在那之前。
+       *
+       * 以前这里只 realpath 一层父目录，失败就抛 "Parent directory is not
+       * accessible"，被 lib/host-files 映射成 404「文件不存在：<目标>」——
+       * 人看到的是"图没贴上"，实际是授权在文件创建之前就否掉了。
+       *
+       * 现在向上找到最近的**已存在**祖先，再把剩下的段按字面拼回去：
+       * 用已存在的真实路径做根校验，未创建的那几段只能是普通名字
+       * （下面显式拒绝 .. 与空段，避免用 "a/../../etc" 这类拼法把授权
+       * 骗到别处）。真正落到盘上时仍由路由 mkdir + writeFile 完成。
+       */
+      const missing: string[] = [];
+      let cursor = path.dirname(target);
+      let realParent: string | null = null;
+      for (let depth = 0; depth < 64; depth++) {
+        try {
+          realParent = await realpath(cursor);
+          break;
+        } catch {
+          const parent = path.dirname(cursor);
+          /* 到卷根还解不开：真的没有可用祖先，维持原来的拒绝。 */
+          if (parent === cursor) break;
+          const segment = path.basename(cursor);
+          if (!segment || segment === ".." || segment === ".") {
+            throw new AccessDeniedError("Parent directory is not accessible");
+          }
+          missing.unshift(segment);
+          cursor = parent;
+        }
+      }
+      if (realParent === null) {
         throw new AccessDeniedError("Parent directory is not accessible");
       }
-      realPath = path.join(realParent, path.basename(target));
+      realPath = path.join(realParent, ...missing, path.basename(target));
     }
     const writeError = validateWritablePath(realPath);
     if (writeError) throw new AccessDeniedError(writeError);

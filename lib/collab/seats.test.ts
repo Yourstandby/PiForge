@@ -5,27 +5,27 @@ import { buildView } from "./model.ts";
 import { SESSION_SEAT_NAME, displayName, seatLabel, sessionTag } from "./seats.ts";
 
 const agent = (over: Partial<{ name: string; seat: "parent" | "subagent" | "fleet"; sessionLabel?: string; sessionId: string }>) => ({
-  name: "x", seat: "subagent" as const, sessionId: "s1", ...over,
+  name: "x", seat: "subagent" as const, now: 1_000_000, sessionId: "s1", ...over,
 });
 
 test("主 Agent 恒为 Director：有没有会话标题都一样", () => {
   for (const title of ["重构鉴权", "", undefined]) {
-    const view = buildView({ sessionId: "s1", sessionTitle: title, subagents: [], fleet: [], board: [] });
+    const view = buildView({ now: 1_000_000, sessionId: "s1", sessionTitle: title, subagents: [], fleet: [], board: [] });
     assert.equal(view.agents[0]!.name, SESSION_SEAT_NAME, "标题=" + String(title));
   }
 });
 
 test("席位名不随对话变：默认席位的名字来自席位表", () => {
   // team: true 才会生成默认席位卡（不进流、只占位）。
-  const view = buildView({ sessionId: "s1", sessionTitle: "随便什么", subagents: [], fleet: [], board: [], team: true });
+  const view = buildView({ now: 1_000_000, sessionId: "s1", sessionTitle: "随便什么", subagents: [], fleet: [], board: [], team: true });
   const names = view.agents.map((a) => a.name);
   for (const seat of ["Coder", "UI", "QA", "Ops"]) assert.ok(names.includes(seat), seat + " 不在 " + names.join(","));
 });
 
 test("会话身份放 sessionLabel：有标题用标题，没有用 id 前 8 位", () => {
-  const a = buildView({ sessionId: "abcdefgh-1234", sessionTitle: "重构鉴权", subagents: [], fleet: [], board: [] });
+  const a = buildView({ now: 1_000_000, sessionId: "abcdefgh-1234", sessionTitle: "重构鉴权", subagents: [], fleet: [], board: [] });
   assert.equal(a.agents[0]!.sessionLabel, "重构鉴权");
-  const b = buildView({ sessionId: "abcdefgh-1234", subagents: [], fleet: [], board: [] });
+  const b = buildView({ now: 1_000_000, sessionId: "abcdefgh-1234", subagents: [], fleet: [], board: [] });
   assert.equal(b.agents[0]!.sessionLabel, "abcdefgh");
 });
 
@@ -50,7 +50,7 @@ test("黑板记录里主 Agent 的作者名是会话 id 时，归一成 Director
     { seq: 1, at: 10, kind: "note", text: "汇报", author: { id: "s1", name: "01a24b7e-0ff8-769c", role: "parent" } },
     { seq: 2, at: 20, kind: "note", text: "子任务", author: { id: "a1", name: "Coder", role: "subagent" } },
   ];
-  const view = buildView({ sessionId: "s1", sessionTitle: "重构鉴权", subagents: [], fleet: [], board: blackboard });
+  const view = buildView({ now: 1_000_000, sessionId: "s1", sessionTitle: "重构鉴权", subagents: [], fleet: [], board: blackboard });
   const board = view.stream.filter((item) => item.kind === "board");
   assert.equal(board[0]!.authorName, "Director");
   assert.equal(board[1]!.authorName, "Coder");

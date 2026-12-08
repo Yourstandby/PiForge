@@ -235,6 +235,25 @@ function readAssign(raw: unknown): BoardAssignment[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/** 回放时的宽容解析：形状不对的附件跳过 —— 但不能整条记录连带图片路径一起丢。 */
+function readAttachments(raw: unknown): BoardAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items: BoardAttachment[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const path = typeof item.path === "string" ? item.path.trim() : "";
+    if (!path) continue;
+    const size = typeof item.size === "number" && Number.isFinite(item.size) ? item.size : undefined;
+    items.push({
+      kind: item.kind === "image" ? "image" : "file",
+      path,
+      name: typeof item.name === "string" && item.name ? item.name : path.split(/[\\/]/).pop() ?? path,
+      ...(size === undefined ? {} : { size }),
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
+
 /** 反序列化不做长度校验：写入口已经校验过，重放时再校验一遍纯属白花时间。 */
 function parseLine(line: string): BoardEntry | null {
   if (line.charCodeAt(0) !== 0x7b) return null; // 不以 '{' 开头的一定不是合法记录
@@ -254,6 +273,9 @@ function parseLine(line: string): BoardEntry | null {
       ? (parsed.refs.filter((item) => typeof item === "string") as string[])
       : undefined;
     const assign = readAssign(parsed.assign);
+    /* 附件必须一起回放：漏了它，Host 一重启缩略图就消失、模型读板也拿不到路径，
+       看起来就是"图存了，但谁都不认"。 */
+    const attachments = readAttachments(parsed.attachments);
     return {
       seq,
       at: typeof parsed.at === "number" ? parsed.at : 0,
@@ -267,6 +289,7 @@ function parseLine(line: string): BoardEntry | null {
       kind: kind as BoardKind,
       text,
       ...(refs && refs.length > 0 ? { refs } : {}),
+      ...(attachments ? { attachments } : {}),
       ...(assign ? { assign } : {}),
     };
   } catch {

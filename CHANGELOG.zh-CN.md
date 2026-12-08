@@ -9,6 +9,9 @@
 
 ### 改了什么
 
+- **降轮次：改规则不改默认值**（实测见 `docs/measurements/rounds-ab.md`）。`codemodeMode` 保持 `only`：4 个固定任务、每臂 3 跑，`only` 13 轮 vs `on` 15 轮、墙钟同量级 —— 再翻一次默认值不会降轮次。真正降的是这四条：①`read` 档 4 000 → **7 600 字符**（头 6 000 / 尾 1 600、240 行），读一个 300 行模块不再要 3–5 轮；②新增不变量 —— read 的截断输出必须低于工具结果外置阈值 8 000，否则「刚读完就被换成占位符，改代码再读一遍」凭空多一轮；③规则写明「同一批改动里互不依赖的多个 `edit` 可以同批」与「搜代码一次带上下文（`rg -n -C 3`），禁止 grep 拿行号再 sed」；④协作守则只在**要写文件之前**取共享状态，且一条命令同时取 status 与 log，只读调查不再白跑一轮。同批任务 16 · 15 轮 → **13 · 13 · 13 轮**。
+- **codemode 单调用脚本会被提醒一次**（每用户轮最多一次，只追加在结果尾部，不改正文）：脚本里只出现 1 个 `tools.*(` 时，codemode 属于亏损区（多付沙箱 + 代码块还不省往返），提醒把独立调用并进同一脚本。`countScriptToolCalls` / `CODEMODE_SINGLE_CALL_HINT` 可从扩展外直接引用；统计里新增 `singleCallScripts` / `singleCallHints`。
+
 - **彻底移除 rpi（Rust 核心）底座。** 它原本是设置里一个可选的第二底座：两份模型目录永远对不齐（每次选模型都只得到 `unknown model`），rpi 会话在侧栏里显示 `Session not found`，每场会话多一条子进程也不划算。删掉的东西：`agent-host/rpi-*`、`agent-host/runtimes/rpi-*` 与整个 `runtimes/` 抽象、`/api/rpi/**`、`/api/runtimes`、换基座转交（`session.handoff`、`lib/session-handoff`）、`lib/rpi-session-index`、`lib/session-reader` 里的 rpi 索引合并、`desktop-settings` 的 `agentRuntime`、打包里的 rpi/runtime-bridge `extraResources`、`scripts/build-rpi.mjs`、`scripts/build-rust-bridge.mjs` 与 `rust-bridge` crate。`pi`（进程内 SDK）重新成为唯一底座，与引入开关之前完全一致；用户可见的默认行为没有变化。
 
 - **安装体积 600 MB → 457 MB（−143 MB，−24%）**，`release/win-unpacked` 实测：Electron locales 55 → 2（`en-US` / `zh-CN`，省 47 MB）、只被 README 引用的 16 MB `pi.gif` 不进静态产物、`standalone/node_modules` 去掉 `.d.ts` / sourcemap / changelog / `@types`（190 MB → 108 MB）、`compression: maximum`。`lib/electron-builder-config.test.mjs` 对这四条下了断言。
@@ -28,6 +31,8 @@
 - **Windows / macOS 的 asar 不再放 `build/icon.png`**（只有 Linux 通过 `linux.files` 加回来，`electron/app-icon.ts` 在 linux 才读 png）；win 读 `icon.ico`、mac 读 `icon.icns`。
 - **asar 校验加了两条**：路径只允许 `package.json` / `build/` / `electron/`（平台 `files` 只写否定项时 electron-builder 会 prepend `**/*`，整个仓库被塞进 asar，实测 2.4 GB）；`build/icon.*` 必须带真的 PNG/ICO/ICNS 魔数。
 - **所有打包入口都经 `scripts/build-installer.mjs`**（`pack` / `pack:mac` / `dist` / `dist:mac`）：它对 `release/` 上互斥锁，并先清掉上次的 unpacked 目录 —— 两个构建不能再同时写同一个 `app.asar`。
+
+- **codemode 呈现方式默认改回 `only`**（v0.11.0–v0.13.0 默认 `on`）：普通工具不再逐条声明给模型，读/查/改只能在一个脚本里批量发出。显式选过「照常声明工具」（`codemodeMode: "on"`）的配置不受影响。
 
 ### 为什么
 

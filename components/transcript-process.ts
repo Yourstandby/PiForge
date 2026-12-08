@@ -53,6 +53,37 @@ export function lastBlockIsText(blocks: readonly { kind: string }[]): boolean {
   return blocks.length > 0 && blocks[blocks.length - 1].kind === "text";
 }
 
+/**
+ * 挑出「最终回复」所在的文字块下标，-1 表示本条消息里没有最终回复（全是推导过程）。
+ *
+ * 判定必须看**整轮**，不能只看本条消息：
+ * 1. 过程常常在**上一条** assistant 消息里（pi 把工具调用单独存一条），只看本条就会
+ *    认为「前面没有过程」，把最后一整段总结判成中间叙述，折进「推导过程」里藏起来 ——
+ *    用户看到的就是「总结不见了」。所以调用方用 `isRoundFinalText` 说明本条是不是
+ *    整轮最后一段文字，用 `hasProcess` 说明整轮有没有过程。
+ * 2. 反过来，本条不是整轮最后一段文字，就一定是推导过程，不做候选。
+ * 3. 还在流式输出、且这段文字后面又跟上工具 → 它只是中途交代，不是结论。
+ */
+export function pickFinalTextIndex(
+  blocks: readonly { kind: string }[],
+  options: { isRoundFinalText: boolean; hasProcess: boolean; live?: boolean },
+): number {
+  if (!options.isRoundFinalText) return -1;
+  let index = -1;
+  for (let cursor = blocks.length - 1; cursor >= 0; cursor -= 1) {
+    if (blocks[cursor].kind === "text") {
+      index = cursor;
+      break;
+    }
+  }
+  if (index < 0) return -1;
+  const isProcess = (block: { kind: string }) => block.kind === "tool" || block.kind === "thinking";
+  const hasProcessBefore = options.hasProcess || blocks.slice(0, index).some(isProcess);
+  if (!hasProcessBefore) return -1;
+  const processResumed = Boolean(options.live) && blocks.slice(index + 1).some(isProcess);
+  return processResumed ? -1 : index;
+}
+
 /** 某段思考在界面上还算不算「思考中…」。 */
 export type ThinkingLiveness = {
   /** 这一轮正在跑（最后一条消息 + 会话 busy）。 */

@@ -43,6 +43,12 @@ export interface CollabAgent {
   turns: number;
   verified: boolean;
   unverified: boolean;
+  /**
+   * 这一位是否**本来就有校验义务**：Host 的 checkSubagentVerification 在报告或
+   * 工具调用里看到过测试/构建/类型检查痕迹时为 true。false 表示「没东西可测」，
+   * 它的 unverified 不该算进 gate —— 见 gate 段落的注释。
+   */
+  verificationRequired?: boolean;
   error?: string;
   toolTotal: number;
   toolDone: number;
@@ -90,6 +96,14 @@ export interface CollabStreamItem {
   thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
+  /**
+   * 这条属于该 Agent 的第几轮。
+   *
+   * 协作栏默认只给「每轮一行」：一轮里的工具调用不再各自成行，而是收进同一个折叠组。
+   * 靠轮次而不是靠时间窗口来收 —— 时间窗口会把跨轮的连续调用误并成一组，人点开只看到
+   * 一堆跨轮的面板，看不出"这一轮干了什么"。
+   */
+  turn?: number;
   tone: StreamTone;
   refs?: readonly string[];
   /** 派活明细：谁做什么。有它时正文下面画卡片，读者不必从散文里解析分工。 */
@@ -314,6 +328,46 @@ export type StreamBlock =
   | { type: "item"; item: CollabStreamItem }
   | { type: "tools"; group: StreamToolGroup };
 
+/** 一次连续活动（一个 Agent 的一轮）里，最多把多少条工具/思考收进同一组。 */
+const ACTIVITY_GROUP_MAX = 60;
+/** 相邻两条工具调用超过这个间隔就认为换了一轮（工具之间常有几十秒静默）。 */
+const ACTIVITY_GAP_MS = 5 * 60_000;
+
+/**
+ * 把一个 Agent 的一段连续工具/思考行收成**一组**，正文行（board / recruit）不参与。
+ *
+ * 目的不是"少显示几行"，而是让协作栏只呈现每轮的两端：
+ *   - 开始：Agent 的第一条工具行（带工具名，人一眼知道它在干什么）；
+ *   - 结束：最后一条 + 总条数、失败数、耗时（点开才看完整来回）。
+ *
+ * 和 `groupTools` 的区别：那个按"连续同作者"切，一个跑了一小时的 Agent 会得到
+ * 一条几十项的面板；这里再叠加间隔上限，跨轮的会自然断开，点开不会翻到上一轮去。
+ * 失败/进行中的组由渲染层自动展开（见 CollabStream），不在这里决定。
+ */
+export function groupActivity(items: readonly CollabStreamItem[]): StreamBlock[] {
+  const blocks: StreamBlock[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool") {
+      blocks.push({ type: "item", item });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    const prev = last?.type === "tools" ? last.group.items[last.group.items.length - 1] : undefined;
+    if (
+      prev &&
+      last?.type === "tools" &&
+      prev.authorId === item.authorId &&
+      item.at - prev.at <= ACTIVITY_GAP_MS &&
+      last.group.items.length < ACTIVITY_GROUP_MAX
+    ) {
+      last.group.items.push(item);
+      continue;
+    }
+    blocks.push({ type: "tools", group: { key: item.id, items: [item] } });
+  }
+  return blocks;
+}
+
 /**
  * 按时间顺序把 items 切成「正文条目 / 连续工具组」。
  *
@@ -429,10 +483,11 @@ function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
   return "idle";
 }
 
-function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
+function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
-  const ended = call.endedAt ?? (call.status === "running" ? Date.now() : null);
+  /* 正在跑的那条用注入的 now 收尾：派生层不读系统时间，见 CollabViewInput.now 的注释。 */
+  const ended = call.endedAt ?? (call.status === "running" ? now : null);
   return {
     id: `tool:${agent.id}:${call.id}`,
     at: call.startedAt,
@@ -546,6 +601,15 @@ export interface CollabViewInput {
   board: readonly BoardEntry[];
   /** 流里最多留多少条：黑板本身是日志，面板只需要看得见的那一段。 */
   streamLimit?: number;
+  /**
+   * "现在"的时刻，由调用方注入。
+   *
+   * 为什么不让派生层自己调 Date.now()：那样同一份输入两次调用会给出不同结果 ——
+   * 正在跑的工具耗时会自己往上长，面板却不知道它变了（没有重渲染），于是卡在
+   * 某个随机数上；测试里也没法钉死任何与时间相关的行为。这里要的是函数纯度：
+   * 同一份 (数据, now) 永远给出同一个视图，刷新由调用方按秒驱动。
+   */
+  now: number;
   /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
   team?: boolean;
   /**
@@ -591,6 +655,7 @@ export function buildView(input: CollabViewInput): CollabView {
       turns: view.toolCalls.length,
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
       ...(view.resident ? { resident: true } : {}),
       ...(view.reclaimed ? { reclaimed: true } : {}),
       ...(view.error ? { error: view.error } : {}),
@@ -623,6 +688,7 @@ export function buildView(input: CollabViewInput): CollabView {
       turns: view.turns,
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
@@ -643,11 +709,16 @@ export function buildView(input: CollabViewInput): CollabView {
    */
   const seats: CollabAgent[] = [];
   if (input.team) {
-    const activeNames = new Set(
-      children.filter((child) => child.state === "active").map((child) => child.name.toLowerCase()),
-    );
+    /**
+     * 席位被同名 Agent 接管的本意：真实派生进场后，那张"等待分配任务"的空卡就该消失。
+     *
+     * 上一版只统计 state === "active" 的：一旦那个子 Agent 跑完归档，占位席位又
+     * 重新出现 —— 界面上于是同时挂着「Coder（已归档）」和一张空白的「Coder」，
+     * 连 @ 候选里也会出现两个 Coder。归档同样代表"这个人已经存在过"，照样接管。
+     */
+    const takenNames = new Set(children.map((child) => child.name.toLowerCase()));
     for (const seat of TEAM_SEATS) {
-      if (activeNames.has(seat.name.toLowerCase())) continue;
+      if (takenNames.has(seat.name.toLowerCase())) continue;
       const id = "seat:" + seat.id;
       seats.push({
         id,
@@ -777,11 +848,11 @@ export function buildView(input: CollabViewInput): CollabView {
   for (const entry of input.board) stream.push(boardItem(entry, parentId));
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
-  for (const call of parentCalls) stream.push(toolItem(parent, call));
+  for (const call of parentCalls) stream.push(toolItem(parent, call, input.now));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
-    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call, input.now));
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;
@@ -790,10 +861,23 @@ export function buildView(input: CollabViewInput): CollabView {
   const archived = children.filter((child) => child.state === "archived");
   const running = children.filter((child) => child.state === "active");
   /**
-   * 进 gate 的「未通过校验」只算真跑过活的：空转终局（turns=0，模型回句话就结束）
-   * 没有任何可校验的产出，按它红着 gate 等于把「模型偷懒」记成「交付不合格」。
+   * 进 gate 的「未通过校验」只算**真有校验义务却没通过**的：
+   *
+   * 1. turns=0 的空转终局没有可校验产出 —— 见下；
+   * 2. 报告里压根没提测试/构建/类型检查的子 Agent 也算「无校验义务」。
+   *
+   * 第 2 条是这一版补的。Host 的判定只从报告文字里正则找 "tests passed / 0 errors"
+   * 这类结果（agent-host/subagent-verification.ts），而中文总结、只读调查、纯样式
+   * 改动一律不会写这些字面 —— 于是它们永远 verified:false，gate 就永久卡在
+   * 「全部子 Agent 通过校验」，人看着红框却没有任何一步能做。
+   *
+   * 判据取 child.verificationRequired：由 Host 标出「报告或工具里确实出现过
+   * 测试/校验动作」。有这个标记却没通过 = 真的测了并且失败，那才是阻塞证据；
+   * 没有标记 = 本来就没有测试可跑，记作不阻塞（gate 那一行仍显示 通过数/总数）。
    */
-  const unverified = children.filter((child) => child.unverified && child.turns > 0);
+  const unverified = children.filter(
+    (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
+  );
   const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
 
   /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */

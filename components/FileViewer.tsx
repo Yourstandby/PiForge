@@ -618,13 +618,44 @@ function PlainTextViewer({
     }));
   }, [lines, shouldVirtualize, visibleWindow]);
 
+  /**
+   * 滚动只用来算虚拟窗口，所以合并成「一帧最多一次 setState」：旧的写法在每个
+   * scroll 事件里都 setState，触控板一次滑动能触发上百次整组件重渲染（整屏行元素
+   * 全部重建），滚动起来就是一顿一顿的。不虚拟化时干脆不进 state。
+   */
+  const scrollFrameRef = useRef<number | null>(null);
+  const pendingScrollTopRef = useRef(0);
+  useEffect(
+    () => () => {
+      if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = null;
+    },
+    [],
+  );
+  /** 切到虚拟化（关掉换行）时用当前滚动位置补一次，避免窗口停在 0。 */
+  useEffect(() => {
+    if (!shouldVirtualize) return;
+    const scroller = scrollerRef.current;
+    if (scroller) setScrollTop(scroller.scrollTop);
+  }, [shouldVirtualize]);
+  const handleScroll = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !shouldVirtualize) return;
+    pendingScrollTopRef.current = scroller.scrollTop;
+    if (scrollFrameRef.current !== null) return;
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      setScrollTop(pendingScrollTopRef.current);
+    });
+  }, [shouldVirtualize]);
+
   const topPaddingHeight = shouldVirtualize ? visibleWindow.topPaddingHeight : 0;
   const bottomPaddingHeight = shouldVirtualize ? visibleWindow.bottomPaddingHeight : 0;
 
   return (
     <div
       ref={scrollerRef}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      onScroll={handleScroll}
       style={{
         height: "100%",
         overflow: "auto",

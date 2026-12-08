@@ -80,6 +80,7 @@ import { desktopPluginInlineExtension } from "./desktop-plugin-extension.ts";
 import { desktopOrchestratorInlineExtension } from "./desktop-orchestrator-extension.ts";
 import { desktopCompactionInlineExtension } from "./desktop-compaction-extension.ts";
 import { contextPagingEnabled, contextStoreDir } from "./context-paging.ts";
+import { createImageHistoryPass } from "./image-history.ts";
 import { compactionSummaryInstructions } from "./compaction-plan.ts";
 import { compactSkipReason, compactSkipReasonFromError } from "./compaction-gate.ts";
 import { describeContextBudget } from "./context-budget.ts";
@@ -465,6 +466,19 @@ export class AgentSessionWrapper {
           });
         } catch (error) {
           console.error("board mirror failed:", error);
+        }
+        /**
+         * 历史图片占位：图片按像素计价且**每轮都随历史重发**，所以只留最近几轮的真图，
+         * 更早的用 context_edit 换成占位符 —— 只在投影时替换，会话文件与界面里的图都不动，
+         * 变的只有发给模型的上下文。失败必须吞掉：省钱是优化，不是出话的前置条件。
+         */
+        {
+          const historyManager = this.inner.sessionManager;
+          if (historyManager) {
+            createImageHistoryPass(historyManager, {
+              onError: (error) => console.error("image history trim failed:", error),
+            }).pass();
+          }
         }
       }
       // Best-effort LTM observe when an agent loop settles.
@@ -1776,12 +1790,12 @@ export async function startRpcSession(
      */
     let sessionForCompaction: AgentSessionLike | null = null;
     /**
-     * codemode 模式：`on`（默认）工具照常声明，脚本只是第二种调用方式；
-     * `only` 时普通工具不再声明给模型，全部经脚本调用（提示词少一整套 schema +
-     * 天然批量，代价是脚本内的输出只能整批返回）。用可变对象传给 SDK，
+     * codemode 模式：`only`（默认）普通工具不再声明给模型，全部经脚本调用（提示词少
+     * 一整套 schema + 天然批量，代价是脚本内的输出只能整批返回，靠嵌套进度事件缓解）；
+     * `on` 时工具照常逐条声明，脚本只是第二种调用方式。用可变对象传给 SDK，
      * 设置页切换后下一条消息就生效。
      */
-    const codemodeOptions: { mode: CodemodeMode } = { mode: desktop.codemodeMode ?? "on" };
+    const codemodeOptions: { mode: CodemodeMode } = { mode: desktop.codemodeMode ?? "only" };
     const handoffBlock = resolveHandoffEnabled(agentDir, cwd, desktop)
       ? buildHandoffBlock(cwd)
       : null;
@@ -1818,7 +1832,7 @@ export async function startRpcSession(
           loadConfig: (ctx) =>
             applyCoreExposureForMode(
               loadDesktopMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted()),
-              desktop.codemodeMode ?? "on",
+              desktop.codemodeMode ?? "only",
             ),
         }),
         desktopApprovalInlineExtension(modeRef),

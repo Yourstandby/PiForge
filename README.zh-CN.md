@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
 
 v0.13.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
@@ -76,6 +76,10 @@ PiForge 把这一整套搬进一个原生窗口：
   未验证的结果不会被当成已验证。
 - **常驻舰队**：`herdr_*` 工具管理多个长期 Agent，各自会话、各自状态。
 - **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。worker **默认没有 shell**，要跑命令必须由 spawn 方显式传 `allowBash`（worktree 只是工作目录，不是沙箱）；`orchestrator_merge_back` / host 的 `orchestrator.merge` 通道把隔离成果合回主干（`--no-ff`、冲突自动回滚、只允许已结束的 worker）。
+- **协作面板**：同一个会话里切到「协作」，右侧任务流按 Director / Coder / UI / QA / Ops 展开谁在做什么，
+  Gate 用事实判定能否交付（全部子 Agent 有校验证据、黑板上有交付物、没有未决提问、没有仍在跑的 Agent）。
+  中间栏在协作模式下只承担结论 —— 每轮只展开首段，其余折叠，工具失败、仍在流式输出时不折。
+  左栏流水把同一 Agent 的一段连续调用收成一组（首条工具名 + 条数 / 失败数 / 耗时），点开才看完整来回。
 - **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。静默断掉的流（无待收尾 `agent_end` 且 90 秒无进展）会被 abort 并重发，不再堵死后续每条消息；被放弃那一轮的增量事件在 3 秒内丢弃，不会拼进新气泡。
 
 ### 扩展生态
@@ -83,7 +87,7 @@ PiForge 把这一整套搬进一个原生窗口：
 - **MCP**：全局 `~/.pi/agent/mcp.json` 与项目 `<cwd>/.pi/mcp.json` 两级配置，可视化增删与资源浏览。
 - **Skills / Extensions / Plugins**：统一 UI 管理启用、诊断与安装。
 - **模型与供应商**：多模型随时切换、辅助模型（小模型干杂活）、自动路由、自定义 OpenAI 兼容 provider。
-- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.7.0，界面内可查询与切换版本。
+- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.8.0，界面内可查询与切换版本。
 
 ---
 

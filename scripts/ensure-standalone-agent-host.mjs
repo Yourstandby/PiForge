@@ -76,6 +76,33 @@ writeFileSync(
   "utf8",
 );
 
+// Pi SDK 的文档与示例：系统提示会把 `getDocsPath()/getExamplesPath()` 的绝对路径
+// 交给模型（"read docs/extensions.md"）。打包后 SDK 被 esbuild 内联进 host.mjs，
+// docs 不跟着走，那几行提示就是死链——模型每次查证都得先撞一次 ENOENT。
+// getPackageDir() 打包后回落到本目录（同目录有 package.json），所以把可读文本
+// 复制到这里即可对上提示里的路径。图片/wasm 剔除，只留 markdown 与示例源码。
+const piPackageDir = join(projectRoot, "node_modules", "@earendil-works", "pi-coding-agent");
+const isReadableDocAsset = (source) => !/\.(png|jpe?g|gif|webp|wasm)$/iu.test(source);
+if (existsSync(join(piPackageDir, "docs", "codemode.md"))) {
+  for (const [from, to] of [
+    [join(piPackageDir, "docs"), join(targetDir, "docs")],
+    [join(piPackageDir, "examples"), join(targetDir, "examples")],
+  ]) {
+    if (!existsSync(from)) continue;
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true, filter: isReadableDocAsset });
+  }
+  cpSync(join(piPackageDir, "README.md"), join(targetDir, "README.md"), { force: true });
+  for (const relative of ["README.md", "docs/codemode.md", "docs/extensions.md"]) {
+    if (!existsSync(join(targetDir, relative))) {
+      console.error(`ensure-standalone-agent-host: missing Pi docs ${relative}`);
+      process.exit(1);
+    }
+  }
+} else {
+  console.warn("ensure-standalone-agent-host: Pi SDK docs not found; packaged prompt will link to missing docs");
+}
+
 const requiredHostFiles = [
   "index.js",
   "agent-host/index.js",

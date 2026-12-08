@@ -12,20 +12,22 @@
  * 分隔线、角色标签全和设计稿差一截 —— 右栏 TaskThread 用的是类名，于是左右两栏
  * 同一条消息排版都不一样。设计稿是唯一权威，要对齐就对齐类名，别再抄数值。
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { BoardAttachment, BoardKind, BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   avatarForId,
   boardItemShape,
-  groupTools,
+  groupActivity,
   shortName,
   shortRef,
   visibleRefs,
   type CollabStreamItem,
   type StreamGroup,
 } from "@/lib/collab/model";
+import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
+import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
@@ -61,22 +63,36 @@ function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined 
   return undefined;
 }
 
-/** 附件条：图片给缩略图（点击开原图），文件给可点路径。正文里不带内容。 */
+/**
+ * 附件条：图片给缩略图，点开走对话里同一套 ImageLightbox
+ * （滚轮/按钮缩放、拖拽平移、旋转、下载、复制、← → 换图、Esc 关闭）。
+ *
+ * 以前这里是 `<a target="_blank">`：点一下整页跳去 /api/files，回来对话位置全丢，
+ * 也没法放大细看。现在只在查看器里操作，人不会被带离对话。
+ */
 function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (items.length === 0) return null;
-  const href = (path: string): string => {
-    const base = cwd ? cwd.replace(/[\\/]+$/, "") + "/" + path : path;
-    return "/api/files/" + base.split("/").map(encodeURIComponent).join("/");
-  };
+  const href = (path: string): string => attachmentHref(cwd, path);
+  /* 只把同一条消息里的图片收进同一个查看器，← → 才能在本条内换图。 */
+  const images = items.filter((item) => item.kind === "image");
   return (
+    <>
     <ul className="attachments">
       {items.map((item) => (
         <li key={item.path} className="attachment" data-kind={item.kind}>
           {item.kind === "image" ? (
-            <a href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
+            <button
+              type="button"
+              className="attachment-thumb"
+              title={item.path}
+              aria-label={item.name}
+              onClick={() => setOpenIndex(images.findIndex((row) => row.path === item.path))}
+            >
               {/* 直接走 /api/files 预览流：不额外做上传，附件已经落盘。 */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={href(item.path)} alt={item.name} loading="lazy" />
-            </a>
+            </button>
           ) : (
             <a className="attachment-file" href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>
               ▤ {item.name}
@@ -85,6 +101,20 @@ function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?
         </li>
       ))}
     </ul>
+    {/* 查看器 portal 到 body，挂在 <ul> 里只是可读性问题；放外面免得 <li> 语义被污染。 */}
+    {openIndex !== null && openIndex >= 0 && (
+        <ImageLightbox
+          images={images.map((image) => ({
+            data: "",
+            mimeType: mimeForName(image.name),
+            previewUrl: href(image.path),
+          }))}
+          index={openIndex}
+          onIndexChange={setOpenIndex}
+          onClose={() => setOpenIndex(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -110,7 +140,9 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   }
   if (item.kind === "tool") {
     return (
-      <div className="tool">
+      /* data-tone 给样式层一个语义钩子：失败的工具调用原来和成功同一个灰，
+         一次 bash 报错在流水里完全看不出来。字形与左侧竖线按 tone 上色。 */
+      <div className="tool" data-tone={item.tone}>
         <span className="tool-glyph" aria-hidden="true">
           {TONE_MARK[item.tone]}
         </span>
@@ -156,10 +188,16 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   }
   if (shape === "record") {
     return (
-      <div className="record">
-        <span className="record-kind">{t(KIND_KEY[kind])}</span>
-        <span className="record-text">{item.text}</span>
-      </div>
+      <>
+        <div className="record">
+          <span className="record-kind">{t(KIND_KEY[kind])}</span>
+          <span className="record-text">{item.text}</span>
+        </div>
+        {/* 短记录（claim / task / grant）以前只有一行灰字，贴的图会被吞掉：
+            人贴图问"这个怎么改"就是一条 claim，右栏看得见、左栏全丢。
+            附件条不挑形状，短记录也要挂在记录行下面。 */}
+        <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
+      </>
     );
   }
   // answer / question：设计稿里正文就是干净的一行 .msg-text，没有内联徽章。
@@ -172,7 +210,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
           {visibleRefs(item.refs).slice(0, 2).map((ref) => (
             <li
               key={ref}
-              className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[9px] leading-4 text-[#6B7280]"
+              className="max-w-full truncate rounded border border-[#E8EAEE] bg-[#F7F8FA] px-1 font-mono text-[10px] leading-4 text-[#6B7280]"
             >
               {shortRef(ref)}
             </li>
@@ -281,8 +319,16 @@ export function CollabStream({
                   {/* 时间戳已删：每条右侧那串 HH:MM 与顶栏的轮次/时钟重复，扫读时只添噪。 */}
                 </header>
                 <div className="msg-blocks">
+                  {/*
+                    拆成"正文块 / 工具块对"各自带附件。
+                    原先把整组丢进 groupTools 再逐块渲染，附件是无条件挂在正文下面的，
+                    而"一条短 note/claim 后面紧跟一串工具调用"是协作流的常态：
+                    组里只要有工具，正文那块的渲染结果就不再是唯一子节点，
+                    图就跟着丢了。这里按分块边界把附件挂到它真正所属的正文块上。
+                    groupTools 的切分不变，左右两栏仍是同一套规则。
+                  */}
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
-                  {groupTools(group.items).map((block) =>
+                  {groupActivity(group.items).map((block) =>
                     block.type === "item" ? (
                       <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
                     ) : block.group.items.length === 1 ? (

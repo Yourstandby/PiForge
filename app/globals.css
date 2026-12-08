@@ -1717,3 +1717,78 @@ html[data-window-hidden="true"] *::after {
 @media (prefers-reduced-motion: reduce) {
   .collab-bob { animation: none; }
 }
+
+/* 中间叙述（推导过程）：收成一行，默认收起。它是判断依据，不该和最终回复等权重，
+   也不该整段铺开当正文读。 */
+.interim-narration {
+  margin: 6px 0 2px;
+}
+.interim-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-faint, #9aa3b0);
+  background: transparent;
+  border: 1px dashed var(--border, #e5e7eb);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+}
+.interim-toggle:hover {
+  color: var(--ink-2, #3f4757);
+  background: var(--sunken-2, #f7f8fa);
+  border-color: var(--border-2, #dfe3e9);
+}
+.interim-toggle:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 1px;
+}
+.interim-glyph {
+  font-size: 9px;
+}
+/* 展开后仍比正文轻一档：它是依据，不是结论。 */
+.interim-body {
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line-soft, #e9ecf2);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-mut, #5a6272);
+}
+@media (prefers-reduced-motion: reduce) {
+  .interim-toggle { transition: none; }
+}
+
+/* 图片查看器开合：原来点开是硬切，双击放大 8 倍后一下子跳走，眼睛跟丢。
+   进入 160ms（遮罩淡入 + 画面从 96% 长到 100%），退场 120ms（遮罩淡出 + 缩 3%）。
+   只动 opacity / scale —— 布局尺寸从头到尾没变，不会挤动下面的对话。
+   退场由 ImageLightbox 的 requestClose 加 data-closing 触发，时长与
+   LIGHTBOX_EXIT_MS 保持一致。 */
+@keyframes lightbox-veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes lightbox-stage-in {
+  from { opacity: 0; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes lightbox-veil-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.lightbox-root { animation: lightbox-veil-in 160ms ease-out both; }
+.lightbox-stage {
+  animation: lightbox-stage-in 160ms cubic-bezier(.22, .61, .36, 1) both;
+  will-change: transform, opacity;
+}
+.lightbox-root[data-closing="true"] { animation: lightbox-veil-out 120ms ease-in both; pointer-events: none; }
+.lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: transform 120ms ease-in; transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) {
+  .lightbox-root,
+  .lightbox-stage { animation: none; }
+  .lightbox-root[data-closing="true"],
+  .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: none; transform: none; }
+}

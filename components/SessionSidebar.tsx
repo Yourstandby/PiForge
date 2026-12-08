@@ -6,7 +6,7 @@ import { SidebarHeader } from "./session-sidebar/SidebarHeader";
 import { SessionTreeItem } from "./session-sidebar/SessionTree";
 import { ProjectGroup } from "./session-sidebar/ProjectGroup";
 import { SidebarIcon } from "./session-sidebar/SidebarIcon";
-import { applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
+import { applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, projectRootOf, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
 import { formatDateBucketLabel, groupSessionNodesByDate, type SessionDateGroup } from "./session-sidebar/date-groups";
 import { dateGroupContainsSession, dateGroupOpen, dateGroupOpenByDefault, dateGroupStateKey } from "./session-sidebar/session-preview";
 import { SortableProjects } from "./session-sidebar/SortableProjects";
@@ -18,6 +18,7 @@ import { rememberSessionTitles } from "@/lib/session-titles";
 import { ErrorNotice } from "./ErrorNotice";
 import { SidebarErrorBoundary } from "./session-sidebar/SidebarErrorBoundary";
 import { ContentMatches } from "./session-sidebar/ContentMatches";
+import { DeleteProjectDialog, type ProjectDeleteMode } from "./session-sidebar/DeleteProjectDialog";
 
 /** 空分组的稳定引用：少一个每帧新建的数组，ProjectGroup 的 memo 才不被打破。 */
 const EMPTY_DATE_GROUPS: SessionDateGroup[] = [];
@@ -71,6 +72,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const scrolledSessionRef = useRef<string | null>(null);
   /** 日期分组的展开状态，缺省只展开最新一组（今天以外的组收起来）。 */
   const [openDateGroups, setOpenDateGroups] = useState<Record<string, boolean>>({});
+  /** 正在确认「删除项目」的项目；null = 对话框关闭。 */
+  const [deletingProject, setDeletingProject] = useState<SidebarProject | null>(null);
 
   const loadSessions = useCallback(async (showLoading = false, force = false) => {
     // 只有首屏（列表还是空的）才切到"加载中"占位：刷新时把已有列表整块卸载
@@ -156,7 +159,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const sortedProjects = useMemo(() => sortProjects(projects, preferences.sortMode, preferences.projectOrder, locale), [projects, preferences.sortMode, preferences.projectOrder, locale]);
   const visibleProjects = useMemo(() => searchProjects(sortedProjects, searchQuery), [sortedProjects, searchQuery]);
   const searching = !!searchQuery.trim();
-  const activeProjectKey = selectedCwd ? projectKey(selectedCwd) : null;
+  const activeProjectKey = selectedCwd ? projectKey(projectRootOf(selectedCwd)) : null;
   /** 最近活跃的 N 个项目默认展开，其余收进「其他项目」收纳盒。 */
   const recentKeys = useMemo(() => recentProjectKeys(sortedProjects), [sortedProjects]);
   /**
@@ -218,11 +221,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [setPreferences]);
 
   const addProject = useCallback((cwd: string) => {
-    const key = projectKey(cwd);
+    // 偏好里的 key 一律是「项目根」：分组用 projectRootOf，隐藏 / 展开 / 排序也必须
+    // 用同一把尺子，否则移除一个 UUID 目录后再看它所属的项目就是另一个 key。
+    const key = projectKey(projectRootOf(cwd));
     pendingProjectRef.current = key;
     setPreferences((previous) => ({
       ...previous,
-      paths: previous.paths.some((path) => projectKey(path) === key) ? previous.paths : [...previous.paths, cwd],
+      paths: previous.paths.some((path) => projectKey(projectRootOf(path)) === key) ? previous.paths : [...previous.paths, cwd],
       // 重新添加同一个目录 = 撤销「从侧栏移除」。
       hiddenProjects: previous.hiddenProjects.filter((hidden) => hidden !== key),
     }));
@@ -249,9 +254,45 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     }));
   }, [setPreferences]);
 
+  /**
+   * 删除项目：连对话历史一起处理（确认框里已经让用户选了归档还是永久删除）。
+   *
+   * 偏好里所有"同一个项目根"的痕迹都要清掉——只删历史却留下一个 0 会话的项目行，
+   * 又是一个"移除了还看得见"。也刻意**不**写 hiddenProjects：项目消失的原因应该是
+   * 数据没了，而不是被永久拉黑（拉黑表还得和归并根保持同源，容易再次分叉）。
+   */
+  const deleteProject = useCallback(async (project: SidebarProject, mode: ProjectDeleteMode) => {
+    const response = await fetch("/api/sessions/project", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: project.cwd, mode }),
+    });
+    if (!response.ok) throw new Error(`${response.status} ${await response.text().catch(() => "")}`.trim());
+    const payload = (await response.json()) as { deleted?: string[] };
+    setPreferences((previous) => {
+      const key = project.key;
+      const sameRoot = (path: string) => projectKey(projectRootOf(path)) !== key;
+      const projectNames = { ...previous.projectNames };
+      delete projectNames[key];
+      const expanded = { ...previous.expanded };
+      delete expanded[key];
+      return {
+        ...previous,
+        paths: previous.paths.filter(sameRoot),
+        projectNames,
+        expanded,
+        projectOrder: previous.projectOrder.filter((orderKey) => orderKey !== key),
+        hiddenProjects: previous.hiddenProjects.filter((hidden) => hidden !== key),
+      };
+    });
+    for (const sessionId of payload.deleted ?? []) onSessionDeleted?.(sessionId);
+    invalidateSessions();
+    void loadSessions(false, true);
+  }, [loadSessions, onSessionDeleted, setPreferences]);
+
   const newSession = useCallback((cwd: string) => {
     setSearchQuery("");
-    setExpanded(projectKey(cwd), true);
+    setExpanded(projectKey(projectRootOf(cwd)), true);
     onNewSession?.("", cwd);
   }, [onNewSession, setExpanded]);
 
@@ -262,7 +303,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const session = allSessions.find((item) => item.id === selectedSessionId);
     if (!session) return;
     revealedSessionRef.current = selectedSessionId;
-    setExpanded(projectKey(session.cwd), true);
+    setExpanded(projectKey(projectRootOf(session.cwd)), true);
   }, [selectedSessionId, allSessions, setExpanded]);
 
   const restoredRef = useRef(false);
@@ -310,7 +351,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       <ProjectGroup project={project} dragHandle={dragHandle} dragging={dragging} expanded={isExpanded(project.key)} active={project.key === activeProjectKey} duplicateName={duplicateNames.has(project.name)} onToggle={(expanded) => {
         if (searching) setSearchQuery("");
         setExpanded(project.key, expanded);
-      }} onNewSession={() => newSession(project.cwd)} onRename={(name) => renameProject(project, name)} onRemove={() => removeProject(project)}>
+      }} onNewSession={() => newSession(project.cwd)} onRename={(name) => renameProject(project, name)} onRemove={() => removeProject(project)} onDeleteProject={() => setDeletingProject(project)}>
         {project.sessions.length === 0 && <button className="sidebar-empty-project" onClick={() => newSession(project.cwd)}>{t("sidebar.startFirstSession")}<SidebarIcon name="plus" size={13} /></button>}
         {dateGroups.map((group) => {
           // 搜索、选中项所在组强制展开；其余按「今天/昨天默认开，其它默认收」。
@@ -403,6 +444,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           </button>
         )}
       </nav>
+      {deletingProject && (
+        <DeleteProjectDialog
+          project={deletingProject}
+          onCancel={() => setDeletingProject(null)}
+          onConfirm={async (mode) => {
+            await deleteProject(deletingProject, mode);
+            setDeletingProject(null);
+          }}
+        />
+      )}
     </div>
   );
 }

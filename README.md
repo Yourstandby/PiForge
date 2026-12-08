@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.7.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
 
 v0.13.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
@@ -70,6 +70,7 @@ The main agent writes code; sub-agents only read and research, each with an isol
 - **Sub-agents**: `spawn_agent` creates read-only researchers with their own context; results are tagged with whether test/build evidence exists, so unverified output is never presented as verified.
 - **Persistent fleet**: `herdr_*` tools manage long-lived agents, each with its own session and state.
 - **Orchestration**: parallel workers run in isolated Git worktrees and report back with their changed files. A worker gets **no shell unless the spawner passes `allowBash`** (a worktree is a working directory, not a sandbox), and `orchestrator_merge_back` / the host `orchestrator.merge` channel brings finished work home: `--no-ff`, automatic `merge --abort` on conflict, finished workers only.
+- **Collab workspace**: flip a session to "collab" and the right pane becomes a task flow — Director / Coder / UI / QA / Ops, each showing what it is actually doing — while the gate decides deliverability from facts (every sub-agent carries verification evidence, the board holds a deliverable, no open question, no agent still running). In collab mode the middle pane carries **conclusions only**: each turn shows its first paragraph and folds the rest, never folding tool failures or a turn that is still streaming. The left stream collapses one agent's consecutive calls into a single row (first tool, count, failures, elapsed) that expands to the full back-and-forth.
 - **Observability**: badges for running tools, tool-call statistics, and stream health hints (reconnect and handshake failures are reported separately). A stream that dies silently (no pending `agent_end`, 90 s without progress) is aborted and the message retried instead of blocking every later prompt; incremental events from an abandoned round are dropped for 3 s so they cannot splice into the new bubble.
 
 ### Extension ecosystem
@@ -77,7 +78,7 @@ The main agent writes code; sub-agents only read and research, each with an isol
 - **MCP**: two config levels — global `~/.pi/agent/mcp.json` and per-project `<cwd>/.pi/mcp.json` — with visual add/remove and resource browsing.
 - **Skills / Extensions / Plugins**: one UI for enabling, diagnostics and installation.
 - **Models and providers**: switch models at any time, auxiliary models for small chores, automatic routing, custom OpenAI-compatible providers.
-- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.7.0, and versions can be inspected and switched from the UI.
+- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to exactly 1.8.0, and versions can be inspected and switched from the UI.
 
 ---
 

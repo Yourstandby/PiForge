@@ -18,7 +18,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { addAllowedRoot } from "./allowed-roots.ts";
@@ -28,21 +28,61 @@ const run = promisify(execFile);
 
 /** 回传给父 agent 的补丁上限：再大就不该走工具结果，而是让它自己去看分支。 */
 const MAX_PATCH_CHARS = 8_000;
-const WORKTREE_ROOT = join(homedir(), ".pi", "orchestrator-worktrees");
+/**
+ * 子 Agent 工作树的根目录（默认 `~/.pi/orchestrator-worktrees`）。
+ *
+ * 为什么可覆盖：测试与并行进程会共用同一个根目录，一方回收/删除时另一方正在
+ * `git add -A`，「互踩」会表现成神必的 `index.lock: No such file or directory`。
+ * 让调用方（测试、隔离实例）能指到自己的临时目录，比在测试里加 sleep 靠谱。
+ */
+export const SUBAGENT_WORKTREE_ROOT_ENV = "PIFORGE_SUBAGENT_WORKTREE_ROOT";
+
+export function resolveWorktreeRoot(env: Record<string, string | undefined> = process.env): string {
+  const raw = env[SUBAGENT_WORKTREE_ROOT_ENV]?.trim();
+  if (raw && isAbsolute(raw)) return raw;
+  return join(homedir(), ".pi", "orchestrator-worktrees");
+}
 
 export type ChildIsolation = "worktree" | "shared";
 
 export interface ChildWorkspace {
   /** 子 Agent 真正的工作目录（worktree 或父 cwd）。 */
   cwd: string;
+  /** 父仓库目录：回收「复用的工作树」时要在它里面跑 `git worktree remove`。 */
+  sourceCwd: string;
   /** null = 没隔离。 */
   worktree: GitWorktreeResult | null;
+  /** 复用的既有 worktree 路径（续派场景）。有值时不需要 apply 任何补丁。 */
+  reusedFrom?: string;
   /** 写进报告的一行说明（隔离成功 / 为什么退回）。 */
   note: string;
 }
 
+/**
+ * 复用上一轮留下的 worktree（续派用）。
+ *
+ * 为什么值得做：每次 spawn 新建工作树 + 把上一轮的 diff 手工 apply 是两笔固定税，
+ * 而 apply 冲突是真实事故源（主 Agent 在父树里已有同名改动时必炸）。
+ * 续派直接落在同一棵树上，改动本来就还在。
+ */
+async function adoptWorktree(
+  reusePath: string,
+): Promise<{ ok: true; cwd: string; branch: string } | { ok: false; reason: string }> {
+  if (!existsSync(reusePath)) return { ok: false, reason: "路径不存在（可能已被回收）" };
+  if (!existsSync(join(reusePath, ".git"))) return { ok: false, reason: "不是 git worktree（缺 .git）" };
+  try {
+    const top = (await git(reusePath, ["rev-parse", "--show-toplevel"])).trim();
+    if (!top) return { ok: false, reason: "rev-parse 没返回顶层目录" };
+    const branch = (await git(reusePath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+    return { ok: true, cwd: reusePath, branch: branch || "(detached)" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: message.slice(0, 120) };
+  }
+}
+
 function worktreeTarget(id: string): string {
-  return join(WORKTREE_ROOT, "subagent-" + id.replace(/^subagent-/, "").slice(0, 12));
+  return join(resolveWorktreeRoot(), "subagent-" + id.replace(/^subagent-/, "").slice(0, 12));
 }
 
 /**
@@ -68,23 +108,58 @@ export async function openChildWorkspace(input: {
   cwd: string;
   id: string;
   isolate: ChildIsolation;
+  /** 续派：复用上一轮 `keepWorktree` 留下的工作树（路径来自上一轮回包）。 */
+  reusePath?: string;
+}): Promise<ChildWorkspace> {
+  if (input.reusePath) {
+    const adopted = await adoptWorktree(input.reusePath);
+    if (adopted.ok) {
+      addAllowedRoot(adopted.cwd);
+      return {
+        cwd: adopted.cwd,
+        sourceCwd: input.cwd,
+        worktree: null,
+        reusedFrom: adopted.cwd,
+        note:
+          "Isolation: reused git worktree (" +
+          adopted.branch +
+          ") at " +
+          adopted.cwd +
+          " — 上一轮的改动还在里面，不需要 apply 任何补丁。",
+      };
+    }
+    // 复用失败不静默：照常开一个新的工作区，并把原因写在 note 里。
+    const fallback = await openFreshWorkspace(input);
+    fallback.note += "（reuseWorktree 复用失败：" + adopted.reason + "，已重新隔离一个工作树）";
+    return fallback;
+  }
+  return openFreshWorkspace(input);
+}
+
+async function openFreshWorkspace(input: {
+  cwd: string;
+  id: string;
+  isolate: ChildIsolation;
 }): Promise<ChildWorkspace> {
   if (input.isolate === "shared") {
     return {
       cwd: input.cwd,
+      sourceCwd: input.cwd,
       worktree: null,
       note:
         "Isolation: shared working tree (parent cwd). Concurrent writes from sibling sub-agents can overwrite each other.",
     };
   }
   try {
-    mkdirSync(WORKTREE_ROOT, { recursive: true });
-    addAllowedRoot(WORKTREE_ROOT);
+    const worktreeRoot = resolveWorktreeRoot();
+    mkdirSync(worktreeRoot, { recursive: true });
+    addAllowedRoot(worktreeRoot);
     const worktree = await createGitWorktree({ sourceCwd: input.cwd, targetCwd: worktreeTarget(input.id) });
     addAllowedRoot(worktree.cwd);
     linkNodeModules(worktree.cwd, worktree.repoRoot);
     return {
       cwd: worktree.cwd,
+      sourceCwd: input.cwd,
       worktree,
       note:
         "Isolation: private git worktree (" +
@@ -95,6 +170,7 @@ export async function openChildWorkspace(input: {
     const message = error instanceof Error ? error.message : String(error);
     return {
       cwd: input.cwd,
+      sourceCwd: input.cwd,
       worktree: null,
       note:
         "Isolation: unavailable (" +
@@ -123,15 +199,35 @@ async function changedFiles(cwd: string): Promise<string[]> {
  * 顺序不能反 —— 先删工作树就再也拿不到改动了。取 patch 前 git add -A 是为了让
  * 新建文件也进 diff（否则父 agent 拿到一份「少了新文件」的补丁）。
  */
-export async function closeChildWorkspace(workspace: ChildWorkspace): Promise<string> {
+export async function closeChildWorkspace(
+  workspace: ChildWorkspace,
+  options: { keep?: boolean } = {},
+): Promise<string> {
   const worktree = workspace.worktree;
-  if (!worktree) return "";
+  const target = worktree?.cwd ?? workspace.reusedFrom ?? null;
+  if (!target) return "";
+  const branch = worktree?.branchName ?? "(reused)";
   let patch = "";
   try {
-    const files = await changedFiles(worktree.cwd);
+    const files = await changedFiles(target);
     if (files.length > 0) {
-      await git(worktree.cwd, ["add", "-A"]);
-      const diff = await git(worktree.cwd, ["diff", "--cached", "--no-color"]);
+      /**
+       * 先 add 再取 --cached：新文件也才能进 diff。但 add 可能因为索引锁/文件句柄
+       * （Windows 上并发扫描、杀软、另一个进程刚回收过这棵树）失败一次 ——
+       * 这时候**不能把整份补丁丢掉**：退回未暂存 diff，文件清单已经在上面的 header 里。
+       */
+      let diff = "";
+      let staged = true;
+      try {
+        await git(target, ["add", "-A"]);
+      } catch {
+        staged = false;
+      }
+      try {
+        diff = await git(target, ["diff", staged ? "--cached" : "--no-color", ...(staged ? [] : ["--unified=3"])]);
+      } catch {
+        diff = "";
+      }
       const header =
         "Files changed (" +
         files.length +
@@ -144,7 +240,7 @@ export async function closeChildWorkspace(workspace: ChildWorkspace): Promise<st
             "\n… (diff truncated at " +
             MAX_PATCH_CHARS +
             " chars; branch " +
-            worktree.branchName +
+            branch +
             " still exists)"
           : diff;
       patch = header + "\n\n" + body.trim();
@@ -152,8 +248,24 @@ export async function closeChildWorkspace(workspace: ChildWorkspace): Promise<st
   } catch (error) {
     patch = "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
   }
+  /**
+   * keep = 续派场景：diff 照收（主 Agent 要能看到干了什么），但目录留着，
+   * 下一轮 spawn 直接 `reuseWorktree: "<target>"` 接着改，省一次 checkout 和一次
+   * 可能冲突的 apply。回包里必须带路径，否则主 Agent 不知道这棵树上还有活。
+   */
+  if (options.keep) {
+    return (
+      (patch ? patch + "\n\n" : "") +
+      '[worktree kept at ' + target + ' — 续派用 reuseWorktree:"' + target + '" 接着改，不要 apply 上面的补丁]'
+    );
+  }
   try {
-    await removeGitWorktree(worktree, undefined, { removeBranch: false });
+    if (worktree) {
+      await removeGitWorktree(worktree, undefined, { removeBranch: false });
+    } else {
+      // 复用的工作树没有 GitWorktreeResult：在父仓库里直接摘掉它。
+      await git(workspace.sourceCwd, ["worktree", "remove", "--force", target]);
+    }
   } catch {
     // 回收失败不致命：目录留在 ~/.pi/orchestrator-worktrees 下，可人工清理。
   }

@@ -8,6 +8,9 @@ import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
+import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
+import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/prompt";
+import { writeAttachmentFile } from "@/lib/attachments/write";
 import { FILE_DRAG_MIME } from "@/lib/file-drag";
 import { getElectronApi } from "@/lib/electron-api";
 import { getRelativeFilePath } from "@/lib/file-paths";
@@ -36,6 +39,30 @@ const DUPLICATE_SUBMIT_MS = 800;
 interface FileSuggestion {
   path: string;
   isDir: boolean;
+}
+
+/**
+ * 输入框里已就位的文件附件。
+ *
+ * 图片不走这里：图片处理完立刻变成 `AttachedImage`（base64 进会话），
+ * 历史里由 content block 直接重放，从来不需要磁盘上的副本。
+ */
+interface PendingFileAttachment {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  /** inline-text：内容随提示词一起走；disk：发送时才写进 .pi/attachments。 */
+  medium: "inline-text" | "disk";
+  text?: string;
+  truncated?: boolean;
+  bytes?: Uint8Array;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 interface MentionToken {
@@ -192,6 +219,12 @@ export function Composer({
   const pendingImagesRef = useRef<PendingImage[]>([]);
   pendingImagesRef.current = pendingImages;
   const pendingSeq = useRef(0);
+  const [fileAttachments, setFileAttachments] = useState<PendingFileAttachment[]>([]);
+  /** 附件相关的失败/限额提示：**必须**说出来，静默丢附件最难查。 */
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
+  /** 正在写盘：写盘期间不许再提交，否则同一条消息会发两遍。 */
+  const [sending, setSending] = useState(false);
+  const fileSeq = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   // dragenter/leave fire for every child element; count them instead of
   // toggling so the highlight does not flicker.
@@ -418,47 +451,89 @@ export function Composer({
     [onValueChange, value],
   );
 
-  /** Resolve a dropped/pasted file to a project-relative reference path. */
-  const resolveRef = useCallback(
-    async (file: File): Promise<string> => {
-      const absolute = fileSystemPath(file);
-      if (absolute) return cwd ? getRelativeFilePath(absolute, cwd) : absolute;
-      // Browser fallback: <input type=file> exposes no path, so look the name up
-      // in the project index before settling for the bare filename.
-      if (cwd) {
-        try {
-          const res = await fetch(
-            `/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(file.name)}`,
+  /**
+   * 非图文件：能引用就引用，小文本内联，其余等发送时落盘。
+   *
+   * 以前这里会把拿不到路径的文件往 /api/file-index 里按文件名猜一条相对路径，
+   * 猜错时模型会理直气壮地读另一个同名文件。现在不猜了：工作区内才引用，
+   * 否则内联或落盘 —— 猜不中就是裸文件名，比"读错文件"更糟。
+   */
+  const addFileAttachments = useCallback(
+    async (picked: File[]) => {
+      setFileNotice(null);
+      const references: string[] = [];
+      const accepted: PendingFileAttachment[] = [];
+      for (const file of picked) {
+        const plan = resolveFilePlan({
+          name: file.name,
+          size: file.size,
+          mimeType: file.type,
+          absolutePath: fileSystemPath(file),
+          cwd: cwd ?? null,
+        });
+        if (plan.medium === "reference") {
+          references.push(plan.path);
+          continue;
+        }
+        if (plan.medium === "unusable") {
+          setFileNotice(
+            plan.reason === "too-large"
+              ? t("composer.attachmentTooLarge", { name: file.name })
+              : t("composer.attachmentNoWorkspace", { name: file.name }),
           );
-          if (res.ok) {
-            const data = (await res.json()) as { matches?: FileSuggestion[] };
-            const hit = data.matches?.find(
-              (match) => !match.isDir && (match.path === file.name || match.path.endsWith(`/${file.name}`)),
-            );
-            if (hit) return hit.path;
+          continue;
+        }
+        try {
+          if (plan.medium === "inline-text") {
+            const clamped = clampInlineText(await file.text());
+            accepted.push({
+              id: `file-${(fileSeq.current += 1)}`,
+              name: file.name,
+              size: file.size,
+              mimeType: file.type,
+              medium: "inline-text",
+              text: clamped.text,
+              truncated: clamped.truncated,
+            });
+            continue;
           }
-        } catch {
-          // Offline / not indexed: fall back to the filename.
+          accepted.push({
+            id: `file-${(fileSeq.current += 1)}`,
+            name: file.name,
+            size: file.size,
+            mimeType: file.type,
+            medium: "disk",
+            bytes: new Uint8Array(await file.arrayBuffer()),
+          });
+        } catch (error) {
+          setFileNotice(
+            t("composer.attachmentReadFailed", {
+              name: file.name,
+              reason: error instanceof Error ? error.message : String(error),
+            }),
+          );
         }
       }
-      return file.name;
+      if (references.length > 0) insertRefs(references);
+      if (accepted.length === 0) return;
+      const room = MAX_FILE_ATTACHMENTS - fileAttachments.length;
+      if (accepted.length > room) setFileNotice(t("composer.attachmentLimit", { count: MAX_FILE_ATTACHMENTS }));
+      if (room <= 0) return;
+      setFileAttachments((current) => [...current, ...accepted.slice(0, room)]);
     },
-    [cwd],
+    [cwd, fileAttachments.length, insertRefs, t],
   );
 
-  /** Images become attachments, anything else becomes `@path` references. */
+  /** Images become attachments; other files are planned by resolveFilePlan. */
   const handleFiles = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
       const imagesPicked = files.filter((file) => isImageFileLike(file.name, file.type));
       const others = files.filter((file) => !isImageFileLike(file.name, file.type));
       if (imagesPicked.length > 0) await addFiles(imagesPicked);
-      if (others.length > 0) {
-        const paths = await Promise.all(others.map(resolveRef));
-        insertRefs(paths);
-      }
+      if (others.length > 0) await addFileAttachments(others);
     },
-    [addFiles, resolveRef, insertRefs],
+    [addFiles, addFileAttachments],
   );
 
   // A drop outside the composer must never navigate the window to the file.
@@ -493,8 +568,17 @@ export function Composer({
     });
   }, []);
 
-  // 图片还在处理中就不能发：否则 Enter 会把这批图默默丢掉。
-  const canSend = (value.trim().length > 0 || images.length > 0) && !disabled && pendingImages.length === 0;
+  const removeFileAttachment = useCallback((id: string) => {
+    setFileAttachments((current) => current.filter((file) => file.id !== id));
+    setFileNotice(null);
+  }, []);
+
+  // 附件还在处理/落盘中就不能发：否则 Enter 会把这批附件默默丢掉。
+  const canSend =
+    (value.trim().length > 0 || images.length > 0 || fileAttachments.length > 0) &&
+    !disabled &&
+    pendingImages.length === 0 &&
+    !sending;
   const mentionOpen = mention !== null && suggestions.length > 0;
 
   const clearInput = () => {
@@ -505,6 +589,8 @@ export function Composer({
       for (const image of current) revokeAttachment(image);
       return [];
     });
+    setFileAttachments([]);
+    setFileNotice(null);
     setMention(null);
     setHistoryIndex(null);
     historyDraftRef.current = "";
@@ -513,25 +599,66 @@ export function Composer({
 
   // Enter: send when idle, steer when streaming. Alt+Enter: queue a follow-up
   // when streaming (plain send when idle, so the shortcut never traps input).
-  const submit = (mode: "send" | "steer" | "follow-up" = "send") => {
-    if (!canSend) return;
-    const text = value.trim();
+  /**
+   * 输入框里的文件附件 → 提示词里的那一段。
+   *
+   * 落盘推迟到这里：粘贴/拖入后没发送就不该在磁盘上留孤儿文件（协作侧同款教训）。
+   * 写盘失败逐条报原因、其余照发 —— 一个附件写不进去不该拦住整条消息。
+   */
+  const commitFileAttachments = useCallback(async (): Promise<string> => {
+    if (fileAttachments.length === 0) return "";
+    const inlineFiles = fileAttachments
+      .filter((file) => file.medium === "inline-text")
+      .map((file) => ({ name: file.name, text: file.text ?? "", truncated: file.truncated }));
+    const toWrite = fileAttachments.filter((file) => file.medium === "disk" && file.bytes);
+    const diskPaths: string[] = [];
+    if (toWrite.length > 0) {
+      if (!cwd) {
+        /* 没有工作区就没有落盘地：明说，别让附件悄无声息地消失。 */
+        setFileNotice(t("composer.attachmentNoWorkspace", { name: toWrite[0]!.name }));
+      } else {
+        setSending(true);
+        try {
+          for (const file of toWrite) {
+            const written = await writeAttachmentFile(cwd, file.name, file.bytes as Uint8Array, file.mimeType);
+            if (written.ok) diskPaths.push(written.path);
+            else
+              setFileNotice(
+                t("composer.attachmentWriteFailed", { name: file.name, reason: written.reason }),
+              );
+          }
+        } finally {
+          setSending(false);
+        }
+      }
+    }
+    return assembleAttachmentPrompt({ inlineFiles, diskPaths });
+  }, [cwd, fileAttachments, t]);
+
+  const submit = async (mode: "send" | "steer" | "follow-up" = "send") => {
+    if (!canSend || sending) return;
+    /* 先确认有人接这条消息：落盘是有副作用的，先写盘再发现无处可发就留下孤儿文件。 */
+    if (busy ? (mode === "follow-up" ? !onFollowUp : !onSteer) : !onSubmit) return;
+    const typed = value.trim();
     // A bare `/imagine` is an invitation to type a prompt, not a message.
-    if (/^\/imagine$/i.test(text)) {
+    if (/^\/imagine$/i.test(typed)) {
       onValueChange("/imagine ");
       focusCaretAtEnd();
       return;
     }
-    // 同一段话（含附件张数）800ms 内只发一次：重复的那次直接丢掉，
+    // 同一段话（含附件数量）800ms 内只发一次：重复的那次直接丢掉，
     // 绝不让界面出现两条同一秒的重复气泡。
-    const submitKey = `${text}\u0000${images.length}`;
+    const submitKey = `${typed}\u0000${images.length}\u0000${fileAttachments.length}`;
     const now = Date.now();
     if (lastSubmitRef.current.key === submitKey && now - lastSubmitRef.current.at < DUPLICATE_SUBMIT_MS) {
       return;
     }
     lastSubmitRef.current = { key: submitKey, at: now };
     const attached = images.length > 0 ? images : undefined;
-    if (text) rememberPrompt(text);
+    /* 历史只存人打的字：把内联进来的文件内容写进 ↑ 历史会淹掉真正的提问。 */
+    if (typed) rememberPrompt(typed);
+    const attachmentText = await commitFileAttachments();
+    const text = attachmentText ? (typed ? `${typed}\n\n${attachmentText}` : attachmentText) : typed;
     if (busy) {
       if (mode === "follow-up") {
         if (!onFollowUp) return;
@@ -725,6 +852,37 @@ export function Composer({
             </div>
           )}
         </div>
+      )}
+      {fileAttachments.length > 0 && (
+        <div className="mb-1 flex flex-wrap gap-1 px-1">
+          {fileAttachments.map((file) => (
+            <span
+              key={file.id}
+              title={`${file.name} · ${formatFileSize(file.size)}`}
+              className="flex max-w-[240px] items-center gap-1 rounded-md border border-black/[0.08] bg-[#F5F7FA] px-1.5 py-1 text-[11px] text-ink-soft"
+            >
+              <File size={12} strokeWidth={1.6} />
+              {/* 文件名可能很长：省略号截断，完整名字在 title 里。 */}
+              <span className="min-w-0 truncate">{file.name}</span>
+              <span className="shrink-0 text-ink-faint">{formatFileSize(file.size)}</span>
+              {file.medium === "inline-text" && <span className="shrink-0 text-accent-strong">inline</span>}
+              <button
+                type="button"
+                onClick={() => removeFileAttachment(file.id)}
+                aria-label={t("composer.removeFileAttachment", { name: file.name })}
+                title={t("composer.removeFileAttachment", { name: file.name })}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-faint transition-colors duration-150 hover:bg-black/[0.06] hover:text-ink"
+              >
+                <X size={10} strokeWidth={2.5} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {fileNotice && (
+        <p className="px-2 pb-1 text-[11px] leading-4 text-[#B4451F]" role="status">
+          {fileNotice}
+        </p>
       )}
       {queuedFollowUps.length > 0 && (
         <div className="mb-1 flex flex-col gap-1 px-1" aria-label={t("composer.followUps")}>

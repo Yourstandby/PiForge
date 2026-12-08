@@ -293,6 +293,30 @@ test("派活明细：assign 落盘后可原样读回，缺 seat/task 一律拒�
   }
 });
 
+test("附件：落盘后能原样读回，重放（Host 重启）不丢路径", () => {
+  const env = setup();
+  try {
+    const board = getCollabBoard("/tmp/agent", "session-attach");
+    const entry = board.post({
+      author: parent,
+      kind: "note",
+      text: "看看这张图",
+      attachments: [
+        { kind: "image", path: ".pi/attachments/a-image.jpg", name: "a.jpg", size: 1234 },
+        { kind: "file", path: ".pi/attachments/b.log", name: "b.log" },
+      ],
+    });
+    assert.equal(entry.attachments?.length, 2);
+    assert.equal(entry.attachments?.[0]?.path, ".pi/attachments/a-image.jpg");
+    /* 关键回归：parseLine 以前整段漏了 attachments，重启后模型拿到的记录里就没有路径。 */
+    resetCollabBoardsForTest();
+    const replayed = getCollabBoard("/tmp/agent", "session-attach").read({ since: 0 }).entries[0];
+    assert.deepEqual(replayed?.attachments, entry.attachments);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("assign 不合法时整条记录报错，不会烧掉 seq", () => {
   const env = setup();
   try {

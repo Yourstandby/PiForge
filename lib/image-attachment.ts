@@ -74,6 +74,20 @@ export const THUMB_EDGE = 160;
 /** 缩略图 JPEG 质量（这么小的图，0.75 看不出差别）。 */
 const THUMB_QUALITY = 0.75;
 
+/**
+ * 落盘用哪种图片格式。
+ *
+ * 为什么不是 jpeg / png：企业 DLP（数据防泄漏）常见策略是按**文件格式**拦截，
+ * 这两种是重点；被拦之后写出来的是密文（文件头 `%TSD-Header-###%`，不是 JPEG
+ * 的 `FF D8`），表现就是「图一直在盘上，但人和模型打开都是坏的」。
+ * WebP 不在多数策略的拦截清单里，体积也比 PNG 小，所以默认走它。
+ *
+ * 代价：老浏览器对 WebP 支持差；Electron 与主流浏览器都没问题。
+ */
+export const DISK_IMAGE_MIME = "image/webp";
+/** 同源字面量：给 WORKER_OPTIONS 用（它在常量区之前声明也读不到 DISK_IMAGE_MIME 的初始化顺序问题）。 */
+const DISK_IMAGE_MIME_LITERAL = "image/webp";
+
 /** worker 侧需要与主线程完全一致的口径，漏一个就会出现「贴图和发送不等价」。 */
 const WORKER_OPTIONS: ImageWorkerOptions = {
   maxEdge: MAX_IMAGE_EDGE,
@@ -82,6 +96,7 @@ const WORKER_OPTIONS: ImageWorkerOptions = {
   thumbEdge: THUMB_EDGE,
   thumbQuality: THUMB_QUALITY,
   jpegQuality: JPEG_QUALITY,
+  diskMime: DISK_IMAGE_MIME_LITERAL,
 };
 
 /** 这些格式重编码会丢东西（GIF 动画、SVG 矢量），一律原样发送。 */
@@ -275,6 +290,23 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
   return processImageOnMainThread(file);
 }
 
+/**
+ * 只编码成「发给模型的那份」，不造任何 object URL。
+ *
+ * 派发（黑板附件 → prompt 的 images 字段）用这条：`processImageFile`
+ * 会额外给两张 object URL 供 UI 预览，派发侧没有人来 revoke，贴几十张图
+ * 就等于把整批位图焊在内存里。
+ */
+export async function encodeImageForModel(file: File): Promise<{ data: string; mimeType: string }> {
+  const offThread = await processImageOffThread(file, WORKER_OPTIONS).catch(() => null);
+  if (offThread) return { data: offThread.data, mimeType: offThread.mimeType };
+  const processed = await processImageOnMainThread(file);
+  /* 主线程回落版为 UI 造了两条 URL，这里顺手释放。 */
+  URL.revokeObjectURL(processed.previewUrl);
+  if (processed.originalUrl !== processed.previewUrl) URL.revokeObjectURL(processed.originalUrl);
+  return { data: processed.data, mimeType: processed.mimeType };
+}
+
 export async function processImageOnMainThread(file: File): Promise<ProcessedImage> {
   const originalBytes = file.size;
 
@@ -313,7 +345,8 @@ export async function processImageOnMainThread(file: File): Promise<ProcessedIma
         // 画到目标尺寸，肉眼一致，却省掉整条重复解码。
         const source = original;
         const alpha = hasTransparency(source.draw);
-        const mimeType = alpha ? "image/png" : "image/jpeg";
+        /* 统一 WebP：DLP 按格式拦截的是 jpeg/png，被拦后落盘就是密文。 */
+        const mimeType = DISK_IMAGE_MIME;
         const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
         if (canvas) {
           canvas.width = target.width;

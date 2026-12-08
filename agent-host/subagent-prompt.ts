@@ -27,6 +27,8 @@ export const FINAL_REPLY_CONTRACT = [
   '  "status": "success | failed | need_help",',
   '  "conclusion": "one sentence: what is true now",',
   '  "key_changes": ["file:line — what changed and why", "..."],',
+  '  "evidence": ["path:line, or a command + the exact output line that supports the conclusion", "..."],',
+  '  "ruled_out": ["path/approach tried — why it was rejected; [] when nothing was ruled out"],',
   '  "patch": "a git diff that applies cleanly with `git apply`, or empty string when nothing changed",',
   '  "error_trace": "trimmed stderr/stack when status is failed or need_help, else null",',
   '  "next_steps": "what the parent should do next, or null"',
@@ -61,11 +63,24 @@ export const PATCH_CONTRACT = [
   "  what is missing. Do not guess, do not fabricate a diff.",
 ].join("\n");
 
-/** 证据要求：没验证就别声称成功。 */
+/**
+ * 证据要求：没验证就别声称成功。
+ *
+ * `evidence` 与 `ruled_out` 是给**父 Agent 修错用的**，不是给人看的。
+ * 父拿不到子 Agent 的思维链（子会话独立、退出即销毁），所以报告必须自带
+ * 「可复现的依据 + 被否方向」——否则结论错了只能整段重派，退回盲猜。
+ * 因此要求写成「可复现」而不是「说明如何验证」：散文式「测试通过」父复核不了。
+ */
 export const EVIDENCE_CONTRACT = [
-  "## Evidence",
-  "State how you verified the change (command + result). If you did not verify it, say so —",
-  "`status: \"success\"` with no verification is treated as unverified by the dispatcher.",
+  "## Evidence the parent can act on",
+  "Your thinking chain is NOT visible to the parent — only this report is. It must therefore carry",
+  "enough to fix a wrong conclusion without re-running you:",
+  "- `evidence`: one line per fact you rely on, each with a locator (`path:line`) or the exact",
+  "  command output line. \"tests pass\" alone is NOT evidence; \"npm test — 12 passing\" is.",
+  "- `ruled_out`: approaches you tried and abandoned, plus why. Write `[]` if none.",
+  "- `key_changes`: what actually changed, `path:line — what and why`. Empty means nothing changed.",
+  "If you did not verify the change, say so — `status: \"success\"` with no verification is treated",
+  "as unverified by the dispatcher. Do not fabricate locators to fill these fields.",
 ].join("\n");
 
 /**
