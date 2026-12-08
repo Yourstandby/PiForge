@@ -62,8 +62,9 @@ test("a 4 MB coloured log stays linear", () => {
   const spans = parseAnsi(log);
   const took = performance.now() - started;
   assert.ok(spans.length > 10000, `spans: ${spans.length}`);
-  // 250 ms was the regex version on the same machine; keep a wide guard so the
-  // test is not flaky on slower CI runners.
-  assert.ok(took < 2000, `parseAnsi took ${took.toFixed(0)} ms`);
+  // 250 ms was the regex version and 165 ms the first linear scan on this
+  // machine, ~60 ms now. Keep a wide guard so the test is not flaky on slower
+  // CI runners, but tight enough to catch a return of the allocating paths.
+  assert.ok(took < 600, `parseAnsi took ${took.toFixed(0)} ms`);
 });
 
