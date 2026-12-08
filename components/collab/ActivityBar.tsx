@@ -89,10 +89,16 @@ export type ActivityHandoff = {
 export function ActivityBar({
   agents,
   handoff,
+  queued = 0,
   onStop,
   stopping,
   onFocusAgent,
 }: {
+  /**
+   * Host 侧排队条数（follow-up queue）。有它才能回答「我刚发的那几条去哪了」——
+   * 派活成功但主 Agent 还在跑时，消息并不会消失，它排在 Host 的队列里。
+   */
+  queued?: number;
   /** 刚派出去、还没有可见活动的那一段：先给一句「已交给 X」。 */
   handoff?: ActivityHandoff | null;
   agents: readonly ActivityAgent[];
@@ -122,6 +128,7 @@ export function ActivityBar({
           {t("collab.activity.handoff", { name: pendingHandoff.name })}
         </span>
         <span className="activity-task">{pendingHandoff.note}</span>
+        {queued > 0 && <span className="activity-queued">{t("collab.activity.queued", { count: String(queued) })}</span>}
         <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.handoffHint")}>
           {formatElapsed(pendingHandoff.waitedMs)}
         </span>
@@ -182,6 +189,8 @@ export function ActivityBar({
             {t("collab.activity.more", { count: String(hidden) })}
           </li>
         )}
+        {/* 排队归 Host，不归浏览器内存：刷新/多窗口都读同一条队列，所以这里只显示不本地计数。 */}
+        {queued > 0 && <li className="activity-more">{t("collab.activity.queued", { count: String(queued) })}</li>}
       </ul>
     </div>
   );

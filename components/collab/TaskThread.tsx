@@ -393,6 +393,7 @@ export function TaskThread({
   avatars,
   activeAgents,
   handoff,
+  queued,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
@@ -453,6 +454,8 @@ export function TaskThread({
   activeAgents?: readonly ActivityAgent[];
   /** 刚发出、主 Agent 还没产出可见活动的那一段：状态条先给一句「已交给 X」。 */
   handoff?: ActivityHandoff | null;
+  /** Host 侧排队条数（follow-up queue）：消息没丢，它排在主 Agent 这一轮之后。 */
+  queued?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
@@ -968,6 +971,7 @@ export function TaskThread({
       <ActivityBar
         agents={activeAgents ?? []}
         handoff={handoff ?? null}
+        queued={queued ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />
@@ -1179,7 +1183,14 @@ export function TaskThread({
               </span>
             )}
             <span className="composer-hint">{t("collab.composer.hint")}</span>
-            {/* Agent 在跑时发送按钮变成「插入引导」：不阻塞输入，人说话走 steer 而不是排一队。 */}
+            {/*
+              有 Agent 在跑时按钮是「派活」，不是「插入引导」。
+
+              以前变「插入引导」（steer）等于暗示：这条会挤进正在跑的那一轮。
+              但人真正的诉求常常是「再派一件」，而且 steer 与排队是两种完全不同的
+              语义 —— 一个插进当前轮，一个等本轮结束。按钮必须说清是哪一种，
+              否则人只能靠试。忙碌本身由输入框上方的 ActivityBar 负责，不靠锁按钮。
+            */}
             <button
               type="submit"
               className="btn-send"
@@ -1189,7 +1200,7 @@ export function TaskThread({
               {posting
                 ? t("collab.composer.sending")
                 : activeAgents && activeAgents.length > 0
-                  ? t("collab.composer.steer")
+                  ? t("collab.composer.dispatch")
                   : t("collab.composer.send")}
             </button>
           </div>

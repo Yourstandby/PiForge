@@ -1101,3 +1101,9 @@
 /* 抽屉里的头像按钮原本靠 z-index:2 压住立绘 img；有了上面的 isolate，
    这层 2 只在按钮自己的框里，不会再把整张立绘顶到面板之上。 */
 .pf-collab.pf-collab .dr-av-btn { z-index: 2; }
+
+/* 排队条数：和「在跑」同一行，但颜色压一档 —— 它是等待，不是活动。 */
+.pf-collab.pf-collab .activity-queued {
+  flex: none; font: 9px/1 "JetBrains Mono", monospace; color: #6B7280;
+  padding: 1px 4px; border-radius: 4px; background: var(--sunken);
+}

@@ -768,6 +768,7 @@ function SurfaceLive({
             avatars={avatarsById}
             activeAgents={activeAgents}
             handoff={handoff}
+            queued={dispatchState.queued ?? 0}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}
