@@ -954,3 +954,66 @@
 .pf-collab.pf-collab .bus > .gate-slot { order: 1; }
 .pf-collab.pf-collab .bus > .slot { order: 0; }
 
+
+/* 3) 在干活的节点：沿卡片轮廓绕一圈流光（不是呼吸、不是闪烁）。
+      上一版这里是一圈不断呼吸的大光晕，被人一眼看成"卡住了"，已回退（f9ce66b）。
+      这次换成长相明确的三条约束：
+        · 光只走描边：用 conic-gradient 打在 1px 的 padding-box 遮罩上，
+          卡片本体背景与文字对比度一点不变，暗色主题也照原样；
+        · 只动一个 @property 角度：合成器能做的事，不回主线程重排；
+        · 忙起来就退让：超过 4 张卡同时干活（.bus[data-busy="many"]）只剩静态色环，
+          整块板子同时跑马灯反而看不出谁在动。 */
+@property --pf-orbit {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes pf-node-orbit {
+  to { --pf-orbit: 360deg; }
+}
+.pf-collab.pf-collab .node[data-status="working"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--pf-orbit),
+    transparent 0deg,
+    #4F46E5 40deg,
+    #06B6D4 90deg,
+    #22C55E 150deg,
+    #F59E0B 210deg,
+    #4F46E5 270deg,
+    transparent 320deg
+  );
+  /* 两段遮罩做异或：只留最外 1px 的环，卡片内部完全不吃这层渐变。 */
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: .9;
+  animation: pf-node-orbit 3.6s linear infinite;
+}
+/* 忙时退让：只剩一圈固定的品牌色，不再转。 */
+.pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="working"]::after {
+  animation: none;
+  background: linear-gradient(#4F46E5, #06B6D4);
+  opacity: .55;
+}
+/* 选中态优先：选中环已经说明"在看这一张"，再叠一圈流光会打架。 */
+.pf-collab.pf-collab .node[data-selected="true"][data-status="working"]::after { opacity: .35; }
+/* 无障碍与降级：人关掉动效就只留静态环，绝不留一个永远在转的圈。 */
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .node[data-status="working"]::after {
+    animation: none;
+    background: linear-gradient(#4F46E5, #06B6D4);
+    opacity: .55;
+  }
+}
+.pf-collab.pf-collab .app[data-motion="off"] .node[data-status="working"]::after {
+  animation: none;
+  background: linear-gradient(#4F46E5, #06B6D4);
+  opacity: .55;
+}

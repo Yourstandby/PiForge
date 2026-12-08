@@ -134,6 +134,8 @@ function NodeCard({
       data-variant={isDir ? "director" : "worker"}
       data-pending="false"
       data-selected={selected ? "true" : "false"}
+      /* 状态写进属性，让 CSS 自己认「在干活」—— 从 DOM 反推状态必然落后一帧。 */
+      data-status={agent.status}
       data-node={agent.id}
       onClick={() => onSelect(agent.id)}
       onMouseEnter={() => onHover(agent.id)}
@@ -603,7 +605,9 @@ export function CollabBoard({
           </div>
 
           {(roots.length > 0 || pending.length > 0) && (
-            <div className="bus">
+            /* busy 档位交给 CSS：同时干活的卡一多，流光就该退成静态色环，
+               否则整块板子变成跑马灯，反而看不出谁在动。 */
+            <div className="bus" data-busy={shown.filter((agent) => agent.status === "working").length >= 4 ? "many" : "few"}>
               {roots.map(renderNode)}
               {pending.map((item) => (
                 <div key={item.id} className="slot">
