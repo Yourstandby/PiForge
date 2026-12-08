@@ -19,7 +19,6 @@ export function ToolGroup({
   renderItem: (item: CollabStreamItem) => ReactNode;
 }) {
   const failed = items.filter((item) => item.tone === "fail").length;
-  const last = items[items.length - 1]!;
   /**
    * 出错的组默认展开：折叠的前提是"这条链一切正常、不需要你看"。
    * 一组里有失败还折着，人就永远不知道自己刚被跳过了什么 —— 这是唯一值得主动打断的地方。
@@ -54,8 +53,9 @@ export function ToolGroup({
         <span className="tool-glyph msg-tools-glyph" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
-        <span className="tool-name">{items.length} 个工具调用</span>
-        <span className="tool-args">{last.text}</span>
+        {/* 折叠行先说「这一轮从哪开始」：首条工具名，再跟条数（设计稿：两行里第一行认事）。 */}
+        <span className="tool-name">{items[0]?.text ?? "工具"}</span>
+        <span className="tool-args">{items.length} 条</span>
         {failed > 0 && (
           <span className="tool-res" data-ok="false">
             {failed} 失败

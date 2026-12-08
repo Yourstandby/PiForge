@@ -117,16 +117,8 @@ export function AgentMentionPicker({
 }
 
 
-/**
- * 提交前把 `@名字` 已经被删掉的提及剔掉。
- *
- * 人把正文里的 `@小王` 删了，界面上看不出还挂着一条收件人；如果照发，
- * 板上的 refs 里就会出现一条「谁都没提到的指派」——事实与人以为的不一致，
- * 而且没人能从这个界面里发现。所以以正文为唯一真相：名字还在，提及才在。
+/*
+ * 「正文是唯一真相」的剪裁同属纯函数，住在 lib/collab/mention.ts 里，这里只转出：
+ * 组件层再留一份副本，node --test 就测不到提交前那一步了。
  */
-export function aliveMentions(
-  text: string,
-  mentions: readonly AgentMention[],
-): AgentMention[] {
-  return mentions.filter((mention) => text.includes("@" + mention.name));
-}
+export { aliveMentions } from "@/lib/collab/mention";

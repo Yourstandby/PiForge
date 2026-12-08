@@ -95,6 +95,20 @@ export function dedupeMentionCandidates<T extends MentionCandidate>(rows: readon
   return out;
 }
 
+/**
+ * 提交前把 `@名字` 已经被删掉的提及剔掉。
+ *
+ * 人把正文里的 `@小王` 删了，界面上看不出还挂着一条收件人；如果照发，
+ * 板上的 refs 里就会出现一条「谁都没提到的指派」——事实与人以为的不一致，
+ * 而且没人能从这个界面里发现。所以以正文为唯一真相：名字还在，提及才在。
+ */
+export function aliveMentions(
+  text: string,
+  mentions: readonly AgentMention[],
+): AgentMention[] {
+  return mentions.filter((mention) => text.includes("@" + mention.name));
+}
+
 /** 键盘导航：返回下一个高亮下标（循环）。 */
 export function moveMentionCursor(current: number, delta: number, length: number): number {
   if (length <= 0) return 0;

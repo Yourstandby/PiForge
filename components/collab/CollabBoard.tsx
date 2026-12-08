@@ -296,6 +296,10 @@ function GateCard({
    * 上一版无条件印「已放行 10% 灰度 · Ops 接管」：Gate 刚打开、黑板上一份交付物都
    * 没有的时候，卡片照样宣称已放行，下面还挂着 "0 追踪 · 0 handoffs" —— 说的和做的
    * 是两件事。现在只有真的放行过（onRelease 记下来的）才这么说，否则如实报计数。
+   *
+   * 同理，放行按钮不能写死 disabled：上一版钉死成 disabled，onRelease 永远不触发，
+   * gateReleased 于是恒为 false —— 文案说「条件已满足 — 放行即交接」，那颗按钮却
+   * 点不动，等于把人请到一个没有门的门口。只有按过之后才该锁住。
    */
   const note =
     tone === "blocked"
@@ -334,7 +338,7 @@ function GateCard({
                 {t("collab.gate.unblock")}
               </button>
             ) : (
-              <button type="button" className="gate-go" onClick={onRelease} disabled>
+              <button type="button" className="gate-go" onClick={onRelease} disabled={Boolean(released)}>
                 {t("collab.gate.release")}
               </button>
             )}

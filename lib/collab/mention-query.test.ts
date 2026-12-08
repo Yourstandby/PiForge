@@ -8,6 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  aliveMentions,
   dedupeMentionCandidates,
   filterMentionCandidates,
   mentionQueryAt,
@@ -79,4 +80,21 @@ test("键盘循环：末尾继续往下回到首项，首项往上回到末尾",
   assert.equal(moveMentionCursor(2, 1, 3), 0);
   assert.equal(moveMentionCursor(0, -1, 3), 2);
   assert.equal(moveMentionCursor(0, 1, 0), 0);
+});
+
+test("正文里删掉 @名字 的人，提交前就不该再算收件人", () => {
+  const rows = [
+    { id: "seat:coder", name: "Coder" },
+    { id: "seat:ui", name: "UI" },
+  ];
+  const kept = aliveMentions("@Coder 顺手改一下", rows);
+  assert.deepEqual(kept.map((row) => row.id), ["seat:coder"]);
+});
+
+test("正文里一个 @ 都没有：一条提及都不发（否则板上多出没人提到的 assign）", () => {
+  assert.deepEqual(aliveMentions("这条忘了删 chip", [{ id: "seat:coder", name: "Coder" }]), []);
+});
+
+test("正文里只剩名字没有 @ 也不算：认定的是 @名字 这段字，不是名字出现过", () => {
+  assert.deepEqual(aliveMentions("Coder 做完了吗", [{ id: "seat:coder", name: "Coder" }]), []);
 });

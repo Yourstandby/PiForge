@@ -42,7 +42,7 @@ import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
-import { AgentMentionPicker, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
+import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import { ActivityBar, type ActivityAgent } from "./ActivityBar";
@@ -725,9 +725,19 @@ export function TaskThread({
     /* 只有附件没文字也算一条：人就贴了张图，不该被判成空消息。 */
     if ((!value && attachments.length === 0) || posting || attaching || committing) return;
     const pending = attachments;
+    /*
+     * 只发「正文里还留着 `@名字`」的那几条。
+     *
+     * 两个人人会撞上的场景：选完人又把正文里的 `@Coder` 删掉；或者上一条发给 Coder，
+     * 这一条忘了删 chip。照原样发上去，refs 里就多一条谁都没提到的 assign —— 界面上
+     * 完全看不出来，收件人却已经被指派了。所以提交时以正文为唯一真相。
+     */
+    const live = aliveMentions(value, mentions);
     if (pending.length === 0) {
-      onPost(value, kind, undefined, mentions);
+      onPost(value, kind, undefined, live);
       setText("");
+      /* 提及跟着正文一起清：留着的话，下一条没 @ 的消息会继续带着上一条的收件人。 */
+      setMentions([]);
       focusLatest();
       return;
     }
@@ -753,13 +763,17 @@ export function TaskThread({
           setAttachError(failures.join("；"));
           if (saved.length === 0) return;
         }
-        onPost(value, kind, saved.length > 0 ? saved : undefined, mentions);
+        onPost(value, kind, saved.length > 0 ? saved : undefined, live);
         /* 只清掉已经写盘的那几条，没写进去的留在框里等人重试。 */
         const savedNames = new Set(saved.map((row) => row.path));
         setAttachments((current) =>
           failures.length === 0 ? [] : current.filter((row) => !savedNames.has(row.name)),
         );
-        if (failures.length === 0) setText("");
+        /* 正文留着（因为有附件没写进去）时，提及也得留着 —— 它们还属于那段字。 */
+        if (failures.length === 0) {
+          setText("");
+          setMentions([]);
+        }
         focusLatest();
       } finally {
         setCommitting(false);
