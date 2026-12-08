@@ -20,6 +20,7 @@ import {
   type CollabTask,
   type CollabView,
   type GateConditionId,
+  flowOf,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
@@ -517,6 +518,8 @@ export function CollabBoard({
         className="slot"
         data-hot={hovered === agent.id ? "true" : "false"}
         data-state={agent.status}
+        /* 派活（down·绿）或收工返还（up·蓝）：一次性播一颗沿轨道过线的点。 */
+        data-flow={flowOf(agent, now) ?? "none"}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {

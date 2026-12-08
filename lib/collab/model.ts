@@ -1296,3 +1296,36 @@ export function buildView(input: CollabViewInput): CollabView {
     },
   };
 }
+
+/** 一次「信息过线」的判定窗口：这段时间内发生的入场/收工才播一次传送点。 */
+export const FLOW_WINDOW_MS = 1_500;
+
+/**
+ * 这条线上该不该跑一颗传送点，以及往哪个方向跑。
+ *
+ * 派活 = 主 Agent 往下发（绿），收工 = 子 Agent 往回交（蓝）。判据只用视图里
+ * 已有的时间戳，不引入第二个开关（多一个开关就多一处会和真相打架的地方）：
+ *   - down：刚入场或刚开始动（startedAt / lastActiveAt 落在窗口内）且还没进终态；
+ *   - up：刚进终态（endedAt 落在窗口内）—— 收工返还信息。
+ * 占位席位既没入场也没收工，永远不播：那是空位，不是 Agent。
+ *
+ * 放在模型层而不是组件里：这条判定的两种错法都很糟（常亮 = 整块板子永远在闪，
+ * 永不触发 = 看不出派的活有没有人接），必须能被 node:test 直接钉住。
+ */
+export function flowOf(
+  agent: {
+    placeholder?: boolean;
+    state: "active" | "archived";
+    startedAt: number;
+    endedAt: number | null;
+    lastActiveAt: number;
+  },
+  now: number,
+): "down" | "up" | null {
+  if (agent.placeholder) return null;
+  if (agent.endedAt !== null && agent.endedAt > 0 && now - agent.endedAt <= FLOW_WINDOW_MS) return "up";
+  if (agent.state !== "active") return null;
+  const born = agent.startedAt > 0 && now - agent.startedAt <= FLOW_WINDOW_MS;
+  const kicked = agent.lastActiveAt > 0 && now - agent.lastActiveAt <= FLOW_WINDOW_MS;
+  return born || kicked ? "down" : null;
+}

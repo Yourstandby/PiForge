@@ -1017,3 +1017,63 @@
   background: linear-gradient(#4F46E5, #06B6D4);
   opacity: .55;
 }
+
+/* 4) 信息过线：派活往下发（绿），收工往回交（蓝）。
+      一次一颗点，沿 .slot 左侧那段现有的连接线（::before 的 30px 横线）走完就消失。
+      三条约束：
+        · 只动 transform/opacity，一次性 —— 不挂常驻合成层，也不循环；
+        · 颜色按方向分：down 用 ok 绿、up 用 info 蓝，与 gate 的语义色同一套；
+        · prefers-reduced-motion / data-motion="off" 时不跑位移动画，只让 tick 亮一下。 */
+@keyframes pf-flow-down {
+  0% { transform: translateX(-32px) scale(0.6); opacity: 0; }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { transform: translateX(-6px) scale(1); opacity: 0; }
+}
+@keyframes pf-flow-up {
+  0% { transform: translateX(-6px) scale(0.6); opacity: 0; }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { transform: translateX(-32px) scale(1); opacity: 0; }
+}
+/* 点画在 tick 上（连接线终点那个小圆）：它是唯一同时属于"这条线"和"这个节点"的元素。 */
+.pf-collab.pf-collab .tick::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+/* 只有正在过线的那一瞬间才渲染点，其余时间零成本。 */
+.pf-collab.pf-collab .slot[data-flow="down"] .tick::after {
+  background: var(--ok-ink, #15803D);
+  box-shadow: 0 0 6px 1px rgba(21, 128, 61, .55);
+  animation: pf-flow-down 900ms cubic-bezier(0.4, 0, 0.2, 1) 1;
+}
+.pf-collab.pf-collab .slot[data-flow="up"] .tick::after {
+  background: var(--info-ink, #1B44A8);
+  box-shadow: 0 0 6px 1px rgba(27, 68, 168, .5);
+  animation: pf-flow-up 900ms cubic-bezier(0.4, 0, 0.2, 1) 1;
+}
+/* 过线的同时把连接线也点亮 —— 一颗孤零零的点看不出"从哪来、到哪去"。 */
+.pf-collab.pf-collab .slot[data-flow="down"]::before { background: var(--ok-ink, #15803D); opacity: .85; }
+.pf-collab.pf-collab .slot[data-flow="up"]::before { background: var(--info-ink, #1B44A8); opacity: .85; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .slot[data-flow="down"] .tick::after,
+  .pf-collab.pf-collab .slot[data-flow="up"] .tick::after {
+    animation: none;
+    opacity: .9;
+    transform: translateX(-6px);
+  }
+}
+.pf-collab.pf-collab .app[data-motion="off"] .slot[data-flow] .tick::after {
+  animation: none;
+  opacity: .9;
+  transform: translateX(-6px);
+}
+.pf-collab.pf-collab .app[data-motion="off"] .slot[data-flow]::before { background: var(--rail); opacity: var(--tap-o); }
