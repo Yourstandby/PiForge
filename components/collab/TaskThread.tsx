@@ -1188,7 +1188,7 @@ export function TaskThread({
                 )}
               </span>
             )}
-            {!postError && !notice && <span className="composer-hint">{t("collab.composer.hint")}</span>}
+
             {/*
               有 Agent 在跑时按钮是「派活」，不是「插入引导」。
 
