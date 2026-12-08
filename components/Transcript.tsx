@@ -2263,17 +2263,14 @@ function AssistantBlocks({
           />
         ))}
 
-      {interimText.map((block, index) =>
-        block.kind === "text" ? (
-          <ReactMarkdown
-            key={`interim-${index}`}
-            {...MARKDOWN_PLUGINS}
-            components={markdownComponents}
-          >
-            {normalizeMarkdownSource(block.text)}
-          </ReactMarkdown>
-        ) : null,
-      )}
+      {/* 中间叙述（推导过程）：说明「为什么这么判断」，不是噪音，但也不该和最终回复
+          等权重。以前它整段铺在正文里，一段命令之后冒出七八行，读起来像自问自答。
+          现在收成一行「N 段推导」，默认收起 —— 想核对判断依据时点开就是全文。 */}
+      <InterimNarration
+        blocks={interimText}
+        components={markdownComponents}
+        stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
+      />
 
       {finalTextIndex >= 0 && blocks[finalTextIndex].kind === "text" && (
         <div className="mt-2">
@@ -2326,6 +2323,67 @@ const LAZY_HYDRATE_DELAY_MS = 80;
  * - 重新靠近：滚动停 80ms 后再水合（拖拽期间不逐帧挂载）。
  * `pin`（正在流式输出的那一轮）永不卸载。
  */
+/**
+ * 中间叙述：一轮里「最终回复」之前的那些文字段。
+ *
+ * 它证明的是「我为什么这么判断」（先查了什么、发现了什么、因此改口），删掉它人只剩
+ * 结论；可它整段铺开时，一段命令后面冒出七八行，读起来像在自问自答。
+ *
+ * 折中：收成一行「N 段推导」，默认收起，点开才是全文。读屏与 Ctrl+F 用展开后的内容，
+ * 收起时只给一行摘要 —— 折叠的是视觉高度，不是信息本身的可达性。
+ */
+function InterimNarration({
+  blocks,
+  components,
+  stateKey,
+}: {
+  blocks: readonly TurnBlock[];
+  components: Components;
+  stateKey?: string;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? false);
+  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
+  const segments = blocks.filter(
+    (block): block is Extract<TurnBlock, { kind: "text" }> => block.kind === "text",
+  );
+  useEffect(() => {
+    if (!userToggledRef.current) writeStickyOpen(stateKey, open);
+  }, [open, stateKey]);
+  if (segments.length === 0) return null;
+  return (
+    <div className="interim-narration">
+      <button
+        type="button"
+        className="interim-toggle"
+        onClick={() => {
+          userToggledRef.current = true;
+          setOpen((value) => !value);
+        }}
+        aria-expanded={open}
+      >
+        <span className="interim-glyph" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        {t("transcript.interim", { count: String(segments.length) })}
+      </button>
+      {open && (
+        <div className="interim-body">
+          {segments.map((block, index) => (
+            <ReactMarkdown
+              key={`interim-${index}`}
+              {...MARKDOWN_PLUGINS}
+              components={components}
+            >
+              {normalizeMarkdownSource(block.text)}
+            </ReactMarkdown>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 折叠阈值：正文里「第一段」之外的字符数超过这个值才值得折。
  * 低于它的回答（一句话汇报、短结论）折了反而多一次点击。
