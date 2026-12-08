@@ -23,7 +23,7 @@ import { useI18n } from "../I18nProvider";
  */
 export interface TriageSignal {
   /** 机器码：决定图标与文案，也是测试的断言点。 */
-  code: "stalled" | "unverified";
+  code: "stalled" | "unverified" | "open-question";
   count: number;
   /** 明细（文件名 / 交付标题），一行截断显示。 */
   detail?: string;
@@ -121,7 +121,9 @@ export function TriageBar({
             <span className="triage-label">
               {signal.code === "stalled"
                 ? t("collab.triage.stalled")
-                : t("collab.triage.unverified")}
+                : signal.code === "unverified"
+                  ? t("collab.triage.unverified")
+                  : t("collab.decision.title")}
             </span>
             <span className="triage-count">{signal.count}</span>
             {signal.detail && (

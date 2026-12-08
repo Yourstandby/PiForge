@@ -265,7 +265,12 @@ export interface CollabStats {
  * 其余（子 Agent 在跑、提问没答）已经有各自的卡片，不在这里重复。
  */
 export interface CollabTriageSignal {
-  code: "stalled" | "unverified";
+  /**
+   * open-question：还挂在板上的提问（没有配套 answer）。
+   * 归到模型层而不是组件里算 —— TaskThread 原来用文本比对判「这条问句还没答」，
+   * 和 TriageBar 说的不是同一件事，于是条上挂着「等你回话」而卡片里已经没了。
+   */
+  code: "stalled" | "unverified" | "open-question";
   count: number;
   detail?: string;
 }
@@ -713,6 +718,20 @@ export function triageSignals(entries: readonly BoardEntry[], now: number): Coll
       detail: files.slice(0, 3).join(", ") + (files.length > 3 ? " +" + (files.length - 3) : "") +
         " ← " + holders.slice(0, 3).join("、"),
     });
+  }
+  /* 未决提问：一条 answer 只抵消一条 question，按时间顺序配对。 */
+  let open = 0;
+  let lastQuestion = "";
+  for (const entry of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if (entry.kind === "question") {
+      open += 1;
+      lastQuestion = (entry.summary?.trim() || entry.text.trim()).slice(0, 40);
+    } else if (entry.kind === "answer" && open > 0) {
+      open -= 1;
+    }
+  }
+  if (open > 0) {
+    out.push({ code: "open-question", count: open, detail: lastQuestion });
   }
   const unverified = unverifiedArtifacts(entries);
   if (unverified.length > 0) {
