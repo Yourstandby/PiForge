@@ -330,7 +330,18 @@ function SurfaceLive({
      */
     send(t("collab.gate.fixPrefix") + " " + items, "note");
   };
-  const gateRelease = () => send(t("collab.gate.releasePost"), "answer");
+  /**
+   * Gate 放行：往黑板写一条 post，**同时**记下这一次放行。
+   *
+   * 之前只写了 post 就完事，界面无从知道"人按过放行"，于是 Gate 卡片的文案
+   * 只能写死成"已放行 10% 灰度"—— 刚打开面板、一份交付物都没有的时候也这么说，
+   * 与下面那行 "0 追踪" 自相矛盾。现在有 gateReleased 这一份事实可依。
+   */
+  const [gateReleased, setGateReleased] = useState(false);
+  const gateRelease = () => {
+    setGateReleased(true);
+    send(t("collab.gate.releasePost"), "answer");
+  };
 
   /**
    * 招募席位走 fleet（herdr.spawn），不是一次性 subagent。
@@ -678,6 +689,7 @@ function SurfaceLive({
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
             onGateRelease={gateRelease}
+            gateReleased={gateReleased}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
