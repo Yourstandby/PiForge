@@ -140,6 +140,57 @@ test("post 带上附件：路径进记录、也进读板回显（否则派发时
   }
 });
 
+test("lease：claim 占位挡同侪；-前缀=释放，无需独立 release 字段（省声明预算）", async () => {
+  const env = setup();
+  try {
+    bindBoardScope("child-lease", { root: "main", role: "subagent", name: "worker" });
+    const board = getCollabBoard(env.root, "main");
+    const parentScope = resolveBoardScope("main");
+    const childScope = resolveBoardScope("child-lease");
+
+    const held = await runBoardAction(board, parentScope, "main", {
+      action: "post",
+      kind: "claim",
+      text: "改 ansi",
+      lease: ["lib/ansi.ts"],
+    });
+    assert.equal(held.details.entries[0]?.lease?.state, "held");
+    // 回显：下一条读板的 agent 必须直接看到谁占着哪几个文件，否则只会撞一次拒绝再重试。
+    assert.match(held.text, /\{lease: lib\/ansi\.ts @main held\}/);
+
+    await assert.rejects(
+      () =>
+        runBoardAction(board, childScope, "child-lease", {
+          action: "post",
+          kind: "claim",
+          text: "抢",
+          lease: ["lib/ansi.ts"],
+        }),
+      /lease conflict: lib\/ansi\.ts ← main/,
+    );
+
+    // 负号前缀是工具声明里释放的唯一写法：省掉一个独立布尔字段的每轮成本。
+    const released = await runBoardAction(board, parentScope, "main", {
+      action: "post",
+      kind: "claim",
+      text: "交回",
+      lease: ["-lib/ansi.ts"],
+    });
+    assert.equal(released.details.entries[0]?.lease?.state, "released");
+    assert.deepEqual(released.details.entries[0]?.lease?.files, ["lib/ansi.ts"]);
+
+    const taken = await runBoardAction(board, childScope, "child-lease", {
+      action: "post",
+      kind: "claim",
+      text: "我改",
+      lease: ["lib/ansi.ts"],
+    });
+    assert.equal(taken.details.entries[0]?.lease?.state, "held");
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("board 的声明足够小：常驻工具每轮都要重发，膨胀就是每轮多付一次", () => {
   const tools: Array<Record<string, unknown>> = [];
   const pi = { registerTool: (definition: never) => tools.push(definition) } as unknown as ExtensionAPI;
