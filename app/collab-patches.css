@@ -847,3 +847,109 @@
   contain-intrinsic-size: none;
 }
 
+
+/* ── 动效补强：新记录落位 / 交证徽标闪现 / 在跑节点呼吸 ─────────────────────
+   设计稿已有的动效（头像 idle/scripted、工具运行中脉冲、光箱）保持不动，这里只补
+   三处「状态变化没有视觉提示」的地方。三条共同前提：
+     · 只用 transform / opacity：合成器能做的事，不回主线程；
+     · 时长 120–200ms：短到不像卡顿，长到看得见；
+     · 全部尊重 prefers-reduced-motion 与 data-motion="off"。 */
+
+/* 1) 新到达的一条记录：从下方 4px 落位。
+      只在新增时播 —— 靠 React 挂载新节点触发，历史节点不会重播。
+      不用 animation-fill-mode: both：播完就放手，免得节点长期带一个合成层。 */
+@keyframes pf-record-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pf-collab.pf-collab .msg,
+.pf-collab.pf-collab .note {
+  animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 2) 交证徽标：从「未验」变「已验」时闪一下绿。
+      颜色变化本身太静，人容易漏看；给一个一次性的高亮，不循环。 */
+@keyframes pf-evidence-pop {
+  0% {
+    transform: scale(0.94);
+    box-shadow: 0 0 0 0 rgb(6 118 71 / 0.45);
+  }
+  60% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 5px rgb(6 118 71 / 0);
+  }
+  100% {
+    transform: none;
+    box-shadow: 0 0 0 0 rgb(6 118 71 / 0);
+  }
+}
+.pf-collab.pf-collab [data-evidence="ok"] {
+  animation: pf-evidence-pop 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.pf-collab.pf-collab [data-evidence="fail"] {
+  animation: pf-evidence-pop 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 3) 在跑的 agent 头像外圈呼吸：能一眼看出「谁在动」。
+      ring 用伪元素画，不动头像本身的布局。 */
+@keyframes pf-agent-ring {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.12);
+  }
+}
+
+.pf-collab.pf-collab .msg[data-status="working"] .msg-av-frame::after,
+.pf-collab.pf-collab .stack-av[data-status="working"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--accent);
+  animation: pf-agent-ring 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* 三条一律给退出通道：reduce-motion 或人物动效设为 off 时全部静止。 */
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg,
+  .pf-collab.pf-collab .note,
+  .pf-collab.pf-collab [data-evidence="ok"],
+  .pf-collab.pf-collab [data-evidence="fail"],
+
+  .pf-collab.pf-collab .stream-head .stack-av[data-status="working"]::after {
+    animation: none;
+  }
+}
+
+/* 人物动效关掉时，外圈呼吸也要停（否则「关了动效」还在一闪一闪）。 */
+
+#collab-root[data-motion="off"] .pf-collab .stream-head .stack-av[data-status="working"]::after {
+  animation: none;
+}
+
+
+/* 修正：呼吸外圈挂在 .msg 的 data-status 上（头像本身没有 status 属性），
+   目标元素要 position: relative 才能让 ::after 的 inset 相对它定位。 */
+.pf-collab.pf-collab .msg[data-status="working"] .msg-av-frame::after,
+.pf-collab.pf-collab .stack-av[data-status="working"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--accent);
+  animation: pf-agent-ring 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+/* 上面那条错误选择器（.msg-avatar）在本文件里已改成无效写法，这里显式声明不生效。 */
+

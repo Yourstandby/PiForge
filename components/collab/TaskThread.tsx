@@ -375,6 +375,7 @@ export function TaskThread({
   title,
   summary,
   pending,
+  statusOf,
   /** 视图模型：只要它的 triage（租约过期 / 未验交付）两个信号，别的都从别的 prop 来。 */
   triage = [],
   selectedId,
@@ -400,6 +401,8 @@ export function TaskThread({
    * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
    */
   agents?: readonly CollabAgent[];
+  /** 作者 id → 状态：只用来给「在跑的人」头加呼吸外圈。 */
+  statusOf?: (agentId: string) => string;
   filter: FilterId;
   onFilterChange: (next: FilterId) => void;
   /**
@@ -860,6 +863,8 @@ export function TaskThread({
               data-target={selectedId === authorId ? "true" : "false"}
               data-agent={authorId}
               data-group={leading ? "lead" : "cont"}
+              /* 在跑的人头像外圈呼吸（styles 里 ::after 挂在 .msg-av-frame 上）。 */
+              data-status={flagged ? "blocked" : (statusOf?.(authorId) ?? "idle")}
             >
               {leading && (
                 <AgentAvatar

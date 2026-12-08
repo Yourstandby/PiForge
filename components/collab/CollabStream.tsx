@@ -236,8 +236,11 @@ export function CollabStream({
   onToggleFollow,
   error,
   onSelectAgent,
+  statusOf,
 }: {
   groups: readonly StreamGroup[];
+  /** 作者 id → 当前状态：只用来给「在跑的人」头加一圈呼吸，没有就不动。 */
+  statusOf?: (agentId: string) => string;
   /** 仓库根：附件预览要按它拼 /api/files 路径（缺省时按相对路径直读）。 */
   cwd?: string | null;
   follow: boolean;
@@ -306,7 +309,14 @@ export function CollabStream({
           </p>
         ) : (
           groups.map((group) => (
-            <article key={group.key} className="msg" data-target="false" data-agent={group.authorId}>
+            <article
+              key={group.key}
+              className="msg"
+              data-target="false"
+              data-agent={group.authorId}
+              /* 在跑的人头像外圈呼吸靠它（styles 里 ::after 挂在帧上）。 */
+              data-status={statusOf?.(group.authorId) ?? "idle"}
+            >
               <AgentAvatar
                 id={group.authorId}
                 avatar={avatarForId(group.authorId)}

@@ -691,7 +691,7 @@ function SurfaceLive({
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
-              <span key={agent.id} className="stack-av">
+              <span key={agent.id} className="stack-av" data-status={agent.status}>
                 <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={20} />
               </span>
             ))}
@@ -710,6 +710,8 @@ function SurfaceLive({
             onPost={send}
             /* `@` 候选来源：Task Flow 里的真实 agent，含已归档（人要找人接着改）。 */
             agents={view.agents}
+            /* 在跑的人头像外圈呼吸：左栏（TaskThread 里的流）据此加 data-status。 */
+            statusOf={(agentId) => view.byId[agentId]?.status ?? "idle"}
             onWarm={warm}
             posting={posting}
             postError={postError}
