@@ -11,7 +11,7 @@ import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
-import { recoverAssignFromText } from "./assign.ts";
+import { parseSeatAssignment, recoverAssignFromText } from "./assign.ts";
 import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
@@ -128,6 +128,15 @@ export interface CollabStreamItem {
   assign?: readonly BoardAssignment[];
   /** 人贴在对话框里的图片/文件（只存路径）：正文不带内容，缩略图在渲染层取。 */
   attachments?: readonly BoardAttachment[];
+  /** 黑板 seq（只有黑板记录有）：回执归并要按它找"这条在复述谁"。 */
+  seq?: number;
+  /**
+   * 这条是派活回执，已并入 seq 指向的那条派活。
+   *
+   * 渲染层见到它就只画一行「已并入派活 #N」，不再重复正文 —— 否则同一条派活在流里
+   * 出现三遍（派活正文 / assign 行 / 「已派给 Coder（黑板 #11）」），信息熵成了 1/3。
+   */
+  mergedInto?: number;
 }
 
 export interface StreamGroup {
@@ -387,6 +396,36 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
      塞进那条灰行就等于把 markdown 全按纯文本显示 —— 退回正文渲染。 */
   if (!RECORD_KINDS.has(kind)) return "text";
   return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
+}
+
+/**
+ * 派活回执并进它复述的那条派活。
+ *
+ * 「正文 / assign 行 / 已派给 Coder（黑板 #11）」是同一件事写三遍，一屏就废了。
+ * 归并只认**硬锚点**，三个条件缺一不可：
+ *   1. 正文里出现 `#<seq>`，且那个 seq 真的在板上；
+ *   2. 它指向的那条确实是派活（带 assign，或 @席位 点名）；
+ *   3. 同一个作者，且在被指向的记录之后。
+ *
+ * 不按句式匹配（"已派给…"）：gate 催办那次就是被句式识别坑掉，一口气拉起 3 个 Coder。
+ * 判不出来就不动 —— 多一条记录只是吵，吞掉一条内容是丢事实。
+ */
+export function mergeReceipts(items: CollabStreamItem[]): void {
+  const bySeq = new Map<number, CollabStreamItem>();
+  for (const item of items) if (item.seq !== undefined) bySeq.set(item.seq, item);
+  for (const item of items) {
+    if (item.seq === undefined) continue;
+    /* 自己就是派活，或者已经带着结构化明细：这不是回执。 */
+    if ((item.assign ?? []).length > 0) continue;
+    const match = /#(\d{1,6})/.exec(item.text);
+    if (!match) continue;
+    const target = bySeq.get(Number(match[1]));
+    if (!target || target.seq === undefined || target.seq >= item.seq) continue;
+    if (target.authorId !== item.authorId) continue;
+    const dispatched = (target.assign ?? []).length > 0 || target.text.trimStart().startsWith("@");
+    if (!dispatched) continue;
+    item.mergedInto = target.seq;
+  }
 }
 
 /** 连续的同作者工具调用收成一组（设计稿把 10 条 bash 画成一行 .tool-toggle）。 */
@@ -708,6 +747,7 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
   const isParent = entry.author.role === "parent";
   return {
     id: `board:${entry.seq}`,
+    seq: entry.seq,
     at: entry.at,
     kind: "board",
     /**
@@ -1173,6 +1213,7 @@ export function buildView(input: CollabViewInput): CollabView {
     });
   }
   for (const entry of input.board) stream.push(boardItem(entry, parentId));
+  mergeReceipts(stream);
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
   for (const call of parentCalls) stream.push(toolItem(parent, call));

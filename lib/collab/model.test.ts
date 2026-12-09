@@ -2,7 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { BoardEntry } from "@contract/domains/board";
 import type { SubagentView } from "@contract/domains/subagents";
-import { avatarForId, buildView, formatDuration, groupStream, shortName, visibleRefs } from "./model.ts";
+import {
+  avatarForId,
+  buildView,
+  formatDuration,
+  groupStream,
+  mergeReceipts,
+  shortName,
+  visibleRefs,
+  type CollabStreamItem,
+} from "./model.ts";
 
 function subagent(overrides: Partial<SubagentView> & { id: string; name: string }): SubagentView {
   return {
@@ -270,6 +279,44 @@ test("shortName 截断 uuid，留住可辨认的前缀，人名不动", () => {
   assert.equal(shortName("01a249ac-0ff8-769c-8772-a5697a69c167"), "01a249ac…");
   assert.equal(shortName("主 Agent"), "主 Agent");
   assert.equal(shortName("  Coder  "), "Coder");
+});
+
+test("派活回执并入它复述的那条派活：只认硬锚点", () => {
+  const item = (over: Record<string, unknown>) =>
+    ({ kind: "board", at: 1_000, tone: "info", authorId: "session:s", authorName: "Director", ...over }) as CollabStreamItem;
+  /* 正向：同一作者、正文指名 #3、#3 是派活。 */
+  const items = [
+    item({ seq: 3, id: "board:3", text: "@Coder 改计量口径", assign: [{ seat: "Coder", task: "改计量口径" }] }),
+    item({ seq: 4, id: "board:4", text: "已派给 Coder（黑板 #3，assign:seat:coder）" }),
+  ];
+  mergeReceipts(items);
+  assert.equal(items[1]!.mergedInto, 3);
+
+  /* 反向：#9 不存在 → 不动（宁可多一条，也不把内容吞掉）。 */
+  const ghost = [item({ seq: 8, id: "board:8", text: "承接 #9 的结论" })];
+  mergeReceipts(ghost);
+  assert.equal(ghost[0]!.mergedInto, undefined);
+
+  /* 反向：指向的那条不是派活（普通汇报）→ 不动。 */
+  const plain = [
+    item({ seq: 10, id: "board:10", text: "这轮看完了，没问题" }),
+    item({ seq: 11, id: "board:11", text: "就 #10 说的" }),
+  ];
+  mergeReceipts(plain);
+  assert.equal(plain[1]!.mergedInto, undefined);
+
+  /* 反向：换了个作者 → 不动（别人的引用不是同一条派活的复述）。 */
+  const other = [
+    item({ seq: 12, id: "board:12", text: "@Coder 改文案", assign: [{ seat: "Coder", task: "改文案" }] }),
+    item({ seq: 13, id: "board:13", authorId: "subagent-x", authorName: "Coder", text: "收到 #12" }),
+  ];
+  mergeReceipts(other);
+  assert.equal(other[1]!.mergedInto, undefined);
+
+  /* 反向：自己就是派活时永远不算回执。 */
+  const self = [item({ seq: 14, id: "board:14", text: "@QA 跑 #7", assign: [{ seat: "QA", task: "跑 #7" }] })];
+  mergeReceipts(self);
+  assert.equal(self[0]!.mergedInto, undefined);
 });
 
 test("visibleRefs 过滤内部锚点，保留真实引用", () => {

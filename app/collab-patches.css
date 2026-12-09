@@ -183,6 +183,14 @@
 .pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
 .pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
 .pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
+/* 派活回执：一行状态。它是「同一件事又说了一遍」的那一遍，视觉上必须最轻——
+   否则折叠了正文却把行做得和正文一样重，等于白折。 */
+.pf-collab.pf-collab .receipt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 6px; }
+.pf-collab.pf-collab .receipt-mark { font-size: 11px; color: var(--ink-sub); }
+.pf-collab.pf-collab .receipt-text { font-size: 11px; color: var(--ink-sub); }
+.pf-collab.pf-collab .receipt-more { padding: 0 5px; font-size: 11px; line-height: 1.5; border-color: transparent; color: var(--ink-mono); }
+.pf-collab.pf-collab .receipt-more:hover { border-color: #d0d0d0; }
+.pf-collab.pf-collab .receipt-body { flex: 1 0 100%; margin-top: 4px; padding-left: 14px; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
 /* 次按钮：只把草稿填进输入框，不发。视觉上必须比主按钮轻，否则人会连点两个。 */
 .pf-collab.pf-collab .scope-nudge-edit { border-color: #d0d0d0; background: transparent; color: var(--ink-sub); }
 .pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: #fff; border-color: #999; color: #333; }
