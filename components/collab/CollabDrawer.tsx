@@ -29,6 +29,9 @@ import {
   type GateConditionId,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
+import { useCurrency } from "@/hooks/useCurrency";
+import { formatTokenCount } from "@/lib/token-format";
+import type { UsageAmount } from "@/lib/collab/usage";
 import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
 import { EvidenceBadges, type EvidenceLike } from "./EvidenceBadges";
@@ -76,6 +79,7 @@ export function CollabDrawer({
   agent,
   agents,
   stream,
+  usage,
   now,
   gate,
   tasks = [],
@@ -104,6 +108,8 @@ export function CollabDrawer({
   agent: CollabAgent;
   agents: readonly CollabAgent[];
   stream: readonly CollabStreamItem[];
+  /** 本席位累计用量（由 CollabSurface 从整条流水聚合后传下来，与底栏同源）。 */
+  usage?: UsageAmount | null;
   now: number;
   gate?: CollabGate;
   /** 交付清单（黑板 task: 声明 + artifact 收口）；done 可被勾选覆盖。 */
@@ -136,6 +142,7 @@ export function CollabDrawer({
   onLocate?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
+  const { formatCost } = useCurrency();
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -379,6 +386,16 @@ export function CollabDrawer({
           <div className="dr-row">
             <span className="dr-k">Turns</span>
             <span className="dr-v mono">{t("collab.detail.turns", { count: agent.turns })}</span>
+          </div>
+          {/* 席位小计与底部汇总条同源（lib/collab/usage.ts）：两处各算一遍迟早会打架。
+              没有上报就不显示金额 —— 「这个席位没回过用量」和「花了 0 元」是两件事。 */}
+          <div className="dr-row">
+            <span className="dr-k">用量</span>
+            <span className="dr-v mono">
+              {usage && usage.reported
+                ? formatCost({ usd: usage.costUsd }, 4) + " · " + formatTokenCount(usage.tokens)
+                : t("collab.usage.unreported")}
+            </span>
           </div>
           <div className="dr-row">
             <span className="dr-k">Tools</span>

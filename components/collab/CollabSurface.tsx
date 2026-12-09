@@ -39,6 +39,8 @@ import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
+import { aggregateUsage } from "@/lib/collab/usage";
+import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -316,6 +318,8 @@ function SurfaceLive({
   }, [selectedId]);
 
   const selected = selectedId ? byId[selectedId] ?? null : null;
+  /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
+  const usageSummary = aggregateUsage(view.stream, view.agents);
   const children = agents.slice(1);
   const parent = agents[0]!;
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
@@ -879,6 +883,7 @@ function SurfaceLive({
                     agent={selected}
                     agents={children}
                     stream={view.stream.filter((item) => item.authorId === selected.id)}
+                    usage={usageSummary.bySeat[selected.id] ?? null}
                     now={now}
                     gate={view.gate}
                     tasks={tasks}
@@ -923,6 +928,13 @@ function SurfaceLive({
             .board-foot 是同一句话的第二次渲染 —— 「↑↓ 节点 · N 招募 · A/R 批准拒绝 · Esc 关闭」
             与「N tracks」两处都在讲，空板面上就成了输入框底下那行没来由的浮字。
             保留板尾那一份（它贴着节点列表，键位提示才有指代），整宽这条删掉。 */}
+
+        {/* 本场总账：谁花的、哪一轮花的，点一行开对应席位。 */}
+        <CollabUsageStrip
+          summary={usageSummary}
+          agents={view.agents}
+          onOpenSeat={(agentId) => setSelectedId(agentId)}
+        />
 
         {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 
