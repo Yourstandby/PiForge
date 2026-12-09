@@ -43,6 +43,7 @@ import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
+import { openPeopleRequests } from "@/lib/collab/people-request";
 import { useCollabSelection } from "@/hooks/useCollabSelection";
 import { useSessionMeters } from "@/hooks/useSessionMeters";
 import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
@@ -435,6 +436,15 @@ function SurfaceLive({
     });
   }, [remember, selectedId, filter, decomposeAnchor, progressPhase]);
 
+  /**
+   * 还在等人的申请：黑板上的事实，映射成"这些节点该显示等人手"。
+   * 主 Agent 写进来的申请作者归一成 session:<id>，与节点 id 对齐。
+   */
+  const awaitingIds = new Set(
+    openPeopleRequests(board).map((request) =>
+      request.authorId.startsWith("agent:") ? "session:" + request.authorId.slice("agent:".length) : request.authorId,
+    ),
+  );
   const selected = selectedId ? byId[selectedId] ?? null : null;
   /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
   const usageSummary = aggregateUsage(view.stream, view.agents);
@@ -994,6 +1004,7 @@ function SurfaceLive({
                 : null
             }
             onDecide={decideQuestion}
+            awaiting={awaitingIds}
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}

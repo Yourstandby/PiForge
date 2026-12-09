@@ -70,7 +70,7 @@ export function AvatarPicker({
             onClick={() => setAvatarOverride(id, item.id)}
             className="rounded-[28%] ring-1 ring-[#E3E7ED] transition-shadow hover:ring-[#4F46E5]"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- 15 张固定 256px webp */}
+            {/* eslint-disable-next-line @next/next/no-img-element -- 15 张 572×1024 立绘 */}
             <img src={"/collab/" + item.id + ".webp"} alt="" className="h-[38px] w-full object-contain" />
           </button>
         ))}

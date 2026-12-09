@@ -64,6 +64,8 @@ type NodeCardProps = {
   pulse?: { text: string; at: number } | null;
   /** 最近几条工具（新的在后）：卡上铺开这一轮在跑什么，成/败各有颜色。 */
   recent?: ReadonlyArray<{ text: string; tone: string }> | null;
+  /** 这位正在等更多人手（黑板上的 request:people）。 */
+  awaiting?: ReadonlySet<string> | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -91,6 +93,7 @@ const NodeCard = memo(function NodeCard({
   parallel = 0,
   pulse = null,
   recent = null,
+  awaiting = null,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -227,6 +230,11 @@ const NodeCard = memo(function NodeCard({
             </span>
           )}
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
+          {awaiting?.has(agent.id) && (
+            <span className="node-chip" data-tone="ask">
+              等人手
+            </span>
+          )}
         </span>
         <span className="node-sub">
           <span className="node-role">{roleText}</span>
@@ -535,6 +543,7 @@ export function CollabBoard({
   drawer,
   ask = null,
   onDecide,
+  awaiting = null,
 }: {
   view: CollabView;
   now: number;
@@ -572,6 +581,13 @@ export function CollabBoard({
    */
   ask?: { agentId: string; choices: ReadonlyArray<{ id: string; label: string }> } | null;
   onDecide?: (choice: { id: string; label: string }) => void;
+  /**
+   * 正在等更多人手的人（作者 id）。
+   *
+   * 申请是写在黑板上的一条事实（lib/collab/people-request），能不能真派由 Host 的
+   * 配额判定；这里只负责让人一眼看出"他没卡死，是在等人"。
+   */
+  awaiting?: ReadonlySet<string> | null;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -766,6 +782,7 @@ export function CollabBoard({
           recalls={recalls[agent.id] ?? 0}
           pulse={pulseByAgent[agent.id] ?? null}
           recent={toolsByAgent[agent.id] ?? null}
+          awaiting={awaiting}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
