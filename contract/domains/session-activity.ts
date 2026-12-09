@@ -7,6 +7,25 @@ import type { SubagentThoughtView, SubagentToolCallView } from "./subagents.ts";
  * 于是它一边跑工具、右栏 Director 一边挂着 Idle，两栏像两套系统。这里只报
  * 「正在干什么」——工具行与思考行，不复制正文（正文已经在黑板镜像里）。
  */
+/**
+ * 整场用量（按会话日志算，Host 侧见 agent-host/session-usage.ts）。
+ *
+ * 与 SessionActivityView 的区别：那是「正在干什么」的内存快照（有界、随进程消失），
+ * 这是「这场一共花了多少」的账 —— 从日志派生，收尾后冻结，重启后仍在。
+ */
+export interface SessionUsageView {
+  sessionId: string;
+  /** 有 usage 的 assistant 轮数。 */
+  turns: number;
+  tokens: number;
+  costUsd: number;
+  /** 工具调用次数（与 token 同一份日志口径，零用量会话里也有值）。 */
+  toolCalls: number;
+  /** true = 这场已收尾，数字不再变动。 */
+  sealed: boolean;
+  sealedAt: number;
+}
+
 export interface SessionActivityView {
   sessionId: string;
   /** working = 有工具在跑；thinking = 在等模型出 token；idle = 这一轮结束了。 */

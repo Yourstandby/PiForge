@@ -183,6 +183,23 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
     }
 
     if (typed.type === "agent_end") {
+      /**
+       * 收尾时把还挂着 running 的工具调用结掉。
+       *
+       * 原来这里只把 status 压回 idle：一次工具调用只要没等到 tool_execution_end
+       * （中断、超时、Host 重启、结果帧丢失），它就永远转圈。人看到的是
+       * 「面板显示 Working」「工具行一直转」，而主 Agent 自己转述成
+       * 「这条命令没有返回结果」然后带着这个错误认知继续往下说 —— 上一轮就是
+       * 这么把 git add 的结果丢掉的（改动其实进了暂存区，它以为没执行）。
+       *
+       * 标成 error 而不是 ok：没有结果就是没有结果，不能假装成功。
+       */
+      for (const call of entry.toolCalls) {
+        if (call.status !== "running") continue;
+        call.status = "error";
+        call.endedAt = now;
+        call.result ??= "会话结束时仍未收到结果";
+      }
       entry.status = "idle";
       entry.updatedAt = now;
       notify();

@@ -16,6 +16,7 @@ import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
+import { detectStall } from "./stall.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -152,7 +153,7 @@ export interface StreamGroup {
  * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
  * —— 两个不同的问题，别混成一个 id。
  */
-export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit";
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit" | "stall";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -1277,6 +1278,19 @@ export function buildView(input: CollabViewInput): CollabView {
     (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
   );
   const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+  /**
+   * 空转：主 Agent 说「我马上去做」却一次工具都没调。判据见 lib/collab/stall.ts。
+   *
+   * 只报不卡（和 reviewed / audit 同一档）：这是启发式判断，误报时不该把整个
+   * 准入检查变红。它红了以后，人点卡片上现有的「解除阻塞」就是一次催办，
+   * 不为它单独加按钮。
+   */
+  const stall = detectStall({
+    parentWorking: input.parentWorking === true || parentCalls.some((call) => call.status === "running"),
+    openTasks: tasks.filter((task) => !task.done && !task.dropped).length,
+    toolCalls: parentCalls,
+    thoughts: input.parentActivity?.thoughts ?? [],
+  });
 
   /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
   let openQuestions = 0;
@@ -1337,6 +1351,8 @@ export function buildView(input: CollabViewInput): CollabView {
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
     { id: "audit", pass: auditSummary.pass, value: auditSummary.value },
+    /* 值 = 卡在第几轮：0 表示没卡。 */
+    { id: "stall", pass: !stall.stalled, value: stall.stalled ? String(stall.turn ?? 0) : "0" },
   ];
   /**
    * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
@@ -1348,6 +1364,8 @@ export function buildView(input: CollabViewInput): CollabView {
     .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
     /* audit 与 reviewed 同理：只报不卡，阻塞交给 Host 的补审流程。 */
     .filter((condition) => condition.id !== "audit")
+    /* stall 同理：启发式，只报不卡。 */
+    .filter((condition) => condition.id !== "stall")
     .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */

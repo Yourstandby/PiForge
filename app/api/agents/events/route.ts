@@ -54,6 +54,7 @@ export async function GET(req: Request) {
             type: "agents",
             sessions: payload.sessions,
             ...(payload.activity ? { activity: payload.activity } : {}),
+            ...(payload.usage ? { usage: payload.usage } : {}),
           });
         });
       } catch (error) {
@@ -67,6 +68,24 @@ export async function GET(req: Request) {
       if (closed) {
         subscription.close();
         return;
+      }
+      /**
+       * 订阅成功后先补一帧。
+       *
+       * Host 只在订阅时回一个 subscriptionId，快照要等下一次广播；而在**任何会话
+       * 都没起**的状态下，agents 主题根本不会有广播 —— 浏览器于是拿到一条 200 的空流，
+       * 看起来和"订阅被拒/没连上"一模一样。底部「本会话合计」在这种状态下必须能显示
+       * 上一次跑完的账（那份数据在日志里，Host 已经算好了），所以这里主动合成一帧，
+       * 哪怕内容全是空的。
+       */
+      /* 首帧给真实会话清单（session.list）：这一帧的作用是让 EventSource 立刻有数据、
+         把「连上了但没东西」与「根本没连上」区分开。真实 activity/usage 由
+         Host 的下一次广播补上。 */
+      try {
+        const snapshot = await client.call("session.list", {}).catch(() => null);
+        encode({ type: "agents", sessions: snapshot?.sessions ?? [], activity: [], usage: [] });
+      } catch (error) {
+        console.error("[agents/events] 补首帧失败：", error);
       }
 
       offStatus = client.onStatusChange((status) => {

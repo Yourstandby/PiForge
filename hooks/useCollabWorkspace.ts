@@ -232,7 +232,22 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     () => agentsFrame?.activity.find((item) => item.sessionId === sessionId) ?? null,
     [agentsFrame, sessionId],
   );
-  const pushedRunning = agentsFrame ? agentsFrame.sessions.includes(sessionId) : null;
+  /**
+   * 「在不在跑」只认 activity 的 status，不认「会话在注册表里」。
+   *
+   * agents 帧的 sessions 是**常驻会话集合**：会话拉起来过一次就一直挂在那里，
+   * 空闲了也不摘。以前拿它当 running，于是主 Agent 早就停了（agent_end 已把
+   * status 压回 idle），面板仍显示 Working / 「1 个在跑」，而 tracks 是 0 ——
+   * 人看到的是一个永远"正在处理"却一动不动的主管。
+   *
+   * 老 Host 不推 activity 时退回 sessions 这个弱信号（否则会永远显示空闲）。
+   */
+  const pushedRunning = useMemo(() => {
+    if (!agentsFrame) return null;
+    const entry = agentsFrame.activity.find((item) => item.sessionId === sessionId);
+    if (!entry) return agentsFrame.sessions.includes(sessionId);
+    return entry.status === "working" || entry.status === "thinking";
+  }, [agentsFrame, sessionId]);
   useEffect(() => {
     if (pushedRunning !== null) setAgentRunning(pushedRunning);
   }, [pushedRunning]);

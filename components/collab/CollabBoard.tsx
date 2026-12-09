@@ -40,6 +40,7 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
   audit: "collab.gate.audit",
+  stall: "collab.gate.stall",
 };
 
 type NodeCardProps = {
