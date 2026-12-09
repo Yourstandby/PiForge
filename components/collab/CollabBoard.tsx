@@ -333,7 +333,12 @@ const NodeCard = memo(function NodeCard({
               {pctText}
             </span>
             <span className={isDir ? "meter meter-wide" : "meter"} aria-hidden="true">
-              <i className="meter-fill" style={{ width: meterPct + "%", background: STATUS_COLOR[agent.status] }} />
+              {/* 用 transform 而不是 width：width 每秒写一次就是每秒一次 layout，
+                  多张卡叠加时掉帧明显；scaleX 只走合成层。transform-origin 在 CSS 里定在左侧。 */}
+              <i
+                className="meter-fill"
+                style={{ transform: "scaleX(" + meterPct / 100 + ")", background: STATUS_COLOR[agent.status] }}
+              />
             </span>
           </>
         ) : null}

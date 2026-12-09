@@ -610,7 +610,8 @@
 .pf-collab .node-pct-none { color: #A6AEBB; }
 .pf-collab .meter { display: block; width: 42px; height: 3px; border-radius: 2px; background: #EDEFF3; overflow: hidden; }
 .pf-collab .meter-wide { width: 96px; }
-.pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transition: width .32s ease; }
+/* 宽度用 scaleX 推进，不是 width：写 width 每秒触发一次 layout，重排会连累整张板。 */
+.pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transform: scaleX(0); transform-origin: left center; transition: transform .32s ease; will-change: transform; }
 .pf-collab .node-status { font: 8.5px/1 "JetBrains Mono", monospace; white-space: nowrap; letter-spacing: -.01em; }
 .pf-collab .hop {
   grid-area: hop; margin-top: 2px;

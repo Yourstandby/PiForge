@@ -11,7 +11,7 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
@@ -383,19 +383,22 @@ function SurfaceLive({
   const agents: CollabAgent[] = view.agents.map((agent) =>
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
   );
-  const byId: Record<string, CollabAgent> = {};
   /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
   const parentTool = latestToolByAgent(view.stream)["session:" + sessionId] ?? null;
   const activeAgents = pickActiveAgents(view.agents, now, {
     latest: latestToolByAgent(view.stream),
     streaming: Boolean(parentStreaming),
   });
-  const avatarsById: Record<string, CollabAvatar> = {};
-  for (const agent of agents) {
-    byId[agent.id] = agent;
-    avatarsById[agent.id] = agent.avatar;
-  }
-  const boardView = { ...view, agents, byId };
+  /** byId / avatarsById / boardView 每帧新建，等于把 memo 关掉。 */
+  const { byId, avatarsById, boardView } = useMemo(() => {
+    const byId: Record<string, CollabAgent> = {};
+    const avatarsById: Record<string, CollabAvatar> = {};
+    for (const agent of agents) {
+      byId[agent.id] = agent;
+      avatarsById[agent.id] = agent.avatar;
+    }
+    return { byId, avatarsById, boardView: { ...view, agents, byId } };
+  }, [view, agents]);
 
   const tasks: CollabTask[] = view.tasks.map((task) => {
     const local = taskDone[task.id];
