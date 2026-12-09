@@ -1234,6 +1234,9 @@ export function buildView(input: CollabViewInput): CollabView {
    *  2. `assign` 记录上的结构化 `assign` 字段 —— 按席位派单（fleet / orchestrator 走这条），
    *     它没有 task ref，条目按 `assign:<seatId>` 建。
    *
+   * 还有第 3 种：子 Agent 自己开场写的那条 `claim`（refs 只有 `subagent:<id>`，不带任务）
+   * —— 它不是声明，绝不能拿来当交付项，后面按「带不带 task ref」过滤。
+   *
    * 以前只认第 1 种。于是派一个 Coder 出去干活后，右栏任务流永远「还没有派活」、
    * 拆解清单永远是空的 —— 左栏有人在跑、右栏说没人干活，两栏各说各话。
    */
