@@ -513,6 +513,7 @@ function Block({
 export function TaskThread({
   groups,
   streaming = null,
+  streamingAction = null,
   agents = [],
   filter,
   onFilterChange,
@@ -555,6 +556,8 @@ export function TaskThread({
    * 只画「进行中气泡」：正文落板后由正式条目接管，两者不同时出现。
    */
   streaming?: string | null;
+  /** 进行中气泡的副标题：主 Agent 最近一次工具调用（正在读 X / 正在跑 bash）。 */
+  streamingAction?: string | null;
   /**
    * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
    *
@@ -1415,7 +1418,7 @@ export function TaskThread({
             <div className="msg-body">
               <header className="msg-head">
                 <span className="msg-name">{title}</span>
-                <span className="msg-role">{t("collab.status.working")}</span>
+                <span className="msg-role">{streamingAction ?? t("collab.status.working")}</span>
               </header>
               <div className="msg-text is-open">
                 <p className="msg-para">{streaming}</p>

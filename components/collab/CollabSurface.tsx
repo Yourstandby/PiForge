@@ -39,6 +39,7 @@ import {
 import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
+import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
 import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
@@ -384,7 +385,11 @@ function SurfaceLive({
   );
   const byId: Record<string, CollabAgent> = {};
   /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
-  const activeAgents = pickActiveAgents(view.agents, now);
+  const parentTool = latestToolByAgent(view.stream)["session:" + sessionId] ?? null;
+  const activeAgents = pickActiveAgents(view.agents, now, {
+    latest: latestToolByAgent(view.stream),
+    streaming: Boolean(parentStreaming),
+  });
   const avatarsById: Record<string, CollabAvatar> = {};
   for (const agent of agents) {
     byId[agent.id] = agent;
@@ -955,6 +960,7 @@ function SurfaceLive({
             memoryKey={memoryKey}
             groups={view.groups}
             streaming={parentStreaming}
+            streamingAction={parentTool?.text ?? null}
             triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}

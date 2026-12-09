@@ -161,6 +161,44 @@
    不设这两条它就整行顶出去，连版心一起被撑破。 */
 .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .note, .pf-collab.pf-collab .msg-text, .pf-collab.pf-collab .record-text, .pf-collab.pf-collab .node-log { overflow-wrap: anywhere; word-break: break-word; }
 
+/* 阶段徽标：颜色 = 事实。四种阶段四种色，空转与干活第一眼就分得开。
+   只让「工具」和「输出」两种阶段带微动 —— 呼吸灯满屏闪等于没有重点。 */
+.pf-collab .activity-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: .2px;
+  white-space: nowrap;
+}
+.pf-collab .activity-stage i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
+.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
+.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
+
+/* 动效预算：只有「工具」有节奏地呼吸（工具是离散事件，节奏说明在推进）；
+   「输出」用闪烁标点感；思考/卡住一律静态 —— 静态的思考更让人安心。 */
+.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
+.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
+@keyframes pf-stage-beat {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .45; transform: scale(.78); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab .activity-stage i { animation: none !important; }
+}
+
 /* 进行中气泡的光标。Host 每 500ms 推一帧，不需要打字机效果 —— 闪烁已经足够
    说明「这句还没说完」，又不打断阅读。 */
 .pf-collab.pf-collab .stream-caret {
