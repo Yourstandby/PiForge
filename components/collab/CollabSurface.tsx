@@ -537,6 +537,15 @@ function SurfaceLive({
     setProgressPhase(progress.phase);
   }, [progress.phase]);
 
+  /**
+   * 派发提示条：只在这件事**还需要人知道**的时候出现。
+   *
+   * 原来只要 state==="sent" 就常驻印「已派发 · 主 Agent 开始处理」，于是一轮跑完、
+   * 人都已经看到回答了，左下角还在念同一句 —— 看上去像「还在派、还没开始」，
+   * 也就是「对话完毕了但提示还在」。事实是它早就处理完了。
+   *
+   * 现在按生命周期收口：锚点被清（板上出现了这一轮的结果 / 主 Agent 收工）就不再显示。
+   */
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -545,11 +554,13 @@ function SurfaceLive({
         ? "已写入黑板，正在唤醒主 Agent…"
         : "会话未运行，正在冷启动（首次约 1–2 分钟）…"
       : dispatchState.state === "sent"
-        ? dispatchState.mode === "follow_up"
-          ? "主 Agent 正在跑 · 这条已排队" +
-            (dispatchState.queued ? "（第 " + dispatchState.queued + " 条）" : "") +
-            "，本轮结束自动开跑"
-          : "已派发 · 主 Agent 开始处理"
+        ? decomposeAnchor === null
+          ? null
+          : dispatchState.mode === "follow_up"
+            ? "主 Agent 正在跑 · 这条已排队" +
+              (dispatchState.queued ? "（第 " + dispatchState.queued + " 条）" : "") +
+              "，本轮结束自动开跑"
+            : "已派发 · 主 Agent 开始处理"
         : dispatchState.state === "error"
           ? humanizeDispatchError(dispatchState.message ?? "派发失败").text
           : null;
