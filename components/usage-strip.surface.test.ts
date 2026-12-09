@@ -51,6 +51,24 @@ test("会话 token 总数为四项之和，缺 total 字段也能算", () => {
   assert.ok(strip.includes("sessionStats?.tokens.total ?? 0"), "上游补了 total 时以它为兜底");
 });
 
+test("费用与 Token 走累计真账，与协作底栏同一个数", () => {
+  /* 被 fork / compaction 淘汰的支线也是真花掉的钱：只算当前分支会显得少了一大截。 */
+  assert.ok(
+    strip.includes("const costUsd = (ledger?.costUsd ?? 0) > 0 ? ledger!.costUsd : branchCostUsd;"),
+    "有 ledger 时必须用累计金额",
+  );
+  assert.ok(
+    strip.includes("const sessionTokens = (ledger?.tokens ?? 0) > 0 ? ledger!.tokens : branchTokens;"),
+    "Token 同理",
+  );
+  const chat = readFileSync(join(process.cwd(), "components/ChatSurface.tsx"), "utf8");
+  assert.ok(
+    chat.includes("agentsFrame?.usage.find((item) => item.sessionId === session?.id)"),
+    "ledger 要来自 agents 帧的 usage（与协作底栏同源）",
+  );
+  assert.ok(chat.includes("ledger={ledger ? { tokens: ledger.tokens, costUsd: ledger.costUsd } : null}"), "要传给用量条");
+});
+
 test("费用与 token、工具三处文案都渲染在同一行按钮里", () => {
   for (const key of ["usage.strip.cost", "usage.strip.tokens", "usage.strip.tools"]) {
     assert.ok(strip.includes(`t("${key}")`), `${key} 必须出现在用量条上`);

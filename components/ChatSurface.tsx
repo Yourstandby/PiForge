@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck, Undo2, X } from "lucide-react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ContextBudget } from "@/lib/pi-types";
@@ -11,6 +11,7 @@ import { useHostHealth } from "@/hooks/useHostHealth";
 import { estimateContextTokens, resolveTokenGuards, takeResumeBaseline, type TokenGuardKind } from "@/lib/token-guard";
 import { compactionNoticeText } from "@/lib/compaction-notice";
 import { formatTokenCount } from "@/lib/token-format";
+import { agentsFeed } from "@/lib/collab/live-store";
 import { TokenGuardBanner } from "./TokenGuardBanner";
 import { StreamHealthBanner } from "./StreamHealthBanner";
 import { RetryNotice } from "./RetryNotice";
@@ -1914,6 +1915,14 @@ function ChatSession({
   // 上游配额只拉一次：输入框下方的用量条与底部状态栏共享同一份快照，
   // 避免同一个上游配额接口被请求两遍（有速率限制风险）。
   const upstreamUsage = useUpstreamUsage(currentModel?.provider ?? null);
+  /**
+   * 累计真账：整份会话日志的累计用量（含被 fork / compaction 淘汰的支线）。
+   *
+   * 与协作底栏同一份口径 —— 同一个会话在两种界面下必须显示同一个金额。
+   * 它只用于费用与 Token；上下文占比、缓存命中仍走 sessionStats。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  const ledger = agentsFrame?.usage.find((item) => item.sessionId === session?.id) ?? null;
 
   const composer = (
     <div className="flex flex-col gap-2">
@@ -2259,6 +2268,7 @@ function ChatSession({
         contextUsage={chat.contextUsage}
         contextBudget={chat.contextBudget}
         activity={chat.sessionActivity}
+        ledger={ledger ? { tokens: ledger.tokens, costUsd: ledger.costUsd } : null}
         upstreamUsage={upstreamUsage.currentUsage}
         allUsages={upstreamUsage.usages}
         loading={upstreamUsage.loading}

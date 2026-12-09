@@ -22,6 +22,14 @@ export interface UsageStripProps {
   allUsages?: UpstreamProviderUsage[];
   loading?: boolean;
   onRefresh?: () => void;
+  /**
+   * 累计真账（整份会话日志累加）：含被 fork / compaction 淘汰的支线。
+   *
+   * 有它就用它算费用与 Token —— sessionStats 只算当前活动分支，同一场跑到后面
+   * 会明显偏小，和协作底栏（同一份 lib/collab/session-meters 口径）对不上。
+   * 上下文占比、缓存命中仍来自 sessionStats：那两格描述「现在」，不是账。
+   */
+  ledger?: { tokens: number; costUsd: number } | null;
 }
 
 /**
@@ -42,6 +50,7 @@ export const UsageStrip = React.memo(function UsageStrip({
   allUsages = [],
   loading = false,
   onRefresh,
+  ledger = null,
 }: UsageStripProps) {
   const { t } = useI18n();
   const { formatCost } = useCurrency();
@@ -52,7 +61,9 @@ export const UsageStrip = React.memo(function UsageStrip({
 
   const tks = sessionStats?.tokens;
   // 会话成本按币种分桶：USD 桶按实盘汇率折算，CNY 桶原样计入。
-  const costUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
+  const branchCostUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
+  /* 累计真账优先：被淘汰的支线也是真花掉的钱。 */
+  const costUsd = (ledger?.costUsd ?? 0) > 0 ? ledger!.costUsd : branchCostUsd;
   const costCny = sessionStats?.costCny ?? 0;
 
   /**
@@ -92,9 +103,10 @@ export const UsageStrip = React.memo(function UsageStrip({
    * 会话 token 总数：四项相加（缓存读写也算，它们同样花钱），
    * 缺 `total` 字段时也能算，不依赖上游是否补了汇总。
    */
-  const sessionTokens = tks
+  const branchTokens = tks
     ? tks.input + tks.output + tks.cacheRead + tks.cacheWrite
     : (sessionStats?.tokens.total ?? 0);
+  const sessionTokens = (ledger?.tokens ?? 0) > 0 ? ledger!.tokens : branchTokens;
   const hasSessionData = sessionTokens > 0;
   /**
    * 工具调用次数来自 `activity`（与 token 用量**无关**：没上报 usage 的会话
@@ -148,7 +160,7 @@ export const UsageStrip = React.memo(function UsageStrip({
         {hasSessionData && tks && (
           <span className="flex shrink-0 items-center gap-1">
             <span>{t("usage.strip.cost")}</span>
-            <span ref={costRef} className="font-medium text-ink">
+            <span ref={costRef} className="font-medium text-ink" title={t("usage.strip.ledgerHint")}>
               {formatCost({ usd: costUsd, cny: costCny })}
             </span>
           </span>
