@@ -100,3 +100,39 @@ test("EventSource 进 CLOSED 之后必须自己重连，而不是永久沉默", 
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(feed.getSnapshot(), [2], "重连成功要再补一帧，把断流期间漏掉的补上");
 });
+
+test("推送帧是权威整帧：空 activity 必须清空，不能保留上一帧", async () => {
+  sources.length = 0;
+  let releaseSnapshot: (value: unknown) => void = () => undefined;
+  const snapshotPromise = new Promise<unknown>((resolve) => {
+    releaseSnapshot = resolve;
+  });
+  const agents = createLiveFeed<{ sessions: string[]; activity: number[] }>(
+    "/api/agents/events",
+    (value) => {
+      const data = value as { type?: string; sessions?: string[]; activity?: number[] } | null;
+      if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
+      return { sessions: data.sessions, activity: Array.isArray(data.activity) ? data.activity : [] };
+    },
+    () => snapshotPromise.then((value) => value as { sessions: string[]; activity: number[] } | null),
+    (previous, next) => ({
+      sessions: next.sessions,
+      activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+    }),
+  );
+  agents.subscribe(() => undefined);
+  const source = sources[0]!;
+
+  /* Host 推了一轮在跑。 */
+  source.onmessage?.({ data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [7] }) });
+  assert.deepEqual(agents.getSnapshot()?.activity, [7]);
+
+  /* 补帧（快照端点只给 sessions）不该把已经收到的 activity 抹空。 */
+  releaseSnapshot({ type: "agents", sessions: ["s1"], activity: [] });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(agents.getSnapshot()?.activity, [7], "补帧的空字段要保留上一帧");
+
+  /* 推送空 activity = 真的没人跑了：必须清空，否则界面永远显示「1 个在跑」。 */
+  source.onmessage?.({ data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [] }) });
+  assert.deepEqual(agents.getSnapshot()?.activity, [], "推送的整帧必须整帧替换");
+});

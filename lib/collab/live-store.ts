@@ -56,16 +56,28 @@ export function createLiveFeed<T>(
     for (const listener of listeners) listener();
   };
 
-  const absorb = (parsed: T | null) => {
+  /**
+   * 收纳一帧。
+   *
+   * @param fromSnapshot 这一帧来自补帧端点（而不是 Host 的推送）。
+   *
+   * 区分它是因为合并方向是反的：
+   *   - **推送帧是权威整帧**，必须整帧替换。以前推送也走 merge，于是 activity 空着
+   *     时被"保留上一帧"，会话结束后前端永远显示「1 个在跑 / Director Working」，
+   *     而 Host 侧早就空了 —— 实测 curl /api/agents/events 是 activity: []；
+   *   - **补帧是残缺帧**（快照端点只给 sessions），空字段才需要保留上一帧，
+   *     否则已经收到的工具行与用量会被抹空。
+   */
+  const absorb = (parsed: T | null, fromSnapshot = false) => {
     if (parsed === null) return;
-    snapshot = merge ? merge(snapshot, parsed) : parsed;
+    snapshot = fromSnapshot && merge ? merge(snapshot, parsed) : parsed;
     emit();
   };
 
   const hydrate = () => {
     if (!load) return;
     void load()
-      .then(absorb)
+      .then((value) => absorb(value, true))
       .catch(() => undefined);
   };
 
