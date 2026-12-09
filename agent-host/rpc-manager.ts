@@ -30,6 +30,7 @@ import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.
 import { selectLaneTools } from "./collab-tool-policy.ts";
 import { hydrateLane, recordLane } from "./collab-lane-store.ts";
 import { laneFor, switchLane } from "./collab-lane.ts";
+import { closeSeatQueue } from "./board-dispatch.ts";
 import { finishSoloLane } from "./collab-solo.ts";
 import type { RunnerExec } from "./neutral-runner.ts";
 import { execFile } from "node:child_process";
@@ -1528,6 +1529,8 @@ export class AgentSessionWrapper {
             return { ok: false, mode: current.mode, reason: result.reason ?? null, blockedBy: result.blockedBy ?? [] };
           }
           recordLane(this.sessionId, target);
+          /* 退出协作就把常驻席位收掉：不然队列会替一个已经结束的会话继续攒活。 */
+          if (target === "solo") closeSeatQueue(this.sessionId);
         }
         /* 重新算一遍工具集：切进协作就把写工具摘掉，切回 solo 就还回去。 */
         this.applyAgentMode(this._agentMode);

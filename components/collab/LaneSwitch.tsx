@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { sendCollabLane } from "@/lib/collab/dispatch";
 
 /**
@@ -12,11 +12,18 @@ import { sendCollabLane } from "@/lib/collab/dispatch";
  */
 export function LaneSwitch(props: {
   sessionId: string | null;
+  /** 黑板上的真实模式：刷新后按钮不能还停在默认值上，否则显示与 Host 的实际泳道错位。 */
+  initialMode: "solo" | "collab";
   labels: { solo: string; collab: string };
 }) {
-  const [mode, setMode] = useState<"solo" | "collab">("solo");
+  const [mode, setMode] = useState<"solo" | "collab">(props.initialMode);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  /* 黑板变了就跟随：另一个标签页或 Host 侧切了模式，这里要跟上。 */
+  useEffect(() => {
+    setMode(props.initialMode);
+  }, [props.initialMode]);
 
   async function switchTo(next: "solo" | "collab") {
     if (!props.sessionId || busy || next === mode) return;

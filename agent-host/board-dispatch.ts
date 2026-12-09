@@ -16,7 +16,7 @@ import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flo
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveChangeScope, type ScopeRejection } from "./change-scope.ts";
 import { buildFileIndex } from "../lib/file-index.ts";
-import type { SeatQueue } from "./seat-queue.ts";
+import { createSeatQueue, type SeatQueue } from "./seat-queue.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
@@ -131,9 +131,9 @@ export interface BoardDispatchInput {
   loadIndex?: (cwd: string) => Promise<string[]>;
   /**
    * 串行队列：给了就把 serial-change 交给常驻席位顺序消费，而不是每单起一个进程。
-   * 缺省不启用 —— 队列是协作 lane 的资源，单 Agent 模式不该为它付内存。
+   * 缺省用常驻队列（Host 侧惰性创建）；传 null 表示直连 spawn，测试要同步断言时用。
    */
-  queue?: SeatQueue;
+  queue?: SeatQueue | null;
 }
 
 /** 真实索引：只要文件，不要目录 —— 目录不是可派活的范围。 */
@@ -178,6 +178,54 @@ function noteFailure(sessionId: string, target: DispatchTarget, reason: string):
   }
 }
 
+type SpawnSeat = NonNullable<BoardDispatchInput["spawn"]>;
+
+/** 每个会话一条串行队列（= 常驻席位）。 */
+const seatQueues = new Map<string, SeatQueue>();
+
+/**
+ * 惰性建队列：serial-change 第一次进来才创建，单 Agent 会话永远不付这份成本。
+ *
+ * 之前队列只是「可选注入」，Host 侧从不创建 —— 代码在、单测绿、运行时一次没生效。
+ * 这正是「看着做完其实没通」的那类缺口，所以这里改成缺省就有。
+ */
+function queueForSession(sessionId: string, spawn: SpawnSeat): SeatQueue {
+  const existing = seatQueues.get(sessionId);
+  if (existing) return existing;
+  const queue = createSeatQueue({
+    run: async (job) => {
+      await spawn({
+        name: job.name ?? job.seat,
+        task: job.task,
+        cwd: job.cwd ?? process.cwd(),
+        parentSessionId: job.sessionId,
+      });
+    },
+    onStall: (job, elapsedMs) => {
+      noteFailure(
+        job.sessionId,
+        { seat: job.seat, name: job.name ?? job.seat, task: job.task },
+        "队列里超过 " + Math.round(elapsedMs / 1000) + " 秒还没结束",
+      );
+    },
+  });
+  seatQueues.set(sessionId, queue);
+  return queue;
+}
+
+/** 测试/面板可读：这个会话的常驻席位队列（没建过就是 undefined）。 */
+export function seatQueueFor(sessionId: string): SeatQueue | undefined {
+  return seatQueues.get(sessionId);
+}
+
+/** 退出协作时关掉：之后再入队返回 closed，不给已结束的会话继续攒活。 */
+export function closeSeatQueue(sessionId: string): void {
+  const queue = seatQueues.get(sessionId);
+  if (!queue) return;
+  queue.close();
+  seatQueues.delete(sessionId);
+}
+
 /**
  * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
  */
@@ -215,7 +263,12 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     return [];
   }
   /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */
-  const serialQueue = input.queue && scope.kind === "serial-change" ? input.queue : null;
+  const serialQueue =
+    scope.kind !== "serial-change"
+      ? null
+      : input.queue === null
+        ? null
+        : (input.queue ?? queueForSession(input.sessionId, input.spawn ?? spawnSubagent));
 
   const done = spawned.get(input.sessionId) ?? new Set<string>();
   spawned.set(input.sessionId, done);
@@ -265,6 +318,8 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
         seat: target.seat,
         task: target.task,
         files: scope.files,
+        name: target.name,
+        cwd: input.cwd,
       });
       if (outcome === "accepted") started.push(target.name);
       else noteFailure(input.sessionId, target, outcome === "duplicate" ? "这句话已经在队列里了" : "队列已关闭");
@@ -293,6 +348,8 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
 export function resetBoardDispatchForTest(): void {
   spawned.clear();
   flowHops.clear();
+  for (const queue of seatQueues.values()) queue.close();
+  seatQueues.clear();
 }
 
 /** 当前父会话已走几跳（面板 / 调试可读；到 MAX_FLOW_HOPS 就停）。 */

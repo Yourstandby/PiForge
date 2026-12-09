@@ -45,7 +45,9 @@ function withScope(input: Parameters<typeof dispatchSeatAgents>[0]) {
   const declared =
     (input.entry.assign ?? []).some((item) => (item.files ?? []).length > 0) || /改动范围/.test(input.entry.text);
   const scoped = declared ? input.entry : { ...input.entry, text: input.entry.text + "\n改动范围：lib/a.ts" };
-  return dispatchSeatAgents({ index: SCOPE_INDEX, ...input, entry: scoped });
+  /* queue: null —— 这组用例断言的是同步的 spawn 调用；队列行为由
+     board-dispatch-default-queue.test.ts 专门覆盖。 */
+  return dispatchSeatAgents({ index: SCOPE_INDEX, queue: null, ...input, entry: scoped });
 }
 
 test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () => {

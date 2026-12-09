@@ -15,6 +15,10 @@ export interface SeatJob {
   seat: string;
   task: string;
   files: readonly string[];
+  /** 席位显示名（Coder / UI…）：队列消费时要原样交给 spawn。 */
+  readonly name?: string;
+  /** 工作目录：同一条队列可能被不同 cwd 的调用复用，所以随 job 走。 */
+  readonly cwd?: string;
 }
 
 export type JobRunner = (job: SeatJob) => Promise<void>;

@@ -39,6 +39,7 @@ import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { LaneSwitch } from "./LaneSwitch";
+import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
@@ -788,6 +789,7 @@ function SurfaceLive({
           <LoopIterationBar cwd={cwd} />
           <LaneSwitch
             sessionId={sessionId}
+            initialMode={laneModeOf(board)}
             labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
           />
           <span className="flex shrink-0 items-center gap-1.5">
