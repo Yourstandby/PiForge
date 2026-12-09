@@ -29,7 +29,16 @@ function featureFlags() {
 export async function GET() {
   const client = getAgentHostClient();
   try {
-    const health = await client.call("host.health", {}, { timeoutMs: 1_200 });
+    /**
+     * 超时要比「一次配置热重载 + 会话重载」宽。
+     *
+     * 原值 1200ms：Host 正在跑 agent.reloadResources() 或重载大会话时必然超时，
+     * 前端连吃 3 次 down（downProbes > BOOT_CONFIRM_PROBES）就把状态写成
+     * "后台引擎启动中（界面已就绪…）"并停用发送 —— 实测 15:43 那条
+     * session-load elapsed=26014ms 期间页面就是这个状态。
+     * Host 真的挂了时，管道层会立刻拒绝连接，不靠这个超时兜底。
+     */
+    const health = await client.call("host.health", {}, { timeoutMs: 4_000 });
     return Response.json({
       ok: true,
       flags: featureFlags(),
