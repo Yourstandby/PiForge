@@ -112,7 +112,14 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
   assert.ok(board.includes('className="node-ask"'), "要有可样式化的容器");
   /* 持续连线：一次性光点之后，链路形状仍留在板上。 */
   assert.ok(board.includes('data-link={nextOf(agent.id) ? "true" : "false"}'), "有交接去向的人要常亮");
-  const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8");
+  /**
+   * 先归一换行再断言。
+   *
+   * 仓库里所有 CSS 都是 CRLF（git autocrlf），而这里断言的是多行片段：
+   * 直接拿原串比对，永远匹配不上 —— 这不是「动效丢了」，是断言自己写错了换行，
+   * 于是这条测试长期红着，谁都不敢信。
+   */
+  const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(css.includes('.slot[data-link="true"]::before'), "常亮样式要落在补丁层");
   /* 方向：沿导轨持续流动的一小段亮线，且必须带退让。 */
   assert.ok(board.includes('<span className="link-flow"'), "有去向的节点要渲染流动线");

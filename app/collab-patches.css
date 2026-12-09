@@ -185,7 +185,7 @@
 .pf-collab.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
 .pf-collab.pf-collab .activity-stage[data-stage="waiting"] { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
-.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+.pf-collab.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
 .pf-collab.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
 
 /* 动效预算：只有「工具」有节奏地呼吸（工具是离散事件，节奏说明在推进）；
@@ -193,7 +193,7 @@
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
 .pf-collab.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
 /* 等待下属：两点错拍呼吸，像「在等回音」——与工具阶段的单点稳跳区分开。 */
-.pf-collab .activity-stage[data-stage="waiting"] i { animation: pf-stage-beat 1.8s ease-in-out infinite; }
+.pf-collab.pf-collab .activity-stage[data-stage="waiting"] i { animation: pf-stage-beat 1.8s ease-in-out infinite; }
 @keyframes pf-stage-beat {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.78); }
@@ -1747,6 +1747,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .link-flow { animation: none; opacity: .6; transform: translateX(12px); }
+  /* 进度条同样退让：scaleX 的 .32s 过渡在减少动态时也是多余的动作。 */
+  .pf-collab.pf-collab .meter-fill { transition: none; }
 }
 
 /* 在等人手 ≠ 卡死：状态点转琥珀（内联样式给的是 blocked 红，需要 !important），

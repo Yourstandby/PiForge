@@ -671,9 +671,15 @@ export function CollabBoard({
    * 按身份点数：常驻席位（含被常驻 Agent 占用的位子）/ 临时招募 / 外部 worker。
    *
    * 原来只报 view.agents.length —— 4 张从未启动的空位和真实招募混成一个数，
-   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。
+   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。所以先剔掉空位再点数：
+   * agentKindOf 会把 placeholder 归成 seat（那是给「席位名册」用的），直接在原表上
+   * 数还是把空位算成常驻 —— 这就是板头「4 个常驻席」的来源。
    */
-  const seatCounts = seatKindCounts(view.agents);
+  const filled = view.agents.filter((agent) => !agent.placeholder);
+  const seatCounts = seatKindCounts(filled);
+  /** 一个真席位都没有（空位不算）：板面副行与常驻席数都用它，两句话同源。 */
+  const emptyBoard = seatCounts.seat + seatCounts.resident + seatCounts.temp + seatCounts.fleet === 0;
+  /** 常驻席 = 有人的席位位子：空位已被 filled 剔掉，这里不再重复判 placeholder。 */
   const residentSeats = seatCounts.seat + seatCounts.resident;
   /** 右栏自己的滚动容器：左栏点了人，要把它滚进视野。 */
   const boardRef = useRef<HTMLDivElement>(null);
@@ -889,9 +895,11 @@ export function CollabBoard({
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
             {boardSignals.length === 0
-              ? view.counts.total === 0
-                ? /* 一个子 Agent 都没有时，整棵树本来就不会有连线/传送点 —— 
-                     不说一句，板子读起来像「加载完了但坏了」。 */
+              ? emptyBoard
+                ? /* 一个真席位都没有时，整棵树本来就不会有连线/传送点 ——
+                     不说一句，板子读起来像「加载完了但坏了」。判据用 filled（剔掉空位）
+                     而不是 counts.total：views 里那 4 张常驻空位让 counts.total 永远是 4，
+                     于是从没派过活的面板说「没有待处理的事」，把「还没开始」读成「干完了」。 */
                   "还没有派活：右上「招募」加一个席位，或在左栏输入框直接写任务"
                 : "没有待处理的事"
               : boardSignals.join("，")}
