@@ -20,8 +20,12 @@ export function FlowerLoader({ size = 14 }: { size?: number }) {
   /** 58 = 源图形缩放 1 时的视觉总宽，改这里等于改“角标多大”。 */
   const scale = Number((size / 58).toFixed(3));
   return (
-    <span aria-hidden="true" className="pf-flower-slot" style={{ width: size, height: size }}>
-      <span className="pf-flower" style={{ "--pf-flower-scale": scale } as CSSProperties} />
+    <span
+      aria-hidden="true"
+      className="pf-flower-slot"
+      style={{ width: size, height: size, "--pf-flower-scale": scale } as CSSProperties}
+    >
+      <span className="pf-flower" />
     </span>
   );
 }
