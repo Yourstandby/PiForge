@@ -7,17 +7,16 @@
  * 一行灰字。拒绝本身是对的（判不准就不派），但没有出口的拒绝不是门而是墙 ——
  * 人看见的是一段说明 + 两个读不懂的芯片，然后坐在那里等一个不会来的派活。
  *
- * 这里把 assign 骨架（files = 候选范围）直接渲染成按钮：点一下发出的就是一条合法的
- * 派活记录（@席位 + 正文「改动范围：」一行），和人在输入框里手打完全同一条路 ——
- * 不另开一套"确认后派发"的通道，否则又长出一个和黑板分叉的真相。
+ * 两条出口，都不另开派发通道：
+ *   1. 一键重派：发出的正文和人在输入框里手打的一模一样（@席位 + 「改动范围：」一行），
+ *      走的就是 send 那条路；
+ *   2. 改范围再派：只把这条正文填进输入框，人不确认就什么都不会发生 ——
+ *      候选是机器按相关度猜的，改范围恰恰是最常见的需求。
  */
 import { useState } from "react";
+import { scopeRepostFiles, scopeRepostText, type ScopeRepostRow } from "../../lib/collab/scope-repost.ts";
 
-export interface ScopeNudgeRow {
-  seat: string;
-  task: string;
-  files?: readonly string[] | undefined;
-}
+export type ScopeNudgeRow = ScopeRepostRow;
 
 /** 拒绝理由 → 人话。理由码本身留给 refs / 日志，别铺到脸上。 */
 const REASON_LABEL: Record<string, string> = {
@@ -32,20 +31,22 @@ export function ScopeNudgeCard({
   rows,
   reason,
   onRepost,
+  onPrefill,
   posting,
 }: {
   rows: readonly ScopeNudgeRow[];
   reason?: string | undefined;
-  /** 重派：外层走的是人按下输入框那次提交（send），所以它和手打是同一条路。 */
+  /** 直接派：和人在输入框按下发送是同一条路。 */
   onRepost?: ((text: string, kind: "task") => void) | undefined;
+  /** 只填进输入框，不发：人不确认就不该有副作用。 */
+  onPrefill?: ((text: string) => void) | undefined;
   posting?: boolean | undefined;
 }) {
   const [sent, setSent] = useState<string | null>(null);
-  const files = [...new Set(rows.flatMap((row) => row.files ?? []))];
+  const files = scopeRepostFiles(rows);
+  const first = rows[0];
   const pick = (row: ScopeNudgeRow) => {
-    const lines = ["@" + row.seat + " " + row.task];
-    if (files.length > 0) lines.push("改动范围：" + files.join("、"));
-    onRepost?.(lines.join("\n"), "task");
+    onRepost?.(scopeRepostText(row, files), "task");
     setSent(row.seat);
   };
   return (
@@ -64,7 +65,7 @@ export function ScopeNudgeCard({
         </div>
       )}
       <div className="scope-nudge-actions">
-        {rows.length > 0 && onRepost
+        {first && onRepost
           ? rows.map((row) => (
               <button
                 type="button"
@@ -77,6 +78,16 @@ export function ScopeNudgeCard({
               </button>
             ))
           : null}
+        {first && onPrefill ? (
+          <button
+            type="button"
+            className="msg-badge scope-nudge-edit"
+            disabled={posting || sent !== null}
+            onClick={() => onPrefill(scopeRepostText(first, files))}
+          >
+            改范围再派
+          </button>
+        ) : null}
         {files.length === 0 && <span className="scope-nudge-hint">补一句「改动范围：…」再发一次。</span>}
       </div>
     </div>

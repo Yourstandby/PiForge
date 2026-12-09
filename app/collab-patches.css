@@ -183,6 +183,9 @@
 .pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
 .pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
 .pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
+/* 次按钮：只把草稿填进输入框，不发。视觉上必须比主按钮轻，否则人会连点两个。 */
+.pf-collab.pf-collab .scope-nudge-edit { border-color: #d0d0d0; background: transparent; color: var(--ink-sub); }
+.pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: #fff; border-color: #999; color: #333; }
 /* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
 .pf-collab.pf-collab [data-clipped="true"] .markdown-body { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */

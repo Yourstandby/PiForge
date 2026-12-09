@@ -227,6 +227,7 @@ function Block({
   sessionId,
   onPreviewImages,
   onRepost,
+  onPrefillDraft,
   posting,
 }: {
   item: CollabStreamItem;
@@ -234,6 +235,8 @@ function Block({
   sessionId?: string | null;
   /** 范围卡上的「重派」：走的是人按输入框那次提交，和手打同一条路。 */
   onRepost?: (text: string, kind: BoardKind) => void;
+  /** 范围卡上的「改范围再派」：只填进输入框，不发 —— 人不确认就没有副作用。 */
+  onPrefillDraft?: (text: string) => void;
   posting?: boolean;
   /**
    * 点记录里的缩略图 → 交给外层查看器。
@@ -359,6 +362,7 @@ function Block({
             rows={item.assign ?? []}
             reason={reason}
             onRepost={onRepost ? (text, kind) => onRepost(text, kind) : undefined}
+            onPrefill={onPrefillDraft}
             posting={posting}
           />
         </div>
@@ -627,6 +631,25 @@ export function TaskThread({
   const slash = useSlashMenu(text, caretAt, cwd);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  /**
+   * 把一条草稿填进输入框（范围卡上的「改范围再派」）。
+   *
+   * 只填不发：候选范围是机器按相关度猜的，人几乎总要改一改才发。mention 一并清掉 ——
+   * 正文里已经写着 `@席位`，再叠一条 ref 只会在黑板上留下两份「这条是给谁的」。
+   */
+  const prefillDraft = useCallback((draft: string) => {
+    setText(draft);
+    setMentions([]);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(draft.length, draft.length);
+      node.scrollIntoView({ block: "nearest" });
+    });
+  }, []);
   const [attaching, setAttaching] = useState(false);
   /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -1140,6 +1163,7 @@ export function TaskThread({
                         sessionId={sessionId}
                         onPreviewImages={previewRecord}
                         onRepost={(text, kind) => onPost(text, kind)}
+                        onPrefillDraft={prefillDraft}
                         posting={posting}
                       />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}

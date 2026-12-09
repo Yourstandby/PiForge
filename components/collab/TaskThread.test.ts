@@ -52,6 +52,16 @@ test("派活明细在每条形状分支里都画，不被分支吞掉", () => {
   assert.equal(thread.includes("<AssignRows assign={item.assign} lead />"), true, "默认分支里明细要置顶在正文之前");
 });
 
+test("范围卡的两条出口都接上了：直接重派 + 填进输入框", () => {
+  /* 只有「重派」是个假出口：候选范围是机器猜的，人最常见的动作是先改再发。 */
+  const card = thread.slice(thread.indexOf("<ScopeNudgeCard"), thread.indexOf("/>", thread.indexOf("<ScopeNudgeCard")));
+  assert.equal(card.includes("onRepost"), true, "范围卡要能直接重派");
+  assert.equal(card.includes("onPrefill={onPrefillDraft}"), true, "范围卡要能把草稿填回输入框");
+  /* 填草稿必须真的落在输入框的 state 上，并且清掉 mention：正文里已经写了 @席位。 */
+  assert.equal(thread.includes("setText(draft);"), true);
+  assert.equal(thread.includes("setMentions([]);"), true);
+});
+
 test("附件条只认绝对路径：cwd 必须一路传到 /api/files", () => {
   /* 附件落在 .pi/collab-attachments，不在 public 下；相对路径会被 /api/files 当成盘符根 → 404 破图。 */
   assert.equal(thread.includes("const href = attachmentHref(cwd, file.path);"), true);
