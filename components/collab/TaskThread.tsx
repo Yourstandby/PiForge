@@ -57,7 +57,7 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
-import { meterForItems, type SegmentMeter } from "@/lib/collab/usage";
+import { meterByTurn, meterForItems, type SegmentMeter } from "@/lib/collab/usage";
 import { formatTokenCount } from "@/lib/token-format";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
@@ -221,6 +221,34 @@ function AssignRows({ assign, lead }: { assign?: readonly BoardAssignment[]; lea
   );
 }
 
+/**
+ * 派活回执：只留一行「已并入派活 #N」。
+ *
+ * 「正文 / assign 行 / 已派给 Coder（黑板 #11）」是同一件事的三遍。归并判定在
+ * lib/collab/model.ts 的 mergeReceipts（只认正文里的 #seq 硬锚点），这里只负责画。
+ * 原文没有丢：点开就是原文，折叠的是重复，不是事实。
+ */
+function MergedReceipt({ item }: { item: CollabStreamItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="receipt" data-open={open ? "true" : undefined}>
+      <span className="receipt-mark" aria-hidden="true">
+        ↳
+      </span>
+      <span className="receipt-text">已并入派活 #{item.mergedInto}</span>
+      <button
+        type="button"
+        className="msg-badge receipt-more"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open ? "收起" : "展开原文"}
+      </button>
+      {open && <span className="receipt-body">{item.text}</span>}
+    </div>
+  );
+}
+
 function Block({
   item,
   cwd,
@@ -366,6 +394,16 @@ function Block({
             posting={posting}
           />
         </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
+  /* 派活回执：内容已经并进那条派活，这里只留一行状态（原文可展开）。 */
+  if (item.mergedInto !== undefined) {
+    return (
+      <>
+        <MergedReceipt item={item} />
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
     );
@@ -952,6 +990,16 @@ export function TaskThread({
   }
   /** 与 blocks 对齐：每个块取自己所在段的那一笔，段首那行因此能显示整段的账。 */
   const meters: SegmentMeter[] = segmentItems.map((list) => meterForItems(list));
+  /**
+   * 同一份流按「轮」再算一遍：消息头上印的是**这条回复自己那一轮**的账。
+   *
+   * 按段累加的问题：Director 一段里有十几轮，段首那条消息头就把整段的 token 全背下来
+   * （实测 19 次工具 · 334.7K），人拿它跟底部「本会话合计」一比，两个数一样大，
+   * 于是看起来总有一个是错的。实际是两个口径：一条回复 vs 一场会话。
+   *
+   * 不是所有行都有轮次（黑板镜像出来的回复没有 turn），这些行仍回落到段值。
+   */
+  const turnMeters = meterByTurn(blocks.flatMap((block) => (block.type === "item" ? [block.item] : block.group.items)));
   const rows = blocks.length;
 
   /**
@@ -1096,9 +1144,17 @@ export function TaskThread({
           const flagged = blocked.has(authorId);
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
-          /* 这一段的计量：段内累加，只在段首那行印（与 leading 同一口径）。 */
-          const segmentMeter = leading ? (meters[segments[index]!] ?? null) : null;
-          /* 一次工具都没调、也没有上报的段不值得占位。 */
+          /**
+           * 计量取「轮」优先、段兜底，且工具次数与 token/费用**必须来自同一个对象**：
+           * 一处按段、一处按轮会拼出一个不存在的数字组合。
+           */
+          const rowTurn = item ? (item.thought?.turn ?? item.turn) : undefined;
+          const turnMeter =
+            typeof rowTurn === "number" ? (turnMeters[authorId + "#" + rowTurn] ?? null) : null;
+          const segmentMeter = leading
+            ? (turnMeter ?? meters[segments[index]!] ?? null)
+            : null;
+          /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
           const meterForThisSegment =
             segmentMeter && (segmentMeter.tools > 0 || segmentMeter.reported) ? segmentMeter : null;
           return (

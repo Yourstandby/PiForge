@@ -195,3 +195,24 @@ test("空段与纯文本段不产生账，界面据此不占位", () => {
   assert.equal(meter.tools, 0);
   assert.equal(meter.reported, false);
 });
+
+test("消息头取自己那一轮：同一段里的第 1、2 轮各自独立，不印累计", () => {
+  /** 该段共 3 次工具、1200 tokens；按轮该是 2/900 与 1/300。 */
+  const stream: CollabStreamItem[] = [
+    toolItem("a", 1, 10),
+    toolItem("a", 1, 11),
+    { ...toolItem("a", 1, 12, true), thought: { thinking: "…", turn: 1, tokens: 900, cost: 0.06 } },
+    toolItem("a", 2, 20),
+    { ...toolItem("a", 2, 21, true), thought: { thinking: "…", turn: 2, tokens: 300, cost: 0.02 } },
+  ];
+  const segment = meterForItems(stream);
+  assert.equal(segment.tokens, 1200, "段值仍然是整段累计（它现在只做兜底）");
+  assert.equal(segment.tools, 3);
+
+  const byTurn = meterByTurn(stream);
+  assert.equal(byTurn["a#1"]!.tokens, 900);
+  assert.equal(byTurn["a#1"]!.tools, 2);
+  assert.equal(byTurn["a#2"]!.tokens, 300);
+  assert.equal(byTurn["a#2"]!.tools, 1);
+  assert.ok(Math.abs(byTurn["a#1"]!.costUsd - 0.06) < 1e-9);
+});
