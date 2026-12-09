@@ -210,6 +210,12 @@
   padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px;
   background: #FCFCFD;
 }
+/* 折叠行是「一行摘要」，不是一张卡：去掉边框与底色，压到 18px 行高。
+   一屏十几条工具各占一张卡时，正文被挤得看不见 —— 折叠的价值在于「可以扫过去」。 */
+.pf-collab .tool.msg-tools-fold {
+  border-color: transparent; background: transparent; padding: 2px 6px; min-height: 18px;
+}
+.pf-collab .tool.msg-tools-fold:hover { background: #F6F7F9; }
 .pf-collab .tool-glyph { color: var(--accent); font-size: 9px; }
 .pf-collab .tool-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink); }
 .pf-collab .tool-args { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }

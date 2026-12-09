@@ -37,6 +37,21 @@ export function ToolGroup({
     return formatToolDuration(end - start);
   })();
   const toggle = () => setOpen((value) => !value);
+  /**
+   * 折叠行的一句摘要：主工具名 +（还有别的工具时）+N。
+   *
+   * 取的是工具「名」（edit / bash / codemode），而不是它那一长串参数 —— 人在折叠状态
+   * 只需知道「这一轮在改文件 / 在跑命令」，具体 argv 点开就有。
+   */
+  const summary = (() => {
+    const names: string[] = [];
+    for (const item of items) {
+      const name = item.text.trim().split(/\s+/)[0] ?? "";
+      if (name && !names.includes(name)) names.push(name);
+    }
+    if (names.length === 0) return "工具";
+    return names.length === 1 ? names[0]! : names[0]! + " +" + (names.length - 1);
+  })();
 
   return (
     <>
@@ -55,8 +70,14 @@ export function ToolGroup({
         <span className="tool-glyph msg-tools-glyph" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
-        {/* 折叠行先说「这一轮从哪开始」：首条工具名，再跟条数（设计稿：两行里第一行认事）。 */}
-        <span className="tool-name">{items[0]?.text ?? "工具"}</span>
+        {/*
+          折叠行说的是「这一轮干了几件事」，不是「第一条命令长什么样」。
+
+          原来这里印 items[0].text —— 一字不差的整条 argv 或文件绝对路径，于是折叠行
+          比展开内容还长，一屏十几行工具把正文挤到看不见。折叠的意义就是压成一行，
+          所以这里只留分类：主工具名 +N；完整 argv 留给展开态。
+        */}
+        <span className="tool-name">{summary}</span>
         <span className="tool-args">{items.length} 条</span>
         {failed > 0 && (
           <span className="tool-res" data-ok="false">
