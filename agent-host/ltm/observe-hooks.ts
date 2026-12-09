@@ -13,10 +13,15 @@ export function contentToText(content: unknown): string {
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const b = block as Record<string, unknown>;
+    /*
+     * 只取 text：thinking 是推理，不是发言。
+     *
+     * 这里原来把 thinking 也拼进正文，后果一路串到界面上 —— 黑板镜像用
+     * lastAssistantFromBranch 取「这一轮的回答」，于是推理稿被当成正文写进板子，
+     * 协作左栏显示的是整段英文思考、后面才跟真正的回答。记忆观察同样只要发言。
+     */
     if (b.type === "text" && typeof b.text === "string") {
       parts.push(b.text);
-    } else if (b.type === "thinking" && typeof b.thinking === "string") {
-      parts.push(b.thinking);
     }
   }
   return parts.join("\n");
