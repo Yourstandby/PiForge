@@ -21,31 +21,80 @@ export interface LiveFeed<T> {
 }
 
 const CLOSE_GRACE_MS = 5_000;
+/** 重连退避：断在启动瞬间（host 还没起来）时别 1s 打一次。 */
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
 
-export function createLiveFeed<T>(url: string, parse: (value: unknown) => T | null): LiveFeed<T> {
+export function createLiveFeed<T>(
+  url: string,
+  parse: (value: unknown) => T | null,
+  /**
+   * 补一帧用的普通 GET（同一个数据的快照端点）。
+   *
+   * 为什么必须有：SSE 只在 Host **推** 的时候才给帧，订阅那一刻不补。所以页面刚打开、
+   * 或断流重连的那段时间里，快照一直是 null（或上一次的旧值）—— 面板于是显示
+   * 「1 个在跑」「Director Working」，而那一轮早就结束了。这话 Host 侧其实早就说过
+   * （agent.keepAlive 回传 streamSeq/lastDeliveredSeq，注释写着"客户端拿它对账"），
+   * 只是客户端一直没兑现。这里就是兑现：握手成功补一次、重连成功再补一次。
+   */
+  load?: () => Promise<T | null>,
+): LiveFeed<T> {
   let snapshot: T | null = null;
   const listeners = new Set<() => void>();
   let source: EventSource | null = null;
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDelay = RETRY_MIN_MS;
 
   const emit = () => {
     for (const listener of listeners) listener();
   };
 
+  const absorb = (parsed: T | null) => {
+    if (parsed === null) return;
+    snapshot = parsed;
+    emit();
+  };
+
+  const hydrate = () => {
+    if (!load) return;
+    void load()
+      .then(absorb)
+      .catch(() => undefined);
+  };
+
   const open = () => {
     if (source || typeof window === "undefined" || typeof EventSource === "undefined") return;
     const next = new EventSource(url);
+    next.onopen = () => {
+      retryDelay = RETRY_MIN_MS;
+      /* 握手成功 = 之前错过的推送都补不回来了，用快照端点对一次账。 */
+      hydrate();
+    };
     next.onmessage = (event) => {
       try {
-        const parsed = parse(JSON.parse(event.data) as unknown);
-        if (parsed === null) return;
-        snapshot = parsed;
-        emit();
+        absorb(parse(JSON.parse(event.data) as unknown));
       } catch {
         /* 坏帧忽略：下一帧就是完整快照 */
       }
     };
-    /* 断流由 EventSource 自己重连；这里不额外发请求，也不清空快照。 */
+    /**
+     * EventSource 只在「连接被断开」时自动重连；收到非 2xx、或服务端把流关掉之后
+     * 它会进入 CLOSED 并且**不再重试**。此时 source 仍非 null，open() 的早退判断
+     * 就让它永远回不来 —— 面板从那刻起不再更新，页面刷新才恢复。所以这里必须
+     * 自己关掉、清空、退避重连。
+     */
+    next.onerror = () => {
+      next.close();
+      if (source === next) source = null;
+      if (listeners.size === 0 || retryTimer) return;
+      const delay = retryDelay;
+      retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        open();
+      }, delay);
+    };
     source = next;
   };
 
@@ -58,6 +107,8 @@ export function createLiveFeed<T>(url: string, parse: (value: unknown) => T | nu
         closeTimer = null;
       }
       open();
+      /* 首次挂载也补一帧：不指望 Host 刚好在这时推。 */
+      hydrate();
       return () => {
         listeners.delete(listener);
         if (listeners.size > 0 || closeTimer) return;
@@ -75,15 +126,29 @@ export function createLiveFeed<T>(url: string, parse: (value: unknown) => T | nu
 const EMPTY_SUBAGENTS: SubagentView[] = [];
 const EMPTY_FLEET: HerdrAgentView[] = [];
 
+async function getJson(url: string): Promise<unknown> {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) return null;
+  return response.json().catch(() => null);
+}
+
+/** 快照端点与推送帧的形状不一定一样（一个直接是数组，一个包在 {agents} 里）：两种都认。 */
+function listOf<T>(value: unknown, key: string): T[] | null {
+  if (Array.isArray(value)) return value as T[];
+  const data = value as Record<string, unknown> | null;
+  const inner = data?.[key];
+  return Array.isArray(inner) ? (inner as T[]) : null;
+}
+
 export const subagentsFeed = createLiveFeed<SubagentView[]>("/api/subagents/events", (value) => {
   const data = value as { type?: string; agents?: SubagentView[] } | null;
   return data?.type === "subagents" && Array.isArray(data.agents) ? data.agents : null;
-});
+}, async () => listOf<SubagentView>(await getJson("/api/subagents"), "agents"));
 
 export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (value) => {
   const data = value as { type?: string; agents?: HerdrAgentView[] } | null;
   return data?.type === "fleet" && Array.isArray(data.agents) ? data.agents : null;
-});
+}, async () => listOf<HerdrAgentView>(await getJson("/api/fleet"), "agents"));
 
 /** 活会话集合：Host 在 start/stop 时推，面板据此判断主 Agent 在不在跑。 */
 export interface AgentsFrame {

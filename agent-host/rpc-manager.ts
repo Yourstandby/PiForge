@@ -216,6 +216,8 @@ export class AgentSessionWrapper {
   private promptStarted = false;
   private titleGenerationStarted = false;
   private pendingAgentEnd: AgentEvent | null = null;
+  /** agent_end 到达的时刻：`settleLostMs` 用它判断「还在正常收尾」还是「settled 丢了」。 */
+  private pendingAgentEndAt = 0;
   /**
    * 已发出、还没等到 pi 回显的 user 消息（prompt / steer）。
    * 回显时把 clientMessageId 打回事件里，界面按 id 对账 —— 这是「同一条消息
@@ -249,6 +251,17 @@ export class AgentSessionWrapper {
   private prewarm: PrewarmResult | null = null;
   /** 静默多久判定 settled 丢失。测试里会调小。 */
   static settleSilenceMs = 20_000;
+  /**
+   * agent_end 已经挂了多久才算「settled 丢了」。
+   *
+   * 正常收尾是几十毫秒到 settleSilenceMs 的事，这段时间谁都不该抢。但 settled 真丢时，
+   * isStreaming 恒为 true、pendingAgentEnd 一直挂着，两个自救路径（recoverStuckStream
+   * 与 startStuckWatchdog）都以 pendingAgentEnd 为「正在正常收尾」而让位 ——
+   * 一起让位就是永久判 streaming，之后每条 prompt 都被静默排进 follow_up 队列，
+   * 人看到的是「发了没反应、做完了没反应」。
+   * 阈值取得比 settleSilenceMs 大一个量级：让过正常收尾，只兜住真丢掉的。
+   */
+  static settleLostMs = 60_000;
   /** 排队消息兜底重排的起始间隔与上限（撞上「忙」就指数退避）。 */
   static queuedDispatchRetryDelayMs = 3_000;
   static maxQueuedDispatchRetryDelayMs = 15_000;
@@ -558,6 +571,7 @@ export class AgentSessionWrapper {
       }
       if (event.type === "agent_end") {
         this.pendingAgentEnd = event;
+        this.pendingAgentEndAt = Date.now();
         this.startSettleWatchdog();
         return;
       }
@@ -589,7 +603,8 @@ export class AgentSessionWrapper {
         streaming = false;
       }
       if (!streaming) return;
-      if (this.pendingAgentEnd) return;
+      /* 让位给 settleWatchdog，但不是无限期 —— settled 丢了时这里也得能救（同 settleLostMs）。 */
+      if (this.pendingAgentEnd && Date.now() - this.pendingAgentEndAt < AgentSessionWrapper.settleLostMs) return;
       if (this.runningToolCalls > 0) return;
       /* 刚恢复过就别再打一遍：stub / isStreaming 未复位的场景会变成每秒 abort。 */
       if (Date.now() - this.stuckRecoveredAt < 60_000) return;
@@ -730,8 +745,10 @@ export class AgentSessionWrapper {
       return true;
     }
     if (!streaming) return true;
-    // 这一轮还在等 agent_settled，说明是正常收尾路径，别抢。
-    if (this.pendingAgentEnd) return false;
+    /* 还在等 agent_settled：正常收尾别抢；挂得太久就是 settled 丢了（见 settleLostMs）。 */
+    if (this.pendingAgentEnd && Date.now() - this.pendingAgentEndAt < AgentSessionWrapper.settleLostMs) {
+      return false;
+    }
     const silentMs = Date.now() - Math.max(this.lastAgentEventAt, this.runStartedAt);
     if (silentMs < AgentSessionWrapper.stuckSilenceMs) return false;
 
@@ -798,6 +815,7 @@ export class AgentSessionWrapper {
 
   private handleAgentSettled(): void {
     this.stopSettleWatchdog();
+    this.pendingAgentEndAt = 0;
     if (this.pendingCodemode !== undefined) {
       this._modeRef.codemodeEnabled = this.pendingCodemode;
       this.pendingCodemode = undefined;
