@@ -14,7 +14,7 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
-import { dispatchSeatAgents } from "./board-dispatch.ts";
+import { dispatchSeatAgents, preflightDispatch } from "./board-dispatch.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
 import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
@@ -120,15 +120,28 @@ export function createDesktopBoardFactory(): ExtensionFactory {
            * 不 await —— 写板是热路径，spawn 要起一整套会话，不能卡住工具返回。
            */
           const posted = result.details.action === "post" ? result.details.entries[0] : undefined;
+          let text = result.text;
           if (posted) {
-            void dispatchSeatAgents({
+            const dispatchInput = {
               sessionId,
               entry: posted,
               cwd: typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : null,
-            }).catch(() => undefined);
+            };
+            /**
+             * 预检结果必须回到工具结果里。
+             *
+             * 真派发是 fire-and-forget 的（spawn 一整套会话不能卡住写板），于是被拦下时
+             * 工具只回一句"写板成功" —— 模型以为活派出去了，接着自己上手干，正是这套
+             * 设计要消灭的退化。预检不 spawn、文件索引有缓存，便宜到可以 await。
+             */
+            const pre = await preflightDispatch(dispatchInput).catch(() => null);
+            void dispatchSeatAgents(dispatchInput).catch(() => undefined);
+            if (pre && pre.intent && !pre.willDispatch && pre.note) {
+              text = text + "\n\n⚠ 未派活：" + pre.note;
+            }
           }
           return {
-            content: [{ type: "text" as const, text: result.text }],
+            content: [{ type: "text" as const, text }],
             details: result.details,
           };
         } catch (error) {

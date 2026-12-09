@@ -46,6 +46,12 @@ test("每个形状分支都挂着附件条，贴图不会整组被吞", () => {
   assert.equal(thread.split(STRIP).length - 1, 6, "Block() 一共六个 return 分支，每个都必须挂附件条");
 });
 
+test("派活明细在每条形状分支里都画，不被分支吞掉", () => {
+  /* 结构化字段才是可执行部分：note / record 分支里漏画等于「派给谁、碰哪些文件」只剩散文。 */
+  assert.equal(thread.split("<AssignRows").length - 1, 3, "note / record / 默认三条分支都要画派活明细");
+  assert.equal(thread.includes("<AssignRows assign={item.assign} lead />"), true, "默认分支里明细要置顶在正文之前");
+});
+
 test("附件条只认绝对路径：cwd 必须一路传到 /api/files", () => {
   /* 附件落在 .pi/collab-attachments，不在 public 下；相对路径会被 /api/files 当成盘符根 → 404 破图。 */
   assert.equal(thread.includes("const href = attachmentHref(cwd, file.path);"), true);

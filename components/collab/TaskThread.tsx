@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BOARD_MAX_ATTACHMENTS,
   BOARD_SCOPE_NUDGE_REF,
+  type BoardAssignment,
   type BoardAttachment,
   type BoardKind,
   type BoardRole,
@@ -181,6 +182,42 @@ function RecordAttachments({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * 派活明细：结构化字段必须在**每个形状分支**里都出现。
+ *
+ * 之前只有最后那条默认分支画了 assign，note / record 分支把它整块吞掉 ——
+ * 「派给谁、碰哪些文件」就只剩正文里的散文，而散文不受任何校验（一句「只碰这两个
+ * 文件」后面只列了一条，也不会有任何东西报错）。文件改成 chip：一排等宽灰字既扫不动，
+ * 也点不出全路径。
+ */
+function AssignRows({ assign, lead }: { assign?: readonly BoardAssignment[]; lead?: boolean }) {
+  if (!assign || assign.length === 0) return null;
+  return (
+    <ul className={lead ? "assign is-lead" : "assign"}>
+      {assign.map((row) => (
+        <li className="assign-row" key={row.seat + "\u0000" + row.task}>
+          <span className="assign-seat">{row.seat}</span>
+          <span className="assign-task">{row.task}</span>
+          {row.files && row.files.length > 0 && (
+            <span className="assign-files" title={row.files.join("\n")}>
+              {row.files.slice(0, 3).map((file) => (
+                <span className="assign-file" key={file}>
+                  {shortRef(file)}
+                </span>
+              ))}
+              {row.files.length > 3 && (
+                <span className="assign-file" data-more="true">
+                  +{row.files.length - 3}
+                </span>
+              )}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -381,6 +418,7 @@ function Block({
       <>
         <div className="note" data-tone={tone}>
           <MarkdownView text={item.text} />
+          <AssignRows assign={item.assign} />
         </div>
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
@@ -394,6 +432,8 @@ function Block({
           <span className="record-kind">{t(KIND_KEY[kind])}</span>
           <span className="record-text">{item.text}</span>
         </div>
+        {/* 一行记录也是一条派活时，明细挂在行下面：塞进 .record 的 flex 行里会把正文挤扁。 */}
+        <AssignRows assign={item.assign} />
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
     );
@@ -404,20 +444,9 @@ function Block({
     <>
       {/* 「回复 + 附加信息（assign / refs）」的行：正文同样走 MarkdownView，
           不传 summary —— 摘要一旦优先，正文又被 20 字顶掉，看着像回答没说完。 */}
+      {/* 结构化的派活明细置顶：它才是这条记录的可执行部分，正文是"为什么这么拆"。 */}
+      <AssignRows assign={item.assign} lead />
       <MarkdownView text={item.text} />
-      {item.assign && item.assign.length > 0 && (
-        <ul className="assign">
-          {item.assign.map((row) => (
-            <li className="assign-row" key={row.seat + "\u0000" + row.task}>
-              <span className="assign-seat">{row.seat}</span>
-              <span className="assign-task">{row.task}</span>
-              {row.files && row.files.length > 0 && (
-                <span className="assign-files">{row.files.slice(0, 3).join(" · ")}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
       <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       {refs.length > 0 && (
         /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
