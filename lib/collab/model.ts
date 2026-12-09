@@ -11,7 +11,7 @@ import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
-import { parseSeatAssignment, recoverAssignFromText } from "./assign.ts";
+import { recoverAssignFromText } from "./assign.ts";
 import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";

@@ -2305,6 +2305,10 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             /* 人贴的图/文件只带路径：漏了这一行，附件就在 Host 入口被静默丢掉，
                模型收到的永远是纯文本（面板上也不会有缩略图）。 */
             ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
+            /* 派活明细同理：漏了它，面板发出去的派活只有散文，下游判范围的
+               change-scope 认不出「碰哪些文件」，一条也派不出去（reason=no-files）。
+               形状与长度在 board.post 内部过 checkAssignContract，这里不另设一套规则。 */
+            ...(Array.isArray(params.assign) ? { assign: params.assign } : {}),
           });
           /**
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
