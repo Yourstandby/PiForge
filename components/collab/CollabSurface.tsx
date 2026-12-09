@@ -331,6 +331,10 @@ function SurfaceLive({
   );
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(remembered.decomposeAnchor);
+  /** 本机记下的派发时刻：黑板窗口里翻不到锚点那条记录时用它兜底（见下面的 submittedAt）。 */
+  const dispatchedAt = useRef<number | null>(null);
+  /** 主 Agent 在流里的作者 id：判「这一轮说没说过话」用。 */
+  const parentId = `session:${sessionId}`;
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
   const [stuck, setStuck] = useState(false);
   /** 上一帧的进度阶段：阶段条只许往前走（见 lib/collab/progress.ts 的 ORDER）。 */
@@ -505,19 +509,46 @@ function SurfaceLive({
    * 冷启动那 1–2 分钟 agentRunning 本来就是 false，拿它判「收工」正是上一版
    * 把整段进度在派发瞬间清空的原因。
    */
-  const submittedAt = decomposeAnchor !== null ? (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? now) : now;
+  const submittedAt =
+    decomposeAnchor !== null
+      ? /* 锚点那条记录可能不在黑板窗口里（翻页/重连），这时用派发时本机记下的时刻兜底。
+           绝不许回落到 now：now 每秒都在涨，「派发之后」这个判据就永远不成立。 */
+        (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? dispatchedAt.current ?? now)
+      : now;
   const movedAfterAnchor =
     decomposeAnchor !== null &&
     (board.some((entry) => entry.seq > decomposeAnchor) ||
       view.stream.some(
         (item) => (item.kind === "tool" || item.thought !== undefined) && item.at > submittedAt,
       ));
+  /**
+   * 派发之后主 Agent 到底有没有说过话。
+   *
+   * 只认「谁 + 什么时候」：板上锚点之后有记录，或流里出现主 Agent 派发之后的任意一条
+   * （工具、思考、正文都算）。以前只认工具条目，于是「答完就收工、一个字都不额外落板」的轮次
+   * 拿不到任何收口信号，提示条/占位/阶段条只能一直挂着。
+   */
+  const parentActedAfterAnchor =
+    decomposeAnchor !== null &&
+    (board.some((entry) => entry.seq > decomposeAnchor) ||
+      view.stream.some(
+        (item) => item.authorId === parentId && item.at > submittedAt && item.streaming !== true,
+      ));
+  /**
+   * 这一轮收口了吗 —— 提示条 / 拆解占位 / 阶段条 / 75s 看门狗共用这一个判据。
+   *
+   * 关键是**不再依赖 wasRunning**：wasRunning 只在面板亲眼看见 agentRunning 变 true 时才立起来，
+   * 面板后挂、冷启动、或那一轮短到没被轮询撞上，它就一直是 false，锚点于是永远清不掉，
+   * 人看到的就是「对话早完了，左下角还在念『已派发 · 主 Agent 开始处理』」。
+   * 现在改成：主 Agent 派发之后有过动作，且此刻不在跑 —— 就是收工。
+   */
+  const roundSettled = decomposeAnchor !== null && !agentRunning && parentActedAfterAnchor;
   const progress = deriveProgress(
     {
       dispatch: dispatchState.state,
       anchor: decomposeAnchor,
       agentRunning,
-      everRan: wasRunning.current,
+      everRan: wasRunning.current || roundSettled,
       taskCount: view.tasks.length,
       taskDone: view.tasks.filter((task) => task.done).length,
       activeSeats: activeAgents.length,
@@ -685,7 +716,10 @@ function SurfaceLive({
        */
       .then((result) => {
         const seq = result.entry?.seq;
-        if (typeof seq === "number") setDecomposeAnchor(seq);
+        if (typeof seq === "number") {
+          dispatchedAt.current = Date.now();
+          setDecomposeAnchor(seq);
+        }
       })
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
@@ -846,7 +880,6 @@ function SurfaceLive({
    * 主 Agent 已经在跑工具也算拆解结束 —— 以前只看黑板，它一轮长回答写完才落板，
    * 占位就挂在那里假装还在读板。
    */
-  const parentId = `session:${sessionId}`;
   useEffect(() => {
     if (decomposeAnchor === null) return;
     if (dispatchState.state === "error") {
@@ -1029,7 +1062,14 @@ function SurfaceLive({
             }}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
-            noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
+            /* 派发中 = 琥珀呼吸点；失败/卡住 = 红点。别让「在跑」和「挂了」长一样。 */
+            noticeTone={
+              dispatchState.state === "error" || stuck
+                ? "error"
+                : dispatchState.state === "sending" || (dispatchState.state === "sent" && decomposeAnchor !== null)
+                  ? "busy"
+                  : "info"
+            }
             noticeRaw={noticeRaw}
             {...(dispatchState.state === "error" && onExit
               ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }

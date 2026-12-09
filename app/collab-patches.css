@@ -743,7 +743,23 @@
 .pf-collab.pf-collab .triage-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pf-collab.pf-collab .triage-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn-ink); }
 .pf-collab.pf-collab .triage-row[data-kind="question"] .triage-dot { background: var(--accent); }
+/* data-tone 覆盖 data-kind 的红点：派发中是琥珀，不是红的（红=出事，会误导人去按停止）。 */
 .pf-collab.pf-collab .triage-row[data-kind="notice"] .triage-dot { background: var(--danger-ink); }
+/* 派发中的那一行：点做呼吸，行本身不闪。
+   信息量只有「还活着」，整行闪会抢读，也与 activity-bar 的心跳打架。
+   只用 opacity/transform，不动布局属性；reduced-motion 与 data-motion=off 一律停。 */
+.pf-collab.pf-collab .triage-row[data-kind="notice"][data-tone="busy"] .triage-dot {
+  background: var(--warn-ink);
+  animation: pf-notice-breathe 1.4s ease-in-out infinite;
+}
+@keyframes pf-notice-breathe {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.pf-collab.pf-collab .app[data-motion="off"] .triage-row[data-tone="busy"] .triage-dot { animation: none; opacity: .8; }
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .triage-row[data-tone="busy"] .triage-dot { animation: none; opacity: .8; }
+}
 .pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--ink); white-space: nowrap; }
 .pf-collab.pf-collab .triage-count {
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2);

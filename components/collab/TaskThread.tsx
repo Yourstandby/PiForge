@@ -625,7 +625,8 @@ export function TaskThread({
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
-  noticeTone?: "info" | "error";
+  /* busy = 派发中（琥珀呼吸点），见 TriageBar 的 noticeTone。 */
+  noticeTone?: "info" | "busy" | "error";
   /** 报错原文（折叠进 title）：人要看得出是哪种失败，但不该被整串堆在界面上。 */
   noticeRaw?: string | null;
   /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
@@ -1483,6 +1484,7 @@ export function TaskThread({
         question={openQuestion}
         signals={triageSignals}
         notice={notice ?? null}
+        noticeTone={noticeTone}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
       />
