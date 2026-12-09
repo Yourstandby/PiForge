@@ -38,6 +38,12 @@ export function createLiveFeed<T>(
    * 只是客户端一直没兑现。这里就是兑现：握手成功补一次、重连成功再补一次。
    */
   load?: () => Promise<T | null>,
+  /**
+   * 补帧与推送帧合并。缺省是「后到的整帧覆盖」——但对 agents 这类多字段帧不能这么干：
+   * 快照端点只给 sessions，直接覆盖会把已经收到的那一帧 activity/usage 抹成空，
+   * 计费条与工具行跟着一起消失。
+   */
+  merge?: (previous: T | null, next: T) => T,
 ): LiveFeed<T> {
   let snapshot: T | null = null;
   const listeners = new Set<() => void>();
@@ -52,7 +58,7 @@ export function createLiveFeed<T>(
 
   const absorb = (parsed: T | null) => {
     if (parsed === null) return;
-    snapshot = parsed;
+    snapshot = merge ? merge(snapshot, parsed) : parsed;
     emit();
   };
 
@@ -157,14 +163,34 @@ export interface AgentsFrame {
   activity: SessionActivityView[];
 }
 
-export const agentsFeed = createLiveFeed<AgentsFrame>("/api/agents/events", (value) => {
-  const data = value as { type?: string; sessions?: string[]; activity?: SessionActivityView[] } | null;
-  if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
-  return {
-    sessions: data.sessions,
-    activity: Array.isArray(data.activity) ? data.activity : [],
-  };
-});
+/** 快照端点只给 sessions，activity 缺省保留上一帧（见 createLiveFeed 的 merge）。 */
+async function loadAgentsFrame(): Promise<AgentsFrame | null> {
+  const data = await getJson("/api/agents");
+  const sessions = listOf<string>(data, "sessions");
+  if (!sessions) return null;
+  return { sessions, activity: [] };
+}
+
+export const agentsFeed = createLiveFeed<AgentsFrame>(
+  "/api/agents/events",
+  (value) => {
+    const data = value as { type?: string; sessions?: string[]; activity?: SessionActivityView[] } | null;
+    if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
+    return {
+      sessions: data.sessions,
+      activity: Array.isArray(data.activity) ? data.activity : [],
+    };
+  },
+  loadAgentsFrame,
+  /**
+   * 快照端点只给 sessions：activity 空着就保留上一帧。
+   * 直接用快照整帧覆盖，会把已经收到的工具行/用量抹成空 —— 补帧不该让计费条变空。
+   */
+  (previous, next) => ({
+    sessions: next.sessions,
+    activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+  }),
+);
 
 /** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */
 export interface BoardFrame {

@@ -56,6 +56,27 @@ test("订阅时先补一帧快照，不等 Host 推", async () => {
   unsubscribe();
 });
 
+test("补帧只覆盖它有把握的字段：activity 不被空数组抹掉", async () => {
+  reset();
+  const feed = createLiveFeed<{ sessions: string[]; activity: number[] }>(
+    "/events",
+    (value) => value as { sessions: string[]; activity: number[] },
+    async () => ({ sessions: ["late"], activity: [] }),
+    (previous, next) => ({
+      sessions: next.sessions,
+      activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+    }),
+  );
+  feed.subscribe(() => undefined);
+  /* 推送先到：这一帧带着用量明细。 */
+  sources[0]!.onmessage?.({ data: JSON.stringify({ sessions: ["a"], activity: [1, 2] }) });
+  assert.deepEqual(feed.getSnapshot(), { sessions: ["a"], activity: [1, 2] });
+
+  /* 补帧只知道自己有把握的那部分：sessions 更新，activity 保留。 */
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(feed.getSnapshot(), { sessions: ["late"], activity: [1, 2] });
+});
+
 test("EventSource 进 CLOSED 之后必须自己重连，而不是永久沉默", async () => {
   reset();
   let served = 0;
