@@ -10,7 +10,7 @@
  * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import type { CollabTask } from "@/lib/collab/model";
@@ -49,6 +49,9 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
+import { meterByTurn, type TurnMeter } from "@/lib/collab/usage";
+import { formatTokenCount } from "@/lib/token-format";
+import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
@@ -496,6 +499,8 @@ export function TaskThread({
   memoryKey?: string | null;
 }) {
   const { t } = useI18n();
+  /* 金额一律走这层：中文界面自动换算成人民币并换符号，其余语言保持美元。 */
+  const { formatCost } = useCurrency();
   /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
   const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
   /**
@@ -786,6 +791,23 @@ export function TaskThread({
     items: CollabStreamItem[];
   };
   type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
+  /**
+   * 每条消息（= 某席位某一轮）的计量表。用 useMemo：这条派生会扫整条流水，
+   * 而组件在流式期间渲染很频繁，但流水本身不是每帧都变。
+   */
+  const meters = useMemo(() => meterByTurn(items), [items]);
+  /** 这一段属于哪一轮：思考行自己带 turn，工具行也带，取第一个有的。 */
+  const turnMeterFor = (sample: CollabStreamItem | null): TurnMeter | null => {
+    if (!sample) return null;
+    const turn = sample.thought?.turn ?? sample.turn;
+    if (typeof turn !== "number") return null;
+    const meter = meters[sample.authorId + "#" + turn];
+    if (!meter) return null;
+    /* 一次工具都没调、也没有上报的轮次不值得占位。 */
+    if (meter.tools === 0 && !meter.reported) return null;
+    return meter;
+  };
+
   const blocks: RowBlock[] = [];
   for (const item of items) {
     if (item.kind !== "tool") {
@@ -954,6 +976,8 @@ export function TaskThread({
           const flagged = blocked.has(authorId);
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
+          /* 这一段的计量：样本取这一段的第一条（思考行或工具行都带 turn）。 */
+          const meterForThisTurn = leading ? turnMeterFor(item ?? tools[0] ?? null) : null;
           return (
             <article
               key={key}
@@ -990,6 +1014,21 @@ export function TaskThread({
                       阻塞
                     </span>
                   )}
+                  {/* 这一轮的计量：只在这一段的第一条上出现，且只有真有上报才印。
+                      工具与用量同源（lib/collab/usage.ts 的 meterByTurn）。 */}
+                  {leading && meterForThisTurn ? (
+                    <span className="msg-meter" title={t("collab.meter.title")}>
+                      {meterForThisTurn.tools > 0 && (
+                        <span className="mm-part">{t("collab.meter.tools", { count: String(meterForThisTurn.tools) })}</span>
+                      )}
+                      {meterForThisTurn.reported && (
+                        <>
+                          <span className="mm-part">{formatTokenCount(meterForThisTurn.tokens)}</span>
+                          <span className="mm-part">{formatCost({ usd: meterForThisTurn.costUsd }, 4)}</span>
+                        </>
+                      )}
+                    </span>
+                  ) : null}
                   <time className="msg-time">{clock(at)}</time>
                 </header>
                 <div className="msg-blocks">

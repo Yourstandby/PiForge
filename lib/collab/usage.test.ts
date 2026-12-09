@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CollabAgent, CollabStreamItem } from "./model.ts";
-import { aggregateUsage } from "./usage.ts";
+import { aggregateUsage, meterByTurn } from "./usage.ts";
 
 function thought(
   authorId: string,
@@ -113,4 +113,52 @@ test("负数与 NaN 不会污染账单", () => {
   ]);
   assert.equal(summary.total.tokens, 30);
   assert.ok(summary.total.costUsd >= 0);
+});
+
+function toolItem(authorId: string, turn: number, at: number, thinking?: boolean): CollabStreamItem {
+  return {
+    id: "t:" + authorId + ":" + at,
+    at,
+    kind: "tool",
+    authorId,
+    authorName: authorId,
+    role: "subagent",
+    text: "bash",
+    tone: "info",
+    turn,
+    ...(thinking ? { thought: { thinking: "", turn } } : {}),
+  };
+}
+
+test("按轮聚合：工具次数与用量分开计，思考行不算工具调用", () => {
+  const stream: CollabStreamItem[] = [
+    toolItem("a", 1, 10),
+    toolItem("a", 1, 11),
+    toolItem("a", 1, 12, true), // 思考行：不是一次工具调用
+    {
+      ...toolItem("a", 1, 13),
+      thought: { thinking: "…", turn: 1, tokens: 400, cost: 0.01 },
+    },
+  ];
+  const meter = meterByTurn(stream)["a#1"]!;
+  assert.equal(meter.tools, 2, "思考行不该被算成一次工具调用");
+  assert.equal(meter.tokens, 400);
+  assert.ok(Math.abs(meter.costUsd - 0.01) < 1e-9);
+  assert.equal(meter.reported, true);
+});
+
+test("轮次跨席位独立编号：Coder 第 2 轮与 QA 第 2 轮不能合成一笔", () => {
+  const stream: CollabStreamItem[] = [
+    { ...toolItem("coder", 2, 10), thought: { thinking: "", turn: 2, tokens: 100 } },
+    { ...toolItem("qa", 2, 20), thought: { thinking: "", turn: 2, tokens: 900 } },
+  ];
+  const meters = meterByTurn(stream);
+  assert.equal(meters["coder#2"]!.tokens, 100);
+  assert.equal(meters["qa#2"]!.tokens, 900);
+});
+
+test("没有上报的轮次 reported=false：界面据此不印 0", () => {
+  const meter = meterByTurn([toolItem("a", 1, 10)])["a#1"]!;
+  assert.equal(meter.reported, false);
+  assert.equal(meter.tools, 1);
 });

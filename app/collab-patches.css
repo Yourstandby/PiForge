@@ -1718,3 +1718,34 @@
   }
 }
 
+
+/* ── 每条消息的计量行：工具 ×N · 12.4k · ¥0.018 ────────────────────────────────
+ *
+ * 挂在这一条消息的头部右端（时间戳之前），而不是另起一行：
+ * 流水是时间轴，读这条回复时账就该在同一视线高度。
+ * 出现时只有一次 120ms 淡入，不做常驻跳动 —— 轮次结束后数字就定住了，
+ * 跳动的计量会变成噪音。 */
+.pf-collab.pf-collab .msg-meter {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 400 10px/1 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: pf-meter-in var(--motion-quick, 120ms) var(--ease-standard, cubic-bezier(0.4,0,0.2,1)) 1;
+}
+/* 时间戳在计量之后，所以它不能再 margin-left:auto 抢走这段留白。 */
+.pf-collab.pf-collab .msg-meter + .msg-time { margin-left: 8px; }
+.pf-collab.pf-collab .msg-meter .mm-part + .mm-part::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--border-2);
+}
+@keyframes pf-meter-in {
+  from { opacity: 0; transform: translateY(-1px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-meter { animation: none; }
+}
+.pf-collab.pf-collab .app[data-motion="off"] .msg-meter { animation: none; }

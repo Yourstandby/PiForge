@@ -156,3 +156,47 @@ export function aggregateUsage(
 export function seatName(summary: UsageSummary, agents: readonly CollabAgent[], agentId: string): string {
   return agents.find((agent) => agent.id === agentId)?.name ?? agentId;
 }
+
+/**
+ * 一条消息（= 某个席位的一轮）的计量：工具次数 + tokens + 费用。
+ *
+ * 为什么按「轮」而不是按人：协作流水是时间轴，人读到某条回复时想知道的是
+ * 「这一条花了多少」；按人汇总会引出「为什么这个人贵」却没有上下文，
+ * 那种问题属于底部那条总账。
+ */
+export interface TurnMeter {
+  /** 这一轮里跑过的工具次数（只数真正落定的，运行中的不算完成）。 */
+  tools: number;
+  tokens: number;
+  costUsd: number;
+  /** 有没有上报：没有就不该在界面上印 0 —— 「没上报」与「免费」是两件事。 */
+  reported: boolean;
+}
+
+/**
+ * 按 (席位, 轮次) 汇总计量。
+ *
+ * 键是 `agentId#turn`：轮次在不同席位之间各自独立编号，只用 turn 会把
+ * Coder 的第 2 轮和 QA 的第 2 轮合成一笔。
+ */
+export function meterByTurn(stream: readonly CollabStreamItem[]): Record<string, TurnMeter> {
+  const out: Record<string, TurnMeter> = {};
+  for (const item of stream) {
+    const turn = item.thought?.turn ?? item.turn;
+    if (typeof turn !== "number") continue;
+    const key = item.authorId + "#" + turn;
+    const meter = (out[key] ??= { tools: 0, tokens: 0, costUsd: 0, reported: false });
+    /* 工具行才计数：思考行不是一次工具调用。运行中的也计 —— 人看的是「调了几次」，
+       不是「完成了几个」，半路失败同样花了钱。 */
+    if (item.kind === "tool" && !item.thought) meter.tools += 1;
+    const thought = item.thought;
+    if (!thought) continue;
+    const hasTokens = typeof thought.tokens === "number" && Number.isFinite(thought.tokens);
+    const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
+    if (!hasTokens && !hasCost) continue;
+    if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
+    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    meter.reported = true;
+  }
+  return out;
+}

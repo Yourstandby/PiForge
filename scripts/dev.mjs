@@ -10,6 +10,7 @@
 import { spawn } from "node:child_process";
 import { spawnNodeHost } from "./lib/host-spawn.mjs";
 import { devServerHeapMb, ensureHeapFloor, nodeChildEnv } from "./lib/node-env.mjs";
+import { scrubInheritedHostEnvInPlace } from "./lib/host-env-scrub.mjs";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,6 +36,13 @@ function createEndpoint() {
   const dir = path.join(tmpdir(), `piforge-${process.getuid?.() ?? "user"}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return path.join(dir, "agent-host.sock");
+}
+
+// 在 PiForge 自己的终端里跑时，会继承正在运行的 App 的 endpoint/token —— 那是它已经
+// 监听着的命名管道，这里的 Host 抢同一个必然 EADDRINUSE（表现：引擎起不来、UI 全 502）。
+const scrubbedHostEnv = scrubInheritedHostEnvInPlace();
+if (scrubbedHostEnv.length > 0) {
+  console.log(`[dev] 已剥掉继承的宿主变量：${scrubbedHostEnv.join(", ")}（要保留设 PIFORGE_DEV_KEEP_HOST_ENV=1）`);
 }
 
 const endpoint = process.env.PIFORGE_AGENT_ENDPOINT?.trim() || createEndpoint();
