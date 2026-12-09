@@ -147,6 +147,8 @@ interface SubagentRecord {
   contextBudget: number;
   /** 是否已经做过一次应急压缩：压缩过仍超预算才真熔断（见 checkContextBreaker 三态）。 */
   contextCompacted: boolean;
+  /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
+  budgetTier: string;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -187,12 +189,39 @@ function notify(event?: SubagentLifecycleEvent): void {
   }
 }
 
+/** 「18.2k」这种紧凑写法：面板一行里要塞额度、用量与档位。 */
+function compactTokens(tokens: number): string {
+  return tokens >= 1_000 ? Math.round(tokens / 100) / 10 + "k" : String(tokens);
+}
+
+/**
+ * 预算一行：回给主 Agent，让它知道「还会不会有下一轮」以及这一档的额度是多少。
+ *
+ * 不写这一行时，主 Agent 只能从「轮数上限已用满」这种失败回包里反推预算 ——
+ * 那时钱已经花掉了。事前看得见额度，才谈得上主动拆小任务或显式加预算。
+ */
+function budgetLineOf(record: SubagentRecord): string {
+  const turns = record.maxTurns === null
+    ? `${record.assistantTurns}/no hard cap`
+    : `${record.assistantTurns}/${record.maxTurns} (+grace)`;
+  const used = record.contextTokens === null ? "n/a" : compactTokens(record.contextTokens);
+  const tier = record.budgetTier ? ` · tier ${record.budgetTier}` : "";
+  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier}`;
+}
+
 function snapshotView(record: SubagentRecord): SubagentView {
   const view = record.view;
   return {
     ...view,
     durationMs: Math.max(0, (view.endedAt ?? Date.now()) - view.startedAt),
     toolCalls: view.toolCalls.map((call) => ({ ...call })),
+    budget: {
+      contextTokens: record.contextBudget,
+      maxTurns: record.maxTurns,
+      ...(record.budgetTier ? { tier: record.budgetTier } : {}),
+      ...(record.contextTokens === null ? {} : { usedTokens: record.contextTokens }),
+      turns: record.assistantTurns,
+    },
   };
 }
 
@@ -741,6 +770,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       envTurns: turnLimit.source === "env" ? turnLimit.maxTurns : null,
     }),
     contextBudget: spawnBudget.tokens,
+    budgetTier: spawnBudget.tier,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
@@ -1239,6 +1269,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
 ${report.text}
 
+${budgetLineOf(record)}
 ${verificationLine}${gapLine ? "\n\n" + gapLine : ""}${workspaceBlock}`,
       messages: finalMessages,
     };
@@ -1259,7 +1290,7 @@ ${verificationLine}${gapLine ? "\n\n" + gapLine : ""}${workspaceBlock}`,
       conclusion: record.lastAssistantText,
       reason,
       timedOut: record.timedOut,
-    }) + workspaceBlock,
+    }) + "\n" + budgetLineOf(record) + workspaceBlock,
     error: reason,
   };
 }

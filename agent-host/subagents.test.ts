@@ -402,6 +402,8 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     assert.ok(used > 12 + 6, `缓冲轮必须真的用上（预算 12 + 缓冲 6），实际 ${used} 轮`);
     assert.match(result.text, /last_action: read/);
     assert.match(result.text, /herdr_spawn/);
+    // 回包要带预算一行：主 Agent 靠它判断「还会不会有下一轮」。
+    assert.match(result.text, /budget: turns \d+\/12/);
     // 交接单口径：这个子 Agent 只读了一次文件就触顶 → 必须点明「零改动 = 寻路失败」，
   // 而不是给一句泛泛的「拆成 2–3 个更小的子任务」（主 Agent 读了会以为加轮数就行）。
   assert.match(result.text, /全程没有任何文件改动/);

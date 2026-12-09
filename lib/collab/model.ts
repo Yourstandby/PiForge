@@ -32,6 +32,20 @@ export interface CollabAvatar {
   dataUrl?: string;
 }
 
+/**
+ * 派给这一位的预算（Host 下发，见 contract/domains/subagents 的 SubagentBudget）。
+ *
+ * 界面只做一件事：把它和已用量并排印出来。没有这行数字时，「Working」和
+ * 「预算早就见底」在面板上长得一模一样。
+ */
+export interface CollabAgentBudget {
+  contextTokens: number;
+  maxTurns: number | null;
+  tier?: string;
+  usedTokens?: number;
+  turns?: number;
+}
+
 export interface CollabAgent {
   id: string;
   name: string;
@@ -46,6 +60,8 @@ export interface CollabAgent {
   /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
   progress: number;
   turns: number;
+  /** 预算 + 已用量；缺 = 占位席位 / 老数据 / 主 Agent。 */
+  budget?: CollabAgentBudget;
   /**
    * 最近一次「真的动了」的时刻（新工具调用 / 落定一轮思考）。
    *
@@ -1092,6 +1108,7 @@ export function buildView(input: CollabViewInput): CollabView {
       lastActiveAt: lastActivityAt(view.startedAt, view.toolCalls, view.thoughts),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.toolCalls.length,
+      ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),

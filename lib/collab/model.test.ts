@@ -129,6 +129,30 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
   assert.equal(blocked.agents[0]!.status, "blocked");
 });
 
+test("预算随视图透传：子 Agent 卡片能印出「已用/额度」", () => {
+  const view = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "run",
+        name: "run",
+        budget: { contextTokens: 24_000, maxTurns: 12, tier: "normal", usedTokens: 18_200, turns: 5 },
+      }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.byId["run"]!.budget, {
+    contextTokens: 24_000,
+    maxTurns: 12,
+    tier: "normal",
+    usedTokens: 18_200,
+    turns: 5,
+  });
+  // 没有预算的老数据/占位席位不能凭空长出一个 0/0 徽标。
+  assert.equal(view.agents[0]!.budget, undefined);
+});
+
 test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子级", () => {
   const idle = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
   assert.deepEqual(liveCounts(idle), { total: 1, active: 0, working: 0 }, "只有主 Agent 在场，分母也得算他");

@@ -131,6 +131,25 @@ const NodeCard = memo(function NodeCard({
     : isDir
       ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
       : t("collab.progress", { pct });
+  /**
+   * 预算徽标：已用上下文 / 额度 · 已用轮 / 上限。
+   *
+   * 只在真派过活（有预算）的人身上出现：占位席位与主 Agent 没有这张单子。
+   * 用 token 数而不是百分比 —— 「22k/24k」能解释为什么它下一轮就没了，
+   * 「92%」不行。
+   */
+  const budgetText = agent.budget
+    ? (agent.budget.usedTokens === undefined
+        ? "–"
+        : agent.budget.usedTokens >= 1_000
+          ? Math.round(agent.budget.usedTokens / 100) / 10 + "k"
+          : String(agent.budget.usedTokens)) +
+      "/" +
+      (agent.budget.contextTokens >= 1_000
+        ? Math.round(agent.budget.contextTokens / 100) / 10 + "k"
+        : String(agent.budget.contextTokens)) +
+      (agent.budget.maxTurns === null ? "" : " · " + (agent.budget.turns ?? 0) + "/" + agent.budget.maxTurns)
+    : "";
   const capStates = caps.map((cap) => capStateOf(agent, cap, gate));
   const skillsOn = caps.filter((cap, index) => cap.kind === "skill" && capStates[index] === "on").length;
   const mcpOn = caps.filter((cap, index) => cap.kind === "mcp" && capStates[index] === "on").length;
@@ -263,6 +282,11 @@ const NodeCard = memo(function NodeCard({
               aria-label={t("collab.caps.badge", { skills: skillsOn, mcp: mcpOn })}
             >
               {capTally}
+            </span>
+          )}
+          {budgetText && (
+            <span className="node-caps" data-budget="true" title={t("collab.budget.title")}>
+              {budgetText}
             </span>
           )}
         </span>
