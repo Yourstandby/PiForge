@@ -44,7 +44,14 @@ import {
   resolveSubagentMaxTurns,
   type GuardTrip,
 } from "./agent-guards.ts";
-import { resolveSubagentBudget, resolveSpawnMaxTurns, type TaskPlanShape } from "./subagent-budget.ts";
+import {
+  createBudgetLedger,
+  poolCapFor,
+  resolveSubagentBudget,
+  resolveSpawnMaxTurns,
+  type BudgetLedger,
+  type TaskPlanShape,
+} from "./subagent-budget.ts";
 import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
 import { findSeat } from "../lib/collab/team.ts";
@@ -149,6 +156,12 @@ interface SubagentRecord {
   contextCompacted: boolean;
   /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
   budgetTier: string;
+  /** 会话级预算账本（共享）：派活时预留、每轮结算、收尾退余额。 */
+  ledger: BudgetLedger;
+  /** 本 Agent 从池子预留了多少（收尾把没用掉的退回去）。 */
+  reserved: number;
+  /** 已经结算进账本的累计 token（只结算增量，不重复记账）。 */
+  settledTokens: number;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -162,6 +175,25 @@ interface SubagentRecord {
 }
 
 const records = new Map<string, SubagentRecord>();
+
+/**
+ * 会话级预算账本：每个父会话一个，跨子 Agent 共享。
+ *
+ * 首次取用时用「内存里已有 record 的实耗」播种一次：进程内重启/HMR 之后
+ * 账本不能凭空从 0 开始，否则同一会话的老账被重算一遍等于多给一倍额度。
+ */
+const ledgers = new Map<string, BudgetLedger>();
+
+function ledgerFor(parentSessionId: string, windowTokens?: number | null): BudgetLedger {
+  let ledger = ledgers.get(parentSessionId);
+  if (!ledger) {
+    ledger = createBudgetLedger(poolCapFor(windowTokens));
+    const seeded = spentTokensForSession(parentSessionId);
+    if (seeded > 0) ledger.settle(seeded);
+    ledgers.set(parentSessionId, ledger);
+  }
+  return ledger;
+}
 
 /** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */
 function spentTokensForSession(parentSessionId: string): number {
@@ -206,7 +238,16 @@ function budgetLineOf(record: SubagentRecord): string {
     : `${record.assistantTurns}/${record.maxTurns} (+grace)`;
   const used = record.contextTokens === null ? "n/a" : compactTokens(record.contextTokens);
   const tier = record.budgetTier ? ` · tier ${record.budgetTier}` : "";
-  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier}`;
+  const pool = record.ledger.snapshot();
+  /* 池余额也要报：主 Agent 靠它判断「还能不能再派一个」，而不是撞到拒绝才知道。 */
+  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left`;
+}
+
+/** 把这一位没用掉的预留退回池子。幂等：退完把 reserved 归零。 */
+function releaseBudget(record: SubagentRecord): void {
+  if (record.reserved <= 0) return;
+  record.ledger.release(record.reserved);
+  record.reserved = 0;
 }
 
 function snapshotView(record: SubagentRecord): SubagentView {
@@ -251,6 +292,8 @@ export function stopSubagent(id: string): boolean {
 /** Test hook: drop every record without touching running sessions. */
 export function resetSubagentsForTest(): void {
   records.clear();
+  /* 账本一起清：留着会让下一个用例凭空继承上一个用例的已花额度。 */
+  ledgers.clear();
 }
 
 export async function stopAllSubagents(): Promise<void> {
@@ -733,11 +776,18 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 会话总额度不够就直接拒绝派活 —— 让主 Agent 收到一句人话，而不是子 Agent
    * 跑两轮被熔断、看起来像「模型不行」。
    */
+  /**
+   * 池化：余额 = cap 减 已花 减 已预留。扣除预留是关键 —— 同一轮里并发派活的两个
+   * 子 Agent 都只看「已花」的话，会各自以为全额可用，一起超卖同一笔余额。
+   */
+  const ledger = ledgerFor(input.parentSessionId, input.windowTokens ?? null);
+  const poolBefore = ledger.snapshot();
   const spawnBudget = resolveSubagentBudget({
     explicitTokens: input.contextBudgetTokens ?? null,
     plan: input.plan ?? null,
     windowTokens: input.windowTokens ?? null,
-    sessionSpentTokens: spentTokensForSession(input.parentSessionId),
+    sessionSpentTokens: poolBefore.spent,
+    sessionReservedTokens: poolBefore.reserved,
     env: process.env,
   });
   if (spawnBudget.exhausted) throw new SubagentError(spawnBudget.reason);
@@ -771,11 +821,16 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     }),
     contextBudget: spawnBudget.tokens,
     budgetTier: spawnBudget.tier,
+    ledger,
+    reserved: spawnBudget.tokens,
+    settledTokens: 0,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
     progressThisTurn: false,
   };
+  /* 预留要在 record 建好之后立刻落账：此刻起这笔额度就不能再借给别人。 */
+  ledger.reserve(spawnBudget.tokens);
   records.set(id, record);
   /**
    * 先登记 record 再开工作区：并发上限是靠「已登记的 record 数」判的，一旦把
@@ -950,6 +1005,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
             output: record.usage.output + (usage.output ?? 0),
             cost: record.usage.cost + (usage.cost?.total ?? 0),
           };
+        }
+        /**
+         * 账本结算：只结算增量（record.usage 是累计量）。cacheRead 也要算 ——
+         * 它是重发历史的真实成本，漏掉它会让「池子还有余额」比实际乐观一倍。
+         */
+        const billed = record.usage.input + record.usage.cacheRead + record.usage.output;
+        if (billed > record.settledTokens) {
+          record.ledger.settle(billed - record.settledTokens);
+          record.settledTokens = billed;
         }
         /**
          * 约束 4：「无进展」按**可观测事件**判定（读了文件 / 跑了命令 / 改了代码），
@@ -1168,6 +1232,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       worktreePatch =
         "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
     }
+    /* 收尾结账：没用掉的预留退回池子 —— 「省下的额度自动转让给下一个」就靠这一步。 */
+    releaseBudget(record);
     record.view.verification = checkSubagentVerification({
       output: record.view.output,
       toolCalls: record.view.toolCalls,

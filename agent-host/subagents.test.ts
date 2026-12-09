@@ -404,6 +404,8 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     assert.match(result.text, /herdr_spawn/);
     // 回包要带预算一行：主 Agent 靠它判断「还会不会有下一轮」。
     assert.match(result.text, /budget: turns \d+\/12/);
+    // 池余额也要在回包里：主 Agent 靠它决定还能不能再派一个。
+    assert.match(result.text, /pool \d+(\.\d+)?k?\/\d+(\.\d+)?k? left/);
     // 交接单口径：这个子 Agent 只读了一次文件就触顶 → 必须点明「零改动 = 寻路失败」，
   // 而不是给一句泛泛的「拆成 2–3 个更小的子任务」（主 Agent 读了会以为加轮数就行）。
   assert.match(result.text, /全程没有任何文件改动/);
