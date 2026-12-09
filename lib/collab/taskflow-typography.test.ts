@@ -52,3 +52,52 @@ test("板头不再拼 · 分隔的元信息，零值不显示", () => {
 test("idle 不画空进度条（纯装饰且读作「没干完」）", () => {
   assert.match(board, /pctText && \(agent\.status === "working"/, "进度条的显示条件被改掉了");
 });
+
+/* ── 席位抽屉：与 Task Flow 同一套原则 ────────────────────────────────────────
+ * 抽屉是同一批痕迹的集中版（全大写字段名 + 等宽包办 + 实现词），
+ * 这里用同样的方式钉住，避免以后又漂回去。 */
+
+const drawer = readFileSync(new URL("../../components/collab/CollabDrawer.tsx", import.meta.url), "utf8");
+
+test("抽屉标签是人话，不再有 Status / Progress / Turns / Tools 字段名", () => {
+  const code = drawer
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+  for (const word of ["Status", "Progress", "Turns", "Tools"]) {
+    assert.ok(
+      !new RegExp("<span className=\"dr-k\">" + word + "</span>").test(code),
+      "抽屉标签又用回了字段名：" + word,
+    );
+  }
+});
+
+test("抽屉不再出现 depth / 血缘 / 挂载 这类实现词", () => {
+  /* 多行块注释与 JSX 里的单行 {/* *\/} 都要去掉：解释「为什么改」的文字不该算代码。 */
+  const code = drawer
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+  for (const word of ["血缘", "挂载"]) {
+    assert.ok(!code.includes(word), "抽屉里又出现了实现词：" + word);
+  }
+  /*
+   * depth 只判「印在人眼前」的那种：出现在字符串字面量里才算违规。
+   * `agent.depth > 0` 这种取值表达式是正当的 —— 逻辑要用它，只是不该把
+   * "depth 0" 印给用户看。
+   */
+  /* 限制在「同一行、引号内、不含代码符号」：跨行匹配会把 `? "…"` 这种表达式误判成文案。 */
+  const printedDepth = code
+    .split("\n")
+    .filter((line) => /["'`][^"'`\n]*depth [^"'`\n]*["'`]/.test(line) && !line.includes("agent.depth"));
+  assert.deepEqual(printedDepth, [], "抽屉又把 depth 印给用户看了");
+});
+
+test("抽屉的标签与值用 Inter，只有数字与 id 用等宽", () => {
+  const tail = patches.slice(patches.indexOf("席位抽屉：与 Task Flow 同一套字体与层级"));
+  const rule = (selector: string) => {
+    const pattern = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}");
+    return tail.match(pattern)?.[1] ?? "";
+  };
+  assert.match(rule(".pf-collab.pf-collab .dr-k"), /Inter/, "标签应当用 Inter");
+  assert.match(rule(".pf-collab.pf-collab .dr-v "), /Inter/, "值应当用 Inter");
+  assert.match(rule(".pf-collab.pf-collab .dr-v.mono"), /mono/i, "真正的数字仍要等宽");
+});

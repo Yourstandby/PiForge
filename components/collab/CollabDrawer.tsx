@@ -68,7 +68,7 @@ const KIND_KEY: Record<string, TranslationKey> = {
 const CAP_STATE_LABEL: Record<string, string> = {
   on: "撤销",
   revoked: "授权",
-  gated: "等 gate",
+  gated: "待放行",
   suspended: "已挂起",
   pending: "待批准",
 };
@@ -367,15 +367,17 @@ export function CollabDrawer({
 
       <div className="dr-body">
         <div className="dr-grid">
+          {/* 标签一律用中文人话：Status/Progress/Turns/Tools 是内部字段名，
+              读的人只想知道「它在干什么、干了多少」。等宽只留给数字与 id。 */}
           <div className="dr-row">
-            <span className="dr-k">Status</span>
+            <span className="dr-k">状态</span>
             <span className="dr-v">
               <i className="z-dot" aria-hidden="true" style={{ background: STATUS_COLOR[agent.status] }} />
               {archived ? "已归队" : t(STATUS_KEY[agent.status])}
             </span>
           </div>
           <div className="dr-row">
-            <span className="dr-k">Progress</span>
+            <span className="dr-k">进度</span>
             <span className="dr-v">
               <span className="meter meter-wide" aria-hidden="true">
                 <i className="meter-fill" style={{ width: pct + "%", background: STATUS_COLOR[agent.status] }} />
@@ -384,7 +386,7 @@ export function CollabDrawer({
             </span>
           </div>
           <div className="dr-row">
-            <span className="dr-k">Turns</span>
+            <span className="dr-k">轮次</span>
             <span className="dr-v mono">{t("collab.detail.turns", { count: agent.turns })}</span>
           </div>
           {/* 席位小计与底部汇总条同源（lib/collab/usage.ts）：两处各算一遍迟早会打架。
@@ -398,14 +400,17 @@ export function CollabDrawer({
             </span>
           </div>
           <div className="dr-row">
-            <span className="dr-k">Tools</span>
+            <span className="dr-k">工具</span>
             <span className="dr-v mono">
               {agent.toolDone}/{agent.toolTotal}
             </span>
           </div>
+          {/* 「挂载」是文件系统用语，这里装的是父节点的名字 —— 人对人只说「谁派来的」。 */}
           <div className="dr-row">
-            <span className="dr-k">挂载</span>
-            <span className="dr-v mono">{agent.parentId ?? t("collab.detail.root")}</span>
+            <span className="dr-k">所属</span>
+            <span className="dr-v">
+              {agent.parentId ? (agents.find((row) => row.id === agent.parentId)?.name ?? t("collab.detail.root")) : t("collab.detail.root")}
+            </span>
           </div>
           {agent.task && (
             <div className="dr-row">
@@ -424,15 +429,19 @@ export function CollabDrawer({
         </div>
 
         <div className="dr-section">
-          <p className="dr-label">血缘</p>
+          {/* 「血缘 / depth 0 / 由主 Agent 招募」全是实现词：人只关心它从哪来、排第几层。
+              depth 0 不印 —— 那是所有直属席位的默认值，印出来只是噪声。 */}
+          <p className="dr-label">来历</p>
           <p className="dr-lineage">
-            {isParent ? "根节点 · 任务拆解与分发" : (agent.role ?? agent.seat) + " · 由主 Agent 招募 · depth " + agent.depth}
+            {isParent
+              ? "这一轮由它自己拆活、分活"
+              : (agent.depth > 0 ? "第 " + (agent.depth + 1) + " 层，" : "") + "由 Director 派出"}
           </p>
-          {recalls > 0 && <p className="dr-lineage">已召回 {recalls} 次 · 复用历史上下文</p>}
+          {recalls > 0 && <p className="dr-lineage">召回 {recalls} 次，沿用之前的上下文</p>}
         </div>
 
         <div className="dr-section">
-          <p className="dr-label">当前日志</p>
+          <p className="dr-label">最近一次动作</p>
           <p className="dr-log">
             {/* startedAt 为 0 的记录（占位席位 / 归档的旧数据）没有起点：
                 硬减 now - 0 会印出「+99093h28m」这种不可能成立的读数，跟当初状态条
@@ -559,7 +568,8 @@ export function CollabDrawer({
               const rows = capRows.filter((row) => row.cap.kind === kind);
               return (
                 <div className="cap-group" key={kind}>
-                  <p className="cap-group-label">{kind === "skill" ? "Skills · 本地工具授权" : "MCP · 外部服务连接"}</p>
+                  {/* 分组名说人话：Skills/MCP 是协议名，人要先知道「这是本机能用的工具」还是「外部服务」。 */}
+                  <p className="cap-group-label">{kind === "skill" ? "本机技能" : "外部服务"}</p>
                   {rows.length === 0 ? (
                     <p className="cap-empty">{t("collab.caps.empty")}</p>
                   ) : (
@@ -584,7 +594,9 @@ export function CollabDrawer({
                               <span className="cap-id">{cap.id}</span>
                               <span className="cap-sub">{cap.label}</span>
                             </span>
-                            <span className="cap-calls">{kind}</span>
+                            {/* 这里原本重复印一遍 kind（分组标题已经说了）：改成调用次数，
+                                没有次数就不占位。 */}
+                            {null}
                             {/* 灰点 = 这条能力有对外副作用，需要 Gate 才生效。 */}
                             {risk.gated && (
                               <span
@@ -601,7 +613,7 @@ export function CollabDrawer({
                               disabled={locked || !canEditCaps || !onGrant}
                               title={
                                 state === "gated"
-                                  ? risk.reason ?? "等 gate 放行后可用"
+                                  ? risk.reason ?? "准入检查放行后可用"
                                   : on
                                     ? "撤销该授权"
                                     : "授予该能力"
@@ -624,9 +636,10 @@ export function CollabDrawer({
               );
             })}
           </div>
-          {canEditCaps && pool.length > 0 && onAttach && (
+          {canEditCaps && onAttach && (
             <div className="cap-pool">
-              <p className="cap-group-label">可接入</p>
+              <p className="cap-group-label">还可以接入</p>
+              {pool.length === 0 && <p className="cap-empty">这个项目没有可接入的能力了</p>}
               <div className="cap-chips">
                 {pool.map((decl) => (
                   <button
@@ -638,7 +651,7 @@ export function CollabDrawer({
                     }
                   >
                     + {decl.id}
-                    <span className="cap-chip-kind">{decl.kind}</span>
+                    <span className="cap-chip-kind">{decl.kind === "mcp" ? "MCP" : "技能"}</span>
                   </button>
                 ))}
               </div>
