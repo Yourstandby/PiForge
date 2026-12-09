@@ -40,6 +40,8 @@ const MOTION_NAMES = [
   "pf-deliver-pop",
   "pf-fail-shake",
   "pf-beam-settle",
+  /* 交接方向的持续流动线（右栏节点导轨）。 */
+  "collab-link-flow",
 ];
 
 test("三幕动画的每个 keyframes 都存在", () => {

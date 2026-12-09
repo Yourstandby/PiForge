@@ -752,6 +752,8 @@ export function CollabBoard({
             ))}
           </span>
         )}
+        {/* 交接方向：一条沿导轨持续流动的短线（只有真的有去向才跑）。 */}
+        {nextOf(agent.id) ? <span className="link-flow" aria-hidden="true" /> : null}
         <NodeCard
           agent={agent}
           tasks={tasks}

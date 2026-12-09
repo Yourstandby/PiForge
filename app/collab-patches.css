@@ -1633,6 +1633,26 @@
 .pf-collab.pf-collab .slot[data-link="true"]::before { background: var(--accent, #4F46E5); opacity: .55; }
 .pf-collab.pf-collab .slot[data-link="true"]::after { border-left-color: var(--accent, #4F46E5); opacity: .55; }
 
+/* 方向：一小段亮线沿导轨持续走过去。只动 transform / opacity，不碰布局。 */
+.pf-collab.pf-collab .link-flow {
+  position: absolute; left: -32px; top: calc(50% - 1px);
+  width: 6px; height: 2px; border-radius: 1px;
+  background: var(--accent, #4F46E5);
+  animation: collab-link-flow 1.6s linear infinite;
+}
+@keyframes collab-link-flow {
+  from { transform: translateX(0); opacity: .15; }
+  50% { opacity: .95; }
+  to { transform: translateX(30px); opacity: .15; }
+}
+/* 退让：人关掉动效或系统要求减少动态时，只留一段静止的方向标记。 */
+.pf-collab.pf-collab .app[data-motion="off"] .link-flow {
+  animation: none; opacity: .6; transform: translateX(12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .link-flow { animation: none; opacity: .6; transform: translateX(12px); }
+}
+
 /* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
 .pf-collab.pf-collab .node-ask { display: flex; gap: 6px; margin: 4px 0 0 54px; }
 

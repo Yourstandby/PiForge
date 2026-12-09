@@ -114,6 +114,17 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
   assert.ok(board.includes('data-link={nextOf(agent.id) ? "true" : "false"}'), "有交接去向的人要常亮");
   const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8");
   assert.ok(css.includes('.slot[data-link="true"]::before'), "常亮样式要落在补丁层");
+  /* 方向：沿导轨持续流动的一小段亮线，且必须带退让。 */
+  assert.ok(board.includes('<span className="link-flow"'), "有去向的节点要渲染流动线");
+  assert.ok(css.includes("@keyframes collab-link-flow"), "流动线要有自己的 keyframes");
+  assert.ok(
+    css.includes('.pf-collab.pf-collab .app[data-motion="off"] .link-flow'),
+    "data-motion=off 要停掉流动",
+  );
+  assert.ok(
+    css.includes("@media (prefers-reduced-motion: reduce) {\n  .pf-collab.pf-collab .link-flow"),
+    "reduced-motion 要停掉流动",
+  );
   /* 自动聚焦：新开工的人要自己滚进视野。 */
   assert.ok(board.includes("const workingIds = useRef<Set<string>>(new Set());"), "要记住谁已经在跑");
   assert.ok(board.includes('node?.scrollIntoView({ block: "nearest" });'), "新开工的节点要滚进来");
