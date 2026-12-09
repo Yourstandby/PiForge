@@ -18,12 +18,20 @@ export function ToolGroup({
   items: readonly CollabStreamItem[];
   renderItem: (item: CollabStreamItem) => ReactNode;
 }) {
-  const failed = items.filter((item) => item.tone === "fail").length;
   /**
-   * 出错的组默认展开：折叠的前提是"这条链一切正常、不需要你看"。
-   * 一组里有失败还折着，人就永远不知道自己刚被跳过了什么 —— 这是唯一值得主动打断的地方。
+   * 失败单独折成一格，两组都不自动展开。
+   *
+   * 旧行为是「组里有失败就整组摊开」：一次 edit 29 条里有 2 条失败，于是 29 张卡
+   * 全铺在屏幕上，把正文挤没。现在把失败摘出来单独成一行（琥珀/红点 + 条数），
+   * 成功的那批照旧折着 —— 人照样一眼看见「这里有 2 条失败」，但不会被 27 条成功的
+   * 噪音淹掉。要不要看细节，由人点。
    */
-  const [open, setOpen] = useState(failed > 0);
+  const failedItems = items.filter((item) => item.tone === "fail");
+  const okItems = items.filter((item) => item.tone !== "fail");
+  const failed = failedItems.length;
+  const [open, setOpen] = useState(false);
+  /** 失败那一格自己的开合：与正常组各自独立，互不牵连。 */
+  const [failOpen, setFailOpen] = useState(false);
   /* 组里还有没跑完的：折起来的一行必须看得出"它还活着"，否则十分钟没结果和
      跑完了长得一模一样（字形给一个呼吸动画，样式层 .msg-tools-fold.is-running）。 */
   const running = items.some((item) => item.tone === "running");
@@ -87,7 +95,39 @@ export function ToolGroup({
         {duration && <span className="tool-args">{duration}</span>}
       </div>
       {open &&
-        items.map((item) => (
+        okItems.map((item) => (
+          <div key={item.id} className="mt-0.5">
+            {renderItem(item)}
+          </div>
+        ))}
+      {/* 失败那一格：自己一行、自己开合。成功的那批折着，它照样露在外面 ——
+          一眼看得见「这里挂了几条」，点开才看具体报错。 */}
+      {failed > 0 && (
+        <div
+          className="tool tool-toggle msg-tools-fold msg-tools-fail"
+          role="button"
+          tabIndex={0}
+          aria-expanded={failOpen}
+          data-fail="true"
+          onClick={() => setFailOpen((value) => !value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            setFailOpen((value) => !value);
+          }}
+        >
+          <span className="tool-glyph msg-tools-glyph" aria-hidden="true">
+            {failOpen ? "▾" : "▸"}
+          </span>
+          <span className="tool-name">失败</span>
+          <span className="tool-res" data-ok="false">
+            {failed} 条
+          </span>
+          <span className="tool-args">点开查看</span>
+        </div>
+      )}
+      {failOpen &&
+        failedItems.map((item) => (
           <div key={item.id} className="mt-0.5">
             {renderItem(item)}
           </div>

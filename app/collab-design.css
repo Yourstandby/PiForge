@@ -216,6 +216,13 @@
   border-color: transparent; background: transparent; padding: 2px 6px; min-height: 18px;
 }
 .pf-collab .tool.msg-tools-fold:hover { background: #F6F7F9; }
+/* 失败那一格：不抢眼但躲不掉 —— 左侧一条红边，其余与普通折叠行一致。
+   它默认折着（旧的「有失败就整组摊开」会把 29 张卡全铺开），人能一眼看见条数。 */
+.pf-collab .tool.msg-tools-fail {
+  border-left: 2px solid #E7B4AE; padding-left: 8px; background: #FEF8F7;
+}
+.pf-collab .tool.msg-tools-fail:hover { background: #FCEFED; }
+.pf-collab .tool.msg-tools-fail .tool-name { color: #8A2A22; }
 .pf-collab .tool-glyph { color: var(--accent); font-size: 9px; }
 .pf-collab .tool-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink); }
 .pf-collab .tool-args { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
