@@ -56,6 +56,15 @@ export const BOARD_MAX_ASSIGN_TASK_CHARS = 300;
 export const BOARD_MAX_ASSIGN_FILES = 20;
 
 /**
+ * 「范围被拦下」那条催办记录的 ref。
+ *
+ * 这一条是**提议**而不是派活：它带着 assign 骨架（files = 真实索引里算出的候选），
+ * 面板据此渲染成可点的范围卡，派发侧（board-dispatch 的 planSeatDispatch）见到它就
+ * 跳过自己 —— 催办照原样派出去等于绕过人工确认，把被拦下的活又送出去一次。
+ */
+export const BOARD_SCOPE_NUDGE_REF = "scope-nudge";
+
+/**
  * 一条黑板记录的附件（图/文件的落地路径）。
  *
  * 为什么不把图片塞进 text：text 有 4000 字上限，也不该为一句话再复制一份 base64

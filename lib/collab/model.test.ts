@@ -278,6 +278,11 @@ test("visibleRefs 过滤内部锚点，保留真实引用", () => {
     "subagent-9f3a4b2c",
     "lib/collab/model.ts",
   ]);
+  /* 内部锚点不再是芯片：`blocked-missing-s**` 那种截断的内部词读不出任何东西。 */
+  assert.deepEqual(visibleRefs(["blocked-missing-scope", "reason:no-files", "scope-nudge"]), []);
+  assert.deepEqual(visibleRefs(["assign:seat:coder", "task:t1", "batch:7"]), []);
+  /* Windows 路径也是「字母 + 冒号」，别把真文件一起滤掉。 */
+  assert.deepEqual(visibleRefs(["C:/repo/lib/a.ts"]), ["C:/repo/lib/a.ts"]);
   assert.deepEqual(visibleRefs(undefined), []);
 });
 

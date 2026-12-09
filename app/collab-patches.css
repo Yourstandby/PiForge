@@ -164,6 +164,20 @@
 .pf-collab.pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563; background: var(--sunken); border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-collab.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
+/* 范围被拦下：全流程里唯一需要人动手的节点，所以给它边框和一个主按钮，
+   而不是一段灰字 + 两个读不懂的芯片（原先它和一条普通记录同形，人直接扫过去）。 */
+.pf-collab.pf-collab .scope-nudge { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn-bg); border-radius: 8px; background: #FFFDF7; }
+.pf-collab.pf-collab .scope-nudge[data-done="true"] { opacity: .72; }
+.pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pf-collab.pf-collab .scope-nudge-title { font-size: 12px; font-weight: 600; color: var(--warn-ink); }
+.pf-collab.pf-collab .scope-nudge-reason { font-size: 11px; color: var(--ink-sub); }
+.pf-collab.pf-collab .scope-nudge-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.pf-collab.pf-collab .scope-nudge-files .record-ref { max-width: 34ch; color: #2F3B52; background: #fff; }
+.pf-collab.pf-collab .scope-nudge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pf-collab.pf-collab .scope-nudge-go { border-color: var(--warn-bg); background: #fff; color: var(--warn-ink); }
+.pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
+.pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
+.pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
 /* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
 .pf-collab.pf-collab [data-clipped="true"] .markdown-body { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */

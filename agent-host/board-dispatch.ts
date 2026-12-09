@@ -9,7 +9,12 @@
  * 幂等键是 (黑板 seq, 席位)：重连、重放、界面重挂载都不会把同一个席位拉起两次。
  * 同名子 Agent 已经在跑也直接跳过 —— 人和模型可能同时派同一个活。
  */
-import type { BoardEntry } from "../contract/domains/board.ts";
+import {
+  BOARD_MAX_ASSIGN_TASK_CHARS,
+  BOARD_SCOPE_NUDGE_REF,
+  type BoardAssignment,
+  type BoardEntry,
+} from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
@@ -65,6 +70,16 @@ export function isGateNudge(entry: BoardEntry): boolean {
   return /^gate (还)?阻塞|^Gate is still blocked/i.test(entry.text.trim());
 }
 
+/**
+ * 「范围被拦下」的催办记录（见 postScopeNudge）。
+ *
+ * 它带 assign 骨架，但那是给人点的候选，不是派活本身。认它只靠一个 ref：
+ * 正文是机器拼的，拿正文判会像 gate 催办那样误判（那次一口气拉了 3 个 Coder）。
+ */
+export function isScopeNudge(entry: BoardEntry): boolean {
+  return (entry.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF);
+}
+
 export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
   /**
    * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
@@ -75,6 +90,8 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
    */
   if (entry.kind === "artifact" || entry.kind === "claim" || entry.kind === "grant") return [];
   if (isGateNudge(entry)) return [];
+  /* 范围催办自己也带 assign，照原样派出去等于把被拦下的活又送一遍 —— 跳过。 */
+  if (isScopeNudge(entry)) return [];
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {
@@ -148,17 +165,54 @@ async function loadScopeIndex(cwd: string): Promise<string[]> {
  * 为什么必须留痕：静默不派 = 表面上"这轮没安排人"，实际是主 Agent 自己上手了 ——
  * 那正是这套设计要消灭的退化。人下次进来要能看见"这里被拦下过、缺什么"。
  */
-function postScopeNudge(sessionId: string, rejection: ScopeRejection): void {
+/** 催办里那句可重派的任务正文：优先这条派活自己写的任务，其次正文。 */
+function rawTaskOf(entry: BoardEntry, seatId: string | null): string {
+  const rows = entry.assign ?? [];
+  const own = seatId === null ? undefined : rows.find((row) => (findSeat(row.seat)?.id ?? row.seat) === seatId);
+  const picked = own ?? rows.find((row) => row.task.trim().length > 0);
+  /* 范围声明行不重复带进任务书：它是给 Host 判范围的，不是给席位读的活。 */
+  const text = (picked ? picked.task : parseSeatAssignment(entry)?.text ?? entry.text)
+    .split("\n")
+    .filter((line) => !/^\s*[-*•·]?\s*(?:改动范围|files?|scope)\s*[：:]/i.test(line))
+    .join(" ");
+  return text.replace(/\s+/g, " ").trim().slice(0, BOARD_MAX_ASSIGN_TASK_CHARS);
+}
+
+/**
+ * 范围没写清时留一条**可重派**的催办，而不是一段散文。
+ *
+ * 拒绝本身是对的（判不准就不派），但拒绝必须带一条恢复路径：候选路径已经由真实
+ * 索引算出来了，让它继续降级成一行等宽灰字，人就只能自己复制、自己重写一遍。
+ * 这里把候选写成 assign 骨架（files = 候选），面板据此渲染成范围卡 + 一键重派；
+ * 机器侧重发一条带 assign[].files 的新记录即可。本条带 BOARD_SCOPE_NUDGE_REF，
+ * planSeatDispatch 见了就跳过 —— 催办不是派活。
+ */
+function postScopeNudge(
+  sessionId: string,
+  rejection: ScopeRejection,
+  targets: readonly DispatchTarget[],
+  entry: BoardEntry,
+): void {
   try {
+    const files = rejection.candidates.slice(0, 5).map((file) => file.replace(/^\.\//, ""));
+    const assign: BoardAssignment[] = targets
+      .slice(0, 3)
+      .map((target) => ({ seat: target.name, task: rawTaskOf(entry, target.seat), files }))
+      .filter((row) => row.task.length > 0 && files.length > 0);
     getCollabBoard(getAgentDir(), sessionId).post({
       author: { id: "agent:" + sessionId, name: "主 Agent", role: "parent" },
       kind: "note",
       text:
         "范围没写清，派活已拦下。" +
         rejection.detail +
-        (rejection.candidates.length > 0 ? "\n可选：" + rejection.candidates.join("\n") : ""),
+        (files.length > 0
+          ? "\n候选范围（来自真实索引）：" +
+            files.join("、") +
+            "\n确认或改写后重发一条带 assign[].files（或正文「改动范围：」一行）的记录。"
+          : ""),
       summary: "范围没写清 · 已拦下派活",
-      refs: ["blocked-missing-scope", "reason:" + rejection.reason],
+      refs: ["blocked-missing-scope", "reason:" + rejection.reason, BOARD_SCOPE_NUDGE_REF],
+      ...(assign.length > 0 ? { assign } : {}),
     });
   } catch {
     /* 写板失败不影响"没有派活"这个事实 */
@@ -259,7 +313,7 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   }
   const scope = resolveChangeScope({ entry: input.entry, index });
   if (!scope.ok) {
-    postScopeNudge(input.sessionId, scope);
+    postScopeNudge(input.sessionId, scope, targets, input.entry);
     return [];
   }
   /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */

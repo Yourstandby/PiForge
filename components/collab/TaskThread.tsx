@@ -11,7 +11,13 @@
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
+import {
+  BOARD_MAX_ATTACHMENTS,
+  BOARD_SCOPE_NUDGE_REF,
+  type BoardAttachment,
+  type BoardKind,
+  type BoardRole,
+} from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import type { CollabTask } from "@/lib/collab/model";
 import {
@@ -27,6 +33,7 @@ import {
   type StreamGroup,
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
+import { ScopeNudgeCard } from "./ScopeNudgeCard";
 import { useI18n } from "../I18nProvider";
 import {
   commitAttachments,
@@ -182,10 +189,15 @@ function Block({
   cwd,
   sessionId,
   onPreviewImages,
+  onRepost,
+  posting,
 }: {
   item: CollabStreamItem;
   cwd?: string | null;
   sessionId?: string | null;
+  /** 范围卡上的「重派」：走的是人按输入框那次提交，和手打同一条路。 */
+  onRepost?: (text: string, kind: BoardKind) => void;
+  posting?: boolean;
   /**
    * 点记录里的缩略图 → 交给外层查看器。
    * 传的是**本条记录里的整组图**（不止被点的那张），查看器里才能 ← → 换图。
@@ -295,6 +307,29 @@ function Block({
       </>
     );
   }
+  /**
+   * 范围被拦下：全流程里唯一需要人动手的节点，所以不按普通 note 渲染。
+   * 它是「说明 + 可点的候选范围」，不是一句汇报 —— 之前它和一条普通记录同形，
+   * 人一眼扫过去，然后等一个永远不会来的派活。
+   */
+  if ((item.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF)) {
+    const reason = (item.refs ?? []).find((ref) => ref.trim().startsWith("reason:"))?.trim().slice(7);
+    return (
+      <>
+        <div className="note" data-tone="blocked">
+          <MarkdownView text={item.text} />
+          <ScopeNudgeCard
+            rows={item.assign ?? []}
+            reason={reason}
+            onRepost={onRepost ? (text, kind) => onRepost(text, kind) : undefined}
+            posting={posting}
+          />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
   /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
   const shape = boardItemShape(item);
   /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
@@ -1070,7 +1105,14 @@ export function TaskThread({
                 <div className="msg-blocks">
                   {item ? (
                     <>
-                      <Block item={item} cwd={cwd} sessionId={sessionId} onPreviewImages={previewRecord} />
+                      <Block
+                        item={item}
+                        cwd={cwd}
+                        sessionId={sessionId}
+                        onPreviewImages={previewRecord}
+                        onRepost={(text, kind) => onPost(text, kind)}
+                        posting={posting}
+                      />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
                       {decision && onDecide && isOpenQuestion(item, decision.question) && (
                         <DecisionPrompt

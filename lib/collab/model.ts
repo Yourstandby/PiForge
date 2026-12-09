@@ -541,8 +541,24 @@ export function touchedFiles(
   return [...out];
 }
 
+/**
+ * 内部锚点：黑板上的状态事实，不是给人看的引用。
+ *
+ * 原先这里只滤 `#4` 这种回指，于是 `blocked-missing-scope` / `reason:no-files` /
+ * `assign:seat:coder` 全被当成芯片画进流里 —— 出来就是 `blocked-missing-s**`
+ * 这种内部词被 ellipsis 截断的样子：人读不懂，机器真值也被截掉了。
+ */
+const ANCHOR_REF = /^[a-z][a-z-]*:/i;
+const ANCHOR_NAMES = new Set(["blocked-missing-scope", "scope-nudge", "gate-fix", "revoke"]);
+
 export function visibleRefs(refs: readonly string[] | undefined): string[] {
-  return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
+  return (refs ?? []).filter((ref) => {
+    const value = ref.trim();
+    if (/^#\d+$/.test(value)) return false;
+    if (ANCHOR_NAMES.has(value)) return false;
+    /* Windows 路径 `C:/a/b` 也是「字母 + 冒号」，别把真文件当成锚点滤掉。 */
+    return !(ANCHOR_REF.test(value) && !/^[a-z]:[\\/]/i.test(value));
+  });
 }
 
 const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);

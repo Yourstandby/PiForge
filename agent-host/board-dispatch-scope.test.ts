@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { getCollabBoard } from "./collab-board.ts";
-import { dispatchSeatAgents, resetBoardDispatchForTest } from "./board-dispatch.ts";
+import {
+  dispatchSeatAgents,
+  isScopeNudge,
+  planSeatDispatch,
+  resetBoardDispatchForTest,
+} from "./board-dispatch.ts";
 
 /**
  * 这一组测的是"接线"，不是纯函数：范围判不了的时候，Host 必须既不 spawn，
@@ -89,6 +94,11 @@ test("范围命中并发共享的热文件：同样拦下", async () => {
   const nudge = boardEntries("s-hot").find((row) => (row.refs ?? []).includes("blocked-missing-scope"));
   assert.ok(nudge);
   assert.ok((nudge!.refs ?? []).some((ref) => ref === "reason:hot-file"));
+  /* 催办必须带可重派的骨架：候选就是被拦下的那个热文件（真实索引算出来的，不是猜的）。 */
+  assert.deepEqual(nudge!.assign, [{ seat: "Ops", task: "改依赖", files: ["package.json"] }]);
+  /* 但它自己不是派活：带 assign 的催办若照原样派出去，等于绕过人工确认又送一遍。 */
+  assert.equal(isScopeNudge(nudge!), true);
+  assert.deepEqual(planSeatDispatch(nudge!), []);
 });
 
 test("索引读不出来也不派：宁可不动，不在没判范围的情况下开工", async () => {
