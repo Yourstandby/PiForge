@@ -26,6 +26,14 @@ test("主线在跑时不许切：fork 会读到半个 .jsonl", () => {
   assert.equal(result.state.mode, "solo");
 });
 
+test("主线在跑也能切回 solo：收回写工具不 fork，不能把人锁在协作泳道里", () => {
+  resetLanesForTest();
+  switchLane({ sessionId: "s2b", to: "collab", running: false, dirty: [] });
+  const result = switchLane({ sessionId: "s2b", to: "solo", running: true, dirty: [], allowDirty: true });
+  assert.equal(result.ok, true, "busy 只拦进协作方向；退出时主 Agent 常正在跑");
+  assert.equal(result.state.mode, "solo");
+});
+
 test("有未提交改动就拒，并把文件清单交回给人", () => {
   resetLanesForTest();
   const result = switchLane({ sessionId: "s3", to: "collab", running: false, dirty: ["lib/a.ts", "components/x.tsx"] });

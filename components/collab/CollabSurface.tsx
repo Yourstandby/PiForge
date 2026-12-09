@@ -203,8 +203,8 @@ function SurfaceLive({
    * 泳道默认跟随：进协作界面就把会话推到协作泳道。
    *
    * 以前这里故意不切，结果「进了协作面板，Director 还揣着 edit/write/bash」——
-   * 界面和工具集对不上，人自然以为开关没接上。现在默认跟随，只切一次（挂载即一次，
-   * 切标签回来会再来一次：协作界面 = 协作泳道，这是这个视图的名字）。
+   * 界面和工具集对不上，人自然以为开关没接上。现在默认跟随：协作界面 = 协作泳道，
+   * 这是这个视图的名字。切标签回来会再跟随一次，同一个标签**换了会话**也要跟随。
    *
    * 三个细节：
    *   1. allowDirty：工作区脏是常态，而进协作只是**裁**工具，不会多出一条并行改
@@ -212,11 +212,17 @@ function SurfaceLive({
    *   2. busy 会重试：主 Agent 正在跑时切泳道要等这一轮结束，直接失败等于白点；
    *   3. 最终失败要写在按钮下方（laneFollowNotice），不能静默留在单 Agent 泳道。
    */
-  const laneFollowed = useRef(false);
+  /**
+   * 记「哪个会话已经跟随过」，不是布尔。
+   *
+   * 用布尔时，同一个标签从侧栏点了另一个对话（sessionId 变了但组件不重挂）就再也不会
+   * 跟随 —— 新会话照旧留在单 Agent 泳道，而人以为进了协作界面就已经是协作。
+   */
+  const laneFollowed = useRef<string | null>(null);
   const [laneFollowNotice, setLaneFollowNotice] = useState<string | null>(null);
   useEffect(() => {
-    if (laneFollowed.current) return;
-    laneFollowed.current = true;
+    if (laneFollowed.current === sessionId) return;
+    laneFollowed.current = sessionId;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;

@@ -56,6 +56,10 @@ test("进协作界面默认跟随：把泳道推成协作，busy 要重试、失
     "最终失败必须说出来，静默留在单 Agent 泳道等于骗人",
   );
   assert.ok(
+    surface.includes("laneFollowed.current === sessionId"),
+    "跟随要按会话记：同标签换会话（sessionId 变）也必须再跟随一次",
+  );
+  assert.ok(
     surface.includes("notice={laneFollowNotice}"),
     "跟随失败的原因要接到泳道按钮下方的提示位上",
   );
@@ -69,6 +73,10 @@ test("进协作界面默认跟随：把泳道推成协作，busy 要重试、失
 });
 
 test("退出协作界面把泳道收回单 Agent，且不因脏工作区卡住", () => {
+  assert.ok(
+    read("agent-host/collab-lane.ts").includes('input.running && input.to === "collab"'),
+    "busy 只拦进协作方向：退出时主 Agent 常正在跑，不能因此把人锁在协作泳道里",
+  );
   assert.ok(
     /sendCollabLane\(sid, "solo", \{ allowDirty: true \}\)/.test(workbench),
     "退出协作必须发 collab_lane solo；dirty 时也得收回，否则写工具还不回来",
