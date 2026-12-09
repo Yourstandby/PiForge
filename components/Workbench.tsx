@@ -13,6 +13,7 @@ import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
 import { forgetCollabUi } from "@/hooks/useCollabUiMemory";
 import { releaseReservedSession, reservedSessionInfo, reserveSession } from "@/lib/session-reserve";
+import { sendCollabLane } from "@/lib/collab/dispatch";
 import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
@@ -189,6 +190,15 @@ export function Workbench() {
    */
   const ensureCollabSessionRef = useRef<() => void>(() => undefined);
   const releaseCollabSessionRef = useRef<(key: string) => void>(() => undefined);
+  /**
+   * 退出协作界面时把泳道收回单 Agent。
+   *
+   * 只收不推：进协作界面**不**动泳道 —— 默认的单 Agent 泳道就是保留
+   * edit/write/bash，人在协作面板里照样能自己动手；想裁工具再按红框那组按钮。
+   * 反过来漏掉这一步代价很大：界面已经回到普通聊天，会话的工具集却还停在协作
+   * 泳道的裁剪结果上，表现就是「明明在单 Agent 界面，Director 却写不了文件」。
+   */
+  const releaseCollabLaneRef = useRef<() => void>(() => undefined);
   /** 正在预留会话的标签（画等待态用；null = 没有进行中的预留）。 */
   const [reservingTabKey, setReservingTabKey] = useState<string | null>(null);
   /** 预留失败的原因（按标签）：失败必须可见，否则和「压根没点过」长得一模一样。 */
@@ -206,7 +216,11 @@ export function Workbench() {
        * 一个像素都看不见，唯一的效果是退出协作时它突然弹出来，看起来像"默认打开右栏"。
        * 右栏是单 Agent 视图的设置，协作没有理由改它：进之前收着，回来就该还是收着。
        */
-      if (next === "collab") ensureCollabSessionRef.current();
+      if (next === "collab") {
+        ensureCollabSessionRef.current();
+        return;
+      }
+      releaseCollabLaneRef.current();
     },
     [setCollabEnabled],
   );
@@ -599,19 +613,20 @@ export function Workbench() {
     (filePath: string, fileName: string, line?: number) => {
       // 协作界面是监视器，不是编辑器：要从聊天里打开文件，先回单 Agent 视图，
       // 否则文件浮层被协作界面盖住，点了等于没反应。
-      if (collabSurfaceRef.current) setCollabEnabled(false);
+      // 走同一个出口函数：它顺带把泳道收回单 Agent，否则回来照样写不了文件。
+      if (collabSurfaceRef.current) handleCollaborationChange("single");
       // 文件优先：右栏收起时也要立刻展开，否则点了看不到任何东西。
       setRightPanelOpen(true);
       setOpenFile({ filePath, fileName, line });
     },
-    [setCollabEnabled],
+    [handleCollaborationChange],
   );
 
   const handleOpenDiff = useCallback((filePath: string, fileName: string) => {
-    if (collabSurfaceRef.current) setCollabEnabled(false);
+    if (collabSurfaceRef.current) handleCollaborationChange("single");
     setRightPanelOpen(true);
     setOpenFile({ filePath, fileName, diff: true });
-  }, [setCollabEnabled]);
+  }, [handleCollaborationChange]);
 
   // The status bar's Git button focuses the right panel's Git tab.
   const handleOpenGitDiff = useCallback(() => {
@@ -891,6 +906,21 @@ ${fenced}`
     reservedTabsRef.current.delete(key);
     // 只删真正空的：用户可能已经在这个会话里说过话了。
     void releaseReservedSession(entry.sessionId).catch(() => undefined);
+  };
+  releaseCollabLaneRef.current = () => {
+    const key = activeKeyRef.current;
+    if (!key) return;
+    const sid =
+      tabsRef.current.find((item) => item.key === key)?.session?.id ??
+      reservedTabsRef.current.get(key)?.sessionId ??
+      null;
+    if (!sid) return;
+    /**
+     * allowDirty：脏改动就是这个协作会话自己留下的，不存在「两条泳道搅在一起」；
+     * 而为了干净工作区把人锁在有写工具还是没有之间，代价更大。收回属于单向降级：
+     * 它只是把写工具还回来，不会再造出第二条正在改文件的泳道。
+     */
+    void sendCollabLane(sid, "solo", { allowDirty: true }).catch(() => undefined);
   };
 
   /** Keep tab titles in sync with auto-title / rename events. */

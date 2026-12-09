@@ -15,6 +15,14 @@ export function LaneSwitch(props: {
   /** 黑板上的真实模式：刷新后按钮不能还停在默认值上，否则显示与 Host 的实际泳道错位。 */
   initialMode: "solo" | "collab";
   labels: { solo: string; collab: string };
+  /**
+   * 前缀标签。标签栏那排「单 Agent / 协作」是视图开关，这里换的是会话泳道 ——
+   * 两组按钮长得一样、含义完全不同。不标一行字，人只会以为这是同一个开关的副本，
+   * 于是看到「界面在协作、这里还写着单 Agent」就当成功能没接上。
+   */
+  label?: string;
+  /** 悬浮说明：说清两条泳道各自意味着什么，尤其「单 Agent 泳道还留着写工具」。 */
+  hint?: string;
 }) {
   const [mode, setMode] = useState<"solo" | "collab">(props.initialMode);
   const [busy, setBusy] = useState(false);
@@ -49,7 +57,15 @@ export function LaneSwitch(props: {
   }
 
   return (
-    <span className="relative flex shrink-0 items-center gap-1">
+    <span
+      className="relative flex shrink-0 items-center gap-1"
+      title={props.hint}
+      role="group"
+      aria-label={props.label}
+    >
+      {props.label ? (
+        <span className="text-[10px] leading-none text-[#9AA3B0]">{props.label}</span>
+      ) : null}
       {(["collab", "solo"] as const).map((option) => (
         <button
           key={option}

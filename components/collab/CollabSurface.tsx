@@ -791,6 +791,8 @@ function SurfaceLive({
             sessionId={sessionId}
             initialMode={laneModeOf(board)}
             labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
+            label={t("collab.lane.label")}
+            hint={t("collab.lane.hint")}
           />
           <span className="flex shrink-0 items-center gap-1.5">
             <button
