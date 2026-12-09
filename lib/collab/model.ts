@@ -16,6 +16,7 @@ import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
+import { openPeopleRequests } from "./people-request.ts";
 import { detectStall } from "./stall.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
@@ -1309,7 +1310,15 @@ export function buildView(input: CollabViewInput): CollabView {
         })();
 
   const archived = children.filter((child) => child.state === "archived");
-  const running = children.filter((child) => child.state === "active");
+  /**
+   * 在等人手的人不算「运行中」。
+   *
+   * 口径是刻意的：他确实还是 active（进程没退），但手上没在推进 —— 申请已经写到
+   * 黑板上，等的是名额或人手。把它算进「运行中」会让 gate 的「没有运行中的 Agent」
+   * 永远差一个数，同时板头「N 个在跑」也会把"在排队"说成"在干活"。
+   */
+  const awaitingChildren = new Set(openPeopleRequests(input.board ?? []).map((request) => request.authorId));
+  const running = children.filter((child) => child.state === "active" && !awaitingChildren.has(child.id));
   /**
    * 进 gate 的「未通过校验」只算**真有校验义务却没通过**的：
    *

@@ -80,6 +80,20 @@ test("被拒之后界面不再假装在等人手", () => {
   assert.ok(host.includes("quota:denied"), "Host 拒绝时要留痕，否则界面只能猜");
 });
 
+test("在等人手的人不计入「运行中」：gate 与板头都不把他算成在干活", () => {
+  const model = readFileSync(join(process.cwd(), "lib/collab/model.ts"), "utf8");
+  /* 口径决定过的：他还 active，但手上没在推进 —— 算进 running 会让
+     「没有运行中的 Agent」永远差一个数，也把"排队"说成"干活"。 */
+  assert.ok(
+    model.includes("const awaitingChildren = new Set(openPeopleRequests(input.board ?? []).map((request) => request.authorId));"),
+    "要先从黑板算出在等人手的人",
+  );
+  assert.ok(
+    model.includes('const running = children.filter((child) => child.state === "active" && !awaitingChildren.has(child.id));'),
+    "running 与 counts.active 都要排除他们",
+  );
+});
+
 test("席位任务书教它怎么申请，且明确「发完不要停」", () => {
   const team = readFileSync(join(process.cwd(), "lib/collab/team.ts"), "utf8");
   /* 不写这段，模型遇到缺人手只有两种坏选择：停着等（链路挂死）或自己全揽（超预算）。 */
