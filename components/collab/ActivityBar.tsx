@@ -60,6 +60,8 @@ export type ActivityAgent = {
   stage: AgentStage;
   /** 当前动作：最近一条工具调用的一句话摘要；没有就退回任务描述。 */
   action: string | null;
+  /** 自己派出去、还在跑的下属数量（waiting 阶段用它说话）。 */
+  waitingChildren: number;
 };
 
 /** 从视图里挑出真正在跑的席位：占位席位和终态的都不算。 */
@@ -104,6 +106,12 @@ export function pickActiveAgents(
           ).length,
         }),
         action: options.latest?.[agent.id]?.text ?? null,
+        waitingChildren: agents.filter(
+          (child) =>
+            child.parentId === agent.id &&
+            !child.placeholder &&
+            (child.state === "active" || child.status === "working" || child.status === "thinking"),
+        ).length,
       };
     });
 }
@@ -294,7 +302,7 @@ export function ActivityBar({
               {/* 阶段徽标：颜色 = 事实。空转三分钟和读十个文件长得不一样。 */}
               <span className="activity-stage" data-stage={agent.stage}>
                 <i aria-hidden="true" />
-                {t(STAGE_KEY[agent.stage])}
+                {t(STAGE_KEY[agent.stage], { count: String(agent.waitingChildren) })}
               </span>
               <span className="activity-task" title={agent.action ?? agent.task}>
                 {agent.action ?? agent.task}

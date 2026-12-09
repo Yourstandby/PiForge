@@ -35,6 +35,8 @@ import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import { evidenceGapNotice } from "./subagent-report.ts";
+import { maybeAutoResume } from "./auto-resume.ts";
+import type { BoardEntry } from "../contract/domains/board.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
@@ -1283,10 +1285,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         .trim()
         .slice(0, 4_000);
       const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+      let answerEntry: BoardEntry | null = null;
       if (summary) {
         /* 人只读 summary 那一行；全文进 detail，抽屉里展开看。 */
         const oneLine = summarize(summary, 39);
-        board.post({
+        answerEntry = board.post({
           author: { id: record.view.id, name: record.view.name, role: "subagent" },
           kind: ok ? "answer" : "note",
           text: oneLine,
@@ -1314,6 +1317,18 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           summary: "需处置 · " + record.view.name + " · " + reason,
           detail: summary || undefined,
           refs: ["subagent:" + record.view.id, "need-help"],
+        });
+      }
+      /**
+       * 自动唤醒主 Agent：只对「交付成功」的那一条，且带次数上限（见 auto-resume.ts）。
+       * 没有它，子 Agent 跑完只往黑板写一行，主 Agent 静止等人再喂一句 ——
+       * 那段人工往返是整条链里最没信息量的等待。
+       */
+      if (ok && answerEntry) {
+        void maybeAutoResume({
+          sessionId: input.parentSessionId,
+          entry: answerEntry,
+          deliveredBy: record.view.name,
         });
       }
       /**
