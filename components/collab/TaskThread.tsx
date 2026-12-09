@@ -46,6 +46,9 @@ import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
+import { SlashPicker } from "./SlashPicker";
+import { useSlashMenu } from "@/hooks/useSlashMenu";
+import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import {
@@ -504,6 +507,16 @@ export function TaskThread({
   const [mentions, setMentions] = useState<AgentMention[]>([]);
   /** 正在输入的 `@xxx`（null = 没在选人）。 */
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
+  /**
+   * 斜杠命令：与单 Agent 输入框共用 hooks/useSlashMenu 的查询与候选。
+   *
+   * 协作面板以前只有提及（选席位），想用技能只能去单 Agent 那边发一条 ——
+   * 而技能恰恰是派活时最需要挂上去的东西。这里补的只是输入层：
+   * 选中的技能以 /名字 落在正文里，派发时随消息一起交给主 Agent，
+   * Host 那条链路本来就把正文原样当 prompt，不需要额外的命令协议。
+   */
+  const [caretAt, setCaretAt] = useState(0);
+  const slash = useSlashMenu(text, caretAt, cwd);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -616,6 +629,28 @@ export function TaskThread({
       node.setSelectionRange(at, at);
     });
   }, [text, setText]);
+
+  /**
+   * 选中一条斜杠命令：内置命令与技能都**插入正文**，不直接执行。
+   *
+   * 为什么协作面板不执行命令：这里的正文是要写进黑板、再派给主 Agent 的，
+   * 在输入框里执行 /clear 这类命令等于绕过黑板改了本地视图，人看不到痕迹。
+   * 技能更是必须带在正文里 —— 它本身就是给模型看的一段指令。
+   */
+  const pickSlash = useCallback((item: SlashCommandItem) => {
+    const caret = textareaRef.current?.selectionStart ?? text.length;
+    /* 替换/插入规则住在 lib/slash-commands.ts：两个输入框共用一条，且能被单测盯住。 */
+    const next = applySlashInsert(text, caret, item.insertText);
+    setText(next.text);
+    slash.dismiss();
+    const at = next.caret;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(at, at);
+    });
+  }, [text, slash]);
 
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
@@ -1076,6 +1111,15 @@ export function TaskThread({
       >
         <div className="composer-box">
           {/* 候选浮层贴在输入框上沿：它属于输入行为，不属于消息流。 */}
+          {/* 提及与斜杠互斥显示：两条浮层同时挂着会互相盖住，也争同一组方向键。 */}
+          {!mentionQuery && slash.open && (
+            <SlashPicker
+              items={slash.items}
+              activeIndex={slash.index}
+              onActiveChange={slash.setIndex}
+              onPick={pickSlash}
+            />
+          )}
           {mentionQuery && (
             <AgentMentionPicker
               agents={agents}
@@ -1093,9 +1137,11 @@ export function TaskThread({
             onChange={(event) => {
               const next = event.target.value;
               setText(next);
+              const caret = event.target.selectionStart ?? next.length;
+              setCaretAt(caret);
               /* 光标刚打过 `@` 就必须出候选：等着别的信号（比如 onKeyUp）会慢一拍，
                  人已经开始打字了浮层才出现。 */
-              setMentionQuery(mentionQueryAt(next, event.target.selectionStart ?? next.length));
+              setMentionQuery(mentionQueryAt(next, caret));
             }}
             onFocus={() => onWarm?.()}
             onBlur={() => setMentionQuery(null)}
@@ -1137,6 +1183,25 @@ export function TaskThread({
             onKeyDown={(event) => {
               /* 候选浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送，
                  人还在选人就发出去了。 */
+              /* 斜杠浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送。 */
+              if (!mentionQuery && slash.open) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  slash.move(event.key === "ArrowDown" ? 1 : -1);
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  const item = slash.items[Math.min(slash.index, slash.items.length - 1)];
+                  if (item) pickSlash(item);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  slash.dismiss();
+                  return;
+                }
+              }
               if (mentionQuery) {
                 const candidates = filterMentionCandidates(agents, mentionQuery.query).slice(0, 8);
                 if (candidates.length > 0) {

@@ -1210,3 +1210,28 @@
 :root[data-theme="dark"] .pf-collab.pf-collab .cu-head { background: #1c2027; }
 :root[data-theme="dark"] .pf-collab.pf-collab .cu-turnhead { background: #1a1e25; }
 :root[data-theme="dark"] .pf-collab.pf-collab .cu-turnrow:nth-child(odd) { background: #1f242c; }
+/* 协作输入框的斜杠候选浮层（与 mention-list 同一套定位规则） */
+.pf-collab.pf-collab .slash-list {
+  position: absolute; bottom: calc(100% + 4px); left: 8px; right: 8px; z-index: 12;
+  margin: 0; padding: 4px; list-style: none;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: var(--shadow-drawer); max-height: 232px; overflow: auto;
+  font-size: 11px;
+}
+.pf-collab.pf-collab .slash-row {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 4px 7px; border-radius: 5px; cursor: pointer;
+}
+.pf-collab.pf-collab .slash-row[data-active="true"] { background: var(--sunken-2, #eef2f9); }
+.pf-collab.pf-collab .slash-label { font-family: "JetBrains Mono", monospace; color: var(--ink); flex: 0 0 auto; }
+.pf-collab.pf-collab .slash-desc {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink-mut);
+}
+/* 类型角标：命令 / 技能 / 插入，一眼分清哪个会改动会话。 */
+.pf-collab.pf-collab .slash-kind {
+  flex: 0 0 auto; padding: 0 4px; border-radius: 3px;
+  background: var(--sunken); color: var(--ink-mut); font-size: 9px;
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .slash-list { background: #1c2027; }
+:root[data-theme="dark"] .pf-collab.pf-collab .slash-row[data-active="true"] { background: #252b34; }

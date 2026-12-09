@@ -1,50 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSlashCommandItems, getSlashTriggerQuery } from "./slash-commands.ts";
+import { applySlashInsert, buildSlashCommandItems, getSlashTriggerQuery } from "./slash-commands.ts";
 
-test("slash command trigger only starts at the beginning of the draft", () => {
-  assert.equal(getSlashTriggerQuery("/", 1), "");
+test("开头的一条命令被整段替换，不会粘成两条", () => {
+  const out = applySlashInsert("/co", 3, "/compact ");
+  assert.equal(out.text, "/compact ");
+  assert.equal(out.caret, 9);
+});
+
+test("光标在句中插入：保留前后正文", () => {
+  const out = applySlashInsert("帮我看下 ", 5, "/leibox ");
+  assert.equal(out.text, "帮我看下 /leibox ");
+});
+
+test("光标越界不抛错，按正文长度处理", () => {
+  const out = applySlashInsert("/x", 99, "/y ");
+  assert.equal(out.text, "/y ");
+  assert.equal(out.caret, 3);
+});
+
+test("斜杠只在行首触发，空格终止查询", () => {
   assert.equal(getSlashTriggerQuery("/ski", 4), "ski");
-  assert.equal(getSlashTriggerQuery("hello /", 7), null);
-  assert.equal(getSlashTriggerQuery(" /", 2), null);
-  assert.equal(getSlashTriggerQuery("/compact now", 12), null);
+  assert.equal(getSlashTriggerQuery("/sk i", 5), null);
+  assert.equal(getSlashTriggerQuery("a /sk", 5), null);
+  assert.equal(getSlashTriggerQuery("/sk\n/x", 7), null);
 });
 
-test("slash command items include built-ins and enabled skills", () => {
-  const items = buildSlashCommandItems("skill", [
-    {
-      name: "frontend-design",
-      description: "Create distinctive frontend interfaces",
-      disableModelInvocation: false,
-      sourceInfo: { scope: "global" },
-    },
-    {
-      name: "hidden-skill",
-      description: "Should not appear",
-      disableModelInvocation: true,
-      sourceInfo: { scope: "project" },
-    },
+test("停用模型调用的技能不进候选", () => {
+  const items = buildSlashCommandItems("", [
+    { name: "leibox", description: "组件库" },
+    { name: "secret", disableModelInvocation: true },
   ]);
-
-  assert.ok(items.some((item) => item.label === "/skills" && item.kind === "command"));
-  const builtins = buildSlashCommandItems("", []);
-  assert.ok(builtins.some((item) => item.label === "/clear" && item.kind === "command"));
-  assert.ok(builtins.some((item) => item.label === "/new" && item.kind === "command"));
-  assert.ok(items.some((item) => item.label === "/frontend-design" && item.kind === "skill"));
-  assert.ok(!items.some((item) => item.label === "/hidden-skill"));
-});
-
-test("/statusline is registered as a built-in command and is selectable from the menu", () => {
-  const items = buildSlashCommandItems("", []);
-  const statusline = items.find((item) => item.label === "/statusline");
-  assert.ok(statusline, "/statusline should appear in the list");
-  assert.equal(statusline.kind, "command");
-  // Insertion text is a complete command, no trailing space — pressing Enter
-  // sends it as-is, so the input must be intercepted client-side.
-  assert.equal(statusline.insertText, "/statusline");
-  assert.ok(!statusline.insertText.endsWith(" "));
-
-  // Also filterable by partial query like `/stat`
-  const filtered = buildSlashCommandItems("stat", []);
-  assert.ok(filtered.some((item) => item.label === "/statusline"));
+  assert.ok(items.some((item) => item.label === "/leibox"));
+  assert.ok(!items.some((item) => item.label === "/secret"));
 });

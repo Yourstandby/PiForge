@@ -61,3 +61,18 @@ export function buildSlashCommandItems(query: string, skills: SlashSkill[]): Sla
       item.kind.includes(normalizedQuery);
   });
 }
+
+/**
+ * 把选中的命令插回正文：协作输入框与单 Agent 输入框共用这一条规则。
+ *
+ * 规则只有一句：光标前那段若正好是一条以 / 开头的命令，就整段替换；
+ * 否则按光标位置插入。写成纯函数是因为「替换」这一步最容易漏 ——
+ * 漏了就会得到 /co/compact 这种两条命令粘在一起的正文。
+ */
+export function applySlashInsert(text: string, caret: number, insertText: string): { text: string; caret: number } {
+  const at = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, at);
+  const after = text.slice(at);
+  const replaced = /^\/[^\s]*/.test(before) ? before.replace(/^\/[^\s]*/, "") : before;
+  return { text: replaced + insertText + after, caret: replaced.length + insertText.length };
+}
