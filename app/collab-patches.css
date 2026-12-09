@@ -1620,6 +1620,15 @@
 /* 最近一次工具调用：比任务文本弱一级，跟着状态色走。 */
 .pf-collab.pf-collab .node-pulse { color: var(--ink-2); }
 
+/* 准入条件现在是按钮（没通过且能指到具体的人时可点）：清掉按钮默认外观，
+   保留设计稿的 flex 布局与字号。 */
+.pf-collab.pf-collab .gate-cond {
+  background: none; border: 0; padding: 0; margin: 0;
+  font: inherit; color: inherit; text-align: left;
+}
+.pf-collab.pf-collab .gate-cond:not(:disabled) { cursor: pointer; }
+.pf-collab.pf-collab .gate-cond:not(:disabled):hover .gate-cond-label { text-decoration: underline; }
+
 /* 最近几条工具：一行小芯片，成/败靠底色，不让它抢走名字与状态。 */
 .pf-collab.pf-collab .node-tools { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
 .pf-collab.pf-collab .node-tool {

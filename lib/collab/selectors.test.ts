@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "./selectors.ts";
+import { gateTargetsOf, latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "./selectors.ts";
 import type { CollabAgent, CollabHandoff, CollabStreamItem } from "./model.ts";
 
 const tool = (authorId: string, text: string, at: number): CollabStreamItem =>
@@ -27,6 +27,19 @@ test("最近一次工具调用：每人取最后一条，非工具条目不算",
   assert.equal(pulse["session:s"]?.at, 3);
   assert.equal(pulse["sub:1"]?.text, "bash");
   assert.equal(Object.keys(pulse).length, 2, "没有工具调用的作者不出现");
+});
+
+test("准入条件指到具体的人：没通过的那几条才点得开", () => {
+  const agent = (patch: Partial<CollabAgent>) => ({ id: "a", name: "a", ...patch }) as CollabAgent;
+  const agents = [
+    agent({ id: "s1", status: "working" }),
+    agent({ id: "s2", status: "blocked", unverified: true }),
+    agent({ id: "s3", status: "idle" }),
+  ];
+  const targets = gateTargetsOf(agents, { blockedBy: ["verified", "running", "deliver"] });
+  assert.deepEqual(targets.verified, ["s2"], "未通过校验的人才解释得了这条");
+  assert.deepEqual(targets.running, ["s1"], "在跑的人解释「没有运行中的 Agent」");
+  assert.equal(targets.deliver, undefined, "纯黑板条件不该给出假目标");
 });
 
 test("最近几条工具：按人分组、保留新的几条、带上成/败语气", () => {
@@ -93,4 +106,7 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
   assert.ok(board.includes("recentToolsByAgent(view.stream)"), "最近几条工具走 selectors");
   assert.ok(board.includes("recent={toolsByAgent[agent.id] ?? null}"), "要传进节点卡");
   assert.ok(board.includes('className="node-tools"'), "卡片要画这一行");
+  /* 准入项可下钻：没通过且能指到人时，点它跳到第一个卡住的人。 */
+  assert.ok(board.includes("gateTargetsOf(view.agents, view.gate)"), "条件到人的映射走 selectors");
+  assert.ok(board.includes("if (stuck[0]) onPick?.(stuck[0]);"), "条件行点击要跳人");
 });

@@ -39,6 +39,32 @@ export function recentToolsByAgent(
   return out;
 }
 
+/**
+ * 每个准入条件卡在谁身上。
+ *
+ * 板尾那几条「全部子 Agent 通过校验 0/0」原先只是文字：人看到 0 却点不开，
+ * 得自己去一屏节点里找是谁没通过。这里给出「点它该跳到谁」，只列真的能解释
+ * 这条条件的 agent；纯黑板条件（交付物/提问）不产生目标。
+ */
+export function gateTargetsOf(
+  agents: readonly CollabAgent[],
+  gate: { blockedBy: readonly string[] },
+): Partial<Record<string, string[]>> {
+  const out: Partial<Record<string, string[]>> = {};
+  for (const id of gate.blockedBy) {
+    if (id === "verified") {
+      const targets = agents.filter((agent) => agent.unverified).map((agent) => agent.id);
+      if (targets.length > 0) out[id] = targets;
+    } else if (id === "running") {
+      const targets = agents
+        .filter((agent) => agent.status === "working" || agent.status === "thinking")
+        .map((agent) => agent.id);
+      if (targets.length > 0) out[id] = targets;
+    }
+  }
+  return out;
+}
+
 /** 交接去向查表：解析不到目标的人不进来（半截交接不该在卡上留个空箭头）。 */
 export function nextByAgentOf(
   handoffs: readonly CollabHandoff[],

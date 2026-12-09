@@ -9,7 +9,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
-import { latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "@/lib/collab/selectors";
+import { gateTargetsOf, latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "@/lib/collab/selectors";
 import {
   STATUS_COLOR,
   agentKindOf,
@@ -376,12 +376,17 @@ function GateCard({
   released,
   onFix,
   onRelease,
+  targets = {},
+  onPick,
 }: {
   gate: CollabGate;
   /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
   released?: boolean;
   onFix?: () => void;
   onRelease?: () => void;
+  /** 条件 id → 卡在哪些 agent 身上（见 lib/collab/selectors.gateTargetsOf）。 */
+  targets?: Partial<Record<string, string[]>>;
+  onPick?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
@@ -418,13 +423,28 @@ function GateCard({
           </span>
         </div>
         <div className="gate-conds">
-          {gate.conditions.map((condition) => (
-            <span className="gate-cond" key={condition.id} data-state={condition.pass ? "ok" : "fail"}>
-              <i className="gate-cond-dot" aria-hidden="true" />
-              <span className="gate-cond-label">{t(CONDITION_KEY[condition.id])}</span>
-              <span className="gate-cond-val">{condition.value}</span>
-            </span>
-          ))}
+          {gate.conditions.map((condition) => {
+            /* 没通过、且能指到具体的人 → 这一行可点，点了跳到第一个卡住的人。 */
+            const stuck = condition.pass ? [] : (targets[condition.id] ?? []);
+            const label = t(CONDITION_KEY[condition.id]);
+            return (
+              <button
+                type="button"
+                className="gate-cond"
+                key={condition.id}
+                data-state={condition.pass ? "ok" : "fail"}
+                disabled={stuck.length === 0}
+                title={stuck.length > 0 ? "跳到 " + stuck.length + " 个卡住的人" : undefined}
+                onClick={() => {
+                  if (stuck[0]) onPick?.(stuck[0]);
+                }}
+              >
+                <i className="gate-cond-dot" aria-hidden="true" />
+                <span className="gate-cond-label">{label}</span>
+                <span className="gate-cond-val">{condition.value}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="gate-foot">
           <span className="gate-note" data-state={tone}>
@@ -642,6 +662,8 @@ export function CollabBoard({
   );
   /** 每个人最近几条工具：卡片上铺开，右栏才看得出「这一轮在跑什么」。 */
   const toolsByAgent = useMemo(() => recentToolsByAgent(view.stream), [view.stream]);
+  /** 准入条件 → 卡在谁身上：没通过的那几条因此点得开。 */
+  const gateTargets = useMemo(() => gateTargetsOf(view.agents, view.gate), [view.agents, view.gate]);
   /**
    * 左栏点名字 → 右栏把那个节点滚进视野。
    *
@@ -827,6 +849,8 @@ export function CollabBoard({
             <GateCard
               gate={view.gate}
               released={gateReleased}
+              targets={gateTargets}
+              onPick={onSelect}
               {...(onGateFix ? { onFix: onGateFix } : {})}
               {...(onGateRelease ? { onRelease: onGateRelease } : {})}
             />
