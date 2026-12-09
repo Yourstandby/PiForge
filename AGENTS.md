@@ -47,8 +47,8 @@ PiForge 是 Pi Coding Agent 的 Windows 桌面端，对标
 
 ## 构建与运行
 
-- **开发（浏览器）**：`npm run dev`（先编译并启动 Agent Host，再启动 Next.js，端口 30141）
-- **开发（桌面端）**：`npm run dev:electron`（已绕过 path.txt 加密报错）
+- **开发**：`npm run dev`（浏览器 30141 + HMR，改 `agent-host/*.ts` 自动重建并重启 Host）；
+  `dev:electron:hot`（桌面窗口 + HMR）；`dev:electron`（桌面窗口读 `out/`）。细节见 README。
 - **打包**：`npm run dist`（生成 NSIS 安装包）；无签名/受限环境用 `npm run pack` 只产出 win-unpacked
 - **Host 冒烟**：`npm run smoke:agent-host` / `npm run smoke:agent-isolation` / `npm run smoke:host-reconnect`
 - **类型检查**：`npx tsc --noEmit`

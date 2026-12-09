@@ -103,6 +103,7 @@
     "test:macos": "node --test --test-force-exit \"electron/**/*.test.ts\" \"agent-host/**/*.test.ts\" \"lib/file-paths.test.ts\" \"lib/path-policy.test.ts\" \"lib/session-lock.test.ts\" \"lib/session-path-cache.test.ts\" \"lib/file-browser.test.ts\" \"lib/git-worktree.test.ts\" \"app/api/sessions/[[]id]/routes.test.ts\" \"lib/electron-*.test.mjs\" \"lib/electron-builder-config.test.mjs\" \"scripts/ensure-standalone-macos-universal-runtimes.test.mjs\" \"package.test.ts\"",
     "release": "npm version patch --no-git-tag-version && npm run build:standalone && npm publish --access public",
     "build:electron": "tsc -p electron/tsconfig.json && npm run build:agent-host && node -e \"const fs=require('fs'); fs.copyFileSync('electron/startup.html', 'electron/dist/startup.html'); fs.copyFileSync('electron/startup.js', 'electron/dist/startup.js')\"",
+    "dev:electron:hot": "node scripts/dev-electron-hot.mjs",
     "dev:electron": "npm run build:electron && npm run check:dev-static && node scripts/run-electron.mjs",
     "check:dev-static": "node scripts/check-dev-static-freshness.mjs",
     "pack": "npm run build:static && npm run build:standalone && npm run prune:standalone && npm run build:electron && npm run build:rust-core && npm run icons && node scripts/check-app-icon.mjs && node scripts/build-installer.mjs --dir && node scripts/smoke-packaged-layout.mjs && node scripts/smoke-packaged-static.mjs && node scripts/smoke-packaged-standalone.mjs",
@@ -145,6 +146,7 @@
     "@types/react-syntax-highlighter": "^15.5.13",
     "@types/ws": "^8.18.2",
     "@webgpu/types": "^0.1.72",
+    "concurrently": "^10.1.0",
     "electron": "^43.7.7",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
@@ -164,7 +166,8 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "tailwindcss": "^4.2.2",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wait-on": "^9.5.1"
   },
   "allowScripts": {
     "electron@43.7.7": true
