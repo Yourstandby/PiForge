@@ -867,15 +867,10 @@ function SurfaceLive({
             >
               {t("collab.caps.button")}
             </button>
-            {onExit && (
-              <button
-                type="button"
-                onClick={onExit}
-                className="h-5 rounded-[6px] px-1.5 text-[11px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
-              >
-                {t("collab.switchSingle")}
-              </button>
-            )}
+            {/* 这里原来还有一个「切回单 Agent」：和标签栏右端那对开关、和左边泳道组的
+                「单 Agent」三处说同一件事，最常用的入口反而不显眼。视图切回只留标签栏
+                一处；泳道组留在这里是因为它换的是工具集，不是视图。onExit 仍给
+                「派发失败 → 去单 Agent 唤醒」那条兜底用，那边没有别的出口。 */}
           </span>
           {/* 设计稿最右边这一簇（run-count 的 margin-left:auto 把它们推到末尾）：
               席位计数 → 面板块 → 在场 agent 头像堆叠。中间不留断口，

@@ -11,7 +11,7 @@ import {
 test("AGENT_COMMAND_TYPES covers all send() cases", () => {
   // Must stay in sync with the switch in agent-host/rpc-manager.ts. If either side
   // adds/removes a case, this test forces an explicit update here too.
-  assert.equal(AGENT_COMMAND_TYPES.size, 23);
+  assert.equal(AGENT_COMMAND_TYPES.size, 25);
   for (const t of [
     "prompt",
     "abort",
@@ -34,8 +34,20 @@ test("AGENT_COMMAND_TYPES covers all send() cases", () => {
     "set_auto_retry",
     "set_agent_mode",
     "extension_ui_response",
+    "collab_lane",
+    "collab_solo_finish",
   ]) {
     assert.ok(AGENT_COMMAND_TYPES.has(t as never), `missing ${t}`);
+  }
+});
+
+test("泳道命令要过得了路由白名单，不能死在 400 上", () => {
+  for (const command of [
+    { type: "collab_lane", mode: "collab" },
+    { type: "collab_lane", mode: "solo", allowDirty: true },
+    { type: "collab_solo_finish", sha: "abc" },
+  ]) {
+    assert.equal(validateAgentCommand(command), null, command.type + " 必须被接受");
   }
 });
 
