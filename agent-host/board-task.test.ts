@@ -56,6 +56,23 @@ test("斜杠命令与寒暄不写板", () => {
   assert.equal(entries.filter((entry) => entry.kind === "task").length, 0);
 });
 
+test("协作面板的派活包装不进板（任务流里不该长出机器指令）", () => {
+  const agentDir = tmpAgentDir();
+  withBoard(agentDir);
+  const wrapper =
+    "【协作黑板】人问了一句，直接回答。#12 [note] 提交 github 要求：先结论（≤3 句），有必要再用 board read 取上下文。答完不必再回帖——Host 会把本轮结论镜像进黑板。不要拆解任务、不要 spawn_agent。";
+  assert.equal(mirrorUserPrompt({ sessionId: SID, text: wrapper, agentDir }), "skipped-dispatch");
+  /* 抬头被去掉、只剩要求句：同样认作包装。 */
+  assert.equal(
+    mirrorUserPrompt({ sessionId: SID, text: "#19 提交 github 不要拆解任务、不要 spawn_agent", agentDir }),
+    "skipped-dispatch",
+  );
+  const task = getCollabBoard(agentDir, SID).read({ limit: 10 }).entries.filter((entry) => entry.kind === "task");
+  assert.equal(task.length, 0);
+  /* 人真的派活仍然写板：包装被拦，不该顺手把正常的话也拦了。 */
+  assert.equal(mirrorUserPrompt({ sessionId: SID, text: "提交 github", agentDir }), "posted");
+});
+
 test("从没用过黑板的会话：不创建文件（打开普通会话不该多出黑板）", () => {
   const agentDir = tmpAgentDir();
   assert.equal(mirrorUserPrompt({ sessionId: SID, text: "帮我看看这个报错", agentDir }), "skipped-no-board");

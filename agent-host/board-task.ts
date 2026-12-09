@@ -32,6 +32,7 @@ export type MirrorUserPromptOutcome =
   | "skipped-empty"
   | "skipped-command"
   | "skipped-trivial"
+  | "skipped-dispatch"
   | "skipped-no-board"
   | "skipped-duplicate";
 
@@ -44,6 +45,20 @@ export interface MirrorUserPromptInput {
   /** 测试注入用；缺省 Date.now()。 */
   now?: number;
 }
+
+/**
+ * 协作面板自己拼的「派活指令」也是从主聊天发出去的 prompt，但它不是人说的话。
+ *
+ * 那段包装长这样：`【协作黑板】人问了一句，直接回答。 #12 [note] 提交 github
+ * 要求：先结论（≤3 句）… 不要拆解任务、不要 spawn_agent。` —— 整段写进黑板，
+ * 任务流里就长出「【协作黑板】人问了…」这种机器指令当任务。而人真正说的那半句
+ * （「提交 github」）在界面上本来就是单独一条 user 记录，不写板也丢不了。
+ *
+ * 判据取两处：开头的固定抬头，或末尾那几句只对模型说的要求。任一句单独出现
+ * 就足够判定 —— 抬头被模型引用、或者有人手工复述指令，都不该当成新任务。
+ */
+const DISPATCH_WRAPPER_HEAD = /^【协作黑板】/;
+const DISPATCH_WRAPPER_HINTS = /(不要拆解任务|不要s*spawn_agent|答完不必再回帖|先结论（≤\s*\d+\s*句）)/;
 
 /** 去空白与标点后取前 60 字：同一句话换行、换标点仍算同一条。 */
 function head(value: string): string {
@@ -61,6 +76,8 @@ export function mirrorUserPrompt(input: MirrorUserPromptInput): MirrorUserPrompt
   /* 斜杠命令是给 Host 的指令，不是派给 Agent 的活。 */
   if (raw.startsWith("/")) return "skipped-command";
   if (TRIVIAL.test(raw)) return "skipped-trivial";
+  /* 协作面板的派活包装：机器指令，不是人派的活。 */
+  if (DISPATCH_WRAPPER_HEAD.test(raw) || DISPATCH_WRAPPER_HINTS.test(raw)) return "skipped-dispatch";
 
   try {
     const agentDir = input.agentDir ?? getAgentDir();
