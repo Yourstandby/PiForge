@@ -18,6 +18,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { checkDelegationCapacity } from "./collab-capacity.ts";
 import { createContextPager } from "./context-paging.ts";
 import { createImageHistoryPass } from "./image-history.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
@@ -330,6 +331,28 @@ function runningCount(): number {
   return [...records.values()].filter((record) => record.view.status === "running").length;
 }
 
+/** 这个会话自己是子 Agent 吗：是就处在第 1 层，否则是主 Agent（0）。 */
+function depthOf(sessionId: string): number {
+  for (const record of records.values()) {
+    if (record.view.id === sessionId) return 1;
+  }
+  return 0;
+}
+
+/**
+ * 这个会话此刻还有几个下游在跑。
+ *
+ * 只数 running：名额是并发上限，不是终身配额 —— 跑完的子 Agent 不该占着位子，
+ * 否则连续派两轮活就会撞到上限。
+ */
+function childrenOf(parentSessionId: string): number {
+  let count = 0;
+  for (const record of records.values()) {
+    if (record.view.parentSessionId === parentSessionId && record.view.status === "running") count += 1;
+  }
+  return count;
+}
+
 function textOfContent(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -620,6 +643,19 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       ? input.availableTools
       : DEFAULT_CHILD_TOOLS,
   });
+  /**
+   * 派生配额：硬上限内直接放行，不排队等谁批。
+   *
+   * depth 用它自己是不是某个子 Agent 记录来判断（席位 = 1，主 Agent = 0），
+   * siblings 数它已经拥有的下游 —— 两者都不需要额外的登记表。
+   */
+  const capacity = checkDelegationCapacity({
+    depth: depthOf(input.parentSessionId),
+    siblings: childrenOf(input.parentSessionId),
+    ...(input.contextBudgetTokens ? { requestedBudget: input.contextBudgetTokens } : {}),
+  });
+  if (!capacity.ok) throw new SubagentError(capacity.detail ?? "Delegation capacity exceeded");
+
   if (runningCount() >= MAX_RUNNING) {
     throw new SubagentError(
       `Too many sub-agents are already running (limit ${MAX_RUNNING}). Wait for one to finish or split the work into fewer tasks.`,
