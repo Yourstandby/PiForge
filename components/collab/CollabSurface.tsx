@@ -655,7 +655,17 @@ function SurfaceLive({
       /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
       return post(text, kind, refs, { dispatch: true, attachments, cwd });
     })()
-      .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
+      /**
+       * 拿不到 seq 就**别动**锚点，绝不要写 null。
+       *
+       * post 可能返回一条去重命中的旧记录（连点时），也可能没带 entry：把它写成 null
+       * 等于把刚点下的这一次派发当成「从没派过」—— 状态条、拆解占位、75s 看门狗全在同一帧里
+       * 消失，人看到的就是「发出去以后什么都没有」。只在真的拿到 seq 时才换锚点。
+       */
+      .then((result) => {
+        const seq = result.entry?.seq;
+        if (typeof seq === "number") setDecomposeAnchor(seq);
+      })
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
       })

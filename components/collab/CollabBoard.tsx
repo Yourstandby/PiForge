@@ -129,11 +129,20 @@ const NodeCard = memo(function NodeCard({
    * 一列里唯一需要进度条的是正在推进或卡住的那张。
    */
   const quietProgress = !isDir && pct === 0 && agent.status !== "working" && agent.status !== "blocked";
-  const pctText = quietProgress
-    ? ""
-    : isDir
-      ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
-      : t("collab.progress", { pct });
+  /**
+   * 「清单 0/0」是不能印的。
+   *
+   * 之前 isDir 无条件印 checklistCount，于是还没拆出任何一条时，总监卡上写着
+   * 「清单 0/0」并配一条空 meter —— 同一块板下面又说「还没有派活」，两句话互相
+   * 矛盾，人只能怀疑是不是坏了。没有清单就不说话；拆出条目后照旧显示进度。
+   */
+  const hasChecklist = isDir && tasks.length > 0;
+  const pctText =
+    quietProgress || (isDir && !hasChecklist)
+      ? ""
+      : isDir
+        ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
+        : t("collab.progress", { pct });
   /**
    * 预算徽标：已用上下文 / 额度 · 已用轮 / 上限。
    *
