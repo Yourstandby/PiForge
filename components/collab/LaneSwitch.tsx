@@ -79,7 +79,7 @@ export function LaneSwitch(props: {
 
   return (
     <span
-      className="relative flex shrink-0 items-center gap-1"
+      className="relative flex shrink-0 flex-wrap items-center gap-1"
       title={props.hint}
       role="group"
       aria-label={props.label}
@@ -105,7 +105,7 @@ export function LaneSwitch(props: {
         </button>
       ))}
       {notice ? (
-        <span className="absolute left-0 top-6 z-10 whitespace-nowrap rounded-[6px] border border-[#F3D9A4] bg-[#FFFBF0] px-2 py-1 text-[10px] text-[#92400E]">
+        <span className="rounded-[6px] border border-[#F3D9A4] bg-[#FFFBF0] px-2 py-1 text-[10px] leading-4 text-[#92400E]">
           {notice}
         </span>
       ) : null}

@@ -867,15 +867,19 @@ function SurfaceLive({
             <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
-          <LaneSwitch
-            sessionId={sessionId}
-            initialMode={laneModeOf(board)}
-            labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
-            label={t("collab.lane.label")}
-            hint={t("collab.lane.hint")}
-            notice={laneFollowNotice}
-            onManualSwitch={(next) => remember({ lane: next })}
-          />
+          {/* 模式（工具集）开关收进「能力」面板底栏：它换的是工具集而不是视图，
+              常驻在工具栏上时和标签栏那对「单 Agent / 协作」长得一模一样，读起来就是重复。
+              唯一的例外是跟随失败 —— 没切成必须当场说出来：面板开着时由面板里的
+              提示行说，关着时由这一枚琥珀色 chip 说，两处不同时出现。 */}
+          {!capsOpen && laneFollowNotice ? (
+            <span
+              role="status"
+              title={laneFollowNotice}
+              className="max-w-[260px] shrink-0 truncate rounded-[6px] border border-[#F3D9A4] bg-[#FFFBF0] px-1.5 py-0.5 text-[10px] leading-4 text-[#92400E]"
+            >
+              {laneFollowNotice}
+            </span>
+          ) : null}
           <span className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -1071,7 +1075,24 @@ function SurfaceLive({
           onOpenSeat={(agentId) => setSelectedId(agentId)}
         />
 
-        {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
+        {capsOpen && (
+          <CapabilityPanel
+            cwd={cwd}
+            onClose={() => setCapsOpen(false)}
+            /* 模式放在这里：面板回答「这个项目能做什么」，工具集正是同一类问题。 */
+            footerSlot={
+              <LaneSwitch
+                sessionId={sessionId}
+                initialMode={laneModeOf(board)}
+                labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
+                label={t("collab.lane.label")}
+                hint={t("collab.lane.hint")}
+                notice={laneFollowNotice}
+                onManualSwitch={(next) => remember({ lane: next })}
+              />
+            }
+          />
+        )}
 
 
       </div>
