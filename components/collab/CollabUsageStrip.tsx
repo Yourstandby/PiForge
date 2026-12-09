@@ -3,6 +3,9 @@
 import { useCallback, useRef, useState } from "react";
 import type { CollabAgent } from "@/lib/collab/model";
 import type { UsageSummary } from "@/lib/collab/usage";
+/* 计费数字与单 Agent 的 UsageStrip 同一份口径：两处各算一套就会显示两个金额。 */
+import { compactTokens, quotaTextOf, type StripMeters } from "@/lib/collab/session-meters";
+import type { UpstreamProviderUsage } from "@/lib/upstream-usage/types";
 import { formatTokenCount } from "@/lib/token-format";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
@@ -22,10 +25,16 @@ import { useI18n } from "../I18nProvider";
 export function CollabUsageStrip({
   summary,
   agents,
+  meters,
+  upstream = null,
   onOpenSeat,
 }: {
   summary: UsageSummary;
   agents: readonly CollabAgent[];
+  /** 与单 Agent 底栏同一源：费用/token/工具/上下文/缓存命中。 */
+  meters: StripMeters;
+  /** 上游额度：按会话当前 provider 查，和单 Agent 那格同一条数据。 */
+  upstream?: UpstreamProviderUsage | null;
   /** 点某席位：打开它的抽屉（与节点卡同一个出口）。 */
   onOpenSeat?: (agentId: string) => void;
 }) {
@@ -37,8 +46,13 @@ export function CollabUsageStrip({
   const close = useCallback(() => setOpen(false), []);
   useDismissOnOutsideClick(containerRef, open, close);
 
-  /* 一条上报都没有 = 这一场没有任何可信数字：整条不渲染，别在底栏挂一排 $0.00。 */
-  if (!summary.reported) return null;
+  /**
+   * 一条可信数字都没有才整条不渲染。
+   *
+   * 以前只看 summary.reported（黑板/activity 聚合的那份），Host 侧黑板还空着的
+   * 时候整条消失 —— 人看到的是输入框下方一片空白，而不是「这场还没花钱」。
+   */
+  if (!meters.any && !summary.reported) return null;
 
   /* 主 Agent 排在席位之前：它是这一场里花钱最多、也最容易被漏掉的那一位。 */
   const parentName = agents.find((agent) => agent.seat === "parent")?.name ?? "Director";
@@ -75,13 +89,52 @@ export function CollabUsageStrip({
         {/* 「本会话合计」写在金额前：这三个字决定了人怎么读后面那个数字 ——
             是整场总共，还是一个席位的账。 */}
         <span className="cu-label">{t("collab.usage.sessionTotal")}</span>
-        <span className="cu-cost">{formatCost({ usd: summary.total.costUsd }, 4)}</span>
+        <span className="cu-cost">{formatCost({ usd: meters.costUsd, cny: meters.costCny }, 4)}</span>
         <span className="cu-sep" aria-hidden="true">
           ·
         </span>
-        <span className="cu-tokens">
-          {t("collab.usage.tokensShort", { tokens: formatTokenCount(summary.total.tokens) })}
-        </span>
+        <span className="cu-tokens">{compactTokens(meters.tokens)}</span>
+        {meters.tools > 0 && (
+          <>
+            <span className="cu-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="cu-tools">
+              {t("usage.strip.tools")} {meters.tools}
+            </span>
+          </>
+        )}
+        {meters.ctxWindowTokens > 0 && (
+          <>
+            <span className="cu-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="cu-ctx">
+              {t("usage.strip.context")} {meters.ctxPercent !== null ? meters.ctxPercent.toFixed(1) + "%" : "?"}
+              {" / " + compactTokens(meters.ctxWindowTokens)}
+            </span>
+          </>
+        )}
+        {meters.cacheHit !== null && meters.cacheHit > 0 && (
+          <>
+            <span className="cu-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="cu-cache">
+              {t("usage.strip.cacheHit")} {meters.cacheHit.toFixed(1)}%
+            </span>
+          </>
+        )}
+        {quotaTextOf(upstream) && (
+          <>
+            <span className="cu-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="cu-quota">
+              {t("usage.strip.quota")} {quotaTextOf(upstream)}
+            </span>
+          </>
+        )}
         <span className="cu-sep" aria-hidden="true">
           ·
         </span>

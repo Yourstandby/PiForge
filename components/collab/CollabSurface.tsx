@@ -43,6 +43,8 @@ import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
+import { useSessionMeters } from "@/hooks/useSessionMeters";
+import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
@@ -199,6 +201,14 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 底栏那一行的计量：与单 Agent 的 UsageStrip 同源（lib/collab/session-meters）。
+   * 上游额度按会话当前 provider 查 —— provider 来自一次 get_state，拿不到就不查。
+   */
+  const sessionMeters = useSessionMeters(sessionId, agentRunning);
+  const upstreamUsage = useUpstreamUsage(sessionMeters.providerId, {
+    enabled: sessionMeters.providerId !== null,
+  });
   /**
    * 泳道默认跟随：进协作界面就把会话推到协作泳道。
    *
@@ -1042,6 +1052,8 @@ function SurfaceLive({
         <CollabUsageStrip
           summary={usageSummary}
           agents={view.agents}
+          meters={sessionMeters.meters}
+          upstream={upstreamUsage.currentUsage}
           onOpenSeat={(agentId) => setSelectedId(agentId)}
         />
 

@@ -11,6 +11,8 @@
  *   3. 冷会话走一次长超时的 prompt（冷启动成功就真的能跑），409 信任闸门给人话提示。
  */
 import type { BoardEntry } from "@contract/domains/board";
+import type { SessionStats } from "@/hooks/agent-session/session-stats";
+import type { ContextBudget } from "@/lib/pi-types";
 import { TEAM_SEATS } from "./team.ts";
 
 /**
@@ -323,6 +325,32 @@ export async function dispatchBoardEntry(
     }
     throw new Error(text);
   }
+}
+
+/**
+ * 读一次会话状态（get_state）。
+ *
+ * 计费条要的三样东西只在 Host 的 state 里：sessionStats（token 分项与缓存命中）、
+ * contextBudget（上下文占比的分母）、model.provider（上游额度按它查）。
+ * 协作面板不该为这三行数字把整个 useAgentSession 拉起来 —— 那会多一条 SSE、
+ * 多一次会话注册。
+ */
+export async function readAgentState(sessionId: string): Promise<{
+  stats: SessionStats | null;
+  budget: ContextBudget | null;
+  providerId: string | null;
+} | null> {
+  const body = await postCommand(sessionId, { type: "get_state" }, 20_000);
+  const state = (body.state ?? body) as {
+    sessionStats?: SessionStats | null;
+    contextBudget?: ContextBudget | null;
+    model?: { provider?: string };
+  };
+  return {
+    stats: state.sessionStats ?? null,
+    budget: state.contextBudget ?? null,
+    providerId: typeof state.model?.provider === "string" ? state.model.provider : null,
+  };
 }
 
 /**
