@@ -11,6 +11,10 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
+    "paths": {
+      "@/*": ["../*"],
+      "@contract/*": ["../contract/*"]
+    },
     "rootDir": "..",
     "outDir": "./dist",
     "sourceMap": true,
