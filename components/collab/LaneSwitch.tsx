@@ -30,6 +30,13 @@ export function LaneSwitch(props: {
    * 不写一行字就等于静默回因为按钮显示的是真实的黑板状态。
    */
   notice?: string | null;
+  /**
+   * 人手动切成功之后回调。
+   *
+   * 面板要拿它把选择记到标签上：不记的话，切一次标签回来，默认跟随又把人手动
+   * 选的单 Agent 泳道覆盖掉，等于这个按钮只在当前停留内有效。
+   */
+  onManualSwitch?: (mode: "solo" | "collab") => void;
 }) {
   const [mode, setMode] = useState<"solo" | "collab">(props.initialMode);
   const [busy, setBusy] = useState(false);
@@ -52,7 +59,9 @@ export function LaneSwitch(props: {
     try {
       const result = await sendCollabLane(props.sessionId, next);
       if (result.ok) {
-        setMode(result.mode === "collab" ? "collab" : "solo");
+        const settled = result.mode === "collab" ? "collab" : "solo";
+        setMode(settled);
+        props.onManualSwitch?.(settled);
       } else if (result.reason === "busy") {
         setNotice("主 Agent 正在跑，等这一轮结束再切");
       } else if (result.reason === "dirty") {

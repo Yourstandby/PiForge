@@ -72,6 +72,32 @@ test("进协作界面默认跟随：把泳道推成协作，busy 要重试、失
   );
 });
 
+test("手动选过泳道就让人一次：切标签回来不再被默认跟随覆盖", () => {
+  assert.ok(
+    surface.includes("getCollabUi(memoryKey).lane"),
+    "跟随前必须先看标签级记忆里有没有人手动选过",
+  );
+  assert.ok(
+    surface.includes("onManualSwitch={(next) => remember({ lane: next })}"),
+    "手动切成功要记到标签记忆里，否则切标签回来就被覆盖",
+  );
+  assert.ok(
+    laneSwitch.includes("props.onManualSwitch?.(settled)"),
+    "按钮要在 Host 确认之后才上报选择（失败也要收手，别记错）",
+  );
+  assert.ok(
+    read("hooks/useCollabUiMemory.ts").includes('lane: "solo" | "collab" | null'),
+    "记忆里要有泳道字段",
+  );
+});
+
+test("重新从标签栏进协作会清掉手动选择，默认值仍成立", () => {
+  assert.ok(
+    workbench.includes("patchCollabUi(activeKeyRef.current, { lane: null })"),
+    "进协作时清空该标签的手动选择，否则默认跟随被永久压制",
+  );
+});
+
 test("退出协作界面把泳道收回单 Agent，且不因脏工作区卡住", () => {
   assert.ok(
     read("agent-host/collab-lane.ts").includes('input.running && input.to === "collab"'),

@@ -42,7 +42,7 @@ import { LaneSwitch } from "./LaneSwitch";
 import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
-import { useCollabUi } from "@/hooks/useCollabUiMemory";
+import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
@@ -221,6 +221,12 @@ function SurfaceLive({
   const laneFollowed = useRef<string | null>(null);
   const [laneFollowNotice, setLaneFollowNotice] = useState<string | null>(null);
   useEffect(() => {
+    /**
+     * 人手动选过的泳道优先：这是「默认跟随」唯一让位的地方。
+     * 读的是标签级记忆（切标签不丢），所以按了「单 Agent」之后来回切标签
+     * 也不会被推回协作。
+     */
+    if (getCollabUi(memoryKey).lane) return;
     if (laneFollowed.current === sessionId) return;
     laneFollowed.current = sessionId;
     let cancelled = false;
@@ -256,7 +262,9 @@ function SurfaceLive({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [sessionId]);
+    /* memoryKey 也进依赖：会话建好时标签换身份（key 变）但不重挂面板，
+       这时要按新的键重新看一眼「人有没有手动选过」。 */
+  }, [sessionId, memoryKey]);
   /**
    * 切标签的记忆：CollabSurface 在 Workbench 里是条件渲染，切走就卸载，
    * useState 全归零 —— 人切一下对话回来，抽屉、筛选、草稿、派活进度全被还原。
@@ -852,6 +860,7 @@ function SurfaceLive({
             label={t("collab.lane.label")}
             hint={t("collab.lane.hint")}
             notice={laneFollowNotice}
+            onManualSwitch={(next) => remember({ lane: next })}
           />
           <span className="flex shrink-0 items-center gap-1.5">
             <button

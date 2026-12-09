@@ -11,7 +11,7 @@ import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
-import { forgetCollabUi } from "@/hooks/useCollabUiMemory";
+import { forgetCollabUi, patchCollabUi } from "@/hooks/useCollabUiMemory";
 import { releaseReservedSession, reservedSessionInfo, reserveSession } from "@/lib/session-reserve";
 import { sendCollabLane } from "@/lib/collab/dispatch";
 import type { CollaborationMode } from "./CollabModeToggle";
@@ -216,6 +216,11 @@ export function Workbench() {
        * 右栏是单 Agent 视图的设置，协作没有理由改它：进之前收着，回来就该还是收着。
        */
       if (next === "collab") {
+        /**
+         * 从标签栏重新进协作 = 重新回到默认值：清掉上一次停留里手动选的泳道，
+         * 否则「进协作就是协作泳道」会被一个几小时前的选择永久压制。
+         */
+        if (activeKeyRef.current) patchCollabUi(activeKeyRef.current, { lane: null });
         ensureCollabSessionRef.current();
         return;
       }
