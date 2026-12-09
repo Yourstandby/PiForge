@@ -1610,6 +1610,11 @@
   border-radius: 4px;
 }
 
+/* 席位身份角标：常驻跑完还在，临时跑完即终态。位置与文案分不出这两类，
+   颜色是最省地方的一层区分（设计稿没有这两个选择器，属于纯新增）。 */
+.pf-collab.pf-collab .node-chip[data-tone="resident"] { color: #1F6B3A; background: #E8F5EC; }
+.pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
+
 /* ③ 板头：主信息与副信息分两行，各自只有一句话。 */
 .pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
 .pf-collab.pf-collab .board-meta {

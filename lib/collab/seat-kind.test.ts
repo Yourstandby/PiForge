@@ -7,6 +7,8 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { agentKindOf, seatKindCounts, type CollabAgent } from "./model.ts";
 
 const agent = (patch: Partial<CollabAgent>): CollabAgent =>
@@ -40,4 +42,27 @@ test("点数分开：占位席位不再冒充在跑的 Agent", () => {
   ]);
   assert.deepEqual(counts, { parent: 1, seat: 2, resident: 1, temp: 2, fleet: 1 });
   assert.equal(counts.seat + counts.resident, 3, "常驻席 = 内置空位 + 常驻 Agent");
+});
+
+const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
+
+test("身份角标有颜色、回收池也分得清常驻与临时", () => {
+  const css = read("app/collab-patches.css");
+  /* 设计稿没有这两个选择器，属于纯新增；但补丁层必须提权到 .pf-collab.pf-collab。 */
+  for (const tone of ["resident", "temp"]) {
+    assert.ok(
+      css.includes('.pf-collab.pf-collab .node-chip[data-tone="' + tone + '"]'),
+      "缺少 " + tone + " 角标配色（或没提权）",
+    );
+  }
+  const board = read("components/collab/CollabBoard.tsx");
+  assert.ok(
+    board.includes('data-tone={agentKindOf(agent) === "resident" ? "resident" : "temp"}'),
+    "回收池的行也要标出常驻/临时",
+  );
+  /* 终态子 Agent（临时席位）本来就进归档池：state 由 SUBAGENT_TERMINAL 判定。 */
+  assert.ok(
+    board.includes("const archived = real.filter((agent) => agent.state === \"archived\");"),
+    "临时席位跑完必须折叠进回收池，而不是继续占主线",
+  );
 });

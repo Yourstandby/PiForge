@@ -437,6 +437,13 @@ function ArchivedRow({
         >
           <span className="arow-dash" aria-hidden="true" />
           <span className="arow-name">{agent.name}</span>
+          {/* 回收池里也要分得清常驻与临时：常驻是被召回/归档的固定席位，临时是跑完就收的。 */}
+          <span
+            className="node-chip"
+            data-tone={agentKindOf(agent) === "resident" ? "resident" : "temp"}
+          >
+            {agentKindOf(agent) === "resident" ? "常驻" : "临时"}
+          </span>
           <span className="arow-meta">已归队 · {agent.toolDone} 项</span>
           {released[agent.id] && <span className="arow-tag">名额已释放</span>}
           <span className="arow-go" aria-hidden="true">
