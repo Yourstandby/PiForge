@@ -788,8 +788,19 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
   };
 }
 
+/**
+ * 时间轴排序。
+ *
+ * 同一毫秒里的先后不能靠 id 字符串：id 形如 `board:12` / `think:<agent>:<at>:<turn>` /
+ * `recruit:<id>`，字典序把它们交错成"派活和思考互相插队"，而一轮跑完时又恰好是
+ * 最密集的同毫秒写入。所以平手时先按"这句话是不是人/黑板说的"排：人的话在前，
+ * 工具与思考在后；再平手才用 id，只为了保证排序稳定（不能有随机跳动）。
+ */
 const BY_TIME = (left: CollabStreamItem, right: CollabStreamItem): number =>
-  left.at - right.at || (left.id < right.id ? -1 : 1);
+  left.at - right.at || RANK[left.kind] - RANK[right.kind] || (left.id < right.id ? -1 : 1);
+
+/** 同一毫秒内的阅读顺序：派活/黑板记录（人说话）→ 工具/思考（过程）。 */
+const RANK: Record<CollabStreamItem["kind"], number> = { recruit: 0, board: 1, tool: 2 };
 
 /** 同一作者连续 2 分钟内的话并成一组：一个头像 + 多行，避免每行一个气泡。 */
 export function groupStream(
@@ -1224,7 +1235,26 @@ export function buildView(input: CollabViewInput): CollabView {
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;
-  const visible = stream.slice(-limit);
+  /**
+   * 截断只能切"过程"，不能切"结论"。
+   *
+   * 旧写法 `stream.slice(-limit)` 是纯按条数保留末尾：一轮跑完会长出几十条工具行与
+   * 思考卡，条数一旦越过 limit，被切掉的恰好是最早那几条 —— 包括这条任务是怎么派出去的
+   * （recruit 行）。
+   * 表现为「明明已经跑完了，协作里却看不到那条消息」，而 Host 的数据是齐的。
+   *
+   * 现在：切掉的那一段里如果有派活/黑板记录，把它们钉在保留区最前面（最多 20 条），
+   * 名额不够就再多挤掉一些过程行 —— 结论永远优先于过程。
+   */
+  const visible =
+    stream.length <= limit
+      ? stream
+      : (() => {
+          const tail = stream.slice(-limit);
+          const cut = stream.slice(0, stream.length - limit);
+          const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
+          return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
+        })();
 
   const archived = children.filter((child) => child.state === "archived");
   const running = children.filter((child) => child.state === "active");

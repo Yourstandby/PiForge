@@ -391,3 +391,74 @@ test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但
   assert.equal(z.unverified, true);
   assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
 });
+
+test("截断只切过程，不切结论：溢出时派活/黑板记录必须留下", () => {
+  /* 一条很早的派活 + 一条很早的答复，后面跟 300 条工具行 —— 一轮跑完就是这个形状。 */
+  const noisy = subagent({
+    id: "coder",
+    name: "Coder",
+    startedAt: 1_000,
+    toolCalls: Array.from({ length: 300 }, (_, index) => ({
+      id: "t" + index,
+      name: "bash",
+      status: "ok" as const,
+      startedAt: 5_000 + index,
+      endedAt: 5_001 + index,
+    })),
+  });
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [noisy],
+    fleet: [],
+    board: [entry(1, "note", 1_100, "这条派活不能被切掉")],
+    streamLimit: 50,
+  });
+
+  assert.ok(
+    view.stream.some((item) => item.kind === "recruit"),
+    "派活行被 slice(-limit) 切掉了",
+  );
+  assert.ok(
+    view.stream.some((item) => item.kind === "board" && item.text.includes("不能被切掉")),
+    "黑板记录被切掉了",
+  );
+  assert.ok(view.stream.length > 50, "保住结论后条数可以略超 limit，但不能把过程丢光");
+});
+
+test("同一毫秒：没有工具行时，答复与派活不被插队，且排序稳定", () => {
+  /**
+   * 只能经 buildView 验：排序规则 BY_TIME 是模块私有的（没导出），
+   * 它的效果体现在产物 stream 的顺序上 —— 这也正是用户看到的东西。
+   *
+   * 这里刻意**不放工具行**：Director 的同毫秒思考行和它的答复是同一作者，
+   * groupStream 会按 gapMs 把它们并进一组，组的顺序掩盖了行内顺序 ——
+   * 那是并组规则的形状，不是排序规则。同毫秒的工具行 vs 答复先后，
+   * 该由 by_time 自己的单测回答（它现在不导出，见板上的待办）。
+   */
+  const at = 9_000;
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "coder", name: "Coder", startedAt: at })],
+    fleet: [],
+    board: [
+      { ...entry(1, "task", at, "派活"), refs: ["assign:seat:coder"] },
+      entry(2, "answer", at, "答复"),
+    ],
+  });
+  const ids = view.stream.map((item) => item.id);
+  assert.ok(ids.indexOf("recruit:coder") < ids.indexOf("board:1"), "派活应当排在首位");
+  /* 顺序稳定：同一份输入连算两次必须逐位相同。 */
+  const again = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "coder", name: "Coder", startedAt: at })],
+    fleet: [],
+    board: [
+      { ...entry(1, "task", at, "派活"), refs: ["assign:seat:coder"] },
+      entry(2, "answer", at, "答复"),
+    ],
+  }).stream.map((item) => item.id);
+  assert.deepEqual(again, ids);
+});
