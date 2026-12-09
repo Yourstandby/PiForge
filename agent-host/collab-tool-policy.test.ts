@@ -39,3 +39,10 @@ test("不认识的名字原样保留（别把 MCP 工具误伤掉）", () => {
   const tools = toolsForRole("seat", ["mcp__github__create_issue", "read"]);
   assert.deepEqual(tools, ["mcp__github__create_issue", "read"]);
 });
+
+test("泳道选择：协作裁写工具，solo 原样返回", async () => {
+  const { selectLaneTools } = await import("./collab-tool-policy.ts");
+  const all = ["read", "bash", "edit", "write", "fleet"];
+  assert.deepEqual(selectLaneTools("solo", all), all);
+  assert.deepEqual(selectLaneTools("collab", all), ["read", "fleet"]);
+});

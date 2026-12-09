@@ -46,6 +46,15 @@ export function toolsForRole(role: CollabRole, tools: readonly string[]): string
   return role === "director" ? directorTools(tools) : seatTools(tools);
 }
 
+/**
+ * 按泳道选工具：协作 lane 里的 Director 不该有写文件能力，其他会话原样返回。
+ * 单独一个函数是因为它会在每次应用工具集时被调用（唯一的出口），
+ * 让"是否裁剪"这件事可测，而不是埋在 rpc-manager 的分支里。
+ */
+export function selectLaneTools(mode: "solo" | "collab", tools: readonly string[]): string[] {
+  return mode === "collab" ? directorTools(tools) : [...tools];
+}
+
 /** 裁剪是否真的改变了能力面：用来断言"接线接上了"，而不是只测了个纯函数。 */
 export function policyEvidence(role: CollabRole, tools: readonly string[]): { before: number; after: number; removed: string[] } {
   const after = toolsForRole(role, tools);

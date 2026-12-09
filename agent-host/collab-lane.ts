@@ -49,7 +49,14 @@ const lanes = new Map<string, LaneState>();
 export function laneFor(sessionId: string): LaneState {
   const existing = lanes.get(sessionId);
   if (existing) return existing;
-  const initial: LaneState = { mode: "collab", laneId: null, at: 0 };
+  /**
+   * 默认必须是 solo（= 单 Agent，不裁工具）。
+   *
+   * 反过来默认协作会让每一个普通聊天会话都失去 edit/write/bash —— 裁工具的接线
+   * 一旦生效，普通会话就被当成 Director 处理，这是不可接受的默认值。
+   * 协作要人显式打开（见 switchLane）。
+   */
+  const initial: LaneState = { mode: "solo", laneId: null, at: 0 };
   lanes.set(sessionId, initial);
   return initial;
 }
@@ -96,6 +103,18 @@ export function closeSoloLane(sessionId: string, now = Date.now()): LaneState {
   const next: LaneState = { mode: "collab", laneId: null, at: now };
   lanes.set(sessionId, next);
   return next;
+}
+
+/**
+ * 从持久化状态恢复（Host 重启后第一次用到这个会话）。
+ * 只在内存里还没有结论时写入，避免把一次切换回退掉。
+ */
+export function primeLane(sessionId: string, mode: LaneMode, now = Date.now()): LaneState {
+  const current = laneFor(sessionId);
+  if (current.at !== 0) return current;
+  const restored: LaneState = { mode, laneId: mode === "solo" ? "solo:" + sessionId + ":" + now : null, at: now };
+  lanes.set(sessionId, restored);
+  return restored;
 }
 
 export function resetLanesForTest(): void {
