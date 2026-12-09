@@ -49,6 +49,7 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
+import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
 import {
@@ -400,6 +401,7 @@ export function TaskThread({
   noticeAction,
   cwd,
   sessionId,
+  memoryKey,
   avatars,
   activeAgents,
   handoff,
@@ -485,12 +487,24 @@ export function TaskThread({
   cwd?: string | null;
   /** 会话 id：批复要写进这块黑板，别人才看得到"谁批的"。 */
   sessionId?: string | null;
+  /**
+   * 现场记忆的键（标签 key）。
+   *
+   * 不用 sessionId：新标签在建会话前是 null，用它当键会一路落到 EMPTY ——
+   * 切回来草稿就没了，正是人说的「切个对话草稿/界面被还原」。
+   */
+  memoryKey?: string | null;
 }) {
   const { t } = useI18n();
   /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
   const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
-  const [text, setText] = useState("");
-  const [kind, setKind] = useState<BoardKind>("note");
+  /**
+   * 草稿与输入类型也按会话记住：协作面板切走会卸载，回来后 setText("") 就是
+   * 「我刚打的一段话没了」。与 CollabSurface 共用同一份 useCollabUiMemory。
+   */
+  const [rememberedUi, rememberUi] = useCollabUi(memoryKey ?? sessionId ?? null);
+  const [text, setText] = useState(rememberedUi.draft);
+  const [kind, setKind] = useState<BoardKind>((rememberedUi.kind as BoardKind) || "note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
    * 发送那一刻才落盘（与主对话同一目录 .pi/attachments，见 lib/collab/attachment.ts）
@@ -686,6 +700,8 @@ export function TaskThread({
   );
 
   const blocked = new Set(blockedAuthors ?? []);
+
+
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
   const taskRows: readonly CollabTask[] = tasks ?? [];
   /**
@@ -708,7 +724,11 @@ export function TaskThread({
         state: task.done ? "done" : owner ? "claimed" : "open",
       };
     });
-  const [decompOpen, setDecompOpen] = useState(true);
+  const [decompOpen, setDecompOpen] = useState(rememberedUi.decompOpen);
+  /* 草稿、类型、清单展开态写回记忆：切标签回来原样在这里。 */
+  useEffect(() => {
+    rememberUi({ draft: text, kind, decompOpen });
+  }, [rememberUi, text, kind, decompOpen]);
   /**
    * triage 条里的「待批准 N」不跟过滤器走：切到「全部」时那些卡不在 DOM 里，
    * 但人仍然该看见「还有 2 张等我批」。真要点过去才算数 —— 所以这里拿全量。

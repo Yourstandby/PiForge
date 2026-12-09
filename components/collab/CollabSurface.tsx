@@ -40,6 +40,7 @@ import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLeve
 import { pickActiveAgents } from "./ActivityBar";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
+import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
@@ -53,6 +54,7 @@ import { TaskThread, type FilterId } from "./TaskThread";
 
 export function CollabSurface({
   sessionId,
+  memoryKey,
   cwd,
   reserving = false,
   reserveError = null,
@@ -62,6 +64,13 @@ export function CollabSurface({
 }: {
   sessionId: string | null;
   cwd: string | null;
+  /**
+   * 现场记忆的键（标签 key）。
+   *
+   * 不能用 sessionId：新标签在第一条消息之前没有会话 id，用它当键会一路落到
+   * EMPTY 上 —— 每次切回来都像从没记过，也就是人看到的「界面被还原」。
+   */
+  memoryKey?: string | null;
   /** 正在向 host 预留空会话（新标签页切到协作的那一刻）。 */
   reserving?: boolean;
   /** 预留失败的原因：不能静默 —— 静默的失败看起来和「没点过」一模一样。 */
@@ -93,6 +102,7 @@ export function CollabSurface({
     <SurfaceLive
       sessionId={sessionId}
       cwd={cwd}
+      memoryKey={memoryKey}
       {...(onOpenSession ? { onOpenSession } : {})}
       {...(onExit ? { onExit } : {})}
     />
@@ -166,11 +176,14 @@ function SurfaceLive({
   cwd,
   onOpenSession,
   onExit,
+  memoryKey = null,
 }: {
   sessionId: string;
   cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   onExit?: () => void;
+  /** 现场记忆的键（标签 key）：sessionId 在建会话前是 null，不能当键。 */
+  memoryKey?: string | null;
 }) {
   const { t } = useI18n();
   /** 开发期探针：面板提交到首帧的真实耗时（生产构建里不跑）。 */
@@ -184,10 +197,18 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 切标签的记忆：CollabSurface 在 Workbench 里是条件渲染，切走就卸载，
+   * useState 全归零 —— 人切一下对话回来，抽屉、筛选、草稿、派活进度全被还原。
+   * 现场数据（选中谁 / 筛哪档 / 草稿 / 派发锚点）挪进按标签存的模块级 Map。
+   */
+  /* 记忆键用 tabKey：新标签在首条消息前 sessionId 还是 null，用 sessionId 存就会
+     一路落到 EMPTY 上（每次都像没记过），切回来照样还原。 */
+  const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(remembered.selectedId);
   const [capsOpen, setCapsOpen] = useState(false);
-  const [filter, setFilter] = useState<FilterId>("all");
+  const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
 
@@ -224,11 +245,13 @@ function SurfaceLive({
     () => "idle" as MotionMode,
   );
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
-  const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
+  const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(remembered.decomposeAnchor);
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
   const [stuck, setStuck] = useState(false);
   /** 上一帧的进度阶段：阶段条只许往前走（见 lib/collab/progress.ts 的 ORDER）。 */
-  const [progressPhase, setProgressPhase] = useState<ProgressPhase | undefined>(undefined);
+  const [progressPhase, setProgressPhase] = useState<ProgressPhase | undefined>(
+    remembered.progressPhase as ProgressPhase | undefined,
+  );
 
   /**
    * 拆解用 off，干活用原档位。
@@ -316,6 +339,19 @@ function SurfaceLive({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId]);
+
+  /**
+   * 把「现场」写回记忆：这些 setter 是散在各处的，统一在这里订阅变化即可，
+   * 不必改十几处调用点。只在值真的变了才写入（patchCollabUi 自己会去重）。
+   */
+  useEffect(() => {
+    remember({
+      selectedId,
+      filter,
+      decomposeAnchor,
+      progressPhase,
+    });
+  }, [remember, selectedId, filter, decomposeAnchor, progressPhase]);
 
   const selected = selectedId ? byId[selectedId] ?? null : null;
   /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
@@ -798,6 +834,7 @@ function SurfaceLive({
           <TaskThread
             cwd={cwd}
             sessionId={sessionId}
+            memoryKey={memoryKey}
             groups={view.groups}
             triage={view.triage}
             filter={filter}
