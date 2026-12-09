@@ -1023,6 +1023,20 @@ export function TaskThread({
    * 不是所有行都有轮次（黑板镜像出来的回复没有 turn），这些行仍回落到段值。
    */
   const turnMeters = meterByTurn(blocks.flatMap((block) => (block.type === "item" ? [block.item] : block.group.items)));
+  /**
+   * 每段里有几条轮次。
+   *
+   * 段值要和单轮的数字并排出现在同一列，就必须让人看得出这是"一段"的量：
+   * 只写 476.6K / ¥0.0279，读的人会拿它跟下一行的单轮对，然后怀疑其中一个算错。
+   */
+  const segmentTurns: number[] = segmentItems.map((list) => {
+    const turns = new Set<number>();
+    for (const item of list) {
+      const turn = item.thought?.turn ?? item.turn;
+      if (typeof turn === "number") turns.add(turn);
+    }
+    return turns.size;
+  });
   const rows = blocks.length;
 
   /**
@@ -1184,6 +1198,9 @@ export function TaskThread({
             : null;
           /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
           const meterForThisSegment = segmentMeter;
+          /* 这一笔是「本轮」还是「本段」：两者数字口径不同，必须在同一行里标出来。 */
+          const meterScope: "turn" | "segment" = turnMeter ? "turn" : "segment";
+          const segmentTurnCount = segmentTurns[segmentIndex] ?? 0;
           return (
             <article
               key={key}
@@ -1235,6 +1252,14 @@ export function TaskThread({
                               ≈
                             </span>
                           )}
+                          {/* 口径写在同一行：单轮 / 本段 N 轮。只靠 hover title 等于没标。 */}
+                          <span className="mm-part">
+                            {meterScope === "turn"
+                              ? t("collab.meter.turn")
+                              : segmentTurnCount > 0
+                                ? t("collab.meter.segment", { count: String(segmentTurnCount) })
+                                : t("collab.meter.segmentPlain")}
+                          </span>
                           <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
                           <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
                         </>

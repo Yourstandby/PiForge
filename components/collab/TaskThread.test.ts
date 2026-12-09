@@ -73,3 +73,13 @@ test("附件条只认绝对路径：cwd 必须一路传到 /api/files", () => {
   /* 没有附件时不能渲染空壳（空 div 会吃掉布局里的间距）。 */
   assert.equal(thread.includes("if (files.length === 0) return null;"), true);
 });
+
+test("计量要写清口径：本段 N 轮 / 本轮，不能只藏在 title 里", () => {
+  /* 段值与单轮并排在同一列，长得一模一样就会被当成同一个口径，读者必然觉得算错了。 */
+  assert.equal(thread.includes('const meterScope: "turn" | "segment" = turnMeter ? "turn" : "segment";'), true);
+  assert.equal(thread.includes('t("collab.meter.turn")'), true);
+  assert.equal(thread.includes('t("collab.meter.segment", { count: String(segmentTurnCount) })'), true);
+  assert.equal(thread.includes('t("collab.meter.segmentPlain")'), true, "整段没有轮次时也要有字，不能留空前缀");
+  /* 段里的轮次数来自这一段的 items，不能拿全流去数。 */
+  assert.equal(thread.includes("const segmentTurns: number[] = segmentItems.map((list) => {"), true);
+});
