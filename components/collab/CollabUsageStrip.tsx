@@ -38,16 +38,25 @@ export function CollabUsageStrip({
   useDismissOnOutsideClick(containerRef, open, close);
 
   /* 一条上报都没有 = 这一场没有任何可信数字：整条不渲染，别在底栏挂一排 $0.00。 */
-  if (!summary.total.reported && summary.turns.length === 0) return null;
+  if (!summary.reported) return null;
 
-  const seats = Object.entries(summary.bySeat)
-    .sort((left, right) => right[1].costUsd - left[1].costUsd)
-    .map(([agentId, amount]) => ({
-      agentId,
-      name: agents.find((agent) => agent.id === agentId)?.name ?? agentId,
-      amount,
-    }));
-  const turns = new Set(seats.map((seat) => seat.agentId)).size;
+  /* 主 Agent 排在席位之前：它是这一场里花钱最多、也最容易被漏掉的那一位。 */
+  const parentName = agents.find((agent) => agent.seat === "parent")?.name ?? "Director";
+  const seats = [
+    ...(summary.parent.reported
+      ? [{ agentId: "", name: parentName, amount: summary.parent, isParent: true }]
+      : []),
+    ...Object.entries(summary.bySeat)
+      .sort((left, right) => right[1].costUsd - left[1].costUsd)
+      .map(([agentId, amount]) => ({
+        agentId,
+        name: agents.find((agent) => agent.id === agentId)?.name ?? agentId,
+        amount,
+        isParent: false,
+      })),
+  ];
+  /* 人数只数席位：主 Agent 不是「人」，混进去会让「3 个席位」读成 4。 */
+  const seatCount = Object.keys(summary.bySeat).length;
 
   const toggle = () => {
     if (containerRef.current) setAnchor(containerRef.current.getBoundingClientRect());
@@ -63,6 +72,9 @@ export function CollabUsageStrip({
         aria-expanded={open}
         title={t("collab.usage.title")}
       >
+        {/* 「本会话合计」写在金额前：这三个字决定了人怎么读后面那个数字 ——
+            是整场总共，还是一个席位的账。 */}
+        <span className="cu-label">{t("collab.usage.sessionTotal")}</span>
         <span className="cu-cost">{formatCost({ usd: summary.total.costUsd }, 4)}</span>
         <span className="cu-sep" aria-hidden="true">
           ·
@@ -73,7 +85,12 @@ export function CollabUsageStrip({
         <span className="cu-sep" aria-hidden="true">
           ·
         </span>
-        <span className="cu-turns">{t("collab.usage.seatsShort", { count: String(turns) })}</span>
+        {/* 席位说法固定用「N 个席位」：0 个时也照样说，避免变成「这里没东西」。 */}
+        <span className="cu-turns">
+          {seatCount > 0
+            ? t("collab.usage.seatsShort", { count: String(seatCount) })
+            : t("collab.usage.totalShort")}
+        </span>
       </button>
 
       {open && anchor && (
@@ -98,11 +115,14 @@ export function CollabUsageStrip({
 
             <ul className="cu-seats">
               {seats.map((seat) => (
-                <li key={seat.agentId} className="cu-seat">
+                <li key={seat.agentId || "parent"} className="cu-seat" data-parent={seat.isParent ? "true" : "false"}>
+                  {/* 主 Agent 没有独立抽屉入口：它是这一栏本身，点了不该打开一个「它自己」的面板。 */}
                   <button
                     type="button"
                     className="cu-seat-name"
+                    disabled={seat.isParent || !seat.agentId}
                     onClick={() => {
+                      if (!seat.agentId) return;
                       onOpenSeat?.(seat.agentId);
                       close();
                     }}

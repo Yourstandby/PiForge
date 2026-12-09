@@ -32,11 +32,34 @@ function thought(
   };
 }
 
-test("没上报就不造数字：total.reported=false，也不产生逐轮行", () => {
+test("没上报就不造数字：reported=false，也不产生逐轮行", () => {
   const summary = aggregateUsage([thought("a", 1, 10, null)]);
+  assert.equal(summary.reported, false);
   assert.equal(summary.total.reported, false);
   assert.equal(summary.total.tokens, 0);
   assert.equal(summary.turns.length, 0);
+});
+
+test("本会话合计 = 主 Agent + 全部席位；主 Agent 不进席位表", () => {
+  const summary = aggregateUsage([
+    thought("session:s1", 1, 10, { tokens: 1000, cost: 0.1 }),
+    thought("a", 1, 20, { tokens: 200, cost: 0.02 }),
+    thought("b", 1, 30, { tokens: 100, cost: 0.01 }),
+  ]);
+  assert.equal(summary.parent.tokens, 1000);
+  assert.ok(Math.abs(summary.parent.costUsd - 0.1) < 1e-9);
+  assert.equal(summary.total.tokens, 1300);
+  assert.ok(Math.abs(summary.total.costUsd - 0.13) < 1e-9);
+  /* 席位表里只有两个真人席位：把主 Agent 混进去，「3 个席位」就会读成 3 个人。 */
+  assert.deepEqual(Object.keys(summary.bySeat).sort(), ["a", "b"]);
+  assert.equal(summary.turns.filter((row) => row.isParent).length, 1);
+});
+
+test("只有主 Agent 花过钱也算有账（否则整条用量条会被隐藏）", () => {
+  const summary = aggregateUsage([thought("session:s1", 1, 10, { tokens: 800, cost: 0.08 })]);
+  assert.equal(summary.reported, true);
+  assert.equal(summary.total.tokens, 800);
+  assert.equal(Object.keys(summary.bySeat).length, 0);
 });
 
 test("按席位与总量累加；逐轮按最近在前排序", () => {

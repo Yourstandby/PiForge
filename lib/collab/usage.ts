@@ -33,6 +33,8 @@ export interface UsageTurn {
   /** 席位 id（「第几轮」在不同席位之间是各自独立的编号）。 */
   agentId: string;
   agentName: string;
+  /** 这条是不是主 Agent 自己那一轮：合计里要能分清「谁花的」。 */
+  isParent: boolean;
   turn: number;
   tokens: number;
   costUsd: number;
@@ -43,11 +45,22 @@ export interface UsageTurn {
 }
 
 export interface UsageSummary {
+  /**
+   * 本会话总共花了多少：**主 Agent + 全部席位**都在里面。
+   *
+   * 为什么必须单列一层：面板上的钱有两个口径，人问的也永远是两句不同的问法——
+   * 「这一场总共多少」与「这个席位花了多少」。以前只有后者，主 Agent 那一轮
+   * （它自己读板、拆活、写代码）的账没处放，于是合计看起来总是偏低。
+   */
   total: UsageAmount;
-  /** 席位 id → 该席位累计。 */
+  /** 主 Agent 自己那一份：从 SessionActivityView.thoughts 的 usage 聚合而来。 */
+  parent: UsageAmount;
+  /** 席位 id → 该席位累计（不含主 Agent：主 Agent 不在席位表里）。 */
   bySeat: Record<string, UsageAmount>;
-  /** 逐轮明细：按 at 倒序（最近在前）。 */
+  /** 逐轮明细：按 at 倒序（最近在前），主 Agent 与席位同表，靠 isParent 区分。 */
   turns: UsageTurn[];
+  /** 这一场是否有过任何上报：false 时整条用量条不该出现。 */
+  reported: boolean;
 }
 
 const EMPTY: UsageAmount = { tokens: 0, costUsd: 0, samples: 0, reported: false };
@@ -93,6 +106,8 @@ export function aggregateUsage(
     byTurn.set(turn, {
       agentId: item.authorId,
       agentName: names[item.authorId] ?? item.authorName,
+      /* 主 Agent 的 id 形如 session:<id>（见 model.ts 的 parentId），席位 id 不带这个前缀。 */
+      isParent: item.authorId.startsWith("session:"),
       turn,
       tokens: hasTokens ? Math.max(0, thought.tokens as number) : 0,
       costUsd: hasCost ? Math.max(0, thought.cost as number) : 0,
@@ -101,21 +116,40 @@ export function aggregateUsage(
     });
   }
 
+  /**
+   * 三层口径一次算清：
+   *   parent —— 主 Agent 自己那一份；
+   *   bySeat —— 每个席位各自的；
+   *   total  —— 本会话合计 = parent + 所有席位。
+   *
+   * 不能只加总 bySeat 再把主 Agent 塞进某个席位：那会让「这个席位花了多少」
+   * 这件事在界面上失去意义（主 Agent 不是席位，也不该混在席位列表里）。
+   */
   const total: UsageAmount = { ...EMPTY };
+  const parent: UsageAmount = { ...EMPTY };
   const bySeat: Record<string, UsageAmount> = {};
   const turns: UsageTurn[] = [];
   for (const [agentId, byTurn] of perTurn) {
+    const isParent = agentId.startsWith("session:");
     const seat: UsageAmount = { ...EMPTY };
     for (const turn of byTurn.values()) {
       add(seat, turn.tokens, turn.costUsd);
-      add(total, turn.tokens, turn.costUsd);
+      add(isParent ? parent : total, turn.tokens, turn.costUsd);
       turns.push(turn);
     }
-    bySeat[agentId] = seat;
+    /* 主 Agent 不进席位表：席位列表回答的是「哪几个人花了钱」。 */
+    if (!isParent) bySeat[agentId] = seat;
+  }
+  /* 合计补上主 Agent 那一份。 */
+  if (parent.reported) {
+    total.tokens += parent.tokens;
+    total.costUsd += parent.costUsd;
+    total.samples += parent.samples;
+    total.reported = true;
   }
 
   turns.sort((left, right) => right.at - left.at || right.turn - left.turn);
-  return { total, bySeat, turns };
+  return { total, parent, bySeat, turns, reported: total.reported || turns.length > 0 };
 }
 
 /** 席位名快照：抽屉/明细里要显示人读的名字，缺 name 时退回 id。 */

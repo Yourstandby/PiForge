@@ -1646,3 +1646,18 @@
 .pf-collab.pf-collab .dr-edge-label,
 .pf-collab.pf-collab .dr-edge-state { font: 500 10px/1 Inter, system-ui, sans-serif; letter-spacing: 0; }
 .pf-collab.pf-collab .dr-empty { font: 400 11px/1.5 Inter, system-ui, sans-serif; color: var(--ink-mut); }
+
+/* 用量条上的「本会话合计」标签：说明这个金额的口径，不能省 —— 缺了这三个字，
+   人就不知道它是整场总共还是某个席位的账。 */
+.pf-collab.pf-collab .cu-label {
+  font: 400 10px/1 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  margin-right: 2px;
+}
+/* 主 Agent 那一行用中等字重区分：它不是席位，是这一栏本身。 */
+.pf-collab.pf-collab .cu-seat[data-parent="true"] .cu-seat-name {
+  font-weight: 600;
+  color: var(--ink);
+  cursor: default;
+}
+.pf-collab.pf-collab .cu-seat[data-parent="true"] .cu-seat-name:hover { color: var(--ink); }
