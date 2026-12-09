@@ -999,7 +999,8 @@ export function TaskThread({
    *
    * activity 只活在 Host 内存里 —— 进程重启或会话被回收之后，历史消息的 usage
    * 就永久是空的，那一页的计量再也不出现（人看到的是「怎么还是不显示」）。
-   * 日志派生的 rounds 是持久的，这里按段时间窗把它补回去，界面上加「≈」标明来源。
+   * 日志派生的 rounds 是持久的，这里按段时间窗把它补回去（只看口径前缀区分本条/本段，
+   * 不再额外挂「≈」这种要 hover 才看得懂的符号）。
    */
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
   const usageRounds: readonly UsageRound[] = useMemo(
@@ -1246,12 +1247,6 @@ export function TaskThread({
                       )}
                       {meterForThisSegment.reported && (
                         <>
-                          {/* 「≈」= 这一笔来自会话日志、按时间窗归到这一段，不是该轮的实时回执。 */}
-                          {meterForThisSegment.estimated && (
-                            <span className="mm-part" title={t("collab.meter.estimated")}>
-                              ≈
-                            </span>
-                          )}
                           {/* 口径写在同一行：单轮 / 本段 N 轮。只靠 hover title 等于没标。 */}
                           <span className="mm-part">
                             {meterScope === "turn"
