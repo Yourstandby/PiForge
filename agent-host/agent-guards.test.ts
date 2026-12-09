@@ -11,6 +11,7 @@ import {
   buildSubagentFailureReport,
   checkContextBreaker,
   checkTurnBudget,
+  turnGraceOf,
   condenseReport,
   guardFailureText,
   resolveSubagentContextBudget,
@@ -46,16 +47,23 @@ test("turn budget allows exactly maxTurns rounds (off-by-one guard)", () => {
   for (let turn = 1; turn <= cap; turn += 1) {
     assert.equal(checkTurnBudget(turn).allowed, true, `第 ${turn} 轮必须放行`);
   }
-  const overflow = checkTurnBudget(cap + 1);
+  // 预算用满不立刻掐：先给缓冲轮收口（state=grace），硬拦在 maxTurns + grace 之后。
+  const graceRound = checkTurnBudget(cap + 1);
+  assert.equal(graceRound.allowed, true, "缓冲轮必须放行");
+  assert.equal(graceRound.state, "grace");
+  assert.match(graceRound.reason ?? "", /缓冲/);
+
+  const overflow = checkTurnBudget(cap + turnGraceOf(cap) + 1);
   assert.equal(overflow.allowed, false);
+  assert.equal(overflow.state, "hard");
   assert.equal(overflow.maxTurns, cap);
-  assert.match(overflow.reason ?? "", new RegExp(`${cap} 轮对话上限`));
-  assert.match(overflow.reason ?? "", /新建一个子 Agent/);
+  assert.match(overflow.reason ?? "", /显式给 maxTurns/);
 });
 
 test("turn budget honours an explicit cap and treats null as unlimited (fleet)", () => {
   assert.equal(checkTurnBudget(3, 3).allowed, true, "第 3、3 轮必须放行");
-  assert.equal(checkTurnBudget(4, 3).allowed, false);
+  assert.equal(checkTurnBudget(4, 3).state, "grace", "超预算先给缓冲轮");
+  assert.equal(checkTurnBudget(4, 3, { grace: 0 }).allowed, false, "grace=0 时按旧硬阀拦");
   // 常驻舰队：无硬上限，只受 progress-guard 约束。
   assert.equal(checkTurnBudget(99, null).allowed, true);
   assert.equal(checkTurnBudget(99, null).maxTurns, null);
@@ -68,7 +76,8 @@ test("turn cap is configurable via PIFORGE_SUBAGENT_MAX_TURNS", () => {
   assert.equal(env.maxTurns, 9);
   assert.equal(env.source, "env");
   assert.equal(checkTurnBudget(9, env.maxTurns).allowed, true);
-  assert.equal(checkTurnBudget(10, env.maxTurns).allowed, false);
+  assert.equal(checkTurnBudget(10, env.maxTurns).state, "grace");
+  assert.equal(checkTurnBudget(9 + turnGraceOf(9) + 1, env.maxTurns).allowed, false);
   for (const bad of ["0", "-2", "abc", "2.5", ""] ) {
     const decision = resolveSubagentMaxTurns({ [SUBAGENT_MAX_TURNS_ENV]: bad });
     assert.equal(decision.maxTurns, DEFAULT_SUBAGENT_MAX_TURNS, `非法值 ${JSON.stringify(bad)} 必须回落默认`);
@@ -184,6 +193,9 @@ test("context breaker trips above the budget and stays quiet when usage is unkno
   assert.equal(breach.breached, true);
   assert.equal(breach.limit, CONTEXT_BREAKER_TOKENS);
   assert.match(breach.reason ?? "", /熔断阈值/);
+  // 超预算先压缩（外置），压缩过还超才真停 —— 在最贵的时刻直接丢弃是最差默认。
+  assert.equal(breach.state, "compact", "第一次越线只压缩，不中断");
+  assert.equal(checkContextBreaker(30_000, CONTEXT_BREAKER_TOKENS, { compacted: true }).state, "stop");
 
   // 拿不到用量时不能误伤正常任务。
   assert.equal(checkContextBreaker(null).breached, false);

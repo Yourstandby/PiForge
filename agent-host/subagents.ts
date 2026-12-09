@@ -145,6 +145,8 @@ interface SubagentRecord {
   contextTokens: number | null;
   /** 派活时定下的上下文预算（显式 / 环境变量 / 按计划估，见 subagent-budget.ts）。 */
   contextBudget: number;
+  /** 是否已经做过一次应急压缩：压缩过仍超预算才真熔断（见 checkContextBreaker 三态）。 */
+  contextCompacted: boolean;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -731,6 +733,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
+    contextCompacted: false,
     maxTurns: resolveSpawnMaxTurns({
       explicit: input.maxTurns,
       plan: input.plan ?? null,
@@ -949,8 +952,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         record.contextTokens = contextTokens ?? null;
         // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
         // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
-        const breach = checkContextBreaker(record.contextTokens, record.contextBudget);
-        if (breach.breached) {
+        const breach = checkContextBreaker(record.contextTokens, record.contextBudget, {
+          compacted: record.contextCompacted,
+        });
+        if (breach.state !== "ok") {
+          /**
+           * 超预算**先压缩**，不是先中止：终止点原本落在最贵的时刻，前面的上下文
+           * 已经付过钱，直接丢弃等于全损。急救压缩把阈值降一档重扫一遍，
+           * 压出东西就继续；压不动（或压过还超）才是真熔断。
+           */
+          const moved = record.contextCompacted ? null : contextPager.compactNow();
+          record.contextCompacted = true;
+          if (moved && moved.refs.length > 0) {
+            reportProgress({
+              code: "context_compact",
+              params: { moved: moved.refs.length, chars: moved.bytes },
+              text: `外置 ${moved.refs.length} 段大输出后继续`,
+            });
+            return;
+          }
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
           abort.abort();
@@ -964,6 +984,14 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
          * 触达后也先中断（不把上下文无限拉长），但回包走 need_help 报告，不静默 abort。
          */
         const budget = checkTurnBudget(nextTurn, record.maxTurns);
+        if (budget.state === "grace") {
+          /* 预算用满后的收口轮：放行但明确告知，只够写结论，不够开新工作。 */
+          reportProgress({
+            code: "turn_grace",
+            params: { turn: nextTurn, maxTurns: record.maxTurns ?? "none", grace: budget.graceTurns ?? 0 },
+            text: budget.reason ?? `缓冲轮 ${nextTurn}`,
+          });
+        }
         if (!budget.allowed) {
           record.guardTrip = "turns";
           record.view.error = guardFailureText("turns", budget.reason ?? "超过轮数上限");

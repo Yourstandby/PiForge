@@ -380,9 +380,10 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     const target = join(env.dir, "note.txt");
     writeFileSync(target, "hello");
     const faux = await registerFaux("subagent-turn-cap", []);
-    // 上限 +2：够跑满上限再多一轮，确保是「轮数阀」而不是「响应耗尽」在起作用。
+    // 上限 + 缓冲 + 1：够跑满「预算轮 + 缓冲轮」再多一轮，确保是「轮数阀」而不是
+    // 「响应耗尽」在起作用（缓冲轮见 agent-guards.checkTurnBudget 三态）。
     faux.setResponses(
-      Array.from({ length: 14 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
+      Array.from({ length: 24 }, () => fauxAssistantMessage([fauxToolCall("read", { path: target })])),
     );
     const result = await spawnSubagent({
       name: "turn-capped",
@@ -395,9 +396,10 @@ test("turn cap returns a need_help report naming turns and the last effective ac
     });
     assert.equal(result.ok, false, "轮数上限必须走 ok:false");
     assert.match(result.text, /status: need_help/);
-    // off-by-one 已修：跑满上限才拦（上限 12 → 至少 13 轮）。
+    // 预算 12 轮 + 缓冲 6 轮之后才硬拦：缓冲轮不是第二个上限，但也不能没有。
     const used = Number(/turns: (\d+)\/(\d+)/.exec(result.text)?.[1] ?? "0");
     assert.ok(used >= 13, `应至少跑 13 轮才触发上限，实际 ${used} 轮`);
+    assert.ok(used > 12 + 6, `缓冲轮必须真的用上（预算 12 + 缓冲 6），实际 ${used} 轮`);
     assert.match(result.text, /last_action: read/);
     assert.match(result.text, /herdr_spawn/);
     // 交接单口径：这个子 Agent 只读了一次文件就触顶 → 必须点明「零改动 = 寻路失败」，

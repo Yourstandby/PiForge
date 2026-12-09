@@ -18,6 +18,7 @@
  *      工具调用阶段（read/grep/edit/bash）完全自由，只有**返回主 Agent 的那一条**是 JSON。
  *   3. 落款必须有证据：改了哪些文件、跑了什么命令、结果如何；没验证就写 `verified: false`。
  */
+import { turnGraceOf } from "./agent-guards.ts";
 
 /** 最终回复的 JSON 契约（与调度层解析逻辑一一对应）。 */
 export const FINAL_REPLY_CONTRACT = [
@@ -156,10 +157,14 @@ export interface SubagentPromptInput {
  */
 export function turnBudgetContract(turnBudget: number | null | undefined): string | null {
   if (typeof turnBudget !== "number" || !Number.isInteger(turnBudget) || turnBudget < 3) return null;
+  const grace = turnGraceOf(turnBudget);
   return (
-    `Turn budget: you have a hard limit of ${turnBudget} assistant turns (turn ${turnBudget + 1} is cut off). ` +
+    `Turn budget: ${turnBudget} assistant turns, plus ${grace} grace turns for wrapping up ` +
+    `(turn ${turnBudget + grace + 1} is cut off). ` +
     `Start wrapping up on turn ${turnBudget - 1}: stop starting new work and send a handoff — ` +
-    "what is done (file:line), what is left, the exact next step — instead of an unfinished edit."
+    "what is done (file:line), what is left, the exact next step — instead of an unfinished edit. " +
+    "Grace turns are for finishing the report, not for opening new work: anything bigger needs the " +
+    "caller to re-dispatch with an explicit larger budget."
   );
 }
 

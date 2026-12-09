@@ -91,8 +91,10 @@ interface HerdrRecord {
   boardSessionId?: string;
   /** 本次派发的超时；到点强制终止。 */
   turnTimeoutMs: number;
-  /** 省钱阀门：单轮上下文熔断标记。 */
+  /** 省钱阀门：单轮上下文熔断标记（压缩过仍超预算才会置真）。 */
   contextBreakerTripped: boolean;
+  /** 是否已经做过一次应急压缩（见 checkContextBreaker 三态）。 */
+  contextCompacted: boolean;
   contextTokens: number | null;
   /** 空转计数（按可观测事件推进，见 progress-guard.ts）。 */
   progress: ProgressState;
@@ -350,8 +352,17 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
           ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
           : record.contextTokens;
         record.contextTokens = tokens ?? null;
-        const breach = checkContextBreaker(record.contextTokens);
-        if (breach.breached) {
+        const breach = checkContextBreaker(record.contextTokens, undefined, {
+          compacted: record.contextCompacted,
+        });
+        if (breach.state !== "ok") {
+          /* 与一次性子 Agent 同一套策略：先急救压缩，压不动才熔断。 */
+          const moved = record.contextCompacted ? null : contextPager.compactNow();
+          record.contextCompacted = true;
+          if (moved && moved.refs.length > 0) {
+            notifyHerdr();
+            return;
+          }
           record.contextBreakerTripped = true;
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
           setActivity(record, "idle");
@@ -519,6 +530,7 @@ export function spawnHerdrAgent(input: SpawnHerdrInput): HerdrAgentView {
     autoExit: input.idle !== true,
     turnTimeoutMs: clampTimeout(input.timeoutMs),
     contextBreakerTripped: false,
+    contextCompacted: false,
     contextTokens: null,
     progress: initialProgressState(),
     progressThisTurn: false,
