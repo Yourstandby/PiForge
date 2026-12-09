@@ -31,6 +31,7 @@ import { createImageHistoryPass } from "./image-history.ts";
 import { assertTransition, isTerminalStatus } from "./process-state.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
+  CONTEXT_BREAKER_TOKENS,
   checkContextBreaker,
   checkTurnBudget,
   condenseReport,
@@ -352,6 +353,12 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
           ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
           : record.contextTokens;
         record.contextTokens = tokens ?? null;
+        record.view.budget = {
+          contextTokens: CONTEXT_BREAKER_TOKENS,
+          maxTurns: null,
+          turns: record.view.turns,
+          ...(tokens === null || tokens === undefined ? {} : { usedTokens: tokens }),
+        };
         const breach = checkContextBreaker(record.contextTokens, undefined, {
           compacted: record.contextCompacted,
         });
@@ -503,6 +510,12 @@ export function spawnHerdrAgent(input: SpawnHerdrInput): HerdrAgentView {
       finishedAt: null,
       verified: false,
       turns: 0,
+      /*
+       * 常驻舰队的预算：轮数无硬上限（null），上下文用统一默认熔断阈值。
+       * 面板徽标据此显示「已用/额度」—— 以前只有一次性子 Agent 有这张单子，
+       * 常驻的那几个在面板上永远看不出离熔断还有多远。
+       */
+      budget: { contextTokens: CONTEXT_BREAKER_TOKENS, maxTurns: null },
       output: "",
       toolCalls: [],
       verification: {

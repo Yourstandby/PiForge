@@ -1206,6 +1206,35 @@ export function TaskThread({
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
           /**
+           * 进行中的半截正文（子 Agent / 主 Agent 都走这条）：
+           * 只画正文 + 光标，不画折叠、不计量 —— 它还没有落定，给这些等于给假信息。
+           */
+          if (item?.streaming) {
+            return (
+              <article
+                key={key}
+                className="msg"
+                data-agent={authorId}
+                data-group="lead"
+                data-status="working"
+                aria-live="polite"
+              >
+                <div className="msg-body">
+                  <header className="msg-head">
+                    <span className="msg-name">{authorName}</span>
+                    <span className="msg-role">{t("collab.status.working")}</span>
+                  </header>
+                  <div className="msg-text is-open">
+                    <p className="msg-para">{item.text}</p>
+                    <span aria-hidden="true" className="stream-caret">
+                      ▍
+                    </span>
+                  </div>
+                </div>
+              </article>
+            );
+          }
+          /**
            * 计量取「轮」优先、段兜底，且工具次数与 token/费用**必须来自同一个对象**：
            * 一处按段、一处按轮会拼出一个不存在的数字组合。
            */

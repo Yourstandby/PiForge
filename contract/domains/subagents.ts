@@ -110,6 +110,13 @@ export interface SubagentView {
   thoughts?: SubagentThoughtView[];
   /** 派活时划给它的预算 + 已用量：面板据此画「已用/额度」。 */
   budget?: SubagentBudget;
+  /**
+   * 本轮正在输出的末尾一段（有界）。
+   *
+   * 只给「进行中气泡」用：正式正文在 message_end 后由黑板回帖落定。
+   * 缺省 = 这一轮没在输出。
+   */
+  streaming?: string;
   error?: string;
   /** Present after the child finishes; absent while running. */
   verification?: SubagentVerification;

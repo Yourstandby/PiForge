@@ -128,6 +128,8 @@ export interface CollabStreamItem {
   boardKind?: BoardKind;
   /** 正文：黑板是原文，工具是一行命令摘要。 */
   text: string;
+  /** 这一条是「进行中」的半截正文：渲染层加光标，落定后由正式条目接管。 */
+  streaming?: boolean;
   /** 一句话汇报（黑板写过就用它，否则渲染层从 text 截）。 */
   summary?: string;
   /** 全文：抽屉里展开看（黑板 detail，工具结果摘录）。 */
@@ -952,6 +954,8 @@ export interface CollabViewInput {
   parentActivity?: {
     toolCalls?: readonly SubagentToolCallView[];
     thoughts?: readonly SubagentThoughtView[];
+    /** 本轮正在输出的末尾一段（Host 每 500ms 节流推）。 */
+    streaming?: string;
   } | null;
 }
 
@@ -1145,6 +1149,7 @@ export function buildView(input: CollabViewInput): CollabView {
       lastActiveAt: Math.max(view.lastActivityAt, lastActivityAt(view.startedAt, view.toolCalls, view.thoughts)),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.turns,
+      ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
@@ -1321,10 +1326,37 @@ export function buildView(input: CollabViewInput): CollabView {
   }
   mergeReceipts(stream);
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
+  /* 进行中的正文：主 Agent 的末尾一段也进流水（左栏最后一条带光标）。 */
+  if (input.parentActivity?.streaming) {
+    stream.push({
+      id: "stream:" + parentId,
+      at: Math.max(parent.lastActiveAt, parent.startedAt),
+      kind: "board",
+      authorId: parent.id,
+      authorName: parent.name,
+      role: "parent",
+      text: input.parentActivity.streaming,
+      streaming: true,
+      tone: "running",
+    });
+  }
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
   for (const call of parentCalls) stream.push(toolItem(parent, call));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
+    if (source?.streaming) {
+      stream.push({
+        id: "stream:" + agent.id,
+        at: Math.max(agent.lastActiveAt, agent.startedAt),
+        kind: "board",
+        authorId: agent.id,
+        authorName: agent.name,
+        role: agent.seat === "fleet" ? "fleet" : "subagent",
+        text: source.streaming,
+        streaming: true,
+        tone: "running",
+      });
+    }
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
     for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }

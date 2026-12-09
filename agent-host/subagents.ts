@@ -156,6 +156,8 @@ interface SubagentRecord {
   contextCompacted: boolean;
   /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
   budgetTier: string;
+  /** 上一次推送流式末尾的时刻（节流用）。 */
+  streamPushedAt: number;
   /** 会话级预算账本（共享）：派活时预留、每轮结算、收尾退余额。 */
   ledger: BudgetLedger;
   /** 本 Agent 从池子预留了多少（收尾把没用掉的退回去）。 */
@@ -248,6 +250,26 @@ function releaseBudget(record: SubagentRecord): void {
   if (record.reserved <= 0) return;
   record.ledger.release(record.reserved);
   record.reserved = 0;
+}
+
+/** 流式推送节流：500ms 一帧，与主 Agent 的 activity 一致。 */
+const STREAM_PUSH_MS = 500;
+/** 只推末尾这么多字：完整正文落定后由黑板回帖给出。 */
+const STREAM_TAIL_CHARS = 1_200;
+
+/** 取当前已有的正文（累计），只留末尾一段；取不到返回空串。 */
+function streamingTailOf(message: unknown): string {
+  const content = (message as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return "";
+  const text = content
+    .filter((part): part is { type: "text"; text: string } =>
+      Boolean(part) && typeof part === "object" &&
+      (part as { type?: string }).type === "text" && typeof (part as { text?: unknown }).text === "string",
+    )
+    .map((part) => part.text)
+    .join("\n")
+    .trim();
+  return text.length <= STREAM_TAIL_CHARS ? text : text.slice(-STREAM_TAIL_CHARS);
 }
 
 function snapshotView(record: SubagentRecord): SubagentView {
@@ -821,6 +843,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     }),
     contextBudget: spawnBudget.tokens,
     budgetTier: spawnBudget.tier,
+    streamPushedAt: 0,
     ledger,
     reserved: spawnBudget.tokens,
     settledTokens: 0,
@@ -983,6 +1006,17 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
             params: { turn: record.assistantTurns + 1, chars },
             text: `第 ${record.assistantTurns + 1} 轮回答中 · 已输出 ${chars} 字`,
           });
+          /**
+           * 进行中正文：每 500ms 最多推一次末尾 1.2k 字。左栏据此画子 Agent 的
+           * 「进行中气泡」——以前子 Agent 只在收尾回帖时才在流水里出现，
+           * 中途几分钟里它在写什么，面板上完全看不见。
+           */
+          const tail = streamingTailOf(event.message);
+          if (tail && Date.now() - record.streamPushedAt >= STREAM_PUSH_MS) {
+            record.streamPushedAt = Date.now();
+            record.view.streaming = tail;
+            notify();
+          }
         }
         return;
       }
@@ -1094,6 +1128,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           notify({ type: "subagent_output", id: record.view.id, name: record.view.name, text: record.view.error, timestamp: Date.now() });
           return;
         }
+        /* 这一轮正文已落定：撤掉半截的进行中气泡，交给正式回帖。 */
+        record.view.streaming = undefined;
         const text = textOfContent(event.message.content);
         record.lastAssistantText = text.trim() || record.lastAssistantText;
         appendOutput(record, text);

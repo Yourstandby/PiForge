@@ -129,6 +129,19 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
   assert.equal(blocked.agents[0]!.status, "blocked");
 });
 
+test("子 Agent 的进行中正文进流水：带 streaming 标记，落定后由正式条目接管", () => {
+  const view = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "w", name: "W", streaming: "正在写第 3 节" })],
+    fleet: [],
+    board: [],
+  });
+  const row = view.stream.find((item) => item.streaming);
+  assert.ok(row, "流水里要有一条进行中条目");
+  assert.equal(row!.text, "正在写第 3 节");
+  assert.equal(row!.authorId, "w", "作者必须是那个子 Agent，不能归到主 Agent 名下");
+});
+
 test("预算随视图透传：子 Agent 卡片能印出「已用/额度」", () => {
   const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
