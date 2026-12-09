@@ -70,5 +70,14 @@ export function seatBriefing(seat: TeamSeat, task: string): string {
     "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
     /* 席位是执行者，不是下一层派活人：不写这句会被模型顺着"director 该派活"的提示再套娃一级。 */
     "本席位的活自己做，不要再往下派。",
+    /**
+     * 缺人手怎么办：**写成事实，然后继续干**。
+     *
+     * 不写这段，模型遇到"要两个人"只有两种坏选择：停在那里等（链路挂死），
+     * 或者自己把整块揽下来（超出预算也超出能力）。这里给它第三条路 ——
+     * 申请写进 refs 让人和 Director 都看得见，自己接着做不冲突的部分。
+     * 能不能真加到人由 Host 的配额判定（agent-host/collab-capacity），不是审批。
+     */
+    "要更多人手时：用 board 工具 post 一条 kind:\"task\" 的记录，refs 写 [\"request:people\", \"scope:<你打算覆盖的文件，逗号分隔>\", \"budget:<给下游的上下文预算>\"]，正文一句话说明缺什么角色。发完不要停：继续做与那些人手不冲突的部分，把自己该交的交付物先交掉。",
   ].join("\n");
 }

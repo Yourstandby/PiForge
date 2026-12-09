@@ -1653,6 +1653,11 @@
   .pf-collab.pf-collab .link-flow { animation: none; opacity: .6; transform: translateX(12px); }
 }
 
+/* 在等人手 ≠ 卡死：状态点转琥珀（内联样式给的是 blocked 红，需要 !important），
+   文字仍由「等人手」角标说明，避免人被红点催着去按停止。 */
+.pf-collab.pf-collab .node[data-awaiting="true"] .node-dot { background: #B45309 !important; }
+.pf-collab.pf-collab .node[data-awaiting="true"] .node-status { color: #8A4008 !important; }
+
 /* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
 .pf-collab.pf-collab .node-ask { display: flex; gap: 6px; margin: 4px 0 0 54px; }
 

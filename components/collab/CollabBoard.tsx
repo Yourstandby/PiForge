@@ -104,6 +104,14 @@ const NodeCard = memo(function NodeCard({
   const showFlower = isDir && agent.status === "working";
   /* 空位席位不是 Agent：点开只会弹一个永远空的抽屉，所以不给点。 */
   const emptySeat = Boolean(agent.placeholder);
+  /**
+   * 在等人手 ≠ 卡死。
+   *
+   * 申请已经写进黑板（request:people），Host 那边可能正在配额判定里等一个名额；
+   * 这时候用 blocked 的红点会让人以为它出错了，于是去按停止。这里单独一个标记：
+   * 状态点转琥珀，文字仍是等人手。
+   */
+  const waitingForHelp = awaiting?.has(agent.id) ?? false;
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   /**
@@ -170,6 +178,7 @@ const NodeCard = memo(function NodeCard({
       data-settled={agent.endedAt !== null && agent.status === "idle" ? "true" : "false"}
       data-node={agent.id}
       data-empty={emptySeat ? "true" : "false"}
+      data-awaiting={waitingForHelp ? "true" : "false"}
       aria-disabled={emptySeat ? "true" : undefined}
       onClick={() => {
         if (emptySeat) return;
