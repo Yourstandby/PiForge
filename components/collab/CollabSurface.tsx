@@ -980,6 +980,16 @@ function SurfaceLive({
           <CollabBoard
             view={boardView}
             now={now}
+            /* 右栏的待办落点：同一张未决提问，左右两边都能批。 */
+            ask={
+              askEntry && decision
+                ? {
+                    agentId: askEntry.author.role === "parent" ? parentId : askEntry.author.id,
+                    choices: decision.choices,
+                  }
+                : null
+            }
+            onDecide={decideQuestion}
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}

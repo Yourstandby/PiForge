@@ -533,6 +533,8 @@ export function CollabBoard({
   decomposing = false,
   recruit,
   drawer,
+  ask = null,
+  onDecide,
 }: {
   view: CollabView;
   now: number;
@@ -562,6 +564,14 @@ export function CollabBoard({
   recruit?: React.ReactNode;
   /** 详情抽屉与它的遮罩：设计稿里它们挂在 .board 内，绝对定位相对板面。 */
   drawer?: React.ReactNode;
+  /**
+   * 还挂在板上的未决提问：作者是谁 + 可选答案。
+   *
+   * 左栏有 DecisionPrompt 可点，右栏原来只有个红点 —— 人在看节点时被卡住的是谁
+   * 明明一眼可见，却得切回左栏去批准。
+   */
+  ask?: { agentId: string; choices: ReadonlyArray<{ id: string; label: string }> } | null;
+  onDecide?: (choice: { id: string; label: string }) => void;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -662,6 +672,24 @@ export function CollabBoard({
   );
   /** 每个人最近几条工具：卡片上铺开，右栏才看得出「这一轮在跑什么」。 */
   const toolsByAgent = useMemo(() => recentToolsByAgent(view.stream), [view.stream]);
+  /**
+   * 自动聚焦：有人刚开工就把它滚进视野。
+   *
+   * 一屏装不下时，正在跑的那张卡停在屏幕外等于没有联动；只在「新出现一个在跑的」
+   * 那一刻滚一次，不跟人的手动滚动打架。
+   */
+  const workingIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const host = boardRef.current;
+    const fresh = view.agents.filter(
+      (agent) => agent.status === "working" && agent.state === "active" && !workingIds.current.has(agent.id),
+    );
+    if (host && fresh[0]) {
+      const node = host.querySelector<HTMLElement>('[data-node="' + fresh[0].id.replace(/"/g, '\\"') + '"]');
+      node?.scrollIntoView({ block: "nearest" });
+    }
+    workingIds.current = new Set(view.agents.filter((agent) => agent.status === "working").map((agent) => agent.id));
+  }, [view.agents]);
   /** 准入条件 → 卡在谁身上：没通过的那几条因此点得开。 */
   const gateTargets = useMemo(() => gateTargetsOf(view.agents, view.gate), [view.agents, view.gate]);
   /**
@@ -697,6 +725,8 @@ export function CollabBoard({
         data-state={agent.status}
         /* 派活（down·绿）或收工返还（up·蓝）：一次性播一颗沿轨道过线的点。 */
         data-flow={flowOf(agent, now) ?? "none"}
+        /* 有交接去向的人常亮一条线：一次性光点划过之后，链路的形状仍留在板上。 */
+        data-link={nextOf(agent.id) ? "true" : "false"}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {
@@ -707,6 +737,21 @@ export function CollabBoard({
         <span className="tap-label" aria-hidden="true">
           {agent.inbound ?? "recruit"}
         </span>
+        {/* 待办落点：这个人就是那张未决提问的作者时，答案直接摆在卡下面。 */}
+        {ask && ask.agentId === agent.id && ask.choices.length > 0 && (
+          <span className="node-ask">
+            {ask.choices.slice(0, 2).map((choice) => (
+              <button
+                key={choice.id}
+                type="button"
+                className="gate-go"
+                onClick={() => onDecide?.(choice)}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </span>
+        )}
         <NodeCard
           agent={agent}
           tasks={tasks}

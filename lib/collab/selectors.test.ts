@@ -106,6 +106,18 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
   assert.ok(board.includes("recentToolsByAgent(view.stream)"), "最近几条工具走 selectors");
   assert.ok(board.includes("recent={toolsByAgent[agent.id] ?? null}"), "要传进节点卡");
   assert.ok(board.includes('className="node-tools"'), "卡片要画这一行");
+  /* 待办落点：未决提问的作者节点下面直接给答案按钮（左栏有 DecisionPrompt，右栏原来没有）。 */
+  assert.ok(board.includes("ask && ask.agentId === agent.id"), "答案要挂在提问作者那张卡上");
+  assert.ok(board.includes("onClick={() => onDecide?.(choice)}"), "点了要能真的放行");
+  assert.ok(board.includes('className="node-ask"'), "要有可样式化的容器");
+  /* 持续连线：一次性光点之后，链路形状仍留在板上。 */
+  assert.ok(board.includes('data-link={nextOf(agent.id) ? "true" : "false"}'), "有交接去向的人要常亮");
+  const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8");
+  assert.ok(css.includes('.slot[data-link="true"]::before'), "常亮样式要落在补丁层");
+  /* 自动聚焦：新开工的人要自己滚进视野。 */
+  assert.ok(board.includes("const workingIds = useRef<Set<string>>(new Set());"), "要记住谁已经在跑");
+  assert.ok(board.includes('node?.scrollIntoView({ block: "nearest" });'), "新开工的节点要滚进来");
+
   /* 准入项可下钻：没通过且能指到人时，点它跳到第一个卡住的人。 */
   assert.ok(board.includes("gateTargetsOf(view.agents, view.gate)"), "条件到人的映射走 selectors");
   assert.ok(board.includes("if (stuck[0]) onPick?.(stuck[0]);"), "条件行点击要跳人");

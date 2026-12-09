@@ -1629,6 +1629,13 @@
 .pf-collab.pf-collab .gate-cond:not(:disabled) { cursor: pointer; }
 .pf-collab.pf-collab .gate-cond:not(:disabled):hover .gate-cond-label { text-decoration: underline; }
 
+/* 有交接去向的人：那条导轨线常亮，链路方向不再只靠一次性光点。 */
+.pf-collab.pf-collab .slot[data-link="true"]::before { background: var(--accent, #4F46E5); opacity: .55; }
+.pf-collab.pf-collab .slot[data-link="true"]::after { border-left-color: var(--accent, #4F46E5); opacity: .55; }
+
+/* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
+.pf-collab.pf-collab .node-ask { display: flex; gap: 6px; margin: 4px 0 0 54px; }
+
 /* 最近几条工具：一行小芯片，成/败靠底色，不让它抢走名字与状态。 */
 .pf-collab.pf-collab .node-tools { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
 .pf-collab.pf-collab .node-tool {
