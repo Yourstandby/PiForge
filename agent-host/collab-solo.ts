@@ -16,6 +16,7 @@ import { getCollabBoard } from "./collab-board.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { collectDiffStat, runNeutralVerify, type RunnerExec } from "./neutral-runner.ts";
 import { buildSoloHandoff, type HandoffRejection, type SoloNarrative } from "./solo-handoff.ts";
+import { assessRisk, reviewBriefing } from "../lib/collab/risk.ts";
 
 export interface SoloFinishInput {
   sessionId: string;
@@ -86,5 +87,19 @@ export async function finishSoloLane(input: SoloFinishInput): Promise<SoloFinish
   }
 
   writeBoard(handoff.text, [handoff.ref, "mode:solo"], handoff.summary);
+
+  /**
+   * 高危 solo 自动补审：写一条带 assign:qa 的记录，board-dispatch 会照常拉起 QA。
+   * 低危不欠审稿债 —— 否则人为了省事就不肯切到单 Agent 模式了。
+   */
+  const risk = assessRisk(stat.files);
+  if (risk.tier === "high") {
+    writeBoard(
+      reviewBriefing({ sha: input.sha, assessment: risk }),
+      ["assign:qa", "review-request", "solo:" + input.sha],
+      "高危改动 · 已派 QA 补审",
+    );
+  }
+
   return { ok: true, ref: handoff.ref, text: handoff.text, redVerify: handoff.redVerify };
 }

@@ -253,10 +253,12 @@ async function postCommand(
   sessionId: string,
   command: Record<string, unknown>,
   timeoutMs: number,
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   let timedOut = false;
   try {
-    await withTimeout(async (signal) => {
+    /* 把响应体带回去：泳道切换要看 Host 的闸门结论（ok / reason / blockedBy），
+       只回 void 的话面板只能假装切成功了。 */
+    return await withTimeout(async (signal) => {
       const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -268,6 +270,7 @@ async function postCommand(
       if (!response.ok || body.error) {
         throw new Error((body.error ?? "HTTP " + response.status) + " (HTTP " + response.status + ")");
       }
+      return body as Record<string, unknown>;
     }, timeoutMs);
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") timedOut = true;
@@ -312,3 +315,28 @@ export async function dispatchBoardEntry(
     throw new Error(text);
   }
 }
+
+/**
+ * 切换泳道：协作 ↔ 单 Agent。
+ *
+ * 闸门在 Host 侧（streaming / 脏工作区），这里只负责发命令并把结论带回来 ——
+ * 面板不自己判断能不能切，否则两处判据迟早不一致。
+ */
+export async function sendCollabLane(
+  sessionId: string,
+  mode: "solo" | "collab",
+  options: { allowDirty?: boolean; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; mode: string; reason?: string | null; blockedBy?: string[] }> {
+  const body = await postCommand(
+    sessionId,
+    { type: "collab_lane", mode, ...(options.allowDirty ? { allowDirty: true } : {}) },
+    options.timeoutMs ?? 30_000,
+  );
+  return {
+    ok: body.ok === true,
+    mode: typeof body.mode === "string" ? body.mode : mode,
+    reason: typeof body.reason === "string" ? body.reason : null,
+    blockedBy: Array.isArray(body.blockedBy) ? body.blockedBy.map(String) : [],
+  };
+}
+

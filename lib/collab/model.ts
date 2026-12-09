@@ -143,7 +143,7 @@ export interface StreamGroup {
  * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
  * —— 两个不同的问题，别混成一个 id。
  */
-export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle";
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -1222,6 +1222,21 @@ export function buildView(input: CollabViewInput): CollabView {
     pass: findings.length === 0 || reviewedCount === findings.length,
     value: reviewedCount + "/" + findings.length,
   };
+  /**
+   * solo 产物的复核覆盖率。
+   *
+   * 只报不卡（默认）：存量记录里几乎没有 solo: 锚点，一开就全场变红。真正逼人补审的
+   * 是 Host 侧 —— finishSoloLane 对高危改动直接写一条 assign:qa，QA 复核完才有
+   * review:<sha> 锚点。这条条件的作用是让人**看见**还有几条没被第二双眼睛看过。
+   */
+  const soloDeliveries = input.board.filter(
+    (entry) => entry.kind === "artifact" && (entry.refs ?? []).some((ref) => ref.trim().startsWith("solo:")),
+  );
+  const soloAudited = soloDeliveries.filter((entry) => isReviewed(entry)).length;
+  const auditSummary = {
+    pass: soloDeliveries.length === 0 || soloAudited === soloDeliveries.length,
+    value: soloAudited + "/" + soloDeliveries.length,
+  };
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",
@@ -1234,6 +1249,7 @@ export function buildView(input: CollabViewInput): CollabView {
     { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
+    { id: "audit", pass: auditSummary.pass, value: auditSummary.value },
   ];
   /**
    * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
@@ -1243,6 +1259,8 @@ export function buildView(input: CollabViewInput): CollabView {
   const blockedBy = conditions
     .filter((condition) => !condition.pass)
     .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
+    /* audit 与 reviewed 同理：只报不卡，阻塞交给 Host 的补审流程。 */
+    .filter((condition) => condition.id !== "audit")
     .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */

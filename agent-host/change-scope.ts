@@ -159,6 +159,11 @@ function isRelease(entry: BoardEntry): boolean {
 /** 审稿类不需要范围：它不改文件。 */
 function isReviewOnly(entry: BoardEntry): boolean {
   if (entry.kind === "artifact") return true;
+  /**
+   * 补审请求（refs 带 review-request）不需要范围：它只是读 commit 与跑验证，不改文件。
+   * 没有这条，高危 solo 的补审会被"范围里有热文件"拦下 —— 而高危恰恰总落在热文件上。
+   */
+  if ((entry.refs ?? []).some((ref) => ref.trim() === "review-request")) return true;
   /* 中文分支不能带 \b：JS 的 \b 只认 ASCII 词边界，"审"后面跟汉字时根本没有边界。 */
   return /^\s*(?:\/?review\b|审|复核|看看)/i.test(entry.text) && (entry.assign ?? []).length === 0;
 }
