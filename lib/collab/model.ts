@@ -71,6 +71,19 @@ export interface CollabAgent {
   children: string[];
   /** 默认团队的席位占位：不是真实 Agent，不参与计数/流水/gate。 */
   placeholder?: boolean;
+  /**
+   * 这一位的身份，构建时定死，界面不再靠 id 前缀去猜：
+   *   parent   — 主 Agent（Director）
+   *   seat     — 内置团队的占位席位（Coder / UI / QA / Ops，还没被谁占用）
+   *   resident — 常驻子 Agent（Host 标记 resident，不随一轮结束淘汰）
+   *   temp     — 临时招募的子 Agent（跑完即终态）
+   *   fleet    — 外部常驻 worker
+   *
+   * 为什么要有它：原先只能靠 `id.startsWith("seat:")` + placeholder 隐式推断，
+   * 于是「5 个席位，1 个在跑」把 4 张从未启动的空位和真实招募混成一个数 ——
+   * 每个 UI 各猜一次，猜法还都不一样。
+   */
+  kind?: AgentKind;
   /** 席位职责（副标题），只有默认席位带。 */
   role?: string;
   /** 交接标签：子卡左侧那行小字（spec / brief / impl / gate / recruit）。 */
@@ -167,6 +180,25 @@ export interface CollabGate {
   conditions: CollabGateCondition[];
   /** 未通过的条件 id，按条件顺序；gate 卡直接照它写「阻塞于」。 */
   blockedBy: GateConditionId[];
+}
+
+export type AgentKind = "parent" | "seat" | "resident" | "temp" | "fleet";
+
+/** 判断身份：显式 kind 优先，老数据（没有 kind）按 id / placeholder 回退。 */
+export function agentKindOf(agent: CollabAgent): AgentKind {
+  if (agent.kind) return agent.kind;
+  if (agent.placeholder) return "seat";
+  if (agent.seat === "fleet") return "fleet";
+  if (agent.resident) return "resident";
+  if (agent.seat === "parent" || agent.parentId === null) return "parent";
+  return "temp";
+}
+
+/** 按身份点数：「4 个常驻 · 2 个临时」——占位席位再也不能冒充在跑的 Agent。 */
+export function seatKindCounts(agents: readonly CollabAgent[]): Record<AgentKind, number> {
+  const counts: Record<AgentKind, number> = { parent: 0, seat: 0, resident: 0, temp: 0, fleet: 0 };
+  for (const agent of agents) counts[agentKindOf(agent)] += 1;
+  return counts;
 }
 
 export interface CollabCounts {
@@ -1023,6 +1055,7 @@ export function buildView(input: CollabViewInput): CollabView {
       id: view.id,
       name: view.name,
       seat: "subagent",
+      kind: view.resident ? "resident" : "temp",
       parentId: `session:${sessionId}`,
       depth: 1,
       status: subagentStatus(view),
@@ -1057,6 +1090,7 @@ export function buildView(input: CollabViewInput): CollabView {
       id: view.id,
       name: view.name,
       seat: "fleet",
+      kind: "fleet",
       parentId: `session:${sessionId}`,
       depth: 1,
       status: fleetStatus(view),
@@ -1109,6 +1143,7 @@ export function buildView(input: CollabViewInput): CollabView {
         /* 关键：这是空位不是 Agent。缺了它，招募名额统计与看板的 real 过滤都会
            把 4 张席位卡当成「4 个在跑的 sub Agent」，按钮永久停在「超阈值」。 */
         placeholder: true,
+        kind: "seat",
         parentId: `session:${sessionId}`,
         depth: 1,
         status: "idle",
@@ -1174,6 +1209,7 @@ export function buildView(input: CollabViewInput): CollabView {
     name: "Director",
     sessionLabel: input.sessionTitle?.trim() || sessionId.slice(0, 8),
     seat: "parent",
+    kind: "parent",
     parentId: null,
     depth: 0,
     /* blocked 优先：子 Agent 卡住时，主 Agent 也标阻塞（这也是 gate 的证据）。 */

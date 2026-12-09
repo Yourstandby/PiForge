@@ -11,8 +11,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   STATUS_COLOR,
+  agentKindOf,
   capStateOf,
   formatDuration,
+  seatKindCounts,
   type CollabAgent,
   type CollabCap,
   type CollabGate,
@@ -188,6 +190,17 @@ const NodeCard = memo(function NodeCard({
         <span className="node-line">
           <span className="node-name">{agent.name}</span>
           {agent.placeholder && <span className="node-chip">{t("collab.seat.default")}</span>}
+          {/* 常驻 / 临时一眼分得清：常驻跑完还在，临时跑完即终态。 */}
+          {agentKindOf(agent) === "resident" && (
+            <span className="node-chip" data-tone="resident">
+              常驻
+            </span>
+          )}
+          {agentKindOf(agent) === "temp" && (
+            <span className="node-chip" data-tone="temp">
+              临时
+            </span>
+          )}
           {recalls > 0 && (
             <span className="node-chip" data-tone="recall">
               已召回 {recalls}
@@ -501,6 +514,14 @@ export function CollabBoard({
    */
   const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
   /**
+   * 按身份点数：常驻席位（含被常驻 Agent 占用的位子）/ 临时招募 / 外部 worker。
+   *
+   * 原来只报 view.agents.length —— 4 张从未启动的空位和真实招募混成一个数，
+   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。
+   */
+  const seatCounts = seatKindCounts(view.agents);
+  const residentSeats = seatCounts.seat + seatCounts.resident;
+  /**
    * 板面副行：只列真正非零的信号。
    *
    * 以前无条件印「0 files · 0 todo · 0 fail」—— 一排零既没信息量，又让人以为
@@ -632,7 +653,9 @@ export function CollabBoard({
             全部为零时给一句人话（全部空闲 / 没有待办）。
           */}
           <p className="board-meta">
-            {view.agents.length} 个席位
+            {residentSeats} 个常驻席
+            {seatCounts.temp > 0 ? "，" + seatCounts.temp + " 个临时" : ""}
+            {seatCounts.fleet > 0 ? "，" + seatCounts.fleet + " 个外部" : ""}
             {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
             {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
