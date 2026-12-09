@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needsClock } from "./clock.ts";
+import { ACTIVITY_STALE_MS, activityRunningOf, needsClock } from "./clock.ts";
 
 /**
  * 秒表条件的守卫。
@@ -10,6 +10,45 @@ import { needsClock } from "./clock.ts";
  */
 
 const idle = { agentRunning: false, subagents: [], fleet: [] };
+
+test("主 Agent 在不在跑：会话在集合里不算在跑，agent_end 丢了要靠 updatedAt 判死", () => {
+  const now = 1_000_000;
+  const live = { sessionId: "s1", sessions: ["s1"], now };
+
+  // 1) 只有 sessions、没有 activity：老 Host 不推 → 未知，绝不能当成在跑。
+  assert.equal(activityRunningOf({ ...live, activity: [] }), null);
+  assert.equal(activityRunningOf({ ...live, sessions: ["s2"], activity: [] }), false);
+
+  // 2) activity 有内容但这—位没条目 = 真的没在跑（以前这里返回 sessions 命中 → 永真）。
+  assert.equal(
+    activityRunningOf({
+      ...live,
+      activity: [{ sessionId: "s2", status: "working", updatedAt: now }],
+    }),
+    false,
+  );
+
+  // 3) 正在跑：working + 刚刚刷新过。
+  assert.equal(
+    activityRunningOf({ ...live, activity: [{ sessionId: "s1", status: "working", updatedAt: now - 1_000 }] }),
+    true,
+  );
+
+  // 4) 幽灵 Working：agent_end 那一帧丢了，时间戳不再推进 → 判死。
+  assert.equal(
+    activityRunningOf({
+      ...live,
+      activity: [{ sessionId: "s1", status: "working", updatedAt: now - ACTIVITY_STALE_MS - 1 }],
+    }),
+    false,
+  );
+
+  // 5) idle 是明确结论，哪怕刚刷新过。
+  assert.equal(
+    activityRunningOf({ ...live, activity: [{ sessionId: "s1", status: "idle", updatedAt: now }] }),
+    false,
+  );
+});
 
 test("全空闲：不留定时器", () => {
   assert.equal(needsClock(idle), false);

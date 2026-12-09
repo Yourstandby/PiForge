@@ -154,6 +154,23 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
       return;
     }
 
+    /**
+     * 流式输出也要推进 updatedAt。
+     *
+     * 长回答常常一两分钟没有任何工具事件：只靠工具与 message_end 刷新的话，
+     * 「还活着」和「推送断了」在时间戳上完全一样 —— 客户端没法把在跑的人
+     * 和幽灵工作态区分开，只能二选一（永远 Working，或把长回答误判成卡死）。
+     * 这里每秒最多推一次，噪音与一次工具事件同级。
+     */
+    if (typed.type === "message_update") {
+      if (now - entry.updatedAt >= 1_000) {
+        entry.status = entry.toolCalls.some((item) => item.status === "running") ? "working" : "thinking";
+        entry.updatedAt = now;
+        notify();
+      }
+      return;
+    }
+
     if (typed.type === "message_end") {
       entry.turn += 1;
       const thinking = thinkingOf(typed.message);

@@ -7,6 +7,24 @@ import {
   resetSessionActivityForTest,
 } from "./session-activity.ts";
 
+test("流式输出期间刷新 updatedAt：长回答不能被判成幽灵 Working", async () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", { type: "message_end", turn: 1, message: { role: "assistant" } });
+  const first = getSessionActivity()[0]!;
+  assert.equal(first.status, "thinking");
+
+  // 一秒之内不重复推送（噪音与一次工具事件同级），但一秒之后必须推进时间戳。
+  await new Promise((resolve) => setTimeout(resolve, 1_050));
+  recordSessionActivity("s1", { type: "message_update", delta: "…" });
+  const second = getSessionActivity()[0]!;
+  assert.ok(second.updatedAt >= first.updatedAt, "updatedAt 只能往前走");
+  assert.notEqual(second.updatedAt, first.updatedAt, "流式输出必须刷新心跳");
+  assert.equal(second.status, "thinking");
+
+  recordSessionActivity("s1", { type: "agent_end" });
+  assert.equal(getSessionActivity()[0]!.status, "idle");
+});
+
 test("主 Agent 的工具与思考进活动快照，agent_end 回到 idle", () => {
   resetSessionActivityForTest();
   recordSessionActivity("s1", {

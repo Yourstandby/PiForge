@@ -1,4 +1,5 @@
 import type { HerdrAgentView } from "@contract/domains/herdr";
+import type { SessionActivityView } from "@contract/domains/session-activity";
 import type { SubagentView } from "@contract/domains/subagents";
 
 /**
@@ -32,6 +33,45 @@ export interface ClockInput {
  *  3. fleet starting/stopping：托管进程起来和收尾的那几秒也是活的；
  *  4. 任一子 Agent 有 running 的工具调用：终态记录里也可能还挂着没收尾的调用。
  */
+/**
+ * activity 多久没动就当作已经停了。
+ *
+ * Host 在流式输出期间每秒刷一次 updatedAt（session-activity 的 message_update），
+ * 所以两分钟没有任何推进 = 这一轮真的不在跑（进程被杀 / 推送断了 / agent_end 丢了）。
+ * 阈值要明显大于最长的一次模型静默，否则会把正常的长回答判成卡死。
+ */
+export const ACTIVITY_STALE_MS = 120_000;
+
+export interface ActivityLivenessInput {
+  sessionId: string;
+  /** 常驻会话集合：会话拉起来过一次就一直在这里，不代表在跑。 */
+  sessions: readonly string[];
+  activity: readonly Pick<SessionActivityView, "sessionId" | "status" | "updatedAt">[];
+  now: number;
+}
+
+/**
+ * 主 Agent 在不在跑：true / false / null（这一帧没有可用依据）。
+ *
+ * 三个坑一次说清：
+ *   1. 会话在 sessions 里 ≠ 在跑。会话注册是一次性的，空闲了也不摘；拿它当 running
+ *      就是「明明收工了，底部还挂着 1 个在跑 · 0s」。这里只把 sessions 当弱信号，
+ *      而且只在 presence 为 true 时返回 null（未知），绝不返回 true。
+ *   2. status 会撒谎：agent_end 那一帧丢了（重连、Host 重启），status 永远停在
+ *      working。所以要用 updatedAt 判 stale —— 活着的人每秒都会刷新它。
+ *   3. idle 是明确结论，不受 stale 影响。
+ */
+export function activityRunningOf(input: ActivityLivenessInput): boolean | null {
+  const entry = input.activity.find((item) => item.sessionId === input.sessionId);
+  if (!entry) {
+    /* 有 activity 这个概念但这一位没条目 = 真的没在跑（老 Host 完全不推时另说）。 */
+    if (input.activity.length > 0) return false;
+    return input.sessions.includes(input.sessionId) ? null : false;
+  }
+  if (entry.status === "idle") return false;
+  return input.now - entry.updatedAt > ACTIVITY_STALE_MS ? false : true;
+}
+
 export function needsClock({ agentRunning, subagents, fleet }: ClockInput): boolean {
   if (agentRunning) return true;
   if (subagents.some((agent) => LIVE_SUBAGENT.has(agent.status))) return true;
