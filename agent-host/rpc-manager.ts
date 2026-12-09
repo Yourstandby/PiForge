@@ -101,6 +101,7 @@ import {
 import { FollowUpQueue, type FollowUpQueueSnapshot, type QueuedFollowUp } from "./follow-up-queue.ts";
 import { attachSessionStream } from "./session-events.ts";
 import { mirrorTurnAnswer } from "./board-mirror.ts";
+import { mirrorUserPrompt } from "./board-task.ts";
 import {
   observeAgentEvent,
   registerWatchSession,
@@ -1099,6 +1100,18 @@ export class AgentSessionWrapper {
         void this.maybeGenerateSessionTitle(command.message as string);
         this.runStartedAt = Date.now();
         this.startStuckWatchdog();
+        /**
+         * 人这句话也写进协作黑板（见 board-task.ts）。
+         *
+         * 右栏任务流的 tasks 与左栏流水都从黑板派生，而黑板过去只有 agent_end 的
+         * 回答镜像 —— 人在聊天里派的活一条都不在板上，两栏于是永远对不上。
+         * 写板是本地追加，0 token，也不多一次往返；失败只吞掉，不挡这次发送。
+         */
+        try {
+          mirrorUserPrompt({ sessionId: this.sessionId, text: command.message as string });
+        } catch (error) {
+          console.error("board user mirror failed:", error);
+        }
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)
