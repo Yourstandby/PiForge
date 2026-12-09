@@ -2,7 +2,18 @@
 
 import type { CollabAgent } from "@/lib/collab/model";
 import type { ProgressPhase } from "@/lib/collab/progress";
+import type { AgentStage } from "@/lib/collab/stage";
+import { stageOf } from "@/lib/collab/stage";
+import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "../I18nProvider";
+
+/** 阶段徽标文案：颜色与措辞都由阶段决定，组件不再各自判断。 */
+const STAGE_KEY: Record<AgentStage, TranslationKey> = {
+  thinking: "collab.stage.thinking",
+  tools: "collab.stage.tools",
+  writing: "collab.stage.writing",
+  stalled: "collab.stage.stalled",
+};
 
 /**
  * 「正在干活」提示条：贴在输入框上方，不在对话流里插行。
@@ -44,12 +55,28 @@ export type ActivityAgent = {
   quietMs: number;
   /** 这一轮已经跑了多久：只增，不参与停滞判定。 */
   elapsedMs: number;
+  /** 此刻处在哪个阶段（由事实推出，见 lib/collab/stage.ts）。 */
+  stage: AgentStage;
+  /** 当前动作：最近一条工具调用的一句话摘要；没有就退回任务描述。 */
+  action: string | null;
 };
 
 /** 从视图里挑出真正在跑的席位：占位席位和终态的都不算。 */
+/**
+ * 挑出真正在跑的席位，并算出「阶段 + 当前动作」。
+ *
+ * latest 来自 latestToolByAgent（每个人最近一次工具调用）：有了它，状态条才能
+ * 说「正在读 subagents.ts」而不是把任务描述再念一遍 —— 后者从头到尾不变，
+ * 看不出到底是活着还是在复读。
+ */
 export function pickActiveAgents(
   agents: readonly CollabAgent[],
   now: number,
+  options: {
+    latest?: Record<string, { text: string; at: number }>;
+    /** 主 Agent 是否正在出字（进行中气泡有内容）。 */
+    streaming?: boolean;
+  } = {},
 ): ActivityAgent[] {
   return agents
     .filter((agent) => !agent.placeholder && (agent.status === "working" || agent.status === "thinking"))
@@ -62,6 +89,13 @@ export function pickActiveAgents(
         task: agent.task,
         quietMs: beat > 0 ? Math.max(0, now - beat) : 0,
         elapsedMs: agent.startedAt > 0 ? Math.max(0, now - agent.startedAt) : 0,
+        stage: stageOf({
+          status: agent.status,
+          runningTools: Math.max(0, agent.toolTotal - agent.toolDone),
+          streaming: agent.seat === "parent" && options.streaming === true,
+          quietMs: beat > 0 ? Math.max(0, now - beat) : 0,
+        }),
+        action: options.latest?.[agent.id]?.text ?? null,
       };
     });
 }
@@ -249,8 +283,13 @@ export function ActivityBar({
               >
                 {agent.name}
               </button>
-              <span className="activity-task" title={agent.task}>
-                {agent.task}
+              {/* 阶段徽标：颜色 = 事实。空转三分钟和读十个文件长得不一样。 */}
+              <span className="activity-stage" data-stage={agent.stage}>
+                <i aria-hidden="true" />
+                {t(STAGE_KEY[agent.stage])}
+              </span>
+              <span className="activity-task" title={agent.action ?? agent.task}>
+                {agent.action ?? agent.task}
               </span>
               {/* 红标带的是「多久没动静」——只说 stalled 不给秒数，人没法判断该再等等还是该停。 */}
               {stalled && (

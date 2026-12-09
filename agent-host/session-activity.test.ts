@@ -7,6 +7,28 @@ import {
   resetSessionActivityForTest,
 } from "./session-activity.ts";
 
+test("流式输出期间刷新 updatedAt：长回答不能被判成幽灵 Working", async () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", { type: "message_end", turn: 1, message: { role: "assistant" } });
+  const first = getSessionActivity()[0]!;
+  assert.equal(first.status, "thinking");
+
+  // 一秒之内不重复推送（噪音与一次工具事件同级），但一秒之后必须推进时间戳。
+  await new Promise((resolve) => setTimeout(resolve, 1_050));
+  recordSessionActivity("s1", {
+    type: "message_update",
+    message: { role: "assistant", content: [{ type: "text", text: "按不计入落地，两个 commit" }] },
+  });
+  assert.equal(getSessionActivity()[0]!.streaming, "按不计入落地，两个 commit", "进行中气泡要有末尾正文");
+  const second = getSessionActivity()[0]!;
+  assert.ok(second.updatedAt >= first.updatedAt, "updatedAt 只能往前走");
+  assert.notEqual(second.updatedAt, first.updatedAt, "流式输出必须刷新心跳");
+  assert.equal(second.status, "thinking");
+
+  recordSessionActivity("s1", { type: "agent_end" });
+  assert.equal(getSessionActivity()[0]!.status, "idle");
+});
+
 test("主 Agent 的工具与思考进活动快照，agent_end 回到 idle", () => {
   resetSessionActivityForTest();
   recordSessionActivity("s1", {
@@ -42,6 +64,23 @@ test("主 Agent 的工具与思考进活动快照，agent_end 回到 idle", () =
 
   recordSessionActivity("s1", { type: "agent_end" });
   assert.equal(getSessionActivity()[0]!.status, "idle");
+});
+
+test("agent_end 把没回包的工具结掉：不能永远转圈，也不能假装成功", () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", {
+    type: "tool_execution_start",
+    toolCallId: "t1",
+    toolName: "bash",
+    args: { command: "git add -A" },
+  });
+  recordSessionActivity("s1", { type: "agent_end" });
+
+  const call = getSessionActivity()[0]!.toolCalls[0]!;
+  assert.notEqual(call.status, "running", "会话结束后还挂着 running，面板就一直显示 Working");
+  assert.equal(call.status, "error", "没有结果就是没有结果，不许记成 ok");
+  assert.ok(call.result, "要留下「为什么没有结果」，否则人只能看到一次静默失败");
+  assert.notEqual(call.endedAt, null);
 });
 
 test("有界：工具只留最近 24 条，会话销毁后不留幽灵", () => {

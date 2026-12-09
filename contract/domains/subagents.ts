@@ -69,6 +69,26 @@ export interface SubagentVerification {
   required?: boolean;
 }
 
+/**
+ * 派给一个子 Agent 的预算（Host 算出来的档位，或派活方的显式值）。
+ *
+ * 为什么进契约：面板要画「已用/额度」，主 Agent 要判断「还值不值得等」，两边
+ * 得看同一份数字。这些数以前只活在 Host 的 record 里，界面只能显示「12 秒 ·
+ * Working」—— 看起来像在干活，其实预算早就见底了。
+ */
+export interface SubagentBudget {
+  /** 上下文预算（token）：显式值 / 环境变量 / 按计划估档，见 agent-host/subagent-budget.ts。 */
+  contextTokens: number;
+  /** 轮数预算；null = 无硬上限（常驻舰队）。 */
+  maxTurns: number | null;
+  /** 档位（probe / normal / heavy / sweep）；缺 = 没走档位（常驻舰队）。 */
+  tier?: string;
+  /** 最近一次观测到的上下文用量（token）；还没有用量时缺省。 */
+  usedTokens?: number;
+  /** 已用轮数。 */
+  turns?: number;
+}
+
 export interface SubagentView {
   id: string;
   /** User-facing name chosen by the parent agent. */
@@ -88,6 +108,8 @@ export interface SubagentView {
   toolCalls: SubagentToolCallView[];
   /** 每轮已落定的思考正文 + 用量（有界）；缺 = 这个 Agent 从没回传过。 */
   thoughts?: SubagentThoughtView[];
+  /** 派活时划给它的预算 + 已用量：面板据此画「已用/额度」。 */
+  budget?: SubagentBudget;
   error?: string;
   /** Present after the child finishes; absent while running. */
   verification?: SubagentVerification;

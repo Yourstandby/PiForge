@@ -156,3 +156,130 @@ export function aggregateUsage(
 export function seatName(summary: UsageSummary, agents: readonly CollabAgent[], agentId: string): string {
   return agents.find((agent) => agent.id === agentId)?.name ?? agentId;
 }
+
+/**
+ * 一条消息（= 某个席位的一轮）的计量：工具次数 + tokens + 费用。
+ *
+ * 为什么按「轮」而不是按人：协作流水是时间轴，人读到某条回复时想知道的是
+ * 「这一条花了多少」；按人汇总会引出「为什么这个人贵」却没有上下文，
+ * 那种问题属于底部那条总账。
+ */
+export interface TurnMeter {
+  /** 这一轮里跑过的工具次数（只数真正落定的，运行中的不算完成）。 */
+  tools: number;
+  tokens: number;
+  costUsd: number;
+  /** 有没有上报：没有就不该在界面上印 0 —— 「没上报」与「免费」是两件事。 */
+  reported: boolean;
+}
+
+/**
+ * 按 (席位, 轮次) 汇总计量。
+ *
+ * 键是 `agentId#turn`：轮次在不同席位之间各自独立编号，只用 turn 会把
+ * Coder 的第 2 轮和 QA 的第 2 轮合成一笔。
+ */
+export function meterByTurn(stream: readonly CollabStreamItem[]): Record<string, TurnMeter> {
+  const out: Record<string, TurnMeter> = {};
+  for (const item of stream) {
+    const turn = item.thought?.turn ?? item.turn;
+    if (typeof turn !== "number") continue;
+    const key = item.authorId + "#" + turn;
+    const meter = (out[key] ??= { tools: 0, tokens: 0, costUsd: 0, reported: false });
+    /* 工具行才计数：思考行不是一次工具调用。运行中的也计 —— 人看的是「调了几次」，
+       不是「完成了几个」，半路失败同样花了钱。 */
+    if (item.kind === "tool" && !item.thought) meter.tools += 1;
+    const thought = item.thought;
+    if (!thought) continue;
+    const hasTokens = typeof thought.tokens === "number" && Number.isFinite(thought.tokens);
+    const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
+    if (!hasTokens && !hasCost) continue;
+    if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
+    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    meter.reported = true;
+  }
+  return out;
+}
+
+/**
+ * 按「一段连续消息」聚合计量（不是按轮）。
+ *
+ * 为什么不能用 turn 当键：黑板镜像出来的记录（Director 那些回复）根本没有 turn，
+ * 只有工具行与思考行才有。按 turn 分组时，段首那条 board 记录永远取不到计量，
+ * 于是界面上「一条都不显示」—— 排查时看起来像布局问题，其实是键选错了。
+ *
+ * 现在的口径：同一位作者相邻的一段消息算一笔（与 groupStream 的分段一致），
+ * 段内累加工具调用与 usage。缺 turn 的记录会被并进它所在的那一段，而不是被丢掉。
+ */
+export interface SegmentMeter {
+  tools: number;
+  tokens: number;
+  costUsd: number;
+  reported: boolean;
+  /**
+   * 数字来自会话日志而不是实时上报：段的时间窗与日志里的轮次求交得来的。
+   * 面板据此加「≈」—— 不假装这是那一轮的原话回执，它只是同一时间窗里的账。
+   */
+  estimated?: boolean;
+}
+
+/** 日志里的一轮（与 agent-host/session-usage.ts 的 rounds 同形）。 */
+export interface UsageRound {
+  at: number;
+  tokens: number;
+  costUsd: number;
+  toolCalls: number;
+}
+
+/**
+ * 用会话日志的逐轮用量补一段的账。
+ *
+ * 为什么需要：activity 只活在 Host 内存里，进程一重启（或会话收尾被回收），
+ * 历史消息的 usage 就永久为空 —— 表现就是「这一页的计费怎么还是不显示」。
+ * 日志里的 rounds 是持久的，缺的只是「哪一轮属于哪一段」，用时间窗对上：
+ * 从本段第一条到下一段第一条（左闭右开）。
+ *
+ * 返回 null 表示窗口内没有轮次 —— 不造空对象，免得渲染出一个全 0 的「≈ 0」。
+ */
+export function meterFromRounds(
+  rounds: readonly UsageRound[],
+  from: number,
+  to: number = Number.POSITIVE_INFINITY,
+): SegmentMeter | null {
+  let tools = 0;
+  let tokens = 0;
+  let costUsd = 0;
+  let hit = 0;
+  for (const round of rounds) {
+    /* at=0 是解析不出时间戳的记录：宁可不认领，也不要错算到别人头上。 */
+    if (!(round.at > 0) || round.at < from || round.at >= to) continue;
+    hit += 1;
+    tools += Math.max(0, round.toolCalls);
+    tokens += Math.max(0, round.tokens);
+    costUsd += Math.max(0, round.costUsd);
+  }
+  if (hit === 0) return null;
+  return { tools, tokens, costUsd, reported: tokens > 0 || costUsd > 0, estimated: true };
+}
+
+/**
+ * 给一串已经分好段的 item 算计量。
+ *
+ * 只累加工具行与带 usage 的思考行；board/recruit 记录本身不产生开销数字，
+ * 但它们在同一段里，所以段仍然能显示这一段里其他行产生的账。
+ */
+export function meterForItems(items: readonly CollabStreamItem[]): SegmentMeter {
+  const meter: SegmentMeter = { tools: 0, tokens: 0, costUsd: 0, reported: false };
+  for (const item of items) {
+    if (item.kind === "tool" && !item.thought) meter.tools += 1;
+    const thought = item.thought;
+    if (!thought) continue;
+    const hasTokens = typeof thought.tokens === "number" && Number.isFinite(thought.tokens);
+    const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
+    if (!hasTokens && !hasCost) continue;
+    if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
+    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    meter.reported = true;
+  }
+  return meter;
+}

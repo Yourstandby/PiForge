@@ -214,6 +214,8 @@ import {
   stopWatchdogTimer,
 } from "./watchdog.ts";
 import { getSessionActivity, onSessionActivityChange } from "./session-activity.ts";
+import { readSessionUsage } from "./session-usage.ts";
+import type { SessionUsageView } from "../contract/domains/session-activity.ts";
 import { dispatchSeatAgents } from "./board-dispatch.ts";
 import { isInterventionAction, shouldInterruptTool } from "./intervention.ts";
 
@@ -285,11 +287,37 @@ const BROADCAST_INTERVAL_MS = 250;
  */
 const BROADCAST_INTERVAL_BY_TOPIC: Partial<Record<GlobalTopic, number>> = { agents: 100 };
 
+/**
+ * 每个活会话的整场用量（按日志算）。
+ *
+ * 每次推送都重新算一遍是**故意**的：readSessionUsage 内部按 (mtime, size)
+ * 命中缓存，没变化就零成本返回同一对象；已冻结的会话更是直接返回缓存。
+ * 所以"实时"与"冻结"两件事都落在同一个纯函数里，这里不需要额外状态。
+ */
+function sessionUsages(): SessionUsageView[] {
+  const out: SessionUsageView[] = [];
+  for (const [sessionId, session] of getRpcSessionRegistry()) {
+    const usage = readSessionUsage(sessionId, session.sessionFile);
+    if (!usage || (usage.turns === 0 && usage.tokens === 0)) continue;
+    out.push(usage);
+  }
+  return out;
+}
+
 function broadcastIntervalFor(topic: GlobalTopic): number {
   return BROADCAST_INTERVAL_BY_TOPIC[topic] ?? BROADCAST_INTERVAL_MS;
 }
 
-const GLOBAL_TOPICS: readonly GlobalTopic[] = ["processes", "terminal", "subagents", "fleet"];
+/**
+ * 可订阅主题白名单：**从 contract 的主题表派生**，不再手写。
+ *
+ * 手写的那版漏了 agents（和 fabric）：contract/events.ts 的 GlobalTopic 有它、
+ * 广播也有它、客户端的 live-store 也在等它，唯独这里把它判成
+ * "Unknown topic: agents" → E_INVALID_PARAMS → 前端 EventSource 每 5s 重连一次、
+ * 一帧都收不到。表现就是面板上「计费永远是空的 / 主 Agent 没有工具行」，
+ * 而所有单测与 visual 夹具都绿 —— 它们都不经过 host.subscribe。
+ */
+const GLOBAL_TOPICS: readonly GlobalTopic[] = Object.keys(GLOBAL_TOPIC_EVENT) as GlobalTopic[];
 
 function tokensMatch(actual: string, expected: string): boolean {
   const actualBytes = Buffer.from(actual, "utf8");
@@ -433,6 +461,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       switch (request.method) {
         case "host.health":
           return health();
+        /**
+         * 活会话清单（快照端点）。推送流只在 start/stop 时广播，订阅者拿不到历史 ——
+         * 页面晚开一步就等于永远不知道有人在跑，所以必须有这一条可读的快照。
+         */
+        case "session.list":
+          return { sessions: listRpcSessions().map((session) => session.sessionId) };
         case "host.transport":
           return wsServer.info();
         case "plugins.list":
@@ -681,6 +715,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       const payload: HostEventPayloads["agents.changed"] = {
         sessions: [...getRpcSessionRegistry().keys()],
         activity: getSessionActivity(),
+        usage: sessionUsages(),
       };
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;
@@ -861,7 +896,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
     if (topic === "agents") {
-      sendEvent(subscription, topic, { sessions: [...getRpcSessionRegistry().keys()] });
+      /* 快照必须与广播同形：少一个 activity，刚打开的面板就要等到下一次
+         start/stop 才知道主 Agent 在干什么（也就是永远不知道）。 */
+      sendEvent(subscription, topic, {
+        sessions: [...getRpcSessionRegistry().keys()],
+        activity: getSessionActivity(),
+        usage: sessionUsages(),
+      });
       return;
     }
     sendEvent(subscription, topic, { blocks: listTerminalBlocks() });
@@ -2291,6 +2332,10 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
             /* 人贴的图/文件只带路径：漏了这一行，附件就在 Host 入口被静默丢掉，
                模型收到的永远是纯文本（面板上也不会有缩略图）。 */
             ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
+            /* 派活明细同理：漏了它，面板发出去的派活只有散文，下游判范围的
+               change-scope 认不出「碰哪些文件」，一条也派不出去（reason=no-files）。
+               形状与长度在 board.post 内部过 checkAssignContract，这里不另设一套规则。 */
+            ...(Array.isArray(params.assign) ? { assign: params.assign } : {}),
           });
           /**
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，

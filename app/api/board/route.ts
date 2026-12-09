@@ -34,10 +34,14 @@ export async function GET(req: Request) {
 }
 
 /**
- * POST /api/board — { sessionId, text, kind?, refs?, name? }
+ * POST /api/board — { sessionId, text, kind?, refs?, assign?, name? }
  *
  * 人从协作面板写一条黑板（分配任务 / 答复 / 认领）。作者身份由 Host 写成 role=user，
  * 面板不传角色，也传不进去。
+ *
+ * `assign`（派活明细：席位 / 任务 / 文件）必须能从这里进来。少了它，结构化派活只有
+ * 模型能用工具写 —— 面板既画不出「派给谁、碰哪些文件」的卡，端到端也造不出这类数据。
+ * 校验仍然只有一处：Host 侧 collab-board.post 里的 checkAssignContract，这里不重复实现。
  */
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
@@ -52,6 +56,8 @@ export async function POST(req: Request) {
       name?: string;
       /** [{kind, path, name, size}]：人贴的图片/文件，只传路径不传内容。 */
       attachments?: unknown;
+      /** [{seat, task, files?}]：派活明细。形状与长度由 Host 侧契约校验，这里只挡类型。 */
+      assign?: unknown;
     };
     const sessionId = body?.sessionId?.trim();
     const text = body?.text?.trim();
@@ -63,6 +69,7 @@ export async function POST(req: Request) {
       ...(body.kind ? { kind: body.kind } : {}),
       ...(Array.isArray(body.refs) ? { refs: body.refs } : {}),
       ...(Array.isArray(body.attachments) ? { attachments: body.attachments } : {}),
+      ...(Array.isArray(body.assign) ? { assign: body.assign } : {}),
       ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
     });
     return NextResponse.json(posted, { headers: { "x-request-id": requestId } });

@@ -29,6 +29,11 @@ const AGENT_COMMAND_TYPE_LIST = [
   "reload_resources",
   "extension_ui_response",
   "prewarm",
+  /* 协作泳道。这两条漏在名单外时表现是 HTTP 400 "Unknown command type"：
+     命令在路由层就被拒，Host 里 case 写得再对也永远收不到 —— 面板上看到的就是
+     「泳道没能切到协作」，而 Host 日志里一条都不留。 */
+  "collab_lane",
+  "collab_solo_finish",
 ] as const;
 
 export type AgentCommandType = (typeof AGENT_COMMAND_TYPE_LIST)[number];

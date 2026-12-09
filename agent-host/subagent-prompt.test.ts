@@ -84,10 +84,11 @@ test("轮数预算：告诉了才写，且只在倒数第二轮要求收口", ()
   assert.equal(turnBudgetContract(2), null, "太小的预算写进去只会挤占正文");
   const text = turnBudgetContract(12);
   assert.ok(text);
-  assert.match(text, /hard limit of 12 assistant turns/);
+  assert.match(text, /12 assistant turns, plus 6 grace turns/, "预算 + 缓冲轮都要写明");
   assert.match(text, /Start wrapping up on turn 11/, "收口点必须早于上限，否则等于没提醒");
+  assert.match(text, /not for opening new work/, "缓冲轮只许收口，不许开新工作");
 
-  assert.match(buildSubagentSystemPrompt({ ...base, variant: "contract", turnBudget: 12 }), /Turn budget: you have a hard limit of 12/);
+  assert.match(buildSubagentSystemPrompt({ ...base, variant: "contract", turnBudget: 12 }), /Turn budget: 12 assistant turns, plus 6 grace turns/);
   assert.doesNotMatch(
     buildSubagentSystemPrompt({ ...base, variant: "contract" }),
     /Turn budget:/,

@@ -268,6 +268,18 @@ export interface AgentHostMethods {
     params: { cwd: string };
     result: { sessionId: string; cwd: string; sessionFile: string | null };
   };
+  /**
+   * 活会话清单：面板判断「主 Agent 在不在跑」的快照来源。
+   *
+   * 为什么需要它：agents 主题只在会话 start/stop 时广播，**订阅那一刻 Host 不补快照**。
+   * 页面在一轮已经开跑之后才打开时，那一次广播早就过去了，浏览器永远等不到 ——
+   * 底部状态条于是停在「没人在跑」，明明那边正在干活。推送流（/api/agents/events）
+   * 的补首帧与 /api/agents 的快照都走这一个方法，两处读同一份真相。
+   */
+  "session.list": {
+    params: Record<string, never>;
+    result: { sessions: string[] };
+  };
   "agent.command": {
     params: { sessionId: string; command: AgentCommandDto };
     result: { data: unknown };

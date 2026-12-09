@@ -1654,6 +1654,50 @@ test("a pending agent_end blocks recovery: that turn is settling, not stuck", as
   }
 });
 
+/**
+ * settled 丢了的那一侧：agent_end 迟迟等不到 agent_settled。
+ *
+ * 这一条和上一条是一对。上一条保证「正常收尾别抢」；这一条保证「等不到就别等死」——
+ * 两条自救路径（recoverStuckStream / startStuckWatchdog）都以 pendingAgentEnd 为
+ * 正常收尾而让位，settled 真丢时它们会一起让位，会话永久判 streaming，之后每条
+ * prompt 都被静默排进 follow_up 队列（面板上就是"发了没反应"）。
+ */
+test("a stale pending agent_end stops blocking recovery", async () => {
+  let receive: (event: unknown) => void = () => {};
+  let aborted = 0;
+  const inner = makeStubInner({
+    isStreaming: true,
+    subscribe: (cb) => { receive = cb; return () => {}; },
+  }) as unknown as { abort: () => Promise<void> };
+  inner.abort = async () => {
+    aborted += 1;
+  };
+  const originalSilence = AgentSessionWrapper.stuckSilenceMs;
+  const originalLost = AgentSessionWrapper.settleLostMs;
+  AgentSessionWrapper.stuckSilenceMs = 0;
+  AgentSessionWrapper.settleLostMs = 0;
+  const w = new AgentSessionWrapper(inner as never);
+  w.start();
+  try {
+    receive({ type: "agent_end", messages: [] });
+    /**
+     * 不变量只有一条：过期的 pendingAgentEnd 不能再让它「让位」。
+     * stub 的 isStreaming 恒为 true，所以 abort 之后必然等不到停止并抛 SESSION_STUCK ——
+     * 那也是"救不了"，但和"根本不尝试"是两回事，正是这条用例要钉住的差别。
+     */
+    const outcome = await (w as unknown as { recoverStuckStream: () => Promise<boolean> })
+      .recoverStuckStream()
+      .then(() => "returned")
+      .catch((error: Error) => error.message);
+    assert.equal(aborted, 1, "过期 pendingAgentEnd 必须让它真去 abort，而不是继续让位");
+    assert.match(String(outcome), /SESSION_STUCK|returned/);
+  } finally {
+    AgentSessionWrapper.stuckSilenceMs = originalSilence;
+    AgentSessionWrapper.settleLostMs = originalLost;
+    await w.destroy();
+  }
+});
+
 
 
 // 界面按 clientMessageId 对账，才不会把同一条用户消息画成两个气泡。

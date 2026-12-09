@@ -26,6 +26,7 @@ import {
   type CollabCap,
   type CollabTask,
   GATE_RELEASED_REF,
+  liveCounts,
   recallRef,
   releaseRef,
 } from "@/lib/collab/model";
@@ -36,13 +37,18 @@ import {
   type MotionMode,
 } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
-import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
+import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
 import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
-import { useCollabUi } from "@/hooks/useCollabUiMemory";
+import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
+import { openPeopleRequests, quotaDenialsByAuthor } from "@/lib/collab/people-request";
+import { useCollabSelection } from "@/hooks/useCollabSelection";
+import { useSessionMeters } from "@/hooks/useSessionMeters";
+import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
@@ -198,7 +204,81 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  const { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 底栏那一行的计量：与单 Agent 的 UsageStrip 同源（lib/collab/session-meters）。
+   * 上游额度按会话当前 provider 查 —— provider 来自一次 get_state，拿不到就不查。
+   */
+  const sessionMeters = useSessionMeters(sessionId, agentRunning);
+  const upstreamUsage = useUpstreamUsage(sessionMeters.providerId, {
+    enabled: sessionMeters.providerId !== null,
+  });
+  /**
+   * 泳道默认跟随：进协作界面就把会话推到协作泳道。
+   *
+   * 以前这里故意不切，结果「进了协作面板，Director 还揣着 edit/write/bash」——
+   * 界面和工具集对不上，人自然以为开关没接上。现在默认跟随：协作界面 = 协作泳道，
+   * 这是这个视图的名字。切标签回来会再跟随一次，同一个标签**换了会话**也要跟随。
+   *
+   * 三个细节：
+   *   1. allowDirty：工作区脏是常态，而进协作只是**裁**工具，不会多出一条并行改
+   *      文件的泳道 —— 用 dirty 把人挡回去，等于这个默认值从不生效；
+   *   2. busy 会重试：主 Agent 正在跑时切泳道要等这一轮结束，直接失败等于白点；
+   *   3. 最终失败要写在按钮下方（laneFollowNotice），不能静默留在单 Agent 泳道。
+   */
+  /**
+   * 记「哪个会话已经跟随过」，不是布尔。
+   *
+   * 用布尔时，同一个标签从侧栏点了另一个对话（sessionId 变了但组件不重挂）就再也不会
+   * 跟随 —— 新会话照旧留在单 Agent 泳道，而人以为进了协作界面就已经是协作。
+   */
+  const laneFollowed = useRef<string | null>(null);
+  const [laneFollowNotice, setLaneFollowNotice] = useState<string | null>(null);
+  useEffect(() => {
+    /**
+     * 人手动选过的泳道优先：这是「默认跟随」唯一让位的地方。
+     * 读的是标签级记忆（切标签不丢），所以按了「单 Agent」之后来回切标签
+     * 也不会被推回协作。
+     */
+    if (getCollabUi(memoryKey).lane) return;
+    if (laneFollowed.current === sessionId) return;
+    laneFollowed.current = sessionId;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const tick = () => {
+      if (cancelled) return;
+      attempt += 1;
+      void sendCollabLane(sessionId, "collab", { allowDirty: true })
+        .then((result) => {
+          if (cancelled || result.ok) return;
+          /* 主 Agent 在跑：3 秒后再试，最多两分钟。 */
+          if (result.reason === "busy" && attempt < 40) {
+            timer = setTimeout(tick, 3000);
+            return;
+          }
+          setLaneFollowNotice(
+            result.reason === "busy"
+              ? "模式仍停在单 Agent：主 Agent 一直在跑，等这一轮结束按一下「协作」"
+              : "模式没能切到协作：" + (result.reason ?? "未知原因"),
+          );
+        })
+        .catch((cause: unknown) => {
+          if (!cancelled) {
+            setLaneFollowNotice(
+              "模式没能切到协作：" + (cause instanceof Error ? cause.message : String(cause)),
+            );
+          }
+        });
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    /* memoryKey 也进依赖：会话建好时标签换身份（key 变）但不重挂面板，
+       这时要按新的键重新看一眼「人有没有手动选过」。 */
+  }, [sessionId, memoryKey]);
   /**
    * 切标签的记忆：CollabSurface 在 Workbench 里是条件渲染，切走就卸载，
    * useState 全归零 —— 人切一下对话回来，抽屉、筛选、草稿、派活进度全被还原。
@@ -208,7 +288,10 @@ function SurfaceLive({
      一路落到 EMPTY 上（每次都像没记过），切回来照样还原。 */
   const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(remembered.selectedId);
+  /* 选中态收进 hook：左栏/右栏/抽屉只操作「选中谁」，不必彼此知道。 */
+  const selection = useCollabSelection(remembered.selectedId);
+  const selectedId = selection.selectedId;
+  const setSelectedId = selection.setSelectedId;
   const [capsOpen, setCapsOpen] = useState(false);
   const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
@@ -302,7 +385,11 @@ function SurfaceLive({
   );
   const byId: Record<string, CollabAgent> = {};
   /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
-  const activeAgents = pickActiveAgents(view.agents, now);
+  const parentTool = latestToolByAgent(view.stream)["session:" + sessionId] ?? null;
+  const activeAgents = pickActiveAgents(view.agents, now, {
+    latest: latestToolByAgent(view.stream),
+    streaming: Boolean(parentStreaming),
+  });
   const avatarsById: Record<string, CollabAvatar> = {};
   for (const agent of agents) {
     byId[agent.id] = agent;
@@ -355,9 +442,35 @@ function SurfaceLive({
     });
   }, [remember, selectedId, filter, decomposeAnchor, progressPhase]);
 
+  /**
+   * 还在等人的申请：黑板上的事实，映射成"这些节点该显示等人手"。
+   * 主 Agent 写进来的申请作者归一成 session:<id>，与节点 id 对齐。
+   */
+  const awaitingIds = new Set(
+    openPeopleRequests(board).map((request) =>
+      request.authorId.startsWith("agent:") ? "session:" + request.authorId.slice("agent:".length) : request.authorId,
+    ),
+  );
+  /**
+   * 被配额拒过的申请：作者 id 归一到节点 id，角标从「等人手」换成「配额已满」。
+   * 拒绝是 Host 写在黑板上的事实（refs: quota:denied），不是前端猜的。
+   */
+  const deniedByAuthor = new Map(
+    [...quotaDenialsByAuthor(board)].map(([authorId, denial]) => [
+      authorId.startsWith("agent:") ? "session:" + authorId.slice("agent:".length) : authorId,
+      { reason: denial.reason, detail: denial.detail },
+    ]),
+  );
   const selected = selectedId ? byId[selectedId] ?? null : null;
   /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
   const usageSummary = aggregateUsage(view.stream, view.agents);
+  /**
+   * 显示层的活人计数：主 Agent 不进 children 的 counts（见 liveCounts）。
+   * 顶栏「N 个 Agent · N 执行中」与「在跑/总数」都用这一份 —— 原来直接读
+   * view.counts.working，主 Agent 在跑时顶上永远写 0；只补分子不补分母又会印成
+   * 1/0。三处口径必须同源，否则两栏永远各说各话。
+   */
+  const runningNow = liveCounts(view);
   const children = agents.slice(1);
   const parent = agents[0]!;
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
@@ -787,11 +900,19 @@ function SurfaceLive({
             <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
-          <LaneSwitch
-            sessionId={sessionId}
-            initialMode={laneModeOf(board)}
-            labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
-          />
+          {/* 模式（工具集）开关收进「能力」面板底栏：它换的是工具集而不是视图，
+              常驻在工具栏上时和标签栏那对「单 Agent / 协作」长得一模一样，读起来就是重复。
+              唯一的例外是跟随失败 —— 没切成必须当场说出来：面板开着时由面板里的
+              提示行说，关着时由这一枚琥珀色 chip 说，两处不同时出现。 */}
+          {!capsOpen && laneFollowNotice ? (
+            <span
+              role="status"
+              title={laneFollowNotice}
+              className="max-w-[260px] shrink-0 truncate rounded-[6px] border border-[#F3D9A4] bg-[#FFFBF0] px-1.5 py-0.5 text-[10px] leading-4 text-[#92400E]"
+            >
+              {laneFollowNotice}
+            </span>
+          ) : null}
           <span className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -806,15 +927,10 @@ function SurfaceLive({
             >
               {t("collab.caps.button")}
             </button>
-            {onExit && (
-              <button
-                type="button"
-                onClick={onExit}
-                className="h-5 rounded-[6px] px-1.5 text-[11px] leading-none text-[#8A93A3] transition-colors hover:bg-[#F2F3F6] hover:text-[#374151]"
-              >
-                {t("collab.switchSingle")}
-              </button>
-            )}
+            {/* 这里原来还有一个「切回单 Agent」：和标签栏右端那对开关、和左边泳道组的
+                「单 Agent」三处说同一件事，最常用的入口反而不显眼。视图切回只留标签栏
+                一处；泳道组留在这里是因为它换的是工具集，不是视图。onExit 仍给
+                「派发失败 → 去单 Agent 唤醒」那条兜底用，那边没有别的出口。 */}
           </span>
           {/* 设计稿最右边这一簇（run-count 的 margin-left:auto 把它们推到末尾）：
               席位计数 → 面板块 → 在场 agent 头像堆叠。中间不留断口，
@@ -823,8 +939,8 @@ function SurfaceLive({
               的 .activity-bar 说的是同一件事，顶栏留一句重复的话没有信息量；
               换成「正在跑 / 总席位」的紧凑数字，跑道上有谁仍由 activity-bar 负责。 */}
           <span className="run-count" title={t("collab.status.working")}>
-            <i aria-hidden="true" data-live={view.counts.working > 0 ? "true" : "false"} />
-            {view.counts.working}/{view.counts.total}
+            <i aria-hidden="true" data-live={runningNow.working > 0 ? "true" : "false"} />
+            {runningNow.working}/{runningNow.total}
           </span>
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>
@@ -843,6 +959,8 @@ function SurfaceLive({
             sessionId={sessionId}
             memoryKey={memoryKey}
             groups={view.groups}
+            streaming={parentStreaming}
+            streamingAction={parentTool?.text ?? null}
             triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}
@@ -857,8 +975,8 @@ function SurfaceLive({
             error={error}
             title={parent.name}
             summary={t("collab.summary", {
-              agents: view.counts.total,
-              running: view.counts.working,
+              agents: runningNow.total,
+              running: runningNow.working,
               blocked: view.counts.blocked,
             })}
             pending={pending}
@@ -901,6 +1019,18 @@ function SurfaceLive({
           <CollabBoard
             view={boardView}
             now={now}
+            /* 右栏的待办落点：同一张未决提问，左右两边都能批。 */
+            ask={
+              askEntry && decision
+                ? {
+                    agentId: askEntry.author.role === "parent" ? parentId : askEntry.author.id,
+                    choices: decision.choices,
+                  }
+                : null
+            }
+            onDecide={decideQuestion}
+            awaiting={awaitingIds}
+            denied={deniedByAuthor}
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
@@ -977,10 +1107,29 @@ function SurfaceLive({
         <CollabUsageStrip
           summary={usageSummary}
           agents={view.agents}
+          meters={sessionMeters.meters}
+          upstream={upstreamUsage.currentUsage}
           onOpenSeat={(agentId) => setSelectedId(agentId)}
         />
 
-        {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
+        {capsOpen && (
+          <CapabilityPanel
+            cwd={cwd}
+            onClose={() => setCapsOpen(false)}
+            /* 模式放在这里：面板回答「这个项目能做什么」，工具集正是同一类问题。 */
+            footerSlot={
+              <LaneSwitch
+                sessionId={sessionId}
+                initialMode={laneModeOf(board)}
+                labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
+                label={t("collab.lane.label")}
+                hint={t("collab.lane.hint")}
+                notice={laneFollowNotice}
+                onManualSwitch={(next) => remember({ lane: next })}
+              />
+            }
+          />
+        )}
 
 
       </div>

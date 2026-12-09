@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, ArrowDown, CheckCircle2, Info, ListTodo, ShieldCheck, Undo2, X } from "lucide-react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ContextBudget } from "@/lib/pi-types";
@@ -11,6 +11,7 @@ import { useHostHealth } from "@/hooks/useHostHealth";
 import { estimateContextTokens, resolveTokenGuards, takeResumeBaseline, type TokenGuardKind } from "@/lib/token-guard";
 import { compactionNoticeText } from "@/lib/compaction-notice";
 import { formatTokenCount } from "@/lib/token-format";
+import { agentsFeed } from "@/lib/collab/live-store";
 import { TokenGuardBanner } from "./TokenGuardBanner";
 import { StreamHealthBanner } from "./StreamHealthBanner";
 import { RetryNotice } from "./RetryNotice";
@@ -981,12 +982,28 @@ function ChatSession({
   const wheelUpRef = useRef(false);
   /** 最近一次 wheel 事件的时间戳：用于区分「滚轮引起的滚动」和「拖拽/键盘引起的滚动」。 */
   const wheelAtRef = useRef(0);
+  /**
+   * 我们上一次把 scrollTop 写到底之后，它落到的值。
+   *
+   * 底部哨兵（IntersectionObserver）只能回答「现在贴不贴底」，回答不了
+   * 「为什么离开」。一轮跑完时最后一条消息会一次挂上工具块 / 用量小结 /
+   * 操作按钮组，单帧就能把哨兵顶出 120px 容差 —— 这在 IO 里跟「用户上翻」
+   * 长得一模一样，旧行为直接判成用户接管，跟随被永久关掉：页面自己蹿到半截、
+   * 右侧蓝条卡在中间、之后再也不跟到底。用户没摸过滚动条时 scrollTop 还等于
+   * 这个值，于是「顶下去」和「拉上去」可以分开判。
+   */
+  const lastPinnedTopRef = useRef(0);
+  /** 写到底，并记下这次写到的位置（见 lastPinnedTopRef 的注释）。 */
+  const markPinnedBottom = useCallback((el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight;
+    lastPinnedTopRef.current = el.scrollTop;
+  }, []);
   /** 输入时保持贴底：仅当用户当前在底部附近（手动上翻后不打扰）。 */
   const stickToBottomIfNear = useCallback(() => {
     if (userPausedRef.current || wheelUpRef.current || !isNearBottomRef.current) return;
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
+    if (el) markPinnedBottom(el);
+  }, [markPinnedBottom]);
 
   /**
    * 新一轮开始：只在用户没接管时贴底。
@@ -1003,14 +1020,40 @@ function ChatSession({
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         const el = scrollRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
+        if (el) markPinnedBottom(el);
       });
     });
     return () => {
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [chat.agentRunning]);
+  }, [chat.agentRunning, markPinnedBottom]);
+
+  /**
+   * 一轮结束（agentRunning true→false）后再补几次贴底。
+   *
+   * 收尾那一下是整轮里唯一「一次性长高一大截」的时刻：用量小结、操作按钮组、
+   * 「最终回复」分隔都是这时才挂上的。只靠 RO 的下一帧写入，遇到先被 clamp
+   * 再长高就会停在半截；这里按用户可见节奏补三拍，跟随状态仍然由用户说了算。
+   */
+  useEffect(() => {
+    if (chat.agentRunning) return;
+    if (userPausedRef.current || wheelUpRef.current || !followOutputRef.current) return;
+    const pin = () => {
+      if (userPausedRef.current || wheelUpRef.current || !followOutputRef.current) return;
+      const node = scrollRef.current;
+      if (node) markPinnedBottom(node);
+    };
+    pin();
+    const raf = requestAnimationFrame(pin);
+    const t1 = window.setTimeout(pin, 120);
+    const t2 = window.setTimeout(pin, 420);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [chat.agentRunning, markPinnedBottom]);
 
   /** 用户主动向上滚轮 = 明确想离开底部，立刻停止自动跟随。 */
   useEffect(() => {
@@ -1084,6 +1127,26 @@ function ChatSession({
         const entry = entries[entries.length - 1];
         if (!entry) return;
         const atBottom = entry.isIntersecting;
+        const node = scrollRef.current;
+        /**
+         * 被内容顶下去 ≠ 用户上翻：只要滚动位置还停在我们上次写到底的地方，
+         * 就说明没人动过滚动条，哨兵是被新挂上来的块顶出视野的 ——
+         * 继续跟随并立刻补写（这里是同步写，不等 RO 的下一帧）。
+         */
+        const pushedByContent =
+          !atBottom &&
+          !wheelUpRef.current &&
+          node !== null &&
+          node.clientHeight > 0 &&
+          node.scrollTop >= lastPinnedTopRef.current - 4;
+        if (pushedByContent) {
+          isNearBottomRef.current = true;
+          followOutputRef.current = true;
+          userPausedRef.current = false;
+          needsInitialBottomRef.current = false;
+          markPinnedBottom(node);
+          return;
+        }
         isNearBottomRef.current = atBottom;
         followOutputRef.current = atBottom;
         // 上滚未回底期间不解除接管、不补写底部（否则一推滚轮就被拽回）。
@@ -1094,15 +1157,14 @@ function ChatSession({
           // 回到贴底那一刻先补写一次：RO 只在高度变化时回调，
           // 如果内容已停止增长（流结束 / 已渲染完），光靠标志位复位页面不会动，
           // 用户看到的就是「滚到底了也不恢复跟随」。
-          const node = scrollRef.current;
-          if (node) node.scrollTop = node.scrollHeight;
+          if (node) markPinnedBottom(node);
         }
       },
       { root: el, rootMargin: "0px 0px 120px 0px", threshold: 0 },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [showTranscript]);
+  }, [showTranscript, markPinnedBottom]);
   /**
    * 「首次打开这个会话，才自动贴底」。
    * 同一个会话（标签页）再次切回来时 `session.id` 不变，这里不会重跑，
@@ -1133,8 +1195,8 @@ function ChatSession({
     }
     pendingBottomRef.current = false;
     if (settleMs > 0) pinBottomUntilRef.current = performance.now() + settleMs;
-    el.scrollTop = el.scrollHeight;
-  }, []);
+    markPinnedBottom(el);
+  }, [markPinnedBottom]);
 
   /**
    * 「用户亲手发消息 / 点回到最新」：无条件恢复跟随并贴底。
@@ -1402,7 +1464,7 @@ function ChatSession({
       const node = scrollRef.current;
       if (!node) return;
       // 越界值会被浏览器夹到底部：等价于「贴底」，且不读布局。
-      node.scrollTop = node.scrollHeight;
+      markPinnedBottom(node);
     };
     const observer = new ResizeObserver(() => {
       const content = el.firstElementChild;
@@ -1423,7 +1485,7 @@ function ChatSession({
       observed = content;
     }
     return () => observer.disconnect();
-  }, [showTranscript]);
+  }, [showTranscript, markPinnedBottom]);
 
   /**
    * 同步兜底：React 提交 DOM 与 RO 回调之间有一帧级时间差，
@@ -1914,6 +1976,14 @@ function ChatSession({
   // 上游配额只拉一次：输入框下方的用量条与底部状态栏共享同一份快照，
   // 避免同一个上游配额接口被请求两遍（有速率限制风险）。
   const upstreamUsage = useUpstreamUsage(currentModel?.provider ?? null);
+  /**
+   * 累计真账：整份会话日志的累计用量（含被 fork / compaction 淘汰的支线）。
+   *
+   * 与协作底栏同一份口径 —— 同一个会话在两种界面下必须显示同一个金额。
+   * 它只用于费用与 Token；上下文占比、缓存命中仍走 sessionStats。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  const ledger = agentsFrame?.usage.find((item) => item.sessionId === session?.id) ?? null;
 
   const composer = (
     <div className="flex flex-col gap-2">
@@ -2259,6 +2329,7 @@ function ChatSession({
         contextUsage={chat.contextUsage}
         contextBudget={chat.contextBudget}
         activity={chat.sessionActivity}
+        ledger={ledger ? { tokens: ledger.tokens, costUsd: ledger.costUsd } : null}
         upstreamUsage={upstreamUsage.currentUsage}
         allUsages={upstreamUsage.usages}
         loading={upstreamUsage.loading}

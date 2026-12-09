@@ -97,13 +97,31 @@ export function resolveSubagentMaxTurns(
   return { maxTurns: parsed, source: "env", reason: `${SUBAGENT_MAX_TURNS_ENV}=${parsed}` };
 }
 
+/** 轮数闸门的三种状态：预算内 / 缓冲轮 / 已用满。 */
+export type TurnGate = "open" | "grace" | "hard";
+
 export interface TurnBudget {
   allowed: boolean;
   /** 即将使用的那一轮的序号（1 起）。 */
   turns: number;
   /** `null` = 无硬上限（常驻舰队 Agent）。 */
   maxTurns: number | null;
+  state: TurnGate;
+  /** 缓冲轮额度（本次判定的 grace 有多大）。 */
+  graceTurns?: number;
   reason?: string;
+}
+
+/**
+ * 缓冲轮额度：预算用满后还允许几轮收口。
+ *
+ * 轮数不是成本代理（读一行和读十个文件都算一轮），所以到点直接掐是拿能力换假设的
+ * 省钱。给一小段缓冲，让它在倒数轮里把结论/交接写出来，成本只有几轮，
+ * 省掉的却是一次「重新派活 + 重新寻路」。上限 6 轮，防止缓冲变成第二个硬上限。
+ */
+export function turnGraceOf(maxTurns: number): number {
+  if (!Number.isFinite(maxTurns) || maxTurns <= 0) return 0;
+  return Math.min(6, Math.max(2, Math.ceil(maxTurns / 2)));
 }
 
 /**
@@ -119,51 +137,93 @@ export interface TurnBudget {
 export function checkTurnBudget(
   turns: number,
   maxTurns: number | null = DEFAULT_SUBAGENT_MAX_TURNS,
+  options: { grace?: number } = {},
 ): TurnBudget {
   const used = Math.max(0, Math.floor(turns));
   if (maxTurns === null) {
-    return { allowed: true, turns: used, maxTurns: null };
+    return { allowed: true, turns: used, maxTurns: null, state: "open" };
   }
   if (used <= maxTurns) {
-    return { allowed: true, turns: used, maxTurns };
+    return { allowed: true, turns: used, maxTurns, state: "open" };
+  }
+  const grace = options.grace ?? turnGraceOf(maxTurns);
+  if (used <= maxTurns + grace) {
+    return {
+      allowed: true,
+      turns: used,
+      maxTurns,
+      state: "grace",
+      graceTurns: grace,
+      reason:
+        `${maxTurns} 轮预算已用满，进入缓冲（还剩 ${maxTurns + grace - used} 轮）：` +
+        "停开新工作，把已做什么（file:line）/ 还差什么 / 下一步写清楚。",
+    };
   }
   return {
     allowed: false,
     turns: used,
     maxTurns,
+    state: "hard",
+    graceTurns: grace,
     reason:
-      `已用满 ${maxTurns} 轮对话上限（单次请求-响应制）。` +
-      "需要继续时，请让主 Agent 汇总已有结论、新建一个子 Agent 重新开始，而不是继续追问同一个。",
+      `已用满 ${maxTurns} 轮预算 + ${grace} 轮缓冲（单次请求-响应制）。` +
+      "需要更多轮时，请让主 Agent 在派活时显式给 maxTurns（或换常驻舰队 Agent），不要原样重试。",
   };
 }
 
+/** 上下文超预算时该做什么：压缩后继续 / 直接停。 */
+export type ContextAction = "ok" | "compact" | "stop";
+
 export interface ContextBreach {
+  /** 超过阈值（= state 不是 ok）。保留旧字段，调用方改判 state。 */
   breached: boolean;
   tokens: number;
   limit: number;
+  state: ContextAction;
   reason?: string;
 }
 
 /**
- * 熔断判定。`tokens` 取不到（null / NaN / 负数）时不熔断 ——
+ * 熔断判定：**先压缩，压不动才停**。
+ *
+ * 旧版一旦超限就 abort。那是把终止点选在了最贵的时刻 —— 前面的上下文已经付过钱，
+ * 直接丢弃等于全损。现在分三态：
+ *   - `ok`：没超；
+ *   - `compact`：超了但还没压缩过 → 调用方把大工具输出外置到磁盘后继续；
+ *   - `stop`：压缩过仍超（或压根没有可外置的东西）→ 才是真熔断。
+ *
+ * `tokens` 取不到（null / NaN / 负数）时不熔断 ——
  * 宁可少拦一次，也不要因为拿不到用量就把正常任务打断。
  */
 export function checkContextBreaker(
   tokens: number | null | undefined,
   limit = CONTEXT_BREAKER_TOKENS,
+  options: { compacted?: boolean } = {},
 ): ContextBreach {
   if (tokens === null || tokens === undefined || !Number.isFinite(tokens) || tokens <= 0) {
-    return { breached: false, tokens: 0, limit };
+    return { breached: false, tokens: 0, limit, state: "ok" };
   }
   const used = Math.round(tokens);
-  if (used <= limit) return { breached: false, tokens: used, limit };
+  if (used <= limit) return { breached: false, tokens: used, limit, state: "ok" };
+  if (!options.compacted) {
+    return {
+      breached: true,
+      tokens: used,
+      limit,
+      state: "compact",
+      reason:
+        `上下文已达 ${used.toLocaleString()} tokens，超过单 Agent ${limit.toLocaleString()} tokens 熔断阈值：` +
+        "先把大工具输出外置到磁盘、压缩后再继续（不中断本轮）。",
+    };
+  }
   return {
     breached: true,
     tokens: used,
     limit,
+    state: "stop",
     reason:
-      `上下文已达 ${used.toLocaleString()} tokens，超过单 Agent ${limit.toLocaleString()} tokens 熔断阈值。` +
-      "已中断本轮：请缩小题问范围，或把任务拆成几个短任务重新派发。",
+      `上下文已达 ${used.toLocaleString()} tokens，超过单 Agent ${limit.toLocaleString()} tokens 熔断阈值，` +
+      "且压缩后仍在预算之外。已中断本轮：请缩小题问范围，或把任务拆成几个短任务重新派发。",
   };
 }
 
@@ -274,7 +334,7 @@ export function buildSubagentFailureReport(input: SubagentFailureInput): string 
           : "全程没有任何文件改动 —— 这一半路是在寻路而不是在干活，加轮数不解决问题。";
       return (
         head +
-        "续派请新建子 Agent 接手，并在 taskPrompt 里直接给 file:line 锚点省掉寻路轮数；" +
+        "续派时把 maxTurns / token 预算显式给足，并在 taskPrompt 里直接给 file:line 锚点省掉寻路轮数；" +
         "需要反复试错的长活改用 herdr_spawn 常驻舰队 Agent（无硬轮数上限）。"
       );
     }

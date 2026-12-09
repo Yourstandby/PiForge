@@ -71,7 +71,7 @@ export function AgentAvatar({
         与图之间露出一圈白方框（抽屉里那几张尤其明显，因为尺寸大）。
         这里给 img 自己同样的圆角与底色，白底就等于外框底色，方框消失。
       */}
-      {/* eslint-disable-next-line @next/next/no-img-element -- 固定 256px webp，next/image 的优化器在这里只多一层 IPC */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- 572×1024 的 webp，next/image 的优化器在这里只多一层 IPC */}
       <img
         src={resolved.dataUrl ?? `/collab/${resolved.illusId}.webp`}
         alt=""

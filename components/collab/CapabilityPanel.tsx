@@ -7,7 +7,7 @@
  * 设计稿里「按 agent 授权 / 接入外部池」需要 Host 侧的能力位，这里没有，也不假装有：
  * 面板标题写明是「项目级」。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "../I18nProvider";
 
 interface McpRow {
@@ -22,7 +22,16 @@ interface McpRow {
   enabled?: boolean;
 }
 
-export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose: () => void }) {
+export function CapabilityPanel({
+  cwd,
+  onClose,
+  footerSlot,
+}: {
+  cwd: string | null;
+  onClose: () => void;
+  /** 底栏插槽：面板是「这个项目能做什么」的汇总处，会话的模式（工具集）也归这里。 */
+  footerSlot?: ReactNode;
+}) {
   const { t } = useI18n();
   const [rows, setRows] = useState<McpRow[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +143,7 @@ export function CapabilityPanel({ cwd, onClose }: { cwd: string | null; onClose:
       </div>
 
       <footer className="shrink-0 border-t border-divider px-3 py-2">
+        {footerSlot ? <div className="mb-2">{footerSlot}</div> : null}
         <p className="text-[11px] leading-4 text-ink-faint">{t("collab.caps.hint")}</p>
       </footer>
     </aside>

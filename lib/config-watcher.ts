@@ -43,7 +43,35 @@ declare global {
  * 它们每写一条都会触发 fs.watch，但和「配置热重载」无关 —— 不过滤的话
  * 每 250ms 就 emit 一次，Next 侧会不停重拉 /api/sessions，左侧会话栏一直跳。
  */
-const VOLATILE_PATHS = ["sessions", "process-state", "memory", "logs", "cache"];
+const VOLATILE_PATHS = [
+  "sessions",
+  "process-state",
+  "memory",
+  "logs",
+  "cache",
+  /**
+   * 协作黑板：`collab/<sessionId>.jsonl`，**每条黑板记录都会写一次**。
+   *
+   * 漏了它的时候，发一句话 / 派一次活 / 一条回执 / 一次交付，全都会触发
+   * `agent.reloadResources`（实测日志：`watch collab\*.jsonl → reload v83…v105`
+   * 连着刷）。代价是实打实的三条：
+   *   1. 会话被标脏，下一句 prompt 前先 `await reloadResources()`，与正在跑的那一轮抢资源；
+   *   2. 每轮多十几次无意义的资源重载；
+   *   3. 面板的 config 热重载也跟着跳，看上去就是"发了没反应 / 做完了没反应"。
+   * 黑板的推送通道是 /api/board/events（fs.watch 那条），不该借配置热重载这条路。 */
+  "collab",
+  /**
+   * 会话检查点：每轮都会写 `session-checkpoints/<sessionId>.json`（含 entries /
+   * commit / dirtyFiles），实测 245 行日志里触发 32 次 reload，全部是运行态。
+   */
+  "session-checkpoints",
+  /**
+   * 技能统计：`skill-reads.jsonl` 是 append-only，每读一次技能 / 每次任务结算
+   * 都追加一行。实测触发 16 次 reload，同样与配置无关。
+   * 首段是文件名本身，靠 `head.startsWith("skill-reads.")` 命中。
+   */
+  "skill-reads",
+];
 
 /**
  * 是否是高频运行态写入（不是配置变更）。

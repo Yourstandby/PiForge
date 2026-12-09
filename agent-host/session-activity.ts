@@ -33,6 +33,23 @@ interface Entry {
   toolCalls: SubagentToolCallView[];
   thoughts: SubagentThoughtView[];
   turn: number;
+  /** 本轮正在输出的末尾一段（有界）：面板的「进行中气泡」用它。 */
+  streaming?: string;
+}
+
+/** 流式正文只留末尾这么多字：完整正文在 message_end 后由黑板条目给出。 */
+const STREAM_TAIL_CHARS = 1_200;
+/** 流式推送节流：500ms 一帧，肉眼就是连续的，payload 也不会每秒涨几 KB。 */
+const STREAM_THROTTLE_MS = 500;
+
+/** 从 message_update 里取出当前已有的正文（累计，不是增量），只留末尾一段。 */
+function streamingTextOf(message: { content?: unknown } | undefined): string {
+  const text = contentParts(message)
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => String(part.text))
+    .join("\n")
+    .trim();
+  return text.length <= STREAM_TAIL_CHARS ? text : text.slice(-STREAM_TAIL_CHARS);
 }
 
 const entries = new Map<string, Entry>();
@@ -154,6 +171,26 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
       return;
     }
 
+    /**
+     * 流式输出也要推进 updatedAt。
+     *
+     * 长回答常常一两分钟没有任何工具事件：只靠工具与 message_end 刷新的话，
+     * 「还活着」和「推送断了」在时间戳上完全一样 —— 客户端没法把在跑的人
+     * 和幽灵工作态区分开，只能二选一（永远 Working，或把长回答误判成卡死）。
+     * 这里每秒最多推一次，噪音与一次工具事件同级。
+     */
+    if (typed.type === "message_update") {
+      /** 末尾一段随帧更新（不 notify 也不亏：下一帧就带上了）。 */
+      const streaming = streamingTextOf(typed.message);
+      if (streaming) entry.streaming = streaming;
+      if (now - entry.updatedAt >= STREAM_THROTTLE_MS) {
+        entry.status = entry.toolCalls.some((item) => item.status === "running") ? "working" : "thinking";
+        entry.updatedAt = now;
+        notify();
+      }
+      return;
+    }
+
     if (typed.type === "message_end") {
       entry.turn += 1;
       const thinking = thinkingOf(typed.message);
@@ -166,6 +203,8 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
        * 复用 usageOf 而不是在这里再解析一次：两条链路对 usage 的理解必须一致。
        */
       const usage = usageOf(typed.message);
+      /* 这一轮的正文已经落定：半截的流式气泡必须撤掉，否则会和正式条目重复。 */
+      entry.streaming = undefined;
       if (thinking || usage) {
         entry.thoughts.push({
           at: now,
@@ -183,6 +222,24 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
     }
 
     if (typed.type === "agent_end") {
+      /**
+       * 收尾时把还挂着 running 的工具调用结掉。
+       *
+       * 原来这里只把 status 压回 idle：一次工具调用只要没等到 tool_execution_end
+       * （中断、超时、Host 重启、结果帧丢失），它就永远转圈。人看到的是
+       * 「面板显示 Working」「工具行一直转」，而主 Agent 自己转述成
+       * 「这条命令没有返回结果」然后带着这个错误认知继续往下说 —— 上一轮就是
+       * 这么把 git add 的结果丢掉的（改动其实进了暂存区，它以为没执行）。
+       *
+       * 标成 error 而不是 ok：没有结果就是没有结果，不能假装成功。
+       */
+      for (const call of entry.toolCalls) {
+        if (call.status !== "running") continue;
+        call.status = "error";
+        call.endedAt = now;
+        call.result ??= "会话结束时仍未收到结果";
+      }
+      entry.streaming = undefined;
       entry.status = "idle";
       entry.updatedAt = now;
       notify();
@@ -202,6 +259,7 @@ export function getSessionActivity(): SessionActivityView[] {
       updatedAt: entry.updatedAt,
       toolCalls: entry.toolCalls.map((call) => ({ ...call })),
       thoughts: entry.thoughts.map((thought) => ({ ...thought })),
+      ...(entry.streaming ? { streaming: entry.streaming } : {}),
     }));
 }
 

@@ -20,14 +20,34 @@ test("contentToText handles string content", () => {
   assert.equal(contentToText("hello"), "hello");
 });
 
-test("contentToText joins text and thinking blocks", () => {
+test("contentToText 只取发言，不取思考块", () => {
   const text = contentToText([
-    { type: "text", text: "line1" },
     { type: "thinking", thinking: "think" },
+    { type: "text", text: "line1" },
     { type: "toolCall", toolName: "bash", input: {} },
     { type: "image", source: { type: "url", url: "x" } },
   ]);
-  assert.equal(text, "line1\nthink");
+  /*
+   * 混进 thinking 的后果不是「多显示一段」：黑板镜像用 lastAssistantFromBranch
+   * 取这一轮的回答，于是一整段英文推理变成协作左栏的正文，真正的回答被挤到后面。
+   */
+  assert.equal(text, "line1");
+});
+
+test("lastAssistantFromBranch 不会把思考稿当成回答", () => {
+  const branch = [
+    {
+      type: "message",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "User asks: 做流式意义大吗…" },
+          { type: "text", text: "意义不大，属于性价比中等偏低的那类。" },
+        ],
+      },
+    },
+  ];
+  assert.equal(lastAssistantFromBranch(branch), "意义不大，属于性价比中等偏低的那类。");
 });
 
 test("contentToText returns empty for unknown shapes", () => {

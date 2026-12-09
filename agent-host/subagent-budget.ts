@@ -102,6 +102,69 @@ export function resolveSpawnMaxTurns(input: ResolveMaxTurnsInput): number | null
   return input.tierDefault;
 }
 
+export interface BudgetLedgerSnapshot {
+  cap: number;
+  /** 已经烧掉的。 */
+  spent: number;
+  /** 已派出但还在跑的那部分额度：它已经在花，不能同时借给第二个人。 */
+  reserved: number;
+  /** 还能派出去的量（cap 减 spent 减 reserved，不为负）。 */
+  remaining: number;
+}
+
+/**
+ * 池子上限：一个会话最多能烧多少 token（模型窗口 × SESSION_CAP_RATIO）。
+ *
+ * 单独成函数是因为账本、派活降档、面板报数三处必须用同一个数 ——
+ * 各算一遍就会出现「账本说还有余额，派活却被拒」。
+ */
+export function poolCapFor(windowTokens?: number | null): number {
+  const window = windowTokens && windowTokens > 0 ? windowTokens : DEFAULT_MODEL_WINDOW;
+  return Math.round(window * SESSION_CAP_RATIO);
+}
+
+/**
+ * 会话级预算账本。
+ *
+ * 为什么需要它：原来「本会话花了多少」是遍历内存里的 record 现算的 ——
+ *   1. 两个子 Agent 同时派活时彼此看不见对方要吃多少，超卖；
+ *   2. record 被回收（收尾淘汰）后那笔钱从账上消失，池子凭空回血；
+ *   3. 预算按 Agent 均分，读 8 个文件的活和改一行的活拿一样多。
+ *
+ * 现在：派活先 reserve，每轮按实耗 settle，收尾 release 没用掉的部分。
+ * 余额 = cap 减 spent 减 reserved 由账本一处给出；转让就是「预留退回池子」。
+ */
+export interface BudgetLedger {
+  snapshot(): BudgetLedgerSnapshot;
+  reserve(tokens: number): void;
+  settle(tokens: number): void;
+  release(tokens: number): void;
+}
+
+export function createBudgetLedger(capTokens: number): BudgetLedger {
+  const cap = Math.max(0, Math.round(capTokens));
+  let spent = 0;
+  let reserved = 0;
+  const free = () => Math.max(0, cap - spent - reserved);
+  return {
+    snapshot: () => ({ cap, spent, reserved, remaining: free() }),
+    reserve(tokens) {
+      /** 按余额夹紧：并发派活时两个人可能同时盯上同一笔余额，不夹就会超卖。 */
+      reserved += Math.min(Math.max(0, Math.round(tokens)), free());
+    },
+    settle(tokens) {
+      const amount = Math.max(0, Math.round(tokens));
+      /* 实耗先吃掉自己的预留，超出部分才直接计入已花。 */
+      const fromReserve = Math.min(amount, reserved);
+      reserved -= fromReserve;
+      spent += amount;
+    },
+    release(tokens) {
+      reserved = Math.max(0, reserved - Math.max(0, Math.round(tokens)));
+    },
+  };
+}
+
 export interface ResolveBudgetInput {
   /** 派活方显式给的预算（最高优先级）。 */
   explicitTokens?: number | null;
@@ -111,6 +174,8 @@ export interface ResolveBudgetInput {
   windowTokens?: number | null;
   /** 本会话已经烧掉的 token（input + output 累计）。 */
   sessionSpentTokens?: number | null;
+  /** 已派出、还在跑的那部分额度（见 createBudgetLedger）：不扣就会超卖。 */
+  sessionReservedTokens?: number | null;
   /** 会话总预算覆盖（默认窗口 × 2）。 */
   sessionCapTokens?: number | null;
   env?: Record<string, string | undefined>;
@@ -139,7 +204,8 @@ export function resolveSubagentBudget(input: ResolveBudgetInput = {}): ResolvedB
   const ceiling = Math.round(window * WINDOW_CEILING_RATIO);
   const cap = input.sessionCapTokens ?? Math.round(window * SESSION_CAP_RATIO);
   const spent = Math.max(0, input.sessionSpentTokens ?? 0);
-  const remaining = Math.max(0, cap - spent);
+  const reserved = Math.max(0, input.sessionReservedTokens ?? 0);
+  const remaining = Math.max(0, cap - spent - reserved);
 
   const tierBudget = Math.round(window * TIER_WINDOW_RATIO[tier]);
   const estimated = Math.round(estimateTaskTokens(input.plan) * 1.5) + 8_000;
@@ -166,7 +232,7 @@ export function resolveSubagentBudget(input: ResolveBudgetInput = {}): ResolvedB
       tokens: 0,
       maxTurns: TIER_MAX_TURNS[tier],
       tier,
-      reason: "会话预算已用尽（" + spent + "/" + cap + "），不再派活",
+      reason: "会话预算已用尽（已花 " + spent + " + 预留 " + reserved + " / 上限 " + cap + "），不再派活",
       exhausted: true,
     };
   }

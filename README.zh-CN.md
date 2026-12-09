@@ -128,7 +128,7 @@ cd PiForge
 npm install
 
 npm run dev                 # 浏览器模式：http://localhost:30141（前端 HMR）
-npm run dev:electron:hot    # Electron 窗口 + HMR（dev 下自己起 next dev）
+npm run dev:electron:hot    # Electron 窗口 + HMR（连已在跑的 next dev，没有就代起）
 npm run dev:electron        # Electron 窗口，读 out/ 静态导出
 npm run setup:hooks    # 一次性：装 pre-commit 闸门（verify --precommit）
 ```
@@ -136,7 +136,10 @@ npm run setup:hooks    # 一次性：装 pre-commit 闸门（verify --precommit�
 > `dev:electron` 加载的是 `out/` 下的静态导出。若 `out/` 落后于 `app/ components/ lib/ hooks/ public/`，
 > 前置护栏会直接报错并提示先跑 `npm run build:static` —— 否则你会一直对着旧 UI 调试。
 > 只想警告不拦：`PIFORGE_SKIP_STATIC_FRESHNESS=1`。
-> 改前端想「保存即见」，用 `dev:electron:hot`（窗口连 `next dev`，桌面壳里也有 HMR）；
+> 改前端想「保存即见」，用 `dev:electron:hot`：窗口连**同一条** `next dev`（`next dev` 有
+> `.next/dev/lock` 单实例锁，各起一条必然抢锁失败），桌面壳里也有 HMR；脚本还会剥掉
+> 从 PiForge 内置终端继承的 `ELECTRON_RUN_AS_NODE` / `PIFORGE_AGENT_*`（要保留设
+> `PIFORGE_DEV_KEEP_HOST_ENV=1`）。
 > 改 `agent-host/*.ts` 时 `npm run dev` 会自动重建并重启 Host，渲染进程自动重连。
 
 常用脚本：

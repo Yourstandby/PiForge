@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CollabAgent, CollabStreamItem } from "./model.ts";
-import { aggregateUsage } from "./usage.ts";
+import { meterFromRounds, aggregateUsage, meterByTurn, meterForItems } from "./usage.ts";
 
 function thought(
   authorId: string,
@@ -113,4 +113,129 @@ test("负数与 NaN 不会污染账单", () => {
   ]);
   assert.equal(summary.total.tokens, 30);
   assert.ok(summary.total.costUsd >= 0);
+});
+
+function toolItem(authorId: string, turn: number, at: number, thinking?: boolean): CollabStreamItem {
+  return {
+    id: "t:" + authorId + ":" + at,
+    at,
+    kind: "tool",
+    authorId,
+    authorName: authorId,
+    role: "subagent",
+    text: "bash",
+    tone: "info",
+    turn,
+    ...(thinking ? { thought: { thinking: "", turn } } : {}),
+  };
+}
+
+test("日志轮次补账：按时间窗左闭右开，at=0 的记录不认领", () => {
+  const rounds = [
+    { at: 100, tokens: 10, costUsd: 0.001, toolCalls: 1 },
+    { at: 200, tokens: 20, costUsd: 0.002, toolCalls: 2 },
+    { at: 300, tokens: 40, costUsd: 0.004, toolCalls: 0 },
+    { at: 0, tokens: 999, costUsd: 9, toolCalls: 9 },
+  ];
+  const meter = meterFromRounds(rounds, 100, 300)!;
+  assert.equal(meter.tokens, 30);
+  assert.equal(meter.tools, 3);
+  assert.ok(Math.abs(meter.costUsd - 0.003) < 1e-9);
+  assert.equal(meter.estimated, true);
+  assert.equal(meter.reported, true);
+
+  /* 右开：300 那一轮属于下一段，不许在这段再算一次（双计费）。 */
+  assert.equal(meterFromRounds(rounds, 300, 400)!.tokens, 40);
+});
+
+test("时间窗里没有轮次就返回 null：不造一个全 0 的「≈ 0」", () => {
+  assert.equal(meterFromRounds([{ at: 100, tokens: 1, costUsd: 0.1, toolCalls: 1 }], 500, 900), null);
+  assert.equal(meterFromRounds([], 0), null);
+});
+
+test("按轮聚合：工具次数与用量分开计，思考行不算工具调用", () => {
+  const stream: CollabStreamItem[] = [
+    toolItem("a", 1, 10),
+    toolItem("a", 1, 11),
+    toolItem("a", 1, 12, true), // 思考行：不是一次工具调用
+    {
+      ...toolItem("a", 1, 13),
+      thought: { thinking: "…", turn: 1, tokens: 400, cost: 0.01 },
+    },
+  ];
+  const meter = meterByTurn(stream)["a#1"]!;
+  assert.equal(meter.tools, 2, "思考行不该被算成一次工具调用");
+  assert.equal(meter.tokens, 400);
+  assert.ok(Math.abs(meter.costUsd - 0.01) < 1e-9);
+  assert.equal(meter.reported, true);
+});
+
+test("轮次跨席位独立编号：Coder 第 2 轮与 QA 第 2 轮不能合成一笔", () => {
+  const stream: CollabStreamItem[] = [
+    { ...toolItem("coder", 2, 10), thought: { thinking: "", turn: 2, tokens: 100 } },
+    { ...toolItem("qa", 2, 20), thought: { thinking: "", turn: 2, tokens: 900 } },
+  ];
+  const meters = meterByTurn(stream);
+  assert.equal(meters["coder#2"]!.tokens, 100);
+  assert.equal(meters["qa#2"]!.tokens, 900);
+});
+
+test("没有上报的轮次 reported=false：界面据此不印 0", () => {
+  const meter = meterByTurn([toolItem("a", 1, 10)])["a#1"]!;
+  assert.equal(meter.reported, false);
+  assert.equal(meter.tools, 1);
+});
+
+test("按段聚合：没有 turn 的黑板记录也能带上同段的账", () => {
+  /* 这是「界面上一条都不显示」的真因：board 记录没有 turn，按 turn 查永远查不到。
+     按段聚合后，它跟着同段里的工具行一起算出账。 */
+  const boardRow: CollabStreamItem = {
+    id: "b1",
+    at: 5,
+    kind: "board",
+    authorId: "session:s1",
+    authorName: "Director",
+    role: "parent",
+    text: "回答",
+    tone: "info",
+  };
+  /* 一条普通工具行（无 thought）+ 一条带用量的思考行：与真实流水同构。 */
+  const toolRow = toolItem("session:s1", 1, 6);
+  const thinkRow: CollabStreamItem = {
+    ...toolItem("session:s1", 1, 7, true),
+    thought: { thinking: "…", turn: 1, tokens: 900, cost: 0.02 },
+  };
+  const meter = meterForItems([boardRow, toolRow, thinkRow]);
+  assert.equal(meter.tools, 1, "思考行不该被算成一次工具调用");
+  assert.equal(meter.tokens, 900);
+  assert.equal(meter.reported, true);
+});
+
+test("空段与纯文本段不产生账，界面据此不占位", () => {
+  const meter = meterForItems([
+    { id: "b", at: 1, kind: "board", authorId: "a", authorName: "A", role: "subagent", text: "x", tone: "info" },
+  ]);
+  assert.equal(meter.tools, 0);
+  assert.equal(meter.reported, false);
+});
+
+test("消息头取自己那一轮：同一段里的第 1、2 轮各自独立，不印累计", () => {
+  /** 该段共 3 次工具、1200 tokens；按轮该是 2/900 与 1/300。 */
+  const stream: CollabStreamItem[] = [
+    toolItem("a", 1, 10),
+    toolItem("a", 1, 11),
+    { ...toolItem("a", 1, 12, true), thought: { thinking: "…", turn: 1, tokens: 900, cost: 0.06 } },
+    toolItem("a", 2, 20),
+    { ...toolItem("a", 2, 21, true), thought: { thinking: "…", turn: 2, tokens: 300, cost: 0.02 } },
+  ];
+  const segment = meterForItems(stream);
+  assert.equal(segment.tokens, 1200, "段值仍然是整段累计（它现在只做兜底）");
+  assert.equal(segment.tools, 3);
+
+  const byTurn = meterByTurn(stream);
+  assert.equal(byTurn["a#1"]!.tokens, 900);
+  assert.equal(byTurn["a#1"]!.tools, 2);
+  assert.equal(byTurn["a#2"]!.tokens, 300);
+  assert.equal(byTurn["a#2"]!.tools, 1);
+  assert.ok(Math.abs(byTurn["a#1"]!.costUsd - 0.06) < 1e-9);
 });

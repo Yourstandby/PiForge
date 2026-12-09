@@ -10,8 +10,15 @@
  * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  BOARD_MAX_ATTACHMENTS,
+  BOARD_SCOPE_NUDGE_REF,
+  type BoardAssignment,
+  type BoardAttachment,
+  type BoardKind,
+  type BoardRole,
+} from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import type { CollabTask } from "@/lib/collab/model";
 import {
@@ -27,6 +34,7 @@ import {
   type StreamGroup,
 } from "@/lib/collab/model";
 import { termLines, termSummary } from "@/lib/collab/term";
+import { ScopeNudgeCard } from "./ScopeNudgeCard";
 import { useI18n } from "../I18nProvider";
 import {
   commitAttachments,
@@ -49,6 +57,10 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
+import { meterByTurn, meterForItems, meterFromRounds, type SegmentMeter, type UsageRound } from "@/lib/collab/usage";
+import { agentsFeed } from "@/lib/collab/live-store";
+import { formatTokenCount } from "@/lib/token-format";
+import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
@@ -81,6 +93,9 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 };
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
+
+/** 空数组常量：useMemo 里写 [] 会让依赖比较每次都认为变了。 */
+const EMPTY_ROUNDS: readonly UsageRound[] = [];
 
 
 
@@ -174,15 +189,87 @@ function RecordAttachments({
   );
 }
 
+/**
+ * 派活明细：结构化字段必须在**每个形状分支**里都出现。
+ *
+ * 之前只有最后那条默认分支画了 assign，note / record 分支把它整块吞掉 ——
+ * 「派给谁、碰哪些文件」就只剩正文里的散文，而散文不受任何校验（一句「只碰这两个
+ * 文件」后面只列了一条，也不会有任何东西报错）。文件改成 chip：一排等宽灰字既扫不动，
+ * 也点不出全路径。
+ */
+function AssignRows({ assign, lead }: { assign?: readonly BoardAssignment[]; lead?: boolean }) {
+  if (!assign || assign.length === 0) return null;
+  return (
+    <ul className={lead ? "assign is-lead" : "assign"}>
+      {assign.map((row) => (
+        <li className="assign-row" key={row.seat + "\u0000" + row.task}>
+          <span className="assign-seat">{row.seat}</span>
+          <span className="assign-task">{row.task}</span>
+          {row.files && row.files.length > 0 && (
+            <span className="assign-files" title={row.files.join("\n")}>
+              {row.files.slice(0, 3).map((file) => (
+                <span className="assign-file" key={file}>
+                  {shortRef(file)}
+                </span>
+              ))}
+              {row.files.length > 3 && (
+                <span className="assign-file" data-more="true">
+                  +{row.files.length - 3}
+                </span>
+              )}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 派活回执：只留一行「已并入派活 #N」。
+ *
+ * 「正文 / assign 行 / 已派给 Coder（黑板 #11）」是同一件事的三遍。归并判定在
+ * lib/collab/model.ts 的 mergeReceipts（只认正文里的 #seq 硬锚点），这里只负责画。
+ * 原文没有丢：点开就是原文，折叠的是重复，不是事实。
+ */
+function MergedReceipt({ item }: { item: CollabStreamItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="receipt" data-open={open ? "true" : undefined}>
+      <span className="receipt-mark" aria-hidden="true">
+        ↳
+      </span>
+      <span className="receipt-text">已并入派活 #{item.mergedInto}</span>
+      <button
+        type="button"
+        className="msg-badge receipt-more"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open ? "收起" : "展开原文"}
+      </button>
+      {open && <span className="receipt-body">{item.text}</span>}
+    </div>
+  );
+}
+
 function Block({
   item,
   cwd,
   sessionId,
   onPreviewImages,
+  onRepost,
+  onPrefillDraft,
+  posting,
 }: {
   item: CollabStreamItem;
   cwd?: string | null;
   sessionId?: string | null;
+  /** 范围卡上的「重派」：走的是人按输入框那次提交，和手打同一条路。 */
+  onRepost?: (text: string, kind: BoardKind) => void;
+  /** 范围卡上的「改范围再派」：只填进输入框，不发 —— 人不确认就没有副作用。 */
+  onPrefillDraft?: (text: string) => void;
+  posting?: boolean;
   /**
    * 点记录里的缩略图 → 交给外层查看器。
    * 传的是**本条记录里的整组图**（不止被点的那张），查看器里才能 ← → 换图。
@@ -214,6 +301,31 @@ function Block({
             ))}
           </div>
         </div>
+      );
+    }
+    /**
+     * 思考行（`item.thought`）默认只占一行，点开才看推理原文。
+     *
+     * 之前这里也走下面的单行 <div class="tool">：CSS 里 `.think > .think-head`
+     * 与 `.think-body` 早就写好了，但 JSX 从来没产出过这层结构，
+     * 于是「思考过程」被画成一条普通工具行 —— 推理正文（item.detail）压根没渲染，
+     * 勾着的那一行点上去也毫无反应。
+     */
+    if (item.thought && item.detail) {
+      return (
+        <details className="tool think">
+          <summary className="think-head">
+            <span className="tool-glyph" aria-hidden="true">
+              ▸
+            </span>
+            <span className="tool-name">{item.text}</span>
+            <span className="tool-res" data-ok="true">
+              {TONE_MARK[item.tone]}{" "}
+              {t(item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+            </span>
+          </summary>
+          <div className="think-body">{item.detail}</div>
+        </details>
       );
     }
     return (
@@ -267,6 +379,40 @@ function Block({
       </>
     );
   }
+  /**
+   * 范围被拦下：全流程里唯一需要人动手的节点，所以不按普通 note 渲染。
+   * 它是「说明 + 可点的候选范围」，不是一句汇报 —— 之前它和一条普通记录同形，
+   * 人一眼扫过去，然后等一个永远不会来的派活。
+   */
+  if ((item.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF)) {
+    const reason = (item.refs ?? []).find((ref) => ref.trim().startsWith("reason:"))?.trim().slice(7);
+    return (
+      <>
+        <div className="note" data-tone="blocked">
+          <MarkdownView text={item.text} />
+          <ScopeNudgeCard
+            rows={item.assign ?? []}
+            reason={reason}
+            onRepost={onRepost ? (text, kind) => onRepost(text, kind) : undefined}
+            onPrefill={onPrefillDraft}
+            posting={posting}
+          />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
+  /* 派活回执：内容已经并进那条派活，这里只留一行状态（原文可展开）。 */
+  if (item.mergedInto !== undefined) {
+    return (
+      <>
+        <MergedReceipt item={item} />
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
   /* 形状判断与左栏流水共用一份（lib/collab/model.ts）：长文本不塞语气块。 */
   const shape = boardItemShape(item);
   /* 设计稿的 note 只有 tone，没有 kind 徽标：提问=blocked、答复=ok，其余中性。 */
@@ -318,6 +464,7 @@ function Block({
       <>
         <div className="note" data-tone={tone}>
           <MarkdownView text={item.text} />
+          <AssignRows assign={item.assign} />
         </div>
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
@@ -331,6 +478,8 @@ function Block({
           <span className="record-kind">{t(KIND_KEY[kind])}</span>
           <span className="record-text">{item.text}</span>
         </div>
+        {/* 一行记录也是一条派活时，明细挂在行下面：塞进 .record 的 flex 行里会把正文挤扁。 */}
+        <AssignRows assign={item.assign} />
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
     );
@@ -341,20 +490,9 @@ function Block({
     <>
       {/* 「回复 + 附加信息（assign / refs）」的行：正文同样走 MarkdownView，
           不传 summary —— 摘要一旦优先，正文又被 20 字顶掉，看着像回答没说完。 */}
+      {/* 结构化的派活明细置顶：它才是这条记录的可执行部分，正文是"为什么这么拆"。 */}
+      <AssignRows assign={item.assign} lead />
       <MarkdownView text={item.text} />
-      {item.assign && item.assign.length > 0 && (
-        <ul className="assign">
-          {item.assign.map((row) => (
-            <li className="assign-row" key={row.seat + "\u0000" + row.task}>
-              <span className="assign-seat">{row.seat}</span>
-              <span className="assign-task">{row.task}</span>
-              {row.files && row.files.length > 0 && (
-                <span className="assign-files">{row.files.slice(0, 3).join(" · ")}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
       <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       {refs.length > 0 && (
         /* 文件引用改成一排 chip：原先是一串等宽灰字，标签和值一样重，
@@ -374,6 +512,8 @@ function Block({
 
 export function TaskThread({
   groups,
+  streaming = null,
+  streamingAction = null,
   agents = [],
   filter,
   onFilterChange,
@@ -411,6 +551,13 @@ export function TaskThread({
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
+  /**
+   * 主 Agent 本轮正在输出的末尾一段（Host 每 500ms 节流推一次）。
+   * 只画「进行中气泡」：正文落板后由正式条目接管，两者不同时出现。
+   */
+  streaming?: string | null;
+  /** 进行中气泡的副标题：主 Agent 最近一次工具调用（正在读 X / 正在跑 bash）。 */
+  streamingAction?: string | null;
   /**
    * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
    *
@@ -496,6 +643,8 @@ export function TaskThread({
   memoryKey?: string | null;
 }) {
   const { t } = useI18n();
+  /* 金额一律走这层：中文界面自动换算成人民币并换符号，其余语言保持美元。 */
+  const { formatCost } = useCurrency();
   /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
   const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
   /**
@@ -533,6 +682,25 @@ export function TaskThread({
   const slash = useSlashMenu(text, caretAt, cwd);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  /**
+   * 把一条草稿填进输入框（范围卡上的「改范围再派」）。
+   *
+   * 只填不发：候选范围是机器按相关度猜的，人几乎总要改一改才发。mention 一并清掉 ——
+   * 正文里已经写着 `@席位`，再叠一条 ref 只会在黑板上留下两份「这条是给谁的」。
+   */
+  const prefillDraft = useCallback((draft: string) => {
+    setText(draft);
+    setMentions([]);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(draft.length, draft.length);
+      node.scrollIntoView({ block: "nearest" });
+    });
+  }, []);
   const [attaching, setAttaching] = useState(false);
   /** 附件落地失败的原因：留着给人看，下一次粘贴自动清掉。 */
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -751,6 +919,20 @@ export function TaskThread({
     /* css 里那句「短促的提示」得有人收尾：1.6s 后自己撤掉，别留常亮横线。 */
     window.setTimeout(() => card.removeAttribute("data-triage-focus"), 1600);
   }, [scrollRef]);
+  /**
+   * 右栏点节点 → 左栏滚到那个人的最后一条。
+   *
+   * 选中态本来就共享，但只有高亮没有视线跟随：右栏点一下，那一行可能在屏幕外，
+   * 人还是不知道自己选了谁。取最后一个（最新的）而不是第一个。
+   */
+  useEffect(() => {
+    if (!selectedId) return;
+    const host = scrollRef.current;
+    if (!host) return;
+    const rows = host.querySelectorAll<HTMLElement>('[data-agent="' + selectedId.replace(/"/g, '\\"') + '"]');
+    rows[rows.length - 1]?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, scrollRef]);
+
   const allItems = groups.flatMap((group) => group.items);
   /**
    * triage 条里那条「未决提问」只在提问还挂在流上时才算未决：
@@ -810,6 +992,75 @@ export function TaskThread({
       },
     });
   }
+  /**
+   * 每一「段」（同一位作者相邻的一串消息）的计量。
+   *
+   * 不能按 turn 分组：黑板镜像出来的记录根本没有 turn，只有工具行与思考行才有，
+   * 于是段首那条 board 记录永远取不到计量 —— 界面上一条都不显示，
+   * 看起来像布局坏了，其实是键选错了。按段聚合后，没有 turn 的记录也会被并进
+   * 它所在的那一段，账照样算得出来。
+   *
+   * 这里不用 useMemo：blocks 本身就是每次渲染重建的，缓存一个依赖 items 的派生
+   * 并不会少算，只会多一层「缓存里放的是旧段」的风险。
+   */
+  const segments: number[] = [];
+  const segmentItems: CollabStreamItem[][] = [];
+  let previousAuthorId: string | null = null;
+  for (const block of blocks) {
+    const authorId = block.type === "item" ? block.item.authorId : block.group.authorId;
+    if (authorId !== previousAuthorId) segmentItems.push([]);
+    previousAuthorId = authorId;
+    segments.push(segmentItems.length - 1);
+    const current = segmentItems[segmentItems.length - 1]!;
+    if (block.type === "item") current.push(block.item);
+    else current.push(...block.group.items);
+  }
+  /** 与 blocks 对齐：每个块取自己所在段的那一笔，段首那行因此能显示整段的账。 */
+  const meters: SegmentMeter[] = segmentItems.map((list) => meterForItems(list));
+  /**
+   * 历史账：会话日志里的逐轮用量。
+   *
+   * activity 只活在 Host 内存里 —— 进程重启或会话被回收之后，历史消息的 usage
+   * 就永久是空的，那一页的计量再也不出现（人看到的是「怎么还是不显示」）。
+   * 日志派生的 rounds 是持久的，这里按段时间窗把它补回去（只看口径前缀区分本条/本段，
+   * 不再额外挂「≈」这种要 hover 才看得懂的符号）。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  const usageRounds: readonly UsageRound[] = useMemo(
+    () => (sessionId ? (agentsFrame?.usage.find((item) => item.sessionId === sessionId)?.rounds ?? EMPTY_ROUNDS) : EMPTY_ROUNDS),
+    [agentsFrame, sessionId],
+  );
+  /**
+   * 每段的起点。段与段之间按「本段第一条 → 下一段第一条」左闭右开切时间：
+   * 同一轮被两段同时认领就是双计费，比不显示更难查。
+   */
+  const segmentFrom: number[] = segmentItems.map((list) =>
+    list.reduce((min, item) => (item.at > 0 && item.at < min ? item.at : min), Number.POSITIVE_INFINITY),
+  );
+  /**
+   * 同一份流按「轮」再算一遍：消息头上印的是**这条回复自己那一轮**的账。
+   *
+   * 按段累加的问题：Director 一段里有十几轮，段首那条消息头就把整段的 token 全背下来
+   * （实测 19 次工具 · 334.7K），人拿它跟底部「本会话合计」一比，两个数一样大，
+   * 于是看起来总有一个是错的。实际是两个口径：一条回复 vs 一场会话。
+   *
+   * 不是所有行都有轮次（黑板镜像出来的回复没有 turn），这些行仍回落到段值。
+   */
+  const turnMeters = meterByTurn(blocks.flatMap((block) => (block.type === "item" ? [block.item] : block.group.items)));
+  /**
+   * 每段里有几条轮次。
+   *
+   * 段值要和单轮的数字并排出现在同一列，就必须让人看得出这是"一段"的量：
+   * 只写 476.6K / ¥0.0279，读的人会拿它跟下一行的单轮对，然后怀疑其中一个算错。
+   */
+  const segmentTurns: number[] = segmentItems.map((list) => {
+    const turns = new Set<number>();
+    for (const item of list) {
+      const turn = item.thought?.turn ?? item.turn;
+      if (typeof turn === "number") turns.add(turn);
+    }
+    return turns.size;
+  });
   const rows = blocks.length;
 
   /**
@@ -928,7 +1179,7 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {rows === 0 && pendingRows.length === 0 ? (
+        {rows === 0 && pendingRows.length === 0 && !streaming ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
@@ -954,6 +1205,26 @@ export function TaskThread({
           const flagged = blocked.has(authorId);
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
+          /**
+           * 计量取「轮」优先、段兜底，且工具次数与 token/费用**必须来自同一个对象**：
+           * 一处按段、一处按轮会拼出一个不存在的数字组合。
+           */
+          const rowTurn = item ? (item.thought?.turn ?? item.turn) : undefined;
+          const turnMeter =
+            typeof rowTurn === "number" ? (turnMeters[authorId + "#" + rowTurn] ?? null) : null;
+          const segmentIndex = segments[index]!;
+          const liveMeter = turnMeter ?? meters[segmentIndex] ?? null;
+          /* 实时上报优先；它空着才用日志轮次按时间窗补（历史消息只有这条路）。 */
+          const liveMeterUseful = liveMeter && (liveMeter.tools > 0 || liveMeter.reported) ? liveMeter : null;
+          const segmentMeter: SegmentMeter | null = leading
+            ? (liveMeterUseful ??
+              meterFromRounds(usageRounds, segmentFrom[segmentIndex] ?? 0, segmentFrom[segmentIndex + 1]))
+            : null;
+          /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
+          const meterForThisSegment = segmentMeter;
+          /* 这一笔是「本轮」还是「本段」：两者数字口径不同，必须在同一行里标出来。 */
+          const meterScope: "turn" | "segment" = turnMeter ? "turn" : "segment";
+          const segmentTurnCount = segmentTurns[segmentIndex] ?? 0;
           return (
             <article
               key={key}
@@ -990,12 +1261,43 @@ export function TaskThread({
                       阻塞
                     </span>
                   )}
+                  {/* 这一段的计量：只在这一段的第一条上出现，且只有真有上报才印。
+                      工具与用量同源（lib/collab/usage.ts 的 meterForItems）。 */}
+                  {leading && meterForThisSegment ? (
+                    <span className="msg-meter" title={t("collab.meter.title")}>
+                      {meterForThisSegment.tools > 0 && (
+                        <span className="mm-part">{t("collab.meter.tools", { count: String(meterForThisSegment.tools) })}</span>
+                      )}
+                      {meterForThisSegment.reported && (
+                        <>
+                          {/* 口径写在同一行：单轮 / 本段 N 轮。只靠 hover title 等于没标。 */}
+                          <span className="mm-part">
+                            {meterScope === "turn"
+                              ? t("collab.meter.turn")
+                              : segmentTurnCount > 0
+                                ? t("collab.meter.segment", { count: String(segmentTurnCount) })
+                                : t("collab.meter.segmentPlain")}
+                          </span>
+                          <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
+                        </>
+                      )}
+                    </span>
+                  ) : null}
                   <time className="msg-time">{clock(at)}</time>
                 </header>
                 <div className="msg-blocks">
                   {item ? (
                     <>
-                      <Block item={item} cwd={cwd} sessionId={sessionId} onPreviewImages={previewRecord} />
+                      <Block
+                        item={item}
+                        cwd={cwd}
+                        sessionId={sessionId}
+                        onPreviewImages={previewRecord}
+                        onRepost={(text, kind) => onPost(text, kind)}
+                        onPrefillDraft={prefillDraft}
+                        posting={posting}
+                      />
                       {/* 选项框就长在「我在答哪一条」下面，不用回头翻到输入框自己拼答案。 */}
                       {decision && onDecide && isOpenQuestion(item, decision.question) && (
                         <DecisionPrompt
@@ -1099,6 +1401,34 @@ export function TaskThread({
             </span>
           </article>
         ))}
+
+        {/*
+         * 进行中气泡：这一轮还没落板时，把末尾一段按流式样子先画出来。
+         * 只在「有人真的在说」时出现，落板即撤（Host 清 streaming + 这里判 running）。
+         * 不复用 StreamLine：那条路径带折叠/展开状态，半截文本会让折叠开合抖动。
+         */}
+        {streaming ? (
+          <article
+            className="msg"
+            data-agent="streaming"
+            data-group="lead"
+            data-status="working"
+            aria-live="polite"
+          >
+            <div className="msg-body">
+              <header className="msg-head">
+                <span className="msg-name">{title}</span>
+                <span className="msg-role">{streamingAction ?? t("collab.status.working")}</span>
+              </header>
+              <div className="msg-text is-open">
+                <p className="msg-para">{streaming}</p>
+                <span aria-hidden="true" className="stream-caret">
+                  ▍
+                </span>
+              </div>
+            </div>
+          </article>
+        ) : null}
       </div>
 
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}

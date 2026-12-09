@@ -8,7 +8,7 @@ import type { ManagedProcessView } from "./domains/processes.ts";
 import type { TerminalBlock } from "./domains/terminal.ts";
 import type { SubagentSnapshot } from "./domains/subagents.ts";
 import type { HerdrAgentView } from "./domains/herdr.ts";
-import type { SessionActivityView } from "./domains/session-activity.ts";
+import type { SessionActivityView, SessionUsageView } from "./domains/session-activity.ts";
 
 /** Topics that a client can subscribe to for the whole host lifetime. */
 export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric" | "agents";
@@ -59,6 +59,14 @@ export interface HostEventPayloads {
      * 多一条订阅就多一次握手、多一个切栏重连点。
      */
     activity?: SessionActivityView[];
+    /**
+     * 整场用量（按会话日志算，收尾后冻结）：底部「本会话合计」用它。
+     *
+     * 和 activity 的分工：activity 是「正在干什么」的内存快照（有界、重启即失），
+     * usage 是「这场一共花了多少」的账。分开两个字段而不是并进 activity，
+     * 因为前者随推送每秒变、后者在会话收尾后恒定不变。
+     */
+    usage?: SessionUsageView[];
   };
   "agent.event": {
     sessionId: string;

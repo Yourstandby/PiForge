@@ -9,10 +9,15 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
+import { gateTargetsOf, latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "@/lib/collab/selectors";
 import {
   STATUS_COLOR,
+  agentKindOf,
+  animatedAgentIds,
   capStateOf,
   formatDuration,
+  liveCounts,
+  seatKindCounts,
   type CollabAgent,
   type CollabCap,
   type CollabGate,
@@ -40,6 +45,7 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
   audit: "collab.gate.audit",
+  stall: "collab.gate.stall",
 };
 
 type NodeCardProps = {
@@ -55,6 +61,16 @@ type NodeCardProps = {
   recalls?: number;
   /** 交接去向：设计稿 hop 里的 “→ QA · impl 09:36”。 */
   next?: { name: string; label?: string } | null;
+  /** 这位最近一次工具调用：Director 卡靠它「动起来」，而不是只写一句 Working。 */
+  pulse?: { text: string; at: number } | null;
+  /** 最近几条工具（新的在后）：卡上铺开这一轮在跑什么，成/败各有颜色。 */
+  recent?: ReadonlyArray<{ text: string; tone: string }> | null;
+  /** 这位正在等更多人手（黑板上的 request:people）。 */
+  awaiting?: ReadonlySet<string> | null;
+  /** 这一帧轮到他播动效（热态窗口内、且在预算之内）。 */
+  animated?: boolean;
+  /** 这位的申请被配额拒了：角标换成「配额已满」，不再假装还在等。 */
+  denied?: { reason: string | null; detail: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -80,12 +96,29 @@ const NodeCard = memo(function NodeCard({
   recalls = 0,
   next = null,
   parallel = 0,
+  pulse = null,
+  recent = null,
+  awaiting = null,
+  animated = false,
+  denied = null,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDir = agent.seat === "parent";
   const archived = agent.state === "archived";
+  /* 空位席位不是 Agent：点开只会弹一个永远空的抽屉，所以不给点。 */
+  const emptySeat = Boolean(agent.placeholder);
+  /**
+   * 在等人手 ≠ 卡死。
+   *
+   * 申请已经写进黑板（request:people），Host 那边可能正在配额判定里等一个名额；
+   * 这时候用 blocked 的红点会让人以为它出错了，于是去按停止。这里单独一个标记：
+   * 状态点转琥珀，文字仍是等人手。
+   */
+  const denial = denied ?? null;
+  /* 被拒之后就不再"等人手"：脉冲会让人以为还在排队，实际是配额满了。 */
+  const waitingForHelp = (awaiting?.has(agent.id) ?? false) && denial === null;
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   /**
@@ -98,6 +131,25 @@ const NodeCard = memo(function NodeCard({
     : isDir
       ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
       : t("collab.progress", { pct });
+  /**
+   * 预算徽标：已用上下文 / 额度 · 已用轮 / 上限。
+   *
+   * 只在真派过活（有预算）的人身上出现：占位席位与主 Agent 没有这张单子。
+   * 用 token 数而不是百分比 —— 「22k/24k」能解释为什么它下一轮就没了，
+   * 「92%」不行。
+   */
+  const budgetText = agent.budget
+    ? (agent.budget.usedTokens === undefined
+        ? "–"
+        : agent.budget.usedTokens >= 1_000
+          ? Math.round(agent.budget.usedTokens / 100) / 10 + "k"
+          : String(agent.budget.usedTokens)) +
+      "/" +
+      (agent.budget.contextTokens >= 1_000
+        ? Math.round(agent.budget.contextTokens / 100) / 10 + "k"
+        : String(agent.budget.contextTokens)) +
+      (agent.budget.maxTurns === null ? "" : " · " + (agent.budget.turns ?? 0) + "/" + agent.budget.maxTurns)
+    : "";
   const capStates = caps.map((cap) => capStateOf(agent, cap, gate));
   const skillsOn = caps.filter((cap, index) => cap.kind === "skill" && capStates[index] === "on").length;
   const mcpOn = caps.filter((cap, index) => cap.kind === "mcp" && capStates[index] === "on").length;
@@ -126,8 +178,7 @@ const NodeCard = memo(function NodeCard({
    * 而下面那行 node-log 也印任务 —— 同一句话连印两遍，读起来像渲染坏了。
    * 提出来一次，两处都拿它比对。
    */
-  const roleText =
-    agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]));
+  const roleText = roleTextOf(agent, t(STATUS_KEY[agent.status]));
   /**
    * 空位席位（还没派活的默认席位）只该有一行身份，不该把「等待分配任务」印两遍。
    *
@@ -152,7 +203,14 @@ const NodeCard = memo(function NodeCard({
          光束据此「收束」淡出，而不是被直接掐掉（掐掉读作被打断，淡出读作做完了）。 */
       data-settled={agent.endedAt !== null && agent.status === "idle" ? "true" : "false"}
       data-node={agent.id}
-      onClick={() => onSelect(agent.id)}
+      data-empty={emptySeat ? "true" : "false"}
+      data-awaiting={waitingForHelp ? "true" : "false"}
+      data-animate={animated ? "true" : "false"}
+      aria-disabled={emptySeat ? "true" : undefined}
+      onClick={() => {
+        if (emptySeat) return;
+        onSelect(agent.id);
+      }}
       onMouseEnter={() => onHover(agent.id)}
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(agent.id)}
@@ -187,12 +245,33 @@ const NodeCard = memo(function NodeCard({
         <span className="node-line">
           <span className="node-name">{agent.name}</span>
           {agent.placeholder && <span className="node-chip">{t("collab.seat.default")}</span>}
+          {/* 常驻 / 临时一眼分得清：常驻跑完还在，临时跑完即终态。 */}
+          {agentKindOf(agent) === "resident" && (
+            <span className="node-chip" data-tone="resident">
+              常驻
+            </span>
+          )}
+          {agentKindOf(agent) === "temp" && (
+            <span className="node-chip" data-tone="temp">
+              临时
+            </span>
+          )}
           {recalls > 0 && (
             <span className="node-chip" data-tone="recall">
               已召回 {recalls}
             </span>
           )}
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
+          {waitingForHelp && (
+            <span className="node-chip" data-tone="ask">
+              等人手
+            </span>
+          )}
+          {denial && (
+            <span className="node-chip" data-tone="deny" title={denial.detail}>
+              配额已满
+            </span>
+          )}
         </span>
         <span className="node-sub">
           <span className="node-role">{roleText}</span>
@@ -205,9 +284,31 @@ const NodeCard = memo(function NodeCard({
               {capTally}
             </span>
           )}
+          {budgetText && (
+            <span className="node-caps" data-budget="true" title={t("collab.budget.title")}>
+              {budgetText}
+            </span>
+          )}
         </span>
         {(agent.error || (showTask && !agent.placeholder)) && (
           <span className="node-log">{agent.error ?? agent.task}</span>
+        )}
+        {/* 最近一次工具调用：这是「联动」里最该看见的一层 —— 谁此刻在跑什么。
+            Director 没有 task 文本，原来的卡上只有一句 Working，看不出动没动。 */}
+        {pulse && (
+          <span className="node-log node-pulse">
+            刚跑 · {pulse.text} · {formatDuration(Math.max(0, now - pulse.at))} 前
+          </span>
+        )}
+        {/* 这一轮调过哪几个工具：右栏原来只有「最近一条」，看不出链路的形状。 */}
+        {recent && recent.length > 1 && (
+          <span className="node-tools" aria-label={t("collab.tools.recent", { count: String(recent.length) })}>
+            {recent.map((tool, index) => (
+              <span key={tool.text + index} className="node-tool" data-tone={tool.tone}>
+                {tool.text}
+              </span>
+            ))}
+          </span>
         )}
       </span>
       {/* 进度只在「真的在推进 / 卡住 / 总监位」时才画：idle 的空进度条是纯装饰，
@@ -325,12 +426,17 @@ function GateCard({
   released,
   onFix,
   onRelease,
+  targets = {},
+  onPick,
 }: {
   gate: CollabGate;
   /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
   released?: boolean;
   onFix?: () => void;
   onRelease?: () => void;
+  /** 条件 id → 卡在哪些 agent 身上（见 lib/collab/selectors.gateTargetsOf）。 */
+  targets?: Partial<Record<string, string[]>>;
+  onPick?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
@@ -367,13 +473,28 @@ function GateCard({
           </span>
         </div>
         <div className="gate-conds">
-          {gate.conditions.map((condition) => (
-            <span className="gate-cond" key={condition.id} data-state={condition.pass ? "ok" : "fail"}>
-              <i className="gate-cond-dot" aria-hidden="true" />
-              <span className="gate-cond-label">{t(CONDITION_KEY[condition.id])}</span>
-              <span className="gate-cond-val">{condition.value}</span>
-            </span>
-          ))}
+          {gate.conditions.map((condition) => {
+            /* 没通过、且能指到具体的人 → 这一行可点，点了跳到第一个卡住的人。 */
+            const stuck = condition.pass ? [] : (targets[condition.id] ?? []);
+            const label = t(CONDITION_KEY[condition.id]);
+            return (
+              <button
+                type="button"
+                className="gate-cond"
+                key={condition.id}
+                data-state={condition.pass ? "ok" : "fail"}
+                disabled={stuck.length === 0}
+                title={stuck.length > 0 ? "跳到 " + stuck.length + " 个卡住的人" : undefined}
+                onClick={() => {
+                  if (stuck[0]) onPick?.(stuck[0]);
+                }}
+              >
+                <i className="gate-cond-dot" aria-hidden="true" />
+                <span className="gate-cond-label">{label}</span>
+                <span className="gate-cond-val">{condition.value}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="gate-foot">
           <span className="gate-note" data-state={tone}>
@@ -423,6 +544,13 @@ function ArchivedRow({
         >
           <span className="arow-dash" aria-hidden="true" />
           <span className="arow-name">{agent.name}</span>
+          {/* 回收池里也要分得清常驻与临时：常驻是被召回/归档的固定席位，临时是跑完就收的。 */}
+          <span
+            className="node-chip"
+            data-tone={agentKindOf(agent) === "resident" ? "resident" : "temp"}
+          >
+            {agentKindOf(agent) === "resident" ? "常驻" : "临时"}
+          </span>
           <span className="arow-meta">已归队 · {agent.toolDone} 项</span>
           {released[agent.id] && <span className="arow-tag">名额已释放</span>}
           <span className="arow-go" aria-hidden="true">
@@ -455,6 +583,10 @@ export function CollabBoard({
   decomposing = false,
   recruit,
   drawer,
+  ask = null,
+  onDecide,
+  awaiting = null,
+  denied = null,
 }: {
   view: CollabView;
   now: number;
@@ -484,6 +616,23 @@ export function CollabBoard({
   recruit?: React.ReactNode;
   /** 详情抽屉与它的遮罩：设计稿里它们挂在 .board 内，绝对定位相对板面。 */
   drawer?: React.ReactNode;
+  /**
+   * 还挂在板上的未决提问：作者是谁 + 可选答案。
+   *
+   * 左栏有 DecisionPrompt 可点，右栏原来只有个红点 —— 人在看节点时被卡住的是谁
+   * 明明一眼可见，却得切回左栏去批准。
+   */
+  ask?: { agentId: string; choices: ReadonlyArray<{ id: string; label: string }> } | null;
+  onDecide?: (choice: { id: string; label: string }) => void;
+  /**
+   * 正在等更多人手的人（作者 id）。
+   *
+   * 申请是写在黑板上的一条事实（lib/collab/people-request），能不能真派由 Host 的
+   * 配额判定；这里只负责让人一眼看出"他没卡死，是在等人"。
+   */
+  awaiting?: ReadonlySet<string> | null;
+  /** 被配额拒过的申请（作者 id → 原因）：节点角标改说"配额已满"。 */
+  denied?: Map<string, { reason: string | null; detail: string }> | null;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -495,10 +644,21 @@ export function CollabBoard({
   /** 设计稿的 board-sub 阈值：失败工具或未校验就算超阈值。 */
   const over = view.stats.failedTools > 0 || view.counts.unverified > 0;
   /**
-   * 板头的 active 要把主 Agent 算进去：他只存在于 view.agents[0]，不进 children
-   * 的 counts.active。左栏在滚字、板头却写 0 active，看起来就像两栏没接上。
+   * 板头的 active 要把主 Agent 算进去 —— 他只存在于 view.agents[0]，不进 children
+   * 的 counts.active。口径统一走 liveCounts：左上状态行与「在跑/席位」用的是同一份，
+   * 两处各写一遍加法就会各自漂移。
    */
-  const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
+  const activeNow = liveCounts(view).active;
+  /**
+   * 按身份点数：常驻席位（含被常驻 Agent 占用的位子）/ 临时招募 / 外部 worker。
+   *
+   * 原来只报 view.agents.length —— 4 张从未启动的空位和真实招募混成一个数，
+   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。
+   */
+  const seatCounts = seatKindCounts(view.agents);
+  const residentSeats = seatCounts.seat + seatCounts.resident;
+  /** 右栏自己的滚动容器：左栏点了人，要把它滚进视野。 */
+  const boardRef = useRef<HTMLDivElement>(null);
   /**
    * 板面副行：只列真正非零的信号。
    *
@@ -568,16 +728,59 @@ export function CollabBoard({
    * 新对象，让 memo 的浅比较每次都不相等。这里按 handoffs 折叠成一张表，
    * 同样的输入得到同样的引用，memo 才真的生效。
    */
-  const nextByAgent = useMemo(() => {
-    const out: Record<string, { name: string; label?: string }> = {};
-    for (const handoff of view.handoffs) {
-      const target = view.byId[handoff.to];
-      if (!target) continue;
-      out[handoff.from] = { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
+  const nextByAgent = useMemo(
+    () => nextByAgentOf(view.handoffs, view.byId),
+    [view.handoffs, view.byId],
+  );
+  /** 每个人最近几条工具：卡片上铺开，右栏才看得出「这一轮在跑什么」。 */
+  const toolsByAgent = useMemo(() => recentToolsByAgent(view.stream), [view.stream]);
+  /**
+   * 自动聚焦：有人刚开工就把它滚进视野。
+   *
+   * 一屏装不下时，正在跑的那张卡停在屏幕外等于没有联动；只在「新出现一个在跑的」
+   * 那一刻滚一次，不跟人的手动滚动打架。
+   */
+  const workingIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const host = boardRef.current;
+    const fresh = view.agents.filter(
+      (agent) => agent.status === "working" && agent.state === "active" && !workingIds.current.has(agent.id),
+    );
+    if (host && fresh[0]) {
+      const node = host.querySelector<HTMLElement>('[data-node="' + fresh[0].id.replace(/"/g, '\\"') + '"]');
+      node?.scrollIntoView({ block: "nearest" });
     }
-    return out;
-  }, [view.handoffs, view.byId]);
+    workingIds.current = new Set(view.agents.filter((agent) => agent.status === "working").map((agent) => agent.id));
+  }, [view.agents]);
+  /**
+   * 动效预算：只有最近 3 秒动过、且排在前 2 的节点才播循环动画。
+   * 关掉动画时状态依旧靠颜色与角标表达（见补丁层的退让规则）。
+   */
+  const animatedIds = useMemo(() => new Set(animatedAgentIds(view.agents, now)), [view.agents, now]);
+  /** 准入条件 → 卡在谁身上：没通过的那几条因此点得开。 */
+  const gateTargets = useMemo(() => gateTargetsOf(view.agents, view.gate), [view.agents, view.gate]);
+  /**
+   * 左栏点名字 → 右栏把那个节点滚进视野。
+   *
+   * 反过来（右栏 → 左栏）在 TaskThread 里做；两处都只看 selectedId，
+   * 谁也不必知道对方在滚动。
+   */
+  useEffect(() => {
+    if (!selectedId) return;
+    const host = boardRef.current;
+    if (!host) return;
+    const node = host.querySelector<HTMLElement>('[data-node="' + selectedId.replace(/"/g, '\\"') + '"]');
+    node?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
   const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
+
+  /**
+   * 每个人最近一次工具调用。
+   *
+   * 左栏在滚字的时候右栏却一动不动，是这个面板最常见的「像卡住了」——
+   * 联动不能只挂子 Agent 的树：Director 自己的工具行也该在这张卡上走。
+   */
+  const pulseByAgent = useMemo(() => latestToolByAgent(view.stream), [view.stream]);
 
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
@@ -589,6 +792,10 @@ export function CollabBoard({
         data-state={agent.status}
         /* 派活（down·绿）或收工返还（up·蓝）：一次性播一颗沿轨道过线的点。 */
         data-flow={flowOf(agent, now) ?? "none"}
+        /* 有交接去向的人常亮一条线：一次性光点划过之后，链路的形状仍留在板上。 */
+        data-link={nextOf(agent.id) ? "true" : "false"}
+        /* 申请上报：反向一小段琥珀回流（单次，不循环 —— 申请是事件不是状态）。 */
+        data-request={awaiting?.has(agent.id) ? "true" : "false"}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {
@@ -599,6 +806,24 @@ export function CollabBoard({
         <span className="tap-label" aria-hidden="true">
           {agent.inbound ?? "recruit"}
         </span>
+        {/* 待办落点：这个人就是那张未决提问的作者时，答案直接摆在卡下面。 */}
+        {ask && ask.agentId === agent.id && ask.choices.length > 0 && (
+          <span className="node-ask">
+            {ask.choices.slice(0, 2).map((choice) => (
+              <button
+                key={choice.id}
+                type="button"
+                className="gate-go"
+                onClick={() => onDecide?.(choice)}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </span>
+        )}
+        {/* 交接方向：一条沿导轨持续流动的短线（只有真的有去向才跑）。 */}
+        {nextOf(agent.id) ? <span className="link-flow" aria-hidden="true" /> : null}
+        {awaiting?.has(agent.id) ? <span className="ask-flow" aria-hidden="true" /> : null}
         <NodeCard
           agent={agent}
           tasks={tasks}
@@ -609,6 +834,11 @@ export function CollabBoard({
           now={now}
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
+          pulse={pulseByAgent[agent.id] ?? null}
+          recent={toolsByAgent[agent.id] ?? null}
+          awaiting={awaiting}
+          denied={denied?.get(agent.id) ?? null}
+          animated={animatedIds.has(agent.id)}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
@@ -631,13 +861,21 @@ export function CollabBoard({
             全部为零时给一句人话（全部空闲 / 没有待办）。
           */}
           <p className="board-meta">
-            {view.agents.length} 个席位
+            {residentSeats} 个常驻席
+            {seatCounts.temp > 0 ? "，" + seatCounts.temp + " 个临时" : ""}
+            {seatCounts.fleet > 0 ? "，" + seatCounts.fleet + " 个外部" : ""}
             {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
             {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
-            {boardSignals.length === 0 ? "没有待处理的事" : boardSignals.join("，")}
+            {boardSignals.length === 0
+              ? view.counts.total === 0
+                ? /* 一个子 Agent 都没有时，整棵树本来就不会有连线/传送点 —— 
+                     不说一句，板子读起来像「加载完了但坏了」。 */
+                  "还没有派活：右上「招募」加一个席位，或在左栏输入框直接写任务"
+                : "没有待处理的事"
+              : boardSignals.join("，")}
             {over && <b className="board-flag">超阈值</b>}
           </p>
         </div>
@@ -657,7 +895,7 @@ export function CollabBoard({
         )}
       </header>
 
-      <div className="board-body">
+      <div className="board-body" ref={boardRef}>
         {recruit}
 
         <div className="flow">
@@ -731,6 +969,8 @@ export function CollabBoard({
             <GateCard
               gate={view.gate}
               released={gateReleased}
+              targets={gateTargets}
+              onPick={onSelect}
               {...(onGateFix ? { onFix: onGateFix } : {})}
               {...(onGateRelease ? { onRelease: onGateRelease } : {})}
             />

@@ -30,6 +30,15 @@ export interface CollabUiMemory {
   progressPhase: string | undefined;
   /** 拆解清单是否展开。 */
   decompOpen: boolean;
+  /**
+   * 人手动选过的泳道（null = 没选过，交给「进协作即协作」的默认跟随）。
+   *
+   * 记在这个标签上而不是组件里：面板切走就卸载，ref / useState 全丢，回来时
+   * 默认跟随又会把人手动切回的单 Agent 覆盖掉 —— 人看到的是「我按了也不管用」。
+   * 从标签栏重新进协作时清空它（见 Workbench.handleCollaborationChange），
+   * 这样「进协作 = 协作泳道」的默认值仍然成立。
+   */
+  lane: "solo" | "collab" | null;
 }
 
 export const EMPTY_COLLAB_UI: CollabUiMemory = {
@@ -40,6 +49,7 @@ export const EMPTY_COLLAB_UI: CollabUiMemory = {
   decomposeAnchor: null,
   progressPhase: undefined,
   decompOpen: true,
+  lane: null,
 };
 
 const state = new Map<string, CollabUiMemory>();

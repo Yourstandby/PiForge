@@ -71,7 +71,8 @@ export function modeRef(mode: LaneMode): string {
 
 /**
  * 切换闸门。两条硬条件，缺一不可：
- *   1. 主线不在跑（流式期间 fork 会拿到半截上下文）；
+ *   1. 主线不在跑（流式期间 fork 会拿到半截上下文）—— **只拦进协作方向**，
+ *      理由见下面 running 那段；
  *   2. 工作区干净，或人已显式 stash（否则两条泳道的改动搅在一起，
  *      事后没人能说清哪个 commit 属于哪一轮）。
  *
@@ -82,7 +83,15 @@ export function switchLane(input: SwitchInput): SwitchResult {
   const current = laneFor(input.sessionId);
   if (current.mode === input.to) return { ok: true, state: current };
 
-  if (input.running) {
+  /**
+   * busy 只拦「进协作」。
+   *
+   * 切回 solo 不 fork 任何东西（这里只改状态；真正的 fork 在 createBranchedSession
+   * 与 collab_solo_finish 里），而它本身就是「把写工具还回来」的一步降级。卡在这里
+   * 的后果是：主 Agent 一在跑，人永远退不出协作泳道 —— 界面已经回到单 Agent，工具集
+   * 却还裁着，正是最该避免的静默错位。
+   */
+  if (input.running && input.to === "collab") {
     return { ok: false, state: current, reason: "busy" };
   }
   if (!input.allowDirty && input.dirty.length > 0) {

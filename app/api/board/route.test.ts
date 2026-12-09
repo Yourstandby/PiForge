@@ -78,3 +78,47 @@ test("POST /api/board proxies board.post and requires text", async () => {
     stub.restore();
   }
 });
+
+/**
+ * assign 必须能从这里进 Host。
+ *
+ * 少了这条通道，结构化派活只有模型能用工具写：面板画不出「派给谁、碰哪些文件」的卡，
+ * 端到端也造不出这类数据（上一轮的范围卡因此只能靠源码护栏验证）。
+ */
+test("POST /api/board 把 assign 原样转给 board.post，不重排不改写", async () => {
+  const stub = stubClient(() => ({ entry: { seq: 9 }, head: 9 }));
+  const assign = [
+    { seat: "Coder", task: "改计量口径", files: ["components/collab/TaskThread.tsx"] },
+    { seat: "QA", task: "跑回归", files: ["lib/collab/usage.ts"] },
+  ];
+  try {
+    const res = await POST(
+      new Request("http://localhost/api/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "s1", text: "派活", assign }),
+      }),
+    );
+    assert.equal(res.status, 200);
+    /* 原样：校验只有一处（Host 侧 checkAssignContract），路由不另写一套规则。 */
+    assert.deepEqual(stub.calls[0]?.params.assign, assign);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("POST /api/board 挡掉非数组的 assign：坏形状不要穿到 Host 再报错", async () => {
+  const stub = stubClient(() => ({ entry: { seq: 9 }, head: 9 }));
+  try {
+    await POST(
+      new Request("http://localhost/api/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "s1", text: "派活", assign: { seat: "Coder" } }),
+      }),
+    );
+    assert.equal("assign" in (stub.calls[0]?.params ?? {}), false);
+  } finally {
+    stub.restore();
+  }
+});

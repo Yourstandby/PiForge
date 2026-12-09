@@ -4,6 +4,7 @@ import path from "path";
 import v8 from "node:v8";
 import { randomBytes } from "crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { commitLogWrite, createLogRotationState, reserveLogSpace } from "./log-rotate";
 import { spawn, spawnSync } from "child_process";
 import net from "net";
 import { createTray } from "./tray";
@@ -21,6 +22,7 @@ import { choosePort } from "./port-selection";
 import { getNextRestartState, type ServerState } from "./restart-policy";
 import { getNextCrashReloadState } from "./crash-recovery";
 import { loadPageWithRetry } from "./navigation";
+import { parseExternalDevUrl, type ExternalDevServer } from "./external-dev-url";
 import { formatElectronLogLine, deriveScope, type ElectronLogLevel } from "./log-format";
 import {
   createUpdateInstallState,
@@ -231,6 +233,22 @@ let sessionCspInstalled = false;
  * `/api/**` 经命名管道交给 Agent Host。`PIFORGE_USE_NEXT=1` 保留旧路径做回退。
  */
 const USE_NEXT_SERVER = process.env.PIFORGE_USE_NEXT === "1";
+
+/**
+ * 外部 dev server（PIFORGE_DEV_URL）：未打包时让 Electron 只当"浏览器"，
+ * 连一个**已经在跑**的 next dev，不再自己 spawn。
+ *
+ * 为什么需要：next dev 用 .next/dev/lock 做单实例互斥。PIFORGE_USE_NEXT=1 那条老路径
+ * 会让 Electron 再起一个 next dev，第二个进程抢锁立刻退出，Electron 又按退避策略反复
+ * 重启 —— 窗口永远停在"正在启动本地服务"，命令行里却看得见子进程在跑。
+ * 共用同一个 dev server 既避开锁，也保住渲染层的 HMR（见 scripts/dev-electron-hot.mjs）。
+ *
+ * 打包版永远忽略它：别让用户被一个环境变量指到任意地址上去。
+ */
+function externalDevServer(): ExternalDevServer | null {
+  if (app.isPackaged) return null;
+  return parseExternalDevUrl(process.env.PIFORGE_DEV_URL);
+}
 let apiBridge: AgentHostApiBridge | null = null;
 let staticProtocolInstalled = false;
 let nextProcess: ServerProcess | null = null;
@@ -298,13 +316,20 @@ function getLogFilePath(): string {
   return logFilePath;
 }
 
+/**
+ * 日志字节账本：`main.log` 以前是纯 append、永不清，实测 193MB。
+ * 轮转规则见 electron/log-rotate.ts（8MB 切一次，保两份归档）。
+ */
+const logRotation = createLogRotationState();
+
 function writeLog(level: ElectronLogLevel, message: string, detail?: unknown) {
   try {
-    appendFileSync(
-      getLogFilePath(),
-      formatElectronLogLine({ level, source: "electron-main", scope: deriveScope(message), message, detail }),
-      "utf8",
-    );
+    const target = getLogFilePath();
+    const line = formatElectronLogLine({ level, source: "electron-main", scope: deriveScope(message), message, detail });
+    const bytes = Buffer.byteLength(line, "utf8");
+    reserveLogSpace(logRotation, target, bytes);
+    appendFileSync(target, line, "utf8");
+    commitLogWrite(logRotation, bytes);
   } catch {
     // Avoid failing app startup because diagnostics cannot be written.
   }
@@ -1312,6 +1337,74 @@ async function showStaticApp(): Promise<void> {
   logStartupTiming("static app url loaded");
 }
 
+/**
+ * 外部 dev server 的首屏加载。
+ *
+ * 顺序与静态模式相反：先把窗口导航过去、再淡出启动页。因为 dev server 的第一次
+ * 导航要等 Next 编译（几十秒），提前淡出就是一片白；停在启动页至少看得见进度。
+ */
+async function loadExternalDevPage(window: BrowserWindow, appPath: string): Promise<void> {
+  const devServer = externalDevServer();
+  if (!devServer) {
+    throw new Error("External dev server URL unavailable");
+  }
+  if (window.isDestroyed()) {
+    throw new Error("App window unavailable while loading app URL");
+  }
+
+  const navigationAbort = new AbortController();
+  const abortForProcessQuit = () => navigationAbort.abort(new Error("App navigation cancelled: application is quitting"));
+  const abortForWindowClose = () => navigationAbort.abort(new Error("App navigation cancelled: app window was destroyed"));
+  window.once("closed", abortForWindowClose);
+  app.once("before-quit", abortForProcessQuit);
+
+  const normalized = appPath.startsWith("/") ? appPath : `/${appPath}`;
+  try {
+    await loadPageWithRetry(
+      `${devServer.origin}${normalized}`,
+      async (url) => {
+        if (window.isDestroyed() || isQuitting) return;
+        await window.loadURL(url);
+        await fadeOutStartupPage(window);
+      },
+      {
+        // 单次尝试要比 15s 宽松得多：dev server 的首屏编译会把响应压到几十秒。
+        attemptTimeoutMs: 90_000,
+        delaysMs: [300, 1_000, 2_000, 3_000],
+        signal: navigationAbort.signal,
+        cancelAttempt: () => {
+          if (!window.isDestroyed()) {
+            window.webContents.stop();
+          }
+        },
+      },
+    );
+  } finally {
+    window.off("closed", abortForWindowClose);
+    app.off("before-quit", abortForProcessQuit);
+  }
+}
+
+/** 外部 dev server 模式的首屏：没有本地服务进程，只有那个已经在跑的 next dev。 */
+async function showExternalDevApp(): Promise<void> {
+  const devServer = externalDevServer();
+  if (!devServer) {
+    throw new Error("External dev server URL unavailable");
+  }
+  logStartupTiming("loading external dev url", { origin: devServer.origin });
+  const windows = [...appWindows].filter((window) => !window.isDestroyed());
+  if (windows.length === 0) {
+    throw new Error("No app window available while loading app URL");
+  }
+  for (const window of windows) {
+    await loadExternalDevPage(window, windowPaths.get(window) ?? "/");
+  }
+  activePort =
+    Number(devServer.url.port) || (devServer.url.protocol === "https:" ? 443 : 80);
+  serverState = "ready";
+  logStartupTiming("external dev url loaded", { origin: devServer.origin });
+}
+
 async function showApp(port: number): Promise<void> {
   activePort = port;
   logStartupTiming("loading app url", { port });
@@ -1341,9 +1434,12 @@ function openNewWindow(path?: string): BrowserWindow {
   const window = createWindow({ initialPath: path, showStartup: !appReady });
   if (appReady) {
     const targetPath = windowPaths.get(window) ?? "/";
+    const devServer = externalDevServer();
     const load = USE_NEXT_SERVER && activePort
       ? loadAppUrl(window, activePort, targetPath)
-      : loadStaticAppUrl(window, targetPath);
+      : devServer
+        ? loadExternalDevPage(window, targetPath)
+        : loadStaticAppUrl(window, targetPath);
     void load.catch((err: unknown) => {
       logError("Failed to load app URL in new window", err);
       showStartupStateFor(window, "error", err instanceof Error ? err.message : String(err));
@@ -1361,6 +1457,12 @@ function isAllowedAppUrl(rawUrl: string): boolean {
     }
 
     if (parsed.protocol === `${STATIC_APP_SCHEME}:` && parsed.host === "app") {
+      return true;
+    }
+
+    // 外部 dev server：origin 本身就是白名单，不依赖 activePort 是否已选好。
+    const devServer = externalDevServer();
+    if (devServer && parsed.origin === devServer.origin) {
       return true;
     }
 
@@ -1933,6 +2035,10 @@ app.whenReady().then(async () => {
       logStartupTiming("next server ready");
       logInfo("Next.js server is ready");
       await showApp(port!);
+    } else if (externalDevServer()) {
+      // ---- 外部 dev server（PIFORGE_DEV_URL）：共用一条 next dev，拿它的 HMR ----
+      logInfo("Using external dev server", { origin: externalDevServer()?.origin });
+      await showExternalDevApp();
     } else {
       // ---- 默认路径（P1-4）：静态直出 + 命名管道，零内部端口 ----
       installStaticProtocol();

@@ -9,12 +9,17 @@
  * 幂等键是 (黑板 seq, 席位)：重连、重放、界面重挂载都不会把同一个席位拉起两次。
  * 同名子 Agent 已经在跑也直接跳过 —— 人和模型可能同时派同一个活。
  */
-import type { BoardEntry } from "../contract/domains/board.ts";
+import {
+  BOARD_MAX_ASSIGN_TASK_CHARS,
+  BOARD_SCOPE_NUDGE_REF,
+  type BoardAssignment,
+  type BoardEntry,
+} from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
-import { resolveChangeScope, type ScopeRejection } from "./change-scope.ts";
+import { resolveChangeScope, type ChangeScope, type ScopeRejection } from "./change-scope.ts";
 import { buildFileIndex } from "../lib/file-index.ts";
 import { createSeatQueue, type SeatQueue } from "./seat-queue.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
@@ -65,6 +70,16 @@ export function isGateNudge(entry: BoardEntry): boolean {
   return /^gate (还)?阻塞|^Gate is still blocked/i.test(entry.text.trim());
 }
 
+/**
+ * 「范围被拦下」的催办记录（见 postScopeNudge）。
+ *
+ * 它带 assign 骨架，但那是给人点的候选，不是派活本身。认它只靠一个 ref：
+ * 正文是机器拼的，拿正文判会像 gate 催办那样误判（那次一口气拉了 3 个 Coder）。
+ */
+export function isScopeNudge(entry: BoardEntry): boolean {
+  return (entry.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF);
+}
+
 export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
   /**
    * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
@@ -75,6 +90,8 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
    */
   if (entry.kind === "artifact" || entry.kind === "claim" || entry.kind === "grant") return [];
   if (isGateNudge(entry)) return [];
+  /* 范围催办自己也带 assign，照原样派出去等于把被拦下的活又送一遍 —— 跳过。 */
+  if (isScopeNudge(entry)) return [];
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {
@@ -148,17 +165,54 @@ async function loadScopeIndex(cwd: string): Promise<string[]> {
  * 为什么必须留痕：静默不派 = 表面上"这轮没安排人"，实际是主 Agent 自己上手了 ——
  * 那正是这套设计要消灭的退化。人下次进来要能看见"这里被拦下过、缺什么"。
  */
-function postScopeNudge(sessionId: string, rejection: ScopeRejection): void {
+/** 催办里那句可重派的任务正文：优先这条派活自己写的任务，其次正文。 */
+function rawTaskOf(entry: BoardEntry, seatId: string | null): string {
+  const rows = entry.assign ?? [];
+  const own = seatId === null ? undefined : rows.find((row) => (findSeat(row.seat)?.id ?? row.seat) === seatId);
+  const picked = own ?? rows.find((row) => row.task.trim().length > 0);
+  /* 范围声明行不重复带进任务书：它是给 Host 判范围的，不是给席位读的活。 */
+  const text = (picked ? picked.task : parseSeatAssignment(entry)?.text ?? entry.text)
+    .split("\n")
+    .filter((line) => !/^\s*[-*•·]?\s*(?:改动范围|files?|scope)\s*[：:]/i.test(line))
+    .join(" ");
+  return text.replace(/\s+/g, " ").trim().slice(0, BOARD_MAX_ASSIGN_TASK_CHARS);
+}
+
+/**
+ * 范围没写清时留一条**可重派**的催办，而不是一段散文。
+ *
+ * 拒绝本身是对的（判不准就不派），但拒绝必须带一条恢复路径：候选路径已经由真实
+ * 索引算出来了，让它继续降级成一行等宽灰字，人就只能自己复制、自己重写一遍。
+ * 这里把候选写成 assign 骨架（files = 候选），面板据此渲染成范围卡 + 一键重派；
+ * 机器侧重发一条带 assign[].files 的新记录即可。本条带 BOARD_SCOPE_NUDGE_REF，
+ * planSeatDispatch 见了就跳过 —— 催办不是派活。
+ */
+function postScopeNudge(
+  sessionId: string,
+  rejection: ScopeRejection,
+  targets: readonly DispatchTarget[],
+  entry: BoardEntry,
+): void {
   try {
+    const files = rejection.candidates.slice(0, 5).map((file) => file.replace(/^\.\//, ""));
+    const assign: BoardAssignment[] = targets
+      .slice(0, 3)
+      .map((target) => ({ seat: target.name, task: rawTaskOf(entry, target.seat), files }))
+      .filter((row) => row.task.length > 0 && files.length > 0);
     getCollabBoard(getAgentDir(), sessionId).post({
       author: { id: "agent:" + sessionId, name: "主 Agent", role: "parent" },
       kind: "note",
       text:
         "范围没写清，派活已拦下。" +
         rejection.detail +
-        (rejection.candidates.length > 0 ? "\n可选：" + rejection.candidates.join("\n") : ""),
+        (files.length > 0
+          ? "\n候选范围（来自真实索引）：" +
+            files.join("、") +
+            "\n确认或改写后重发一条带 assign[].files（或正文「改动范围：」一行）的记录。"
+          : ""),
       summary: "范围没写清 · 已拦下派活",
-      refs: ["blocked-missing-scope", "reason:" + rejection.reason],
+      refs: ["blocked-missing-scope", "reason:" + rejection.reason, BOARD_SCOPE_NUDGE_REF],
+      ...(assign.length > 0 ? { assign } : {}),
     });
   } catch {
     /* 写板失败不影响"没有派活"这个事实 */
@@ -227,9 +281,24 @@ export function closeSeatQueue(sessionId: string): void {
 }
 
 /**
- * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
+ * 派活判定：派不派得出去、碰哪些文件、为什么没派。
+ *
+ * 单独拎出来是因为**判定和代价要分开**：判定是纯的（点没点席位名 + 文件索引 + 范围规则），
+ * 代价是 spawn 一整套会话。之前两者焊死在一个函数里，调用方为了拿到判定结果只能等
+ * spawn，于是写板热路径只能 fire-and-forget —— 被拦下这件事永远回不到模型的工具结果里。
  */
-export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<string[]> {
+export type DispatchVerdict =
+  | { ok: true; cwd: string; targets: DispatchTarget[]; scope: ChangeScope; auto: DispatchTarget[] }
+  | {
+      ok: false;
+      /** no-target 不算事故（大多数 post 本来就不是派活），别去催办。 */
+      kind: "no-target" | "no-cwd" | "index" | "scope";
+      targets: DispatchTarget[];
+      note: string;
+      rejection?: ScopeRejection;
+    };
+
+export async function planDispatch(input: BoardDispatchInput): Promise<DispatchVerdict> {
   /**
    * 明确点名优先：人写了 `@qa` 就是他自己的决定，不该被自动流转改道。
    * 没有点名时才看上一棒交接给谁。
@@ -237,11 +306,11 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   const explicit = planSeatDispatch(input.entry);
   const auto = explicit.length === 0 ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env) : [];
   const targets = explicit.length > 0 ? explicit : auto;
-  if (targets.length === 0) return [];
+  if (targets.length === 0) return { ok: false, kind: "no-target", targets, note: "" };
   if (!input.cwd) {
-    for (const target of targets) noteFailure(input.sessionId, target, "不知道会话的工作目录");
-    return [];
+    return { ok: false, kind: "no-cwd", targets, note: "不知道会话的工作目录" };
   }
+  const cwd = input.cwd;
 
   /**
    * 派出去之前先判范围：Host 是唯一权威（见 docs/collab-routing-design.md）。
@@ -250,18 +319,79 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   let index = input.index;
   if (!index) {
     try {
-      index = await (input.loadIndex ?? loadScopeIndex)(input.cwd);
+      index = await (input.loadIndex ?? loadScopeIndex)(cwd);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      for (const target of targets) noteFailure(input.sessionId, target, "读不到文件索引：" + reason);
-      return [];
+      return { ok: false, kind: "index", targets, note: "读不到文件索引：" + reason };
     }
   }
   const scope = resolveChangeScope({ entry: input.entry, index });
   if (!scope.ok) {
-    postScopeNudge(input.sessionId, scope);
+    return { ok: false, kind: "scope", targets, note: "范围没写清：" + scope.detail, rejection: scope };
+  }
+  /* auto 也要带出去：自动流转的跳数只在"这一次是自动叫醒的"时才计。 */
+  return { ok: true, cwd, targets, scope, auto };
+}
+
+export interface DispatchPreflight {
+  /** 这条记录看起来就是在派活（认出了席位）：普通 note 不该被标成「没派出去」。 */
+  intent: boolean;
+  /** 判定通过；能不能真跑起来还取决于去重与队列。 */
+  willDispatch: boolean;
+  seats: string[];
+  files: string[];
+  /** 没派出去时给模型看的一句话（带候选范围），写进工具结果。 */
+  note: string | null;
+}
+
+/**
+ * 派活预检：只判定，不 spawn、不写板。
+ *
+ * 存在的理由：派活是 fire-and-forget 的，被拦下时工具结果里只有"写板成功" ——
+ * 模型以为活已经派出去了，接着自己上手干，正是这套设计要消灭的那个退化。
+ * 文件索引有缓存，所以这一步便宜到可以放在写板热路径上 await。
+ */
+export async function preflightDispatch(input: BoardDispatchInput): Promise<DispatchPreflight> {
+  const verdict = await planDispatch(input);
+  if (verdict.ok) {
+    return {
+      intent: true,
+      willDispatch: true,
+      seats: verdict.targets.map((target) => target.name),
+      files: verdict.scope.files,
+      note: null,
+    };
+  }
+  const seats = verdict.targets.map((target) => target.name);
+  if (verdict.kind === "no-target") {
+    return { intent: false, willDispatch: false, seats, files: [], note: null };
+  }
+  const candidates = verdict.rejection?.candidates ?? [];
+  const hint =
+    candidates.length > 0 ? "候选范围：" + candidates.slice(0, 5).join("、") + "。" : "";
+  return {
+    intent: true,
+    willDispatch: false,
+    seats,
+    files: [],
+    note: verdict.note + " " + hint + "重发一条带 assign[].files（或正文「改动范围：」一行）的记录。",
+  };
+}
+
+/**
+ * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
+ */
+export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<string[]> {
+  const verdict = await planDispatch(input);
+  if (!verdict.ok) {
+    if (verdict.kind === "scope" && verdict.rejection) {
+      postScopeNudge(input.sessionId, verdict.rejection, verdict.targets, input.entry);
+    } else if (verdict.note) {
+      for (const target of verdict.targets) noteFailure(input.sessionId, target, verdict.note);
+    }
     return [];
   }
+  const { targets, scope, cwd, auto } = verdict;
   /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */
   const serialQueue =
     scope.kind !== "serial-change"
@@ -319,7 +449,7 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
         task: target.task,
         files: scope.files,
         name: target.name,
-        cwd: input.cwd,
+        cwd,
       });
       if (outcome === "accepted") started.push(target.name);
       else noteFailure(input.sessionId, target, outcome === "duplicate" ? "这句话已经在队列里了" : "队列已关闭");
@@ -330,7 +460,7 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
       await spawn({
         name: target.name,
         task: target.task,
-        cwd: input.cwd,
+        cwd,
         parentSessionId: input.sessionId,
       });
       started.push(target.name);

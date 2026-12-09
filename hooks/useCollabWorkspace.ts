@@ -16,7 +16,7 @@ import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/b
 import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
-import { needsClock } from "@/lib/collab/clock";
+import { ACTIVITY_STALE_MS, activityRunningOf, needsClock } from "@/lib/collab/clock";
 import {
   EMPTY_FLEET,
   EMPTY_SUBAGENTS,
@@ -38,6 +38,14 @@ import {
 } from "@/lib/session-titles";
 
 /** 黑板是只追加日志；面板只留最近 400 条，再往前的靠翻页找回来。 */
+/**
+ * 派发成功后本地乐观「在跑」的有效期。
+ *
+ * 短：只覆盖「写板 → Host 起 turn → 第一帧 activity 回来」这段；太长会让误判
+ * 拖得更久，太短则「1 个在跑」闪一下就没。
+ */
+const OPTIMISTIC_RUNNING_MS = 15_000;
+
 const MAX_BOARD = 400;
 /** 暂停实时时的空订阅：hooks 不能条件调用，用稳定的空实现代替。 */
 const NO_SUBSCRIBE = () => () => {};
@@ -72,6 +80,11 @@ export interface CollabWorkspaceData {
   dispatchState: DispatchState;
   /** Host 里这个会话有没有活进程（Host 推送是唯一真相，不再主动探活）。 */
   agentRunning: boolean;
+  /**
+   * 主 Agent 本轮正在输出的末尾一段（Host 每 500ms 节流推）。
+   * null = 没在输出 / 已收工：左栏据此画「进行中气泡」，落板即撤。
+   */
+  parentStreaming: string | null;
   /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
   warm: () => void;
 }
@@ -85,6 +98,16 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const [now, setNow] = useState(() => Date.now());
   const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
   const [agentRunning, setAgentRunning] = useState(false);
+  /**
+   * 本地乐观「在跑」的起点：派发成功后置位，等 Host 的 activity 帧来接管。
+   *
+   * 没有它时，派发那一刻的推送帧还没带上这一轮（activity 里要么没有条目、
+   * 要么还是上一轮的 idle），乐观值会被立刻拍回 false，人看到「1 个在跑」闪一下。
+   * 有了它，乐观值只在一个短窗口内优先于推送（见下面的 effect）。
+   */
+  const dispatchedAtRef = useRef(0);
+  /** 外部活信号的最近时刻（**不含**本地乐观值）：看门狗据此判「真的没动静了」。 */
+  const lastExternalRef = useRef(0);
   /**
    * 秒表兜底心跳。
    *
@@ -232,10 +255,55 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     () => agentsFrame?.activity.find((item) => item.sessionId === sessionId) ?? null,
     [agentsFrame, sessionId],
   );
-  const pushedRunning = agentsFrame ? agentsFrame.sessions.includes(sessionId) : null;
+  /**
+   * 「在不在跑」只认 activity 的 status，不认「会话在注册表里」。
+   *
+   * agents 帧的 sessions 是**常驻会话集合**：会话拉起来过一次就一直挂在那里，
+   * 空闲了也不摘。以前拿它当 running，于是主 Agent 早就停了（agent_end 已把
+   * status 压回 idle），面板仍显示 Working / 「1 个在跑」，而 tracks 是 0 ——
+   * 人看到的是一个永远"正在处理"却一动不动的主管。
+   *
+   * 老 Host 不推 activity 时退回 sessions 这个弱信号（否则会永远显示空闲）。
+   */
+  const pushedRunning = useMemo(() => {
+    if (!agentsFrame) return null;
+    return activityRunningOf({
+      sessionId,
+      sessions: agentsFrame.sessions,
+      activity: agentsFrame.activity,
+      /*
+       * 用真实时间而不是组件里的 now：now 只在「需要秒表」时才走针，空闲会话里
+       * 它可能停在挂载那一刻 —— 拿它判 stale 会把「十分钟前就停了」算成刚刷新过。
+       * 依赖数组仍保留 now：它在走针时触发重算，判据本身不依赖这个变量。
+       */
+      now: Math.max(now, Date.now()),
+    });
+  }, [agentsFrame, sessionId, now]);
   useEffect(() => {
-    if (pushedRunning !== null) setAgentRunning(pushedRunning);
+    if (pushedRunning === null) return;
+    /* 派发后的一小段窗口里，推送的 false 可能是「这一轮还没进 activity」，不是收工。 */
+    if (pushedRunning === false && Date.now() - dispatchedAtRef.current < OPTIMISTIC_RUNNING_MS) return;
+    setAgentRunning(pushedRunning);
   }, [pushedRunning]);
+
+  /** 外部活信号：Host 推送、子 Agent、舰队。**不含**本地乐观值，看门狗才不会自我续命。 */
+  const externalLive = needsClock({ agentRunning: pushedRunning === true, subagents, fleet });
+  if (externalLive) lastExternalRef.current = Date.now();
+  /**
+   * 乐观「在跑」的看门狗。
+   *
+   * 以前只在「下一次推送到达」或 paused 时回落：推送不来（dev 下 agents 主题安静、
+   * Host 重启、SSE 卡住）就一直挂着「1 个在跑 · 0s / 停止」，右栏 Director 卡也一直
+   * Working —— 人以为活干着，其实什么都没跑。
+   *
+   * 判据用外部信号而不是 agentRunning 自己：拿它判会永远「刚刚还有动静」。
+   */
+  useEffect(() => {
+    if (!agentRunning) return;
+    const since = Math.max(lastExternalRef.current, dispatchedAtRef.current);
+    if (now - since <= ACTIVITY_STALE_MS + OPTIMISTIC_RUNNING_MS) return;
+    setAgentRunning(false);
+  }, [agentRunning, now]);
 
   /**
    * 兜底探活：只在两个事件时刻各发一次 —— 面板挂载（首帧后）与窗口重新可见/聚焦。
@@ -253,6 +321,18 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   useEffect(() => {
     if (paused) setAgentRunning(false);
   }, [paused]);
+
+  /**
+   * 进行中气泡的正文：只在「这一轮还在跑」时给。
+   *
+   * Host 在 message_end 会清空 streaming，这里再兜一次 —— 气泡与正式条目
+   * 不能同时存在（同一条话说两遍），所以两侧都按「宁可少显示，不要重复」处理。
+   */
+  const parentStreaming = useMemo(() => {
+    const text = parentActivity?.streaming;
+    if (!text) return null;
+    return pushedRunning === false ? null : text;
+  }, [parentActivity, pushedRunning]);
 
   /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
   const warm = useCallback(() => {
@@ -366,6 +446,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
             /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
             const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
             setDispatchState({ state: "sent", mode, ...(queued > 0 ? { queued } : {}) });
+            dispatchedAtRef.current = Date.now();
             setAgentRunning(true);
           })
           .catch((cause: unknown) => {
@@ -414,5 +495,5 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
   );
 
-  return { view, board, now, error, post, dispatchState, agentRunning, warm };
+  return { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
 }

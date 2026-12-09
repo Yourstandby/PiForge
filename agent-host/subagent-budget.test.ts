@@ -5,6 +5,7 @@ import {
   FLOOR_TOKENS,
   MIN_USABLE_TOKENS,
   WINDOW_CEILING_RATIO,
+  createBudgetLedger,
   estimateTaskTokens,
   resolveSubagentBudget,
   resolveTier,
@@ -55,6 +56,35 @@ test("优先级：显式 > 环境变量 > 自动估", () => {
 
   const auto = resolveSubagentBudget({ plan: { files: 1 }, windowTokens: 200_000, env: {} });
   assert.equal(auto.reason.includes("probe"), true);
+});
+
+test("预算账本：预留防超卖，结算只吃自己的预留，收尾把余额退回池子", () => {
+  const ledger = createBudgetLedger(100_000);
+  assert.deepEqual(ledger.snapshot(), { cap: 100_000, spent: 0, reserved: 0, remaining: 100_000 });
+
+  // 第一个子 Agent 预留 60k：第二个人看到的余额必须已经扣掉这 60k，否则两人超卖同一笔。
+  ledger.reserve(60_000);
+  assert.equal(ledger.snapshot().remaining, 40_000);
+  ledger.reserve(80_000);
+  assert.equal(ledger.snapshot().reserved, 100_000, "预留要按余额夹紧，不能超过池子上限");
+
+  // 实耗先吃预留，超出部分才计成已花。
+  ledger.settle(45_000);
+  assert.equal(ledger.snapshot().reserved, 55_000);
+  assert.equal(ledger.snapshot().spent, 45_000);
+  assert.equal(ledger.snapshot().remaining, 0);
+
+  // 收尾退回没用掉的预留 = 省下的额度自动让给下一个。
+  ledger.release(55_000);
+  assert.deepEqual(ledger.snapshot(), { cap: 100_000, spent: 45_000, reserved: 0, remaining: 55_000 });
+});
+
+test("缺口账：已花 + 预留一起扣，用尽时的原因要把两个数都说出来", () => {
+  const dry = resolveSubagentBudget({
+    plan: { files: 4 }, windowTokens: 200_000, sessionSpentTokens: 300_000, sessionReservedTokens: 100_000,
+  });
+  assert.equal(dry.exhausted, true);
+  assert.match(dry.reason, /预留 100000/);
 });
 
 test("窗口未知时按 200k 兜底", () => {

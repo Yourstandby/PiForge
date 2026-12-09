@@ -16,6 +16,8 @@ import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
+import { openPeopleRequests } from "./people-request.ts";
+import { detectStall } from "./stall.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -28,6 +30,20 @@ export interface CollabAvatar {
   hue: string;
   /** 本机上传的头像（dataURL）：只在本机生效，不进会话。 */
   dataUrl?: string;
+}
+
+/**
+ * 派给这一位的预算（Host 下发，见 contract/domains/subagents 的 SubagentBudget）。
+ *
+ * 界面只做一件事：把它和已用量并排印出来。没有这行数字时，「Working」和
+ * 「预算早就见底」在面板上长得一模一样。
+ */
+export interface CollabAgentBudget {
+  contextTokens: number;
+  maxTurns: number | null;
+  tier?: string;
+  usedTokens?: number;
+  turns?: number;
 }
 
 export interface CollabAgent {
@@ -44,6 +60,8 @@ export interface CollabAgent {
   /** 0–100，只由「工具调用完成比」与「终态」派生，不是猜测的时间进度。 */
   progress: number;
   turns: number;
+  /** 预算 + 已用量；缺 = 占位席位 / 老数据 / 主 Agent。 */
+  budget?: CollabAgentBudget;
   /**
    * 最近一次「真的动了」的时刻（新工具调用 / 落定一轮思考）。
    *
@@ -70,6 +88,19 @@ export interface CollabAgent {
   children: string[];
   /** 默认团队的席位占位：不是真实 Agent，不参与计数/流水/gate。 */
   placeholder?: boolean;
+  /**
+   * 这一位的身份，构建时定死，界面不再靠 id 前缀去猜：
+   *   parent   — 主 Agent（Director）
+   *   seat     — 内置团队的占位席位（Coder / UI / QA / Ops，还没被谁占用）
+   *   resident — 常驻子 Agent（Host 标记 resident，不随一轮结束淘汰）
+   *   temp     — 临时招募的子 Agent（跑完即终态）
+   *   fleet    — 外部常驻 worker
+   *
+   * 为什么要有它：原先只能靠 `id.startsWith("seat:")` + placeholder 隐式推断，
+   * 于是「5 个席位，1 个在跑」把 4 张从未启动的空位和真实招募混成一个数 ——
+   * 每个 UI 各猜一次，猜法还都不一样。
+   */
+  kind?: AgentKind;
   /** 席位职责（副标题），只有默认席位带。 */
   role?: string;
   /** 交接标签：子卡左侧那行小字（spec / brief / impl / gate / recruit）。 */
@@ -128,6 +159,15 @@ export interface CollabStreamItem {
   assign?: readonly BoardAssignment[];
   /** 人贴在对话框里的图片/文件（只存路径）：正文不带内容，缩略图在渲染层取。 */
   attachments?: readonly BoardAttachment[];
+  /** 黑板 seq（只有黑板记录有）：回执归并要按它找"这条在复述谁"。 */
+  seq?: number;
+  /**
+   * 这条是派活回执，已并入 seq 指向的那条派活。
+   *
+   * 渲染层见到它就只画一行「已并入派活 #N」，不再重复正文 —— 否则同一条派活在流里
+   * 出现三遍（派活正文 / assign 行 / 「已派给 Coder（黑板 #11）」），信息熵成了 1/3。
+   */
+  mergedInto?: number;
 }
 
 export interface StreamGroup {
@@ -143,7 +183,7 @@ export interface StreamGroup {
  * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
  * —— 两个不同的问题，别混成一个 id。
  */
-export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit";
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit" | "stall";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -159,6 +199,25 @@ export interface CollabGate {
   blockedBy: GateConditionId[];
 }
 
+export type AgentKind = "parent" | "seat" | "resident" | "temp" | "fleet";
+
+/** 判断身份：显式 kind 优先，老数据（没有 kind）按 id / placeholder 回退。 */
+export function agentKindOf(agent: CollabAgent): AgentKind {
+  if (agent.kind) return agent.kind;
+  if (agent.placeholder) return "seat";
+  if (agent.seat === "fleet") return "fleet";
+  if (agent.resident) return "resident";
+  if (agent.seat === "parent" || agent.parentId === null) return "parent";
+  return "temp";
+}
+
+/** 按身份点数：「4 个常驻 · 2 个临时」——占位席位再也不能冒充在跑的 Agent。 */
+export function seatKindCounts(agents: readonly CollabAgent[]): Record<AgentKind, number> {
+  const counts: Record<AgentKind, number> = { parent: 0, seat: 0, resident: 0, temp: 0, fleet: 0 };
+  for (const agent of agents) counts[agentKindOf(agent)] += 1;
+  return counts;
+}
+
 export interface CollabCounts {
   total: number;
   active: number;
@@ -166,6 +225,31 @@ export interface CollabCounts {
   working: number;
   blocked: number;
   unverified: number;
+}
+
+/**
+ * 显示层的「有几个人在跑」：把主 Agent 算进去。
+ *
+ * counts 全部由 children 生成，主 Agent 只存在于 agents[0]（见 buildView 的
+ * agents[0] 注释），所以每一处想报「几个人在跑」都得自己加一。加法散在两处
+ * 必然漂移：任务流板头加了、左上状态行与「在跑/席位」没加 —— 左栏在喷 token、
+ * 顶上却写「0 个 Agent · 0 执行中」，看起来像两栏没接上。
+ *
+ * 只给显示用。gate 的 idle 条件不走它：准入看的是子级有没有停，主 Agent
+ * 正在说话不该把自己卡住。
+ */
+export function liveCounts(view: {
+  agents: readonly CollabAgent[];
+  counts: CollabCounts;
+}): { total: number; active: number; working: number } {
+  const present = view.agents[0] ? 1 : 0;
+  const parentLive = view.agents[0]?.status === "working" ? 1 : 0;
+  return {
+    /* 分母也要算主 Agent：分子加了、分母不加，「在跑/总数」会印成 1/0。 */
+    total: view.counts.total + present,
+    active: view.counts.active + parentLive,
+    working: view.counts.working + parentLive,
+  };
 }
 
 export interface CollabHandoff {
@@ -389,6 +473,36 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
   return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
 }
 
+/**
+ * 派活回执并进它复述的那条派活。
+ *
+ * 「正文 / assign 行 / 已派给 Coder（黑板 #11）」是同一件事写三遍，一屏就废了。
+ * 归并只认**硬锚点**，三个条件缺一不可：
+ *   1. 正文里出现 `#<seq>`，且那个 seq 真的在板上；
+ *   2. 它指向的那条确实是派活（带 assign，或 @席位 点名）；
+ *   3. 同一个作者，且在被指向的记录之后。
+ *
+ * 不按句式匹配（"已派给…"）：gate 催办那次就是被句式识别坑掉，一口气拉起 3 个 Coder。
+ * 判不出来就不动 —— 多一条记录只是吵，吞掉一条内容是丢事实。
+ */
+export function mergeReceipts(items: CollabStreamItem[]): void {
+  const bySeq = new Map<number, CollabStreamItem>();
+  for (const item of items) if (item.seq !== undefined) bySeq.set(item.seq, item);
+  for (const item of items) {
+    if (item.seq === undefined) continue;
+    /* 自己就是派活，或者已经带着结构化明细：这不是回执。 */
+    if ((item.assign ?? []).length > 0) continue;
+    const match = /#(\d{1,6})/.exec(item.text);
+    if (!match) continue;
+    const target = bySeq.get(Number(match[1]));
+    if (!target || target.seq === undefined || target.seq >= item.seq) continue;
+    if (target.authorId !== item.authorId) continue;
+    const dispatched = (target.assign ?? []).length > 0 || target.text.trimStart().startsWith("@");
+    if (!dispatched) continue;
+    item.mergedInto = target.seq;
+  }
+}
+
 /** 连续的同作者工具调用收成一组（设计稿把 10 条 bash 画成一行 .tool-toggle）。 */
 export interface StreamToolGroup {
   key: string;
@@ -541,8 +655,35 @@ export function touchedFiles(
   return [...out];
 }
 
+/**
+ * 内部锚点：黑板上的状态事实，不是给人看的引用。
+ *
+ * 原先这里只滤 `#4` 这种回指，于是 `blocked-missing-scope` / `reason:no-files` /
+ * `assign:seat:coder` 全被当成芯片画进流里 —— 出来就是 `blocked-missing-s**`
+ * 这种内部词被 ellipsis 截断的样子：人读不懂，机器真值也被截掉了。
+ */
+const ANCHOR_REF = /^[a-z][a-z-]*:/i;
+const ANCHOR_NAMES = new Set(["blocked-missing-scope", "scope-nudge", "gate-fix", "revoke"]);
+
+/**
+ * 泳道痕迹（mode:collab / mode:solo）是状态，不是对话。
+ *
+ * Host 每切一次泳道就往黑板写一条，人来回切几次，对话流就被「进入协作模式 /
+ * 退出协作模式」刷满。它仍要留在黑板里（readLane 靠板尾这条 ref 恢复真实泳道），
+ * 所以只在**流水渲染**这一层过滤，不动存储。
+ */
+export function isLaneRef(refs: readonly string[] | undefined): boolean {
+  return (refs ?? []).some((ref) => /^mode:(collab|solo)$/.test(ref.trim()));
+}
+
 export function visibleRefs(refs: readonly string[] | undefined): string[] {
-  return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
+  return (refs ?? []).filter((ref) => {
+    const value = ref.trim();
+    if (/^#\d+$/.test(value)) return false;
+    if (ANCHOR_NAMES.has(value)) return false;
+    /* Windows 路径 `C:/a/b` 也是「字母 + 冒号」，别把真文件当成锚点滤掉。 */
+    return !(ANCHOR_REF.test(value) && !/^[a-z]:[\\/]/i.test(value));
+  });
 }
 
 const SUBAGENT_TERMINAL = new Set(["completed", "failed", "cancelled"]);
@@ -692,6 +833,7 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
   const isParent = entry.author.role === "parent";
   return {
     id: `board:${entry.seq}`,
+    seq: entry.seq,
     at: entry.at,
     kind: "board",
     /**
@@ -732,8 +874,19 @@ function boardItem(entry: BoardEntry, parentId: string): CollabStreamItem {
   };
 }
 
+/**
+ * 时间轴排序。
+ *
+ * 同一毫秒里的先后不能靠 id 字符串：id 形如 `board:12` / `think:<agent>:<at>:<turn>` /
+ * `recruit:<id>`，字典序把它们交错成"派活和思考互相插队"，而一轮跑完时又恰好是
+ * 最密集的同毫秒写入。所以平手时先按"这句话是不是人/黑板说的"排：人的话在前，
+ * 工具与思考在后；再平手才用 id，只为了保证排序稳定（不能有随机跳动）。
+ */
 const BY_TIME = (left: CollabStreamItem, right: CollabStreamItem): number =>
-  left.at - right.at || (left.id < right.id ? -1 : 1);
+  left.at - right.at || RANK[left.kind] - RANK[right.kind] || (left.id < right.id ? -1 : 1);
+
+/** 同一毫秒内的阅读顺序：派活/黑板记录（人说话）→ 工具/思考（过程）。 */
+const RANK: Record<CollabStreamItem["kind"], number> = { recruit: 0, board: 1, tool: 2 };
 
 /** 同一作者连续 2 分钟内的话并成一组：一个头像 + 多行，避免每行一个气泡。 */
 export function groupStream(
@@ -944,6 +1097,7 @@ export function buildView(input: CollabViewInput): CollabView {
       id: view.id,
       name: view.name,
       seat: "subagent",
+      kind: view.resident ? "resident" : "temp",
       parentId: `session:${sessionId}`,
       depth: 1,
       status: subagentStatus(view),
@@ -954,6 +1108,7 @@ export function buildView(input: CollabViewInput): CollabView {
       lastActiveAt: lastActivityAt(view.startedAt, view.toolCalls, view.thoughts),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.toolCalls.length,
+      ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
@@ -978,6 +1133,7 @@ export function buildView(input: CollabViewInput): CollabView {
       id: view.id,
       name: view.name,
       seat: "fleet",
+      kind: "fleet",
       parentId: `session:${sessionId}`,
       depth: 1,
       status: fleetStatus(view),
@@ -1030,6 +1186,7 @@ export function buildView(input: CollabViewInput): CollabView {
         /* 关键：这是空位不是 Agent。缺了它，招募名额统计与看板的 real 过滤都会
            把 4 张席位卡当成「4 个在跑的 sub Agent」，按钮永久停在「超阈值」。 */
         placeholder: true,
+        kind: "seat",
         parentId: `session:${sessionId}`,
         depth: 1,
         status: "idle",
@@ -1095,6 +1252,7 @@ export function buildView(input: CollabViewInput): CollabView {
     name: "Director",
     sessionLabel: input.sessionTitle?.trim() || sessionId.slice(0, 8),
     seat: "parent",
+    kind: "parent",
     parentId: null,
     depth: 0,
     /* blocked 优先：子 Agent 卡住时，主 Agent 也标阻塞（这也是 gate 的证据）。 */
@@ -1156,7 +1314,12 @@ export function buildView(input: CollabViewInput): CollabView {
       tone: agent.state === "active" ? "running" : "info",
     });
   }
-  for (const entry of input.board) stream.push(boardItem(entry, parentId));
+  for (const entry of input.board) {
+    /* 泳道切换不进流水：见 isLaneRef。 */
+    if (isLaneRef(entry.refs)) continue;
+    stream.push(boardItem(entry, parentId));
+  }
+  mergeReceipts(stream);
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
   for (const call of parentCalls) stream.push(toolItem(parent, call));
@@ -1167,10 +1330,37 @@ export function buildView(input: CollabViewInput): CollabView {
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;
-  const visible = stream.slice(-limit);
+  /**
+   * 截断只能切"过程"，不能切"结论"。
+   *
+   * 旧写法 `stream.slice(-limit)` 是纯按条数保留末尾：一轮跑完会长出几十条工具行与
+   * 思考卡，条数一旦越过 limit，被切掉的恰好是最早那几条 —— 包括这条任务是怎么派出去的
+   * （recruit 行）。
+   * 表现为「明明已经跑完了，协作里却看不到那条消息」，而 Host 的数据是齐的。
+   *
+   * 现在：切掉的那一段里如果有派活/黑板记录，把它们钉在保留区最前面（最多 20 条），
+   * 名额不够就再多挤掉一些过程行 —— 结论永远优先于过程。
+   */
+  const visible =
+    stream.length <= limit
+      ? stream
+      : (() => {
+          const tail = stream.slice(-limit);
+          const cut = stream.slice(0, stream.length - limit);
+          const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
+          return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
+        })();
 
   const archived = children.filter((child) => child.state === "archived");
-  const running = children.filter((child) => child.state === "active");
+  /**
+   * 在等人手的人不算「运行中」。
+   *
+   * 口径是刻意的：他确实还是 active（进程没退），但手上没在推进 —— 申请已经写到
+   * 黑板上，等的是名额或人手。把它算进「运行中」会让 gate 的「没有运行中的 Agent」
+   * 永远差一个数，同时板头「N 个在跑」也会把"在排队"说成"在干活"。
+   */
+  const awaitingChildren = new Set(openPeopleRequests(input.board ?? []).map((request) => request.authorId));
+  const running = children.filter((child) => child.state === "active" && !awaitingChildren.has(child.id));
   /**
    * 进 gate 的「未通过校验」只算**真有校验义务却没通过**的：
    *
@@ -1190,6 +1380,19 @@ export function buildView(input: CollabViewInput): CollabView {
     (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
   );
   const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+  /**
+   * 空转：主 Agent 说「我马上去做」却一次工具都没调。判据见 lib/collab/stall.ts。
+   *
+   * 只报不卡（和 reviewed / audit 同一档）：这是启发式判断，误报时不该把整个
+   * 准入检查变红。它红了以后，人点卡片上现有的「解除阻塞」就是一次催办，
+   * 不为它单独加按钮。
+   */
+  const stall = detectStall({
+    parentWorking: input.parentWorking === true || parentCalls.some((call) => call.status === "running"),
+    openTasks: tasks.filter((task) => !task.done && !task.dropped).length,
+    toolCalls: parentCalls,
+    thoughts: input.parentActivity?.thoughts ?? [],
+  });
 
   /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
   let openQuestions = 0;
@@ -1250,6 +1453,8 @@ export function buildView(input: CollabViewInput): CollabView {
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
     { id: "audit", pass: auditSummary.pass, value: auditSummary.value },
+    /* 值 = 卡在第几轮：0 表示没卡。 */
+    { id: "stall", pass: !stall.stalled, value: stall.stalled ? String(stall.turn ?? 0) : "0" },
   ];
   /**
    * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
@@ -1261,6 +1466,8 @@ export function buildView(input: CollabViewInput): CollabView {
     .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
     /* audit 与 reviewed 同理：只报不卡，阻塞交给 Host 的补审流程。 */
     .filter((condition) => condition.id !== "audit")
+    /* stall 同理：启发式，只报不卡。 */
+    .filter((condition) => condition.id !== "stall")
     .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
@@ -1332,6 +1539,32 @@ export function buildView(input: CollabViewInput): CollabView {
 
 /** 一次「信息过线」的判定窗口：这段时间内发生的入场/收工才播一次传送点。 */
 export const FLOW_WINDOW_MS = 1_500;
+
+/**
+ * 「刚动过」的窗口：动效只在这个窗口里播，过期自动降级为静态。
+ *
+ * 为什么不给每个节点各开一个定时器：满屏循环动画等于没有重点，人第一眼会
+ * 放弃读这块板。热态由数据本身（lastActiveAt）判定，视图重算就能得出。
+ */
+export const HOT_WINDOW_MS = 3_000;
+
+/**
+ * 这一帧该有动效的节点：最近 3 秒内动过，按新到旧取前 limit 个。
+ *
+ * limit 是「动效预算」：同时只允许这么多个在循环，其余一律静态 ——
+ * 但状态本身（琥珀点、等人手角标、工具芯片）不受影响，关掉动画仍然可读。
+ */
+export function animatedAgentIds(
+  agents: readonly CollabAgent[],
+  now: number,
+  limit = 2,
+): string[] {
+  return agents
+    .filter((agent) => agent.state === "active" && agent.lastActiveAt > 0 && now - agent.lastActiveAt <= HOT_WINDOW_MS)
+    .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+    .slice(0, limit)
+    .map((agent) => agent.id);
+}
 
 /**
  * 这条线上该不该跑一颗传送点，以及往哪个方向跑。

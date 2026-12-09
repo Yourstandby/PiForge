@@ -18,6 +18,7 @@ import {
   createHostAgentSession,
   getAgentDir,
 } from "./sdk-adapter.ts";
+import { checkDelegationCapacity } from "./collab-capacity.ts";
 import { createContextPager } from "./context-paging.ts";
 import { createImageHistoryPass } from "./image-history.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
@@ -43,7 +44,14 @@ import {
   resolveSubagentMaxTurns,
   type GuardTrip,
 } from "./agent-guards.ts";
-import { resolveSubagentBudget, resolveSpawnMaxTurns, type TaskPlanShape } from "./subagent-budget.ts";
+import {
+  createBudgetLedger,
+  poolCapFor,
+  resolveSubagentBudget,
+  resolveSpawnMaxTurns,
+  type BudgetLedger,
+  type TaskPlanShape,
+} from "./subagent-budget.ts";
 import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
 import { findSeat } from "../lib/collab/team.ts";
@@ -144,6 +152,16 @@ interface SubagentRecord {
   contextTokens: number | null;
   /** 派活时定下的上下文预算（显式 / 环境变量 / 按计划估，见 subagent-budget.ts）。 */
   contextBudget: number;
+  /** 是否已经做过一次应急压缩：压缩过仍超预算才真熔断（见 checkContextBreaker 三态）。 */
+  contextCompacted: boolean;
+  /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
+  budgetTier: string;
+  /** 会话级预算账本（共享）：派活时预留、每轮结算、收尾退余额。 */
+  ledger: BudgetLedger;
+  /** 本 Agent 从池子预留了多少（收尾把没用掉的退回去）。 */
+  reserved: number;
+  /** 已经结算进账本的累计 token（只结算增量，不重复记账）。 */
+  settledTokens: number;
   /** 省钱阀门：轮数上限（`PIFORGE_SUBAGENT_MAX_TURNS`，默认 6）；null = 无硬上限。 */
   maxTurns: number | null;
   /** 熔断原因（命中后立刻中断，并把原因回给主 Agent）。 */
@@ -157,6 +175,25 @@ interface SubagentRecord {
 }
 
 const records = new Map<string, SubagentRecord>();
+
+/**
+ * 会话级预算账本：每个父会话一个，跨子 Agent 共享。
+ *
+ * 首次取用时用「内存里已有 record 的实耗」播种一次：进程内重启/HMR 之后
+ * 账本不能凭空从 0 开始，否则同一会话的老账被重算一遍等于多给一倍额度。
+ */
+const ledgers = new Map<string, BudgetLedger>();
+
+function ledgerFor(parentSessionId: string, windowTokens?: number | null): BudgetLedger {
+  let ledger = ledgers.get(parentSessionId);
+  if (!ledger) {
+    ledger = createBudgetLedger(poolCapFor(windowTokens));
+    const seeded = spentTokensForSession(parentSessionId);
+    if (seeded > 0) ledger.settle(seeded);
+    ledgers.set(parentSessionId, ledger);
+  }
+  return ledger;
+}
 
 /** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */
 function spentTokensForSession(parentSessionId: string): number {
@@ -184,12 +221,48 @@ function notify(event?: SubagentLifecycleEvent): void {
   }
 }
 
+/** 「18.2k」这种紧凑写法：面板一行里要塞额度、用量与档位。 */
+function compactTokens(tokens: number): string {
+  return tokens >= 1_000 ? Math.round(tokens / 100) / 10 + "k" : String(tokens);
+}
+
+/**
+ * 预算一行：回给主 Agent，让它知道「还会不会有下一轮」以及这一档的额度是多少。
+ *
+ * 不写这一行时，主 Agent 只能从「轮数上限已用满」这种失败回包里反推预算 ——
+ * 那时钱已经花掉了。事前看得见额度，才谈得上主动拆小任务或显式加预算。
+ */
+function budgetLineOf(record: SubagentRecord): string {
+  const turns = record.maxTurns === null
+    ? `${record.assistantTurns}/no hard cap`
+    : `${record.assistantTurns}/${record.maxTurns} (+grace)`;
+  const used = record.contextTokens === null ? "n/a" : compactTokens(record.contextTokens);
+  const tier = record.budgetTier ? ` · tier ${record.budgetTier}` : "";
+  const pool = record.ledger.snapshot();
+  /* 池余额也要报：主 Agent 靠它判断「还能不能再派一个」，而不是撞到拒绝才知道。 */
+  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left`;
+}
+
+/** 把这一位没用掉的预留退回池子。幂等：退完把 reserved 归零。 */
+function releaseBudget(record: SubagentRecord): void {
+  if (record.reserved <= 0) return;
+  record.ledger.release(record.reserved);
+  record.reserved = 0;
+}
+
 function snapshotView(record: SubagentRecord): SubagentView {
   const view = record.view;
   return {
     ...view,
     durationMs: Math.max(0, (view.endedAt ?? Date.now()) - view.startedAt),
     toolCalls: view.toolCalls.map((call) => ({ ...call })),
+    budget: {
+      contextTokens: record.contextBudget,
+      maxTurns: record.maxTurns,
+      ...(record.budgetTier ? { tier: record.budgetTier } : {}),
+      ...(record.contextTokens === null ? {} : { usedTokens: record.contextTokens }),
+      turns: record.assistantTurns,
+    },
   };
 }
 
@@ -219,6 +292,8 @@ export function stopSubagent(id: string): boolean {
 /** Test hook: drop every record without touching running sessions. */
 export function resetSubagentsForTest(): void {
   records.clear();
+  /* 账本一起清：留着会让下一个用例凭空继承上一个用例的已花额度。 */
+  ledgers.clear();
 }
 
 export async function stopAllSubagents(): Promise<void> {
@@ -328,6 +403,28 @@ export function setSubagentResident(id: string, resident: boolean): boolean {
 
 function runningCount(): number {
   return [...records.values()].filter((record) => record.view.status === "running").length;
+}
+
+/** 这个会话自己是子 Agent 吗：是就处在第 1 层，否则是主 Agent（0）。 */
+function depthOf(sessionId: string): number {
+  for (const record of records.values()) {
+    if (record.view.id === sessionId) return 1;
+  }
+  return 0;
+}
+
+/**
+ * 这个会话此刻还有几个下游在跑。
+ *
+ * 只数 running：名额是并发上限，不是终身配额 —— 跑完的子 Agent 不该占着位子，
+ * 否则连续派两轮活就会撞到上限。
+ */
+function childrenOf(parentSessionId: string): number {
+  let count = 0;
+  for (const record of records.values()) {
+    if (record.view.parentSessionId === parentSessionId && record.view.status === "running") count += 1;
+  }
+  return count;
 }
 
 function textOfContent(content: unknown): string {
@@ -620,6 +717,39 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       ? input.availableTools
       : DEFAULT_CHILD_TOOLS,
   });
+  /**
+   * 派生配额：硬上限内直接放行，不排队等谁批。
+   *
+   * depth 用它自己是不是某个子 Agent 记录来判断（席位 = 1，主 Agent = 0），
+   * siblings 数它已经拥有的下游 —— 两者都不需要额外的登记表。
+   */
+  const capacity = checkDelegationCapacity({
+    depth: depthOf(input.parentSessionId),
+    siblings: childrenOf(input.parentSessionId),
+    ...(input.contextBudgetTokens ? { requestedBudget: input.contextBudgetTokens } : {}),
+  });
+  if (!capacity.ok) {
+    /**
+     * 拒绝要留痕，而且要留到看得见的地方。
+     *
+     * 只抛给模型的话，面板上那个申请者会永远在琥珀脉冲地"等人手"，而配额其实
+     * 早就满了 —— 人既看不到拒绝原因，也没有理由去改申请。所以写一条黑板事实，
+     * 由前端把角标从「等人手」换成「配额已满」。
+     */
+    try {
+      getCollabBoard(getAgentDir(), input.parentSessionId).post({
+        author: { id: input.parentSessionId, name: "Director", role: "parent" },
+        kind: "note",
+        text: capacity.detail ?? "Delegation capacity exceeded",
+        summary: "配额已满 · 派活被拒",
+        refs: ["quota:denied", "reason:" + (capacity.reason ?? "unknown")],
+      });
+    } catch {
+      /* 黑板写不进去不该把"拒绝"本身变成别的错误：能力面已经拦住了。 */
+    }
+    throw new SubagentError(capacity.detail ?? "Delegation capacity exceeded");
+  }
+
   if (runningCount() >= MAX_RUNNING) {
     throw new SubagentError(
       `Too many sub-agents are already running (limit ${MAX_RUNNING}). Wait for one to finish or split the work into fewer tasks.`,
@@ -646,11 +776,18 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 会话总额度不够就直接拒绝派活 —— 让主 Agent 收到一句人话，而不是子 Agent
    * 跑两轮被熔断、看起来像「模型不行」。
    */
+  /**
+   * 池化：余额 = cap 减 已花 减 已预留。扣除预留是关键 —— 同一轮里并发派活的两个
+   * 子 Agent 都只看「已花」的话，会各自以为全额可用，一起超卖同一笔余额。
+   */
+  const ledger = ledgerFor(input.parentSessionId, input.windowTokens ?? null);
+  const poolBefore = ledger.snapshot();
   const spawnBudget = resolveSubagentBudget({
     explicitTokens: input.contextBudgetTokens ?? null,
     plan: input.plan ?? null,
     windowTokens: input.windowTokens ?? null,
-    sessionSpentTokens: spentTokensForSession(input.parentSessionId),
+    sessionSpentTokens: poolBefore.spent,
+    sessionReservedTokens: poolBefore.reserved,
     env: process.env,
   });
   if (spawnBudget.exhausted) throw new SubagentError(spawnBudget.reason);
@@ -675,6 +812,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     lastAssistantText: "",
     assistantTurns: 0,
     contextTokens: null,
+    contextCompacted: false,
     maxTurns: resolveSpawnMaxTurns({
       explicit: input.maxTurns,
       plan: input.plan ?? null,
@@ -682,11 +820,17 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       envTurns: turnLimit.source === "env" ? turnLimit.maxTurns : null,
     }),
     contextBudget: spawnBudget.tokens,
+    budgetTier: spawnBudget.tier,
+    ledger,
+    reserved: spawnBudget.tokens,
+    settledTokens: 0,
     guardTrip: null,
     usage: { input: 0, cacheRead: 0, output: 0, cost: 0 },
     progress: initialProgressState(),
     progressThisTurn: false,
   };
+  /* 预留要在 record 建好之后立刻落账：此刻起这笔额度就不能再借给别人。 */
+  ledger.reserve(spawnBudget.tokens);
   records.set(id, record);
   /**
    * 先登记 record 再开工作区：并发上限是靠「已登记的 record 数」判的，一旦把
@@ -863,6 +1007,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           };
         }
         /**
+         * 账本结算：只结算增量（record.usage 是累计量）。cacheRead 也要算 ——
+         * 它是重发历史的真实成本，漏掉它会让「池子还有余额」比实际乐观一倍。
+         */
+        const billed = record.usage.input + record.usage.cacheRead + record.usage.output;
+        if (billed > record.settledTokens) {
+          record.ledger.settle(billed - record.settledTokens);
+          record.settledTokens = billed;
+        }
+        /**
          * 约束 4：「无进展」按**可观测事件**判定（读了文件 / 跑了命令 / 改了代码），
          * 不是"这一轮没给结论"。探索性任务前几轮只读代码不该被误杀。
          *
@@ -893,8 +1046,25 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         record.contextTokens = contextTokens ?? null;
         // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
         // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
-        const breach = checkContextBreaker(record.contextTokens, record.contextBudget);
-        if (breach.breached) {
+        const breach = checkContextBreaker(record.contextTokens, record.contextBudget, {
+          compacted: record.contextCompacted,
+        });
+        if (breach.state !== "ok") {
+          /**
+           * 超预算**先压缩**，不是先中止：终止点原本落在最贵的时刻，前面的上下文
+           * 已经付过钱，直接丢弃等于全损。急救压缩把阈值降一档重扫一遍，
+           * 压出东西就继续；压不动（或压过还超）才是真熔断。
+           */
+          const moved = record.contextCompacted ? null : contextPager.compactNow();
+          record.contextCompacted = true;
+          if (moved && moved.refs.length > 0) {
+            reportProgress({
+              code: "context_compact",
+              params: { moved: moved.refs.length, chars: moved.bytes },
+              text: `外置 ${moved.refs.length} 段大输出后继续`,
+            });
+            return;
+          }
           record.guardTrip = "context";
           record.view.error = guardFailureText("context", breach.reason ?? "上下文超限");
           abort.abort();
@@ -908,6 +1078,14 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
          * 触达后也先中断（不把上下文无限拉长），但回包走 need_help 报告，不静默 abort。
          */
         const budget = checkTurnBudget(nextTurn, record.maxTurns);
+        if (budget.state === "grace") {
+          /* 预算用满后的收口轮：放行但明确告知，只够写结论，不够开新工作。 */
+          reportProgress({
+            code: "turn_grace",
+            params: { turn: nextTurn, maxTurns: record.maxTurns ?? "none", grace: budget.graceTurns ?? 0 },
+            text: budget.reason ?? `缓冲轮 ${nextTurn}`,
+          });
+        }
         if (!budget.allowed) {
           record.guardTrip = "turns";
           record.view.error = guardFailureText("turns", budget.reason ?? "超过轮数上限");
@@ -1054,6 +1232,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       worktreePatch =
         "Patch collection failed: " + (error instanceof Error ? error.message : String(error));
     }
+    /* 收尾结账：没用掉的预留退回池子 —— 「省下的额度自动转让给下一个」就靠这一步。 */
+    releaseBudget(record);
     record.view.verification = checkSubagentVerification({
       output: record.view.output,
       toolCalls: record.view.toolCalls,
@@ -1155,6 +1335,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
 
 ${report.text}
 
+${budgetLineOf(record)}
 ${verificationLine}${gapLine ? "\n\n" + gapLine : ""}${workspaceBlock}`,
       messages: finalMessages,
     };
@@ -1175,7 +1356,7 @@ ${verificationLine}${gapLine ? "\n\n" + gapLine : ""}${workspaceBlock}`,
       conclusion: record.lastAssistantText,
       reason,
       timedOut: record.timedOut,
-    }) + workspaceBlock,
+    }) + "\n" + budgetLineOf(record) + workspaceBlock,
     error: reason,
   };
 }

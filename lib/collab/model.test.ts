@@ -2,7 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { BoardEntry } from "@contract/domains/board";
 import type { SubagentView } from "@contract/domains/subagents";
-import { avatarForId, buildView, formatDuration, groupStream, shortName, visibleRefs } from "./model.ts";
+import {
+  avatarForId,
+  buildView,
+  formatDuration,
+  groupStream,
+  liveCounts,
+  mergeReceipts,
+  shortName,
+  visibleRefs,
+  type CollabStreamItem,
+} from "./model.ts";
 
 function subagent(overrides: Partial<SubagentView> & { id: string; name: string }): SubagentView {
   return {
@@ -117,6 +127,56 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
     parentWorking: true,
   });
   assert.equal(blocked.agents[0]!.status, "blocked");
+});
+
+test("预算随视图透传：子 Agent 卡片能印出「已用/额度」", () => {
+  const view = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [
+      subagent({
+        id: "run",
+        name: "run",
+        budget: { contextTokens: 24_000, maxTurns: 12, tier: "normal", usedTokens: 18_200, turns: 5 },
+      }),
+    ],
+    fleet: [],
+    board: [],
+  });
+  assert.deepEqual(view.byId["run"]!.budget, {
+    contextTokens: 24_000,
+    maxTurns: 12,
+    tier: "normal",
+    usedTokens: 18_200,
+    turns: 5,
+  });
+  // 没有预算的老数据/占位席位不能凭空长出一个 0/0 徽标。
+  assert.equal(view.agents[0]!.budget, undefined);
+});
+
+test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子级", () => {
+  const idle = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.deepEqual(liveCounts(idle), { total: 1, active: 0, working: 0 }, "只有主 Agent 在场，分母也得算他");
+
+  const running = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.deepEqual(liveCounts(running), { total: 1, active: 1, working: 1 }, "主 Agent 在跑，顶栏不能还是「0 执行中」");
+
+  const busy = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [
+      subagent({ id: "run", name: "run", toolCalls: [{ id: "t1", name: "bash", status: "running", startedAt: 1, endedAt: null }] }),
+    ],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.deepEqual(liveCounts(busy), { total: 2, active: 2, working: 2 }, "主 Agent + 一个在跑的子级 = 2，且不能是 2/1");
+  assert.equal(busy.counts.active, 1, "counts 仍是子级口径：gate 的 idle 条件看这个");
 });
 
 test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到父节点", () => {
@@ -272,12 +332,55 @@ test("shortName 截断 uuid，留住可辨认的前缀，人名不动", () => {
   assert.equal(shortName("  Coder  "), "Coder");
 });
 
+test("派活回执并入它复述的那条派活：只认硬锚点", () => {
+  const item = (over: Record<string, unknown>) =>
+    ({ kind: "board", at: 1_000, tone: "info", authorId: "session:s", authorName: "Director", ...over }) as CollabStreamItem;
+  /* 正向：同一作者、正文指名 #3、#3 是派活。 */
+  const items = [
+    item({ seq: 3, id: "board:3", text: "@Coder 改计量口径", assign: [{ seat: "Coder", task: "改计量口径" }] }),
+    item({ seq: 4, id: "board:4", text: "已派给 Coder（黑板 #3，assign:seat:coder）" }),
+  ];
+  mergeReceipts(items);
+  assert.equal(items[1]!.mergedInto, 3);
+
+  /* 反向：#9 不存在 → 不动（宁可多一条，也不把内容吞掉）。 */
+  const ghost = [item({ seq: 8, id: "board:8", text: "承接 #9 的结论" })];
+  mergeReceipts(ghost);
+  assert.equal(ghost[0]!.mergedInto, undefined);
+
+  /* 反向：指向的那条不是派活（普通汇报）→ 不动。 */
+  const plain = [
+    item({ seq: 10, id: "board:10", text: "这轮看完了，没问题" }),
+    item({ seq: 11, id: "board:11", text: "就 #10 说的" }),
+  ];
+  mergeReceipts(plain);
+  assert.equal(plain[1]!.mergedInto, undefined);
+
+  /* 反向：换了个作者 → 不动（别人的引用不是同一条派活的复述）。 */
+  const other = [
+    item({ seq: 12, id: "board:12", text: "@Coder 改文案", assign: [{ seat: "Coder", task: "改文案" }] }),
+    item({ seq: 13, id: "board:13", authorId: "subagent-x", authorName: "Coder", text: "收到 #12" }),
+  ];
+  mergeReceipts(other);
+  assert.equal(other[1]!.mergedInto, undefined);
+
+  /* 反向：自己就是派活时永远不算回执。 */
+  const self = [item({ seq: 14, id: "board:14", text: "@QA 跑 #7", assign: [{ seat: "QA", task: "跑 #7" }] })];
+  mergeReceipts(self);
+  assert.equal(self[0]!.mergedInto, undefined);
+});
+
 test("visibleRefs 过滤内部锚点，保留真实引用", () => {
   assert.deepEqual(visibleRefs(["#4"]), []);
   assert.deepEqual(visibleRefs(["#12", "subagent-9f3a4b2c", "lib/collab/model.ts"]), [
     "subagent-9f3a4b2c",
     "lib/collab/model.ts",
   ]);
+  /* 内部锚点不再是芯片：`blocked-missing-s**` 那种截断的内部词读不出任何东西。 */
+  assert.deepEqual(visibleRefs(["blocked-missing-scope", "reason:no-files", "scope-nudge"]), []);
+  assert.deepEqual(visibleRefs(["assign:seat:coder", "task:t1", "batch:7"]), []);
+  /* Windows 路径也是「字母 + 冒号」，别把真文件一起滤掉。 */
+  assert.deepEqual(visibleRefs(["C:/repo/lib/a.ts"]), ["C:/repo/lib/a.ts"]);
   assert.deepEqual(visibleRefs(undefined), []);
 });
 
@@ -338,4 +441,75 @@ test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但
    */
   assert.equal(z.unverified, true);
   assert.equal(view.gate.conditions.find((c) => c.id === "verify")?.pass, true);
+});
+
+test("截断只切过程，不切结论：溢出时派活/黑板记录必须留下", () => {
+  /* 一条很早的派活 + 一条很早的答复，后面跟 300 条工具行 —— 一轮跑完就是这个形状。 */
+  const noisy = subagent({
+    id: "coder",
+    name: "Coder",
+    startedAt: 1_000,
+    toolCalls: Array.from({ length: 300 }, (_, index) => ({
+      id: "t" + index,
+      name: "bash",
+      status: "ok" as const,
+      startedAt: 5_000 + index,
+      endedAt: 5_001 + index,
+    })),
+  });
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [noisy],
+    fleet: [],
+    board: [entry(1, "note", 1_100, "这条派活不能被切掉")],
+    streamLimit: 50,
+  });
+
+  assert.ok(
+    view.stream.some((item) => item.kind === "recruit"),
+    "派活行被 slice(-limit) 切掉了",
+  );
+  assert.ok(
+    view.stream.some((item) => item.kind === "board" && item.text.includes("不能被切掉")),
+    "黑板记录被切掉了",
+  );
+  assert.ok(view.stream.length > 50, "保住结论后条数可以略超 limit，但不能把过程丢光");
+});
+
+test("同一毫秒：没有工具行时，答复与派活不被插队，且排序稳定", () => {
+  /**
+   * 只能经 buildView 验：排序规则 BY_TIME 是模块私有的（没导出），
+   * 它的效果体现在产物 stream 的顺序上 —— 这也正是用户看到的东西。
+   *
+   * 这里刻意**不放工具行**：Director 的同毫秒思考行和它的答复是同一作者，
+   * groupStream 会按 gapMs 把它们并进一组，组的顺序掩盖了行内顺序 ——
+   * 那是并组规则的形状，不是排序规则。同毫秒的工具行 vs 答复先后，
+   * 该由 by_time 自己的单测回答（它现在不导出，见板上的待办）。
+   */
+  const at = 9_000;
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "coder", name: "Coder", startedAt: at })],
+    fleet: [],
+    board: [
+      { ...entry(1, "task", at, "派活"), refs: ["assign:seat:coder"] },
+      entry(2, "answer", at, "答复"),
+    ],
+  });
+  const ids = view.stream.map((item) => item.id);
+  assert.ok(ids.indexOf("recruit:coder") < ids.indexOf("board:1"), "派活应当排在首位");
+  /* 顺序稳定：同一份输入连算两次必须逐位相同。 */
+  const again = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "coder", name: "Coder", startedAt: at })],
+    fleet: [],
+    board: [
+      { ...entry(1, "task", at, "派活"), refs: ["assign:seat:coder"] },
+      entry(2, "answer", at, "答复"),
+    ],
+  }).stream.map((item) => item.id);
+  assert.deepEqual(again, ids);
 });

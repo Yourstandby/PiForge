@@ -56,6 +56,7 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
   audit: "collab.gate.audit",
+  stall: "collab.gate.stall",
 };
 
 const KIND_KEY: Record<string, TranslationKey> = {

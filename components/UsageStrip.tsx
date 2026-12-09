@@ -9,6 +9,8 @@ import { UsagePopover } from "./UsagePopover";
 import type { ContextUsage, SessionActivity, SessionStats } from "./usage-types";
 import type { ContextBudget } from "@/lib/pi-types";
 import type { UpstreamProviderUsage } from "@/lib/upstream-usage/types";
+/* 与协作底栏共用同一份口径与格式化：两处各算一套就是两个金额打架的根因。 */
+import { compactTokens, quotaTextOf } from "@/lib/collab/session-meters";
 
 export interface UsageStripProps {
   sessionStats?: SessionStats | null;
@@ -20,13 +22,14 @@ export interface UsageStripProps {
   allUsages?: UpstreamProviderUsage[];
   loading?: boolean;
   onRefresh?: () => void;
-}
-
-/** Token 数一律取整：1_048_576 → "1M"，不再出现 "1.0M" 这种小数。 */
-function compactTokens(value: number): string {
-  if (value >= 1_000_000) return `${Math.round(value / 1_000_000)}M`;
-  if (value >= 1000) return `${Math.round(value / 1000)}k`;
-  return String(Math.round(value));
+  /**
+   * 累计真账（整份会话日志累加）：含被 fork / compaction 淘汰的支线。
+   *
+   * 有它就用它算费用与 Token —— sessionStats 只算当前活动分支，同一场跑到后面
+   * 会明显偏小，和协作底栏（同一份 lib/collab/session-meters 口径）对不上。
+   * 上下文占比、缓存命中仍来自 sessionStats：那两格描述「现在」，不是账。
+   */
+  ledger?: { tokens: number; costUsd: number } | null;
 }
 
 /**
@@ -47,6 +50,7 @@ export const UsageStrip = React.memo(function UsageStrip({
   allUsages = [],
   loading = false,
   onRefresh,
+  ledger = null,
 }: UsageStripProps) {
   const { t } = useI18n();
   const { formatCost } = useCurrency();
@@ -57,7 +61,9 @@ export const UsageStrip = React.memo(function UsageStrip({
 
   const tks = sessionStats?.tokens;
   // 会话成本按币种分桶：USD 桶按实盘汇率折算，CNY 桶原样计入。
-  const costUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
+  const branchCostUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
+  /* 累计真账优先：被淘汰的支线也是真花掉的钱。 */
+  const costUsd = (ledger?.costUsd ?? 0) > 0 ? ledger!.costUsd : branchCostUsd;
   const costCny = sessionStats?.costCny ?? 0;
 
   /**
@@ -93,11 +99,25 @@ export const UsageStrip = React.memo(function UsageStrip({
   const close = useCallback(() => setOpen(false), []);
   useDismissOnOutsideClick(containerRef, open, close);
 
-  const hasSessionData = Boolean(tks && tks.input + tks.output + tks.cacheRead + tks.cacheWrite > 0);
+  /**
+   * 会话 token 总数：四项相加（缓存读写也算，它们同样花钱），
+   * 缺 `total` 字段时也能算，不依赖上游是否补了汇总。
+   */
+  const branchTokens = tks
+    ? tks.input + tks.output + tks.cacheRead + tks.cacheWrite
+    : (sessionStats?.tokens.total ?? 0);
+  const sessionTokens = (ledger?.tokens ?? 0) > 0 ? ledger!.tokens : branchTokens;
+  const hasSessionData = sessionTokens > 0;
+  /**
+   * 工具调用次数来自 `activity`（与 token 用量**无关**：没上报 usage 的会话
+   * 照样调过工具）。所以它单独参与「这一行要不要出现」的判断，
+   * 否则零用量会话里那个最实在的数字反而被整行藏掉。
+   */
+  const toolTotal = activity?.toolCalls.total ?? 0;
   const ctxWindowTokens = contextBudget?.ceiling || contextUsage?.contextWindow || 0;
   const hasContext = ctxWindowTokens > 0;
   const hasUpstream = Boolean(upstreamUsage) || allUsages.length > 0;
-  if (!hasSessionData && !hasContext && !hasUpstream) return null;
+  if (!hasSessionData && !hasContext && !hasUpstream && toolTotal === 0) return null;
 
   const cacheHit =
     sessionStats?.cacheHitRate != null && Number.isFinite(sessionStats.cacheHitRate)
@@ -121,20 +141,7 @@ export const UsageStrip = React.memo(function UsageStrip({
         ? "var(--warning)"
         : undefined;
 
-  let quotaText: string | null = null;
-  if (upstreamUsage) {
-    const window = upstreamUsage.windows?.[0];
-    const balance = upstreamUsage.balance?.[0];
-    if (upstreamUsage.rawLimit?.remaining != null) {
-      quotaText = `${upstreamUsage.providerName} ${upstreamUsage.rawLimit.remaining}`;
-    } else if (balance?.total) {
-      quotaText = `${upstreamUsage.providerName} ${balance.total}${balance.currency ? ` ${balance.currency}` : ""}`;
-    } else if (window) {
-      quotaText = `${upstreamUsage.providerName} ${window.label} ${Math.round(window.usedPercent)}%`;
-    } else {
-      quotaText = upstreamUsage.providerName;
-    }
-  }
+  const quotaText = quotaTextOf(upstreamUsage);
 
   return (
     <div ref={containerRef} className="relative flex min-w-0 items-center">
@@ -153,9 +160,25 @@ export const UsageStrip = React.memo(function UsageStrip({
         {hasSessionData && tks && (
           <span className="flex shrink-0 items-center gap-1">
             <span>{t("usage.strip.cost")}</span>
-            <span ref={costRef} className="font-medium text-ink">
+            <span ref={costRef} className="font-medium text-ink" title={t("usage.strip.ledgerHint")}>
               {formatCost({ usd: costUsd, cny: costCny })}
             </span>
+          </span>
+        )}
+
+        {/* token 数按 k / M 取整（compactTokens）：精确到个位在这一行读不动。 */}
+        {hasSessionData && (
+          <span className="flex shrink-0 items-center gap-1">
+            <span>{t("usage.strip.tokens")}</span>
+            <span className="font-medium text-ink">{compactTokens(sessionTokens)}</span>
+          </span>
+        )}
+
+        {/* 「这一场调了几次工具」：只数次数，不数成败 —— 失败的那次同样花了钱。 */}
+        {toolTotal > 0 && (
+          <span className="flex shrink-0 items-center gap-1">
+            <span>{t("usage.strip.tools")}</span>
+            <span className="font-medium text-ink">{toolTotal}</span>
           </span>
         )}
 
