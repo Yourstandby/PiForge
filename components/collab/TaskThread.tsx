@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
+import type { CollabTask } from "@/lib/collab/model";
 import {
   avatarForId,
   type CollabAvatar,
@@ -45,9 +46,18 @@ import { DecisionPrompt } from "./DecisionPrompt";
 import { LoopApprovalActions } from "./LoopApprovalActions";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
+import { SlashPicker } from "./SlashPicker";
+import { useSlashMenu } from "@/hooks/useSlashMenu";
+import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
+import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
-import { ActivityBar, type ActivityAgent, type ActivityHandoff } from "./ActivityBar";
+import {
+  ActivityBar,
+  type ActivityAgent,
+  type ActivityHandoff,
+  type ProgressStrip,
+} from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
@@ -387,12 +397,17 @@ export function TaskThread({
   onRejectPending,
   notice,
   noticeTone = "info",
+  noticeRaw,
   noticeAction,
   cwd,
   sessionId,
+  memoryKey,
   avatars,
   activeAgents,
   handoff,
+  progress,
+  tasks,
+  queued,
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
@@ -453,23 +468,43 @@ export function TaskThread({
   activeAgents?: readonly ActivityAgent[];
   /** 刚发出、主 Agent 还没产出可见活动的那一段：状态条先给一句「已交给 X」。 */
   handoff?: ActivityHandoff | null;
+  /** 派发进度阶段（A 唤醒 / B 拆解 / C 认领）：有它就画阶段条，只剩「已交给」才用 handoff。 */
+  progress?: ProgressStrip | null;
+  /** 交付清单（拆解结果）：左侧那张可折叠清单的数据源。 */
+  tasks?: readonly CollabTask[];
+  /** Host 侧排队条数（follow-up queue）：消息没丢，它排在主 Agent 这一轮之后。 */
+  queued?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
   noticeTone?: "info" | "error";
+  /** 报错原文（折叠进 title）：人要看得出是哪种失败，但不该被整串堆在界面上。 */
+  noticeRaw?: string | null;
   /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
   noticeAction?: { label: string; onClick: () => void } | undefined;
   /** 仓库根：人审门的批复要按 cwd 落到对应项目的 .pi 上。 */
   cwd?: string | null;
   /** 会话 id：批复要写进这块黑板，别人才看得到"谁批的"。 */
   sessionId?: string | null;
+  /**
+   * 现场记忆的键（标签 key）。
+   *
+   * 不用 sessionId：新标签在建会话前是 null，用它当键会一路落到 EMPTY ——
+   * 切回来草稿就没了，正是人说的「切个对话草稿/界面被还原」。
+   */
+  memoryKey?: string | null;
 }) {
   const { t } = useI18n();
   /* 贴底跟随：默认跟着新消息走，人往上划就松开，回到底部自动接上。 */
   const { ref: scrollRef, followIfStuck, scrollToBottom } = useStickToBottom<HTMLDivElement>();
-  const [text, setText] = useState("");
-  const [kind, setKind] = useState<BoardKind>("note");
+  /**
+   * 草稿与输入类型也按会话记住：协作面板切走会卸载，回来后 setText("") 就是
+   * 「我刚打的一段话没了」。与 CollabSurface 共用同一份 useCollabUiMemory。
+   */
+  const [rememberedUi, rememberUi] = useCollabUi(memoryKey ?? sessionId ?? null);
+  const [text, setText] = useState(rememberedUi.draft);
+  const [kind, setKind] = useState<BoardKind>((rememberedUi.kind as BoardKind) || "note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
    * 发送那一刻才落盘（与主对话同一目录 .pi/attachments，见 lib/collab/attachment.ts）
@@ -486,6 +521,16 @@ export function TaskThread({
   const [mentions, setMentions] = useState<AgentMention[]>([]);
   /** 正在输入的 `@xxx`（null = 没在选人）。 */
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
+  /**
+   * 斜杠命令：与单 Agent 输入框共用 hooks/useSlashMenu 的查询与候选。
+   *
+   * 协作面板以前只有提及（选席位），想用技能只能去单 Agent 那边发一条 ——
+   * 而技能恰恰是派活时最需要挂上去的东西。这里补的只是输入层：
+   * 选中的技能以 /名字 落在正文里，派发时随消息一起交给主 Agent，
+   * Host 那条链路本来就把正文原样当 prompt，不需要额外的命令协议。
+   */
+  const [caretAt, setCaretAt] = useState(0);
+  const slash = useSlashMenu(text, caretAt, cwd);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -599,6 +644,28 @@ export function TaskThread({
     });
   }, [text, setText]);
 
+  /**
+   * 选中一条斜杠命令：内置命令与技能都**插入正文**，不直接执行。
+   *
+   * 为什么协作面板不执行命令：这里的正文是要写进黑板、再派给主 Agent 的，
+   * 在输入框里执行 /clear 这类命令等于绕过黑板改了本地视图，人看不到痕迹。
+   * 技能更是必须带在正文里 —— 它本身就是给模型看的一段指令。
+   */
+  const pickSlash = useCallback((item: SlashCommandItem) => {
+    const caret = textareaRef.current?.selectionStart ?? text.length;
+    /* 替换/插入规则住在 lib/slash-commands.ts：两个输入框共用一条，且能被单测盯住。 */
+    const next = applySlashInsert(text, caret, item.insertText);
+    setText(next.text);
+    slash.dismiss();
+    const at = next.caret;
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(at, at);
+    });
+  }, [text, slash]);
+
   const takeFiles = useCallback(
     async (files: readonly File[]) => {
       if (files.length === 0) return;
@@ -633,7 +700,35 @@ export function TaskThread({
   );
 
   const blocked = new Set(blockedAuthors ?? []);
+
+
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
+  const taskRows: readonly CollabTask[] = tasks ?? [];
+  /**
+   * 拆解清单：每条任务配上「谁接了」。
+   *
+   * 归属只能从席位的 task 文本里认领（agent.task 是写板时的原话），所以用包含
+   * 关系而不是相等 —— 主 Agent 派活时常把任务名连同要求一起写进任务描述。
+   * 认不出就是「未认领」，不硬派一个最近的席位给它。
+   */
+  const decomposed = taskRows
+    .filter((task) => !task.dropped)
+    .map((task) => {
+      const owner = (agents ?? [])
+        .filter((agent) => agent.seat !== "parent" && !agent.placeholder)
+        .find((agent) => agent.task.includes(task.label));
+      return {
+        task,
+        owner: owner?.name ?? null,
+        ownerId: owner?.id ?? null,
+        state: task.done ? "done" : owner ? "claimed" : "open",
+      };
+    });
+  const [decompOpen, setDecompOpen] = useState(rememberedUi.decompOpen);
+  /* 草稿、类型、清单展开态写回记忆：切标签回来原样在这里。 */
+  useEffect(() => {
+    rememberUi({ draft: text, kind, decompOpen });
+  }, [rememberUi, text, kind, decompOpen]);
   /**
    * triage 条里的「待批准 N」不跟过滤器走：切到「全部」时那些卡不在 DOM 里，
    * 但人仍然该看见「还有 2 张等我批」。真要点过去才算数 —— 所以这里拿全量。
@@ -921,6 +1016,48 @@ export function TaskThread({
           );
         })}
 
+        {/* C：拆解清单。派发之后主 Agent 拆成几条、谁接了哪条，以前只能去右栏一张张卡里"
+            找；这里给一张可折叠的总表，点一行就打开对应席位。 */}
+        {decomposed.length > 0 && (
+          <section className="decomp" data-open={decompOpen ? "true" : "false"}>
+            <button
+              type="button"
+              className="decomp-head"
+              onClick={() => setDecompOpen((open) => !open)}
+              aria-expanded={decompOpen}
+            >
+              <span className="decomp-glyph" aria-hidden="true">
+                {decompOpen ? "−" : "+"}
+              </span>
+              <span className="decomp-title">{t("collab.progress.listTitle")}</span>
+              <span className="decomp-count">
+                {t("collab.progress.tasks", {
+                  count: String(taskRows.length),
+                  done: String(taskRows.filter((task) => task.done).length),
+                })}
+              </span>
+            </button>
+            {decompOpen && (
+              <ul className="decomp-list">
+                {decomposed.map((row) => (
+                  <li key={row.task.id} className="decomp-row" data-state={row.state}>
+                    <button
+                      type="button"
+                      className="decomp-label"
+                      onClick={() => row.ownerId && onPick?.(row.ownerId)}
+                      title={row.task.label}
+                      disabled={!row.ownerId}
+                    >
+                      {row.task.label}
+                    </button>
+                    <span className="decomp-owner">{row.owner ?? t("collab.progress.listEmpty")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {pendingRows.map((row) => (
           <article
             key={row.id}
@@ -968,6 +1105,8 @@ export function TaskThread({
       <ActivityBar
         agents={activeAgents ?? []}
         handoff={handoff ?? null}
+        progress={progress ?? null}
+        queued={queued ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
       />
@@ -992,6 +1131,15 @@ export function TaskThread({
       >
         <div className="composer-box">
           {/* 候选浮层贴在输入框上沿：它属于输入行为，不属于消息流。 */}
+          {/* 提及与斜杠互斥显示：两条浮层同时挂着会互相盖住，也争同一组方向键。 */}
+          {!mentionQuery && slash.open && (
+            <SlashPicker
+              items={slash.items}
+              activeIndex={slash.index}
+              onActiveChange={slash.setIndex}
+              onPick={pickSlash}
+            />
+          )}
           {mentionQuery && (
             <AgentMentionPicker
               agents={agents}
@@ -1009,9 +1157,11 @@ export function TaskThread({
             onChange={(event) => {
               const next = event.target.value;
               setText(next);
+              const caret = event.target.selectionStart ?? next.length;
+              setCaretAt(caret);
               /* 光标刚打过 `@` 就必须出候选：等着别的信号（比如 onKeyUp）会慢一拍，
                  人已经开始打字了浮层才出现。 */
-              setMentionQuery(mentionQueryAt(next, event.target.selectionStart ?? next.length));
+              setMentionQuery(mentionQueryAt(next, caret));
             }}
             onFocus={() => onWarm?.()}
             onBlur={() => setMentionQuery(null)}
@@ -1053,6 +1203,25 @@ export function TaskThread({
             onKeyDown={(event) => {
               /* 候选浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送，
                  人还在选人就发出去了。 */
+              /* 斜杠浮层开着时，方向键/回车/Tab/Esc 先归浮层：否则回车会直接发送。 */
+              if (!mentionQuery && slash.open) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  slash.move(event.key === "ArrowDown" ? 1 : -1);
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  const item = slash.items[Math.min(slash.index, slash.items.length - 1)];
+                  if (item) pickSlash(item);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  slash.dismiss();
+                  return;
+                }
+              }
               if (mentionQuery) {
                 const candidates = filterMentionCandidates(agents, mentionQuery.query).slice(0, 8);
                 if (candidates.length > 0) {
@@ -1159,18 +1328,21 @@ export function TaskThread({
                 </button>
               ))}
             </div>
-            {postError && (
-              <span className="composer-hint" style={{ color: "#B42318" }}>
-                {postError}
-              </span>
-            )}
-            {notice && (
+            {/*
+              错误只在这里出现一次。
+
+              以前 postError 与 notice 各占一行、TriageBar 再复述一遍 —— 一次 503
+              在屏幕上变成三段几乎一样的红字，人只看出"报错了"，看不出该点哪个。
+              现在：写板失败归 postError，派发失败归 notice，两者互斥（有其一即可）。
+            */}
+            {(postError || notice) && (
               <span
                 className="composer-hint"
                 role="status"
+                title={noticeRaw ?? undefined}
                 style={noticeTone === "error" ? { color: "#B42318" } : undefined}
               >
-                {notice}
+                {postError ?? notice}
                 {noticeAction && (
                   <button type="button" className="composer-hint" style={{ marginLeft: 6, textDecoration: "underline" }} onClick={noticeAction.onClick}>
                     {noticeAction.label}
@@ -1178,8 +1350,15 @@ export function TaskThread({
                 )}
               </span>
             )}
-            <span className="composer-hint">{t("collab.composer.hint")}</span>
-            {/* Agent 在跑时发送按钮变成「插入引导」：不阻塞输入，人说话走 steer 而不是排一队。 */}
+
+            {/*
+              有 Agent 在跑时按钮是「派活」，不是「插入引导」。
+
+              以前变「插入引导」（steer）等于暗示：这条会挤进正在跑的那一轮。
+              但人真正的诉求常常是「再派一件」，而且 steer 与排队是两种完全不同的
+              语义 —— 一个插进当前轮，一个等本轮结束。按钮必须说清是哪一种，
+              否则人只能靠试。忙碌本身由输入框上方的 ActivityBar 负责，不靠锁按钮。
+            */}
             <button
               type="submit"
               className="btn-send"
@@ -1188,9 +1367,11 @@ export function TaskThread({
             >
               {posting
                 ? t("collab.composer.sending")
-                : activeAgents && activeAgents.length > 0
-                  ? t("collab.composer.steer")
-                  : t("collab.composer.send")}
+                : noticeTone === "error"
+                  ? t("collab.composer.send")
+                  : activeAgents && activeAgents.length > 0
+                    ? t("collab.composer.dispatch")
+                    : t("collab.composer.send")}
             </button>
           </div>
         </div>

@@ -35,6 +35,21 @@ function entry(over: Partial<BoardEntry> = {}): BoardEntry {
   };
 }
 
+/**
+ * 契约在 fc3fe0a 之后变了：派活必须声明改动范围，Host 判不了就拒（见
+ * docs/collab-routing-design.md）。这组用例本来考的是"谁被叫醒"，不是范围判定，
+ * 于是统一补一份范围与索引——范围本身的行为由 board-dispatch-scope.test.ts 专门覆盖。
+ */
+const SCOPE_INDEX = ["lib/a.ts", "components/Login.tsx"];
+function withScope(input: Parameters<typeof dispatchSeatAgents>[0]) {
+  const declared =
+    (input.entry.assign ?? []).some((item) => (item.files ?? []).length > 0) || /改动范围/.test(input.entry.text);
+  const scoped = declared ? input.entry : { ...input.entry, text: input.entry.text + "\n改动范围：lib/a.ts" };
+  /* queue: null —— 这组用例断言的是同步的 spawn 调用；队列行为由
+     board-dispatch-default-queue.test.ts 专门覆盖。 */
+  return dispatchSeatAgents({ index: SCOPE_INDEX, queue: null, ...input, entry: scoped });
+}
+
 test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () => {
   resetBoardDispatchForTest();
   const targets = planSeatDispatch(
@@ -96,14 +111,14 @@ test("幂等：同一个 seq 只派一次，换了 seq 才再派；失败允许�
   const row = entry({ seq: 7, assign: [{ seat: "QA", task: "跑回归" }] });
 
   // 第一次失败 → 允许重试
-  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
+  assert.deepEqual(await withScope({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
   fail = false;
-  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), ["QA"]);
+  assert.deepEqual(await withScope({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), ["QA"]);
   // 同 seq 再来一次：不重复派
-  assert.deepEqual(await dispatchSeatAgents({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
+  assert.deepEqual(await withScope({ sessionId: "s1", entry: row, cwd: "/repo", spawn }), []);
   // 新 seq 是新的派活
   assert.deepEqual(
-    await dispatchSeatAgents({ sessionId: "s1", entry: { ...row, seq: 8 }, cwd: "/repo", spawn }),
+    await withScope({ sessionId: "s1", entry: { ...row, seq: 8 }, cwd: "/repo", spawn }),
     ["QA"],
   );
   assert.equal(calls.length, 2);
@@ -119,10 +134,10 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
   };
   const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   // 没开开关：一动不动
-  assert.deepEqual(await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
+  assert.deepEqual(await withScope({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
   // 开了开关：自动叫醒 QA
   assert.deepEqual(
-    await dispatchSeatAgents({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    await withScope({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
     ["QA"],
   );
   assert.equal(flowHopsFor("auto"), 1);
@@ -135,7 +150,7 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
     author: { id: "seat:qa", name: "QA", role: "subagent" },
   });
   assert.deepEqual(
-    await dispatchSeatAgents({ sessionId: "auto", entry: fromSeat, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    await withScope({ sessionId: "auto", entry: fromSeat, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
     [],
   );
 
@@ -144,11 +159,11 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
   const chain = (seq: number) =>
     entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   for (let i = 0; i < 3; i += 1) {
-    await dispatchSeatAgents({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
+    await withScope({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
   }
   assert.equal(flowHopsFor("cap"), MAX_FLOW_HOPS);
   assert.deepEqual(
-    await dispatchSeatAgents({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    await withScope({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
     [],
   );
 });

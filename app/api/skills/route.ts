@@ -1,7 +1,7 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { homedir } from "os";
 import { existsSync, readFileSync, statSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { DefaultResourceLoader, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 import { writeFileAtomic } from "../../../lib/atomic-write.ts";
@@ -15,11 +15,13 @@ import {
   writeDismissals,
 } from "../../../lib/skill-dismissals.ts";
 import {
+  admissionAppliesTo,
   aggregateUsage,
   checkSkillAdmission,
   classifySkillHealth,
   formatUsage,
   parseSkillLog,
+  referencedPathExists,
   type SkillStat,
 } from "../../../lib/skill-health.ts";
 
@@ -50,8 +52,8 @@ interface SkillHealthDto {
   dismissable: boolean;
   /** 用成/读，例如 3/7。 */
   usage: string;
-  /** 三条硬准入里能机械判定的部分。 */
-  admission: { ok: boolean; errors: string[] };
+  /** 三条硬准入里能机械判定的部分。applicable=false 表示这条标准不该拿它来判。 */
+  admission: { ok: boolean; errors: string[]; applicable: boolean };
 }
 
 interface SkillDto extends RawSkill {
@@ -114,6 +116,7 @@ function buildSkillHealth(
   cwd: string,
   stats: Record<string, SkillStat>,
   dismissals: ReturnType<typeof readDismissals>,
+  origin: SkillDto["origin"],
 ): SkillHealthDto {
   const body = (() => {
     try {
@@ -130,20 +133,30 @@ function buildSkillHealth(
     }
   })();
   const stat = stats[skill.name];
+  // skill 自己的目录在前、项目根在后：外部技能的 references/*.md 相对自身存在，
+  // 项目级技能的正文则多半引用仓库内路径，两种都要能判对。
+  const skillDir = dirname(skill.filePath);
   const health = classifySkillHealth(
     { name: skill.name, description: skill.description, body, modifiedAt },
     stat,
-    { exists: (target: string) => existsSync(join(cwd, target)) },
+    {
+      exists: (target: string) => referencedPathExists(target, [skillDir, cwd], existsSync),
+      // 路径存在性只对项目级技能成立；外部技能按它判 stale 全是假阳性。
+      checkReferences: admissionAppliesTo(origin),
+    },
   );
+  const applicable = admissionAppliesTo(origin);
   const admission = checkSkillAdmission({ name: skill.name, description: skill.description, body });
-  const dismissable = isDismissable(health.state);
+  // 忽略记录落在项目的 .pi/skill-dismissals.json 并按项目 skill 目录取正文 hash，
+  // 所以非 .pi/skills 的技能压根没有可写的位置 —— 别给一个点了就 404 的按钮。
+  const dismissable = applicable && isDismissable(health.state);
   return {
     state: health.state,
     reasons: health.reasons,
     dismissed: dismissable && isDismissed(dismissals, skill.name, contentHashOf(body)),
     dismissable,
     usage: formatUsage(stat),
-    admission: { ok: admission.ok, errors: admission.errors },
+    admission: { ok: admission.ok, errors: admission.errors, applicable },
   };
 }
 
@@ -199,11 +212,14 @@ export async function GET(req: Request) {
       const { skills, diagnostics } = loader.getSkills();
       const stats = loadSkillStats(cwd);
       const dismissals = readDismissals(cwd);
-      const mapped: SkillDto[] = (skills as RawSkill[]).map((skill) => ({
-        ...skill,
-        ...describeSource(skill),
-        health: buildSkillHealth(skill, cwd, stats, dismissals),
-      }));
+      const mapped: SkillDto[] = (skills as RawSkill[]).map((skill) => {
+        const source = describeSource(skill);
+        return {
+          ...skill,
+          ...source,
+          health: buildSkillHealth(skill, cwd, stats, dismissals, source.origin),
+        };
+      });
       return { skills: mapped, diagnostics: diagnostics as unknown[] };
     });
     cache.set(cwd, { at: Date.now(), ...payload });

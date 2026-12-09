@@ -27,6 +27,48 @@ import { desktopApprovalInlineExtension, type AgentModeRef } from "./desktop-app
 import { createDesktopAttributionExtension } from "./desktop-attribution-extension.ts";
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
+import { selectLaneTools } from "./collab-tool-policy.ts";
+import { hydrateLane, recordLane } from "./collab-lane-store.ts";
+import { laneFor, switchLane } from "./collab-lane.ts";
+import { closeSeatQueue } from "./board-dispatch.ts";
+import { finishSoloLane } from "./collab-solo.ts";
+import type { RunnerExec } from "./neutral-runner.ts";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile) as unknown as (
+  file: string,
+  args: readonly string[],
+  options: { cwd: string; maxBuffer: number; windowsHide: boolean },
+) => Promise<{ stdout: string; stderr: string }>;
+
+/**
+ * 子进程执行：失败也要拿到退出码与 stderr —— 退出码本身就是证据，
+ * 抛异常会让"verify 红了"变成"runner 崩了"。
+ */
+const runHostExec: RunnerExec = async (command, args, options) => {
+  try {
+    const result = await execFileAsync(command, args, { cwd: options.cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    return { code: 0, stdout: String(result.stdout), stderr: String(result.stderr) };
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
+    return {
+      code: typeof failure.code === "number" ? failure.code : 1,
+      stdout: typeof failure.stdout === "string" ? failure.stdout : "",
+      stderr: typeof failure.stderr === "string" ? failure.stderr : String(error),
+    };
+  }
+};
+
+/** 切换泳道前的闸门要看的脏文件清单。读不出来就当作脏（宁可不切）。 */
+async function dirtyWorktreeFiles(cwd: string): Promise<string[]> {
+  const result = await runHostExec("git", ["status", "--porcelain"], { cwd });
+  if (result.code !== 0) return ["<git status 读不出来>"];
+  return result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.slice(3).trim())
+    .filter((line) => line.length > 0);
+}
 
 import { resolveContextFilesEnabled, resolveHandoffEnabled } from "../lib/project-settings.ts";
 import { buildHandoffBlock } from "../lib/handoff.ts";
@@ -101,6 +143,7 @@ import {
 import { FollowUpQueue, type FollowUpQueueSnapshot, type QueuedFollowUp } from "./follow-up-queue.ts";
 import { attachSessionStream } from "./session-events.ts";
 import { mirrorTurnAnswer } from "./board-mirror.ts";
+import { mirrorUserPrompt } from "./board-task.ts";
 import {
   observeAgentEvent,
   registerWatchSession,
@@ -333,9 +376,24 @@ export class AgentSessionWrapper {
     this._agentMode = mode;
     this._modeRef.current = mode;
     this._modeRef.toolPreset = this._toolPreset;
-    const tools = canonicalToolOrder(desktopRuntimeTools(mode, this._toolPreset, this._modeRef.codemodeEnabled ?? false, this.inner.getAllTools(), this.inner.getActiveToolNames(), auxToolAvailability()));
+    const base = canonicalToolOrder(desktopRuntimeTools(mode, this._toolPreset, this._modeRef.codemodeEnabled ?? false, this.inner.getAllTools(), this.inner.getActiveToolNames(), auxToolAvailability()));
+    /* 这里是工具集唯一的出口：协作 lane 里的 Director 在这里被去掉写文件能力。
+       默认泳道是 solo，所以普通会话不会被动到 —— 见 collab-lane.ts 的默认值说明。 */
+    const tools = canonicalToolOrder(selectLaneTools(this.collabLaneMode(), base));
     this.inner.setActiveToolsByName(tools);
   }
+  /**
+   * 当前会话的泳道。内存里没结论时从黑板恢复；任何异常都退回 solo ——
+   * 裁错方向的代价（普通会话失去 edit/write）远大于没裁上。
+   */
+  collabLaneMode(): "solo" | "collab" {
+    try {
+      return hydrateLane(this.sessionId);
+    } catch {
+      return "solo";
+    }
+  }
+
   setCodemodeEnabled(enabled: boolean): void {
     if (this.inner.isStreaming || this.pendingAgentEnd) {
       this.pendingCodemode = enabled;
@@ -1099,6 +1157,18 @@ export class AgentSessionWrapper {
         void this.maybeGenerateSessionTitle(command.message as string);
         this.runStartedAt = Date.now();
         this.startStuckWatchdog();
+        /**
+         * 人这句话也写进协作黑板（见 board-task.ts）。
+         *
+         * 右栏任务流的 tasks 与左栏流水都从黑板派生，而黑板过去只有 agent_end 的
+         * 回答镜像 —— 人在聊天里派的活一条都不在板上，两栏于是永远对不上。
+         * 写板是本地追加，0 token，也不多一次往返；失败只吞掉，不挡这次发送。
+         */
+        try {
+          mirrorUserPrompt({ sessionId: this.sessionId, text: command.message as string });
+        } catch (error) {
+          console.error("board user mirror failed:", error);
+        }
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)
@@ -1440,6 +1510,46 @@ export class AgentSessionWrapper {
         if (!isAgentMode(mode)) throw new Error(`Invalid agent mode: ${String(mode)}`);
         this.setAgentMode(mode);
         return { agentMode: this._agentMode, toolPreset: this._toolPreset };
+      }
+
+      case "collab_lane": {
+        const target = command.mode;
+        if (target !== "solo" && target !== "collab") throw new Error("Invalid lane mode: " + String(target));
+        const laneCwd = this.inner.sessionManager.getHeader()?.cwd ?? process.cwd();
+        const current = laneFor(this.sessionId);
+        if (target !== current.mode) {
+          const result = switchLane({
+            sessionId: this.sessionId,
+            to: target,
+            running: this.inner.isStreaming,
+            dirty: await dirtyWorktreeFiles(laneCwd),
+            allowDirty: command.allowDirty === true,
+          });
+          if (!result.ok) {
+            return { ok: false, mode: current.mode, reason: result.reason ?? null, blockedBy: result.blockedBy ?? [] };
+          }
+          recordLane(this.sessionId, target);
+          /* 退出协作就把常驻席位收掉：不然队列会替一个已经结束的会话继续攒活。 */
+          if (target === "solo") closeSeatQueue(this.sessionId);
+        }
+        /* 重新算一遍工具集：切进协作就把写工具摘掉，切回 solo 就还回去。 */
+        this.applyAgentMode(this._agentMode);
+        return { ok: true, mode: laneFor(this.sessionId).mode };
+      }
+
+      case "collab_solo_finish": {
+        const sha = typeof command.sha === "string" ? command.sha.trim() : "";
+        if (!sha) throw new Error("collab_solo_finish 需要 sha");
+        const finishCwd = this.inner.sessionManager.getHeader()?.cwd ?? process.cwd();
+        return await finishSoloLane({
+          sessionId: this.sessionId,
+          repo: finishCwd,
+          sha,
+          exec: runHostExec,
+          ...(typeof command.command === "string" ? { command: command.command } : {}),
+          ...(Array.isArray(command.args) ? { args: (command.args as unknown[]).map(String) } : {}),
+          ...(command.allowRedVerify === true ? { allowRedVerify: true } : {}),
+        });
       }
 
       case "extension_ui_response": {

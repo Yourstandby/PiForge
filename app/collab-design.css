@@ -563,6 +563,8 @@
 
 /* node card */
 .pf-collab .node {
+  /* 流动光圈的伪元素要相对卡片定位（见 app/collab-patches.css 的 pf-node-orbit）。 */
+  position: relative;
   display: grid; width: 100%; text-align: left;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "av text meta" "av hop hop";

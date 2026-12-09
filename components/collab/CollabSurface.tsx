@@ -36,8 +36,14 @@ import {
   type MotionMode,
 } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
-import { abortSession, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
+import { LaneSwitch } from "./LaneSwitch";
+import { laneModeOf } from "@/lib/collab/lane";
+import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
+import { aggregateUsage } from "@/lib/collab/usage";
+import { useCollabUi } from "@/hooks/useCollabUiMemory";
+import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -50,6 +56,7 @@ import { TaskThread, type FilterId } from "./TaskThread";
 
 export function CollabSurface({
   sessionId,
+  memoryKey,
   cwd,
   reserving = false,
   reserveError = null,
@@ -59,6 +66,13 @@ export function CollabSurface({
 }: {
   sessionId: string | null;
   cwd: string | null;
+  /**
+   * 现场记忆的键（标签 key）。
+   *
+   * 不能用 sessionId：新标签在第一条消息之前没有会话 id，用它当键会一路落到
+   * EMPTY 上 —— 每次切回来都像从没记过，也就是人看到的「界面被还原」。
+   */
+  memoryKey?: string | null;
   /** 正在向 host 预留空会话（新标签页切到协作的那一刻）。 */
   reserving?: boolean;
   /** 预留失败的原因：不能静默 —— 静默的失败看起来和「没点过」一模一样。 */
@@ -90,6 +104,7 @@ export function CollabSurface({
     <SurfaceLive
       sessionId={sessionId}
       cwd={cwd}
+      memoryKey={memoryKey}
       {...(onOpenSession ? { onOpenSession } : {})}
       {...(onExit ? { onExit } : {})}
     />
@@ -163,11 +178,14 @@ function SurfaceLive({
   cwd,
   onOpenSession,
   onExit,
+  memoryKey = null,
 }: {
   sessionId: string;
   cwd: string | null;
   onOpenSession?: (sessionId: string) => void;
   onExit?: () => void;
+  /** 现场记忆的键（标签 key）：sessionId 在建会话前是 null，不能当键。 */
+  memoryKey?: string | null;
 }) {
   const { t } = useI18n();
   /** 开发期探针：面板提交到首帧的真实耗时（生产构建里不跑）。 */
@@ -181,10 +199,18 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 切标签的记忆：CollabSurface 在 Workbench 里是条件渲染，切走就卸载，
+   * useState 全归零 —— 人切一下对话回来，抽屉、筛选、草稿、派活进度全被还原。
+   * 现场数据（选中谁 / 筛哪档 / 草稿 / 派发锚点）挪进按标签存的模块级 Map。
+   */
+  /* 记忆键用 tabKey：新标签在首条消息前 sessionId 还是 null，用 sessionId 存就会
+     一路落到 EMPTY 上（每次都像没记过），切回来照样还原。 */
+  const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(remembered.selectedId);
   const [capsOpen, setCapsOpen] = useState(false);
-  const [filter, setFilter] = useState<FilterId>("all");
+  const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
 
@@ -221,9 +247,13 @@ function SurfaceLive({
     () => "idle" as MotionMode,
   );
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
-  const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
+  const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(remembered.decomposeAnchor);
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
   const [stuck, setStuck] = useState(false);
+  /** 上一帧的进度阶段：阶段条只许往前走（见 lib/collab/progress.ts 的 ORDER）。 */
+  const [progressPhase, setProgressPhase] = useState<ProgressPhase | undefined>(
+    remembered.progressPhase as ProgressPhase | undefined,
+  );
 
   /**
    * 拆解用 off，干活用原档位。
@@ -312,7 +342,22 @@ function SurfaceLive({
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId]);
 
+  /**
+   * 把「现场」写回记忆：这些 setter 是散在各处的，统一在这里订阅变化即可，
+   * 不必改十几处调用点。只在值真的变了才写入（patchCollabUi 自己会去重）。
+   */
+  useEffect(() => {
+    remember({
+      selectedId,
+      filter,
+      decomposeAnchor,
+      progressPhase,
+    });
+  }, [remember, selectedId, filter, decomposeAnchor, progressPhase]);
+
   const selected = selectedId ? byId[selectedId] ?? null : null;
+  /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
+  const usageSummary = aggregateUsage(view.stream, view.agents);
   const children = agents.slice(1);
   const parent = agents[0]!;
   const projectName = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
@@ -336,6 +381,46 @@ function SurfaceLive({
           }
         : null;
 
+  /**
+   * 派发进度：A（唤醒）→ B（拆解）→ C（谁接了）三段全部由现有数据派生。
+   *
+   * moved = 派发之后出现过的任何可见动作：板记录 / 主 Agent 的工具或思考。
+   * everRan 用 wasRunning（这一轮到底起没起来）而不是 agentRunning（此刻在不在跑）——
+   * 冷启动那 1–2 分钟 agentRunning 本来就是 false，拿它判「收工」正是上一版
+   * 把整段进度在派发瞬间清空的原因。
+   */
+  const submittedAt = decomposeAnchor !== null ? (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? now) : now;
+  const movedAfterAnchor =
+    decomposeAnchor !== null &&
+    (board.some((entry) => entry.seq > decomposeAnchor) ||
+      view.stream.some(
+        (item) => (item.kind === "tool" || item.thought !== undefined) && item.at > submittedAt,
+      ));
+  const progress = deriveProgress(
+    {
+      dispatch: dispatchState.state,
+      anchor: decomposeAnchor,
+      agentRunning,
+      everRan: wasRunning.current,
+      taskCount: view.tasks.length,
+      taskDone: view.tasks.filter((task) => task.done).length,
+      activeSeats: activeAgents.length,
+      claimedSeats: agents.filter(
+        (agent) =>
+          agent.seat !== "parent" &&
+          !agent.placeholder &&
+          (agent.status === "working" || agent.status === "thinking") &&
+          agent.task.trim().length > 0,
+      ).length,
+      moved: movedAfterAnchor,
+      waitedMs: decomposeAnchor !== null ? Math.max(0, now - submittedAt) : 0,
+    },
+    progressPhase,
+  );
+  useEffect(() => {
+    setProgressPhase(progress.phase);
+  }, [progress.phase]);
+
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -350,8 +435,12 @@ function SurfaceLive({
             "，本轮结束自动开跑"
           : "已派发 · 主 Agent 开始处理"
         : dispatchState.state === "error"
-          ? dispatchState.message ?? "派发失败"
+          ? humanizeDispatchError(dispatchState.message ?? "派发失败").text
           : null;
+
+  /** 原始报错（折叠在提示的 title 里）：人要看得出是哪一种失败，但不该占版面。 */
+  const noticeRaw =
+    dispatchState.state === "error" ? humanizeDispatchError(dispatchState.message ?? "").raw : null;
 
   /**
    * 解除阻塞写的是指令（task），不是提问（question）。
@@ -620,6 +709,26 @@ function SurfaceLive({
       setDecomposeAnchor(null);
       return;
     }
+    /**
+     * 主 Agent 不再在跑 = 这一轮已经收工或被人停掉。
+     *
+     * 以前只认「板上出现新记录」和「主 Agent 跑了工具」，于是被中途停掉、
+     * 或跑完没落板的轮次会让「正在拆解…」永久挂在右栏，和左栏的 Idle 对着干。
+     * Host 推送的 agentRunning 是唯一真相：它落下去就撤占位。
+     *
+     * 但「落下去」有两种，必须分开：
+     *  - 还没起来（派发后 Host 冷启动 / 唤醒要 1–2 分钟，agentRunning 本来就是 false）
+     *  - 已经收工（跑过之后回落）
+     * 只看 !agentRunning 会把第一种也当成收工，于是锚点在派发那一刻就被清掉 ——
+     * 状态条的「已交给 X · 正在读黑板、拆解任务」、右栏的拆解占位、75s 卡住检测
+     * 全都在同一帧里消失，人看到的就是「发出去以后什么都没有」。
+     * wasRunning 由下面那个恢复思考档位的 effect 维护：它记的是「这一轮到底起没起来」。
+     */
+    if (!agentRunning) {
+      if (!wasRunning.current) return;
+      setDecomposeAnchor(null);
+      return;
+    }
     if (board.some((entry) => entry.seq > decomposeAnchor)) {
       setDecomposeAnchor(null);
       return;
@@ -631,7 +740,7 @@ function SurfaceLive({
     ) {
       setDecomposeAnchor(null);
     }
-  }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId]);
+  }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId, agentRunning]);
 
   const spawnedAssignments = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -678,6 +787,11 @@ function SurfaceLive({
             <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
+          <LaneSwitch
+            sessionId={sessionId}
+            initialMode={laneModeOf(board)}
+            labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
+          />
           <span className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -727,6 +841,7 @@ function SurfaceLive({
           <TaskThread
             cwd={cwd}
             sessionId={sessionId}
+            memoryKey={memoryKey}
             groups={view.groups}
             triage={view.triage}
             filter={filter}
@@ -757,12 +872,16 @@ function SurfaceLive({
             avatars={avatarsById}
             activeAgents={activeAgents}
             handoff={handoff}
+            progress={dispatchState.state === "idle" ? null : progress}
+            tasks={view.tasks}
+            queued={dispatchState.queued ?? 0}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));
             }}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
             noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
+            noticeRaw={noticeRaw}
             {...(dispatchState.state === "error" && onExit
               ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }
               : stuck
@@ -808,6 +927,7 @@ function SurfaceLive({
                     agent={selected}
                     agents={children}
                     stream={view.stream.filter((item) => item.authorId === selected.id)}
+                    usage={usageSummary.bySeat[selected.id] ?? null}
                     now={now}
                     gate={view.gate}
                     tasks={tasks}
@@ -848,12 +968,17 @@ function SurfaceLive({
           />
         </div>
 
-        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[10px] text-[#9AA3B0]">
-          <span className="truncate">{t("collab.footer.ops")}</span>
-          <span className="ml-auto shrink-0">
-            {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
-          </span>
-        </footer>
+        {/* 这里原本还有一条整宽页脚（快捷键提示 + tracks 计数）：和右栏 CollabBoard 的
+            .board-foot 是同一句话的第二次渲染 —— 「↑↓ 节点 · N 招募 · A/R 批准拒绝 · Esc 关闭」
+            与「N tracks」两处都在讲，空板面上就成了输入框底下那行没来由的浮字。
+            保留板尾那一份（它贴着节点列表，键位提示才有指代），整宽这条删掉。 */}
+
+        {/* 本场总账：谁花的、哪一轮花的，点一行开对应席位。 */}
+        <CollabUsageStrip
+          summary={usageSummary}
+          agents={view.agents}
+          onOpenSeat={(agentId) => setSelectedId(agentId)}
+        />
 
         {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 

@@ -143,7 +143,7 @@ export interface StreamGroup {
  * `verify` 是「子 Agent 自己过没过校验」，`reviewed` 是「交付有没有第二个人看过」
  * —— 两个不同的问题，别混成一个 id。
  */
-export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle";
+export type GateConditionId = "verify" | "reviewed" | "deliver" | "quiet" | "idle" | "audit";
 
 export interface CollabGateCondition {
   id: GateConditionId;
@@ -498,6 +498,49 @@ export function shortName(name: string): string {
  * 给人看的锚点：纯序号（`#4`）是 Agent 自己回溯用的，渲染出来只有一行莫名其妙的
  * 灰字，看着像正文残片。内部锚点不外显，其余照旧。
  */
+/**
+ * 一条 ref 是不是文件路径。
+ *
+ * 宁可漏认也不乱认：把 agentId（subagent-9f3a4b2c）当成文件，板头的文件数就会
+ * 跟着派活人数涨；漏掉一个没有扩展名的路径只是少算一个，不会误导人。
+ */
+export function isFileRef(ref: string): boolean {
+  const value = ref.trim();
+  if (value.length === 0) return false;
+  if (/^#\d+$/.test(value)) return false;
+  /* 内部锚点：recall:/release:/gate:/task:/batch:/assign: 都是状态事实，不是文件。 */
+  if (/^[a-z-]+:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) return false;
+  /* 路径特征：带分隔符，或带扩展名且不含空白。 */
+  if (/[\\/]/.test(value)) return !/\s/.test(value);
+  return /\.[a-z0-9]{1,8}$/i.test(value);
+}
+
+export function fileRefs(refs: readonly string[] | undefined): string[] {
+  return (refs ?? []).filter(isFileRef);
+}
+
+/**
+ * 视图里出现过的文件：黑板上的路径锚点 + 子 Agent / fleet 实际动过的文件。
+ *
+ * 第二个来源是这次要修的：子 Agent 的工具调用（bash / edit / write）里带着
+ * 真文件路径，那才是"派活之后到底碰了哪些文件"的事实。只看黑板 refs 时，
+ * 面板在派活前后显示的是同一组数字 —— 看起来就像右栏没联动。
+ */
+export function touchedFiles(
+  board: readonly BoardEntry[],
+  agents: readonly { toolCalls: readonly SubagentToolCallView[] }[],
+): string[] {
+  const out = new Set<string>(fileRefs(board.flatMap((entry) => entry.refs ?? [])));
+  for (const agent of agents) {
+    for (const call of agent.toolCalls) {
+      for (const ref of call.refs ?? []) {
+        if (isFileRef(ref)) out.add(ref.trim());
+      }
+    }
+  }
+  return [...out];
+}
+
 export function visibleRefs(refs: readonly string[] | undefined): string[] {
   return (refs ?? []).filter((ref) => !/^#\d+$/.test(ref));
 }
@@ -590,11 +633,19 @@ function lastActivityAt(
   return at;
 }
 
-function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): CollabStreamItem {
+/**
+ * 工具行 → 流水项。
+ *
+ * 不收 now：运行中的调用原先用「now」当结束时刻来算耗时，那会让整个 buildView
+ * 依赖 now —— 每秒推进一次 now 就等于每秒重算整张图（agents/stream/caps/gate/...），
+ * 而里面真正需要随秒变化的只有「读到多长时间」这一处。现在运行中的调用不带耗时，
+ * 由渲染层用自己的时钟补（见 CollabStream 的 LiveDuration）。
+ */
+function toolItem(agent: CollabAgent, call: SubagentToolCallView): CollabStreamItem {
   const tone: StreamTone =
     call.status === "running" ? "running" : call.status === "ok" ? "ok" : "fail";
-  /* 正在跑的那条用注入的 now 收尾：派生层不读系统时间，见 CollabViewInput.now 的注释。 */
-  const ended = call.endedAt ?? (call.status === "running" ? now : null);
+  /* 只认真正的结束时刻：运行中的调用不给耗时，渲染层用实时时钟补，派生层于是不必知道 now。 */
+  const ended = call.endedAt;
   return {
     id: `tool:${agent.id}:${call.id}`,
     at: call.startedAt,
@@ -605,7 +656,7 @@ function toolItem(agent: CollabAgent, call: SubagentToolCallView, now: number): 
     text: call.name,
     ...(call.detail ? { detail: call.detail } : {}),
     ...(call.result ? { output: call.result } : {}),
-    ...(ended ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
+    ...(ended !== null ? { durationMs: Math.max(0, ended - call.startedAt) } : {}),
     tone,
   };
 }
@@ -724,6 +775,13 @@ export interface CollabViewInput {
    * 正在跑的工具耗时会自己往上长，面板却不知道它变了（没有重渲染），于是卡在
    * 某个随机数上；测试里也没法钉死任何与时间相关的行为。这里要的是函数纯度：
    * 同一份 (数据, now) 永远给出同一个视图，刷新由调用方按秒驱动。
+   */
+  /**
+   * 「现在」的时刻，由调用方注入。
+   *
+   * ⚠️ 它只影响**与时间有关的判定**（进行中调用的时长、租约过期、triage 信号），
+   * 不再参与工具行的耗时计算。原因见 toolItem 的注释：把它塞进流水派生之后，
+   * 每秒推进一次 now 就等于每秒重算整张图，而面板只需要「时长」那一处变。
    */
   now: number;
   /** 画设计稿里那 4 个默认席位（面板打开；单测/纯数据场景默认关）。 */
@@ -1101,11 +1159,11 @@ export function buildView(input: CollabViewInput): CollabView {
   for (const entry of input.board) stream.push(boardItem(entry, parentId));
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
-  for (const call of parentCalls) stream.push(toolItem(parent, call, input.now));
+  for (const call of parentCalls) stream.push(toolItem(parent, call));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
-    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call, input.now));
+    for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
   stream.sort(BY_TIME);
   const limit = input.streamLimit ?? 240;
@@ -1164,6 +1222,21 @@ export function buildView(input: CollabViewInput): CollabView {
     pass: findings.length === 0 || reviewedCount === findings.length,
     value: reviewedCount + "/" + findings.length,
   };
+  /**
+   * solo 产物的复核覆盖率。
+   *
+   * 只报不卡（默认）：存量记录里几乎没有 solo: 锚点，一开就全场变红。真正逼人补审的
+   * 是 Host 侧 —— finishSoloLane 对高危改动直接写一条 assign:qa，QA 复核完才有
+   * review:<sha> 锚点。这条条件的作用是让人**看见**还有几条没被第二双眼睛看过。
+   */
+  const soloDeliveries = input.board.filter(
+    (entry) => entry.kind === "artifact" && (entry.refs ?? []).some((ref) => ref.trim().startsWith("solo:")),
+  );
+  const soloAudited = soloDeliveries.filter((entry) => isReviewed(entry)).length;
+  const auditSummary = {
+    pass: soloDeliveries.length === 0 || soloAudited === soloDeliveries.length,
+    value: soloAudited + "/" + soloDeliveries.length,
+  };
   const conditions: CollabGateCondition[] = [
     {
       id: "verify",
@@ -1176,6 +1249,7 @@ export function buildView(input: CollabViewInput): CollabView {
     { id: "deliver", pass: artifacts > 0, value: String(artifacts) },
     { id: "quiet", pass: openQuestions === 0, value: String(openQuestions) },
     { id: "idle", pass: running.length === 0, value: String(running.length) },
+    { id: "audit", pass: auditSummary.pass, value: auditSummary.value },
   ];
   /**
    * 复核只报不卡：条件仍然出现在列表里（面板能看见「3/5 有复核」），
@@ -1185,6 +1259,8 @@ export function buildView(input: CollabViewInput): CollabView {
   const blockedBy = conditions
     .filter((condition) => !condition.pass)
     .filter((condition) => condition.id !== "reviewed" || reviewGateOn)
+    /* audit 与 reviewed 同理：只报不卡，阻塞交给 Host 的补审流程。 */
+    .filter((condition) => condition.id !== "audit")
     .map((condition) => condition.id);
 
   /* 授权面：`cap:<agent>:<skill|mcp>:<id>`，同 key 最后一条为准。 */
@@ -1238,7 +1314,8 @@ export function buildView(input: CollabViewInput): CollabView {
     recalls: recallCounts(input.board),
     released: releasedAgents(input.board),
     stats: {
-      files: new Set(input.board.flatMap((entry) => entry.refs ?? [])).size,
+      /* 只数真文件，并把子 Agent 动过的文件算进来：派活之后板头数字必须跟着变。 */
+      files: touchedFiles(input.board, [...input.subagents, ...input.fleet]).length,
       openQuestions,
       failedTools: stream.filter((item) => item.kind === "tool" && item.tone === "fail").length,
     },
@@ -1251,4 +1328,37 @@ export function buildView(input: CollabViewInput): CollabView {
       unverified: unverified.length,
     },
   };
+}
+
+/** 一次「信息过线」的判定窗口：这段时间内发生的入场/收工才播一次传送点。 */
+export const FLOW_WINDOW_MS = 1_500;
+
+/**
+ * 这条线上该不该跑一颗传送点，以及往哪个方向跑。
+ *
+ * 派活 = 主 Agent 往下发（绿），收工 = 子 Agent 往回交（蓝）。判据只用视图里
+ * 已有的时间戳，不引入第二个开关（多一个开关就多一处会和真相打架的地方）：
+ *   - down：刚入场或刚开始动（startedAt / lastActiveAt 落在窗口内）且还没进终态；
+ *   - up：刚进终态（endedAt 落在窗口内）—— 收工返还信息。
+ * 占位席位既没入场也没收工，永远不播：那是空位，不是 Agent。
+ *
+ * 放在模型层而不是组件里：这条判定的两种错法都很糟（常亮 = 整块板子永远在闪，
+ * 永不触发 = 看不出派的活有没有人接），必须能被 node:test 直接钉住。
+ */
+export function flowOf(
+  agent: {
+    placeholder?: boolean;
+    state: "active" | "archived";
+    startedAt: number;
+    endedAt: number | null;
+    lastActiveAt: number;
+  },
+  now: number,
+): "down" | "up" | null {
+  if (agent.placeholder) return null;
+  if (agent.endedAt !== null && agent.endedAt > 0 && now - agent.endedAt <= FLOW_WINDOW_MS) return "up";
+  if (agent.state !== "active") return null;
+  const born = agent.startedAt > 0 && now - agent.startedAt <= FLOW_WINDOW_MS;
+  const kicked = agent.lastActiveAt > 0 && now - agent.lastActiveAt <= FLOW_WINDOW_MS;
+  return born || kicked ? "down" : null;
 }

@@ -11,6 +11,7 @@ import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
+import { forgetCollabUi } from "@/hooks/useCollabUiMemory";
 import { releaseReservedSession, reservedSessionInfo, reserveSession } from "@/lib/session-reserve";
 import type { CollaborationMode } from "./CollabModeToggle";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
@@ -1390,6 +1391,8 @@ ${fenced}`
             onReorder={reorderTabs}
             onClose={(key) => {
               forgetTabCollaboration(key);
+              /* 协作面板的现场记忆（草稿 / 抽屉 / 筛选）跟着标签一起清：不清就会随开关标签涨。 */
+              forgetCollabUi(key);
               // 关掉一个没说过话的占位会话：否则侧栏会攒下一堆空对话。
               releaseCollabSessionRef.current(key);
               closeTab(key);
@@ -1454,6 +1457,9 @@ ${fenced}`
               <div className="flex min-h-0 min-w-0 flex-1">
                 <CollabSurface
                   sessionId={activeTab?.session?.id ?? null}
+                  /* 现场记忆按标签存：新标签在首条消息前没有 session id，
+                     用 sessionId 当键会让草稿/抽屉/进度在切换标签后全部还原。 */
+                  memoryKey={activeKey}
                   cwd={activeCwd}
                   reserving={reservingTabKey !== null && reservingTabKey === activeKey}
                   reserveError={

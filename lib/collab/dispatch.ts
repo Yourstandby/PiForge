@@ -107,6 +107,15 @@ export function buildDispatchMessage(entry: BoardEntry, visibleImages = 0): stri
     "席位：" + seatRoster() + "。",
     "派活：默认 fleet 的 launch（常驻、能续问、改动就在当前工作区）；只读调查用 spawn_agent，跨多文件大重构才用 orchestrator 的 spawn。",
     "board post 的 refs 写 assign:<coder|ui|qa|ops>，正文写清这次只动哪些文件（fleet 共享同一个 checkout）。拆完每步回写 board。",
+    /*
+     * 文件范围从「建议」升成「格式要求」。
+     *
+     * 背景：多路派活共用同一个 checkout，范围只要含糊，两个 worker 就会改到
+     * 同一批文件上，冲突只能靠人工回滚。以前这句是"写清只动哪些文件"——
+     * 读起来像劝告，模型经常只写一句任务描述就派出去。改成要求正文首行带
+     * 固定的「改动范围：」前缀，主 Agent 自己也会因此先想清楚边界。
+     */
+    "派活正文首行必须是「改动范围：<glob 或文件列表>」，再写任务与验收命令；没有这一行就等于没界定边界，两个 worker 会撞在同一个文件上。",
   ].join("\n");
 }
 
@@ -173,6 +182,17 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
  * 这条信息是"看起来没反应"的正面解药：人以为消息丢了，其实它在等这一轮结束。
  * 读不到就返回 0（界面只说"已排队"，不编造具体位次）。
  */
+/** 把 Host 的原始报错换成一句人话；原文留在 hint 里供排查。 */
+export function humanizeDispatchError(message: string): { text: string; raw: string | null } {
+  const raw = message.trim();
+  if (/timed out|timeout|ETIMEDOUT/i.test(raw) || /\b5\d\d\b/.test(raw)) {
+    return { text: "Host 没有响应（服务可能正在重启）。可以稍等几秒重试，或回单 Agent 把会话唤醒一次。", raw };
+  }
+  if (/NEEDS_TRUST/i.test(raw)) return { text: "会话还没完成授权：去单 Agent 发一条消息，再回来派活。", raw };
+  if (/session not found|ENOENT|not running/i.test(raw)) return { text: "会话不在了（可能已关闭或重启）。新开一个会话再派。", raw };
+  if (/fetch failed|network|ECONNREFUSED/i.test(raw)) return { text: "连不上本地 Host：确认 PiForge 主进程还在运行。", raw };
+  return { text: raw, raw: null };
+}
 export async function probeFollowUpDepth(sessionId: string): Promise<number> {
   try {
     return await withTimeout(async (signal) => {
@@ -233,10 +253,12 @@ async function postCommand(
   sessionId: string,
   command: Record<string, unknown>,
   timeoutMs: number,
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   let timedOut = false;
   try {
-    await withTimeout(async (signal) => {
+    /* 把响应体带回去：泳道切换要看 Host 的闸门结论（ok / reason / blockedBy），
+       只回 void 的话面板只能假装切成功了。 */
+    return await withTimeout(async (signal) => {
       const response = await fetch("/api/agent/" + encodeURIComponent(sessionId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -248,6 +270,7 @@ async function postCommand(
       if (!response.ok || body.error) {
         throw new Error((body.error ?? "HTTP " + response.status) + " (HTTP " + response.status + ")");
       }
+      return body as Record<string, unknown>;
     }, timeoutMs);
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") timedOut = true;
@@ -292,3 +315,28 @@ export async function dispatchBoardEntry(
     throw new Error(text);
   }
 }
+
+/**
+ * 切换泳道：协作 ↔ 单 Agent。
+ *
+ * 闸门在 Host 侧（streaming / 脏工作区），这里只负责发命令并把结论带回来 ——
+ * 面板不自己判断能不能切，否则两处判据迟早不一致。
+ */
+export async function sendCollabLane(
+  sessionId: string,
+  mode: "solo" | "collab",
+  options: { allowDirty?: boolean; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; mode: string; reason?: string | null; blockedBy?: string[] }> {
+  const body = await postCommand(
+    sessionId,
+    { type: "collab_lane", mode, ...(options.allowDirty ? { allowDirty: true } : {}) },
+    options.timeoutMs ?? 30_000,
+  );
+  return {
+    ok: body.ok === true,
+    mode: typeof body.mode === "string" ? body.mode : mode,
+    reason: typeof body.reason === "string" ? body.reason : null,
+    blockedBy: Array.isArray(body.blockedBy) ? body.blockedBy.map(String) : [],
+  };
+}
+

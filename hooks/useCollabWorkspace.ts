@@ -85,6 +85,28 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
   const [now, setNow] = useState(() => Date.now());
   const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
   const [agentRunning, setAgentRunning] = useState(false);
+  /**
+   * 秒表兜底心跳。
+   *
+   * needsClock 只看 Host 推送的 agentRunning 与 subagents/fleet 状态。这两路都是
+   * 「推送」，一旦某一路断了（Host 重启、SSE 卡住、会话被别的窗口接管），
+   * running 会停在 false —— 而界面那时明明在跑：状态条的时长不走、右栏进度不动，
+   * 人看到的就是「面板没动静」。这不是渲染问题，是判定的输入没有了。
+   *
+   * 所以加一条独立的墙钟心跳：只要最近 2 分钟里有过任何一路活信号（推送的 running、
+   * 或非终态的子 Agent），就继续 tick。没有任何活信号时它自己停，空闲会话依旧零定时器。
+   */
+  const lastLiveRef = useRef(0);
+  const liveSeen = useMemo(
+    () =>
+      needsClock({
+        agentRunning,
+        subagents: subagents.filter((agent) => agent.status !== "completed" && agent.status !== "failed" && agent.status !== "cancelled"),
+        fleet,
+      }),
+    [agentRunning, subagents, fleet],
+  );
+  if (liveSeen) lastLiveRef.current = Date.now();
   const titlesVersion = useSyncExternalStore(subscribeSessionTitles, sessionTitlesVersion, () => 0);
   const headRef = useRef(readBoardCache(sessionId)?.head ?? 0);
   const boardRef = useRef<BoardEntry[]>(board);
@@ -247,6 +269,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [agentRunning, subagents, fleet],
   );
   /**
+   * 心跳窗口：最近 2 分钟内见过活信号就保持走针。
+   *
+   * 用途只有一个 —— 推送断掉时界面不会瞬间冻住（那种"冻住"看起来就是没动静，
+   * 而且会一直冻下去）。2 分钟足够覆盖工具调用之间的静默，又不至于让离开后的会话
+   * 永远在转。窗口过期后 running 归零，定时器自己撤掉。
+   */
+  const heartbeat = running || liveSeen;
+  /**
    * 每秒推进「现在」，但**只在有 agent 真的在跑时**。
    *
    * 判定本身在 lib/collab/clock.ts（needsClock），有单测钉住 —— 判窄了的症状不是
@@ -260,7 +290,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
    * 在「需要它变」的时候变：idle 会话一直 tick 会让整棵协作树每秒重渲染，收益为零。
    */
   useEffect(() => {
-    if (!running) return;
+    if (!heartbeat) return;
     const tick = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNow(Date.now());
@@ -271,7 +301,7 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       clearInterval(timer);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
     };
-  }, [running]);
+  }, [heartbeat]);
 
   const post = useCallback(
     async (
@@ -343,6 +373,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
               state: "error",
               message: cause instanceof Error ? cause.message : String(cause),
             });
+            /**
+             * 派发失败就把「在跑」收回去。
+             *
+             * 以前只记录错误：agentRunning 停在 true，状态条于是继续显示
+             * 一位永远不动的在跑席位（还带着一个荒谬的时长），人以为活干着、
+             * 其实一个字都没派出去。失败即不忙，这是唯一诚实的说法。
+             */
+            setAgentRunning(false);
           });
       }
       return { entry };
@@ -364,7 +402,16 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
         now,
       }),
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, now],
+    /**
+     * now 刻意**不在**依赖里。
+     *
+     * 它在 buildView 里只影响三处与时间有关的判定（进行中调用、租约过期、triage），
+     * 而这三处都自带分钟级容差；把它放进依赖，每秒一次的时间推进就会让
+     * view / groups / caps / gate 整张图重算一遍，消费 view 的子树也全部重渲染。
+     * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
+     */
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
   );
 
   return { view, board, now, error, post, dispatchState, agentRunning, warm };

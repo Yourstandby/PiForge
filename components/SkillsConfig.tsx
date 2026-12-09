@@ -35,7 +35,8 @@ interface Skill {
     dismissed: boolean;
     dismissable: boolean;
     usage: string;
-    admission: { ok: boolean; errors: string[] };
+    /** applicable=false：这条标准不适用于该技能的来源（外部安装的技能） */
+    admission: { ok: boolean; errors: string[]; applicable?: boolean };
   };
 }
 
@@ -46,10 +47,21 @@ const HEALTH_BADGE: Record<"dormant" | "suspect" | "stale", { key: TranslationKe
   dormant: { key: "skills.health.dormant", bg: "var(--bg-selected)", fg: "var(--text-dim)" },
 };
 
+/**
+ * 三条硬准入只对 Piforge 自己写的项目级技能（.pi/skills）适用。
+ * 装在 ~/.agents/skills 或 npm 包里的技能由上游作者维护，拿「必须有 ## 验证 段」
+ * 去标红它们，只会让面板里每一行都挂一条改不掉的红字。
+ */
+function admissionFailed(skill: Skill): boolean {
+  const admission = skill.health?.admission;
+  if (!admission || admission.applicable === false) return false;
+  return !admission.ok;
+}
+
 function needsAttention(skill: Skill): boolean {
   if (!skill.health) return false;
   // 准入失败永远算「需要处理」：这类只能改文件，不允许忽略。
-  if (!skill.health.admission.ok) return true;
+  if (admissionFailed(skill)) return true;
   if (skill.health.state === "active") return false;
   return !skill.health.dismissed;
 }
@@ -1065,7 +1077,7 @@ export function SkillsConfig({
                                     >
                                       {summarizeSkill(skill.description)}
                                     </span>
-                                    {skill.health && (skill.health.state !== "active" || !skill.health.admission.ok || skill.health.usage !== "0/0") ? (
+                                    {skill.health && (skill.health.state !== "active" || admissionFailed(skill) || skill.health.usage !== "0/0") ? (
                                       <span style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 1 }}>
                                         {skill.health.state !== "active" ? (
                                           <span
@@ -1083,7 +1095,7 @@ export function SkillsConfig({
                                             {t(HEALTH_BADGE[skill.health.state].key)}
                                           </span>
                                         ) : null}
-                                        {!skill.health.admission.ok ? (
+                                        {admissionFailed(skill) ? (
                                           <span style={{ fontSize: 9.5, color: "var(--danger)" }} title={skill.health.admission.errors.join("\n")}>
                                             {t("skills.health.admission")}
                                           </span>

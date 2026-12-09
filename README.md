@@ -118,19 +118,22 @@ git clone git@github.com:Yourstandby/PiForge.git
 cd PiForge
 npm install
 
-npm run dev            # browser mode: http://localhost:30141
-npm run dev:electron   # Electron window
+npm run dev                 # browser mode: http://localhost:30141 (HMR)
+npm run dev:electron:hot    # Electron window + HMR (spawns next dev itself)
+npm run dev:electron        # Electron window against the out/ static export
 npm run setup:hooks    # one-time: pre-commit gate (verify --precommit)
 ```
 
 > `dev:electron` loads the static export in `out/`. If `out/` is older than `app/ components/ lib/ hooks/ public/`, a pre-flight guard fails loudly and tells you to run `npm run build:static` first — otherwise you would keep debugging against a stale UI.
 > To warn without blocking: `PIFORGE_SKIP_STATIC_FRESHNESS=1`.
+> For save-and-see UI work use `dev:electron:hot` (window loads `next dev`, so HMR works inside the desktop shell).
+> Editing `agent-host/*.ts` under `npm run dev` rebuilds and restarts the host automatically; the renderer reconnects.
 
 Common scripts:
 
 | Script | Purpose |
 |---|---|
-| `npm run dev` / `dev:electron` | Browser / desktop dev mode |
+| `npm run dev` / `dev:electron:hot` / `dev:electron` | Browser / desktop (HMR) / desktop (static export) dev mode |
 | `npm run build:static` | Next static export into `out/` |
 | `npm run build:agent-host` / `build:electron` | Build the host / main process |
 | `npm run dist` | Full build (static export + host + Electron + installers + smoke) |

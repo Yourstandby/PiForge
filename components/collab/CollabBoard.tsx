@@ -7,7 +7,7 @@
  * 连线 / tick / 交接标签全部由 CSS 的 .slot/.bus/.stem 生成，组件只负责 DOM 与
  * 数据属性，不再手写坐标。
  */
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   STATUS_COLOR,
@@ -20,6 +20,7 @@ import {
   type CollabTask,
   type CollabView,
   type GateConditionId,
+  flowOf,
 } from "@/lib/collab/model";
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
@@ -38,22 +39,10 @@ const CONDITION_KEY: Record<GateConditionId, TranslationKey> = {
   deliver: "collab.gate.deliver",
   quiet: "collab.gate.quiet",
   idle: "collab.gate.idle",
+  audit: "collab.gate.audit",
 };
 
-function NodeCard({
-  agent,
-  tasks,
-  caps,
-  selected,
-  onSelect,
-  onHover,
-  onZoom,
-  now,
-  gate,
-  recalls = 0,
-  next = null,
-  parallel = 0,
-}: {
+type NodeCardProps = {
   agent: CollabAgent;
   tasks: readonly CollabTask[];
   caps: readonly CollabCap[];
@@ -68,7 +57,30 @@ function NodeCard({
   next?: { name: string; label?: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
-}) {
+};
+
+/**
+ * 节点卡 memo。
+ *
+ * 板上每有一个 agent 就有一张卡，而 buildView 每次数据变动都会产出新的 agents
+ * 数组；不做 memo 时「任何一处改动 → 全部卡重算 + 重渲染」。这里只有真正影响
+ * 这张卡的输入变动才重画，且**刻意忽略 now**：时长与进度已经下沉到叶子组件的
+ * 秒表（useElapsed），节点卡本身不该因为时间推进而重画。
+ */
+const NodeCard = memo(function NodeCard({
+  agent,
+  tasks,
+  caps,
+  selected,
+  onSelect,
+  onHover,
+  onZoom,
+  now,
+  gate,
+  recalls = 0,
+  next = null,
+  parallel = 0,
+}: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,6 +146,11 @@ function NodeCard({
       data-variant={isDir ? "director" : "worker"}
       data-pending="false"
       data-selected={selected ? "true" : "false"}
+      /* 状态写进属性，让 CSS 自己认「在干活」—— 从 DOM 反推状态必然落后一帧。 */
+      data-status={agent.status}
+      /* 收工标记：有结束时刻且已不在跑 = 这一席位的活做完了。
+         光束据此「收束」淡出，而不是被直接掐掉（掐掉读作被打断，淡出读作做完了）。 */
+      data-settled={agent.endedAt !== null && agent.status === "idle" ? "true" : "false"}
       data-node={agent.id}
       onClick={() => onSelect(agent.id)}
       onMouseEnter={() => onHover(agent.id)}
@@ -193,8 +210,10 @@ function NodeCard({
           <span className="node-log">{agent.error ?? agent.task}</span>
         )}
       </span>
+      {/* 进度只在「真的在推进 / 卡住 / 总监位」时才画：idle 的空进度条是纯装饰，
+          四张卡各一条，看起来像四个都没干完。 */}
       <span className="node-meta">
-        {pctText ? (
+        {pctText && (agent.status === "working" || agent.status === "blocked" || isDir) ? (
           <>
             <span className="node-pct" data-wide={isDir ? "true" : "false"}>
               {pctText}
@@ -231,6 +250,32 @@ function NodeCard({
       )}
     </button>
   );
+}, sameNodeCard);
+
+/**
+ * 比较函数：只比真正决定这张卡长相的输入。
+ *
+ * 为什么不用默认的浅比较：父层每次渲染都会新建 tasks/caps 的切分结果与回调，
+ * 浅比较必然判定"变了"，memo 就等于没有。这里按值比较 —— tasks 比 id+done，
+ * caps 比 id 列表，回调只比引用（父层已经用 useCallback 固定）。
+ */
+function sameNodeCard(prev: NodeCardProps, next: NodeCardProps): boolean {
+  if (prev.agent !== next.agent) return false;
+  if (prev.selected !== next.selected) return false;
+  if (prev.gate !== next.gate) return false;
+  if (prev.recalls !== next.recalls) return false;
+  if (prev.parallel !== next.parallel) return false;
+  if (prev.next?.name !== next.next?.name || prev.next?.label !== next.next?.label) return false;
+  if (prev.tasks.length !== next.tasks.length) return false;
+  for (let index = 0; index < prev.tasks.length; index += 1) {
+    if (prev.tasks[index]!.id !== next.tasks[index]!.id) return false;
+    if (prev.tasks[index]!.done !== next.tasks[index]!.done) return false;
+  }
+  if (prev.caps.length !== next.caps.length) return false;
+  for (let index = 0; index < prev.caps.length; index += 1) {
+    if (prev.caps[index]!.id !== next.caps[index]!.id) return false;
+  }
+  return true;
 }
 
 function PendingNode({
@@ -310,12 +355,13 @@ function GateCard({
         : t("collab.gate.readyHint");
   return (
     <div className="gate-slot">
-      <div className="gate" data-state={tone} role="group" aria-label={"Gate · 灰度准入 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
+      <div className="gate" data-state={tone} role="group" aria-label={"准入检查 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
         <div className="gate-head">
           <span className="gate-glyph" aria-hidden="true">
             ⊘
           </span>
-          <span className="gate-title">Gate · 灰度准入</span>
+          {/* 「Gate · 灰度准入」是内部实现词：人要看的是「这一轮能不能交付」。 */}
+          <span className="gate-title">准入检查</span>
           <span className="gate-chip" data-state={tone}>
             {t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
           </span>
@@ -453,7 +499,23 @@ export function CollabBoard({
    * 的 counts.active。左栏在滚字、板头却写 0 active，看起来就像两栏没接上。
    */
   const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
+  /**
+   * 板面副行：只列真正非零的信号。
+   *
+   * 以前无条件印「0 files · 0 todo · 0 fail」—— 一排零既没信息量，又让人以为
+   * 有东西坏了。规则：没值时这一行说人话（没有待处理的事），有值才报数。
+   */
+  const boardSignals = [
+    view.stats.files > 0 ? view.stats.files + " 处改动" : null,
+    view.stats.openQuestions > 0 ? view.stats.openQuestions + " 个待回答" : null,
+    view.stats.failedTools > 0 ? view.stats.failedTools + " 次失败" : null,
+  ].filter((row): row is string => row !== null);
   const [hovered, setHovered] = useState<string | null>(null);
+  /**
+   * 回调引用必须稳定：NodeCard 是 memo 的，父层每次渲染新建箭头函数会把它
+   * 全部判成"变了"，memo 就等于没有。
+   */
+  const handleHover = useCallback((agentId: string | null) => setHovered(agentId), []);
   const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
@@ -499,13 +561,23 @@ export function CollabBoard({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  /** 交接去向查表：从 handoffs 里找这个节点交给谁，卡片 hop 直接写名字。 */
-  const nextOf = (agentId: string): { name: string; label?: string } | null => {
-    const handoff = view.handoffs.find((item) => item.from === agentId);
-    const target = handoff ? view.byId[handoff.to] : undefined;
-    if (!target) return null;
-    return { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
-  };
+  /**
+   * 交接去向查表：一次算完，别在每个节点里各 find 一遍。
+   *
+   * 原来 nextOf 是每张卡各扫一遍 view.handoffs —— N 个节点就是 N×M，而且它返回
+   * 新对象，让 memo 的浅比较每次都不相等。这里按 handoffs 折叠成一张表，
+   * 同样的输入得到同样的引用，memo 才真的生效。
+   */
+  const nextByAgent = useMemo(() => {
+    const out: Record<string, { name: string; label?: string }> = {};
+    for (const handoff of view.handoffs) {
+      const target = view.byId[handoff.to];
+      if (!target) continue;
+      out[handoff.from] = { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
+    }
+    return out;
+  }, [view.handoffs, view.byId]);
+  const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
 
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
@@ -515,6 +587,8 @@ export function CollabBoard({
         className="slot"
         data-hot={hovered === agent.id ? "true" : "false"}
         data-state={agent.status}
+        /* 派活（down·绿）或收工返还（up·蓝）：一次性播一颗沿轨道过线的点。 */
+        data-flow={flowOf(agent, now) ?? "none"}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {
@@ -531,7 +605,7 @@ export function CollabBoard({
           caps={caps[agent.id] ?? []}
           selected={selectedId === agent.id}
           onSelect={onSelect}
-          onHover={setHovered}
+          onHover={handleHover}
           now={now}
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
@@ -549,14 +623,21 @@ export function CollabBoard({
     <section className="board" aria-label={t("collab.board")}>
       <header className="board-head">
         <div className="board-title-wrap">
-          <h2 className="board-title">Task Flow</h2>
+          <h2 className="board-title">任务流</h2>
+          {/*
+            元信息拆成「主 + 次」两行，并且**零值不显示**。
+            原来是「5 nodes · 0 active · 0 files · 0 todo · 0 fail」—— 一整排 · 连接、
+            一半是零，读起来像日志而不是像一块板子。规则：只报有值的那一项，
+            全部为零时给一句人话（全部空闲 / 没有待办）。
+          */}
           <p className="board-meta">
-            {view.agents.length} nodes · {activeNow} active
-            {archived.length > 0 ? " · " + archived.length + " 归队" : ""}
+            {view.agents.length} 个席位
+            {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
+            {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
-            {view.stats.files} files · {view.stats.openQuestions} todo · {view.stats.failedTools} fail
+            {boardSignals.length === 0 ? "没有待处理的事" : boardSignals.join("，")}
             {over && <b className="board-flag">超阈值</b>}
           </p>
         </div>
@@ -594,7 +675,7 @@ export function CollabBoard({
               caps={caps[parent.id] ?? []}
               selected={selectedId === parent.id}
               onSelect={onSelect}
-              onHover={setHovered}
+              onHover={handleHover}
               now={now}
               gate={view.gate}
               recalls={recalls[parent.id] ?? 0}
@@ -603,7 +684,9 @@ export function CollabBoard({
           </div>
 
           {(roots.length > 0 || pending.length > 0) && (
-            <div className="bus">
+            /* busy 档位交给 CSS：同时干活的卡一多，流光就该退成静态色环，
+               否则整块板子变成跑马灯，反而看不出谁在动。 */
+            <div className="bus" data-busy={shown.filter((agent) => agent.status === "working").length >= 4 ? "many" : "few"}>
               {roots.map(renderNode)}
               {pending.map((item) => (
                 <div key={item.id} className="slot">
@@ -628,10 +711,9 @@ export function CollabBoard({
                     <span className="node-av" aria-hidden="true" />
                     <span className="node-text">
                       <span className="node-line">
-                        <span className="node-name">正在拆解…</span>
-                        <span className="node-chip">主 Agent</span>
+                        <span className="node-name">正在拆任务</span>
                       </span>
-                      <span className="node-log">读取黑板、拆分任务，稍等几秒</span>
+                      <span className="node-log">读一遍黑板，把这件活拆成几条</span>
                     </span>
                     <span className="node-meta">
                       <span className="node-pct node-pct-none">—</span>
@@ -664,10 +746,13 @@ export function CollabBoard({
             * 同时加一条 CSS 兜底（app/collab-patches.css 的 .bus > .gate-slot { order }）：
             * 万一将来别的分支把 Gate 塞回中间，flex order 也会把它压到末尾。
             */}
-          <p className="bus-end">
-            <span className="bus-end-dot" aria-hidden="true" />
-            {view.handoffs.length} tracks · {view.handoffs.length} handoffs
-          </p>
+          {/* 泳道终点：只报一个数就够了（tracks 与 handoffs 一直是同一个值）。 */}
+          {view.handoffs.length > 0 && (
+            <p className="bus-end">
+              <span className="bus-end-dot" aria-hidden="true" />
+              共 {view.handoffs.length} 条交接
+            </p>
+          )}
 
           {archived.length > 0 && (
             <ArchivedRow

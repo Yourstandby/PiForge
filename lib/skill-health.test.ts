@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { join } from "node:path";
 import {
   ADMISSION_VERIFY_HEADING,
   DORMANT_AFTER_DAYS,
   DESCRIPTION_MAX_CHARS,
   EMPTY_SKILL_STAT,
   SUSPECT_MIN_USES,
+  admissionAppliesTo,
   aggregateUsage,
   checkSkillAdmission,
   classifySkillHealth,
   extractReferencedPaths,
   formatUsage,
   parseSkillLog,
+  referencedPathExists,
   skillNameFromPath,
 } from "./skill-health.ts";
 
@@ -155,6 +158,38 @@ test("checkSkillAdmission 挡 description 超长与无验证段", () => {
 
   const noName = checkSkillAdmission({ name: "", description: "d", body: ADMISSION_VERIFY_HEADING });
   assert.equal(noName.ok, false);
+});
+
+test("referencedPathExists 先看 skill 自身目录，再看项目根", () => {
+  const skillDir = join("/home/u/.agents/skills/ui-motion");
+  const projectDir = join("/repo");
+  const present = new Set([join(skillDir, "references/motions.md"), join(projectDir, "lib/a.ts")]);
+  const exists = (candidate: string) => present.has(candidate);
+
+  // 外部技能：references/*.md 只在自身目录下存在，只判项目根会整片误判 stale
+  assert.equal(referencedPathExists("references/motions.md", [skillDir, projectDir], exists), true);
+  // 项目技能：正文引用的是仓库内路径
+  assert.equal(referencedPathExists("lib/a.ts", [skillDir, projectDir], exists), true);
+  assert.equal(referencedPathExists("references/gone.md", [skillDir, projectDir], exists), false);
+  // 没有可用基目录时不能凭空判存在
+  assert.equal(referencedPathExists("references/motions.md", [undefined], exists), false);
+});
+
+test("checkReferences:false 时不再按路径判 stale（外部技能）", () => {
+  const body = "把结果写到 src/port.rs，参考 references/motions.md";
+  const meta = { name: "x", description: "d", body, modifiedAt: Date.now() };
+  assert.equal(classifySkillHealth(meta, undefined, { exists: () => false }).state, "stale");
+  assert.equal(
+    classifySkillHealth(meta, undefined, { exists: () => false, checkReferences: false }).state,
+    "active",
+  );
+});
+
+test("admissionAppliesTo 只对 .pi/skills 项目级技能生效", () => {
+  assert.equal(admissionAppliesTo("pi"), true);
+  for (const origin of ["agents", "package", "other", undefined]) {
+    assert.equal(admissionAppliesTo(origin), false);
+  }
 });
 
 test("formatUsage 显示 用成/读 而非总读", () => {
