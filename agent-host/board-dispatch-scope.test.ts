@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BoardEntry } from "../contract/domains/board.ts";
+import { getCollabBoard } from "./collab-board.ts";
+import { dispatchSeatAgents, resetBoardDispatchForTest } from "./board-dispatch.ts";
+
+/**
+ * 这一组测的是"接线"，不是纯函数：范围判不了的时候，Host 必须既不 spawn，
+ * 又在板上留下可勾选的催办。只测 resolveChangeScope 会漏掉真正的风险 ——
+ * 判断做对了但没接进派发路径。
+ */
+const agentDir = mkdtempSync(join(tmpdir(), "pi-board-scope-"));
+process.env.PI_CODING_AGENT_DIR = agentDir;
+test.after(() => rmSync(agentDir, { recursive: true, force: true }));
+
+const INDEX = ["lib/a.ts", "lib/b.ts", "components/Card.tsx", "package.json"];
+
+function entry(over: Partial<BoardEntry> = {}): BoardEntry {
+  return {
+    seq: 7,
+    at: 1_000,
+    kind: "task",
+    text: "@coder 实现 backpressure",
+    author: { id: "user:local", name: "You", role: "user" },
+    ...over,
+  };
+}
+
+function boardEntries(sessionId: string): BoardEntry[] {
+  const page = getCollabBoard(agentDir, sessionId).read() as { entries?: BoardEntry[] };
+  return page.entries ?? [];
+}
+
+test("范围写得清：照常派活", async () => {
+  resetBoardDispatchForTest();
+  const spawned: string[] = [];
+  const started = await dispatchSeatAgents({
+    sessionId: "s-ok",
+    entry: entry({ assign: [{ seat: "Coder", task: "写", files: ["lib/a.ts"] }] }),
+    cwd: "/repo",
+    index: INDEX,
+    spawn: async (input) => {
+      spawned.push(input.name);
+      return {};
+    },
+  });
+  assert.deepEqual(started, ["Coder"]);
+  assert.deepEqual(spawned, ["Coder"]);
+});
+
+test("没声明范围：一个都不派，并在板上留催办", async () => {
+  resetBoardDispatchForTest();
+  const spawned: string[] = [];
+  const started = await dispatchSeatAgents({
+    sessionId: "s-nofiles",
+    entry: entry({ text: "@coder 改一下那个东西" }),
+    cwd: "/repo",
+    index: INDEX,
+    spawn: async (input) => {
+      spawned.push(input.name);
+      return {};
+    },
+  });
+  assert.deepEqual(started, []);
+  assert.deepEqual(spawned, []);
+  const nudge = boardEntries("s-nofiles").find((row) => (row.refs ?? []).includes("blocked-missing-scope"));
+  assert.ok(nudge, "拒绝必须留痕，否则表面上像没安排人");
+  assert.match(nudge!.text, /范围没写清/);
+  assert.ok((nudge!.refs ?? []).some((ref) => ref === "reason:no-files"));
+});
+
+test("范围命中并发共享的热文件：同样拦下", async () => {
+  resetBoardDispatchForTest();
+  const spawned: string[] = [];
+  await dispatchSeatAgents({
+    sessionId: "s-hot",
+    entry: entry({ assign: [{ seat: "Ops", task: "改依赖", files: ["package.json"] }] }),
+    cwd: "/repo",
+    index: INDEX,
+    spawn: async (input) => {
+      spawned.push(input.name);
+      return {};
+    },
+  });
+  assert.deepEqual(spawned, []);
+  const nudge = boardEntries("s-hot").find((row) => (row.refs ?? []).includes("blocked-missing-scope"));
+  assert.ok(nudge);
+  assert.ok((nudge!.refs ?? []).some((ref) => ref === "reason:hot-file"));
+});
+
+test("索引读不出来也不派：宁可不动，不在没判范围的情况下开工", async () => {
+  resetBoardDispatchForTest();
+  const started = await dispatchSeatAgents({
+    sessionId: "s-noindex",
+    entry: entry({ assign: [{ seat: "Coder", task: "写", files: ["lib/a.ts"] }] }),
+    cwd: "/repo",
+    loadIndex: async () => {
+      throw new Error("磁盘挂了");
+    },
+    spawn: async () => ({}),
+  });
+  assert.deepEqual(started, []);
+});

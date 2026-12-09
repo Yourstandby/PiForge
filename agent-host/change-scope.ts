@@ -15,6 +15,7 @@
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { BOARD_MAX_ASSIGN_FILES } from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
+import { findSeat } from "../lib/collab/team.ts";
 import { fuzzyScore } from "../lib/file-index.ts";
 
 /** 四类拓扑。`release` 与 `review-only` 不参与并行判定，但仍是独立的一类。 */
@@ -169,17 +170,25 @@ interface SpecMove {
 
 /** 范围从哪读：结构化 assign 优先，其次正文的「改动范围：」行。 */
 function collectSpecs(entry: BoardEntry): SpecMove[] {
-  const assigns = (entry.assign ?? []).filter((item) => item.task.trim().length > 0);
-  if (assigns.length > 0) {
-    return assigns.map((item) => ({ seat: item.seat, specs: (item.files ?? []).map((f) => f.trim()).filter(Boolean) }));
-  }
   const line = SCOPE_LINE.exec(entry.text);
+  /* 正文自带的共享范围：黑板是 append-only 的，历史记录里大量派活只有一段散文，
+     只认 assign[].files 会让那些记录永远派不出去。声明在哪都能算，但必须有。 */
+  const shared = line ? [line[1]!] : [];
+  const assigns = (entry.assign ?? []).filter((item) => item.task.trim().length > 0 && findSeat(item.seat));
+  if (assigns.length > 0) {
+    const seen = new Set<string>();
+    const rows: SpecMove[] = [];
+    for (const item of assigns) {
+      const seat = findSeat(item.seat)!.id;
+      if (seen.has(seat)) continue;
+      seen.add(seat);
+      const own = (item.files ?? []).map((file) => file.trim()).filter(Boolean);
+      rows.push({ seat, specs: own.length > 0 ? own : shared });
+    }
+    return rows;
+  }
   const single = parseSeatAssignment(entry);
-  const seat = single?.seatId ?? "director";
-  const specs = line
-    ? line[1]!.split(/[、,，\s]+/).map((s) => s.trim()).filter(Boolean)
-    : [];
-  return [{ seat, specs }];
+  return [{ seat: single?.seatId ?? "director", specs: shared }];
 }
 
 function splitSpecs(specs: string[]): string[] {

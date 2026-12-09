@@ -14,6 +14,8 @@ import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
+import { resolveChangeScope, type ScopeRejection } from "./change-scope.ts";
+import { buildFileIndex } from "../lib/file-index.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
@@ -122,6 +124,39 @@ export interface BoardDispatchInput {
   spawn?: (input: Omit<SpawnSubagentInput, "seat">) => Promise<unknown>;
   /** 测试注入：环境变量（自动流转开关）。 */
   env?: Record<string, string | undefined>;
+  /** 测试注入：真实路径集，跳过文件索引扫描。 */
+  index?: readonly string[];
+  /** 测试注入：文件索引来源（缺省走 buildFileIndex）。 */
+  loadIndex?: (cwd: string) => Promise<string[]>;
+}
+
+/** 真实索引：只要文件，不要目录 —— 目录不是可派活的范围。 */
+async function loadScopeIndex(cwd: string): Promise<string[]> {
+  const { entries } = await buildFileIndex(cwd);
+  return entries.filter((entry) => !entry.isDir).map((entry) => entry.path);
+}
+
+/**
+ * 范围没写清时留一条可勾选的催办，而不是静默把活留给主 Agent。
+ *
+ * 为什么必须留痕：静默不派 = 表面上"这轮没安排人"，实际是主 Agent 自己上手了 ——
+ * 那正是这套设计要消灭的退化。人下次进来要能看见"这里被拦下过、缺什么"。
+ */
+function postScopeNudge(sessionId: string, rejection: ScopeRejection): void {
+  try {
+    getCollabBoard(getAgentDir(), sessionId).post({
+      author: { id: "agent:" + sessionId, name: "主 Agent", role: "parent" },
+      kind: "note",
+      text:
+        "范围没写清，派活已拦下。" +
+        rejection.detail +
+        (rejection.candidates.length > 0 ? "\n可选：" + rejection.candidates.join("\n") : ""),
+      summary: "范围没写清 · 已拦下派活",
+      refs: ["blocked-missing-scope", "reason:" + rejection.reason],
+    });
+  } catch {
+    /* 写板失败不影响"没有派活"这个事实 */
+  }
 }
 
 function noteFailure(sessionId: string, target: DispatchTarget, reason: string): void {
@@ -151,6 +186,26 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   if (targets.length === 0) return [];
   if (!input.cwd) {
     for (const target of targets) noteFailure(input.sessionId, target, "不知道会话的工作目录");
+    return [];
+  }
+
+  /**
+   * 派出去之前先判范围：Host 是唯一权威（见 docs/collab-routing-design.md）。
+   * 判不了就拒并催办；静默降级成"单席位"会把文件撞车换个名字带回来。
+   */
+  let index = input.index;
+  if (!index) {
+    try {
+      index = await (input.loadIndex ?? loadScopeIndex)(input.cwd);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      for (const target of targets) noteFailure(input.sessionId, target, "读不到文件索引：" + reason);
+      return [];
+    }
+  }
+  const scope = resolveChangeScope({ entry: input.entry, index });
+  if (!scope.ok) {
+    postScopeNudge(input.sessionId, scope);
     return [];
   }
 
