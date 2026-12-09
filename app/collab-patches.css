@@ -163,7 +163,7 @@
 
 /* 进行中气泡的光标。Host 每 500ms 推一帧，不需要打字机效果 —— 闪烁已经足够
    说明「这句还没说完」，又不打断阅读。 */
-.pf-collab .stream-caret {
+.pf-collab.pf-collab .stream-caret {
   display: inline-block;
   margin-left: 2px;
   opacity: 0.55;
