@@ -28,9 +28,11 @@ import {
 import {
   dispatchBoardEntry,
   probeFollowUpDepth,
+  resolveIntent,
   warmSession,
   type DispatchMode,
 } from "@/lib/collab/dispatch";
+import type { DispatchIntent } from "@/lib/collab/dispatch-hints";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -56,6 +58,14 @@ export interface DispatchState {
   /** follow_up 排队时排在第几位（0/缺省 = 读不到，只说"已排队"）。 */
   queued?: number;
   message?: string;
+  /**
+   * 这一轮被判成「动手」还是「只答」，以及依据。
+   *
+   * 以前判错是完全静默的：人只知道 agent 没干活，看不到是谁判的、按哪条判的。
+   * 有了它，面板能把「判成只答」显出来，也能一眼认出「词表又漏了一个词」。
+   */
+  intent?: DispatchIntent;
+  intentSource?: "explicit" | "heuristic";
 }
 
 export interface CollabWorkspaceData {
@@ -74,7 +84,13 @@ export interface CollabWorkspaceData {
     kind: BoardKind,
     refs?: string[],
     /** `cwd` 供派发时把图片附件读成 ImageContent（见 dispatchBoardEntry）。 */
-    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
+    options?: {
+      dispatch?: boolean;
+      attachments?: readonly BoardAttachment[] | undefined;
+      cwd?: string | null;
+      /** 显式意图：回车提交 = act；只想要一句话结论时传 ask。缺省由 resolveIntent 判。 */
+      intent?: DispatchIntent;
+    },
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
   dispatchState: DispatchState;
@@ -392,7 +408,12 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
        * `cwd` 只用于派发时把附件读成 ImageContent：`/api/files` 只认绝对路径，
        * 少了它图片附件就取不到，模型只能看到一行路径。
        */
-      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
+      options?: {
+        dispatch?: boolean;
+        attachments?: readonly BoardAttachment[] | undefined;
+        cwd?: string | null;
+        intent?: DispatchIntent;
+      },
     ) => {
       /**
        * 同一条内容 10 秒内重复提交 → 认成同一条。
@@ -437,15 +458,21 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       }
       /* 写板之后才唤醒：后台派发，写板立即返回，UI 不会停在「发送中」。 */
       if (options?.dispatch && entry) {
-        setDispatchState({ state: "sending" });
+        /**
+         * 先定意图再派：判成 ask 就是冻结手脚，判成 act 才允许改代码/派活。
+         * 显式（人按了回车）优先，缺省才让词表兜底 —— 依据也一起记进状态，判错时看得见。
+         */
+        const intent = resolveIntent(entry, options.intent);
+        const intentSource = options.intent ? ("explicit" as const) : ("heuristic" as const);
+        setDispatchState({ state: "sending", intent, intentSource });
         /* 附件先读成 ImageContent：/api/files 只认绝对路径，所以必须带 cwd。 */
         void boardImagesForModel(options?.cwd ?? null, entry.attachments)
           .catch(() => [])
-          .then((images) => dispatchBoardEntry(sessionId, entry, undefined, images))
+          .then((images) => dispatchBoardEntry(sessionId, entry, undefined, images, intent))
           .then(async (mode) => {
             /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
             const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
-            setDispatchState({ state: "sent", mode, ...(queued > 0 ? { queued } : {}) });
+            setDispatchState({ state: "sent", mode, intent, intentSource, ...(queued > 0 ? { queued } : {}) });
             dispatchedAtRef.current = Date.now();
             setAgentRunning(true);
           })

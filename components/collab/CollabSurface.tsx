@@ -656,7 +656,14 @@ function SurfaceLive({
         loweredThinking.current = true;
       }
       /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
-      return post(text, kind, refs, { dispatch: true, attachments, cwd });
+      /*
+       * 人按下发送 = 放行动手。
+       *
+       * 以前不传 intent，派发侧只能靠词表猜 —— 「完成剩余待办」「修复」「优化」全都不在词表里，
+       * 于是每一轮都被判成「只答一句」，面板里连着几轮只有散文、一个席位都没动。
+       * 发送本身就是最强的 act 信号：人写完按了回车，不是来问一句的。
+       */
+      return post(text, kind, refs, { dispatch: true, attachments, cwd, intent: "act" });
     })()
       /**
        * 拿不到 seq 就**别动**锚点，绝不要写 null。
