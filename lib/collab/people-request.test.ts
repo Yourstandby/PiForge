@@ -9,7 +9,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BoardEntry } from "@contract/domains/board";
-import { PEOPLE_REQUEST_REF, openPeopleRequests, peopleRequestOf } from "./people-request.ts";
+import {
+  PEOPLE_REQUEST_REF,
+  QUOTA_DENIED_REF,
+  openPeopleRequests,
+  peopleRequestOf,
+  quotaDenialOf,
+  quotaDenialsByAuthor,
+} from "./people-request.ts";
 
 const entry = (patch: Partial<BoardEntry>): BoardEntry =>
   ({ seq: 1, at: 0, kind: "task", text: "x", author: { id: "subagent:a", name: "Coder", role: "subagent" }, ...patch }) as BoardEntry;
@@ -40,6 +47,39 @@ test("还在等人的申请：只留每人最后一条", () => {
   assert.equal(rows[0]?.budget, 900, "后写的覆盖先写的：预算会改口");
 });
 
+test("配额拒绝是黑板事实：认得出原因，并能盖掉旧的拒绝", () => {
+  const denied = quotaDenialOf(
+    entry({ kind: "note", refs: [QUOTA_DENIED_REF, "reason:fanout"], text: "at most 4 running sub-agents" }),
+  );
+  assert.deepEqual(denied, { seq: 1, authorId: "subagent:a", reason: "fanout", detail: "at most 4 running sub-agents" });
+
+  /* 重新申请 ⇒ 旧拒绝作废：口径是「最近一次尝试的结论」。 */
+  const afterRetry = quotaDenialsByAuthor([
+    entry({ seq: 1, kind: "note", refs: [QUOTA_DENIED_REF, "reason:depth"], text: "x" }),
+    entry({ seq: 2, refs: [PEOPLE_REQUEST_REF, "budget:1000"] }),
+  ]);
+  assert.equal(afterRetry.size, 0, "重新申请后不该还挂着「配额已满」");
+
+  const stillDenied = quotaDenialsByAuthor([
+    entry({ seq: 1, refs: [PEOPLE_REQUEST_REF] }),
+    entry({ seq: 2, kind: "note", refs: [QUOTA_DENIED_REF, "reason:budget"], text: "too big" }),
+  ]);
+  assert.equal(stillDenied.get("subagent:a")?.reason, "budget");
+});
+
+test("被拒之后界面不再假装在等人手", () => {
+  const board = readFileSync(join(process.cwd(), "components/collab/CollabBoard.tsx"), "utf8");
+  assert.ok(
+    board.includes("const waitingForHelp = (awaiting?.has(agent.id) ?? false) && denial === null;"),
+    "被拒时要把「等人手」让位给「配额已满」：脉冲会让人以为还在排队",
+  );
+  assert.ok(board.includes('data-tone="deny"'), "拒绝要有独立角标");
+  const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8");
+  assert.ok(css.includes('.node-chip[data-tone="deny"]'), "拒绝角标要红，与琥珀区分");
+  const host = readFileSync(join(process.cwd(), "agent-host/subagents.ts"), "utf8");
+  assert.ok(host.includes("quota:denied"), "Host 拒绝时要留痕，否则界面只能猜");
+});
+
 test("席位任务书教它怎么申请，且明确「发完不要停」", () => {
   const team = readFileSync(join(process.cwd(), "lib/collab/team.ts"), "utf8");
   /* 不写这段，模型遇到缺人手只有两种坏选择：停着等（链路挂死）或自己全揽（超预算）。 */
@@ -50,7 +90,7 @@ test("席位任务书教它怎么申请，且明确「发完不要停」", () =>
 
 test("等人手与卡死在界面上分开：状态点转琥珀，不催人按停止", () => {
   const board = readFileSync(join(process.cwd(), "components/collab/CollabBoard.tsx"), "utf8");
-  assert.ok(board.includes("const waitingForHelp = awaiting?.has(agent.id) ?? false;"), "要单独判定");
+  assert.ok(board.includes("const waitingForHelp = (awaiting?.has(agent.id) ?? false) && denial === null;"), "要单独判定（且被配额拒时让位）");
   assert.ok(board.includes('data-awaiting={waitingForHelp ? "true" : "false"}'), "要留可样式化的标记");
   const css = readFileSync(join(process.cwd(), "app/collab-patches.css"), "utf8");
   assert.ok(

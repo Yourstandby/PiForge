@@ -43,7 +43,7 @@ import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
-import { openPeopleRequests } from "@/lib/collab/people-request";
+import { openPeopleRequests, quotaDenialsByAuthor } from "@/lib/collab/people-request";
 import { useCollabSelection } from "@/hooks/useCollabSelection";
 import { useSessionMeters } from "@/hooks/useSessionMeters";
 import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
@@ -444,6 +444,16 @@ function SurfaceLive({
     openPeopleRequests(board).map((request) =>
       request.authorId.startsWith("agent:") ? "session:" + request.authorId.slice("agent:".length) : request.authorId,
     ),
+  );
+  /**
+   * 被配额拒过的申请：作者 id 归一到节点 id，角标从「等人手」换成「配额已满」。
+   * 拒绝是 Host 写在黑板上的事实（refs: quota:denied），不是前端猜的。
+   */
+  const deniedByAuthor = new Map(
+    [...quotaDenialsByAuthor(board)].map(([authorId, denial]) => [
+      authorId.startsWith("agent:") ? "session:" + authorId.slice("agent:".length) : authorId,
+      { reason: denial.reason, detail: denial.detail },
+    ]),
   );
   const selected = selectedId ? byId[selectedId] ?? null : null;
   /** 本场用量总账：底栏与抽屉小计共用这一份，避免两处各算一遍。 */
@@ -1005,6 +1015,7 @@ function SurfaceLive({
             }
             onDecide={decideQuestion}
             awaiting={awaitingIds}
+            denied={deniedByAuthor}
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}

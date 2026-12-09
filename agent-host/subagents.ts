@@ -654,7 +654,27 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     siblings: childrenOf(input.parentSessionId),
     ...(input.contextBudgetTokens ? { requestedBudget: input.contextBudgetTokens } : {}),
   });
-  if (!capacity.ok) throw new SubagentError(capacity.detail ?? "Delegation capacity exceeded");
+  if (!capacity.ok) {
+    /**
+     * 拒绝要留痕，而且要留到看得见的地方。
+     *
+     * 只抛给模型的话，面板上那个申请者会永远在琥珀脉冲地"等人手"，而配额其实
+     * 早就满了 —— 人既看不到拒绝原因，也没有理由去改申请。所以写一条黑板事实，
+     * 由前端把角标从「等人手」换成「配额已满」。
+     */
+    try {
+      getCollabBoard(getAgentDir(), input.parentSessionId).post({
+        author: { id: input.parentSessionId, name: "Director", role: "parent" },
+        kind: "note",
+        text: capacity.detail ?? "Delegation capacity exceeded",
+        summary: "配额已满 · 派活被拒",
+        refs: ["quota:denied", "reason:" + (capacity.reason ?? "unknown")],
+      });
+    } catch {
+      /* 黑板写不进去不该把"拒绝"本身变成别的错误：能力面已经拦住了。 */
+    }
+    throw new SubagentError(capacity.detail ?? "Delegation capacity exceeded");
+  }
 
   if (runningCount() >= MAX_RUNNING) {
     throw new SubagentError(

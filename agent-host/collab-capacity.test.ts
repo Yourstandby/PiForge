@@ -69,5 +69,10 @@ test("闸门接在派生入口上：spawnSubagent 真的在数深度与扇出", 
     subagents.includes('record.view.parentSessionId === parentSessionId && record.view.status === "running"'),
     "只数在跑的下游：跑完的不该继续占名额",
   );
-  assert.ok(subagents.includes("if (!capacity.ok) throw new SubagentError("), "拒绝了要抛给调用方，不能静默");
+  assert.ok(subagents.includes("if (!capacity.ok) {"), "拒绝分支要能留痕，不再是一句话抛出");
+  assert.ok(
+    subagents.includes('throw new SubagentError(capacity.detail ?? "Delegation capacity exceeded");'),
+    "拒绝了仍要抛给调用方，不能静默",
+  );
+  assert.ok(subagents.includes('refs: ["quota:denied", "reason:" + (capacity.reason ?? "unknown")]'), "拒绝要写进黑板，界面才看得见");
 });

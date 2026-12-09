@@ -1614,6 +1614,8 @@
    颜色是最省地方的一层区分（设计稿没有这两个选择器，属于纯新增）。 */
 .pf-collab.pf-collab .node-chip[data-tone="resident"] { color: #1F6B3A; background: #E8F5EC; }
 .pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
+/* 配额已满：与「等人手」的琥珀分开 —— 一个是在排队，一个是排不进去。 */
+.pf-collab.pf-collab .node-chip[data-tone="deny"] { color: #B42318; background: #FDECEA; }
 
 /* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
 .pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }

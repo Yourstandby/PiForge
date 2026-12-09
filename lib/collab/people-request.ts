@@ -14,6 +14,14 @@ import type { BoardEntry } from "@contract/domains/board";
 
 export const PEOPLE_REQUEST_REF = "request:people";
 
+/**
+ * 配额拒绝的事实：Host 判超限时写一条，前端据此把「等人手」改成「配额已满」。
+ *
+ * 不加这条，被拒的事只回到模型那一轮的工具结果里 —— 界面上那个节点永远在
+ * 琥珀脉冲地等人，而实际上配额早就满了，谁也不会去改申请。
+ */
+export const QUOTA_DENIED_REF = "quota:denied";
+
 export interface PeopleRequest {
   seq: number;
   authorId: string;
@@ -21,6 +29,45 @@ export interface PeopleRequest {
   scope: readonly string[];
   /** 打算给下游的上下文预算（可空）。 */
   budget: number | null;
+}
+
+export interface QuotaDenial {
+  seq: number;
+  authorId: string;
+  /** depth / fanout / budget；认不出来就 null（老记录或手写）。 */
+  reason: string | null;
+  detail: string;
+}
+
+export function quotaDenialOf(entry: BoardEntry): QuotaDenial | null {
+  const refs = entry.refs ?? [];
+  if (!refs.some((ref) => ref.trim() === QUOTA_DENIED_REF)) return null;
+  const reasonRef = refs.map((ref) => ref.trim()).find((ref) => ref.startsWith("reason:"));
+  return {
+    seq: entry.seq,
+    authorId: entry.author.id,
+    reason: reasonRef ? reasonRef.slice("reason:".length) : null,
+    detail: entry.text,
+  };
+}
+
+/**
+ * 每位作者最后一条「配额被拒」：只要它比该人的申请更新，就说明这次申请被拒过。
+ *
+ * 申请后重新提一次（更新的 request）就会清掉旧的拒绝 —— 口径是"最近一次尝试的结论"。
+ */
+export function quotaDenialsByAuthor(entries: readonly BoardEntry[]): Map<string, QuotaDenial> {
+  const out = new Map<string, QuotaDenial>();
+  for (const entry of [...entries].sort((left, right) => left.seq - right.seq)) {
+    const denial = quotaDenialOf(entry);
+    if (denial) {
+      out.set(denial.authorId, denial);
+      continue;
+    }
+    const request = peopleRequestOf(entry);
+    if (request) out.delete(request.authorId);
+  }
+  return out;
 }
 
 export function peopleRequestOf(entry: BoardEntry): PeopleRequest | null {

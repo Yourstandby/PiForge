@@ -68,6 +68,8 @@ type NodeCardProps = {
   awaiting?: ReadonlySet<string> | null;
   /** 这一帧轮到他播动效（热态窗口内、且在预算之内）。 */
   animated?: boolean;
+  /** 这位的申请被配额拒了：角标换成「配额已满」，不再假装还在等。 */
+  denied?: { reason: string | null; detail: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -97,6 +99,7 @@ const NodeCard = memo(function NodeCard({
   recent = null,
   awaiting = null,
   animated = false,
+  denied = null,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -112,7 +115,9 @@ const NodeCard = memo(function NodeCard({
    * 这时候用 blocked 的红点会让人以为它出错了，于是去按停止。这里单独一个标记：
    * 状态点转琥珀，文字仍是等人手。
    */
-  const waitingForHelp = awaiting?.has(agent.id) ?? false;
+  const denial = denied ?? null;
+  /* 被拒之后就不再"等人手"：脉冲会让人以为还在排队，实际是配额满了。 */
+  const waitingForHelp = (awaiting?.has(agent.id) ?? false) && denial === null;
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   /**
@@ -237,9 +242,14 @@ const NodeCard = memo(function NodeCard({
             </span>
           )}
           {agent.seat === "fleet" && <span className="node-chip">{t("collab.seat.fleet")}</span>}
-          {awaiting?.has(agent.id) && (
+          {waitingForHelp && (
             <span className="node-chip" data-tone="ask">
               等人手
+            </span>
+          )}
+          {denial && (
+            <span className="node-chip" data-tone="deny" title={denial.detail}>
+              配额已满
             </span>
           )}
         </span>
@@ -551,6 +561,7 @@ export function CollabBoard({
   ask = null,
   onDecide,
   awaiting = null,
+  denied = null,
 }: {
   view: CollabView;
   now: number;
@@ -595,6 +606,8 @@ export function CollabBoard({
    * 配额判定；这里只负责让人一眼看出"他没卡死，是在等人"。
    */
   awaiting?: ReadonlySet<string> | null;
+  /** 被配额拒过的申请（作者 id → 原因）：节点角标改说"配额已满"。 */
+  denied?: Map<string, { reason: string | null; detail: string }> | null;
 }) {
   const { t } = useI18n();
   const parent = view.agents[0]!;
@@ -798,6 +811,7 @@ export function CollabBoard({
           pulse={pulseByAgent[agent.id] ?? null}
           recent={toolsByAgent[agent.id] ?? null}
           awaiting={awaiting}
+          denied={denied?.get(agent.id) ?? null}
           animated={animatedIds.has(agent.id)}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
