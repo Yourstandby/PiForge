@@ -1017,6 +1017,20 @@
   animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
+/* 1b) 落定：进行中气泡收起、正式条目入位的瞬间，正文闪一下浅蓝再淡出。
+      这一下是「这件事完成了」的落点 —— 只做内容替换会读成内容丢了。 */
+@keyframes pf-settle-flash {
+  0% { background: rgb(79 70 229 / 0.10); }
+  100% { background: transparent; }
+}
+.pf-collab.pf-collab .msg[data-fresh="true"] .msg-text {
+  animation: pf-settle-flash 420ms ease-out;
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg[data-fresh="true"] .msg-text { animation: none; }
+}
+
 /* 2) 交证徽标：从「未验」变「已验」时闪一下绿。
       颜色变化本身太静，人容易漏看；给一个一次性的高亮，不循环。 */
 @keyframes pf-evidence-pop {
@@ -1091,6 +1105,15 @@
 @keyframes pf-node-orbit {
   to { --pf-orbit: 360deg; }
 }
+/*
+ * 呼吸灯改事件脉冲的预算：只有「最近 3 秒动过」的节点（data-animate）转轨道，
+ * 其余 working 节点只留一圈静态描边。原来所有在跑节点一起转，等于没有重点 ——
+ * 而且那圈动画只说明进程活着，不说明在干什么（阶段徽标补上了这件事）。
+ */
+.pf-collab.pf-collab .node[data-status="working"]:not([data-animate="true"])::after {
+  animation: none;
+}
+
 .pf-collab.pf-collab .node[data-status="working"]::after {
   content: "";
   position: absolute;

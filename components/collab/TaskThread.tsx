@@ -1234,6 +1234,12 @@ export function TaskThread({
               data-group={leading ? "lead" : "cont"}
               /* 在跑的人头像外圈呼吸（styles 里 ::after 挂在 .msg-av-frame 上）。 */
               data-status={flagged ? "blocked" : (statusOf?.(authorId) ?? "idle")}
+              /*
+               * 刚落定的一条闪一下：这是「进行中气泡 → 正式条目」的落点。
+               * 判据用「是不是最后一条」而不是比时间戳：新条目挂载时它才是最后一条，
+               * 下一条进来它自动转 false，历史条目不会重播。
+               */
+              data-fresh={index === blocks.length - 1 ? "true" : "false"}
             >
               {leading && (
                 <AgentAvatar
@@ -1579,7 +1585,7 @@ export function TaskThread({
               }
             }}
             rows={2}
-            placeholder={t("collab.composer.placeholder")}
+            placeholder={(queued ?? 0) > 0 ? t("collab.composer.queued", { count: String(queued) }) : t("collab.composer.placeholder")}
             aria-label={t("collab.composer.placeholder")}
             data-dropping={dropping ? "true" : undefined}
           />
