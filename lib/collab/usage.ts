@@ -200,3 +200,42 @@ export function meterByTurn(stream: readonly CollabStreamItem[]): Record<string,
   }
   return out;
 }
+
+/**
+ * 按「一段连续消息」聚合计量（不是按轮）。
+ *
+ * 为什么不能用 turn 当键：黑板镜像出来的记录（Director 那些回复）根本没有 turn，
+ * 只有工具行与思考行才有。按 turn 分组时，段首那条 board 记录永远取不到计量，
+ * 于是界面上「一条都不显示」—— 排查时看起来像布局问题，其实是键选错了。
+ *
+ * 现在的口径：同一位作者相邻的一段消息算一笔（与 groupStream 的分段一致），
+ * 段内累加工具调用与 usage。缺 turn 的记录会被并进它所在的那一段，而不是被丢掉。
+ */
+export interface SegmentMeter {
+  tools: number;
+  tokens: number;
+  costUsd: number;
+  reported: boolean;
+}
+
+/**
+ * 给一串已经分好段的 item 算计量。
+ *
+ * 只累加工具行与带 usage 的思考行；board/recruit 记录本身不产生开销数字，
+ * 但它们在同一段里，所以段仍然能显示这一段里其他行产生的账。
+ */
+export function meterForItems(items: readonly CollabStreamItem[]): SegmentMeter {
+  const meter: SegmentMeter = { tools: 0, tokens: 0, costUsd: 0, reported: false };
+  for (const item of items) {
+    if (item.kind === "tool" && !item.thought) meter.tools += 1;
+    const thought = item.thought;
+    if (!thought) continue;
+    const hasTokens = typeof thought.tokens === "number" && Number.isFinite(thought.tokens);
+    const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
+    if (!hasTokens && !hasCost) continue;
+    if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
+    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    meter.reported = true;
+  }
+  return meter;
+}

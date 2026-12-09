@@ -10,7 +10,7 @@
  * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
 import type { CollabTask } from "@/lib/collab/model";
@@ -49,7 +49,7 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
-import { meterByTurn, type TurnMeter } from "@/lib/collab/usage";
+import { meterForItems, type SegmentMeter } from "@/lib/collab/usage";
 import { formatTokenCount } from "@/lib/token-format";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
@@ -791,23 +791,6 @@ export function TaskThread({
     items: CollabStreamItem[];
   };
   type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
-  /**
-   * 每条消息（= 某席位某一轮）的计量表。用 useMemo：这条派生会扫整条流水，
-   * 而组件在流式期间渲染很频繁，但流水本身不是每帧都变。
-   */
-  const meters = useMemo(() => meterByTurn(items), [items]);
-  /** 这一段属于哪一轮：思考行自己带 turn，工具行也带，取第一个有的。 */
-  const turnMeterFor = (sample: CollabStreamItem | null): TurnMeter | null => {
-    if (!sample) return null;
-    const turn = sample.thought?.turn ?? sample.turn;
-    if (typeof turn !== "number") return null;
-    const meter = meters[sample.authorId + "#" + turn];
-    if (!meter) return null;
-    /* 一次工具都没调、也没有上报的轮次不值得占位。 */
-    if (meter.tools === 0 && !meter.reported) return null;
-    return meter;
-  };
-
   const blocks: RowBlock[] = [];
   for (const item of items) {
     if (item.kind !== "tool") {
@@ -832,6 +815,31 @@ export function TaskThread({
       },
     });
   }
+  /**
+   * 每一「段」（同一位作者相邻的一串消息）的计量。
+   *
+   * 不能按 turn 分组：黑板镜像出来的记录根本没有 turn，只有工具行与思考行才有，
+   * 于是段首那条 board 记录永远取不到计量 —— 界面上一条都不显示，
+   * 看起来像布局坏了，其实是键选错了。按段聚合后，没有 turn 的记录也会被并进
+   * 它所在的那一段，账照样算得出来。
+   *
+   * 这里不用 useMemo：blocks 本身就是每次渲染重建的，缓存一个依赖 items 的派生
+   * 并不会少算，只会多一层「缓存里放的是旧段」的风险。
+   */
+  const segments: number[] = [];
+  const segmentItems: CollabStreamItem[][] = [];
+  let previousAuthorId: string | null = null;
+  for (const block of blocks) {
+    const authorId = block.type === "item" ? block.item.authorId : block.group.authorId;
+    if (authorId !== previousAuthorId) segmentItems.push([]);
+    previousAuthorId = authorId;
+    segments.push(segmentItems.length - 1);
+    const current = segmentItems[segmentItems.length - 1]!;
+    if (block.type === "item") current.push(block.item);
+    else current.push(...block.group.items);
+  }
+  /** 与 blocks 对齐：每个块取自己所在段的那一笔，段首那行因此能显示整段的账。 */
+  const meters: SegmentMeter[] = segmentItems.map((list) => meterForItems(list));
   const rows = blocks.length;
 
   /**
@@ -976,8 +984,11 @@ export function TaskThread({
           const flagged = blocked.has(authorId);
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
-          /* 这一段的计量：样本取这一段的第一条（思考行或工具行都带 turn）。 */
-          const meterForThisTurn = leading ? turnMeterFor(item ?? tools[0] ?? null) : null;
+          /* 这一段的计量：段内累加，只在段首那行印（与 leading 同一口径）。 */
+          const segmentMeter = leading ? (meters[segments[index]!] ?? null) : null;
+          /* 一次工具都没调、也没有上报的段不值得占位。 */
+          const meterForThisSegment =
+            segmentMeter && (segmentMeter.tools > 0 || segmentMeter.reported) ? segmentMeter : null;
           return (
             <article
               key={key}
@@ -1014,17 +1025,17 @@ export function TaskThread({
                       阻塞
                     </span>
                   )}
-                  {/* 这一轮的计量：只在这一段的第一条上出现，且只有真有上报才印。
-                      工具与用量同源（lib/collab/usage.ts 的 meterByTurn）。 */}
-                  {leading && meterForThisTurn ? (
+                  {/* 这一段的计量：只在这一段的第一条上出现，且只有真有上报才印。
+                      工具与用量同源（lib/collab/usage.ts 的 meterForItems）。 */}
+                  {leading && meterForThisSegment ? (
                     <span className="msg-meter" title={t("collab.meter.title")}>
-                      {meterForThisTurn.tools > 0 && (
-                        <span className="mm-part">{t("collab.meter.tools", { count: String(meterForThisTurn.tools) })}</span>
+                      {meterForThisSegment.tools > 0 && (
+                        <span className="mm-part">{t("collab.meter.tools", { count: String(meterForThisSegment.tools) })}</span>
                       )}
-                      {meterForThisTurn.reported && (
+                      {meterForThisSegment.reported && (
                         <>
-                          <span className="mm-part">{formatTokenCount(meterForThisTurn.tokens)}</span>
-                          <span className="mm-part">{formatCost({ usd: meterForThisTurn.costUsd }, 4)}</span>
+                          <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
                         </>
                       )}
                     </span>
