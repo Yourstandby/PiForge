@@ -1850,6 +1850,16 @@
   from { opacity: 0; transform: translateY(-1px); }
   to { opacity: 1; transform: none; }
 }
+/* 立绘要沉在右下角那枚徽章之下：节点卡是状态点 .node-dot，抽屉里是换头像的
+   .dr-av-btn。AgentAvatar 的 img 自带 z-index:10，会压过同层里的绝对定位元素 ——
+   于是一张 40px 的立绘正好把右下角那个点糊掉。把立绘所在的子元素整体沉成
+   z-index:0 的一层，徽章就稳定在上面，不用给每个徽章抬到 20 去赌层叠顺序。 */
+.pf-collab.pf-collab .node-av > :first-child,
+.pf-collab.pf-collab .dr-avatar-wrap > :first-child {
+  position: relative; z-index: 0;
+}
+.pf-collab.pf-collab .node-dot { z-index: 1; }
+
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .msg-meter { animation: none; }
 }
