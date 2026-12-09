@@ -131,7 +131,7 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
 
 test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子级", () => {
   const idle = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
-  assert.deepEqual(liveCounts(idle), { active: 0, working: 0 });
+  assert.deepEqual(liveCounts(idle), { total: 1, active: 0, working: 0 }, "只有主 Agent 在场，分母也得算他");
 
   const running = buildView({ now: FIXED_NOW,
     sessionId: "s1",
@@ -140,7 +140,7 @@ test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子�
     board: [],
     parentWorking: true,
   });
-  assert.deepEqual(liveCounts(running), { active: 1, working: 1 }, "主 Agent 在跑，顶栏不能还是「0 执行中」");
+  assert.deepEqual(liveCounts(running), { total: 1, active: 1, working: 1 }, "主 Agent 在跑，顶栏不能还是「0 执行中」");
 
   const busy = buildView({ now: FIXED_NOW,
     sessionId: "s1",
@@ -151,7 +151,7 @@ test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子�
     board: [],
     parentWorking: true,
   });
-  assert.deepEqual(liveCounts(busy), { active: 2, working: 2 }, "主 Agent + 一个在跑的子级 = 2");
+  assert.deepEqual(liveCounts(busy), { total: 2, active: 2, working: 2 }, "主 Agent + 一个在跑的子级 = 2，且不能是 2/1");
   assert.equal(busy.counts.active, 1, "counts 仍是子级口径：gate 的 idle 条件看这个");
 });
 

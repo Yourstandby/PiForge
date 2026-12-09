@@ -461,8 +461,9 @@ function SurfaceLive({
   const usageSummary = aggregateUsage(view.stream, view.agents);
   /**
    * 显示层的活人计数：主 Agent 不进 children 的 counts（见 liveCounts）。
-   * 顶栏「N 个 Agent · N 执行中」与「在跑/席位」都用这一份 —— 原来直接读
-   * view.counts.working，主 Agent 在跑时顶上永远写 0，和左栏、右栏对不上。
+   * 顶栏「N 个 Agent · N 执行中」与「在跑/总数」都用这一份 —— 原来直接读
+   * view.counts.working，主 Agent 在跑时顶上永远写 0；只补分子不补分母又会印成
+   * 1/0。三处口径必须同源，否则两栏永远各说各话。
    */
   const runningNow = liveCounts(view);
   const children = agents.slice(1);
@@ -934,7 +935,7 @@ function SurfaceLive({
               换成「正在跑 / 总席位」的紧凑数字，跑道上有谁仍由 activity-bar 负责。 */}
           <span className="run-count" title={t("collab.status.working")}>
             <i aria-hidden="true" data-live={runningNow.working > 0 ? "true" : "false"} />
-            {runningNow.working}/{view.counts.total}
+            {runningNow.working}/{runningNow.total}
           </span>
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>
@@ -967,7 +968,7 @@ function SurfaceLive({
             error={error}
             title={parent.name}
             summary={t("collab.summary", {
-              agents: view.counts.total,
+              agents: runningNow.total,
               running: runningNow.working,
               blocked: view.counts.blocked,
             })}

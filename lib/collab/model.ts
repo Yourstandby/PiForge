@@ -225,9 +225,12 @@ export interface CollabCounts {
 export function liveCounts(view: {
   agents: readonly CollabAgent[];
   counts: CollabCounts;
-}): { active: number; working: number } {
+}): { total: number; active: number; working: number } {
+  const present = view.agents[0] ? 1 : 0;
   const parentLive = view.agents[0]?.status === "working" ? 1 : 0;
   return {
+    /* 分母也要算主 Agent：分子加了、分母不加，「在跑/总数」会印成 1/0。 */
+    total: view.counts.total + present,
     active: view.counts.active + parentLive,
     working: view.counts.working + parentLive,
   };
