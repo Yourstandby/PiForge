@@ -44,6 +44,13 @@ export function createLiveFeed<T>(
    * 计费条与工具行跟着一起消失。
    */
   merge?: (previous: T | null, next: T) => T,
+  /**
+   * 补帧专用合并（缺省回落 merge）。
+   *
+   * 补帧和推送的"空字段"含义相反：推送的 activity 空着 = 真的没人跑了；补帧的
+   * activity 空着 = 这个端点压根没给。两者的策略不能共用一套。
+   */
+  mergeSnapshot?: (previous: T | null, next: T) => T,
 ): LiveFeed<T> {
   let snapshot: T | null = null;
   const listeners = new Set<() => void>();
@@ -70,7 +77,8 @@ export function createLiveFeed<T>(
    */
   const absorb = (parsed: T | null, fromSnapshot = false) => {
     if (parsed === null) return;
-    snapshot = fromSnapshot && merge ? merge(snapshot, parsed) : parsed;
+    const strategy = fromSnapshot ? (mergeSnapshot ?? merge) : merge;
+    snapshot = strategy ? strategy(snapshot, parsed) : parsed;
     emit();
   };
 
@@ -206,8 +214,18 @@ export const agentsFeed = createLiveFeed<AgentsFrame>(
   },
   loadAgentsFrame,
   /**
-   * 快照端点只给 sessions：activity 空着就保留上一帧。
-   * 直接用快照整帧覆盖，会把已经收到的工具行/用量抹成空 —— 补帧不该让计费条变空。
+   * 推送帧：activity 是权威的 —— 空数组就是"没人跑了"，必须清空（否则面板永远
+   * 显示「1 个在跑」）。usage 相反：它是累计账，空只可能是"这一帧没带"（订阅首帧
+   * 与心跳帧都带 usage: []），清掉就等于计费条变空。
+   */
+  (previous, next) => ({
+    sessions: next.sessions,
+    activity: next.activity,
+    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+  }),
+  /**
+   * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
+   * 空字段一律保留上一帧。
    */
   (previous, next) => ({
     sessions: next.sessions,

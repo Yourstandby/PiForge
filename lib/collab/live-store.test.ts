@@ -107,32 +107,61 @@ test("推送帧是权威整帧：空 activity 必须清空，不能保留上一�
   const snapshotPromise = new Promise<unknown>((resolve) => {
     releaseSnapshot = resolve;
   });
-  const agents = createLiveFeed<{ sessions: string[]; activity: number[] }>(
+  const agents = createLiveFeed<{ sessions: string[]; activity: number[]; usage: number[] }>(
     "/api/agents/events",
     (value) => {
-      const data = value as { type?: string; sessions?: string[]; activity?: number[] } | null;
+      const data = value as {
+        type?: string;
+        sessions?: string[];
+        activity?: number[];
+        usage?: number[];
+      } | null;
       if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
-      return { sessions: data.sessions, activity: Array.isArray(data.activity) ? data.activity : [] };
+      return {
+        sessions: data.sessions,
+        activity: Array.isArray(data.activity) ? data.activity : [],
+        usage: Array.isArray(data.usage) ? data.usage : [],
+      };
     },
-    () => snapshotPromise.then((value) => value as { sessions: string[]; activity: number[] } | null),
+    () =>
+      snapshotPromise.then(
+        (value) => value as { sessions: string[]; activity: number[]; usage: number[] } | null,
+      ),
+    /* 推送：activity 权威，usage 空着只是这帧没带（订阅首帧与心跳都带 usage: []）。 */
+    (previous, next) => ({
+      sessions: next.sessions,
+      activity: next.activity,
+      usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+    }),
+    /* 补帧：快照端点只给 sessions，activity/usage 空着都是"没给"。 */
     (previous, next) => ({
       sessions: next.sessions,
       activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+      usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
     }),
   );
   agents.subscribe(() => undefined);
   const source = sources[0]!;
 
-  /* Host 推了一轮在跑。 */
-  source.onmessage?.({ data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [7] }) });
+  /* Host 推了一轮在跑，并带上用量。 */
+  source.onmessage?.({
+    data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [7], usage: [1] }),
+  });
   assert.deepEqual(agents.getSnapshot()?.activity, [7]);
 
   /* 补帧（快照端点只给 sessions）不该把已经收到的 activity 抹空。 */
-  releaseSnapshot({ type: "agents", sessions: ["s1"], activity: [] });
+  releaseSnapshot({ type: "agents", sessions: ["s1"], activity: [], usage: [] });
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(agents.getSnapshot()?.activity, [7], "补帧的空字段要保留上一帧");
 
   /* 推送空 activity = 真的没人跑了：必须清空，否则界面永远显示「1 个在跑」。 */
-  source.onmessage?.({ data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [] }) });
-  assert.deepEqual(agents.getSnapshot()?.activity, [], "推送的整帧必须整帧替换");
+  source.onmessage?.({
+    data: JSON.stringify({ type: "agents", sessions: ["s1"], activity: [], usage: [] }),
+  });
+  assert.deepEqual(agents.getSnapshot()?.activity, [], "推送的 activity 必须整帧替换");
+  assert.deepEqual(
+    agents.getSnapshot()?.usage,
+    [1],
+    "推送里 usage 空着只表示这帧没带：计费是累计账，清掉就等于计费条变空",
+  );
 });
