@@ -2584,13 +2584,19 @@ function TurnUsage({
       ? t("transcript.usageScopeRound")
       : t("transcript.usageScopeLast");
   const billed = billable && billable > 0 ? billable : null;
+  /**
+   * 蓝行并列给出原始全量：计费量与原始量天生不等（缓存折扣），
+   * 只显示计费量时用户会拿它和「本会话累计原始 tokens」对比，然后以为数字错了。
+   */
+  const showRawPair = tone === "round" && billed !== null && total > billed;
   const unit = inputUnitPrice(usage);
   const detail = [
     t("transcript.usageBilled", {
       billed: billed === null ? t("transcript.unavailable") : fmt(billed),
     }) +
       (unit === null ? "" : `（${unit.toFixed(8)}/token）`) +
-      t("transcript.usageBilledNote"),
+      t("transcript.usageBilledNote") +
+      t("transcript.usageBilledSmaller"),
     t("transcript.usageAdded", {
       added: fmt(added),
       input: fmt(parts.input),
@@ -2613,6 +2619,14 @@ function TurnUsage({
       {": "}
       {formatTokenCount(billed ?? added)}{" "}
       {billed === null ? "tokens" : t("transcript.billedTokens")}
+      {showRawPair && (
+        <>
+          {" / "}
+          <span className="text-ink-faint">
+            {formatTokenCount(total)} {t("transcript.rawTokens")}
+          </span>
+        </>
+      )}
       {money ? ` · ${money}` : ""}
     </p>
   );
