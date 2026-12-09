@@ -1824,10 +1824,16 @@
 }
 /* 角标位：顶掉原来 7px 的状态点，贴在头像右下角。
    盒子只有角标大小，图形靠 --pf-flower-scale 缩到 sizepx（默认 14px，约等于源的 0.24）。 */
-.pf-collab.pf-collab .node-av .pf-flower-slot {
+/* 角标永远压在所有立绘之上。
+   只给槽位写 z-index 不够：AgentAvatar 的 img 自带 z-index:10，一旦它所在的层叠
+   上下文被重排（不同浏览器/不同卡片变体），角标就会被立绘盖住。所以两头都钉死 ——
+   立绘外壳降成 z-index:0 自成一层，角标 20。 */
+.pf-collab.pf-collab .node-av > span:not(.pf-flower-slot) {
+  position: relative; z-index: 0;
+}
+.pf-collab.pf-collab .node-av > .pf-flower-slot {
   position: absolute; right: -4px; bottom: -4px;
-  /* 压在立绘之上：AgentAvatar 的 img 是 z-index:10，槽位不抬起来就会被立绘盖住。 */
-  z-index: 11;
+  z-index: 20;
 }
 .pf-collab.pf-collab .pf-flower {
   display: inline-block; width: 16px; height: 16px;
