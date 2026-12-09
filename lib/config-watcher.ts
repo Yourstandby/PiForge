@@ -60,6 +60,17 @@ const VOLATILE_PATHS = [
    *   3. 面板的 config 热重载也跟着跳，看上去就是"发了没反应 / 做完了没反应"。
    * 黑板的推送通道是 /api/board/events（fs.watch 那条），不该借配置热重载这条路。 */
   "collab",
+  /**
+   * 会话检查点：每轮都会写 `session-checkpoints/<sessionId>.json`（含 entries /
+   * commit / dirtyFiles），实测 245 行日志里触发 32 次 reload，全部是运行态。
+   */
+  "session-checkpoints",
+  /**
+   * 技能统计：`skill-reads.jsonl` 是 append-only，每读一次技能 / 每次任务结算
+   * 都追加一行。实测触发 16 次 reload，同样与配置无关。
+   * 首段是文件名本身，靠 `head.startsWith("skill-reads.")` 命中。
+   */
+  "skill-reads",
 ];
 
 /**
