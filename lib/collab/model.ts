@@ -211,6 +211,28 @@ export interface CollabCounts {
   unverified: number;
 }
 
+/**
+ * 显示层的「有几个人在跑」：把主 Agent 算进去。
+ *
+ * counts 全部由 children 生成，主 Agent 只存在于 agents[0]（见 buildView 的
+ * agents[0] 注释），所以每一处想报「几个人在跑」都得自己加一。加法散在两处
+ * 必然漂移：任务流板头加了、左上状态行与「在跑/席位」没加 —— 左栏在喷 token、
+ * 顶上却写「0 个 Agent · 0 执行中」，看起来像两栏没接上。
+ *
+ * 只给显示用。gate 的 idle 条件不走它：准入看的是子级有没有停，主 Agent
+ * 正在说话不该把自己卡住。
+ */
+export function liveCounts(view: {
+  agents: readonly CollabAgent[];
+  counts: CollabCounts;
+}): { active: number; working: number } {
+  const parentLive = view.agents[0]?.status === "working" ? 1 : 0;
+  return {
+    active: view.counts.active + parentLive,
+    working: view.counts.working + parentLive,
+  };
+}
+
 export interface CollabHandoff {
   from: string;
   to: string;

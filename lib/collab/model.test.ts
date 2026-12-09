@@ -7,6 +7,7 @@ import {
   buildView,
   formatDuration,
   groupStream,
+  liveCounts,
   mergeReceipts,
   shortName,
   visibleRefs,
@@ -126,6 +127,32 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
     parentWorking: true,
   });
   assert.equal(blocked.agents[0]!.status, "blocked");
+});
+
+test("显示层口径：liveCounts 把主 Agent 算进去，counts 仍只数子级", () => {
+  const idle = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.deepEqual(liveCounts(idle), { active: 0, working: 0 });
+
+  const running = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.deepEqual(liveCounts(running), { active: 1, working: 1 }, "主 Agent 在跑，顶栏不能还是「0 执行中」");
+
+  const busy = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [
+      subagent({ id: "run", name: "run", toolCalls: [{ id: "t1", name: "bash", status: "running", startedAt: 1, endedAt: null }] }),
+    ],
+    fleet: [],
+    board: [],
+    parentWorking: true,
+  });
+  assert.deepEqual(liveCounts(busy), { active: 2, working: 2 }, "主 Agent + 一个在跑的子级 = 2");
+  assert.equal(busy.counts.active, 1, "counts 仍是子级口径：gate 的 idle 条件看这个");
 });
 
 test("左栏与右栏的 Director 用同一张脸：黑板 author.id 归一到父节点", () => {

@@ -16,6 +16,7 @@ import {
   animatedAgentIds,
   capStateOf,
   formatDuration,
+  liveCounts,
   seatKindCounts,
   type CollabAgent,
   type CollabCap,
@@ -619,10 +620,11 @@ export function CollabBoard({
   /** 设计稿的 board-sub 阈值：失败工具或未校验就算超阈值。 */
   const over = view.stats.failedTools > 0 || view.counts.unverified > 0;
   /**
-   * 板头的 active 要把主 Agent 算进去：他只存在于 view.agents[0]，不进 children
-   * 的 counts.active。左栏在滚字、板头却写 0 active，看起来就像两栏没接上。
+   * 板头的 active 要把主 Agent 算进去 —— 他只存在于 view.agents[0]，不进 children
+   * 的 counts.active。口径统一走 liveCounts：左上状态行与「在跑/席位」用的是同一份，
+   * 两处各写一遍加法就会各自漂移。
    */
-  const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
+  const activeNow = liveCounts(view).active;
   /**
    * 按身份点数：常驻席位（含被常驻 Agent 占用的位子）/ 临时招募 / 外部 worker。
    *
