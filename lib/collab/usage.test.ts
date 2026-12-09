@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CollabAgent, CollabStreamItem } from "./model.ts";
-import { aggregateUsage, meterByTurn } from "./usage.ts";
+import { aggregateUsage, meterByTurn, meterForItems } from "./usage.ts";
 
 function thought(
   authorId: string,
@@ -161,4 +161,37 @@ test("没有上报的轮次 reported=false：界面据此不印 0", () => {
   const meter = meterByTurn([toolItem("a", 1, 10)])["a#1"]!;
   assert.equal(meter.reported, false);
   assert.equal(meter.tools, 1);
+});
+
+test("按段聚合：没有 turn 的黑板记录也能带上同段的账", () => {
+  /* 这是「界面上一条都不显示」的真因：board 记录没有 turn，按 turn 查永远查不到。
+     按段聚合后，它跟着同段里的工具行一起算出账。 */
+  const boardRow: CollabStreamItem = {
+    id: "b1",
+    at: 5,
+    kind: "board",
+    authorId: "session:s1",
+    authorName: "Director",
+    role: "parent",
+    text: "回答",
+    tone: "info",
+  };
+  /* 一条普通工具行（无 thought）+ 一条带用量的思考行：与真实流水同构。 */
+  const toolRow = toolItem("session:s1", 1, 6);
+  const thinkRow: CollabStreamItem = {
+    ...toolItem("session:s1", 1, 7, true),
+    thought: { thinking: "…", turn: 1, tokens: 900, cost: 0.02 },
+  };
+  const meter = meterForItems([boardRow, toolRow, thinkRow]);
+  assert.equal(meter.tools, 1, "思考行不该被算成一次工具调用");
+  assert.equal(meter.tokens, 900);
+  assert.equal(meter.reported, true);
+});
+
+test("空段与纯文本段不产生账，界面据此不占位", () => {
+  const meter = meterForItems([
+    { id: "b", at: 1, kind: "board", authorId: "a", authorName: "A", role: "subagent", text: "x", tone: "info" },
+  ]);
+  assert.equal(meter.tools, 0);
+  assert.equal(meter.reported, false);
 });
