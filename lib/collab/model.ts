@@ -1227,12 +1227,27 @@ export function buildView(input: CollabViewInput): CollabView {
       if (ref.startsWith("batch:")) batchStart = Math.max(batchStart, entry.seq);
     }
   }
+  /**
+   * 交付清单的声明有两个来源，都要认：
+   *
+   *  1. `task` 记录上带 `task:<id>` ref —— 一次拆好几条；
+   *  2. `assign` 记录上的结构化 `assign` 字段 —— 按席位派单（fleet / orchestrator 走这条），
+   *     它没有 task ref，条目按 `assign:<seatId>` 建。
+   *
+   * 以前只认第 1 种。于是派一个 Coder 出去干活后，右栏任务流永远「还没有派活」、
+   * 拆解清单永远是空的 —— 左栏有人在跑、右栏说没人干活，两栏各说各话。
+   */
   const declared = new Map<string, string>();
   for (const entry of input.board) {
     if (entry.seq <= batchStart) continue;
-    if (entry.kind !== "task") continue;
+    if (entry.kind !== "task" && entry.kind !== "claim") continue;
     for (const ref of entry.refs ?? []) {
       if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
+    }
+    /* 结构化派活：一条 assign = 一条交付项，id 用席位名，勾选即写 artifact。 */
+    for (const row of entry.assign ?? []) {
+      const id = "assign:" + row.seat.toLowerCase();
+      if (!declared.has(id)) declared.set(id, row.task);
     }
   }
   const delivered = new Set<string>();
