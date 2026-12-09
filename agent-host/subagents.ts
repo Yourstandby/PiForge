@@ -254,8 +254,8 @@ function releaseBudget(record: SubagentRecord): void {
   record.reserved = 0;
 }
 
-/** 流式推送节流：500ms 一帧，与主 Agent 的 activity 一致。 */
-const STREAM_PUSH_MS = 500;
+/** 流式推送节流：120ms 一帧，与主 Agent 的 activity 一致（500ms 肉眼能看出台阶）。 */
+const STREAM_PUSH_MS = 120;
 /** 只推末尾这么多字：完整正文落定后由黑板回帖给出。 */
 const STREAM_TAIL_CHARS = 1_200;
 

@@ -39,8 +39,15 @@ interface Entry {
 
 /** 流式正文只留末尾这么多字：完整正文在 message_end 后由黑板条目给出。 */
 const STREAM_TAIL_CHARS = 1_200;
-/** 流式推送节流：500ms 一帧，肉眼就是连续的，payload 也不会每秒涨几 KB。 */
-const STREAM_THROTTLE_MS = 500;
+/**
+ * 流式推送节流：120ms 一帧。
+ *
+ * 原来写 500ms 并注释「肉眼就是连续的」——那是估的，实测是肉眼可辨的台阶（每秒两跳），
+ * 看上去就是「一顿一顿」。人眼对文字出现的不连续阈值在 ~100ms 附近，240ms 以内基本读作连续，
+ * 500ms 明显越界。降到 120ms：约 8 帧/秒，既顺滑，payload 也只多一点点（每帧只带末尾一段，
+ * 不是全文重传）。真正的成本上限由「同一时刻只有一个会话在出字」兜住。
+ */
+const STREAM_THROTTLE_MS = 120;
 
 /** 从 message_update 里取出当前已有的正文（累计，不是增量），只留末尾一段。 */
 function streamingTextOf(message: { content?: unknown } | undefined): string {
