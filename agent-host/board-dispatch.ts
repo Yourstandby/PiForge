@@ -16,6 +16,7 @@ import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flo
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveChangeScope, type ScopeRejection } from "./change-scope.ts";
 import { buildFileIndex } from "../lib/file-index.ts";
+import type { SeatQueue } from "./seat-queue.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
@@ -128,6 +129,11 @@ export interface BoardDispatchInput {
   index?: readonly string[];
   /** 测试注入：文件索引来源（缺省走 buildFileIndex）。 */
   loadIndex?: (cwd: string) => Promise<string[]>;
+  /**
+   * 串行队列：给了就把 serial-change 交给常驻席位顺序消费，而不是每单起一个进程。
+   * 缺省不启用 —— 队列是协作 lane 的资源，单 Agent 模式不该为它付内存。
+   */
+  queue?: SeatQueue;
 }
 
 /** 真实索引：只要文件，不要目录 —— 目录不是可派活的范围。 */
@@ -208,6 +214,8 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     postScopeNudge(input.sessionId, scope);
     return [];
   }
+  /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */
+  const serialQueue = input.queue && scope.kind === "serial-change" ? input.queue : null;
 
   const done = spawned.get(input.sessionId) ?? new Set<string>();
   spawned.set(input.sessionId, done);
@@ -250,6 +258,18 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     if (done.has(key) || running.has(target.name)) continue;
     if (input.handledRefs?.has(deliveryRefFor(target.seat)) && !input.force) continue;
     done.add(key);
+    if (serialQueue) {
+      /* 入队即"已安排"：这一单由常驻席位稍后消费，不再另起进程（省一次冷启动）。 */
+      const outcome = serialQueue.enqueue({
+        sessionId: input.sessionId,
+        seat: target.seat,
+        task: target.task,
+        files: scope.files,
+      });
+      if (outcome === "accepted") started.push(target.name);
+      else noteFailure(input.sessionId, target, outcome === "duplicate" ? "这句话已经在队列里了" : "队列已关闭");
+      continue;
+    }
     try {
       const spawn = input.spawn ?? spawnSubagent;
       await spawn({

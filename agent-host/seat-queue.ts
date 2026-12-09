@@ -1,0 +1,110 @@
+/**
+ * 常驻席位的串行队列：serial-change 的载体。
+ *
+ * 为什么需要它：serial-change 是最高频的任务类（改一行也属于这一类），
+ * 每单起一个子 Agent 就要付一次冷启动（几百 MB 会话加载），人等到失去耐心就
+ * 会回去自己改 —— 那正是权限模型变成装饰的路径。所以小活进队列，由一个常驻
+ * 席位顺序消费。
+ *
+ * 一个刻意的取舍：超时只**标记** stalled 并通知，不强行开下一单。
+ * 同一个 checkout 上并发两个 writer 比僵死更危险（文件撞车不可回滚地混在一起），
+ * 所以让位必须由人决定（关掉那一单或中止它），队列不替人做决定。
+ */
+export interface SeatJob {
+  sessionId: string;
+  seat: string;
+  task: string;
+  files: readonly string[];
+}
+
+export type JobRunner = (job: SeatJob) => Promise<void>;
+
+export type EnqueueOutcome = "accepted" | "duplicate" | "closed";
+
+export interface SeatQueue {
+  enqueue(job: SeatJob): EnqueueOutcome;
+  /** 排队中（不含正在跑的）条数。 */
+  pending(): number;
+  running(): boolean;
+  /** 等队列排空；测试与收尾用。 */
+  drain(): Promise<void>;
+  /** 关掉：之后入队返回 closed（协作 lane 结束时调用）。 */
+  close(): void;
+}
+
+export interface SeatQueueOptions {
+  run: JobRunner;
+  /** 超过这个时长只记 stalled（默认 5 分钟：一次多文件改动的合理上限）。 */
+  timeoutMs?: number;
+  onStall?: (job: SeatJob, elapsedMs: number) => void;
+  now?: () => number;
+}
+
+const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+
+function keyOf(job: SeatJob): string {
+  return job.sessionId + "|" + job.seat + "|" + job.task.trim();
+}
+
+export function createSeatQueue(options: SeatQueueOptions): SeatQueue {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const jobs: SeatJob[] = [];
+  const seen = new Set<string>();
+  let busy = false;
+  let closed = false;
+  let idle: (() => void) | null = null;
+
+  const settle = (): void => {
+    if (!busy && jobs.length === 0 && idle) {
+      const done = idle;
+      idle = null;
+      done();
+    }
+  };
+
+  const pump = async (): Promise<void> => {
+    if (busy) return;
+    const job = jobs.shift();
+    if (!job) {
+      settle();
+      return;
+    }
+    busy = true;
+    const startedAt = now();
+    const timer = setTimeout(() => options.onStall?.(job, now() - startedAt), timeoutMs);
+    try {
+      await options.run(job);
+    } finally {
+      clearTimeout(timer);
+      seen.delete(keyOf(job));
+      busy = false;
+      void pump();
+    }
+  };
+
+  return {
+    enqueue(job) {
+      if (closed) return "closed";
+      const key = keyOf(job);
+      if (seen.has(key)) return "duplicate";
+      seen.add(key);
+      jobs.push(job);
+      void pump();
+      return "accepted";
+    },
+    pending: () => jobs.length,
+    running: () => busy,
+    drain() {
+      if (!busy && jobs.length === 0) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        idle = resolve;
+      });
+    },
+    close() {
+      closed = true;
+      jobs.length = 0;
+      settle();
+    },
+  };
+}
