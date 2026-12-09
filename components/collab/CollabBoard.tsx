@@ -147,6 +147,9 @@ const NodeCard = memo(function NodeCard({
       data-selected={selected ? "true" : "false"}
       /* 状态写进属性，让 CSS 自己认「在干活」—— 从 DOM 反推状态必然落后一帧。 */
       data-status={agent.status}
+      /* 收工标记：有结束时刻且已不在跑 = 这一席位的活做完了。
+         光束据此「收束」淡出，而不是被直接掐掉（掐掉读作被打断，淡出读作做完了）。 */
+      data-settled={agent.endedAt !== null && agent.status === "idle" ? "true" : "false"}
       data-node={agent.id}
       onClick={() => onSelect(agent.id)}
       onMouseEnter={() => onHover(agent.id)}
