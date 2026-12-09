@@ -88,7 +88,11 @@ export function CollabUsageStrip({
       >
         {/* 「本会话合计」写在金额前：这三个字决定了人怎么读后面那个数字 ——
             是整场总共，还是一个席位的账。 */}
-        <span className="cu-label">{t("collab.usage.sessionTotal")}</span>
+        {/* 「累计花费」而不是「本会话合计」：这个数是整份 jsonl 累加，含被 fork /
+            compaction 淘汰的支线；只看当前分支会显得钱少了一大截。 */}
+        <span className="cu-label" title={t("collab.usage.ledgerHint")}>
+          {t("collab.usage.ledgerTotal")}
+        </span>
         <span className="cu-cost">{formatCost({ usd: meters.costUsd, cny: meters.costCny }, 4)}</span>
         <span className="cu-sep" aria-hidden="true">
           ·

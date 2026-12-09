@@ -33,6 +33,27 @@ test("取不到 state 时用推送帧的 usage 兜底：少几格好过整条消
   assert.equal(meters.any, true);
 });
 
+test("累计真账优先：有 usage 就用整份日志的数，不退回当前分支", () => {
+  const meters = stripMeters({
+    stats: { tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.4398 },
+    usage: {
+      sessionId: "s",
+      turns: 40,
+      tokens: 27_000_000,
+      costUsd: 2.9404,
+      toolCalls: 169,
+      sealed: false,
+      sealedAt: 0,
+      rounds: [],
+    },
+  });
+  /* 被 fork/compaction 丢掉的支线也是真花掉的钱：只算当前分支会明显偏小。 */
+  assert.equal(meters.tokens, 27_000_000);
+  assert.equal(meters.costUsd, 2.9404);
+  /* 缓存命中与上下文仍来自 sessionStats：它们描述「现在」，不是账。 */
+  assert.equal(meters.cacheHit, null, "这条 stats 没有分项也没有 cacheHitRate");
+});
+
 test("上下文占比只有真实窗口才算，缺分母就给 null 而不是 0%", () => {
   assert.equal(stripMeters({ stats }).ctxPercent, null);
   const withBudget = stripMeters({

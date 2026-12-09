@@ -35,8 +35,12 @@ export interface StripMeters {
 /**
  * 汇总成一行要显示的数字。
  *
- * 取数优先级：get_state 的 sessionStats（最全，带分项与缓存命中）>
- * agents 帧的 SessionUsageView（老 Host / 还没取到 state 时的兜底）> 0。
+ * 费用与 Token 按**累计真实花费**：优先 agents 帧的 SessionUsageView（整份 jsonl
+ * 逐行累加，含被 fork / compaction 淘汰的支线）。Host 的 sessionStats 只算当前
+ * 活动分支，同一场跑下来会明显偏小 —— 追问「这场到底花了多少」时那个数字答不上来。
+ *
+ * 其余三格（上下文占比、缓存命中、上游额度）仍只能来自 sessionStats / contextBudget，
+ * 它们描述的是「现在」，不是账。
  */
 export function stripMeters(input: {
   stats?: SessionStats | null;
@@ -45,10 +49,18 @@ export function stripMeters(input: {
 }): StripMeters {
   const stats = input.stats ?? null;
   const tks = stats?.tokens;
-  /* 四项相加；四项都空（老 Host 只给 total）时回落到 total，再回落到推送帧。 */
+  /* 四项相加；四项都空（老 Host 只给 total）时回落到 total。 */
   const summed = tks ? tks.input + tks.output + tks.cacheRead + tks.cacheWrite : 0;
-  const tokens = summed > 0 ? summed : (stats?.tokens.total ?? input.usage?.tokens ?? 0);
-  const costUsd = stats?.costUsd ?? stats?.cost ?? input.usage?.costUsd ?? 0;
+  const sessionTokens = summed > 0 ? summed : (stats?.tokens.total ?? 0);
+  /**
+   * 累计真账优先。它比 sessionStats 大是正常的：那份只算当前分支，
+   * 而被 fork/compaction 丢掉的支线同样是真花掉的钱。
+   */
+  const ledgerTokens = input.usage?.tokens ?? 0;
+  const tokens = ledgerTokens > 0 ? ledgerTokens : sessionTokens;
+  const costUsd = (input.usage?.costUsd ?? 0) > 0
+    ? (input.usage?.costUsd ?? 0)
+    : (stats?.costUsd ?? stats?.cost ?? 0);
   const costCny = stats?.costCny ?? 0;
   /* 工具次数优先取日志口径：没上报 usage 的会话也得显示它调过几次。 */
   const tools = input.usage?.toolCalls ?? 0;
