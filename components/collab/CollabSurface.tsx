@@ -38,6 +38,7 @@ import {
 import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
+import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
@@ -224,6 +225,8 @@ function SurfaceLive({
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(null);
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
   const [stuck, setStuck] = useState(false);
+  /** 上一帧的进度阶段：阶段条只许往前走（见 lib/collab/progress.ts 的 ORDER）。 */
+  const [progressPhase, setProgressPhase] = useState<ProgressPhase | undefined>(undefined);
 
   /**
    * 拆解用 off，干活用原档位。
@@ -335,6 +338,46 @@ function SurfaceLive({
             waitedMs: Math.max(0, now - decomposeAnchor),
           }
         : null;
+
+  /**
+   * 派发进度：A（唤醒）→ B（拆解）→ C（谁接了）三段全部由现有数据派生。
+   *
+   * moved = 派发之后出现过的任何可见动作：板记录 / 主 Agent 的工具或思考。
+   * everRan 用 wasRunning（这一轮到底起没起来）而不是 agentRunning（此刻在不在跑）——
+   * 冷启动那 1–2 分钟 agentRunning 本来就是 false，拿它判「收工」正是上一版
+   * 把整段进度在派发瞬间清空的原因。
+   */
+  const submittedAt = decomposeAnchor !== null ? (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? now) : now;
+  const movedAfterAnchor =
+    decomposeAnchor !== null &&
+    (board.some((entry) => entry.seq > decomposeAnchor) ||
+      view.stream.some(
+        (item) => (item.kind === "tool" || item.thought !== undefined) && item.at > submittedAt,
+      ));
+  const progress = deriveProgress(
+    {
+      dispatch: dispatchState.state,
+      anchor: decomposeAnchor,
+      agentRunning,
+      everRan: wasRunning.current,
+      taskCount: view.tasks.length,
+      taskDone: view.tasks.filter((task) => task.done).length,
+      activeSeats: activeAgents.length,
+      claimedSeats: agents.filter(
+        (agent) =>
+          agent.seat !== "parent" &&
+          !agent.placeholder &&
+          (agent.status === "working" || agent.status === "thinking") &&
+          agent.task.trim().length > 0,
+      ).length,
+      moved: movedAfterAnchor,
+      waitedMs: decomposeAnchor !== null ? Math.max(0, now - submittedAt) : 0,
+    },
+    progressPhase,
+  );
+  useEffect(() => {
+    setProgressPhase(progress.phase);
+  }, [progress.phase]);
 
   const notice =
     stuck
@@ -630,8 +673,17 @@ function SurfaceLive({
      * 以前只认「板上出现新记录」和「主 Agent 跑了工具」，于是被中途停掉、
      * 或跑完没落板的轮次会让「正在拆解…」永久挂在右栏，和左栏的 Idle 对着干。
      * Host 推送的 agentRunning 是唯一真相：它落下去就撤占位。
+     *
+     * 但「落下去」有两种，必须分开：
+     *  - 还没起来（派发后 Host 冷启动 / 唤醒要 1–2 分钟，agentRunning 本来就是 false）
+     *  - 已经收工（跑过之后回落）
+     * 只看 !agentRunning 会把第一种也当成收工，于是锚点在派发那一刻就被清掉 ——
+     * 状态条的「已交给 X · 正在读黑板、拆解任务」、右栏的拆解占位、75s 卡住检测
+     * 全都在同一帧里消失，人看到的就是「发出去以后什么都没有」。
+     * wasRunning 由下面那个恢复思考档位的 effect 维护：它记的是「这一轮到底起没起来」。
      */
     if (!agentRunning) {
+      if (!wasRunning.current) return;
       setDecomposeAnchor(null);
       return;
     }
@@ -772,6 +824,8 @@ function SurfaceLive({
             avatars={avatarsById}
             activeAgents={activeAgents}
             handoff={handoff}
+            progress={dispatchState.state === "idle" ? null : progress}
+            tasks={view.tasks}
             queued={dispatchState.queued ?? 0}
             onStopAgent={(agentId) => {
               void abortSession(agentId).then(() => setStuck(false));

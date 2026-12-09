@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BOARD_MAX_ATTACHMENTS, type BoardAttachment, type BoardKind, type BoardRole } from "@contract/domains/board";
 import type { TranslationKey } from "@/lib/i18n";
+import type { CollabTask } from "@/lib/collab/model";
 import {
   avatarForId,
   type CollabAvatar,
@@ -47,7 +48,12 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQueryAt, moveMentionCursor, type AgentMention, type MentionQuery } from "./AgentMention";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
-import { ActivityBar, type ActivityAgent, type ActivityHandoff } from "./ActivityBar";
+import {
+  ActivityBar,
+  type ActivityAgent,
+  type ActivityHandoff,
+  type ProgressStrip,
+} from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
 import { MarkdownView } from "../MarkdownView";
 
@@ -394,6 +400,8 @@ export function TaskThread({
   avatars,
   activeAgents,
   handoff,
+  progress,
+  tasks,
   queued,
   onStopAgent,
 }: {
@@ -455,6 +463,10 @@ export function TaskThread({
   activeAgents?: readonly ActivityAgent[];
   /** 刚发出、主 Agent 还没产出可见活动的那一段：状态条先给一句「已交给 X」。 */
   handoff?: ActivityHandoff | null;
+  /** 派发进度阶段（A 唤醒 / B 拆解 / C 认领）：有它就画阶段条，只剩「已交给」才用 handoff。 */
+  progress?: ProgressStrip | null;
+  /** 交付清单（拆解结果）：左侧那张可折叠清单的数据源。 */
+  tasks?: readonly CollabTask[];
   /** Host 侧排队条数（follow-up queue）：消息没丢，它排在主 Agent 这一轮之后。 */
   queued?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
@@ -640,6 +652,28 @@ export function TaskThread({
 
   const blocked = new Set(blockedAuthors ?? []);
   const pendingRows = filter === "pending" ? (pending ?? []) : [];
+  const taskRows: readonly CollabTask[] = tasks ?? [];
+  /**
+   * 拆解清单：每条任务配上「谁接了」。
+   *
+   * 归属只能从席位的 task 文本里认领（agent.task 是写板时的原话），所以用包含
+   * 关系而不是相等 —— 主 Agent 派活时常把任务名连同要求一起写进任务描述。
+   * 认不出就是「未认领」，不硬派一个最近的席位给它。
+   */
+  const decomposed = taskRows
+    .filter((task) => !task.dropped)
+    .map((task) => {
+      const owner = (agents ?? [])
+        .filter((agent) => agent.seat !== "parent" && !agent.placeholder)
+        .find((agent) => agent.task.includes(task.label));
+      return {
+        task,
+        owner: owner?.name ?? null,
+        ownerId: owner?.id ?? null,
+        state: task.done ? "done" : owner ? "claimed" : "open",
+      };
+    });
+  const [decompOpen, setDecompOpen] = useState(true);
   /**
    * triage 条里的「待批准 N」不跟过滤器走：切到「全部」时那些卡不在 DOM 里，
    * 但人仍然该看见「还有 2 张等我批」。真要点过去才算数 —— 所以这里拿全量。
@@ -927,6 +961,48 @@ export function TaskThread({
           );
         })}
 
+        {/* C：拆解清单。派发之后主 Agent 拆成几条、谁接了哪条，以前只能去右栏一张张卡里"
+            找；这里给一张可折叠的总表，点一行就打开对应席位。 */}
+        {decomposed.length > 0 && (
+          <section className="decomp" data-open={decompOpen ? "true" : "false"}>
+            <button
+              type="button"
+              className="decomp-head"
+              onClick={() => setDecompOpen((open) => !open)}
+              aria-expanded={decompOpen}
+            >
+              <span className="decomp-glyph" aria-hidden="true">
+                {decompOpen ? "−" : "+"}
+              </span>
+              <span className="decomp-title">{t("collab.progress.listTitle")}</span>
+              <span className="decomp-count">
+                {t("collab.progress.tasks", {
+                  count: String(taskRows.length),
+                  done: String(taskRows.filter((task) => task.done).length),
+                })}
+              </span>
+            </button>
+            {decompOpen && (
+              <ul className="decomp-list">
+                {decomposed.map((row) => (
+                  <li key={row.task.id} className="decomp-row" data-state={row.state}>
+                    <button
+                      type="button"
+                      className="decomp-label"
+                      onClick={() => row.ownerId && onPick?.(row.ownerId)}
+                      title={row.task.label}
+                      disabled={!row.ownerId}
+                    >
+                      {row.task.label}
+                    </button>
+                    <span className="decomp-owner">{row.owner ?? t("collab.progress.listEmpty")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {pendingRows.map((row) => (
           <article
             key={row.id}
@@ -974,6 +1050,7 @@ export function TaskThread({
       <ActivityBar
         agents={activeAgents ?? []}
         handoff={handoff ?? null}
+        progress={progress ?? null}
         queued={queued ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}

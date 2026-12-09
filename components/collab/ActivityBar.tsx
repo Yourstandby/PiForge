@@ -1,6 +1,7 @@
 "use client";
 
 import type { CollabAgent } from "@/lib/collab/model";
+import type { ProgressPhase } from "@/lib/collab/progress";
 import { useI18n } from "../I18nProvider";
 
 /**
@@ -86,9 +87,90 @@ export type ActivityHandoff = {
   waitedMs: number;
 };
 
+/**
+ * 阶段条：把「已发 / 在跑 / 拆出 N 条 / 谁接了」摊成一行，补上原来那段纯空白。
+ *
+ * 为什么不用转圈动画：动画永远在转，分不出「在跑」和「卡死」。阶段条每一步都带
+ * 可核对的事实（拆了几条、几个席位认领了几条），慢的时候还能标红说慢在哪一段。
+ */
+export type ProgressStrip = {
+  phase: ProgressPhase;
+  /** 派发后等了多久（毫秒）：阶段条上统一的那个数字。 */
+  waitedMs: number;
+  taskCount: number;
+  taskDone: number;
+  claimedSeats: number;
+  activeSeats: number;
+  /** 慢，但不是错：超过该阶段的预算。 */
+  stale: boolean;
+};
+
+const PHASE_STEPS: readonly { phase: ProgressPhase; key: string }[] = [
+  { phase: "waking", key: "collab.progress.step.waking" },
+  { phase: "reading", key: "collab.progress.step.reading" },
+  { phase: "decomposed", key: "collab.progress.step.decomposed" },
+  { phase: "working", key: "collab.progress.step.working" },
+];
+
+function ProgressBar({
+  progress,
+  queued,
+}: {
+  progress: ProgressStrip;
+  queued: number;
+}) {
+  const { t } = useI18n();
+  const index = Math.max(0, PHASE_STEPS.findIndex((step) => step.phase === progress.phase));
+  const current = PHASE_STEPS[index];
+  return (
+    <div className="activity-progress" data-stale={progress.stale ? "true" : "false"} data-phase={progress.phase}>
+      <ol className="activity-steps" aria-hidden="true">
+        {PHASE_STEPS.map((step, at) => (
+          <li
+            key={step.phase}
+            className="activity-step"
+            data-state={at < index ? "done" : at === index ? "current" : "todo"}
+            title={t(step.key as never)}
+          />
+        ))}
+      </ol>
+      <span className="activity-phase" role="status" aria-live="polite">
+        {current ? t(current.key as never) : null}
+      </span>
+      {/* 拆解结果：0 条时不出这一格 —— 「拆出 0 条」和「还没拆」是两回事。 */}
+      {progress.taskCount > 0 && (
+        <span className="activity-tasks">
+          {t("collab.progress.tasks", {
+            count: String(progress.taskCount),
+            done: String(progress.taskDone),
+          })}
+        </span>
+      )}
+      {progress.claimedSeats > 0 && (
+        <span className="activity-claim">
+          {t("collab.progress.claimed", {
+            claimed: String(progress.claimedSeats),
+            active: String(progress.activeSeats),
+          })}
+        </span>
+      )}
+      {queued > 0 && (
+        <span className="activity-queued">{t("collab.activity.queued", { count: String(queued) })}</span>
+      )}
+      {progress.phase !== "settled" && (
+        /* 时长只给一处：阶段条右侧。它回答「等了多久」，不代表进度百分比。 */
+        <span className="activity-elapsed" aria-hidden="true" title={t("collab.progress.waitedHint")}>
+          {formatElapsed(progress.waitedMs)}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ActivityBar({
   agents,
   handoff,
+  progress,
   queued = 0,
   onStop,
   stopping,
@@ -101,6 +183,11 @@ export function ActivityBar({
   queued?: number;
   /** 刚派出去、还没有可见活动的那一段：先给一句「已交给 X」。 */
   handoff?: ActivityHandoff | null;
+  /**
+   * 派发进度阶段（由 lib/collab/progress.ts 派生）。给了就先画阶段条：
+   * 从「已发出、正在唤醒」一路到「N 几个席位接了活」，中间不留纯空白。
+   */
+  progress?: ProgressStrip | null;
   agents: readonly ActivityAgent[];
   /* 这里没有 now：每位自带 quietMs/elapsedMs，由 pickActiveAgents 按当前时刻算好。
      上一版整条只印一个最长时长，多席位时没人知道那个数字是谁的。 */
@@ -112,12 +199,18 @@ export function ActivityBar({
   const { t } = useI18n();
   /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
   const pendingHandoff = agents.length === 0 ? handoff ?? null : null;
-  if (!pendingHandoff && agents.length === 0) return null;
+  /* 阶段条优先于「已交给」：前者信息更全，两句一起出现会互相打架。 */
+  const strip = progress ?? null;
+  if (!pendingHandoff && !strip && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
   /* 只摊开前几位，但人数用全量 —— 折叠不该把「7 个在跑」读成「4 个」。 */
   const shown = agents.slice(0, MAX_ROWS);
   const hidden = agents.length - shown.length;
+
+  if (strip && !pendingHandoff) {
+    return <ProgressBar progress={strip} queued={queued} />;
+  }
 
   if (pendingHandoff) {
     return (

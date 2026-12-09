@@ -1107,3 +1107,42 @@
   flex: none; font: 9px/1 "JetBrains Mono", monospace; color: #6B7280;
   padding: 1px 4px; border-radius: 4px; background: var(--sunken);
 }
+/* 派发进度阶段条（A 唤醒 / B 拆解 / C 认领）—— 本轮新增 */
+.pf-collab.pf-collab .activity-progress {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  background: linear-gradient(180deg, #f8f9fc 0%, #f4f6fa 100%);
+  color: var(--ink-2);
+  font: 10px/1 "JetBrains Mono", monospace;
+}
+.pf-collab.pf-collab .activity-steps { display: inline-flex; align-items: center; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.pf-collab.pf-collab .activity-step { width: 14px; height: 3px; border-radius: 2px; background: var(--border); }
+.pf-collab.pf-collab .activity-step[data-state="done"] { background: var(--ink-mut); }
+/* 当前这一段用主色：整条进度里只有一个位置该抢注意力。 */
+.pf-collab.pf-collab .activity-step[data-state="current"] { background: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.14); }
+.pf-collab.pf-collab .activity-phase { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .activity-tasks,
+.pf-collab.pf-collab .activity-claim { color: var(--ink-mut); font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .activity-progress .activity-elapsed { margin-left: auto; }
+/* 慢 ≠ 错：只把左边竖线染成警示色，整条底色不变（和 stalled 同一套语气）。 */
+.pf-collab.pf-collab .activity-progress[data-stale="true"] { box-shadow: inset 2px 0 0 var(--warn-ink); }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-progress { background: #1c2027; }
+
+/* 拆解清单（左侧可折叠） */
+.pf-collab.pf-collab .decomp { margin: 4px 12px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--sunken); }
+.pf-collab.pf-collab .decomp-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 5px 8px; background: none; border: 0; cursor: pointer; text-align: left;
+  font: 10px/1.4 "JetBrains Mono", monospace; color: var(--ink-2);
+}
+.pf-collab.pf-collab .decomp-count { margin-left: auto; color: var(--ink-mut); font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .decomp-list { margin: 0; padding: 2px 8px 6px; list-style: none; }
+.pf-collab.pf-collab .decomp-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 10.5px; }
+.pf-collab.pf-collab .decomp-label {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: var(--ink-2);
+}
+.pf-collab.pf-collab .decomp-row[data-state="done"] .decomp-label { color: var(--ink-sub); text-decoration: line-through; }
+.pf-collab.pf-collab .decomp-owner { flex: 0 0 auto; color: var(--ink-mut); font-size: 9.5px; }
+.pf-collab.pf-collab .decomp-row[data-state="open"] .decomp-owner { color: #b45309; }
