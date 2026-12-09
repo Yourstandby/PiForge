@@ -30,6 +30,7 @@ import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
+import { AvatarPicker } from "./AvatarPicker";
 import { EvidenceBadges } from "./EvidenceBadges";
 import { ToolGroup } from "./ToolGroup";
 import { useStickToBottom } from "./useStickToBottom";
@@ -260,6 +261,13 @@ export function CollabStream({
   onSelectAgent: (agentId: string) => void;
 }) {
   const { t } = useI18n();
+  /**
+   * 正在改谁的头像。
+   *
+   * 立绘由 avatarForId(id) 稳定派生，所以「系统 / 主 Agent 的 agent: 写法」也有脸；
+   * 认错了就点头像当场换一张（或上传），覆盖写在本机 localStorage，与抽屉里那套共用。
+   */
+  const [avatarFor, setAvatarFor] = useState<string | null>(null);
 
   // 同一组里又来了新行时 length 不变，所以要盯最后一组的 items 数。
   const lastCount = groups[groups.length - 1]?.items.length ?? 0;
@@ -338,12 +346,27 @@ export function CollabStream({
               /* 只有最后（最新）一组负责播报：新记录总是落在这里。 */
               aria-live={index === groups.length - 1 ? "polite" : "off"}
             >
-              <AgentAvatar
-                id={group.authorId}
-                avatar={avatarForId(group.authorId)}
-                status="idle"
-                size={26}
-              />
+              <span className="relative shrink-0">
+                <button
+                  type="button"
+                  title={t("collab.avatar.title")}
+                  aria-label={t("collab.avatar.title")}
+                  aria-expanded={avatarFor === group.authorId}
+                  onClick={() =>
+                    setAvatarFor((current) => (current === group.authorId ? null : group.authorId))
+                  }
+                >
+                  <AgentAvatar
+                    id={group.authorId}
+                    avatar={avatarForId(group.authorId)}
+                    status="idle"
+                    size={26}
+                  />
+                </button>
+                {avatarFor === group.authorId ? (
+                  <AvatarPicker id={group.authorId} onClose={() => setAvatarFor(null)} />
+                ) : null}
+              </span>
               <div className="msg-body">
                 <header className="msg-head">
                   <button

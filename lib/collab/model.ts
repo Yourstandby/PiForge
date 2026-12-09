@@ -591,6 +591,17 @@ export function touchedFiles(
 const ANCHOR_REF = /^[a-z][a-z-]*:/i;
 const ANCHOR_NAMES = new Set(["blocked-missing-scope", "scope-nudge", "gate-fix", "revoke"]);
 
+/**
+ * 泳道痕迹（mode:collab / mode:solo）是状态，不是对话。
+ *
+ * Host 每切一次泳道就往黑板写一条，人来回切几次，对话流就被「进入协作模式 /
+ * 退出协作模式」刷满。它仍要留在黑板里（readLane 靠板尾这条 ref 恢复真实泳道），
+ * 所以只在**流水渲染**这一层过滤，不动存储。
+ */
+export function isLaneRef(refs: readonly string[] | undefined): boolean {
+  return (refs ?? []).some((ref) => /^mode:(collab|solo)$/.test(ref.trim()));
+}
+
 export function visibleRefs(refs: readonly string[] | undefined): string[] {
   return (refs ?? []).filter((ref) => {
     const value = ref.trim();
@@ -1224,7 +1235,11 @@ export function buildView(input: CollabViewInput): CollabView {
       tone: agent.state === "active" ? "running" : "info",
     });
   }
-  for (const entry of input.board) stream.push(boardItem(entry, parentId));
+  for (const entry of input.board) {
+    /* 泳道切换不进流水：见 isLaneRef。 */
+    if (isLaneRef(entry.refs)) continue;
+    stream.push(boardItem(entry, parentId));
+  }
   mergeReceipts(stream);
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
