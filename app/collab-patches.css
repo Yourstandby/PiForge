@@ -1810,11 +1810,18 @@
  * components/collab/FlowerLoader.tsx 顶部）。数值一律照原样式：
  * 16px 圆点 #e96、四瓣 #485 各外扩 12px / 4px 半径、白色 15px 外发光、
  * 5s ease-in-out 里 0%→50% 转 1080°、50%→100% 回位（源里只有这两帧，所以每圈会回摆一次）。
+ * 源尺寸视觉总宽 ≈58px，当角标太大：缩放走 --pf-flower-scale，和旋转叠在同一个
+ * transform 里，所以花瓣的坐标与 box-shadow 一起缩，不是只缩圆点。
  * 只把类名与关键帧收进 pf- 前缀，免得撞上项目里别的 .flower-loader。
  * 四瓣比 40px 的头像框各宽 4px，靠的是 .node-av 与卡片都没有 overflow:hidden ——
  * 哪天给它们加上，花瓣就会被切掉。 */
 .pf-collab.pf-collab .pf-flower-slot {
   display: inline-flex; flex: none; align-items: center; justify-content: center;
+}
+/* 角标位：顶掉原来 7px 的状态点，贴在头像右下角。
+   盒子只有角标大小，图形靠 --pf-flower-scale 缩到 sizepx（默认 14px，约等于源的 0.24）。 */
+.pf-collab.pf-collab .node-av .pf-flower-slot {
+  position: absolute; right: -4px; bottom: -4px;
 }
 .pf-collab.pf-collab .pf-flower {
   display: inline-block; width: 16px; height: 16px;
@@ -1826,12 +1833,12 @@
 }
 @keyframes pf-flower {
   0% {
-    transform: rotate(0deg);
+    transform: scale(var(--pf-flower-scale, 1)) rotate(0deg);
     box-shadow: white 0 0 15px 0, #485 -12px -12px 0 4px, #485 12px -12px 0 4px,
       #485 12px 12px 0 4px, #485 -12px 12px 0 4px;
   }
   50% {
-    transform: rotate(1080deg);
+    transform: scale(var(--pf-flower-scale, 1)) rotate(1080deg);
     box-shadow: white 0 0 15px 0, #485 12px 12px 0 4px, #485 -12px 12px 0 4px,
       #485 -12px -12px 0 4px, #485 12px -12px 0 4px;
   }

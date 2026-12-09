@@ -31,23 +31,51 @@ export function useSessionMeters(
   } | null>(null);
   const loadedFor = useRef<string | null>(null);
   const wasRunning = useRef(false);
+  const attempt = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!sessionId) return;
     const first = loadedFor.current !== sessionId;
+    /** 会话刚起来：进协作时预留的空会话要多等一次冷启动。 */
+    const started = !wasRunning.current && running;
     const turnEnded = wasRunning.current && !running;
     wasRunning.current = running;
-    if (!first && !turnEnded) return;
-    loadedFor.current = sessionId;
+    if (!first && !started && !turnEnded) return;
+
     let cancelled = false;
-    void readAgentState(sessionId)
-      .then((value) => {
-        if (!cancelled && value) setState(value);
-      })
-      /* 取不到就用推送帧的 usage 兜底：少几格数字，好过整条消失。 */
-      .catch(() => undefined);
+    const load = (): void => {
+      void readAgentState(sessionId)
+        .then((value) => {
+          if (cancelled || !value) return;
+          setState(value);
+          loadedFor.current = sessionId;
+          attempt.current = 0;
+        })
+        /* 取不到就退回推送帧的 usage：少几格数字，好过整条消失。 */
+        .catch(() => undefined)
+        .finally(() => {
+          /**
+           * 失败要自己回来。
+           *
+           * 踩过的坑：进入协作时预留的是一个还没被 Host 拉起的空会话，第一次
+           * get_state 直接 404；而「已取过」的标记一写，sessionId 又不变，
+           * 就再也不会重试 —— 现象正是底栏只剩费用/Token/工具三格（usage 兜底），
+           * 上下文、缓存命中、额度永远不出现。
+           */
+          if (cancelled || loadedFor.current === sessionId) return;
+          attempt.current += 1;
+          if (attempt.current > 5) return;
+          timer.current = setTimeout(load, Math.min(2_000 * attempt.current, 10_000));
+        });
+    };
+    load();
     return () => {
       cancelled = true;
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
     };
   }, [sessionId, running]);
 
