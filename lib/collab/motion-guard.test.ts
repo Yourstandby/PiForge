@@ -42,6 +42,10 @@ const MOTION_NAMES = [
   "pf-beam-settle",
   /* 交接方向的持续流动线（右栏节点导轨）。 */
   "collab-link-flow",
+  /* 热态预算内的三条：等人手慢脉冲、申请回流、角标淡入。 */
+  "collab-ask-pulse",
+  "collab-ask-flow",
+  "collab-chip-in",
 ];
 
 test("三幕动画的每个 keyframes 都存在", () => {

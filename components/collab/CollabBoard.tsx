@@ -13,6 +13,7 @@ import { gateTargetsOf, latestToolByAgent, nextByAgentOf, recentToolsByAgent, ro
 import {
   STATUS_COLOR,
   agentKindOf,
+  animatedAgentIds,
   capStateOf,
   formatDuration,
   seatKindCounts,
@@ -65,6 +66,8 @@ type NodeCardProps = {
   recent?: ReadonlyArray<{ text: string; tone: string }> | null;
   /** 这位正在等更多人手（黑板上的 request:people）。 */
   awaiting?: ReadonlySet<string> | null;
+  /** 这一帧轮到他播动效（热态窗口内、且在预算之内）。 */
+  animated?: boolean;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -93,6 +96,7 @@ const NodeCard = memo(function NodeCard({
   pulse = null,
   recent = null,
   awaiting = null,
+  animated = false,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -176,6 +180,7 @@ const NodeCard = memo(function NodeCard({
       data-node={agent.id}
       data-empty={emptySeat ? "true" : "false"}
       data-awaiting={waitingForHelp ? "true" : "false"}
+      data-animate={animated ? "true" : "false"}
       aria-disabled={emptySeat ? "true" : undefined}
       onClick={() => {
         if (emptySeat) return;
@@ -708,6 +713,11 @@ export function CollabBoard({
     }
     workingIds.current = new Set(view.agents.filter((agent) => agent.status === "working").map((agent) => agent.id));
   }, [view.agents]);
+  /**
+   * 动效预算：只有最近 3 秒动过、且排在前 2 的节点才播循环动画。
+   * 关掉动画时状态依旧靠颜色与角标表达（见补丁层的退让规则）。
+   */
+  const animatedIds = useMemo(() => new Set(animatedAgentIds(view.agents, now)), [view.agents, now]);
   /** 准入条件 → 卡在谁身上：没通过的那几条因此点得开。 */
   const gateTargets = useMemo(() => gateTargetsOf(view.agents, view.gate), [view.agents, view.gate]);
   /**
@@ -745,6 +755,8 @@ export function CollabBoard({
         data-flow={flowOf(agent, now) ?? "none"}
         /* 有交接去向的人常亮一条线：一次性光点划过之后，链路的形状仍留在板上。 */
         data-link={nextOf(agent.id) ? "true" : "false"}
+        /* 申请上报：反向一小段琥珀回流（单次，不循环 —— 申请是事件不是状态）。 */
+        data-request={awaiting?.has(agent.id) ? "true" : "false"}
         data-node={agent.id}
         tabIndex={-1}
         ref={(el) => {
@@ -772,6 +784,7 @@ export function CollabBoard({
         )}
         {/* 交接方向：一条沿导轨持续流动的短线（只有真的有去向才跑）。 */}
         {nextOf(agent.id) ? <span className="link-flow" aria-hidden="true" /> : null}
+        {awaiting?.has(agent.id) ? <span className="ask-flow" aria-hidden="true" /> : null}
         <NodeCard
           agent={agent}
           tasks={tasks}
@@ -785,6 +798,7 @@ export function CollabBoard({
           pulse={pulseByAgent[agent.id] ?? null}
           recent={toolsByAgent[agent.id] ?? null}
           awaiting={awaiting}
+          animated={animatedIds.has(agent.id)}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}

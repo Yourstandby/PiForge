@@ -1490,6 +1490,32 @@ export function buildView(input: CollabViewInput): CollabView {
 export const FLOW_WINDOW_MS = 1_500;
 
 /**
+ * 「刚动过」的窗口：动效只在这个窗口里播，过期自动降级为静态。
+ *
+ * 为什么不给每个节点各开一个定时器：满屏循环动画等于没有重点，人第一眼会
+ * 放弃读这块板。热态由数据本身（lastActiveAt）判定，视图重算就能得出。
+ */
+export const HOT_WINDOW_MS = 3_000;
+
+/**
+ * 这一帧该有动效的节点：最近 3 秒内动过，按新到旧取前 limit 个。
+ *
+ * limit 是「动效预算」：同时只允许这么多个在循环，其余一律静态 ——
+ * 但状态本身（琥珀点、等人手角标、工具芯片）不受影响，关掉动画仍然可读。
+ */
+export function animatedAgentIds(
+  agents: readonly CollabAgent[],
+  now: number,
+  limit = 2,
+): string[] {
+  return agents
+    .filter((agent) => agent.state === "active" && agent.lastActiveAt > 0 && now - agent.lastActiveAt <= HOT_WINDOW_MS)
+    .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+    .slice(0, limit)
+    .map((agent) => agent.id);
+}
+
+/**
  * 这条线上该不该跑一颗传送点，以及往哪个方向跑。
  *
  * 派活 = 主 Agent 往下发（绿），收工 = 子 Agent 往回交（蓝）。判据只用视图里

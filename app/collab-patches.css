@@ -1658,6 +1658,52 @@
 .pf-collab.pf-collab .node[data-awaiting="true"] .node-dot { background: #B45309 !important; }
 .pf-collab.pf-collab .node[data-awaiting="true"] .node-status { color: #8A4008 !important; }
 
+/* 等人手的慢脉冲：2.4s、只改 opacity，且只在「热态预算」内播（data-animate）。
+   预算外仍是琥珀静态点 —— 关掉动画照样看得出他在等。 */
+.pf-collab.pf-collab .node[data-awaiting="true"][data-animate="true"] .node-dot {
+  animation: collab-ask-pulse 2.4s ease-in-out infinite;
+}
+@keyframes collab-ask-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+
+/* 申请上报：反向一小段琥珀回流，单次播完即止（事件，不是状态）。 */
+.pf-collab.pf-collab .slot[data-request="true"] .ask-flow {
+  position: absolute; left: -26px; top: calc(50% - 1px);
+  width: 6px; height: 2px; border-radius: 1px;
+  background: #B45309; opacity: 0;
+}
+.pf-collab.pf-collab .slot[data-request="true"][data-animate="true"] .ask-flow {
+  animation: collab-ask-flow 1.2s ease-out 1;
+}
+@keyframes collab-ask-flow {
+  0% { transform: translateX(30px); opacity: 0; }
+  30% { opacity: .9; }
+  100% { transform: translateX(0); opacity: 0; }
+}
+
+/* 角标出现：120ms 淡入 + 1px 上浮，不弹跳。 */
+.pf-collab.pf-collab .node-chip { animation: collab-chip-in .12s ease-out; }
+@keyframes collab-chip-in {
+  from { opacity: 0; transform: translateY(1px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 退让：关动效或系统要求减少动态时，把「动」换成「色 + 静态标记」。 */
+.pf-collab.pf-collab .app[data-motion="off"] .node[data-awaiting="true"] .node-dot,
+.pf-collab.pf-collab .app[data-motion="off"] .ask-flow,
+.pf-collab.pf-collab .app[data-motion="off"] .node-chip { animation: none; }
+.pf-collab.pf-collab .app[data-motion="off"] .slot[data-request="true"] .ask-flow {
+  opacity: .6; transform: translateX(12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .node[data-awaiting="true"] .node-dot,
+  .pf-collab.pf-collab .ask-flow,
+  .pf-collab.pf-collab .node-chip { animation: none; }
+  .pf-collab.pf-collab .slot[data-request="true"] .ask-flow { opacity: .6; transform: translateX(12px); }
+}
+
 /* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
 .pf-collab.pf-collab .node-ask { display: flex; gap: 6px; margin: 4px 0 0 54px; }
 
