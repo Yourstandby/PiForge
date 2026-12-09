@@ -1615,6 +1615,11 @@
 .pf-collab.pf-collab .node-chip[data-tone="resident"] { color: #1F6B3A; background: #E8F5EC; }
 .pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
 
+/* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
+.pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }
+/* 最近一次工具调用：比任务文本弱一级，跟着状态色走。 */
+.pf-collab.pf-collab .node-pulse { color: var(--ink-2); }
+
 /* ③ 板头：主信息与副信息分两行，各自只有一句话。 */
 .pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
 .pf-collab.pf-collab .board-meta {

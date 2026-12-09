@@ -58,6 +58,8 @@ type NodeCardProps = {
   recalls?: number;
   /** 交接去向：设计稿 hop 里的 “→ QA · impl 09:36”。 */
   next?: { name: string; label?: string } | null;
+  /** 这位最近一次工具调用：Director 卡靠它「动起来」，而不是只写一句 Working。 */
+  pulse?: { text: string; at: number } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -83,12 +85,15 @@ const NodeCard = memo(function NodeCard({
   recalls = 0,
   next = null,
   parallel = 0,
+  pulse = null,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDir = agent.seat === "parent";
   const archived = agent.state === "archived";
+  /* 空位席位不是 Agent：点开只会弹一个永远空的抽屉，所以不给点。 */
+  const emptySeat = Boolean(agent.placeholder);
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   /**
@@ -155,7 +160,12 @@ const NodeCard = memo(function NodeCard({
          光束据此「收束」淡出，而不是被直接掐掉（掐掉读作被打断，淡出读作做完了）。 */
       data-settled={agent.endedAt !== null && agent.status === "idle" ? "true" : "false"}
       data-node={agent.id}
-      onClick={() => onSelect(agent.id)}
+      data-empty={emptySeat ? "true" : "false"}
+      aria-disabled={emptySeat ? "true" : undefined}
+      onClick={() => {
+        if (emptySeat) return;
+        onSelect(agent.id);
+      }}
       onMouseEnter={() => onHover(agent.id)}
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(agent.id)}
@@ -222,6 +232,13 @@ const NodeCard = memo(function NodeCard({
         </span>
         {(agent.error || (showTask && !agent.placeholder)) && (
           <span className="node-log">{agent.error ?? agent.task}</span>
+        )}
+        {/* 最近一次工具调用：这是「联动」里最该看见的一层 —— 谁此刻在跑什么。
+            Director 没有 task 文本，原来的卡上只有一句 Working，看不出动没动。 */}
+        {pulse && (
+          <span className="node-log node-pulse">
+            刚跑 · {pulse.text} · {formatDuration(Math.max(0, now - pulse.at))} 前
+          </span>
         )}
       </span>
       {/* 进度只在「真的在推进 / 卡住 / 总监位」时才画：idle 的空进度条是纯装饰，
@@ -608,6 +625,21 @@ export function CollabBoard({
   }, [view.handoffs, view.byId]);
   const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
 
+  /**
+   * 每个人最近一次工具调用。
+   *
+   * 左栏在滚字的时候右栏却一动不动，是这个面板最常见的「像卡住了」——
+   * 联动不能只挂子 Agent 的树：Director 自己的工具行也该在这张卡上走。
+   */
+  const pulseByAgent = useMemo(() => {
+    const out: Record<string, { text: string; at: number }> = {};
+    for (const item of view.stream) {
+      if (item.kind !== "tool") continue;
+      out[item.authorId] = { text: item.text, at: item.at };
+    }
+    return out;
+  }, [view.stream]);
+
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);
     return (
@@ -638,6 +670,7 @@ export function CollabBoard({
           now={now}
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
+          pulse={pulseByAgent[agent.id] ?? null}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
@@ -668,7 +701,13 @@ export function CollabBoard({
           </p>
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
-            {boardSignals.length === 0 ? "没有待处理的事" : boardSignals.join("，")}
+            {boardSignals.length === 0
+              ? view.counts.total === 0
+                ? /* 一个子 Agent 都没有时，整棵树本来就不会有连线/传送点 —— 
+                     不说一句，板子读起来像「加载完了但坏了」。 */
+                  "还没有派活：右上「招募」加一个席位，或在左栏输入框直接写任务"
+                : "没有待处理的事"
+              : boardSignals.join("，")}
             {over && <b className="board-flag">超阈值</b>}
           </p>
         </div>

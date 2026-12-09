@@ -46,6 +46,33 @@ test("点数分开：占位席位不再冒充在跑的 Agent", () => {
 
 const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
 
+test("空位席位点不开空抽屉；Director 卡跟着工具行动", () => {
+  const board = read("components/collab/CollabBoard.tsx");
+  assert.ok(board.includes("const emptySeat = Boolean(agent.placeholder);"), "空位要单独判定");
+  assert.ok(
+    board.includes("if (emptySeat) return;"),
+    "点空位不能 onSelect：抽屉里按 authorId 取流水，空位永远取不到东西",
+  );
+  assert.ok(board.includes('data-empty={emptySeat ? "true" : "false"}'), "空位要有可样式化的标记");
+  /* 联动最该看见的一层：谁此刻在跑什么。之前 Director 卡只有一句 Working。 */
+  assert.ok(board.includes("const pulseByAgent = useMemo("), "最近一次工具调用要按 agent 汇总");
+  assert.ok(board.includes("pulse={pulseByAgent[agent.id] ?? null}"), "要传进节点卡");
+  assert.ok(board.includes("刚跑 · {pulse.text}"), "节点卡要把这行画出来");
+  const css = read("app/collab-patches.css");
+  assert.ok(
+    css.includes('.pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }'),
+    "空位光标要能看出来不可点",
+  );
+});
+
+test("零子 Agent 时板子自己解释一句，而不是看起来坏了", () => {
+  const board = read("components/collab/CollabBoard.tsx");
+  assert.ok(
+    board.includes("还没有派活：右上「招募」加一个席位，或在左栏输入框直接写任务"),
+    "没有子 Agent 时整棵树必然没有连线/传送点，必须有一句人话解释",
+  );
+});
+
 test("身份角标有颜色、回收池也分得清常驻与临时", () => {
   const css = read("app/collab-patches.css");
   /* 设计稿没有这两个选择器，属于纯新增；但补丁层必须提权到 .pf-collab.pf-collab。 */
