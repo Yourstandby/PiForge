@@ -4,6 +4,7 @@ import path from "path";
 import v8 from "node:v8";
 import { randomBytes } from "crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { commitLogWrite, createLogRotationState, reserveLogSpace } from "./log-rotate";
 import { spawn, spawnSync } from "child_process";
 import net from "net";
 import { createTray } from "./tray";
@@ -315,13 +316,20 @@ function getLogFilePath(): string {
   return logFilePath;
 }
 
+/**
+ * 日志字节账本：`main.log` 以前是纯 append、永不清，实测 193MB。
+ * 轮转规则见 electron/log-rotate.ts（8MB 切一次，保两份归档）。
+ */
+const logRotation = createLogRotationState();
+
 function writeLog(level: ElectronLogLevel, message: string, detail?: unknown) {
   try {
-    appendFileSync(
-      getLogFilePath(),
-      formatElectronLogLine({ level, source: "electron-main", scope: deriveScope(message), message, detail }),
-      "utf8",
-    );
+    const target = getLogFilePath();
+    const line = formatElectronLogLine({ level, source: "electron-main", scope: deriveScope(message), message, detail });
+    const bytes = Buffer.byteLength(line, "utf8");
+    reserveLogSpace(logRotation, target, bytes);
+    appendFileSync(target, line, "utf8");
+    commitLogWrite(logRotation, bytes);
   } catch {
     // Avoid failing app startup because diagnostics cannot be written.
   }
