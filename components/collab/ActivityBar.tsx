@@ -249,8 +249,15 @@ export function ActivityBar({
   const { t } = useI18n();
   /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
   const pendingHandoff = agents.length === 0 ? handoff ?? null : null;
-  /* 阶段条优先于「已交给」：前者信息更全，两句一起出现会互相打架。 */
-  const strip = progress ?? null;
+  /**
+   * 收工后阶段条要退场。
+   *
+   * 原来只要 progress 非 null 就画阶段条，于是这一轮早就答完、没人跑、锚点也被清了，
+   * 输入框上沿仍挂着「读板拆解 0s」——一段永远停在起点的进度，看着像还在派、还没开始。
+   * phase === "settled" 且没有席位在跑时它没有任何信息量：跑完了就不该再有进度条。
+   */
+  const strip =
+    progress && !(progress.phase === "settled" && agents.length === 0) ? progress : null;
   if (!pendingHandoff && !strip && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
