@@ -1826,6 +1826,8 @@
    盒子只有角标大小，图形靠 --pf-flower-scale 缩到 sizepx（默认 14px，约等于源的 0.24）。 */
 .pf-collab.pf-collab .node-av .pf-flower-slot {
   position: absolute; right: -4px; bottom: -4px;
+  /* 压在立绘之上：AgentAvatar 的 img 是 z-index:10，槽位不抬起来就会被立绘盖住。 */
+  z-index: 11;
 }
 .pf-collab.pf-collab .pf-flower {
   display: inline-block; width: 16px; height: 16px;

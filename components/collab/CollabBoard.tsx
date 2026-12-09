@@ -198,7 +198,7 @@ const NodeCard = memo(function NodeCard({
       >
         <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={isDir ? 40 : 36} dim={archived} />
         {showFlower ? (
-          <FlowerLoader size={14} />
+          <FlowerLoader size={10} />
         ) : (
           <i className="node-dot" style={{ background: STATUS_COLOR[agent.status] }} aria-hidden="true" />
         )}

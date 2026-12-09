@@ -16,7 +16,7 @@
  */
 import type { CSSProperties } from "react";
 
-export function FlowerLoader({ size = 14 }: { size?: number }) {
+export function FlowerLoader({ size = 10 }: { size?: number }) {
   /** 58 = 源图形缩放 1 时的视觉总宽，改这里等于改“角标多大”。 */
   const scale = Number((size / 58).toFixed(3));
   return (
