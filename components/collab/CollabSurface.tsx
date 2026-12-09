@@ -256,14 +256,14 @@ function SurfaceLive({
           }
           setLaneFollowNotice(
             result.reason === "busy"
-              ? "泳道仍停在单 Agent：主 Agent 一直在跑，等这一轮结束按一下「协作」"
-              : "泳道没能切到协作：" + (result.reason ?? "未知原因"),
+              ? "模式仍停在单 Agent：主 Agent 一直在跑，等这一轮结束按一下「协作」"
+              : "模式没能切到协作：" + (result.reason ?? "未知原因"),
           );
         })
         .catch((cause: unknown) => {
           if (!cancelled) {
             setLaneFollowNotice(
-              "泳道没能切到协作：" + (cause instanceof Error ? cause.message : String(cause)),
+              "模式没能切到协作：" + (cause instanceof Error ? cause.message : String(cause)),
             );
           }
         });
