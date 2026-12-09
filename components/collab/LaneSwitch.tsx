@@ -1,0 +1,70 @@
+"use client";
+
+import { useState } from "react";
+import { sendCollabLane } from "@/lib/collab/dispatch";
+
+/**
+ * 泳道切换入口。
+ *
+ * 面板不自己判断能不能切：闸门（streaming / 脏工作区）在 Host 侧，这里只把
+ * 结论显示出来。被拦时把原因与文件数写在按钮下方，而不是静默回弹 ——
+ * 「点了没反应」是这条路径上最糟的反馈。
+ */
+export function LaneSwitch(props: {
+  sessionId: string | null;
+  labels: { solo: string; collab: string };
+}) {
+  const [mode, setMode] = useState<"solo" | "collab">("solo");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function switchTo(next: "solo" | "collab") {
+    if (!props.sessionId || busy || next === mode) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await sendCollabLane(props.sessionId, next);
+      if (result.ok) {
+        setMode(result.mode === "collab" ? "collab" : "solo");
+      } else if (result.reason === "busy") {
+        setNotice("主 Agent 正在跑，等这一轮结束再切");
+      } else if (result.reason === "dirty") {
+        const files = result.blockedBy ?? [];
+        setNotice("有未提交改动（" + files.length + " 个文件）：先提交或 stash");
+      } else {
+        setNotice("切换失败：" + (result.reason ?? "未知原因"));
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="relative flex shrink-0 items-center gap-1">
+      {(["collab", "solo"] as const).map((option) => (
+        <button
+          key={option}
+          type="button"
+          disabled={busy}
+          aria-pressed={mode === option}
+          onClick={() => void switchTo(option)}
+          className={
+            "h-5 rounded-[6px] border px-1.5 text-[11px] leading-none transition-colors disabled:opacity-50 " +
+            (mode === option
+              ? "border-[#C7CBF5] bg-[#F7F8FE] text-[#4F46E5]"
+              : "border-[#E1E6EE] text-[#4B5563] hover:bg-[#F2F3F6]")
+          }
+        >
+          {option === "collab" ? props.labels.collab : props.labels.solo}
+        </button>
+      ))}
+      {notice ? (
+        <span className="absolute left-0 top-6 z-10 whitespace-nowrap rounded-[6px] border border-[#F3D9A4] bg-[#FFFBF0] px-2 py-1 text-[10px] text-[#92400E]">
+          {notice}
+        </span>
+      ) : null}
+    </span>
+  );
+}

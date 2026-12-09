@@ -38,6 +38,7 @@ import {
 import { parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
+import { LaneSwitch } from "./LaneSwitch";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
@@ -785,6 +786,10 @@ function SurfaceLive({
             <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
           <LoopIterationBar cwd={cwd} />
+          <LaneSwitch
+            sessionId={sessionId}
+            labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
+          />
           <span className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
