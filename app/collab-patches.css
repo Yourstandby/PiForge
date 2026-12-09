@@ -110,9 +110,9 @@
  */
 
 /* 注：设计稿的 .workspace-root 是 portal 到 body 的窗口根。协作页没有 portal，
-   这条永远不命中，已移除；令牌挂在 .pf-collab 本身，两层树都吃得到。 */
+   这条永远不命中，已移除；令牌挂在 .pf-collab.pf-collab 本身，两层树都吃得到。 */
 
-/* ===== 协作工作台：设计稿 CSS 原文（.pf-collab 前缀作用域）===== */
+/* ===== 协作工作台：设计稿 CSS 原文（.pf-collab.pf-collab 前缀作用域）===== */
 .pf-collab.pf-collab *, .pf-collab.pf-collab *::before, .pf-collab.pf-collab *::after { box-sizing: border-box; }
 .pf-collab.pf-collab html, .pf-collab.pf-collab body, .pf-collab.pf-collab #root { height: 100%; margin: 0; }
 /* 设计稿的根是 body；我们的根是 div.pf-collab，所以这条必须同时命中自身，
@@ -120,10 +120,10 @@
    看起来「像」但字形、字重、行距都不是设计稿那一套。 */
 .pf-collab.pf-collab, .pf-collab.pf-collab body { background: var(--bg); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 /* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
-   只有 .pf-collab 这一层在两条链路里都一定存在。 */
+   只有 .pf-collab.pf-collab 这一层在两条链路里都一定存在。 */
 .pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
 .pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
-/* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab body 那层的字体定义。 */
+/* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab.pf-collab body 那层的字体定义。 */
 /* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
    同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
 .pf-collab.pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 8px 12px; margin: 0 -8px; position: relative; }
@@ -163,7 +163,7 @@
 
 /* 阶段徽标：颜色 = 事实。四种阶段四种色，空转与干活第一眼就分得开。
    只让「工具」和「输出」两种阶段带微动 —— 呼吸灯满屏闪等于没有重点。 */
-.pf-collab .activity-stage {
+.pf-collab.pf-collab .activity-stage {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -176,27 +176,27 @@
   letter-spacing: .2px;
   white-space: nowrap;
 }
-.pf-collab .activity-stage i {
+.pf-collab.pf-collab .activity-stage i {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: currentColor;
 }
-.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
-.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
-.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
-.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
+.pf-collab.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
+.pf-collab.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
+.pf-collab.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+.pf-collab.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
 
 /* 动效预算：只有「工具」有节奏地呼吸（工具是离散事件，节奏说明在推进）；
    「输出」用闪烁标点感；思考/卡住一律静态 —— 静态的思考更让人安心。 */
-.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
-.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
+.pf-collab.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
+.pf-collab.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
 @keyframes pf-stage-beat {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.78); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pf-collab .activity-stage i { animation: none !important; }
+  .pf-collab.pf-collab .activity-stage i { animation: none !important; }
 }
 
 /* 进行中气泡的光标。Host 每 500ms 推一帧，不需要打字机效果 —— 闪烁已经足够
@@ -342,7 +342,7 @@
 }
 
 /* 正文折叠：只切显示高度，全文留在 DOM 里 —— 复制、Ctrl+F、读屏都能拿到未显示的部分。
-   两份 .pf-collab 是补丁文件的既有写法：要压过设计稿的 3 类选择器。 */
+   两份 .pf-collab.pf-collab 是补丁文件的既有写法：要压过设计稿的 3 类选择器。 */
 .pf-collab.pf-collab .msg-text.is-clamped {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -662,7 +662,7 @@
 .pf-collab.pf-collab .rc-reason code { font-size: 11px; }
 
 /* ── 夜晚模式 ──────────────────────────────────────────────────────────────────
-   令牌挂在 .pf-collab 自己身上（见第 43 行那串），globals.css 的
+   令牌挂在 .pf-collab.pf-collab 自己身上（见第 43 行那串），globals.css 的
    :root[data-theme="dark"] 只覆盖 window 令牌，管不到这里 —— 所以切夜晚模式时
    协作页一直是全白。这一层把同一组变量按 Frost Night 的色相重挂一遍。
 
