@@ -27,6 +27,7 @@ import {
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
 import { AgentAvatar } from "./AgentAvatar";
+import { FlowerLoader } from "./FlowerLoader";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
   working: "collab.status.working",
@@ -92,6 +93,8 @@ const NodeCard = memo(function NodeCard({
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDir = agent.seat === "parent";
   const archived = agent.state === "archived";
+  /* 主 Agent 在跑时，头像位换成花朵加载器；其余状态仍是立绘。 */
+  const showFlower = isDir && agent.status === "working";
   /* 空位席位不是 Agent：点开只会弹一个永远空的抽屉，所以不给点。 */
   const emptySeat = Boolean(agent.placeholder);
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
@@ -193,7 +196,11 @@ const NodeCard = memo(function NodeCard({
           onZoom?.(agent.id);
         }}
       >
-        <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={isDir ? 40 : 36} dim={archived} />
+        {showFlower ? (
+          <FlowerLoader size={40} />
+        ) : (
+          <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={isDir ? 40 : 36} dim={archived} />
+        )}
         <i className="node-dot" style={{ background: STATUS_COLOR[agent.status] }} aria-hidden="true" />
       </span>
       <span className="node-text">
