@@ -9,6 +9,7 @@
  */
 import type { SessionActivityView } from "../contract/domains/session-activity.ts";
 import type { SubagentThoughtView, SubagentToolCallView } from "../contract/domains/subagents.ts";
+import { usageOf } from "./subagents.ts";
 
 const MAX_TOOL_CALLS = 24;
 const MAX_THOUGHTS = 5;
@@ -156,8 +157,22 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
     if (typed.type === "message_end") {
       entry.turn += 1;
       const thinking = thinkingOf(typed.message);
-      if (thinking) {
-        entry.thoughts.push({ at: now, turn: entry.turn, thinking });
+      /**
+       * 用量必须跟着思考一起留下。
+       *
+       * 原来这里只存了 { at, turn, thinking }：主 Agent 这一轮的 tokens 与花费
+       * 从来没有离开 Host，于是面板上的用量条永远只算得到子 Agent —— 一场没有
+       * 子 Agent 的协作就一条账都显示不出来（人看到的就是「计费界面不见了」）。
+       * 复用 usageOf 而不是在这里再解析一次：两条链路对 usage 的理解必须一致。
+       */
+      const usage = usageOf(typed.message);
+      if (thinking || usage) {
+        entry.thoughts.push({
+          at: now,
+          turn: entry.turn,
+          thinking: thinking ?? "",
+          ...(usage ? { usage } : {}),
+        });
         if (entry.thoughts.length > MAX_THOUGHTS) entry.thoughts.splice(0, entry.thoughts.length - MAX_THOUGHTS);
       }
       /* 这一轮还在跑（message_end 后面通常还有工具），状态由工具事件改。 */

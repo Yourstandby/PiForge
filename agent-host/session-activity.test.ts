@@ -61,3 +61,31 @@ test("有界：工具只留最近 24 条，会话销毁后不留幽灵", () => {
   forgetSessionActivity("s1");
   assert.deepEqual(getSessionActivity(), []);
 });
+
+test("主 Agent 的用量随思考一起留下（否则面板上的计费永远是空的）", () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", {
+    type: "message_end",
+    message: {
+      content: [{ type: "thinking", thinking: "先读代码" }],
+      usage: { input: 1200, cacheRead: 300, output: 80, cost: { total: 0.042 } },
+    },
+  });
+  const thought = getSessionActivity()[0]!.thoughts[0]!;
+  assert.ok(thought.usage, "主 Agent 这一轮的 usage 没有被记下来");
+  assert.equal(thought.usage!.input, 1200);
+  assert.equal(thought.usage!.cacheRead, 300);
+  assert.equal(thought.usage!.output, 80);
+  assert.ok(Math.abs((thought.usage!.cost ?? 0) - 0.042) < 1e-9);
+});
+
+test("没有思考文本但有用量时也要留一条（纯工具轮次同样花钱）", () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", {
+    type: "message_end",
+    message: { content: [], usage: { input: 500, cacheRead: 0, output: 20, cost: { total: 0.01 } } },
+  });
+  const thoughts = getSessionActivity()[0]!.thoughts;
+  assert.equal(thoughts.length, 1, "有账就该留痕，不能因为没正文就整条丢掉");
+  assert.equal(thoughts[0]!.usage!.input, 500);
+});
