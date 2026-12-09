@@ -289,7 +289,16 @@ function broadcastIntervalFor(topic: GlobalTopic): number {
   return BROADCAST_INTERVAL_BY_TOPIC[topic] ?? BROADCAST_INTERVAL_MS;
 }
 
-const GLOBAL_TOPICS: readonly GlobalTopic[] = ["processes", "terminal", "subagents", "fleet"];
+/**
+ * 可订阅主题白名单：**从 contract 的主题表派生**，不再手写。
+ *
+ * 手写的那版漏了 agents（和 fabric）：contract/events.ts 的 GlobalTopic 有它、
+ * 广播也有它、客户端的 live-store 也在等它，唯独这里把它判成
+ * "Unknown topic: agents" → E_INVALID_PARAMS → 前端 EventSource 每 5s 重连一次、
+ * 一帧都收不到。表现就是面板上「计费永远是空的 / 主 Agent 没有工具行」，
+ * 而所有单测与 visual 夹具都绿 —— 它们都不经过 host.subscribe。
+ */
+const GLOBAL_TOPICS: readonly GlobalTopic[] = Object.keys(GLOBAL_TOPIC_EVENT) as GlobalTopic[];
 
 function tokensMatch(actual: string, expected: string): boolean {
   const actualBytes = Buffer.from(actual, "utf8");
@@ -861,7 +870,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
     if (topic === "agents") {
-      sendEvent(subscription, topic, { sessions: [...getRpcSessionRegistry().keys()] });
+      /* 快照必须与广播同形：少一个 activity，刚打开的面板就要等到下一次
+         start/stop 才知道主 Agent 在干什么（也就是永远不知道）。 */
+      sendEvent(subscription, topic, {
+        sessions: [...getRpcSessionRegistry().keys()],
+        activity: getSessionActivity(),
+      });
       return;
     }
     sendEvent(subscription, topic, { blocks: listTerminalBlocks() });

@@ -47,9 +47,20 @@ export async function GET(req: Request) {
 
       try {
         subscription = await client.subscribe("agents", (payload) => {
-          encode({ type: "agents", sessions: payload.sessions });
+          /* activity 必须原样转发：主 Agent 的工具行、思考与用量（计费条）全在它里面。
+             以前这里只透传 sessions，于是 Host 就算把 activity 算好了，
+             浏览器侧也永远拿不到，计费面板一路空白。 */
+          encode({
+            type: "agents",
+            sessions: payload.sessions,
+            ...(payload.activity ? { activity: payload.activity } : {}),
+          });
         });
       } catch (error) {
+        /* 以前这里静默 cleanup：订阅被 Host 拒掉（例如主题不在白名单）时，
+           客户端只看到一条 200 的空流 + 每 5s 一次重连，日志里一个字都没有，
+           排查成本全落在人身上。 */
+        console.error("[agents/events] 订阅 agents 主题失败：", error);
         cleanup();
         return;
       }
