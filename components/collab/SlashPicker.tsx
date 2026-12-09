@@ -31,8 +31,11 @@ export function SlashPicker({
   onPick: (item: SlashCommandItem) => void;
 }) {
   const { t } = useI18n();
-  /* 最多摊 8 条：再长就不是「挑一个」而是「翻目录」了。 */
-  const list = useMemo(() => items.slice(0, 8), [items]);
+  /*
+   * 不再只摊 8 条：技能一多，排在后面的会被静默藏掉（人以为「没有这个技能」）。
+   * 这里给全部候选，浮层自己限高 + 滚动；查询本身就是最好的过滤。
+   */
+  const list = useMemo(() => items, [items]);
   if (list.length === 0) return null;
   const active = Math.min(Math.max(activeIndex, 0), list.length - 1);
 
@@ -56,7 +59,8 @@ export function SlashPicker({
         >
           <span className="slash-label">{item.label}</span>
           <span className="slash-desc">{item.description}</span>
-          <span className="slash-kind">{t(KIND_KEY[item.kind] as never)}</span>
+          {item.manualOnly && <span className="slash-kind" data-manual="true">{t("collab.slash.manualOnly")}</span>}
+        <span className="slash-kind">{t(KIND_KEY[item.kind] as never)}</span>
         </li>
       ))}
     </ul>
