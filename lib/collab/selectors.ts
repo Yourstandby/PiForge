@@ -24,6 +24,21 @@ export function latestToolByAgent(
   return out;
 }
 
+/** 每人最近几条工具调用（新的在后）：右栏卡片要把「这一轮在跑什么」铺开，不是只报一条。 */
+export function recentToolsByAgent(
+  stream: readonly CollabStreamItem[],
+  limit = 3,
+): Record<string, Array<{ text: string; tone: string }>> {
+  const out: Record<string, Array<{ text: string; tone: string }>> = {};
+  for (const item of stream) {
+    if (item.kind !== "tool") continue;
+    const list = (out[item.authorId] ??= []);
+    list.push({ text: item.text, tone: item.tone });
+    if (list.length > limit) list.shift();
+  }
+  return out;
+}
+
 /** 交接去向查表：解析不到目标的人不进来（半截交接不该在卡上留个空箭头）。 */
 export function nextByAgentOf(
   handoffs: readonly CollabHandoff[],

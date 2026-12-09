@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { latestToolByAgent, nextByAgentOf, roleTextOf } from "./selectors.ts";
+import { latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "./selectors.ts";
 import type { CollabAgent, CollabHandoff, CollabStreamItem } from "./model.ts";
 
 const tool = (authorId: string, text: string, at: number): CollabStreamItem =>
@@ -27,6 +27,23 @@ test("最近一次工具调用：每人取最后一条，非工具条目不算",
   assert.equal(pulse["session:s"]?.at, 3);
   assert.equal(pulse["sub:1"]?.text, "bash");
   assert.equal(Object.keys(pulse).length, 2, "没有工具调用的作者不出现");
+});
+
+test("最近几条工具：按人分组、保留新的几条、带上成/败语气", () => {
+  const withTone = (authorId: string, text: string, at: number, tone: string) =>
+    ({ kind: "tool", authorId, text, at, tone, id: authorId + at }) as unknown as CollabStreamItem;
+  const map = recentToolsByAgent([
+    withTone("session:s", "read", 1, "ok"),
+    withTone("session:s", "edit", 2, "ok"),
+    withTone("session:s", "bash", 3, "fail"),
+    withTone("session:s", "grep", 4, "info"),
+    note("session:s", 5),
+  ]);
+  /* 只留最近 limit 条（默认 3），丢掉更早的 read。 */
+  assert.deepEqual(map["session:s"]?.map((tool) => tool.text), ["edit", "bash", "grep"]);
+  assert.equal(map["session:s"]?.[1]?.tone, "fail", "失败的那次要能染红");
+  assert.equal(Object.keys(map).length, 1);
+  assert.equal(recentToolsByAgent([], 3)["session:s"], undefined);
 });
 
 test("交接去向：解析不到目标的人不进来（不留空箭头）", () => {
@@ -61,4 +78,19 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
     false,
     "组件里不该再留一份自己的汇总逻辑",
   );
+
+  /* 左右互定位：点右边的人，左边要滚过去；反之亦然。 */
+  const thread = readFileSync(join(process.cwd(), "components/collab/TaskThread.tsx"), "utf8");
+  assert.ok(
+    thread.includes(`host.querySelectorAll<HTMLElement>('[data-agent="'`),
+    "右栏选中后左栏要滚到那个人的最后一条",
+  );
+  assert.ok(
+    board.includes(`host.querySelector<HTMLElement>('[data-node="'`),
+    "左栏点名字后右栏要把节点滚进视野",
+  );
+  /* 卡片上要铺开这一轮的工具链路，而不是只有「最近一条」。 */
+  assert.ok(board.includes("recentToolsByAgent(view.stream)"), "最近几条工具走 selectors");
+  assert.ok(board.includes("recent={toolsByAgent[agent.id] ?? null}"), "要传进节点卡");
+  assert.ok(board.includes('className="node-tools"'), "卡片要画这一行");
 });

@@ -910,6 +910,20 @@ export function TaskThread({
     /* css 里那句「短促的提示」得有人收尾：1.6s 后自己撤掉，别留常亮横线。 */
     window.setTimeout(() => card.removeAttribute("data-triage-focus"), 1600);
   }, [scrollRef]);
+  /**
+   * 右栏点节点 → 左栏滚到那个人的最后一条。
+   *
+   * 选中态本来就共享，但只有高亮没有视线跟随：右栏点一下，那一行可能在屏幕外，
+   * 人还是不知道自己选了谁。取最后一个（最新的）而不是第一个。
+   */
+  useEffect(() => {
+    if (!selectedId) return;
+    const host = scrollRef.current;
+    if (!host) return;
+    const rows = host.querySelectorAll<HTMLElement>('[data-agent="' + selectedId.replace(/"/g, '\\"') + '"]');
+    rows[rows.length - 1]?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, scrollRef]);
+
   const allItems = groups.flatMap((group) => group.items);
   /**
    * triage 条里那条「未决提问」只在提问还挂在流上时才算未决：

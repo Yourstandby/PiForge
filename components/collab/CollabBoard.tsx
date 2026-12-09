@@ -9,7 +9,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
-import { latestToolByAgent, nextByAgentOf, roleTextOf } from "@/lib/collab/selectors";
+import { latestToolByAgent, nextByAgentOf, recentToolsByAgent, roleTextOf } from "@/lib/collab/selectors";
 import {
   STATUS_COLOR,
   agentKindOf,
@@ -62,6 +62,8 @@ type NodeCardProps = {
   next?: { name: string; label?: string } | null;
   /** 这位最近一次工具调用：Director 卡靠它「动起来」，而不是只写一句 Working。 */
   pulse?: { text: string; at: number } | null;
+  /** 最近几条工具（新的在后）：卡上铺开这一轮在跑什么，成/败各有颜色。 */
+  recent?: ReadonlyArray<{ text: string; tone: string }> | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
 };
@@ -88,6 +90,7 @@ const NodeCard = memo(function NodeCard({
   next = null,
   parallel = 0,
   pulse = null,
+  recent = null,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -245,6 +248,16 @@ const NodeCard = memo(function NodeCard({
         {pulse && (
           <span className="node-log node-pulse">
             刚跑 · {pulse.text} · {formatDuration(Math.max(0, now - pulse.at))} 前
+          </span>
+        )}
+        {/* 这一轮调过哪几个工具：右栏原来只有「最近一条」，看不出链路的形状。 */}
+        {recent && recent.length > 1 && (
+          <span className="node-tools" aria-label={t("collab.tools.recent", { count: String(recent.length) })}>
+            {recent.map((tool, index) => (
+              <span key={tool.text + index} className="node-tool" data-tone={tool.tone}>
+                {tool.text}
+              </span>
+            ))}
           </span>
         )}
       </span>
@@ -552,6 +565,8 @@ export function CollabBoard({
    */
   const seatCounts = seatKindCounts(view.agents);
   const residentSeats = seatCounts.seat + seatCounts.resident;
+  /** 右栏自己的滚动容器：左栏点了人，要把它滚进视野。 */
+  const boardRef = useRef<HTMLDivElement>(null);
   /**
    * 板面副行：只列真正非零的信号。
    *
@@ -625,6 +640,21 @@ export function CollabBoard({
     () => nextByAgentOf(view.handoffs, view.byId),
     [view.handoffs, view.byId],
   );
+  /** 每个人最近几条工具：卡片上铺开，右栏才看得出「这一轮在跑什么」。 */
+  const toolsByAgent = useMemo(() => recentToolsByAgent(view.stream), [view.stream]);
+  /**
+   * 左栏点名字 → 右栏把那个节点滚进视野。
+   *
+   * 反过来（右栏 → 左栏）在 TaskThread 里做；两处都只看 selectedId，
+   * 谁也不必知道对方在滚动。
+   */
+  useEffect(() => {
+    if (!selectedId) return;
+    const host = boardRef.current;
+    if (!host) return;
+    const node = host.querySelector<HTMLElement>('[data-node="' + selectedId.replace(/"/g, '\\"') + '"]');
+    node?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
   const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
 
   /**
@@ -666,6 +696,7 @@ export function CollabBoard({
           gate={view.gate}
           recalls={recalls[agent.id] ?? 0}
           pulse={pulseByAgent[agent.id] ?? null}
+          recent={toolsByAgent[agent.id] ?? null}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
@@ -722,7 +753,7 @@ export function CollabBoard({
         )}
       </header>
 
-      <div className="board-body">
+      <div className="board-body" ref={boardRef}>
         {recruit}
 
         <div className="flow">
