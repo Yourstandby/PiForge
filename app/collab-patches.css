@@ -184,13 +184,16 @@
 }
 .pf-collab.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
-.pf-collab.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+.pf-collab.pf-collab .activity-stage[data-stage="waiting"] { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
+.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
 .pf-collab.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
 
 /* 动效预算：只有「工具」有节奏地呼吸（工具是离散事件，节奏说明在推进）；
    「输出」用闪烁标点感；思考/卡住一律静态 —— 静态的思考更让人安心。 */
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
 .pf-collab.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
+/* 等待下属：两点错拍呼吸，像「在等回音」——与工具阶段的单点稳跳区分开。 */
+.pf-collab .activity-stage[data-stage="waiting"] i { animation: pf-stage-beat 1.8s ease-in-out infinite; }
 @keyframes pf-stage-beat {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.78); }
@@ -1015,6 +1018,24 @@
 .pf-collab.pf-collab .msg,
 .pf-collab.pf-collab .note {
   animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 1a) 派活到达：新节点从左（主 Agent 那一侧）擦入 + 一次性描边光。
+      这是全流程最该有反馈的一帧 —— 之前新席位是凭空出现的，看不出「刚刚派了活」。
+      只在入场 1.5s 内播（data-fresh），落定后不会重播。 */
+@keyframes pf-recruit-arrive {
+  from { opacity: .35; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-recruit-sweep {
+  from { box-shadow: inset 2px 0 0 0 rgb(79 70 229 / .55), 0 0 0 0 rgb(79 70 229 / .16); }
+  to { box-shadow: inset 2px 0 0 0 rgb(79 70 229 / 0), 0 0 0 6px rgb(79 70 229 / 0); }
+}
+.pf-collab.pf-collab .node[data-fresh="true"] {
+  animation: pf-recruit-arrive 220ms cubic-bezier(0.22, 0.61, 0.36, 1), pf-recruit-sweep 700ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .node[data-fresh="true"] { animation: none; }
 }
 
 /* 1b) 落定：进行中气泡收起、正式条目入位的瞬间，正文闪一下浅蓝再淡出。

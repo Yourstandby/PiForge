@@ -11,6 +11,7 @@ import { useI18n } from "../I18nProvider";
 const STAGE_KEY: Record<AgentStage, TranslationKey> = {
   thinking: "collab.stage.thinking",
   tools: "collab.stage.tools",
+  waiting: "collab.stage.waiting",
   writing: "collab.stage.writing",
   stalled: "collab.stage.stalled",
 };
@@ -94,6 +95,13 @@ export function pickActiveAgents(
           runningTools: Math.max(0, agent.toolTotal - agent.toolDone),
           streaming: agent.seat === "parent" && options.streaming === true,
           quietMs: beat > 0 ? Math.max(0, now - beat) : 0,
+          /* 它派出去、还在跑的下属：有就说明这一位在「等活」，不是「在思考」。 */
+          waitingChildren: agents.filter(
+            (child) =>
+              child.parentId === agent.id &&
+              !child.placeholder &&
+              (child.state === "active" || child.status === "working" || child.status === "thinking"),
+          ).length,
         }),
         action: options.latest?.[agent.id]?.text ?? null,
       };

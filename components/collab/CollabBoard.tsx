@@ -69,6 +69,8 @@ type NodeCardProps = {
   awaiting?: ReadonlySet<string> | null;
   /** 这一帧轮到他播动效（热态窗口内、且在预算之内）。 */
   animated?: boolean;
+  /** 刚被派到活（1.5s 内入场）：播一次「派活到达」的擦入，不是循环动画。 */
+  fresh?: boolean;
   /** 这位的申请被配额拒了：角标换成「配额已满」，不再假装还在等。 */
   denied?: { reason: string | null; detail: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
@@ -100,6 +102,7 @@ const NodeCard = memo(function NodeCard({
   recent = null,
   awaiting = null,
   animated = false,
+  fresh = false,
   denied = null,
 }: NodeCardProps) {
   const { t } = useI18n();
@@ -206,6 +209,7 @@ const NodeCard = memo(function NodeCard({
       data-empty={emptySeat ? "true" : "false"}
       data-awaiting={waitingForHelp ? "true" : "false"}
       data-animate={animated ? "true" : "false"}
+      data-fresh={fresh ? "true" : "false"}
       aria-disabled={emptySeat ? "true" : undefined}
       onClick={() => {
         if (emptySeat) return;
@@ -839,6 +843,7 @@ export function CollabBoard({
           awaiting={awaiting}
           denied={denied?.get(agent.id) ?? null}
           animated={animatedIds.has(agent.id)}
+          fresh={agent.startedAt > 0 && now - agent.startedAt < 1_500}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
