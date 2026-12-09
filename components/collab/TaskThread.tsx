@@ -219,6 +219,31 @@ function Block({
         </div>
       );
     }
+    /**
+     * 思考行（`item.thought`）默认只占一行，点开才看推理原文。
+     *
+     * 之前这里也走下面的单行 <div class="tool">：CSS 里 `.think > .think-head`
+     * 与 `.think-body` 早就写好了，但 JSX 从来没产出过这层结构，
+     * 于是「思考过程」被画成一条普通工具行 —— 推理正文（item.detail）压根没渲染，
+     * 勾着的那一行点上去也毫无反应。
+     */
+    if (item.thought && item.detail) {
+      return (
+        <details className="tool think">
+          <summary className="think-head">
+            <span className="tool-glyph" aria-hidden="true">
+              ▸
+            </span>
+            <span className="tool-name">{item.text}</span>
+            <span className="tool-res" data-ok="true">
+              {TONE_MARK[item.tone]}{" "}
+              {t(item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+            </span>
+          </summary>
+          <div className="think-body">{item.detail}</div>
+        </details>
+      );
+    }
     return (
       <div className="tool">
         <span className="tool-glyph" aria-hidden="true">
