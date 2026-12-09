@@ -21,6 +21,25 @@ import { readFileSync, statSync } from "fs";
 /** 静置多久算「这场已经结束」。 */
 export const SEAL_MS = 30 * 60_000;
 
+/**
+ * 逐轮用量：一条 assistant 记录 = 一轮。
+ *
+ * 为什么要有它：整场合计（tokens/costUsd）没法还原到「哪条消息花了多少」，
+ * 而协作面板的计量是按消息/段印的。日志里的时间戳是唯一能把两者对上的东西 ——
+ * 前端拿段的时间窗去和 rounds 求交，历史消息因此也能显示账。
+ */
+export interface SessionUsageRound {
+  /** 记录时间（ms）；解析不出来为 0，前端会跳过它，不会算错位。 */
+  at: number;
+  tokens: number;
+  costUsd: number;
+  /** 这一轮里发起的工具调用数（重试重复调出去的照数）。 */
+  toolCalls: number;
+}
+
+/** 只留最近这么多轮：面板要的是可见的历史，不是整份审计。 */
+export const MAX_ROUNDS = 400;
+
 export interface SessionUsage {
   sessionId: string;
   /** 有 usage 的 assistant 轮数。 */
@@ -33,6 +52,8 @@ export interface SessionUsage {
   sealed: boolean;
   /** 冻结时刻（未冻结为 0）。 */
   sealedAt: number;
+  /** 逐轮用量（有界，按时间升序）。 */
+  rounds: SessionUsageRound[];
 }
 
 interface Cache {
@@ -105,11 +126,25 @@ export function toolCallsOfRecord(record: unknown): number {
  * 同一轮重试会在日志里留下多条 assistant 记录（各自带自己的 usage），
  * 所以要**累加**而不是取最后一条 —— 那些 token 是真的花掉了。
  */
+/** 记录时间：数字毫秒，或可解析的 ISO 串；解析不出来就是 0（宁缺勿错）。 */
+export function atOfRecord(record: unknown): number {
+  const typed = record as { timestamp?: unknown; at?: unknown; message?: { timestamp?: unknown } };
+  for (const value of [typed?.timestamp, typed?.at, typed?.message?.timestamp]) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+    if (typeof value === "string") {
+      const parsed = Date.parse(value);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return 0;
+}
+
 export function computeUsage(sessionId: string, lines: readonly string[]): SessionUsage {
   let tokens = 0;
   let costUsd = 0;
   let turns = 0;
   let toolCalls = 0;
+  const rounds: SessionUsageRound[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let record: unknown;
@@ -119,14 +154,25 @@ export function computeUsage(sessionId: string, lines: readonly string[]): Sessi
       continue;
     }
     /* 工具次数先算：没上报 usage 的轮次照样可能调过工具（本地模型 / 自建网关）。 */
-    toolCalls += toolCallsOfRecord(record);
+    const calls = toolCallsOfRecord(record);
+    toolCalls += calls;
     const amount = usageOfRecord(record);
     if (!amount) continue;
     tokens += amount.tokens;
     costUsd += amount.costUsd;
     turns += 1;
+    rounds.push({ at: atOfRecord(record), tokens: amount.tokens, costUsd: amount.costUsd, toolCalls: calls });
   }
-  return { sessionId, turns, tokens, costUsd, toolCalls, sealed: false, sealedAt: 0 };
+  return {
+    sessionId,
+    turns,
+    tokens,
+    costUsd,
+    toolCalls,
+    sealed: false,
+    sealedAt: 0,
+    rounds: rounds.length > MAX_ROUNDS ? rounds.slice(-MAX_ROUNDS) : rounds,
+  };
 }
 
 /**

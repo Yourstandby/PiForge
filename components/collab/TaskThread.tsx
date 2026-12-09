@@ -10,7 +10,7 @@
  * DOM 与类名对齐设计稿：stream-head / stream / msg / msg-body / msg-blocks /
  * tool / rcruit / note / code / composer。数据仍来自 lib/collab/model.ts。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   BOARD_MAX_ATTACHMENTS,
   BOARD_SCOPE_NUDGE_REF,
@@ -57,7 +57,8 @@ import { AgentMentionPicker, aliveMentions, filterMentionCandidates, mentionQuer
 import { SlashPicker } from "./SlashPicker";
 import { useSlashMenu } from "@/hooks/useSlashMenu";
 import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
-import { meterByTurn, meterForItems, type SegmentMeter } from "@/lib/collab/usage";
+import { meterByTurn, meterForItems, meterFromRounds, type SegmentMeter, type UsageRound } from "@/lib/collab/usage";
+import { agentsFeed } from "@/lib/collab/live-store";
 import { formatTokenCount } from "@/lib/token-format";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
@@ -92,6 +93,9 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 };
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
+
+/** 空数组常量：useMemo 里写 [] 会让依赖比较每次都认为变了。 */
+const EMPTY_ROUNDS: readonly UsageRound[] = [];
 
 
 
@@ -991,6 +995,25 @@ export function TaskThread({
   /** 与 blocks 对齐：每个块取自己所在段的那一笔，段首那行因此能显示整段的账。 */
   const meters: SegmentMeter[] = segmentItems.map((list) => meterForItems(list));
   /**
+   * 历史账：会话日志里的逐轮用量。
+   *
+   * activity 只活在 Host 内存里 —— 进程重启或会话被回收之后，历史消息的 usage
+   * 就永久是空的，那一页的计量再也不出现（人看到的是「怎么还是不显示」）。
+   * 日志派生的 rounds 是持久的，这里按段时间窗把它补回去，界面上加「≈」标明来源。
+   */
+  const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  const usageRounds: readonly UsageRound[] = useMemo(
+    () => (sessionId ? (agentsFrame?.usage.find((item) => item.sessionId === sessionId)?.rounds ?? EMPTY_ROUNDS) : EMPTY_ROUNDS),
+    [agentsFrame, sessionId],
+  );
+  /**
+   * 每段的起点。段与段之间按「本段第一条 → 下一段第一条」左闭右开切时间：
+   * 同一轮被两段同时认领就是双计费，比不显示更难查。
+   */
+  const segmentFrom: number[] = segmentItems.map((list) =>
+    list.reduce((min, item) => (item.at > 0 && item.at < min ? item.at : min), Number.POSITIVE_INFINITY),
+  );
+  /**
    * 同一份流按「轮」再算一遍：消息头上印的是**这条回复自己那一轮**的账。
    *
    * 按段累加的问题：Director 一段里有十几轮，段首那条消息头就把整段的 token 全背下来
@@ -1151,12 +1174,16 @@ export function TaskThread({
           const rowTurn = item ? (item.thought?.turn ?? item.turn) : undefined;
           const turnMeter =
             typeof rowTurn === "number" ? (turnMeters[authorId + "#" + rowTurn] ?? null) : null;
-          const segmentMeter = leading
-            ? (turnMeter ?? meters[segments[index]!] ?? null)
+          const segmentIndex = segments[index]!;
+          const liveMeter = turnMeter ?? meters[segmentIndex] ?? null;
+          /* 实时上报优先；它空着才用日志轮次按时间窗补（历史消息只有这条路）。 */
+          const liveMeterUseful = liveMeter && (liveMeter.tools > 0 || liveMeter.reported) ? liveMeter : null;
+          const segmentMeter: SegmentMeter | null = leading
+            ? (liveMeterUseful ??
+              meterFromRounds(usageRounds, segmentFrom[segmentIndex] ?? 0, segmentFrom[segmentIndex + 1]))
             : null;
           /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
-          const meterForThisSegment =
-            segmentMeter && (segmentMeter.tools > 0 || segmentMeter.reported) ? segmentMeter : null;
+          const meterForThisSegment = segmentMeter;
           return (
             <article
               key={key}
@@ -1202,6 +1229,12 @@ export function TaskThread({
                       )}
                       {meterForThisSegment.reported && (
                         <>
+                          {/* 「≈」= 这一笔来自会话日志、按时间窗归到这一段，不是该轮的实时回执。 */}
+                          {meterForThisSegment.estimated && (
+                            <span className="mm-part" title={t("collab.meter.estimated")}>
+                              ≈
+                            </span>
+                          )}
                           <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
                           <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
                         </>

@@ -5,8 +5,9 @@
  * 为什么钉住：
  *   1. 两组按钮文案一模一样（协作 / 单 Agent），却不标一行「泳道」，人只会以为
  *      是同一个开关的副本 —— 于是「界面在协作、这里还写着单 Agent」被读成功能没接上；
- *   2. 进协作界面**不**该偷偷切泳道：默认单 Agent 泳道保留 edit/write/bash，人在
- *      协作面板里照样能自己动手。自动切会把写工具裁掉，这是不可接受的默认值；
+ *   2. 进协作界面要**默认跟随**成协作泳道：界面在协作、工具集还是单 Agent 的
+ *      全集，人只会以为开关没接上。跟随失败（主 Agent 在跑）要重试，最终失败必须
+ *      写在按钮下方，不能静默留在单 Agent 泳道；
  *   3. 退出协作界面必须把泳道收回单 Agent，否则界面回到普通聊天、工具集还停在
  *      协作泳道的裁剪结果上，表现就是「单 Agent 界面里 Director 写不了文件」。
  */
@@ -21,6 +22,7 @@ const surface = read("components/collab/CollabSurface.tsx");
 const workbench = read("components/Workbench.tsx");
 
 test("泳道按钮带「泳道」前缀与含义说明，不与视图开关混为一谈", () => {
+  assert.ok(laneSwitch.includes("notice?: string | null"), "自动跟随的结论要从外面传进来");
   assert.ok(laneSwitch.includes("label?: string"), "LaneSwitch 要接受前缀标签");
   assert.ok(laneSwitch.includes("hint?: string"), "LaneSwitch 要接受含义说明");
   assert.ok(
@@ -40,16 +42,30 @@ test("切换被拦时把原因写在按钮下方，不静默回弹", () => {
   assert.ok(laneSwitch.includes("result.blockedBy ?? []"), "dirty 要把阻塞文件数写出来");
 });
 
-test("进入协作界面不自动切泳道：默认保留写工具", () => {
-  const enter = workbench.slice(
-    workbench.indexOf('function handleCollaborationChange'.replace("function ", "const ")),
-  );
-  const body = enter.slice(0, enter.indexOf("[setCollabEnabled]"));
+test("进协作界面默认跟随：把泳道推成协作，busy 要重试、失败要说话", () => {
   assert.ok(
-    !/sendCollabLane\([^)]*"collab"/.test(body),
-    "进协作界面时不得自动把泳道切成 collab —— 那会裁掉 edit/write/bash",
+    surface.includes('sendCollabLane(sessionId, "collab", { allowDirty: true })'),
+    "进协作界面必须自动把泳道切成 collab —— 否则界面协作、工具集还是单 Agent",
   );
-  assert.ok(body.includes("ensureCollabSessionRef.current()"), "进协作界面仍要预留会话");
+  assert.ok(
+    surface.includes('result.reason === "busy" && attempt < 40'),
+    "主 Agent 在跑时要重试，不能一次失败就留在单 Agent 泳道",
+  );
+  assert.ok(
+    surface.includes("setLaneFollowNotice("),
+    "最终失败必须说出来，静默留在单 Agent 泳道等于骗人",
+  );
+  assert.ok(
+    surface.includes("notice={laneFollowNotice}"),
+    "跟随失败的原因要接到泳道按钮下方的提示位上",
+  );
+  const enter = workbench.slice(
+    workbench.indexOf("const handleCollaborationChange"),
+  );
+  assert.ok(
+    enter.slice(0, enter.indexOf("[setCollabEnabled]")).includes("ensureCollabSessionRef.current()"),
+    "进协作界面仍要预留会话（泳道要等会话 id）",
+  );
 });
 
 test("退出协作界面把泳道收回单 Agent，且不因脏工作区卡住", () => {

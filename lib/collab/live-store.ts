@@ -13,7 +13,7 @@
 import type { BoardEntry } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentView } from "@contract/domains/subagents";
-import type { SessionActivityView } from "@contract/domains/session-activity";
+import type { SessionActivityView, SessionUsageView } from "@contract/domains/session-activity";
 
 export interface LiveFeed<T> {
   getSnapshot: () => T | null;
@@ -161,6 +161,11 @@ export interface AgentsFrame {
   sessions: string[];
   /** 主 Agent 的活动快照：老 Host 不推，缺省当空数组。 */
   activity: SessionActivityView[];
+  /**
+   * 整场/逐轮用量（从会话日志派生，重启后仍在）。
+   * activity 只活在内存里，进程一重启历史消息的账就没了 —— 这份才是历史的来源。
+   */
+  usage: SessionUsageView[];
 }
 
 /** 快照端点只给 sessions，activity 缺省保留上一帧（见 createLiveFeed 的 merge）。 */
@@ -168,17 +173,23 @@ async function loadAgentsFrame(): Promise<AgentsFrame | null> {
   const data = await getJson("/api/agents");
   const sessions = listOf<string>(data, "sessions");
   if (!sessions) return null;
-  return { sessions, activity: [] };
+  return { sessions, activity: [], usage: [] };
 }
 
 export const agentsFeed = createLiveFeed<AgentsFrame>(
   "/api/agents/events",
   (value) => {
-    const data = value as { type?: string; sessions?: string[]; activity?: SessionActivityView[] } | null;
+    const data = value as {
+      type?: string;
+      sessions?: string[];
+      activity?: SessionActivityView[];
+      usage?: SessionUsageView[];
+    } | null;
     if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
     return {
       sessions: data.sessions,
       activity: Array.isArray(data.activity) ? data.activity : [],
+      usage: Array.isArray(data.usage) ? data.usage : [],
     };
   },
   loadAgentsFrame,
@@ -189,6 +200,7 @@ export const agentsFeed = createLiveFeed<AgentsFrame>(
   (previous, next) => ({
     sessions: next.sessions,
     activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
   }),
 );
 

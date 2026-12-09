@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
+  atOfRecord,
   computeUsage,
   readSessionUsage,
   resetSessionUsageForTest,
@@ -105,6 +106,28 @@ test("没有 usage 的轮次里调的工具也一起算进整场", () => {
   assert.equal(usage.toolCalls, 1, "零用量会话里调过工具，也得留下痕迹");
   assert.equal(usage.turns, 1, "turns 仍只数有 usage 的轮次");
   assert.equal(usage.tokens, 10);
+});
+
+test("逐轮用量：每轮带上时间戳，前端才能按时间窗把账归到某一段消息", () => {
+  const round = (at: number, input: number, cost: number) =>
+    JSON.stringify({
+      type: "message",
+      timestamp: at,
+      message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }], usage: { input, output: 0, cost: { total: cost } } },
+    });
+  const usage = computeUsage("s1", [round(1_000, 100, 0.01), round(2_000, 300, 0.02)]);
+  assert.equal(usage.rounds.length, 2);
+  assert.deepEqual(usage.rounds.map((item) => item.at), [1_000, 2_000]);
+  assert.equal(usage.rounds[1]!.tokens, 300);
+  assert.ok(Math.abs(usage.rounds[1]!.costUsd - 0.02) < 1e-9);
+  assert.equal(usage.rounds[0]!.toolCalls, 1, "工具次数要跟着它那一轮走");
+  assert.equal(usage.tokens, 400, "整场合计没变");
+});
+
+test("时间戳解析不出就记 0：宁缺勿错，别把账算到别人头上", () => {
+  assert.equal(atOfRecord({ type: "message", message: { role: "assistant" } }), 0);
+  assert.equal(atOfRecord({ timestamp: 1_700_000_000_000 }), 1_700_000_000_000);
+  assert.equal(atOfRecord({ timestamp: "2026-12-09T06:51:00.000Z" }), Date.parse("2026-12-09T06:51:00.000Z"));
 });
 
 test("文件不存在时返回 null，不抛", () => {

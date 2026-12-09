@@ -23,10 +23,22 @@ export function LaneSwitch(props: {
   label?: string;
   /** 悬浮说明：说清两条泳道各自意味着什么，尤其「单 Agent 泳道还留着写工具」。 */
   hint?: string;
+  /**
+   * 外部给的提示（进协作界面自动跟随时没切成）。
+   *
+   * 自动跟随失败必须说出来：人以为「进协作就是协作」，实际还停在单 Agent 泳道，
+   * 不写一行字就等于静默回因为按钮显示的是真实的黑板状态。
+   */
+  notice?: string | null;
 }) {
   const [mode, setMode] = useState<"solo" | "collab">(props.initialMode);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(props.notice ?? null);
+
+  /* 自动跟随的结论由外面算，这里只负责显示；人能自己切之后以人点的为准。 */
+  useEffect(() => {
+    setNotice(props.notice ?? null);
+  }, [props.notice]);
 
   /* 黑板变了就跟随：另一个标签页或 Host 侧切了模式，这里要跟上。 */
   useEffect(() => {

@@ -36,7 +36,7 @@ import {
   type MotionMode,
 } from "@/lib/collab/avatar-store";
 import { parseSeatAssignment } from "@/lib/collab/assign";
-import { abortSession, humanizeDispatchError, readThinkingLevel, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { LaneSwitch } from "./LaneSwitch";
 import { laneModeOf } from "@/lib/collab/lane";
@@ -199,6 +199,58 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 泳道默认跟随：进协作界面就把会话推到协作泳道。
+   *
+   * 以前这里故意不切，结果「进了协作面板，Director 还揣着 edit/write/bash」——
+   * 界面和工具集对不上，人自然以为开关没接上。现在默认跟随，只切一次（挂载即一次，
+   * 切标签回来会再来一次：协作界面 = 协作泳道，这是这个视图的名字）。
+   *
+   * 三个细节：
+   *   1. allowDirty：工作区脏是常态，而进协作只是**裁**工具，不会多出一条并行改
+   *      文件的泳道 —— 用 dirty 把人挡回去，等于这个默认值从不生效；
+   *   2. busy 会重试：主 Agent 正在跑时切泳道要等这一轮结束，直接失败等于白点；
+   *   3. 最终失败要写在按钮下方（laneFollowNotice），不能静默留在单 Agent 泳道。
+   */
+  const laneFollowed = useRef(false);
+  const [laneFollowNotice, setLaneFollowNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (laneFollowed.current) return;
+    laneFollowed.current = true;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const tick = () => {
+      if (cancelled) return;
+      attempt += 1;
+      void sendCollabLane(sessionId, "collab", { allowDirty: true })
+        .then((result) => {
+          if (cancelled || result.ok) return;
+          /* 主 Agent 在跑：3 秒后再试，最多两分钟。 */
+          if (result.reason === "busy" && attempt < 40) {
+            timer = setTimeout(tick, 3000);
+            return;
+          }
+          setLaneFollowNotice(
+            result.reason === "busy"
+              ? "泳道仍停在单 Agent：主 Agent 一直在跑，等这一轮结束按一下「协作」"
+              : "泳道没能切到协作：" + (result.reason ?? "未知原因"),
+          );
+        })
+        .catch((cause: unknown) => {
+          if (!cancelled) {
+            setLaneFollowNotice(
+              "泳道没能切到协作：" + (cause instanceof Error ? cause.message : String(cause)),
+            );
+          }
+        });
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [sessionId]);
   /**
    * 切标签的记忆：CollabSurface 在 Workbench 里是条件渲染，切走就卸载，
    * useState 全归零 —— 人切一下对话回来，抽屉、筛选、草稿、派活进度全被还原。
@@ -793,6 +845,7 @@ function SurfaceLive({
             labels={{ collab: t("collab.lane.collab"), solo: t("collab.lane.solo") }}
             label={t("collab.lane.label")}
             hint={t("collab.lane.hint")}
+            notice={laneFollowNotice}
           />
           <span className="flex shrink-0 items-center gap-1.5">
             <button

@@ -216,6 +216,50 @@ export interface SegmentMeter {
   tokens: number;
   costUsd: number;
   reported: boolean;
+  /**
+   * 数字来自会话日志而不是实时上报：段的时间窗与日志里的轮次求交得来的。
+   * 面板据此加「≈」—— 不假装这是那一轮的原话回执，它只是同一时间窗里的账。
+   */
+  estimated?: boolean;
+}
+
+/** 日志里的一轮（与 agent-host/session-usage.ts 的 rounds 同形）。 */
+export interface UsageRound {
+  at: number;
+  tokens: number;
+  costUsd: number;
+  toolCalls: number;
+}
+
+/**
+ * 用会话日志的逐轮用量补一段的账。
+ *
+ * 为什么需要：activity 只活在 Host 内存里，进程一重启（或会话收尾被回收），
+ * 历史消息的 usage 就永久为空 —— 表现就是「这一页的计费怎么还是不显示」。
+ * 日志里的 rounds 是持久的，缺的只是「哪一轮属于哪一段」，用时间窗对上：
+ * 从本段第一条到下一段第一条（左闭右开）。
+ *
+ * 返回 null 表示窗口内没有轮次 —— 不造空对象，免得渲染出一个全 0 的「≈ 0」。
+ */
+export function meterFromRounds(
+  rounds: readonly UsageRound[],
+  from: number,
+  to: number = Number.POSITIVE_INFINITY,
+): SegmentMeter | null {
+  let tools = 0;
+  let tokens = 0;
+  let costUsd = 0;
+  let hit = 0;
+  for (const round of rounds) {
+    /* at=0 是解析不出时间戳的记录：宁可不认领，也不要错算到别人头上。 */
+    if (!(round.at > 0) || round.at < from || round.at >= to) continue;
+    hit += 1;
+    tools += Math.max(0, round.toolCalls);
+    tokens += Math.max(0, round.tokens);
+    costUsd += Math.max(0, round.costUsd);
+  }
+  if (hit === 0) return null;
+  return { tools, tokens, costUsd, reported: tokens > 0 || costUsd > 0, estimated: true };
 }
 
 /**

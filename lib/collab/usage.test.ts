@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CollabAgent, CollabStreamItem } from "./model.ts";
-import { aggregateUsage, meterByTurn, meterForItems } from "./usage.ts";
+import { meterFromRounds, aggregateUsage, meterByTurn, meterForItems } from "./usage.ts";
 
 function thought(
   authorId: string,
@@ -129,6 +129,29 @@ function toolItem(authorId: string, turn: number, at: number, thinking?: boolean
     ...(thinking ? { thought: { thinking: "", turn } } : {}),
   };
 }
+
+test("日志轮次补账：按时间窗左闭右开，at=0 的记录不认领", () => {
+  const rounds = [
+    { at: 100, tokens: 10, costUsd: 0.001, toolCalls: 1 },
+    { at: 200, tokens: 20, costUsd: 0.002, toolCalls: 2 },
+    { at: 300, tokens: 40, costUsd: 0.004, toolCalls: 0 },
+    { at: 0, tokens: 999, costUsd: 9, toolCalls: 9 },
+  ];
+  const meter = meterFromRounds(rounds, 100, 300)!;
+  assert.equal(meter.tokens, 30);
+  assert.equal(meter.tools, 3);
+  assert.ok(Math.abs(meter.costUsd - 0.003) < 1e-9);
+  assert.equal(meter.estimated, true);
+  assert.equal(meter.reported, true);
+
+  /* 右开：300 那一轮属于下一段，不许在这段再算一次（双计费）。 */
+  assert.equal(meterFromRounds(rounds, 300, 400)!.tokens, 40);
+});
+
+test("时间窗里没有轮次就返回 null：不造一个全 0 的「≈ 0」", () => {
+  assert.equal(meterFromRounds([{ at: 100, tokens: 1, costUsd: 0.1, toolCalls: 1 }], 500, 900), null);
+  assert.equal(meterFromRounds([], 0), null);
+});
 
 test("按轮聚合：工具次数与用量分开计，思考行不算工具调用", () => {
   const stream: CollabStreamItem[] = [
