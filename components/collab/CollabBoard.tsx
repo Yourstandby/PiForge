@@ -179,7 +179,7 @@ const NodeCard = memo(function NodeCard({
       aria-label={agent.name + " · " + (agent.role ?? agent.task) + " · " + t(STATUS_KEY[agent.status]) + " · " + pctText}
     >
       <span
-        className="node-av avz"
+        className="node-av avz pf-flower-host"
         title={t("collab.zoom.title")}
         onClick={(event) => {
           event.stopPropagation();

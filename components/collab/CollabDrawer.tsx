@@ -34,6 +34,7 @@ import { formatTokenCount } from "@/lib/token-format";
 import type { UsageAmount } from "@/lib/collab/usage";
 import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
+import { FlowerLoader } from "./FlowerLoader";
 import { EvidenceBadges, type EvidenceLike } from "./EvidenceBadges";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
@@ -245,8 +246,10 @@ export function CollabDrawer({
   return (
     <aside className="drawer" role="dialog" aria-modal="true" aria-label={agent.name}>
       <header className="dr-head">
-        <span className="dr-avatar-wrap avz" title="双击放大立绘" onDoubleClick={() => setZoomOpen((open) => !open)}>
+        <span className="dr-avatar-wrap avz pf-flower-host" title="双击放大立绘" onDoubleClick={() => setZoomOpen((open) => !open)}>
           <AgentAvatar id={agent.id} avatar={agent.avatar} status={agent.status} size={56} dim={archived} />
+          {/* 抽屉里的立绘也挂同一枚角标：在跑的席位点开时，状态在哪里都一样读。 */}
+          {agent.status === "working" && <FlowerLoader size={10} />}
           <button
             type="button"
             className="dr-av-btn"
