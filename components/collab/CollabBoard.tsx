@@ -9,6 +9,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
+import { latestToolByAgent, nextByAgentOf, roleTextOf } from "@/lib/collab/selectors";
 import {
   STATUS_COLOR,
   agentKindOf,
@@ -137,8 +138,7 @@ const NodeCard = memo(function NodeCard({
    * 而下面那行 node-log 也印任务 —— 同一句话连印两遍，读起来像渲染坏了。
    * 提出来一次，两处都拿它比对。
    */
-  const roleText =
-    agent.role ?? (agent.seat === "parent" ? "主 Agent" : agent.task || t(STATUS_KEY[agent.status]));
+  const roleText = roleTextOf(agent, t(STATUS_KEY[agent.status]));
   /**
    * 空位席位（还没派活的默认席位）只该有一行身份，不该把「等待分配任务」印两遍。
    *
@@ -621,15 +621,10 @@ export function CollabBoard({
    * 新对象，让 memo 的浅比较每次都不相等。这里按 handoffs 折叠成一张表，
    * 同样的输入得到同样的引用，memo 才真的生效。
    */
-  const nextByAgent = useMemo(() => {
-    const out: Record<string, { name: string; label?: string }> = {};
-    for (const handoff of view.handoffs) {
-      const target = view.byId[handoff.to];
-      if (!target) continue;
-      out[handoff.from] = { name: target.name, ...(target.inbound ? { label: target.inbound } : {}) };
-    }
-    return out;
-  }, [view.handoffs, view.byId]);
+  const nextByAgent = useMemo(
+    () => nextByAgentOf(view.handoffs, view.byId),
+    [view.handoffs, view.byId],
+  );
   const nextOf = (agentId: string): { name: string; label?: string } | null => nextByAgent[agentId] ?? null;
 
   /**
@@ -638,14 +633,7 @@ export function CollabBoard({
    * 左栏在滚字的时候右栏却一动不动，是这个面板最常见的「像卡住了」——
    * 联动不能只挂子 Agent 的树：Director 自己的工具行也该在这张卡上走。
    */
-  const pulseByAgent = useMemo(() => {
-    const out: Record<string, { text: string; at: number }> = {};
-    for (const item of view.stream) {
-      if (item.kind !== "tool") continue;
-      out[item.authorId] = { text: item.text, at: item.at };
-    }
-    return out;
-  }, [view.stream]);
+  const pulseByAgent = useMemo(() => latestToolByAgent(view.stream), [view.stream]);
 
   const renderNode = (agent: CollabAgent): React.ReactNode => {
     const kids = kidsOf(agent.id);

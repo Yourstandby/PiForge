@@ -43,6 +43,7 @@ import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
 import { getCollabUi, useCollabUi } from "@/hooks/useCollabUiMemory";
+import { useCollabSelection } from "@/hooks/useCollabSelection";
 import { useSessionMeters } from "@/hooks/useSessionMeters";
 import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
 import { CollabUsageStrip } from "./CollabUsageStrip";
@@ -284,7 +285,10 @@ function SurfaceLive({
      一路落到 EMPTY 上（每次都像没记过），切回来照样还原。 */
   const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(remembered.selectedId);
+  /* 选中态收进 hook：左栏/右栏/抽屉只操作「选中谁」，不必彼此知道。 */
+  const selection = useCollabSelection(remembered.selectedId);
+  const selectedId = selection.selectedId;
+  const setSelectedId = selection.setSelectedId;
   const [capsOpen, setCapsOpen] = useState(false);
   const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
