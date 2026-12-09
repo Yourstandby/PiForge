@@ -865,12 +865,10 @@ function SurfaceLive({
           />
         </div>
 
-        <footer className="flex h-7 shrink-0 items-center gap-2 border-t border-[#E8EAEE] bg-white px-3 font-mono text-[10px] text-[#9AA3B0]">
-          <span className="truncate">{t("collab.footer.ops")}</span>
-          <span className="ml-auto shrink-0">
-            {t("collab.footer.tracks", { tracks: view.handoffs.length, handoffs: view.handoffs.length })}
-          </span>
-        </footer>
+        {/* 这里原本还有一条整宽页脚（快捷键提示 + tracks 计数）：和右栏 CollabBoard 的
+            .board-foot 是同一句话的第二次渲染 —— 「↑↓ 节点 · N 招募 · A/R 批准拒绝 · Esc 关闭」
+            与「N tracks」两处都在讲，空板面上就成了输入框底下那行没来由的浮字。
+            保留板尾那一份（它贴着节点列表，键位提示才有指代），整宽这条删掉。 */}
 
         {capsOpen && <CapabilityPanel cwd={cwd} onClose={() => setCapsOpen(false)} />}
 
