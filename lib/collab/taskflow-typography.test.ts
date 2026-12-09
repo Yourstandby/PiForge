@@ -101,3 +101,13 @@ test("抽屉的标签与值用 Inter，只有数字与 id 用等宽", () => {
   assert.match(rule(".pf-collab.pf-collab .dr-v "), /Inter/, "值应当用 Inter");
   assert.match(rule(".pf-collab.pf-collab .dr-v.mono"), /mono/i, "真正的数字仍要等宽");
 });
+
+test("用量条必须占到自己的一行（.app 是三行网格）", () => {
+  /*
+   * 踩过一次：用量条作为 .app 的第三个子元素插入，但设计稿只声明了两行，
+   * 第三个孩子落到隐式行上、被 1fr 主体挤到底边之外 —— 组件渲染了却看不见，
+   * 排查了很久都以为是数据问题。这条断言就是那个坑的封条。
+   */
+  const tail = patches.slice(patches.indexOf("用量条必须占到自己的一行"));
+  assert.match(tail, /grid-template-rows:\s*46px minmax\(0,\s*1fr\) auto/, ".app 的网格行被改回去了，用量条会再次被挤出视口");
+});

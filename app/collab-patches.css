@@ -1661,3 +1661,25 @@
   cursor: default;
 }
 .pf-collab.pf-collab .cu-seat[data-parent="true"] .cu-seat-name:hover { color: var(--ink); }
+
+/* ── 用量条必须占到自己的一行 ──────────────────────────────────────────────────
+ *
+ * 之前它作为 .app 的第三个子元素插进来，但设计稿的 .app 只声明了两行
+ * （46px 顶栏 + 1fr 主体）：第三个孩子落在**隐式行**上，而 1fr 那一行已经吃满
+ * 容器高度，于是用量条被推到底边之外 —— 组件渲染了、也有高度，就是看不见。
+ * 这就是「重启了、代码也对，UI 上什么都没有」的真正原因。
+ *
+ * 补丁层显式声明三行：顶栏、主体、用量条（auto = 由内容定高，即 26px）。
+ * 移动端那条 media query 也一并覆盖（那里 .app 是两行 + overflow:auto）。
+ */
+.pf-collab.pf-collab .app {
+  grid-template-rows: 46px minmax(0, 1fr) auto;
+}
+@media (max-width: 820px) {
+  .pf-collab.pf-collab .app {
+    grid-template-rows: 46px minmax(0, 1fr) auto;
+  }
+}
+/* 用量条自己不进缩略：没有这一行时（reported=false 它返回 null）网格第三行会
+   自动塌成 0 高，不需要额外处理 —— auto 这一点正是为了这个。 */
+.pf-collab.pf-collab .collab-usage { min-height: 0; }
