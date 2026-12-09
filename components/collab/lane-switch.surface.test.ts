@@ -36,6 +36,18 @@ test("泳道按钮带「泳道」前缀与含义说明，不与视图开关混�
   );
 });
 
+test("要读路由包在 data 里的结论，不能把成功读成「未知原因」", () => {
+  const dispatch = read("lib/collab/dispatch.ts");
+  assert.ok(
+    dispatch.includes("const payload = wrapped.data;"),
+    "POST /api/agent/[id] 回的是 { success, data }：不解这一层，ok 永远是 undefined",
+  );
+  assert.ok(
+    dispatch.includes("payload && typeof payload === \"object\" ? payload : body"),
+    "解完之后要把它当返回值，调用方才能看到 ok / mode / reason",
+  );
+});
+
 test("切换被拦时把原因写在按钮下方，不静默回弹", () => {
   assert.ok(laneSwitch.includes('result.reason === "busy"'), "busy 要有人话提示");
   assert.ok(laneSwitch.includes('result.reason === "dirty"'), "dirty 要有人话提示");

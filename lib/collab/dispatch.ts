@@ -270,7 +270,16 @@ async function postCommand(
       if (!response.ok || body.error) {
         throw new Error((body.error ?? "HTTP " + response.status) + " (HTTP " + response.status + ")");
       }
-      return body as Record<string, unknown>;
+      /**
+       * 路由把 Host 的返回值包在 data 里（{ success: true, data }，见
+       * app/api/agent/[id]/route.ts），而且 HTTP 照样是 200。
+       *
+       * 直接读顶层就会拿到 ok=undefined —— 表现是「切换失败：未知原因」，可 Host
+       * 其实已经把泳道切了、黑板也写了「进入协作模式」。解一层再交给调用方。
+       */
+      const wrapped = body as { data?: unknown };
+      const payload = wrapped.data;
+      return (payload && typeof payload === "object" ? payload : body) as Record<string, unknown>;
     }, timeoutMs);
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") timedOut = true;
