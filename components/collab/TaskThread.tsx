@@ -1388,7 +1388,7 @@ export function TaskThread({
                     >
                       {row.task.label}
                     </button>
-                    <span className="decomp-owner">{row.owner ?? t("collab.progress.listEmpty")}</span>
+                    <span className="decomp-owner">{row.owner ?? t("collab.progress.ownerEmpty")}</span>
                   </li>
                 ))}
               </ul>
