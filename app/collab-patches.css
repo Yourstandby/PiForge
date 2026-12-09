@@ -1475,3 +1475,97 @@
 .pf-collab.pf-collab .app[data-motion="off"] .node[data-status="idle"][data-settled="true"]::after {
   animation: none;
 }
+
+/* ═══ Task Flow 版式重做：去掉「生成感」的四条痕迹 ═══════════════════════════
+ *
+ * 原来这块的 AI 味不来自风格，而来自四个具体习惯：
+ *   ① 到处 uppercase + letter-spacing —— 每个小标签都在喊，等于没有重点；
+ *   ② 等宽字体包办所有小字 —— 系统说的话和命令混成一种材质，满屏像日志；
+ *   ③ 每格都用 · 串多个元信息（5 nodes · 0 active · 0 files · 0 todo · 0 fail）；
+ *   ④ 9 / 9.5 / 10 / 10.5 / 11.5 / 12.5 六档字号全挤在 3px 里 —— 等于没有层级。
+ *
+ * 这里按三条原则收：
+ *   · 等宽只用于「人打出来的东西」（命令、路径、id）与真数字，系统的话用 Inter；
+ *   · 层级收成 3 档（12/600、11/400、10/400），中间档一律归并；
+ *   · 装饰性分隔符全部去掉，改由排版（换行、留白、缩进）承担分组。
+ */
+
+/* ① 去大写：任务流内不再有任何 text-transform: uppercase。 */
+.pf-collab.pf-collab .board,
+.pf-collab.pf-collab .node,
+.pf-collab.pf-collab .gate,
+.pf-collab.pf-collab .legend,
+.pf-collab.pf-collab .recruit-bar {
+  text-transform: none;
+}
+.pf-collab.pf-collab .code-lang,
+.pf-collab.pf-collab .check-own,
+.pf-collab.pf-collab .term-exit,
+.pf-collab.pf-collab .crumb-sep,
+.pf-collab.pf-collab .node-role,
+.pf-collab.pf-collab .node-status {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* ② 字体分工：席位名/角色/状态/交接用 Inter，数字与命令留等宽。 */
+.pf-collab.pf-collab .node-name { font: 600 12px/1.35 Inter, system-ui, sans-serif; letter-spacing: -.005em; }
+.pf-collab.pf-collab .node-role { font: 400 11px/1.4 Inter, system-ui, sans-serif; color: var(--ink-sub); }
+.pf-collab.pf-collab .node-log {
+  font: 400 11px/1.45 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .node-status {
+  /* 状态词退成辅助：真正说明状态的是左边那个点，文字只是让人确认。 */
+  font: 400 10px/1 Inter, system-ui, sans-serif;
+  color: var(--ink-mut) !important;
+}
+.pf-collab.pf-collab .hop { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .hop-time { font: 400 10px/1 ui-monospace, "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .node-pct {
+  font: 500 11px/1 ui-monospace, "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+/* 名字后的说明文字（默认席位 / 舰队 / 召回次数）：不再是灰底角标，
+   降为名字旁的一行小字 —— 三种同权重角标等于没有优先级。 */
+.pf-collab.pf-collab .node-suffix { font: 400 10.5px/1 Inter, system-ui, sans-serif; color: var(--ink-mut); }
+.pf-collab.pf-collab .node-suffix + .node-suffix::before { content: "·"; margin: 0 4px; color: var(--border-2); }
+
+/* 只留真正需要人动手的那一个角标（待批准由 PendingNode 自己带）。 */
+.pf-collab.pf-collab .node-chip {
+  font: 500 10px/1.3 Inter, system-ui, sans-serif;
+  border-radius: 4px;
+}
+
+/* ③ 板头：主信息与副信息分两行，各自只有一句话。 */
+.pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
+.pf-collab.pf-collab .board-meta {
+  font: 400 11px/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-2);
+  margin: 2px 0 0;
+}
+.pf-collab.pf-collab .board-sub {
+  font: 400 10.5px/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  margin: 1px 0 0;
+}
+.pf-collab.pf-collab .legend-item { font: 400 10px/1 Inter, system-ui, sans-serif; letter-spacing: 0; }
+.pf-collab.pf-collab .sim { font: 400 10px/1 Inter, system-ui, sans-serif; }
+
+/* ④ 准入检查（原 Gate · 灰度准入）：标题去实现词，条件行用自然语序。 */
+.pf-collab.pf-collab .gate-title { font: 600 11.5px/1.3 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .gate-cond-label { font: 400 10.5px/1.4 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .gate-cond-val { font: 500 10px/1 ui-monospace, "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .gate-note { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; }
+
+/* 泳道终点：一句话，不要两半相等的数。 */
+.pf-collab.pf-collab .bus-end {
+  font: 400 10px/1.4 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+}
+
+/* 底栏键位：kbd 保留等宽（那是按键），说明文字用 Inter。 */
+.pf-collab.pf-collab .board-foot { font: 400 10px/1 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .board-foot kbd { font: 500 9.5px/1 ui-monospace, "JetBrains Mono", monospace; }

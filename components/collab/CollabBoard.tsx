@@ -209,8 +209,10 @@ const NodeCard = memo(function NodeCard({
           <span className="node-log">{agent.error ?? agent.task}</span>
         )}
       </span>
+      {/* 进度只在「真的在推进 / 卡住 / 总监位」时才画：idle 的空进度条是纯装饰，
+          四张卡各一条，看起来像四个都没干完。 */}
       <span className="node-meta">
-        {pctText ? (
+        {pctText && (agent.status === "working" || agent.status === "blocked" || isDir) ? (
           <>
             <span className="node-pct" data-wide={isDir ? "true" : "false"}>
               {pctText}
@@ -352,12 +354,13 @@ function GateCard({
         : t("collab.gate.readyHint");
   return (
     <div className="gate-slot">
-      <div className="gate" data-state={tone} role="group" aria-label={"Gate · 灰度准入 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
+      <div className="gate" data-state={tone} role="group" aria-label={"准入检查 · " + t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}>
         <div className="gate-head">
           <span className="gate-glyph" aria-hidden="true">
             ⊘
           </span>
-          <span className="gate-title">Gate · 灰度准入</span>
+          {/* 「Gate · 灰度准入」是内部实现词：人要看的是「这一轮能不能交付」。 */}
+          <span className="gate-title">准入检查</span>
           <span className="gate-chip" data-state={tone}>
             {t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
           </span>
@@ -495,6 +498,17 @@ export function CollabBoard({
    * 的 counts.active。左栏在滚字、板头却写 0 active，看起来就像两栏没接上。
    */
   const activeNow = view.counts.active + (parent.status === "working" ? 1 : 0);
+  /**
+   * 板面副行：只列真正非零的信号。
+   *
+   * 以前无条件印「0 files · 0 todo · 0 fail」—— 一排零既没信息量，又让人以为
+   * 有东西坏了。规则：没值时这一行说人话（没有待处理的事），有值才报数。
+   */
+  const boardSignals = [
+    view.stats.files > 0 ? view.stats.files + " 处改动" : null,
+    view.stats.openQuestions > 0 ? view.stats.openQuestions + " 个待回答" : null,
+    view.stats.failedTools > 0 ? view.stats.failedTools + " 次失败" : null,
+  ].filter((row): row is string => row !== null);
   const [hovered, setHovered] = useState<string | null>(null);
   /**
    * 回调引用必须稳定：NodeCard 是 memo 的，父层每次渲染新建箭头函数会把它
@@ -608,14 +622,21 @@ export function CollabBoard({
     <section className="board" aria-label={t("collab.board")}>
       <header className="board-head">
         <div className="board-title-wrap">
-          <h2 className="board-title">Task Flow</h2>
+          <h2 className="board-title">任务流</h2>
+          {/*
+            元信息拆成「主 + 次」两行，并且**零值不显示**。
+            原来是「5 nodes · 0 active · 0 files · 0 todo · 0 fail」—— 一整排 · 连接、
+            一半是零，读起来像日志而不是像一块板子。规则：只报有值的那一项，
+            全部为零时给一句人话（全部空闲 / 没有待办）。
+          */}
           <p className="board-meta">
-            {view.agents.length} nodes · {activeNow} active
-            {archived.length > 0 ? " · " + archived.length + " 归队" : ""}
+            {view.agents.length} 个席位
+            {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
+            {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
-            {view.stats.files} files · {view.stats.openQuestions} todo · {view.stats.failedTools} fail
+            {boardSignals.length === 0 ? "没有待处理的事" : boardSignals.join("，")}
             {over && <b className="board-flag">超阈值</b>}
           </p>
         </div>
@@ -689,10 +710,9 @@ export function CollabBoard({
                     <span className="node-av" aria-hidden="true" />
                     <span className="node-text">
                       <span className="node-line">
-                        <span className="node-name">正在拆解…</span>
-                        <span className="node-chip">主 Agent</span>
+                        <span className="node-name">正在拆任务</span>
                       </span>
-                      <span className="node-log">读取黑板、拆分任务，稍等几秒</span>
+                      <span className="node-log">读一遍黑板，把这件活拆成几条</span>
                     </span>
                     <span className="node-meta">
                       <span className="node-pct node-pct-none">—</span>
@@ -725,10 +745,13 @@ export function CollabBoard({
             * 同时加一条 CSS 兜底（app/collab-patches.css 的 .bus > .gate-slot { order }）：
             * 万一将来别的分支把 Gate 塞回中间，flex order 也会把它压到末尾。
             */}
-          <p className="bus-end">
-            <span className="bus-end-dot" aria-hidden="true" />
-            {view.handoffs.length} tracks · {view.handoffs.length} handoffs
-          </p>
+          {/* 泳道终点：只报一个数就够了（tracks 与 handoffs 一直是同一个值）。 */}
+          {view.handoffs.length > 0 && (
+            <p className="bus-end">
+              <span className="bus-end-dot" aria-hidden="true" />
+              共 {view.handoffs.length} 条交接
+            </p>
+          )}
 
           {archived.length > 0 && (
             <ArchivedRow
