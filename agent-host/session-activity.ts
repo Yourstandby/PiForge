@@ -33,6 +33,23 @@ interface Entry {
   toolCalls: SubagentToolCallView[];
   thoughts: SubagentThoughtView[];
   turn: number;
+  /** 本轮正在输出的末尾一段（有界）：面板的「进行中气泡」用它。 */
+  streaming?: string;
+}
+
+/** 流式正文只留末尾这么多字：完整正文在 message_end 后由黑板条目给出。 */
+const STREAM_TAIL_CHARS = 1_200;
+/** 流式推送节流：500ms 一帧，肉眼就是连续的，payload 也不会每秒涨几 KB。 */
+const STREAM_THROTTLE_MS = 500;
+
+/** 从 message_update 里取出当前已有的正文（累计，不是增量），只留末尾一段。 */
+function streamingTextOf(message: { content?: unknown } | undefined): string {
+  const text = contentParts(message)
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => String(part.text))
+    .join("\n")
+    .trim();
+  return text.length <= STREAM_TAIL_CHARS ? text : text.slice(-STREAM_TAIL_CHARS);
 }
 
 const entries = new Map<string, Entry>();
@@ -163,7 +180,10 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
      * 这里每秒最多推一次，噪音与一次工具事件同级。
      */
     if (typed.type === "message_update") {
-      if (now - entry.updatedAt >= 1_000) {
+      /** 末尾一段随帧更新（不 notify 也不亏：下一帧就带上了）。 */
+      const streaming = streamingTextOf(typed.message);
+      if (streaming) entry.streaming = streaming;
+      if (now - entry.updatedAt >= STREAM_THROTTLE_MS) {
         entry.status = entry.toolCalls.some((item) => item.status === "running") ? "working" : "thinking";
         entry.updatedAt = now;
         notify();
@@ -183,6 +203,8 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
        * 复用 usageOf 而不是在这里再解析一次：两条链路对 usage 的理解必须一致。
        */
       const usage = usageOf(typed.message);
+      /* 这一轮的正文已经落定：半截的流式气泡必须撤掉，否则会和正式条目重复。 */
+      entry.streaming = undefined;
       if (thinking || usage) {
         entry.thoughts.push({
           at: now,
@@ -217,6 +239,7 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
         call.endedAt = now;
         call.result ??= "会话结束时仍未收到结果";
       }
+      entry.streaming = undefined;
       entry.status = "idle";
       entry.updatedAt = now;
       notify();
@@ -236,6 +259,7 @@ export function getSessionActivity(): SessionActivityView[] {
       updatedAt: entry.updatedAt,
       toolCalls: entry.toolCalls.map((call) => ({ ...call })),
       thoughts: entry.thoughts.map((thought) => ({ ...thought })),
+      ...(entry.streaming ? { streaming: entry.streaming } : {}),
     }));
 }
 

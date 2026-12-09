@@ -15,7 +15,11 @@ test("流式输出期间刷新 updatedAt：长回答不能被判成幽灵 Workin
 
   // 一秒之内不重复推送（噪音与一次工具事件同级），但一秒之后必须推进时间戳。
   await new Promise((resolve) => setTimeout(resolve, 1_050));
-  recordSessionActivity("s1", { type: "message_update", delta: "…" });
+  recordSessionActivity("s1", {
+    type: "message_update",
+    message: { role: "assistant", content: [{ type: "text", text: "按不计入落地，两个 commit" }] },
+  });
+  assert.equal(getSessionActivity()[0]!.streaming, "按不计入落地，两个 commit", "进行中气泡要有末尾正文");
   const second = getSessionActivity()[0]!;
   assert.ok(second.updatedAt >= first.updatedAt, "updatedAt 只能往前走");
   assert.notEqual(second.updatedAt, first.updatedAt, "流式输出必须刷新心跳");

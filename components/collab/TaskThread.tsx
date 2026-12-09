@@ -512,6 +512,7 @@ function Block({
 
 export function TaskThread({
   groups,
+  streaming = null,
   agents = [],
   filter,
   onFilterChange,
@@ -549,6 +550,11 @@ export function TaskThread({
   onStopAgent,
 }: {
   groups: readonly StreamGroup[];
+  /**
+   * 主 Agent 本轮正在输出的末尾一段（Host 每 500ms 节流推一次）。
+   * 只画「进行中气泡」：正文落板后由正式条目接管，两者不同时出现。
+   */
+  streaming?: string | null;
   /**
    * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
    *
@@ -1170,7 +1176,7 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {rows === 0 && pendingRows.length === 0 ? (
+        {rows === 0 && pendingRows.length === 0 && !streaming ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
@@ -1392,6 +1398,34 @@ export function TaskThread({
             </span>
           </article>
         ))}
+
+        {/*
+         * 进行中气泡：这一轮还没落板时，把末尾一段按流式样子先画出来。
+         * 只在「有人真的在说」时出现，落板即撤（Host 清 streaming + 这里判 running）。
+         * 不复用 StreamLine：那条路径带折叠/展开状态，半截文本会让折叠开合抖动。
+         */}
+        {streaming ? (
+          <article
+            className="msg"
+            data-agent="streaming"
+            data-group="lead"
+            data-status="working"
+            aria-live="polite"
+          >
+            <div className="msg-body">
+              <header className="msg-head">
+                <span className="msg-name">{title}</span>
+                <span className="msg-role">{t("collab.status.working")}</span>
+              </header>
+              <div className="msg-text is-open">
+                <p className="msg-para">{streaming}</p>
+                <span aria-hidden="true" className="stream-caret">
+                  ▍
+                </span>
+              </div>
+            </div>
+          </article>
+        ) : null}
       </div>
 
       {/* 状态条贴在输入框上沿：人在打字时最先看到「还在跑 / 卡住了」。 */}

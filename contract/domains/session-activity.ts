@@ -45,4 +45,11 @@ export interface SessionActivityView {
   toolCalls: SubagentToolCallView[];
   /** 最近 N 段思考：左栏的思考卡与右栏 "Thinking" 都靠它。 */
   thoughts: SubagentThoughtView[];
+  /**
+   * 本轮正在输出的末尾一段（有界，约 1.2k 字）。
+   *
+   * 只给「进行中气泡」用：正式正文在 message_end 之后才由黑板条目落定。
+   * 缺省 = 这一轮没在输出（或刚收工，气泡已经撤掉）。
+   */
+  streaming?: string;
 }

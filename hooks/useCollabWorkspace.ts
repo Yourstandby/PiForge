@@ -80,6 +80,11 @@ export interface CollabWorkspaceData {
   dispatchState: DispatchState;
   /** Host 里这个会话有没有活进程（Host 推送是唯一真相，不再主动探活）。 */
   agentRunning: boolean;
+  /**
+   * 主 Agent 本轮正在输出的末尾一段（Host 每 500ms 节流推）。
+   * null = 没在输出 / 已收工：左栏据此画「进行中气泡」，落板即撤。
+   */
+  parentStreaming: string | null;
   /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
   warm: () => void;
 }
@@ -317,6 +322,18 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     if (paused) setAgentRunning(false);
   }, [paused]);
 
+  /**
+   * 进行中气泡的正文：只在「这一轮还在跑」时给。
+   *
+   * Host 在 message_end 会清空 streaming，这里再兜一次 —— 气泡与正式条目
+   * 不能同时存在（同一条话说两遍），所以两侧都按「宁可少显示，不要重复」处理。
+   */
+  const parentStreaming = useMemo(() => {
+    const text = parentActivity?.streaming;
+    if (!text) return null;
+    return pushedRunning === false ? null : text;
+  }, [parentActivity, pushedRunning]);
+
   /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
   const warm = useCallback(() => {
     if (paused) return;
@@ -478,5 +495,5 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
   );
 
-  return { view, board, now, error, post, dispatchState, agentRunning, warm };
+  return { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
 }

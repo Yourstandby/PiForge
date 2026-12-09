@@ -160,6 +160,18 @@
    中文自己会折行，溢出的是长 ASCII（commit hash、路径、没有空格的长串）：
    不设这两条它就整行顶出去，连版心一起被撑破。 */
 .pf-collab.pf-collab .msg-body, .pf-collab.pf-collab .note, .pf-collab.pf-collab .msg-text, .pf-collab.pf-collab .record-text, .pf-collab.pf-collab .node-log { overflow-wrap: anywhere; word-break: break-word; }
+
+/* 进行中气泡的光标。Host 每 500ms 推一帧，不需要打字机效果 —— 闪烁已经足够
+   说明「这句还没说完」，又不打断阅读。 */
+.pf-collab .stream-caret {
+  display: inline-block;
+  margin-left: 2px;
+  opacity: 0.55;
+  animation: pf-stream-caret 1s steps(2, start) infinite;
+}
+@keyframes pf-stream-caret {
+  to { visibility: hidden; }
+}
 /* 代码块优先保住缩进，只在实在放不下时才折。 */
 .pf-collab.pf-collab .code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf-collab.pf-collab .msg-text + .msg-text { margin-top: 9px; }

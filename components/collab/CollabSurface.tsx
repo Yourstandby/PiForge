@@ -203,7 +203,7 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, board, now, error, post, dispatchState, agentRunning, warm } = useCollabWorkspace(sessionId, !live);
+  const { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm } = useCollabWorkspace(sessionId, !live);
   /**
    * 底栏那一行的计量：与单 Agent 的 UsageStrip 同源（lib/collab/session-meters）。
    * 上游额度按会话当前 provider 查 —— provider 来自一次 get_state，拿不到就不查。
@@ -954,6 +954,7 @@ function SurfaceLive({
             sessionId={sessionId}
             memoryKey={memoryKey}
             groups={view.groups}
+            streaming={parentStreaming}
             triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}
