@@ -192,14 +192,25 @@ export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExp
  * 留空的话用户只看到"这里什么都没有"，分不清「功能不存在」「构建是旧的」「只是没配」。
  * 展开里给三行可照抄的启用说明，配完重启就变真数据。
  */
-const ENABLE_HINT = [
-  "PIFORGE_SUPERAGENT=1",
-  "PIFORGE_SUPERAGENT_REPO=owner/repo",
-  "PIFORGE_SUPERAGENT_TOKEN=ghp_xxx",
-  "PIFORGE_SUPERAGENT_AGENT_LOGINS=你的 bot 账号",
-  "PIFORGE_SUPERAGENT_ALLOWED=允许派活的人",
-  "PIFORGE_SUPERAGENT_MODE=observe",
-].join("\n");
+/**
+ * 启用说明的**取值**拆开存：变量名左侧一列（等宽对齐），右侧一列是取值。
+ *
+ * 原来是一整块 <pre> 里的六行字符串 —— 抄的人得先在脑子里记住哪段是占位符、
+ * 哪段要替换。拆成两列之后，左边一列是"是什么"，右列里唯一的真占位符（owner/repo、
+ * ghp_xxx、@你的bot）用强调色标出来，其余默认值（1 / observe）保持灰 ——
+ * 一眼能看出只有三个地方要动手。
+ */
+const ENABLE_VARS: ReadonlyArray<{ key: string; value: string; hint?: string; fill?: boolean }> = [
+  { key: "PIFORGE_SUPERAGENT", value: "1", hint: "总开关" },
+  { key: "PIFORGE_SUPERAGENT_REPO", value: "owner/repo", hint: "监听的仓", fill: true },
+  { key: "PIFORGE_SUPERAGENT_TOKEN", value: "ghp_xxx", hint: "有 repo 读权限即可", fill: true },
+  { key: "PIFORGE_SUPERAGENT_AGENT_LOGINS", value: "@你的bot", hint: "替它认领的账号", fill: true },
+  { key: "PIFORGE_SUPERAGENT_ALLOWED", value: "你的账号", hint: "允许派活的人", fill: true },
+  { key: "PIFORGE_SUPERAGENT_MODE", value: "observe", hint: "先只看，不动手" },
+];
+
+/** 统计还有几个占位符没填：直接当标题旁的计数做提示，不额外解释。 */
+const ENABLE_TODO = ENABLE_VARS.filter((row) => row.fill).length;
 
 export function SuperagentDisabledChip({
   open,
@@ -240,12 +251,45 @@ export function SuperagentDisabledHelp({ id }: { id: string }) {
   return (
     <div
       id={id}
-      className="max-w-[520px] rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-sub)] shadow-[var(--shadow-card)]"
+      /**
+       * 之前这张卡是"一整块 520px 宽的灰面 + 六行灰字"，和右侧的工作台是同一档白底卡片，
+       * 展开时看起来像是主舞台上多长了一张没主的卡。现在：
+       *   - 左侧一条 3px 的 accent 竖条把它标成"驻场的说明"，不是主舞台的产物；
+       *   - 底色降到 --bg，比 --surface 低一档，压在主舞台下面而不是浮上来；
+       *   - 变量拆成左右两列、行高收紧，六行从 160px 缩到一张能一眼扫完的表。
+       * 只用既有令牌，不新增颜色（见 surface.test.ts 的令牌白名单）。
+       */
+      className="max-w-[560px] rounded-[var(--r-md)] border border-[var(--border)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg)] p-3 pl-3.5 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-2)] shadow-[var(--shadow-card)]"
     >
-      <p className="text-[var(--ink)]">配下面这些环境变量后重启即可启用（照抄）：</p>
-      {/* 代码块只许横向滚，不许折行：变量名被拆成两行就抄不出来了。 */}
-      <pre className="mt-2 overflow-x-auto whitespace-pre rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
-      <p className="mt-2 text-[var(--ink-mut)]">只想看版式：再加一行 PIFORGE_SUPERAGENT_DEMO=1。</p>
+      <header className="flex items-baseline gap-2">
+        <h4 className="text-[var(--ink)]">启用驻场</h4>
+        <span className="text-[var(--ink-sub)]">
+          填 <b className="font-mono font-medium text-[var(--accent)]">{ENABLE_TODO}</b> 处占位符，重启生效
+        </span>
+      </header>
+
+      {/* 两列网格而不是 flex + 右对齐：取值的左边缘必须对齐成一列，
+          否则六行参差着排，扫描成本比直接在终端里 env 一遍还高。 */}
+      <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 rounded-[var(--r-sm)] bg-[var(--sunken)] p-2.5">
+        {ENABLE_VARS.map((row) => (
+          <div key={row.key} className="contents">
+            <dt className="whitespace-nowrap font-mono text-[var(--ink)]">{row.key}</dt>
+            <dd className="flex min-w-0 items-baseline gap-2">
+              <span className={`font-mono ${row.fill ? "text-[var(--accent)]" : "text-[var(--ink-mut)]"}`}>
+                {row.value}
+              </span>
+              {row.hint ? <span className="truncate text-[var(--ink-faint)]">{row.hint}</span> : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      <p className="mt-2 text-[var(--ink-mut)]">
+        只想先看版式：再加一行{" "}
+        <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink-2)]">
+          PIFORGE_SUPERAGENT_DEMO=1
+        </code>
+      </p>
     </div>
   );
 }
