@@ -69,6 +69,39 @@ export function resolveDeliveryPolicy(input: {
   return { mode: mode as TaskDeliveryMode, mergeAuthority: mergeAuthority as MergeAuthority };
 }
 
+export interface DeliveryPolicyResult {
+  policy: DeliveryPolicy;
+  /** 是不是调用方显式声明的。false = 按默认走，必须让人看见这件事。 */
+  explicit: boolean;
+}
+
+/**
+ * 当前派活链路用的版本：显式给了就照给，两个都没给就用 canonical + human。
+ *
+ * 与 resolveDeliveryPolicy 的分工：那个是**硬闸门**（未来的 spawn 必填），这个给
+ * 还没接上参数的老链路用。半声明（只给 mode 不给 mergeAuthority）照样抛 ——
+ * 半声明比不声明更危险：人以为自己定过合并权限了。
+ */
+export function deliveryPolicyOrDefault(input: {
+  mode?: string | null;
+  mergeAuthority?: string | null;
+}): DeliveryPolicyResult {
+  const mode = String(input.mode ?? "").trim();
+  const mergeAuthority = String(input.mergeAuthority ?? "").trim();
+  if (mode && mergeAuthority) return { policy: resolveDeliveryPolicy({ mode, mergeAuthority }), explicit: true };
+  if (!mode && !mergeAuthority) {
+    return { policy: { mode: "canonical", mergeAuthority: "human" }, explicit: false };
+  }
+  return { policy: resolveDeliveryPolicy({ mode, mergeAuthority }), explicit: false };
+}
+
+/** 一行话把交付策略钉进任务文本：worker 与人都能在同一处看到"做完算不算完"。 */
+export function describeDeliveryPolicy(resolved: DeliveryPolicyResult): string {
+  const { policy, explicit } = resolved;
+  const suffix = explicit ? "" : "（未显式声明，按默认；要改就在派活时写清）";
+  return "定义完成：" + policy.mode + " / 合并权限：" + policy.mergeAuthority + suffix;
+}
+
 /** 每种交付形态的验收口径。三者不同，不许互相顶替。 */
 export function definitionOfDone(mode: TaskDeliveryMode): string[] {
   switch (mode) {

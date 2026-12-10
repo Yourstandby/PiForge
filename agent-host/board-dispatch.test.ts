@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
@@ -49,6 +49,36 @@ function withScope(input: Parameters<typeof dispatchSeatAgents>[0]) {
      board-dispatch-default-queue.test.ts 专门覆盖。 */
   return dispatchSeatAgents({ index: SCOPE_INDEX, queue: null, ...input, entry: scoped });
 }
+
+test("工作区锁在别的活进程手里时拒绝派活：不许两个会话同时派 agent 改同一批文件", async () => {
+  resetBoardDispatchForTest();
+  const cwd = mkdtempSync(join(tmpdir(), "pi-lock-block-"));
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  /* 父进程活着、又不是自己 —— 用来模拟"另一个还在跑的会话"。 */
+  writeFileSync(join(cwd, ".pi", "session.lock"), process.ppid + " " + Date.now() + "\n", "utf8");
+  const spawned: string[] = [];
+  try {
+    const started = await dispatchSeatAgents({
+      sessionId: "lock-blocked",
+      entry: entry({
+        seq: 91,
+        text: "@UI 登录页按钮错位了，改一下 components/Login.tsx",
+        refs: ["assign:ui"],
+      }),
+      cwd,
+      index: SCOPE_INDEX,
+      spawn: async (input) => {
+        spawned.push(input.name);
+        return {};
+      },
+      queue: null,
+    });
+    assert.deepEqual(started, []);
+    assert.deepEqual(spawned, [], "锁不在自己手里，一个 agent 都不许拉起");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 test("结构化 assign 优先：只认团队席位，任务书由 Host 拼", () => {
   resetBoardDispatchForTest();

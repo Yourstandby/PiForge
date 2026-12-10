@@ -34,6 +34,8 @@ import { buildFileIndex } from "../lib/file-index.ts";
 import { createSeatQueue, type SeatQueue } from "./seat-queue.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
+import { describeDeliveryPolicy, deliveryPolicyOrDefault } from "../lib/collab/task-brief.ts";
+import { pidAlive, readSessionLock } from "./session-digest.ts";
 
 const spawned = new Map<string, Set<string>>();
 
@@ -166,6 +168,14 @@ export interface BoardDispatchInput {
   index?: readonly string[];
   /** 测试注入：文件索引来源（缺省走 buildFileIndex）。 */
   loadIndex?: (cwd: string) => Promise<string[]>;
+  /**
+   * 交付形态与合并权限（可选）。
+   *
+   * 两个都不给时按 canonical + human 走，并在任务文本里标「未显式声明」——
+   * 静默默认会让一次「先本地看看」变成开 PR，那是最贵的一类误会。
+   */
+  deliveryMode?: string | null;
+  mergeAuthority?: string | null;
   /**
    * 串行队列：给了就把 serial-change 交给常驻席位顺序消费，而不是每单起一个进程。
    * 缺省用常驻队列（Host 侧惰性创建）；传 null 表示直连 spawn，测试要同步断言时用。
@@ -724,6 +734,22 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     return [];
   }
   const { targets, scope, cwd, auto } = verdict;
+  /**
+   * 工作区锁在别的活进程手里时拒绝派活。
+   *
+   * 为什么拦在派活这一层而不是拦聊天：聊天只读，冲突不了；派出去的是**会改同一批文件**
+   * 的子 agent，两个会话同时派就是不可回滚的混写。锁本身由会话创建时抢（rpc-manager）。
+   */
+  const lockNote = sessionLockNote(cwd);
+  if (lockNote) {
+    for (const target of targets) noteFailure(input.sessionId, target, lockNote);
+    return [];
+  }
+  /* 交付策略钉进任务文本：worker 与人在同一处看到「做完算不算完、谁点头才合」。 */
+  const deliveryLine = describeDeliveryPolicy(
+    deliveryPolicyOrDefault({ mode: input.deliveryMode, mergeAuthority: input.mergeAuthority }),
+  );
+  const dispatchTargets = targets.map((target) => ({ ...target, task: target.task + "\n\n" + deliveryLine }));
   /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */
   const serialQueue =
     scope.kind !== "serial-change"
@@ -794,7 +820,7 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   }
 
   const started: string[] = [];
-  for (const target of targets) {
+  for (const target of dispatchTargets) {
     const key = input.entry.seq + ":" + target.seat;
     /**
      * 派过就不再派同一件事。同名在跑（running）只挡「同一句话派两次」；
@@ -845,6 +871,22 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     }
   }
   return started;
+}
+
+/**
+ * 锁挡住派活时给的说明。null = 放行。
+ *
+ * 三种放行：没有锁、锁是自己的、持有进程已经退出（崩溃留下的锁不该把项目锁死）。
+ */
+function sessionLockNote(cwd: string | null | undefined): string | null {
+  if (!cwd) return null;
+  const holder = readSessionLock(cwd);
+  if (!holder || holder.pid === process.pid) return null;
+  if (!pidAlive(holder.pid)) return null;
+  return (
+    "工作区锁在别的会话手里（pid " + holder.pid + "）：先让那边收工再派。" +
+    "两个会话同时派 agent 改同一批文件是不可回滚的混写。"
+  );
 }
 
 export function resetBoardDispatchForTest(): void {

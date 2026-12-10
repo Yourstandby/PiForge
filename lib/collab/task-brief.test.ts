@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BRIEF_SECTIONS,
+  deliveryPolicyOrDefault,
+  describeDeliveryPolicy,
   MERGE_AUTHORITIES,
   TASK_DELIVERY_MODES,
   auditSliceBrief,
@@ -24,6 +26,21 @@ test("交付策略拒绝猜值：缺 mode / 缺 mergeAuthority / 非法值都抛
     mode: "local-only",
     mergeAuthority: "human",
   });
+});
+
+test("默认策略：两个都没给就按 canonical + human，并标出「未显式声明」", () => {
+  const resolved = deliveryPolicyOrDefault({});
+  assert.deepEqual(resolved.policy, { mode: "canonical", mergeAuthority: "human" });
+  assert.equal(resolved.explicit, false);
+  assert.match(describeDeliveryPolicy(resolved), /未显式声明/);
+
+  const explicit = deliveryPolicyOrDefault({ mode: "local-only", mergeAuthority: "human" });
+  assert.equal(explicit.explicit, true);
+  assert.doesNotMatch(describeDeliveryPolicy(explicit), /未显式声明/);
+  assert.match(describeDeliveryPolicy(explicit), /local-only/);
+
+  /* 半声明比不声明更危险：人以为自己定过合并权限了。 */
+  assert.throws(() => deliveryPolicyOrDefault({ mode: "canonical" }), /缺 merge authority/);
 });
 
 test("三种交付形态的验收口径互不相同", () => {

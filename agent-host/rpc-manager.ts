@@ -149,6 +149,7 @@ import {
   registerWatchSession,
   forgetWatchSession,
 } from "./watchdog.ts";
+import { acquireSessionLock, releaseSessionLock } from "./session-digest.ts";
 import { forgetSessionActivity, recordSessionActivity } from "./session-activity.ts";
 import type { InterventionDelivery } from "./intervention.ts";
 import { resolveDelivery } from "./intervention.ts";
@@ -509,6 +510,17 @@ export class AgentSessionWrapper {
   }
 
   start(): void {
+    /*
+     * 会话锁：同一工作区同一时刻只允许一个写者。
+     * 抢不到不阻断聊天（读是安全的），但派活那一层会拒绝（见 board-dispatch 的 sessionLockNote）。
+     * 锁的判据与接管规则在 agent-host/session-digest.ts。
+     */
+    try {
+      const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
+      if (lockCwd) acquireSessionLock(lockCwd, process.pid);
+    } catch {
+      /* 锁不是出话的前置条件。 */
+    }
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastAgentEventAt = Date.now();
       this.resetIdleTimer();
@@ -1676,6 +1688,13 @@ export class AgentSessionWrapper {
   async destroy(): Promise<void> {
     if (!this._alive) return;
     this._alive = false;
+    /* 只释放自己的锁：别人的锁不许多手（releaseSessionLock 内部再校验一次 pid）。 */
+    try {
+      const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
+      if (lockCwd) releaseSessionLock(lockCwd, process.pid);
+    } catch {
+      /* 同上。 */
+    }
     forgetSessionActivity(this.sessionId);
     this.stopSettleWatchdog();
     this.stopStuckWatchdog();
