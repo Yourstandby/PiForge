@@ -1058,7 +1058,7 @@ export interface CollabViewInput {
      * 只把一句结论 post 到黑板），一撤就等于把几百字从协作页删掉，人只看到它
      * 闪了一下。这里让它在气泡撤掉后接管：同一段话留在流里，语气转成已落定。
      */
-    settledText?: { text: string; at: number };
+    settledText?: { text: string; at: number; turn?: number };
   } | null;
 }
 
@@ -1459,18 +1459,38 @@ export function buildView(input: CollabViewInput): CollabView {
    */
   /* 判断做成循环，跑在推送之后：流式那条要等这一帧 push 完才存在（原先插在
      mergeReceipts 后面，等于对着还没生成的条目做，一条都删不掉 —— 有测试才发现）。 */
-  const settledText = new Map<string, string>();
+  const settledText = new Map<string, { text: string; turn?: number }>();
   const settledAuthors = new Set<string>();
   for (const entry of input.board) if (entry.text.trim()) settledAuthors.add(entry.author.id);
+  const stripTailNote = (text: string) => text.replace("（已截断）", "").trim();
+  /**
+   * 这条流式预览与某条终稿是同一段话吗。
+   *
+   * 两个判据，任一成立即可 —— 只看正文互含不够：Host 推的「还在说」是末尾一段
+   * （streamingTextOf 从 1200 字处下刀、且从换行处切），终稿是 tailOf 的另一份切片，
+   * 两边都缺开头，互含关系根本不成立。
+   *   ① 文本身份相同：去掉「（已截断）」后逐字相等；
+   *   ② 正文互含：前缀 / 包含关系（短回答，或一边比另一边短）。
+   * 轮次只管「别把上一轮的终稿和新一轮的开头配成一对」，不参与身份判定。
+   */
+  const sameTalk = (item: CollabStreamItem, talk: { text: string; turn?: number }) => {
+    const part = stripTailNote(item.text);
+    const full = stripTailNote(talk.text);
+    if (!part || !full) return false;
+    if (part === full) return true;
+    if (full.startsWith(part) || part.startsWith(full)) return true;
+    /* 两边都被 HMAC… 不需要：都是「末尾一段」，所以比中段：较长者的尾部或头部
+       包含较短者即算同一条。1200 字尾巴永远是终稿 4000 字尾巴的尾部子串。 */
+    const [longer, shorter] = full.length >= part.length ? [full, part] : [part, full];
+    return longer.includes(shorter);
+  };
+  /* 去重放在推送之后做（调用点在这段下面）：流式那条要等这一帧 push 完才存在。 */
   const dropStaleStream = () => {
     for (const item of stream) {
       if (!item.streaming) continue;
-      const full = settledText.get(item.authorId);
-      const part = item.text.trim();
-      if (!full || !part) continue;
-      if (full.startsWith(part) || part.startsWith(full)) (item as { stale?: boolean }).stale = true;
+      const talk = settledText.get(item.authorId);
+      if (talk && sameTalk(item, talk)) (item as { stale?: boolean }).stale = true;
     }
-    /* 标记在推送之后统一扫一遍：push 都在下面，边扫边删会跳过相邻两条。 */
     for (let i = stream.length - 1; i >= 0; i -= 1) {
       if ((stream[i] as { stale?: boolean }).stale) stream.splice(i, 1);
     }
@@ -1493,7 +1513,7 @@ export function buildView(input: CollabViewInput): CollabView {
   /* 气泡撤掉后接管的那一段（见 settledText 注释）。没有 streaming 标记：
      它不是"正在说"，文案与光标都不该按进行中画。 */
   if (input.parentActivity?.settledText) {
-    const { text, at } = input.parentActivity.settledText;
+    const { text, at, turn } = input.parentActivity.settledText;
     stream.push({
       id: "settled:" + parent.id,
       at,
@@ -1503,6 +1523,7 @@ export function buildView(input: CollabViewInput): CollabView {
       authorName: parent.name,
       role: "parent",
       text,
+      ...(typeof turn === "number" ? { turn } : {}),
       tone: "info",
     });
   }
@@ -1527,7 +1548,7 @@ export function buildView(input: CollabViewInput): CollabView {
     for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
   for (const item of stream) {
-    if (item.id.startsWith("settled:")) settledText.set(item.authorId, item.text.trim());
+    if (item.id.startsWith("settled:")) settledText.set(item.authorId, { text: item.text, turn: item.turn });
   }
   stream.sort(BY_TIME);
   dropStaleStream();
