@@ -753,10 +753,36 @@
 .pf-collab.pf-collab .recruit-bar > .rb-go { flex: none; }
 .pf-collab.pf-collab .recruit-bar > .rb-occ { font-variant-numeric: tabular-nums; }
 .pf-collab.pf-collab .recruit-bar > .rb-go { margin-left: auto; white-space: nowrap; }
+/*
+ * 阻塞原因：从「接在按钮后面的一串裸字」改成一块独立的说明底板。
+ *
+ * 它被 nowrap 挤到第二行之后，正好和板头那排「运行中 · 思考中 · 空闲」同一高度 ——
+ * 两行都只有 11px 灰字，读起来就是一句话被劈成两截。规则：占满整行、自带浅底与左缘、
+ * 开头一个状态圆点；文案按 Inter 排（它是系统在跟人说话，不是命令或数字），
+ * 「招募已关闭」这类结论先说出来，理由跟在后面。 */
 .pf-collab.pf-collab .recruit-bar > .rb-note {
   order: 9; flex: 1 0 100%; min-width: 0;
-  overflow-wrap: anywhere;
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 6px; padding: 5px 8px;
+  font-family: Inter, system-ui, sans-serif;
+  font-size: var(--fs-meta); font-weight: 500; line-height: 1.5;
+  color: #92400e; background: #fffbeb;
+  border-radius: var(--r-sm);
+  border-left: 2px solid #e7c79b;
 }
+.pf-collab.pf-collab .recruit-bar > .rb-note > i {
+  width: 5px; height: 5px; border-radius: 999px; flex: none; background: #d97706;
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note-text { min-width: 0; overflow-wrap: anywhere; }
+/* 只是「档位＝关闭」：不是故障，也不是被拦下 —— 用中性灰，别拿琥珀吓人。 */
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="off"] {
+  color: var(--ink-mut); background: var(--sunken); border-left-color: var(--border-2);
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="off"] > i { background: var(--st-idle); }
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="error"] {
+  color: #b42318; background: #fef3f2; border-left-color: #f5c2be;
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="error"] > i { background: var(--st-block); }
 /* 容器查询挂在板子自己身上：右栏宽度不等于视口宽度，媒体查询在这里永远答错。 */
 .pf-collab.pf-collab .board { container-type: inline-size; }
 @container (max-width: 460px) {

@@ -164,13 +164,28 @@ export function RecruitBar({
             人以为点了会做两件不同的事。动作只有一个 —— 招募。 */}
         {busy ? t("collab.recruit.spawning") : t("collab.recruit.action")}
       </button>
+      {/*
+        阻塞原因自带一块底板（.rb-note[data-tone]）。
+
+        原来它是一串裸琥珀字，跟在「招募」按钮后面：外层 .recruit-bar 是 nowrap，
+        这条虽然被单独 order:9 flex-basis:100% 撑到第二行，却和板头那排
+        「运行中/思考中/空闲」挤在同一个视觉高度上 —— 两句话挨着读，人只看到
+        「招募…关闭…思考中」糊成一片。现在给它自己的底、自己的左缘、开头的圆点，
+        读起来是「这一条的状态说明」，不是接在按钮后面的半句话。
+      */}
       {blockedReason && (
-        <span className="rb-note">
-          {blockedReason}
+        <span className="rb-note" data-tone={policy === "off" ? "off" : "blocked"} role="status">
+          <i aria-hidden="true" />
+          <span className="rb-note-text">{blockedReason}</span>
           {blocked === "limitParent" && <span className="rb-flag">超阈值</span>}
         </span>
       )}
-      {error && <span className="rb-note">{error}</span>}
+      {error && (
+        <span className="rb-note" data-tone="error" role="alert">
+          <i aria-hidden="true" />
+          <span className="rb-note-text">{error}</span>
+        </span>
+      )}
     </div>
   );
 }
