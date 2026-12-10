@@ -1,5 +1,19 @@
 #!/usr/bin/env node
 /**
+ * ⚠️ 状态：实验性，未接入任何真实流程（2026-12 审计）。
+ *
+ * 审计事实：
+ *   - 本仓库 .pi/tasks/ 为空、.pi/project.json 不存在 —— 本文件和 agent-host 的 loop_run
+ *     都**没有真实使用记录**；
+ *   - 真正在跑的并行机制是 orchestrator（~/.pi/orchestrator-worktrees 里 49 棵树）；
+ *   - 本文件 671 行里的 plan/gate/merge/verify 与 agent-host/loop-* 是同一批能力的影子实现。
+ *
+ * 所以：**要自动跑完一个项目，用 loop_run**（agent-host 里那套：决策、预算、熔断、审批、
+ * 崩溃恢复都在）。这个文件只在两种场合值得用：
+ *   1. 出了问题要逐片排查（gate --retry-failed / status --json）；
+ *   2. 契约切错了要重切（replan，agent-host 里没有对应能力）。
+ * 不要让两个驱动同时跑：loop-driver 是 .pi/project.json 的唯一写者且不可重入。
+ *
  * 协作 loop：把「契约 → 各树并行 → 闸门 → 合流 → 集成验证 → 收尾」写成一个可裁决的循环。
  *
  * 它不写业务代码，只负责四件事：
