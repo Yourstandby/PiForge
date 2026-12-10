@@ -2054,3 +2054,33 @@
   .pf-collab.pf-collab .msg-meter { animation: none; }
 }
 .pf-collab.pf-collab .app[data-motion="off"] .msg-meter { animation: none; }
+
+/* 能力池分组：一屏 30 项平铺扫不完 —— 按 MCP / 技能分堆，每组一行搜索框，
+   折叠时只露前几个。配色沿用 .cap-chip 的虚线 chip，不另造一套。 */
+.pf-collab .cap-pool-groups { display: flex; flex-direction: column; gap: 7px; }
+.pf-collab .cap-group { display: flex; flex-direction: column; gap: 4px; }
+.pf-collab .cap-group-head { display: flex; align-items: center; gap: 5px; }
+.pf-collab .cap-group-title {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
+  font-size: 8.5px; font-weight: 600; letter-spacing: .04em; color: var(--ink-2);
+  background: none; border: 0; padding: 0; cursor: pointer;
+}
+.pf-collab .cap-group-title:hover { color: var(--accent); }
+.pf-collab .cap-group-n {
+  font: 7.5px/1 "JetBrains Mono", monospace; color: #A6AEBB;
+  background: #F2F4F7; border-radius: 4px; padding: 1px 3px;
+}
+.pf-collab .cap-search {
+  flex: 1; min-width: 0; height: 18px;
+  font: 9px/1 -apple-system, "Segoe UI", sans-serif; color: var(--ink-2);
+  background: #fff; border: 1px solid var(--border-2); border-radius: 5px; padding: 0 5px;
+  outline: none;
+}
+.pf-collab .cap-search:focus { border-color: var(--accent); }
+.pf-collab .cap-search::placeholder { color: #B6BCC8; }
+.pf-collab .cap-more {
+  align-self: flex-start; font-size: 8.5px; color: var(--accent);
+  background: none; border: 0; padding: 0; cursor: pointer;
+}
+.pf-collab .cap-more:hover { text-decoration: underline; }
+

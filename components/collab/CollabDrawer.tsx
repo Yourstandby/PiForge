@@ -77,6 +77,83 @@ const CAP_STATE_LABEL: Record<string, string> = {
 
 const EMPTY_GATE: CollabGate = { state: "open", conditions: [], blockedBy: [] };
 
+/**
+ * 一组可接入能力（MCP 或 skill），带一个按名字检索的输入框。
+ *
+ * 为什么必须分两堆 + 搜索：真机上一屏就有 30 项（5 个 MCP + 25 个 skill），
+ * 平铺成一长串 chip 时找一样东西只能从头扫到尾；而且同名 id 分属两边
+ * （fast-anything 既是 MCP 也是 skill），混在一起根本分不清点的是哪一个。
+ *
+ * 折叠只影响"看不见"，不影响排序：命中项永远按原顺序出现，人找过一次下次还在原地。
+ */
+function CapGroup({
+  kind,
+  items,
+  onAttach,
+}: {
+  kind: "mcp" | "skill";
+  items: readonly CollabCapDecl[];
+  onAttach: (decl: CollabCapDecl) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const key = query.trim().toLowerCase();
+  const matched = key.length === 0 ? items : items.filter((decl) => decl.id.toLowerCase().includes(key));
+  /* 搜过就展开：输了字还收着，等于没搜。 */
+  const expanded = open || key.length > 0;
+  const shown = expanded ? matched : matched.slice(0, GROUP_PREVIEW);
+  if (items.length === 0) return null;
+  return (
+    <div className="cap-group" data-kind={kind}>
+      <div className="cap-group-head">
+        <button
+          type="button"
+          className="cap-group-title"
+          aria-expanded={expanded}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+          {kind === "mcp" ? "MCP" : "技能"}
+          <span className="cap-group-n">{items.length}</span>
+        </button>
+        <input
+          type="search"
+          className="cap-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={kind === "mcp" ? "按名字搜 MCP" : "按名字搜技能"}
+          aria-label={kind === "mcp" ? "按名字搜 MCP" : "按名字搜技能"}
+        />
+      </div>
+      {shown.length === 0 ? (
+        <p className="cap-empty">没匹配到「{query.trim()}」</p>
+      ) : (
+        <div className="cap-chips">
+          {shown.map((decl) => (
+            <button
+              key={decl.id}
+              type="button"
+              className="cap-chip"
+              title={decl.scope + " · " + decl.id}
+              onClick={() => onAttach(decl)}
+            >
+              + {decl.id}
+            </button>
+          ))}
+        </div>
+      )}
+      {!expanded && matched.length > shown.length && (
+        <button type="button" className="cap-more" onClick={() => setOpen(true)}>
+          还有 {matched.length - shown.length} 个
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 折叠时每组露出几个：够看出这堆是什么，又不至于把抽屉撑满。 */
+const GROUP_PREVIEW = 6;
+
 export function CollabDrawer({
   agent,
   agents,
@@ -641,7 +718,11 @@ export function CollabDrawer({
           {canEditCaps && onAttach && (
             <div className="cap-pool">
               {/* 标题带上剩余项数：池子有 8 项，只写「还可以接入」看不出还剩几个没试。 */}
-              <p className="cap-group-label">还可以接入 · {pool.length}</p>
+              {/*
+           * 30 项摊平是扫不完的：按 MCP / 技能分成两组，每组一行搜索框。
+           * 分组本身也是信息 —— 同名 id 分属两边（fast-anything 既是 MCP 也是 skill）。
+           */}
+          <p className="cap-group-label">还可以接入 · {pool.length}</p>
               {/* 空清单要说清两种原因：真装了什么、或者根本没读到。以前只印一句
                   「没有可接入的能力了」，人分不清是该去装，还是面板读错了。 */}
               {pool.length === 0 && (
@@ -651,20 +732,16 @@ export function CollabDrawer({
                     : "已安装的都接上了，没有剩余可接入项。"}
                 </p>
               )}
-              <div className="cap-chips">
-                {pool.map((decl) => (
-                  <button
-                    key={decl.id}
-                    type="button"
-                    className="cap-chip"
-                    onClick={() =>
+              <div className="cap-pool-groups">
+                {(["mcp", "skill"] as const).map((kind) => (
+                  <CapGroup
+                    key={kind}
+                    kind={kind}
+                    items={pool.filter((decl) => decl.kind === kind)}
+                    onAttach={(decl) =>
                       onAttach({ agentId: agent.id, kind: decl.kind, id: decl.id, label: decl.label, granted: true })
                     }
-                  >
-                    + {decl.id}
-                    {/* 同名 MCP 与 skill 会有两个按钮：种类标签必须显眼，否则看着像重复项。 */}
-                    <span className="cap-chip-kind">{decl.kind === "mcp" ? "MCP" : "技能"}</span>
-                  </button>
+                  />
                 ))}
               </div>
             </div>
