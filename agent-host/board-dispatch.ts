@@ -267,7 +267,13 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
    * 顺序不能反 —— 先问再推，会把「帮我修登录页的报错」这种活也变成一轮反问：
    * 候选总是有的（索引里总能模糊出一两个路径），而人已经说清要什么了。
    */
-  const moves = deriveScopeMoves({ index, seats: writeCapableSeats() });
+  /** prefer：人原话里写到的路径排最前（见 change-scope 的 mentionedPaths）。 */
+  const moves = deriveScopeMoves({
+    index,
+    seats: writeCapableSeats(),
+    prefer: input.entry.text,
+    singleTarget: true,
+  });
   if (!moves || moves.length === 0) return null;
 
   /**

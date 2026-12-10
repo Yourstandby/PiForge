@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resetBoardDispatchForTest, dispatchSeatAgents } from "./board-dispatch.ts";
-import { deriveScopeMoves, scopeNeedsHuman } from "./change-scope.ts";
+import { deriveScopeMoves, mentionedPaths, scopeNeedsHuman } from "./change-scope.ts";
 import { CHOICE_SELF_PICK, choicesFromRefs } from "../lib/collab/decision.ts";
 
 /**
@@ -231,3 +231,32 @@ test("文件名单选项由 refs 还原，路径原样不经过 label 清洗", (
   assert.equal(choices.at(-1)!.label, CHOICE_SELF_PICK);
 });
 
+
+test("人原话里写了路径：推导优先派那个文件（而不是浅层短名）", () => {
+  const deep = "agent-host/very/deep/nested/VeryLongModuleName.ts";
+  const shallow = "lib/a.ts";
+  const moves = deriveScopeMoves({
+    index: [shallow, deep, "lib/b.ts"],
+    seats: ["coder"],
+    prefer: "把 " + deep + " 里的热文件判定改一下",
+  });
+  assert.ok(moves);
+  assert.deepEqual(moves[0]!.files, [deep]);
+});
+
+test("提到的路径撞热文件时不抢位：宁可退回普通候选", () => {
+  const moves = deriveScopeMoves({
+    index: ["package.json", "lib/a.ts", "lib/b.ts"],
+    seats: ["coder"],
+    prefer: "改一下 package.json",
+  });
+  assert.ok(moves);
+  assert.notDeepEqual(moves[0]!.files, ["package.json"]);
+});
+
+test("mentionedPaths 只认索引里真有的路径，后缀式写法也算", () => {
+  const index = ["agent-host/change-scope.ts", "lib/collab/dispatch.ts"];
+  assert.deepEqual(mentionedPaths("改 change-scope.ts 的判定", index), ["agent-host/change-scope.ts"]);
+  assert.deepEqual(mentionedPaths("lib/collab/dispatch.ts 这里", index), ["lib/collab/dispatch.ts"]);
+  assert.deepEqual(mentionedPaths("改一下登录页", index), []);
+});

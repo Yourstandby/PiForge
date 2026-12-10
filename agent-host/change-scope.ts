@@ -210,14 +210,27 @@ export function deriveScopeMoves(input: {
   directorId?: string;
   maxFiles?: number;
   maxMoves?: number;
+  /** 原话：里面写到的代码路径优先派。 */
+  prefer?: string;
+  /** 只派一个席位（Host 兜底导流用）：没人点名时不该同时惊动两个人。 */
+  singleTarget?: boolean;
 }): ScopeMove[] | null {
   const maxFiles = input.maxFiles ?? BOARD_MAX_ASSIGN_FILES;
   const maxMoves = Math.max(1, Math.min(input.maxMoves ?? DERIVE_MAX_MOVES, DERIVE_MAX_MOVES));
   const seats = [...new Set(input.seats.filter((seat) => seat.trim().length > 0))];
   if (seats.length === 0) return null;
 
-  const pool = [...new Set(input.index.filter((file) => DERIVE_CODE_FILE.test(file)))].sort();
+  let pool = [...new Set(input.index.filter((file) => DERIVE_CODE_FILE.test(file)))].sort();
   if (pool.length === 0) return null;
+
+  /**
+   * 人点名的路径排最前。
+   *
+   * 推导原本只按"浅层 + 短名"排，于是「改一下 agent-host/change-scope.ts 的热文件判定」
+   * 会被派去改一个更深更无关的文件 —— 人已经把答案写在句子里了。
+   */
+  const named = input.prefer ? mentionedPaths(input.prefer, pool).filter((file) => !hotHits([file]).length) : [];
+  if (named.length > 0) pool = [...named, ...pool.filter((file) => !named.includes(file))];
 
   /**
    * 优先挑不在热文件上的候选：热路径（HOT_PATH_GLOBS）是"并行改必然冲突"的那批，
@@ -226,14 +239,29 @@ export function deriveScopeMoves(input: {
   const cold = pool.filter((file) => hotHits([file]).length === 0);
   const candidates = cold.length >= 2 ? cold : pool;
 
+  /**
+   * 推导档只交**一个**人接：Host 自己挑的文件没有"谁的活"这层语义，
+   * 一条请求同时交给 Coder 和 UI 只会让两边改到同一片区域。人手点名时才按 assign 多派。
+   *
+   * named 非空 = 人已经在句子里指了文件，那更是单点改动。
+   */
+  const limit = input.singleTarget ? 1 : Math.max(1, input.maxMoves ?? DERIVE_MAX_MOVES);
   const seatsForWork = [...seats];
   if (input.directorId && seatsForWork.length === 0) seatsForWork.push(input.directorId);
   /** 同一批文件并发改必然撞车 → 文件数和席位取小，多出来的活留在原处。 */
-  const count = Math.min(seatsForWork.length, candidates.length, maxMoves, maxFiles);
+  const count = Math.min(seatsForWork.length, candidates.length, Math.min(limit, maxMoves), maxFiles);
   if (count === 0) return null;
 
-  /* 先浅后深：入口文件（层级浅、名字短）优先，深埋 20 层的文件当候选没有意义。 */
+  /**
+   * 人点名的排最前，其余「先浅后深」（入口文件优先，深埋 20 层的当候选没有意义）。
+   *
+   * 排序必须在这里做：上面把 named 拼进 pool 只是为了让它们进入候选集，
+   * 这一段的无条件重排会把顺序又打回浅层优先 —— 人就白写了路径。
+   */
   const ordered = [...candidates].sort((a, b) => {
+    const aNamed = named.includes(a) ? 0 : 1;
+    const bNamed = named.includes(b) ? 0 : 1;
+    if (aNamed !== bNamed) return aNamed - bNamed;
     const depth = a.split("/").length - b.split("/").length;
     return depth !== 0 ? depth : a.length - b.length || a.localeCompare(b);
   });
@@ -249,6 +277,27 @@ export function deriveScopeMoves(input: {
 export function scopeQuery(text: string): string {
   const words = text.match(/[A-Za-z][A-Za-z0-9_./-]{2,}/g) ?? [];
   return words.slice(0, 8).join(" ");
+}
+
+/**
+ * 人话里的路径样片段：`agent-host/change-scope.ts`、`lib/a.ts`、`Card.tsx`。
+ *
+ * 与 scopeQuery 分开：那个是给"人只说了要什么"用的模糊搜索，会抓一堆普通单词；
+ * 这个是**明确指了文件**，命中就该排到最前面 —— 人打了路径还要被推导改到别的文件上，
+ * 是最没道理的一种错。
+ */
+const PATH_LIKE = /[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|rb|php|vue|svelte|css|scss)/gi;
+
+export function mentionedPaths(text: string, index: readonly string[]): string[] {
+  const typed = (String(text ?? "").match(PATH_LIKE) ?? []).map((hit) => hit.replace(/^\.\//, "").toLowerCase());
+  if (typed.length === 0) return [];
+  /** 命中规则：索引路径以它结尾（人常只写后缀，如 `change-scope.ts`），或它就在索引里。 */
+  const hits: string[] = [];
+  for (const file of index) {
+    const lower = file.toLowerCase();
+    if (typed.some((typedPath) => lower === typedPath || lower.endsWith("/" + typedPath))) hits.push(file);
+  }
+  return hits;
 }
 
 /** 补范围的候选：从真实索引里按正文关键词打分，只给前几个，别铺一屏。 */

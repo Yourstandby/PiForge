@@ -56,7 +56,7 @@ import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { AgentAvatar } from "./AgentAvatar";
-import { choicesFromText, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
+import { choicesForQuestion, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
@@ -754,7 +754,11 @@ function SurfaceLive({
     ? {
         question: askEntry.text,
         choices: ((): DecisionChoice[] => {
-          const parsed = choicesFromText(askEntry.text);
+          /**
+           * 文件类反问（Host 问「要我改哪个文件？」）的选项来自提问上的 candidate: refs，
+           * 不是从正文抠：label 会被截到 90 字、反引号被洗掉，长路径就点不对了。
+           */
+          const parsed = choicesForQuestion(askEntry);
           if (parsed.length > 0) return parsed;
           return [
             { id: "go", label: t("collab.decision.goAhead") },
@@ -763,9 +767,14 @@ function SurfaceLive({
         })(),
       }
     : null;
-  /** 选了就走答复路径：写回黑板 + 唤醒主 Agent，和人在输入框里打一句是同一件事。 */
+  /**
+   * 选了就走答复路径：写回黑板 + 唤醒主 Agent，和人在输入框里打一句是同一件事。
+   *
+   * 文件类选项发**原样路径**，不发按钮上的 label：Host 那边（resolveScopePick）按路径认人，
+   * 而 label 只保证好看（截断、去反引号），路径必须一字不差，否则改到别的文件上。
+   */
   const decideQuestion = (choice: DecisionChoice) => {
-    send(choice.label, "answer");
+    send(choice.file ?? choice.label, "answer");
   };
 
   /** 机器记录：只写黑板，不唤醒 Agent。 */
