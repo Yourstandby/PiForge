@@ -32,10 +32,16 @@
   --border: #e4e7ec;
   --border-2: #d0d5dd;
   --rail: #c9d0db;
+  /* 底板备用色：.rb-note 与板尾用它做"比 --sunken 再深一档"的底，
+     这两个令牌此前只在 collab-patches.css 里定义，v2 单独加载时 var() 会静默退化成继承色。 */
+  --sunken-2: #f7f8fa;
+  --paper-2: #fafafb;
 
-  --accent: var(--ocd-tweak-accent-color, #4f46e5);
-  --accent-soft: #eef0fe;
-  --accent-ring: 0 0 0 3px rgb(79 70 229 / 0.14);
+  /* 主色收敛：能紫 #4f46e5 + 淡紫底 #eef0fe 是“AI 生成感”的最大来源。
+     改成石蓝灰 —— 与界面里的 ink 同族、几乎无彩，软底只比 --sunken 深一档。 */
+  --accent: var(--ocd-tweak-accent-color, #40566E);
+  --accent-soft: #EDF0F3;
+  --accent-ring: 0 0 0 3px rgb(64 86 110 / 0.14);
 
   --st-work: #2563eb;
   --st-block: #dc2626;
@@ -195,7 +201,7 @@
   height: 22px; padding: 0 4px 0 8px;
   font-size: var(--fs-meta);
   color: var(--accent); background: var(--accent-soft);
-  border: 1px solid rgb(79 70 229 / 0.18); border-radius: 999px;
+  border: 1px solid rgb(64 86 110 / 0.18); border-radius: 999px;
 }
 
 /* 流：定宽居中，行长靠容器宽度收敛，不再用视口断点乱设帽。 */
@@ -263,7 +269,7 @@
 .pf-collab.pf-collab .msg-text > h2:first-child,
 .pf-collab.pf-collab .msg-text > h3:first-child { margin-top: 0; }
 .pf-collab.pf-collab .msg-text strong { color: var(--ink); font-weight: 600; }
-.pf-collab.pf-collab .msg-text a { color: var(--accent); text-decoration-color: rgb(79 70 229 / 0.3); }
+.pf-collab.pf-collab .msg-text a { color: var(--accent); text-decoration-color: rgb(64 86 110 / 0.3); }
 .pf-collab.pf-collab .msg-text li + li { margin-top: 4px; }
 
 /* 人说的话 = 一张卡（唯一被包起来的发言者）；agent = 直接排字。
@@ -493,11 +499,27 @@
 .pf-collab.pf-collab .activity-bar[data-handoff="true"] { background: #fffbf0; }
 
 /* ============================ 5. 任务流（右栏） ============================ */
+/* 板头（336px 右栏实测重叠的根因在这里）：原来写死 height: 52px。板头里塞的是
+   三行文字（.board-title / .board-meta / .board-sub）再加同级 .legend 与 .sim，
+   52px 装不下 —— 多出来的行不是把盒子撑高，而是叠在同一块像素上：
+   「1 次交接」压在「循环」按钮上就是这个结果。高度改成下限，让内容自己决定。
+   换行、行距与各块的伸缩基准见紧跟着的那几条规则。 */
 .pf-collab.pf-collab .board-head {
-  height: 52px; padding: 10px 14px;
+  min-height: 52px; padding: 10px 14px;
+  flex-wrap: wrap; row-gap: 6px; align-items: flex-start;
   background: var(--canvas);
   border-bottom: 1px solid var(--border);
 }
+/* 谁在压谁：设计稿（collab-design.css:339）只给了 .board-title-wrap 一个 min-width: 0，
+   没给 flex 基准 —— 于是它和 .legend（:342，只有 margin-left: auto）、
+   .sim（:345，没有 white-space: nowrap）在同一行里互相压缩：
+   三行文字抢不到宽度，图例和开关又被压到内容宽以下，字就直接压在一起。
+   规则：文字块独占第一行，图例与开关退到第二行，各自不再被压。 */
+.pf-collab.pf-collab .board-title-wrap { flex: 1 1 100%; min-width: 0; }
+.pf-collab.pf-collab .board-meta,
+.pf-collab.pf-collab .board-sub { min-width: 0; overflow-wrap: anywhere; }
+.pf-collab.pf-collab .legend { flex: 0 0 auto; flex-wrap: wrap; max-width: 100%; }
+.pf-collab.pf-collab .sim { flex: 0 0 auto; white-space: nowrap; }
 .pf-collab.pf-collab .board-title {
   font-size: var(--fs-ui); font-weight: 600; color: var(--ink); letter-spacing: -0.005em;
 }
@@ -772,11 +794,13 @@
 
   --border: #282d35;
   --border-2: #333941;
+  --sunken-2: #1b1f25;
+  --paper-2: #171b21;
   --rail: #3d444d;
 
-  --accent: var(--ocd-tweak-accent-color, #7c8cff);
-  --accent-soft: #21263a;
-  --accent-ring: 0 0 0 3px rgb(124 140 255 / 0.22);
+  --accent: var(--ocd-tweak-accent-color, #93A9C4);
+  --accent-soft: #232C36;
+  --accent-ring: 0 0 0 3px rgb(147 169 196 / 0.22);
 
   --st-work: #6d9bff;
   --st-block: #f97066;
@@ -850,6 +874,12 @@
 @container (max-width: 460px) {
   .pf-collab.pf-collab .recruit-bar > .rb-sig { display: none; }
   .pf-collab.pf-collab .recruit-bar > .rb-go { padding: 0 6px; }
+}
+/* 336px 右栏放不下四个状态图例：「运行中 / 阻塞 / 思考中 / 空闲」连同间隙约 200px，
+   还得和 .sim 同排。图例本身是给宽屏看的教学物 —— 窄栏里状态色已经写在卡片左侧
+   状态条和状态点上，再列一遍只是重复。窄容器直接不画，让板头回到两行。 */
+@container (max-width: 460px) {
+  .pf-collab.pf-collab .legend { display: none; }
 }
 
 /* 准入检查（336px 右栏实测）：条件行 grid 1fr 1fr，每列 ~150px，七条全被截成同样的
@@ -1102,7 +1132,7 @@
 .pf-collab.pf-collab .activity-plan-dot { width: 5px; height: 5px; border-radius: 999px; background: var(--border-2); }
 .pf-collab.pf-collab .activity-plan-dot[data-state="done"] { background: var(--st-done); }
 .pf-collab.pf-collab .activity-plan-dot[data-state="current"] {
-  background: var(--accent); box-shadow: 0 0 0 2px rgb(79 70 229 / 0.16);
+  background: var(--accent); box-shadow: 0 0 0 2px rgb(64 86 110 / 0.16);
 }
 .pf-collab.pf-collab .activity-plan-text { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 当前这一步的标题：能占多宽占多宽，超出省略 —— 全文在 title 里。 */
@@ -1379,3 +1409,27 @@
   font-size: 11px;
 }
 .pf-collab.pf-collab .tool.tool-toggle:hover { background: var(--sunken); border-radius: 6px; }
+
+/* ═══ 主按钮统一：一档石蓝灰，不再发光的能紫 ═══════════════════════════════════
+ *
+ * .btn-send（输入框旁的「写黑板」、任务线程里的发送）原来直接吃 --accent（能紫 #4F46E5）+ 白字，
+ * 一屏三四个实心紫按钮，是这张界面「AI 生成感」最重的一处。规则：
+ *   1) 主按钮只有 --accent 一档（石蓝灰），悬停**加深**而不是提亮 ——
+ *      提亮会让它重新变得像发光按钮，而提亮正是这一轮要去掉的调子；
+ *   2) 内高光留一条 1px 白线，把「可点的一块」跟旁边纯色块区分开；
+ *   3) 禁用态退回灰底灰字、去掉内高光，因为主色已经是灰蓝，不再靠降低透明度区分。
+ *
+ * gate 的主按钮（.gate-go-primary）**刻意不在这里**：它在 .gate[data-state="open"]
+ * 下是实心绿（准行）、blocked 下是琥珀描边（被拦），语义完全由状态决定，
+ * 再叠一层品牌色会把「能不能动手」这条唯一信号糊掉。见本文件 ~704-716 行。
+ */
+.pf-collab.pf-collab .btn-send {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.pf-collab.pf-collab .btn-send:hover:not(:disabled) {
+  background: #33475C; border-color: #33475C; filter: none;
+}
+.pf-collab.pf-collab .btn-send:disabled {
+  background: var(--sunken); color: #A6AEBB; border-color: var(--border); box-shadow: none;
+}
