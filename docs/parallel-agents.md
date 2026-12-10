@@ -123,6 +123,32 @@ loop 是长跑：状态文件会丢、树会撞、合流会冲突。每一类都
 
 - `0` 成功；`1` 失败（闸门红、主仓脏、契约不成立、冲突、`cleanup` 有树没回收）
 - `status` 在 `stalled` 时返回 `1`，其余阶段返回 `0` —— 它回答的是「下一步」，不是「成了没」
+
+## 8. 与 agent-host `loop_run` 的关系（别造第二套）
+
+仓库里有两个名字像「loop」的东西，职责必须分清，否则会各写一套决策机：
+
+| | `agent-host/loop-*` + `loop_run` 工具 | `scripts/collab-loop.mjs` |
+| --- | --- | --- |
+| 定位 | **唯一驱动者**：决策、预算、熔断、审批、崩溃恢复 | **有人在场时的手动工具**：逐片闸门、重新切分、回收工作树 |
+| 决策 | `decideTick`（纯函数，DAG 死锁判据，不猜阈值） | 只输出「下一步动作」，不自己做决定 |
+| 合流 | worker 分支 → `integration/<projectId>`，绝不碰主干 | 同一套 `task-merge.mjs` |
+| 何时用 | 人不在场、要自己跑完 | 出了问题要逐片排查、或契约切错了要重切 |
+
+两者共用同一份输入：`.pi/tasks/<taskId>/contract.json`（切片、路径、验收命令）。
+所以 `collab-loop` 的 `replan` / `gate --retry-failed` 可以作为 `loop_run` 停下来之后的下一步动作来源，
+但**不要让两个驱动同时跑**：`loop-driver` 是 `.pi/project.json` 的唯一写者且不可重入。
+
+### verify 的锚点（假绿防线）
+
+orchestrator 早就演化成「一个任务一棵树」，而 `loop-driver` 的 verify 曾经锚在 `deps.cwd`（主仓）。
+后果是**假绿**：worker 在 A 树改完，verify 在干净的主仓跑 → 全绿 → 合流的是没被验过的代码。
+
+现在 `DispatchResult.cwd` 会把 worker 的树带回来，记进 `PlanNode.workerCwd`，verify 与产物检查都在那棵树里跑：
+
+- worker 报了树 → 必须在那棵树里验；
+- 树已经不在 → 按失败计（`E_VERIFY_CWD_GONE`），**不回落主仓** —— 回落就是把「没改动」验成「通过」；
+- worker 没报树（老计划/同树时代）→ 用 `deps.cwd`，行为不变。
 `node scripts/verify-build-isolation.mjs --build` 会真跑两次并发构建来验证。
 
 ## 6. review 侧

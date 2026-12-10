@@ -449,3 +449,56 @@ test("缺二进制这类缺口不自动重试，交给人", async () => {
     assert.ok(calls >= 1);
   });
 });
+
+test("verify 跑在 worker 自己的工作树里，不是主仓（假绿防线）", async () => {
+  await withTempRepo(async (cwd) => {
+    const tree = join(cwd, "worker-tree");
+    mkdirSync(tree, { recursive: true });
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: string[] = [];
+    const dispatch = async (): Promise<DispatchResult> => ({ ok: true, cwd: tree });
+    const run: CommandRunner = async (_argv, runCwd) => {
+      seen.push(runCwd);
+      return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+    };
+    const result = await runLoop({ cwd, dispatch, run });
+    assert.equal(result.outcome, "complete");
+    assert.deepEqual(seen, [tree], "verify 必须在 worker 的树里跑：主仓干净会让「没改动」验成绿");
+  });
+});
+
+test("worker 树没了：按失败计，绝不回落主仓把「没改动」验成绿", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: string[] = [];
+    const dispatch = async (): Promise<DispatchResult> => ({ ok: true, cwd: join(cwd, "gone-tree") });
+    const run: CommandRunner = async (_argv, runCwd) => {
+      seen.push(runCwd);
+      return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+    };
+    const result = await runLoop({ cwd, dispatch, run });
+    assert.deepEqual(seen, [], "树不存在时一条 verify 都不该跑");
+    assert.ok(
+      result.events.some((event) => event.type === "dispatch-failed" && /E_VERIFY_CWD_GONE/.test(event.reason)),
+      "必须明说工作树没了，而不是悄悄换成主仓",
+    );
+  });
+});
+
+test("dispatch 不报 cwd 时退回同树：老计划行为不变", async () => {
+  await withTempRepo(async (cwd) => {
+    planWith(cwd, ["a"]);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: string[] = [];
+    const dispatch = async (): Promise<DispatchResult> => ({ ok: true });
+    const run: CommandRunner = async (_argv, runCwd) => {
+      seen.push(runCwd);
+      return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+    };
+    const result = await runLoop({ cwd, dispatch, run });
+    assert.equal(result.outcome, "complete");
+    assert.deepEqual(seen, [cwd], "没报树就用 deps.cwd（向后兼容）");
+  });
+});

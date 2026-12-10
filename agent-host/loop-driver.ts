@@ -19,6 +19,7 @@ import { join } from "node:path";
 import {
   loadProjectPlan,
   markRunning,
+  setWorkerCwd,
   recordCrash,
   recordFailure,
   recordUsage,
@@ -68,6 +69,11 @@ export interface DispatchResult {
   report?: string;
   /** worker 有没有正常交接（不是"活干对了"）。 */
   ok: boolean;
+  /**
+   * 这一轮 worker 实际在哪棵树里干活。给了就必须在它里面 verify ——
+   * 主仓干净时在 deps.cwd 跑 verify 会全绿，那是假绿。不给 = 同树（老行为）。
+   */
+  cwd?: string | null;
   /** 本轮 token 消耗：Q6 定的计量表，算在任务头上。 */
   tokensUsed?: number;
   usdSpent?: number;
@@ -665,6 +671,9 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       });
       if (feedback.length > 0) consumePendingFeedback(deps.cwd, taskId);
       plan = recordUsage(plan, taskId, { tokens: dispatched.tokensUsed ?? 0, usd: dispatched.usdSpent ?? 0 });
+      /* 先落盘再干活：worker 树的位置必须和 running 状态一起持久化，否则驱动崩了重启后
+         就再也找不到那棵树 —— 只能回落主仓去 verify，也就是假绿。 */
+      if (dispatched.cwd !== undefined) plan = save(setWorkerCwd(plan, taskId, dispatched.cwd ?? null));
 
       if (dispatched.crashed) {
         const recovered = recordCrash(plan, taskId);
@@ -687,8 +696,23 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         continue;
       }
 
+      /**
+       * verify 的锚点：worker 报了自己的树就用它，否则退回同树（老行为）。
+       *
+       * 树没了**不许**静默回落主仓：主仓是干净的，verify 会绿，于是「没改动」被验成
+       * 「通过了」。这种情况按失败计，让重派或熔断接管。
+       */
+      const verifyCwd = dispatched.cwd ?? deps.cwd;
+      if (dispatched.cwd && !existsSync(dispatched.cwd)) {
+        const reason = `E_VERIFY_CWD_GONE worker 工作树已不存在：${dispatched.cwd}（拒绝回落主仓：那会把「没改动」验成绿）`;
+        rememberFailure(taskId, { attempt: attemptNow, fingerprint: "verify:cwd-gone", outputTail: reason });
+        const gone = recordFailure(plan, taskId, "verify:cwd-gone");
+        plan = save(gone.plan);
+        emit({ type: "dispatch-failed", taskId, crashed: false, reason });
+        continue;
+      }
       const verdict = await runVerify(commands.commands, {
-        cwd: deps.cwd,
+        cwd: verifyCwd,
         run: deps.run,
         timeoutMs: deps.timeoutMs,
       });
@@ -706,7 +730,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const specs = loadArtifactSpecs(deps.cwd, taskId);
         specList = specs.ok ? specs.specs : [];
         const artifacts = specs.ok
-          ? checkArtifacts(deps.cwd, specList)
+          ? checkArtifacts(verifyCwd, specList)
           : { ok: false as const, problems: [specs.reason], fingerprint: "artifact:contract" };
         if (!artifacts.ok) {
           emit({ type: "artifact-missing", taskId, problems: artifacts.problems, fingerprint: artifacts.fingerprint });

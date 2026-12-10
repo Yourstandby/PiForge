@@ -50,6 +50,14 @@ export interface PlanNode {
   /** 非空 = 本节点已拆成这些子节点，终态，不再参与调度（只准拆一次）。 */
   splitInto: string[];
   blockedReason: string | null;
+  /**
+   * 这一轮的活是在哪棵工作树里干的（worker 的 cwd）。null = 老计划／同树时代。
+   *
+   * 为什么要记在节点上：orchestrator 早就演化成「一个任务一棵树」，而 verify 还锚在
+   * 主仓 deps.cwd —— worker 在 A 树改完、verify 在 B 树（主仓）跑，主仓干净就全绿，
+   * 这是**假绿**，比红灯危险得多。记下来，verify 才知道该去哪儿看。
+   */
+  workerCwd: string | null;
 }
 
 export interface PlanUsage {
@@ -121,6 +129,15 @@ export function newNode(input: {
     splitFrom: input.splitFrom ?? null,
     splitInto: [],
     blockedReason: null,
+    workerCwd: null,
+  };
+}
+
+/** 记录/清除某一轮的工作树。清空用 null（worker 树被回收后不要留着旧路径）。 */
+export function setWorkerCwd(plan: ProjectPlan, taskId: string, cwd: string | null): ProjectPlan {
+  return {
+    ...plan,
+    nodes: plan.nodes.map((node) => (node.taskId === taskId ? { ...node, workerCwd: cwd } : node)),
   };
 }
 
@@ -238,6 +255,7 @@ export function parseProjectPlan(raw: unknown): ParseProjectPlanResult {
       splitFrom: str(item.splitFrom) || null,
       splitInto: strArray(item.splitInto),
       blockedReason: str(item.blockedReason) || null,
+      workerCwd: str(item.workerCwd) || null,
     });
   }
 
