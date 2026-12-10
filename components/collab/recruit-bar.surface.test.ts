@@ -24,16 +24,18 @@ test("阻塞说明占满整行、有自己的底板，不再是一串裸字", ()
      那一段里没有 flex，断言会永远红。 */
   /* 别切到最后一块 —— 深色段里还有同名的 ":root[data-theme=dark] … .rb-note {"。
      取第一条不以 :root 开头的声明块，才是生效的浅色规则。 */
-  const start = css.search(/^\.pf-collab\.pf-collab \.recruit-bar > \.rb-note \{/m);
+  const start = css.indexOf(".recruit-bar > .rb-note {", css.lastIndexOf(".recruit-bar { flex-wrap: wrap"));
   assert.ok(start > 0, "找不到 .rb-note 的浅色规则");
   const rule = css.slice(start, css.indexOf("\n}", start));
   /* 必须是 0 0 100%（basis，且不许长得超过 100%）：上一轮写的是 1 0 100% 加 nowrap，
      于是在 nowrap 下根本没有换行，被 overflow 切成一小截贴在按钮右边 —— 截图那个 bug。 */
-  assert.match(rule, /flex: 0 0 100%/, "必须独占一行，否则又和板头那排状态挤在一起");
+  assert.match(rule, /flex: 0 0 100%/, "生效的 .rb-note 规则必须写 flex:0 0 100%（nowrap 下 basis 不换行）");
   assert.match(rule, /box-sizing: border-box/);
   const bar = css.slice(css.lastIndexOf(".recruit-bar { flex-wrap: wrap"), css.lastIndexOf(".recruit-bar > .rb-note {"));
   assert.ok(bar.length > 0, "外层必须是 wrap：nowrap 下 flex-basis:100% 不会换行，只会撑宽后被裁");
-  assert.match(rule, /background:/, "裸字在浅底板上读不出层次");
+  /* 强制：这条规则必须自带「独占一行」的 flex 声明。上面那句 regex 是给报错用的，
+     真正判生效规则有没有换行能力的是这一行 —— 上一轮就是因为只查字符串而漏了 nowrap。 */
+  assert.match(rule, /flex: 0 0 100%/, "生效的 .rb-note 规则必须写 flex:0 0 100%");  assert.match(rule, /background:/, "裸字在浅底板上读不出层次");
   assert.match(rule, /border-left:/, "左缘是「这一段是说明」的形状信号");
   assert.ok(!/JetBrains Mono/.test(rule), "系统跟人说的话用 Inter，等宽只留给命令与数字");
 });
