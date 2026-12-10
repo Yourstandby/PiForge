@@ -77,7 +77,14 @@ function withStableCrew(previous: CollabHealth, next: CollabHealth): CollabHealt
   return crewFingerprint(previous.crew) === crewFingerprint(next.crew) ? { ...next, crew: previous.crew } : next;
 }
 
-export function useCollabHealth(cwd: string | null): {
+/**
+ * @param sessionId 当前会话 id。带上之后，同一个 Host 的另一个会话持锁就会真的报只读 ——
+ *   只比 pid 时这几个会话会互相放行。不传就保持旧行为，旧调用点不会因此误报。
+ */
+export function useCollabHealth(
+  cwd: string | null,
+  sessionId?: string | null,
+): {
   health: CollabHealth | null;
   error: string | null;
   refresh: () => void;
@@ -98,7 +105,11 @@ export function useCollabHealth(cwd: string | null): {
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch("/api/collab/health?cwd=" + encodeURIComponent(target));
+        const query =
+          "/api/collab/health?cwd=" +
+          encodeURIComponent(target) +
+          (sessionId ? "&sessionId=" + encodeURIComponent(sessionId) : "");
+        const response = await fetch(query);
         const data = (await response.json().catch(() => ({}))) as CollabHealth & { error?: string };
         if (cancelled) return;
         if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
@@ -116,7 +127,7 @@ export function useCollabHealth(cwd: string | null): {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [cwd, tick]);
+  }, [cwd, tick, sessionId]);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 

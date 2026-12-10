@@ -19,7 +19,12 @@ import { dirname, join } from "node:path";
 import { parseStatusLog, reconcileCrewState } from "../lib/collab/crew-status.ts";
 import { readSupervisionBeacon } from "./turnend-guard.ts";
 
-/** 锁文件：相对工作区根。内容一行 `<pid> <epoch ms>`。 */
+/**
+ * 锁文件：相对工作区根。内容一行 `<pid> <epoch ms> [sessionId]`。
+ *
+ * 第三列是后加的：同一个 Host 进程里可以开多个会话，只比 pid 会让它们互相放行。
+ * 老文件只有两列，照样是合法输入 —— 第三列缺失按「锁没记会话」处理，不拒收。
+ */
 export const SESSION_LOCK_RELATIVE = join(".pi", "session.lock");
 /** 摘要落盘位置：与监督心跳同一个目录，冷启动时一次读一份。 */
 export const DIGEST_RELATIVE = join(".pi", "supervision", "digest.md");
@@ -29,6 +34,8 @@ export const CREW_STATUS_LOG_RELATIVE = join(".pi", "crew.status");
 export interface SessionLockInfo {
   pid: number;
   at: number;
+  /** 持锁的会话 id；老式两列锁文件没有这一列，读出来是 null。 */
+  sessionId: string | null;
 }
 
 export function sessionLockPath(cwd: string): string {
@@ -42,11 +49,12 @@ export function digestPath(cwd: string): string {
 export function readSessionLock(cwd: string): SessionLockInfo | null {
   try {
     const raw = readFileSync(sessionLockPath(cwd), "utf8").trim();
-    const [pidText, atText] = raw.split(/\s+/);
+    const [pidText, atText, sessionText] = raw.split(/\s+/);
     const pid = Number(pidText);
     const at = Number(atText);
     if (!Number.isFinite(pid) || pid <= 0) return null;
-    return { pid, at: Number.isFinite(at) ? at : 0 };
+    const sessionId = sessionText && sessionText.length > 0 ? sessionText : null;
+    return { pid, at: Number.isFinite(at) ? at : 0, sessionId };
   } catch {
     return null;
   }
@@ -73,7 +81,13 @@ export type AcquireResult = { ok: true } | { ok: false; holder: SessionLockInfo;
  * 反过来说，**活着但不认识的进程**（比如另一个 pi 会话）一律拒绝，不做超时抢占：
  * 抢错一次就是两边同时改同一批文件，损失不可回滚。
  */
-export function acquireSessionLock(cwd: string, pid: number, now: number = Date.now()): AcquireResult {
+export function acquireSessionLock(
+  cwd: string,
+  pid: number,
+  now: number = Date.now(),
+  sessionId?: string,
+): AcquireResult {
+  const me = sessionId && sessionId.length > 0 ? sessionId : null;
   const holder = readSessionLock(cwd);
   if (holder && holder.pid !== pid && pidAlive(holder.pid)) {
     return {
@@ -82,15 +96,22 @@ export function acquireSessionLock(cwd: string, pid: number, now: number = Date.
       reason: "工作区会话锁被 pid " + holder.pid + " 持有且进程还活着：本会话只读，不要派活或合并",
     };
   }
+  /**
+   * 同一个 pid 不等于同一个会话：Host 里可以并存多个会话，它们改的是同一批文件。
+   * 旧持有者还活着且记着另一个 sessionId 时不能静默覆盖 —— 覆盖等于把对方的写权偷走。
+   */
+  if (holder && holder.pid === pid && holder.sessionId && me && holder.sessionId !== me && pidAlive(holder.pid)) {
+    return { ok: false, holder, reason: "同进程另一个会话持着工作区锁" };
+  }
   try {
     const file = sessionLockPath(cwd);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, pid + " " + now + "\n", "utf8");
+    writeFileSync(file, pid + " " + now + (me ? " " + me : "") + "\n", "utf8");
     return { ok: true };
   } catch (error) {
     return {
       ok: false,
-      holder: holder ?? { pid: 0, at: 0 },
+      holder: holder ?? { pid: 0, at: 0, sessionId: null },
       reason: "锁文件写不进去：" + (error instanceof Error ? error.message : String(error)),
     };
   }

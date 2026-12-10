@@ -2585,7 +2585,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }
         void authorizePath(cwd, "read")
           .then((authorized: string) => {
-            const health: SessionHealth = collectSessionHealth({ cwd: authorized, pid: process.pid });
+            /* sessionId 缺失时保持旧的「同 pid 放行」：老前端不会带这个参数。 */
+            const sessionId = readString(params, "sessionId") ?? undefined;
+            const health: SessionHealth = collectSessionHealth({
+              cwd: authorized,
+              pid: process.pid,
+              ...(sessionId ? { sessionId } : {}),
+            });
             result(state, frame.id, health);
           })
           .catch((error: unknown) => {

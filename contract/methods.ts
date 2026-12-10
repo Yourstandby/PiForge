@@ -504,8 +504,20 @@ export interface AgentHostMethods {
    * 拿别人的 pid 去比会天天误报只读。
    */
   "session.health": {
-    params: { cwd: string };
+    /**
+     * sessionId 可选：同一个 Host 里并存多个会话时，光比 pid 会让它们互相放行。
+     * 不传就保持旧的「同 pid 放行」—— 老前端不带这个参数，不能因此变成只读。
+     */
+    params: { cwd: string; sessionId?: string };
     result: SessionHealth;
+  };
+  /**
+   * worker 自己写一行状态（`working: 接手 …` / `blocked: …`）。
+   * 面板的徽标读的就是它落的文件（见 agent-host/crew-status-log.ts）。
+   */
+  "crew.status": {
+    params: { cwd: string; agentId: string; line: string };
+    result: { ok: boolean; path?: string; reason?: string };
   };
   /** 收尾守卫总开关：守卫读的是 Host 进程的 PIFORGE_TURNEND_GUARD，开关就必须落在 Host。 */
   "guard.flag": {

@@ -36,6 +36,8 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 import { describeDeliveryPolicy, deliveryPolicyOrDefault } from "../lib/collab/task-brief.ts";
 import { pidAlive, readSessionLock } from "./session-digest.ts";
+import { sessionLockBlock } from "../lib/collab/session-health.ts";
+import { appendCrewStatus } from "./crew-status-log.ts";
 
 const spawned = new Map<string, Set<string>>();
 
@@ -728,6 +730,10 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
   if (!verdict.ok) {
     if (verdict.kind === "scope" && verdict.rejection) {
       postScopeNudge(input.sessionId, verdict.rejection, verdict.targets, input.entry);
+      /* 被范围拦下也是一次「这个 worker 现在不能动手」：徽标不能显示「空闲」。 */
+      for (const target of verdict.targets) {
+        noteCrewStatus(input.cwd, target.name, statusLine("blocked", "范围被拦下：" + verdict.rejection.detail));
+      }
     } else if (verdict.note) {
       for (const target of verdict.targets) noteFailure(input.sessionId, target, verdict.note);
     }
@@ -740,9 +746,11 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
    * 为什么拦在派活这一层而不是拦聊天：聊天只读，冲突不了；派出去的是**会改同一批文件**
    * 的子 agent，两个会话同时派就是不可回滚的混写。锁本身由会话创建时抢（rpc-manager）。
    */
-  const lockNote = sessionLockNote(cwd);
+  const lockNote = sessionLockNote(cwd, input.sessionId);
   if (lockNote) {
     for (const target of targets) noteFailure(input.sessionId, target, lockNote);
+    /* 被锁拦下的席位也要落一行：没这一行，面板只能看到「派活失败」，看不出「它在等锁」。 */
+    for (const target of targets) noteCrewStatus(cwd, target.name, statusLine("blocked", lockNote));
     return [];
   }
   /**
@@ -876,6 +884,8 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
         isolate: WRITE_SEATS.has(target.seat) ? "worktree" : "shared",
       });
       started.push(target.name);
+      /* 「接手」是最便宜的活性信号：派出去就写，失败也不影响派活本身。 */
+      noteCrewStatus(cwd, target.name, statusLine("working", "接手 " + (input.entry.summary || input.entry.text)));
       /* 自动流转计跳：只有真拉起了才加，失败重试不该提前吃掉额度。 */
       if (auto.length > 0) flowHops.set(input.sessionId, (flowHops.get(input.sessionId) ?? 0) + 1);
     } catch (error) {
@@ -890,17 +900,38 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
 /**
  * 锁挡住派活时给的说明。null = 放行。
  *
- * 三种放行：没有锁、锁是自己的、持有进程已经退出（崩溃留下的锁不该把项目锁死）。
+ * 判据（放行哪四种情况）只有一份，在 lib/collab/session-health.ts 的 sessionLockBlock；
+ * 这里只负责把理由接上派活这一层的后果。同一个 Host 进程里的两个会话 pid 相同，
+ * 只比 pid 会互相放行，所以必须把 sessionId 一起交过去。
  */
-function sessionLockNote(cwd: string | null | undefined): string | null {
+function sessionLockNote(cwd: string | null | undefined, sessionId?: string | null): string | null {
   if (!cwd) return null;
   const holder = readSessionLock(cwd);
-  if (!holder || holder.pid === process.pid) return null;
-  if (!pidAlive(holder.pid)) return null;
-  return (
-    "工作区锁在别的会话手里（pid " + holder.pid + "）：先让那边收工再派。" +
-    "两个会话同时派 agent 改同一批文件是不可回滚的混写。"
-  );
+  const block = sessionLockBlock(holder, {
+    pid: process.pid,
+    sessionId: sessionId ?? null,
+    holderAlive: holder ? pidAlive(holder.pid) : false,
+  });
+  if (!block) return null;
+  return block + "：先让那边收工再派。两个会话同时派 agent 改同一批文件是不可回滚的混写。";
+}
+
+/** 状态行只写一行、只写一眼能看完的长度：超长正文属于黑板记录，不属于状态行。 */
+function statusLine(prefix: string, text: string): string {
+  const one = String(text ?? "").replace(/\s+/g, " ").trim();
+  const clipped = one.length > 60 ? one.slice(0, 59) + "…" : one;
+  return clipped.length > 0 ? prefix + ": " + clipped : prefix + ":";
+}
+
+/**
+ * worker 状态行写失败只 warn。
+ *
+ * 状态行是**附加信息**：它写不进去（工作区只读、磁盘满）不该把一次已经判定通过的派活退回去。
+ */
+function noteCrewStatus(cwd: string | null | undefined, agentId: string, line: string): void {
+  if (!cwd) return;
+  const written = appendCrewStatus({ cwd, agentId, line });
+  if (!written.ok) console.warn("[crew-status] " + agentId + " 状态行没写成：" + (written.reason ?? "未知原因"));
 }
 
 export function resetBoardDispatchForTest(): void {

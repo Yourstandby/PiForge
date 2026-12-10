@@ -18,7 +18,12 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const cwd = searchParams.get("cwd");
     if (!cwd) return jsonError(req, 400, "cwd is required");
-    const health = await getAgentHostClient().call("session.health", { cwd });
+    /* sessionId 可选：同一个 Host 里多个会话不能互相放行；不带时退回旧的「同 pid 放行」。 */
+    const sessionId = searchParams.get("sessionId");
+    const health = await getAgentHostClient().call("session.health", {
+      cwd,
+      ...(sessionId ? { sessionId } : {}),
+    });
     return NextResponse.json(health, { headers: { "x-request-id": requestId } });
   } catch (error) {
     return jsonAgentHostError(req, error, { route: "/api/collab/health", method: "GET" });

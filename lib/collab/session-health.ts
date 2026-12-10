@@ -29,6 +29,8 @@ export const CREW_DIR_RELATIVE = join(".pi", "crew");
 export interface LockHolder {
   pid: number;
   at: number;
+  /** 持锁会话；老式两列锁没有这一列。 */
+  sessionId?: string | null;
 }
 
 export interface SessionHealth {
@@ -49,6 +51,8 @@ export interface SessionHealth {
 
 export interface SessionHealthInput {
   pid: number;
+  /** 当前会话 id。缺失时退回旧判据（同 pid 即放行），否则老前端会立刻误报只读。 */
+  sessionId?: string | null;
   now: number;
   lock: LockHolder | null;
   holderAlive: boolean;
@@ -66,7 +70,12 @@ export interface SessionHealthInput {
  */
 export function buildSessionHealth(input: SessionHealthInput): SessionHealth {
   const lock = input.lock;
-  const readOnly = Boolean(lock && lock.pid !== input.pid && input.holderAlive);
+  const readOnly =
+    sessionLockBlock(lock, {
+      pid: input.pid,
+      sessionId: input.sessionId ?? null,
+      holderAlive: input.holderAlive,
+    }) !== null;
   return {
     readOnly,
     holder: lock,
@@ -112,10 +121,35 @@ export function readLock(cwd: string): LockHolder | null {
     const pid = Number(parts[0]);
     if (!Number.isFinite(pid) || pid <= 0) return null;
     const at = Number(parts[1]);
-    return { pid, at: Number.isFinite(at) ? at : 0 };
+    const sessionId = parts[2] && parts[2].length > 0 ? parts[2] : null;
+    return { pid, at: Number.isFinite(at) ? at : 0, sessionId };
   } catch {
     return null;
   }
+}
+
+/**
+ * 唯一的放行判据：「这个会话现在能不能写这个工作区」。null = 放行，非 null = 拦截理由。
+ *
+ * 为什么只写这一份：派活（board-dispatch）和面板（buildSessionHealth）原本各写一套
+ * pid 比较，加 sessionId 时只要有一处漏改，就会变成「面板说只读、派活照派」。
+ *
+ * 四种放行：没有锁、同 pid 且锁没记会话（老文件）、同 pid 且会话相同、持有进程已死。
+ * sessionId 缺失时保持旧的「同 pid 放行」—— 老前端不带这个参数，一改就全军误报只读。
+ */
+export function sessionLockBlock(
+  lock: LockHolder | null,
+  input: { pid: number; sessionId?: string | null; holderAlive: boolean },
+): string | null {
+  if (!lock) return null;
+  if (!input.holderAlive) return null;
+  const mine = input.sessionId && input.sessionId.length > 0 ? input.sessionId : null;
+  const held = lock.sessionId && lock.sessionId.length > 0 ? lock.sessionId : null;
+  if (lock.pid === input.pid) {
+    if (!held || !mine || held === mine) return null;
+    return "工作区锁在同一个 Host pid " + lock.pid + " 的另一个会话（" + held + "）手里：本会话只读";
+  }
+  return "工作区锁在 pid " + lock.pid + " 手里：本会话只读";
 }
 
 export function readBeaconAt(cwd: string): number | null {
@@ -162,6 +196,8 @@ export function readCrewStates(cwd: string, now: number): Record<string, CrewCur
 export function collectSessionHealth(input: {
   cwd: string;
   pid: number;
+  /** 调用方会话 id（可选）。不传就退回旧的「同 pid 放行」。 */
+  sessionId?: string | null;
   now?: number;
   env?: Record<string, string | undefined>;
 }): SessionHealth {
@@ -172,6 +208,7 @@ export function collectSessionHealth(input: {
   if (!existsSync(join(input.cwd, BEACON_RELATIVE))) absent.push(".pi/supervision/last-beat");
   return buildSessionHealth({
     pid: input.pid,
+    sessionId: input.sessionId ?? null,
     now,
     lock,
     holderAlive: lock ? pidAlive(lock.pid) : false,

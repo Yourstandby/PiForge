@@ -150,6 +150,7 @@ import {
   forgetWatchSession,
 } from "./watchdog.ts";
 import { acquireSessionLock, releaseSessionLock } from "./session-digest.ts";
+import { appendCrewStatus } from "./crew-status-log.ts";
 import { forgetSessionActivity, recordSessionActivity } from "./session-activity.ts";
 import type { InterventionDelivery } from "./intervention.ts";
 import { resolveDelivery } from "./intervention.ts";
@@ -517,7 +518,7 @@ export class AgentSessionWrapper {
      */
     try {
       const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
-      if (lockCwd) acquireSessionLock(lockCwd, process.pid);
+      if (lockCwd) acquireSessionLock(lockCwd, process.pid, Date.now(), this.sessionId);
     } catch {
       /* 锁不是出话的前置条件。 */
     }
@@ -1631,6 +1632,22 @@ export class AgentSessionWrapper {
         /* 重新算一遍工具集：切进协作就把写工具摘掉，切回 solo 就还回去。 */
         this.applyAgentMode(this._agentMode);
         return { ok: true, mode: laneFor(this.sessionId).mode };
+      }
+
+      /**
+       * worker 自己写一行状态行（`working: 接手 …` / `blocked: …`）。
+       *
+       * 前缀不合法不抛异常：返回 ok:false + 原因，让写的一方自己改格式 ——
+       * 这也是那个「写了但没生效」永远查不出来的根源。
+       */
+      case "crew.status": {
+        const requestedCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
+        const cwd = requestedCwd || this.inner.sessionManager.getHeader()?.cwd || process.cwd();
+        return appendCrewStatus({
+          cwd,
+          agentId: typeof command.agentId === "string" ? command.agentId : "",
+          line: typeof command.line === "string" ? command.line : "",
+        });
       }
 
       case "collab_solo_finish": {
