@@ -19,7 +19,15 @@ import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
-import { resolveChangeScope, type ChangeScope, type ScopeRejection } from "./change-scope.ts";
+import {
+  deriveScopeMoves,
+  resolveChangeScope,
+  scopeNeedsHuman,
+  suggestCandidates,
+  type ChangeScope,
+  type ScopeMove,
+  type ScopeRejection,
+} from "./change-scope.ts";
 import { buildFileIndex } from "../lib/file-index.ts";
 import { createSeatQueue, type SeatQueue } from "./seat-queue.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
@@ -151,6 +159,113 @@ export interface BoardDispatchInput {
    * 缺省用常驻队列（Host 侧惰性创建）；传 null 表示直连 spawn，测试要同步断言时用。
    */
   queue?: SeatQueue | null;
+}
+
+/**
+ * 协作 lane 里**能接改代码活**的席位：会写代码的那两个。
+ *
+ * 为什么不用"运行时工具面"判断：board-dispatch 跑在 Host 主进程里，拿不到子会话的
+ * active tools；而席位声明（lib/collab/team.ts）只写 skill/mcp，不写工具集 ——
+ * buildDesign 推导出来的 coder / ui 卡片上确实带着 read+edit，qa / ops 是验证与发布。
+ * 这里按 TEAM_SEATS 的**顺序**取这两个，顺序即优先级（先 Coder 后 UI）。
+ */
+const WRITE_CAPABLE_SEAT_IDS: readonly string[] = ["coder", "ui"];
+
+function writeCapableSeats(): string[] {
+  return WRITE_CAPABLE_SEAT_IDS.filter((id) => findSeat(id) !== undefined);
+}
+
+/**
+ * 人没写范围、也没点名的派活：先试着由 Host 自己推导范围，派给能接的席位。
+ *
+ * 三种结局，顺序不能换：
+ *   1. 人问的是设计/选型，或候选全在热文件上 → 反问（这轮不 spawn，见 askForScope）；
+ *   2. 推得出范围 → 按推导结果派（走 finishMoves 的同一套闸）；
+ *   3. 推不出 → 返回 null，调用方原样退回旧行为（什么都不派）。
+ */
+/**
+ * 自动导流的开关，默认开（与 PIFORGE_AUTO_RESUME 同一套惯例）。
+ *
+ * 这条兜底真正起子 Agent、真烧 token，所以必须留一个不回滚代码就能关掉的阀门：
+ * 关掉之后行为回到"没人点名就什么都不派"。判据只认 "0"/"false"，别写成白名单 ——
+ * 少一个值就等于悄悄把功能关掉。
+ */
+function autoDelegateEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const off = (env.PIFORGE_AUTO_DELEGATE ?? "").trim().toLowerCase();
+  return off !== "0" && off !== "false";
+}
+
+function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]): DispatchTarget[] | null {
+  if (!autoDelegateEnabled(input.env ?? process.env)) return null;
+  /* 只认人 / 主 Agent 写的记录：席位自己的产出再触发推导就是套娃。 */
+  const role = (input.entry.author?.role ?? "").trim().toLowerCase();
+  if (role !== "user" && role !== "parent") return null;
+  if (input.entry.kind === "artifact" || input.entry.kind === "claim" || input.entry.kind === "grant") return null;
+  if (isGateNudge(input.entry) || isScopeNudge(input.entry)) return null;
+
+  /**
+   * 先试着自己推：推得出来就不打扰人。
+   *
+   * 顺序不能反 —— 先问再推，会把「帮我修登录页的报错」这种活也变成一轮反问：
+   * 候选总是有的（索引里总能模糊出一两个路径），而人已经说清要什么了。
+   */
+  const moves = deriveScopeMoves({ index, seats: writeCapableSeats() });
+  if (!moves || moves.length === 0) return null;
+
+  const candidates = suggestCandidates(input.entry, index);
+  if (scopeNeedsHuman({ text: input.entry.text, candidates })) {
+    askForScope(input, candidates, moves.map((move) => move.files[0] ?? ""));
+    return null;
+  }
+
+  return moves.map((move) => {
+    const seat = findSeat(move.seat);
+    const name = seat?.name ?? move.seat;
+    const task = [
+      input.entry.text.trim(),
+      "",
+      "改动范围（Host 按文件索引推导，不是人写的）：" + move.files.join("、"),
+      "确认它确实该改；如果你判断该改的是别的文件，先 board post 一条说明再动手。",
+    ].join("\n");
+    return {
+      seat: move.seat,
+      name,
+      task: seat ? seatBriefing(seat, task) : task,
+    };
+  });
+}
+
+/**
+ * 反问：范围推不出来时，用**一问一选**问人，而不是猜一个文件就开干。
+ *
+ * 写成 kind="question" 是必须的：面板把挂着的 question 渲染成选项框
+ * （lib/collab/decision.ts 的 openQuestion / choicesFromText），人点一下就能回答；
+ * 写成 note 就只是一段散文，人还得自己想怎么回。
+ */
+function askForScope(input: BoardDispatchInput, candidates: readonly string[], likely: readonly string[]): void {
+  /* 先摆 Host 自己会选的那个，再摆模糊搜出来的，人点第一个就是照它干。 */
+  const options = [...new Set([...likely, ...candidates])]
+    .filter((file) => file.length > 0)
+    .slice(0, 3)
+    .map((file) => file.replace(/^\.\//, ""));
+  const text = [
+    "这条没写改动范围，我不敢替你猜（问一次比白干一整轮便宜）。",
+    options.length > 0
+      ? "要我改哪个？\n" + options.map((file, i) => i + 1 + ". " + file).join("\n") + "\n或者直接写「改动范围：路径」。"
+      : "告诉我改哪个文件（写「改动范围：路径」），或者直接说「你自己找」。",
+    "（回一句「你自己找」我就不问了，按代码索引自己挑。）",
+  ].join("\n");
+  try {
+    getCollabBoard(getAgentDir(), input.sessionId).post({
+      author: { id: "agent:" + input.sessionId, name: "主 Agent", role: "parent" },
+      kind: "question",
+      text,
+      summary: "要改哪个文件？",
+      ...(options.length > 0 ? { refs: options.map((file) => "candidate:" + file) } : {}),
+    });
+  } catch {
+    /* 问不出去不该挡住这一轮：调用方会退回旧行为（不派活）。 */
+  }
 }
 
 /** 真实索引：只要文件，不要目录 —— 目录不是可派活的范围。 */
@@ -305,7 +420,15 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
    */
   const explicit = planSeatDispatch(input.entry);
   const auto = explicit.length === 0 ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env) : [];
-  const targets = explicit.length > 0 ? explicit : auto;
+  let targets = explicit.length > 0 ? explicit : auto;
+  /**
+   * 没有点名时的兜底（见 planDerivedDispatch）：人只说了要什么、没写范围，
+   * 由 Host 推导后派 —— 要么派得出去，要么先在板上反问问人。
+   */
+  if (targets.length === 0) {
+    const derived = input.index ? planDerivedDispatch(input, input.index) : null;
+    if (derived && derived.length > 0) targets = derived;
+  }
   if (targets.length === 0) return { ok: false, kind: "no-target", targets, note: "" };
   if (!input.cwd) {
     return { ok: false, kind: "no-cwd", targets, note: "不知道会话的工作目录" };
@@ -325,7 +448,13 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
       return { ok: false, kind: "index", targets, note: "读不到文件索引：" + reason };
     }
   }
-  const scope = resolveChangeScope({ entry: input.entry, index });
+  /** 推导出来的人没写范围：让 Host 自己去挑文件（derive），判不出就会走到下面的硬拒。 */
+  const derived = explicit.length === 0 && auto.length === 0 && targets.length > 0;
+  const scope = resolveChangeScope(
+    derived
+      ? { entry: input.entry, index, derive: true, deriveSeats: targets.map((target) => target.seat) }
+      : { entry: input.entry, index },
+  );
   if (!scope.ok) {
     return { ok: false, kind: "scope", targets, note: "范围没写清：" + scope.detail, rejection: scope };
   }

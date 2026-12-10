@@ -133,8 +133,23 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
     return {};
   };
   const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
-  // 没开开关：一动不动
-  assert.deepEqual(await withScope({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: {} }), []);
+  /**
+   * 没开开关：一动不动。
+   *
+   * 这里必须连自动导流一起关（PIFORGE_AUTO_DELEGATE=0）：那条兜底会把"人说了话但没点名"
+   * 的请求按文件索引分给 Coder/UI —— 它是独立功能，不在这一条的断言范围内。
+   * 导流自己的行为由 board-dispatch-derive.test.ts 覆盖。
+   */
+  assert.deepEqual(
+    await withScope({
+      sessionId: "auto",
+      entry: fromHuman,
+      cwd: "/repo",
+      spawn,
+      env: { PIFORGE_AUTO_DELEGATE: "0" },
+    }),
+    [],
+  );
   // 开了开关：自动叫醒 QA
   assert.deepEqual(
     await withScope({ sessionId: "auto", entry: fromHuman, cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
@@ -154,16 +169,22 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
     [],
   );
 
-  // 跳到上限就不再自动派：接力链必须有终点
+  /**
+   * 跳到上限就不再自动派：接力链必须有终点。
+   *
+   * 这一段关掉自动导流（PIFORGE_AUTO_DELEGATE=0）：到顶之后"不派"是这一条的断言，
+   * 而导流兜底会让同一条人话改由 Coder/UI 接（那是另一个功能，见 board-dispatch-derive.test.ts）。
+   */
   resetBoardDispatchForTest();
+  const capEnv = { PIFORGE_SEAT_AUTOROUTE: "1", PIFORGE_AUTO_DELEGATE: "0" };
   const chain = (seq: number) =>
     entry({ seq, text: "交接", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   for (let i = 0; i < 3; i += 1) {
-    await withScope({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } });
+    await withScope({ sessionId: "cap", entry: chain(30 + i), cwd: "/repo", spawn, env: capEnv });
   }
   assert.equal(flowHopsFor("cap"), MAX_FLOW_HOPS);
   assert.deepEqual(
-    await withScope({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: { PIFORGE_SEAT_AUTOROUTE: "1" } }),
+    await withScope({ sessionId: "cap", entry: chain(40), cwd: "/repo", spawn, env: capEnv }),
     [],
   );
 });

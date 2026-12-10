@@ -258,6 +258,16 @@ export function ActivityBar({
    */
   const strip =
     progress && !(progress.phase === "settled" && agents.length === 0) ? progress : null;
+  /**
+   * 没有席位在跑时，「读板拆解 / 唤醒中」这两档不是进度，是**上一轮的残影**。
+   *
+   * 实测截图：这一轮早已答完、五位全 idle、左下角仍挂着「读板拆解 0s」和「0s」。
+   * 成因是收工判定要求「主 Agent 派发之后还有过动作」，而短轮次/被停掉的轮次
+   * 拿不到任何 after-anchor 信号，phase 就永远停在 reading。这两个阶段的前提
+   * 本就是「有人正在干活」：没人跑却还在读板，等于进度条在撒谎。
+   * 所以只在确实有席位在跑时画阶段条；空闲时退回「已交给 X」或整条不画。
+   */
+  const liveStage = strip !== null && (agents.length > 0 || !(strip.phase === "reading" || strip.phase === "waking"));
   if (!pendingHandoff && !strip && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
@@ -265,7 +275,7 @@ export function ActivityBar({
   const shown = agents.slice(0, MAX_ROWS);
   const hidden = agents.length - shown.length;
 
-  if (strip && !pendingHandoff) {
+  if (strip && liveStage && !pendingHandoff) {
     return <ProgressBar progress={strip} queued={queued} />;
   }
 

@@ -133,6 +133,116 @@ export interface ResolveScopeInput {
   index: readonly string[];
   /** 一次派活最多覆盖多少文件：默认与契约上限一致，不另造魔法数。 */
   maxFiles?: number;
+  /**
+   * 由 Host 自己推导范围时打开（`scope.nudge` 那条路）：
+   *
+   * 1. 不受「人数上限」约束 —— 那是防止模型一口气铺开 N 个 Agent 的闸门，
+   *    不是防止 Host 把散活分给几个席位；
+   * 2. 一条都推不出来时给 `no-files`，让调用方原样退回点名派活。
+   */
+  derive?: boolean;
+  /** 推导档里能接活的席位 id（已按能力筛过）。 */
+  deriveSeats?: readonly string[];
+  /** 推导档里席位不够时由主 Agent 自己接。 */
+  deriveDirector?: string;
+}
+
+/**
+ * Host 推导范围时能碰的**代码**文件。
+ *
+ * 为什么必须限白名单：写板镜像与状态文件（docs/measurements/*.csv、*.json、*.jsonl）
+ * 每次会话都在改，撞上 HOT_PATH_GLOBS 的 JSON 通配就必然被判成热文件，只能硬拒。
+ * 而"这条黑板记录是不是在派活"的判断不该依赖"此刻工作区脏不脏"。
+ */
+const DERIVE_CODE_FILE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|rb|php|c|cc|cpp|h|hpp|cs|vue|svelte|css|scss)$/i;
+
+/**
+ * 一次导流最多拆给几个席位。
+ *
+ * 与 BOARD_MAX_ASSIGN_FILES 同理，是个硬上限而不是配置项：一条没有范围的请求
+ * 要的是"有人接"，不是"把半个仓库切成五份并行改"。
+ */
+export const DERIVE_MAX_MOVES = 3;
+
+/**
+ * 范围该问人，还是该照着这条记录直接干。
+ *
+ * 有一条硬约束在起作用：**黑板是 append-only 的**。主 Agent 问「你要改哪个文件」只会在
+ * 板上多一条 question，下一条用户记录又不会带 files —— 范围永远补不上，反而多一轮往返。
+ * 所以问人只在两类情况值得：
+ *   1. 人明确要的是设计/选型（「用 X 还是 Y」「要不要重写」），选错了是白干一整轮；
+ *   2. 有候选但候选本身落在热文件上：并行改必然撞车，得人决定先改哪一个。
+ * 其余情况一律自己推导着干 —— 猜错一个文件是几分钟，问错一次是一整轮。
+ */
+const DESIGN_QUESTION =
+  /(要不要|该不该|选哪个|哪个方案|如何选型|vs\.?|还是用|用\s*\w+\s*还是|要不要重写|重写还是)/i;
+
+export function scopeNeedsHuman(input: {
+  text: string;
+  /** 从真实索引里挑出的候选路径。 */
+  candidates: readonly string[];
+}): boolean {
+  if (DESIGN_QUESTION.test(input.text)) return true;
+  if (input.candidates.length === 0) return false;
+  /* 候选全都撞热文件 → 先改哪个是人才能决定的事。 */
+  return hotHits(input.candidates).length === input.candidates.length;
+}
+
+/**
+ * 「人只说了要什么，没说改哪里」时的机械导流：把散活分给能接的席位。
+ *
+ * 背景（真实抱怨：「你怎么不是派子 agent 干活？」）：派活的入口一直是**点名** ——
+ * 人得自己写 @Coder 或 assign。没点名就只有主 Agent 一个人干，四张席位卡永远空着；
+ * 而工具集里明明给了 spawn_agent。这里补的是缺的那一环：Host 拿真实文件索引自己
+ * 推导出改动范围，再按团队能力派出去，而不是提示模型"记得派活"。
+ *
+ * 三条不变量：
+ *   1. **只挑能碰代码文件的东西**（文件 + 同时有 read 与 edit 能力的席位 / 主 Agent）。
+ *      只读工具拿不到写范围，派过去只会让它干瞪眼。
+ *   2. **热文件直接出局**：并行改必然撞车，判不准就不派，退回点名那条老路。
+ *   3. **判不出就返回 null**：一个候选都没有时不硬凑，调用方保留原来的行为。
+ */
+export function deriveScopeMoves(input: {
+  index: readonly string[];
+  /** 接活的席位（顺序即优先级，已由调用方按能力筛过）。 */
+  seats: readonly string[];
+  /** 席位不够时由主 Agent 自己接（它有两套手脚）。 */
+  directorId?: string;
+  maxFiles?: number;
+  maxMoves?: number;
+}): ScopeMove[] | null {
+  const maxFiles = input.maxFiles ?? BOARD_MAX_ASSIGN_FILES;
+  const maxMoves = Math.max(1, Math.min(input.maxMoves ?? DERIVE_MAX_MOVES, DERIVE_MAX_MOVES));
+  const seats = [...new Set(input.seats.filter((seat) => seat.trim().length > 0))];
+  if (seats.length === 0) return null;
+
+  const pool = [...new Set(input.index.filter((file) => DERIVE_CODE_FILE.test(file)))].sort();
+  if (pool.length === 0) return null;
+
+  /**
+   * 优先挑不在热文件上的候选：热路径（HOT_PATH_GLOBS）是"并行改必然冲突"的那批，
+   * 当候选足够多时，避开它们比拒绝整条请求有用得多。
+   */
+  const cold = pool.filter((file) => hotHits([file]).length === 0);
+  const candidates = cold.length >= 2 ? cold : pool;
+
+  const seatsForWork = [...seats];
+  if (input.directorId && seatsForWork.length === 0) seatsForWork.push(input.directorId);
+  /** 同一批文件并发改必然撞车 → 文件数和席位取小，多出来的活留在原处。 */
+  const count = Math.min(seatsForWork.length, candidates.length, maxMoves, maxFiles);
+  if (count === 0) return null;
+
+  /* 先浅后深：入口文件（层级浅、名字短）优先，深埋 20 层的文件当候选没有意义。 */
+  const ordered = [...candidates].sort((a, b) => {
+    const depth = a.split("/").length - b.split("/").length;
+    return depth !== 0 ? depth : a.length - b.length || a.localeCompare(b);
+  });
+
+  const moves: ScopeMove[] = [];
+  for (let i = 0; i < count; i += 1) {
+    moves.push({ seat: seatsForWork[i]!, files: [ordered[i]!] });
+  }
+  return moves;
 }
 
 /** 从正文里捞出可以用来搜候选的片段：ASCII 标识符 + 路径样式的词。 */
@@ -236,6 +346,28 @@ export function resolveChangeScope(input: ResolveScopeInput): ChangeScope | Scop
   }
   const kindHint: ChangeKind | null = isRelease(entry) ? "release" : null;
 
+  if (input.derive && collectSpecs(entry).every((move) => move.specs.length === 0)) {
+    /**
+     * 推导档：人只说了要什么，Host 自己找范围（见 deriveScopeMoves）。
+     * 一条都推不出来就照常给 `no-files`，让调用方退回点名派活 —— 这里不抛第二种错误。
+     */
+    const derived = deriveScopeMoves({
+      index,
+      seats: input.deriveSeats ?? [],
+      ...(input.deriveDirector !== undefined ? { directorId: input.deriveDirector } : {}),
+      maxFiles,
+    });
+    if (!derived) {
+      return {
+        ok: false,
+        reason: "no-files",
+        detail: "没有声明改动范围，也没能自己推导出可以派出去的代码文件。",
+        candidates: suggestCandidates(entry, index),
+      };
+    }
+    return finishMoves(derived, maxFiles, kindHint);
+  }
+
   const specs = collectSpecs(entry);
   if (specs.every((move) => move.specs.length === 0)) {
     return {
@@ -268,6 +400,16 @@ export function resolveChangeScope(input: ResolveScopeInput): ChangeScope | Scop
     moves.push({ seat: move.seat, files });
   }
 
+  return finishMoves(moves, maxFiles, kindHint);
+}
+
+/**
+ * 展开后的范围过两道机械闸：宽度上限、热文件。
+ *
+ * 单独成函数是因为两条入口（声明范围 / Host 推导范围）必须过同一套判据 ——
+ * 抄两份的话，总有一天推导那条会绕开热文件检查，然后并行改同一个文件。
+ */
+function finishMoves(moves: ScopeMove[], maxFiles: number, kindHint: ChangeKind | null): ChangeScope | ScopeRejection {
   const all = [...new Set(moves.flatMap((move) => move.files))].sort();
   if (all.length > maxFiles) {
     return {
