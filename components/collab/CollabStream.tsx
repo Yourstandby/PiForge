@@ -21,6 +21,7 @@ import {
   formatToolDuration,
   groupActivity,
   shortName,
+  type StreamBlock,
   shortRef,
   visibleRefs,
   type CollabStreamItem,
@@ -268,6 +269,96 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   );
 }
 
+/* ─── 同一作者跨组的折叠条并成一段「run」 ────────────────────────────────────
+ *
+ * 原来每个组各自是一个 .msg：头像 + 名字行 + 折叠条。同一位 Agent 干十轮，中间只隔
+ * 了一两条别人的消息，一屏里就反复出现十次头像与名字 —— 全是「谁」，看不出它在做什么。
+ * 这里先把组压成「作者块 / run 块」的序列：同一作者（且中间没有别的作者说话）的续组
+ * 不再开头像与名字行，只把 blocks 接在上一条 run 下面。空组（整组只有思考或成功工具、
+ * 左侧什么都不画）直接跳过，且不打断连续性 —— 否则一条被滤掉的组会把 run 劈成两段。
+ */
+type RunBlock =
+  | {
+      type: "author";
+      group: StreamGroup;
+      index: number;
+      blocks: StreamBlock[];
+      /** 上一「有内容」的组也是同一作者：续组，渲染层不再画头像与名字行。 */
+      sameAuthorAsPrev: boolean;
+    }
+  | {
+      type: "run";
+      key: string;
+      authorId: string;
+      authorName: string;
+      role: BoardRole;
+      status: string;
+      blocks: StreamBlock[];
+    };
+
+/**
+ * 组 → 渲染块序列。纯函数：不碰 state，同一份 groups 永远得到同一份结果。
+ *
+ * 逐组遍历，记「上一组是谁」。quiet 的过滤规则与原先逐组渲染时完全一致（思考行不画、
+ * 成功工具不画、失败工具照画）。空组（整组只剩这些）直接跳过，且**不更新** lastAuthor：
+ * 一条被滤掉的组不该把一个 Agent 的连续工作劈成两段。
+ *
+ * 同一作者的续组不新开头像与名字行，只把 blocks 接在上一块（author 或 run）的 blocks
+ * 后面 —— 于是十轮工具在流水里只剩一张头像、一个名字。
+ */
+function buildRuns(groups: readonly StreamGroup[]): RunBlock[] {
+  const out: RunBlock[] = [];
+  /** 上一「有内容」的组是谁；空组不写这里，所以它不打断连续性。 */
+  let lastAuthor: string | null = null;
+  for (let index = 0; index < groups.length; index++) {
+    const group = groups[index]!;
+    const quiet = group.items.filter(
+      (item) => !item.thought && (item.kind !== "tool" || item.tone === "fail"),
+    );
+    const blocks = groupActivity(quiet);
+    if (blocks.length === 0) continue;
+    const prev = out[out.length - 1];
+    if (lastAuthor === group.authorId && prev) {
+      prev.blocks.push(...blocks);
+      continue;
+    }
+    const sameAuthorAsPrev = lastAuthor === group.authorId;
+    lastAuthor = group.authorId;
+    out.push({ type: "author", group, index, blocks, sameAuthorAsPrev });
+  }
+  return out;
+}
+
+/** run 块：同作者续组不重画头像与名字行，只留正文列。key 取它的第一个成员组。 */
+function makeRun(block: Extract<RunBlock, { type: "author" }>, status: string): RunBlock {
+  return {
+    type: "run",
+    key: block.group.key,
+    authorId: block.group.authorId,
+    authorName: block.group.authorName,
+    role: block.group.role,
+    status,
+    blocks: block.blocks,
+  };
+}
+
+/** 一组渲染块 → 节点。作者块与 run 块共用同一套画法，不许两处各写一份。 */
+function renderBlocks(blocks: readonly StreamBlock[], cwd?: string | null) {
+  return blocks.map((block) =>
+    block.type === "item" ? (
+      <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
+    ) : block.group.items.length === 1 ? (
+      <ItemLine key={block.group.key} item={block.group.items[0]!} cwd={cwd} />
+    ) : (
+      <ToolGroup
+        key={block.group.key}
+        items={block.group.items}
+        renderItem={(item) => <ItemLine item={item} cwd={cwd} />}
+      />
+    ),
+  );
+}
+
 export function CollabStream({
   groups,
   cwd,
@@ -362,18 +453,46 @@ export function CollabStream({
             {t("collab.emptyStreamHint")}
           </p>
         ) : (
-          groups.map((group, index) => {
+          buildRuns(groups).map((block, index, all) => {
             /*
-             * 左栏只画「需要人看一眼」的行。
-             *
-             * 人圈住的两处噪音：① 工具摘要行（折叠成一行 codemode +2 条 14 条 15.9s）；
-             * ② 思考过程卡 —— 展开后又是同一段结论，正文刚说过一遍。
-             * 失败的工具行照画：那是唯一需要人动手的信息；完整流水仍在右栏席位抽屉里。
+             * 只有最后一块负责播报：新记录总是落在这里（run 块同理）。
+             * 其余块 aria-live="off"，翻历史时读屏不会重读。
              */
-            const quiet = group.items.filter(
-              (item) => !item.thought && (item.kind !== "tool" || item.tone === "fail"),
-            );
-            if (groupActivity(quiet).length === 0) return null;
+            const live = index === all.length - 1 ? "polite" : "off";
+            /*
+             * 同一作者的续组：不画头像与名字行，并成一段 .msg-run（首行缩进由 CSS
+             * 的 padding-left 对齐到头像右侧）。没有头像列，就没有「在跑的人头像呼吸」——
+             * 那圈呼吸继续由上一条带头像的块表达，这里只把 status 带到 data-status 上。
+             */
+            const run: Extract<RunBlock, { type: "run" }> | null =
+              block.type === "author" && block.sameAuthorAsPrev
+                ? (makeRun(block, statusOf?.(block.group.authorId) ?? "idle") as Extract<
+                    RunBlock,
+                    { type: "run" }
+                  >)
+                : block.type === "run"
+                  ? block
+                  : null;
+            if (run) {
+              block = run;
+              return (
+                <article
+                  key={block.key}
+                  className="msg msg-run"
+                  data-target="false"
+                  data-agent={block.authorId}
+                  data-status={block.status}
+                  aria-live={live}
+                >
+                  <div className="msg-body">
+                    <div className="msg-blocks run-blocks" data-user="true">
+                      {renderBlocks(block.blocks, cwd)}
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+            const group = (block as Extract<RunBlock, { type: "author" }>).group;
             return (
             <article
               key={group.key}
@@ -382,8 +501,8 @@ export function CollabStream({
               data-agent={group.authorId}
               /* 在跑的人头像外圈呼吸靠它（styles 里 ::after 挂在帧上）。 */
               data-status={statusOf?.(group.authorId) ?? "idle"}
-              /* 只有最后（最新）一组负责播报：新记录总是落在这里。 */
-              aria-live={index === groups.length - 1 ? "polite" : "off"}
+              /* 只有最后（最新）一块负责播报：新记录总是落在这里。 */
+              aria-live={live}
             >
               <span className="relative shrink-0">
                 <button
@@ -432,19 +551,7 @@ export function CollabStream({
                     groupTools 的切分不变，左右两栏仍是同一套规则。
                   */}
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
-                  {groupActivity(quiet).map((block) =>
-                    block.type === "item" ? (
-                      <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
-                    ) : block.group.items.length === 1 ? (
-                      <ItemLine key={block.group.key} item={block.group.items[0]!} cwd={cwd} />
-                    ) : (
-                      <ToolGroup
-                        key={block.group.key}
-                        items={block.group.items}
-                        renderItem={(item) => <ItemLine item={item} cwd={cwd} />}
-                      />
-                    ),
-                  )}
+                  {renderBlocks(block.blocks, cwd)}
                 </div>
               </div>
             </article>

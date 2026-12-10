@@ -1335,3 +1335,47 @@
   background: var(--sunken); color: var(--ink-mut);
   font-variant-numeric: tabular-nums;
 }
+
+/* ═══ 流水：同一作者跨轮的折叠条并成一段「run」 ═════════════════════════════
+ *
+ * 原来每个工具组各自是一个 .msg（头像 + 名字行 + 折叠条），同一个 Agent 干十轮就
+ * 反复出现十次头像与名字，中间只隔了一两条别人的消息 —— 一屏里全是"谁"，
+ * 反而看不出它在做什么。现在跨组的工具并成一段 .msg-run：不带头像与名字行，
+ * 首行缩进对齐到头像右侧，段落之间只留一条 hairline。
+ *
+ * 38px = 头像列 28px（本文件上方 .pf-collab.pf-collab .msg 的
+ * grid-template-columns: 28px minmax(0, 1fr)）+ column-gap 12px = 40px。
+ * 设计稿 app/collab-design.css 是 26px + 8px = 34px，但 v2 层最后加载、实际生效的是 40px。
+ */
+.pf-collab.pf-collab .msg.msg-run {
+  margin: 2px 0 0;
+  padding-left: 38px; /* = 头像列 28px + column-gap 12px = 40px（实测生效值） */
+}
+.pf-collab.pf-collab .msg.msg-run + .msg {
+  margin-top: 6px;
+}
+.pf-collab.pf-collab .msg-run .run-blocks { gap: 1px; }
+.pf-collab.pf-collab .msg-run .run-blocks > * { animation: run-in .12s ease-out both; }
+@keyframes run-in { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg-run .run-blocks > * { animation: none; }
+}
+
+/* ═══ 工具折叠条：是「一行摘要」，不是按钮 ═══════════════════════════════════
+ *
+ * 原来 .tool 带 1px 边框 + 底色 + 圆角，每一条工具调用都长得像一颗按钮，
+ * 一屏十几条就是一排按钮。折叠的意义是「可以扫过去」，所以这里把折叠条压成一行
+ * 灰字：无边框、无底色、20px 高，只有悬停时才浮出一层浅底表示可点。
+ * 只压 .tool（工具的折叠行）；思考卡的 .think 不动 —— 那是另一类信息，不该跟着变灰。
+ */
+.pf-collab.pf-collab .tool.tool-toggle {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  min-height: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--ink-mut);
+  font-size: 11px;
+}
+.pf-collab.pf-collab .tool.tool-toggle:hover { background: var(--sunken); border-radius: 6px; }
