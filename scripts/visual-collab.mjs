@@ -146,6 +146,7 @@ const fixture = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>html,body{height:100%;margin:0}</style>
 <style>${css("app/collab-design.css")}</style>
 <style>${css("app/collab-patches.css")}</style>
+<style>${css("app/collab-v2.css")}</style>
 <style>.pf-collab{display:flex;height:100%}</style>
 </head><body>${BODY}<script>${MEASURE}</script></body></html>`;
 

@@ -5,9 +5,14 @@ import "katex/dist/katex.min.css";
      1) collab-design.css —— 设计稿原文，由 scripts/port-design-css.mjs 生成，不手改；
      2) collab-patches.css —— 实现侧唯一补丁层（提权为 .pf-collab.pf-collab），
         登记了每条偏离设计稿的理由。
-   globals.css 里不再有任何 .pf-collab 规则：双份定义是「改了设计稿不生效」的根因。 */
+   globals.css 里不再有任何 .pf-collab 规则：双份定义是「改了设计稿不生效」的根因。
+     3) collab-v2.css —— 重设计层，必须最后加载。
+        前两层回答「哪里偏离设计稿」，这一层回答「这个界面长什么样」：外壳纵深、字号四档、
+        状态色的唯一落点。选择器同样写 .pf-collab.pf-collab，靠顺序压过前两层。
+        以后新增视觉一律写在这里，patches 只减不增。 */
 import "./collab-design.css";
 import "./collab-patches.css";
+import "./collab-v2.css";
 import { HydrationMarker } from "@/components/HydrationMarker";
 import { I18nProvider } from "@/components/I18nProvider";
 import { ThemeBoot } from "@/components/ThemeBoot";
