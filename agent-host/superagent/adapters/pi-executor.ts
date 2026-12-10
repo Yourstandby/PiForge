@@ -44,6 +44,11 @@ export interface PiForgeExecutorOptions {
   stop?: (name: string) => boolean;
   /** 建目录（默认 mkdirSync recursive）。 */
   mkdir?: (dir: string) => void;
+  /**
+   * 在第一次派活前准备执行目录：接 `git worktree add` 就在这里。
+   * 给了它就不再用 mkdir；抛错按"准备失败"处理（Ticket 报 failed，不静默空跑）。
+   */
+  prepareDir?: (ticket: Ticket) => void | Promise<void>;
   /** 同时在跑多少个 worker（上游叫 worker slot，默认 1，给人留的那一个槽由 Engine 决定，不在这里）。 */
   concurrency?: number;
   now?: () => string;
@@ -217,7 +222,8 @@ export class PiForgeExecutor implements Executor {
       return;
     }
     try {
-      (this.options.mkdir ?? ((dir: string) => mkdirSync(dir, { recursive: true })))(execution.directory);
+      if (this.options.prepareDir) await this.options.prepareDir(ticket);
+      else (this.options.mkdir ?? ((dir: string) => mkdirSync(dir, { recursive: true })))(execution.directory);
     } catch (error) {
       this.report(ticket.id, "failed", `建目录失败：${String(error)}`);
       return;

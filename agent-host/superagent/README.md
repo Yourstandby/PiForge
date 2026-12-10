@@ -62,8 +62,12 @@ await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 健康：`runtime.health()` 给出连续失败 ≥3 次的 effect 行（面板与告警只看这一个快照）。
 清理：`runtime.start()` 后每天自动 prune 一次（`maintenanceIntervalMs` 可调，0 关闭）。
 
-还没做：面板（stage 视图 / would_accept 列表 / dropped 消息）、Feishu 源、worktree 接入（执行目录现在是普通子目录）、
-后台作业保槽（上游的"shell job 未完成则留 slot + 30 分钟上限"）。
+面板数据：`runtime.overview()` / `views.overview(store, effects)` —— 等人（含问题原文）/ 在干 / 空闲 / `wouldAccept` /
+没发出去的话（带原因）/ 连续失败的副作用。UI 只管画，判断全在这里。
+
+worktree：`host.prepareDir(ticket)` 就是接入点，给了它就不再默默 mkdir；抛错按"准备失败"报 failed。
+
+还没做：真正的 UI（数据已经有了）、Feishu 源、后台作业保槽（上游"shell job 未完成则留 slot + 30 分钟上限"）。
 
 ## 自检
 

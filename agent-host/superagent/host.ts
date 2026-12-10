@@ -36,6 +36,8 @@ export interface SuperagentHostConfig {
   /** 派活给子 Agent（生产包 `spawnSubagent`）。 */
   spawnSubagent: (input: { name: string; task: string; cwd: string }) => Promise<{ ok: boolean; text: string; error?: string }>;
   stopSubagent?: (name: string) => boolean;
+  /** 执行目录准备：接 `git worktree add` 就放这里（默认只是 mkdir）。 */
+  prepareDir?: (ticket: { id: string; execution?: { directory: string } }) => void | Promise<void>;
   fetch?: FetchLike;
   baseUrl?: string;
   intervalMs?: number;
@@ -89,6 +91,7 @@ export function createSuperagentHost(config: SuperagentHostConfig): SuperagentHo
     send: (message): Promise<SendResult> => channel(message),
     spawn: config.spawnSubagent,
     ...(config.stopSubagent ? { stopWorker: config.stopSubagent } : {}),
+    ...(config.prepareDir ? { prepareDir: config.prepareDir as never } : {}),
     ...(config.concurrency ? { concurrency: config.concurrency } : {}),
     ...(config.intervalMs ? { intervalMs: config.intervalMs } : {}),
     ...(config.maintenanceIntervalMs !== undefined ? { maintenanceIntervalMs: config.maintenanceIntervalMs } : {}),

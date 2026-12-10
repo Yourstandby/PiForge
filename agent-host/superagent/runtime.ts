@@ -23,6 +23,7 @@ import {
 } from "../../packages/superagent-core/src/core/index.ts";
 import { Effects } from "./effects.ts";
 import { Passes } from "./passes.ts";
+import { overview, type Overview } from "./views.ts";
 import { PiForgeExecutor, type PiForgeExecutorOptions } from "./adapters/pi-executor.ts";
 import { SuperagentStore } from "./store.ts";
 import { EffectOutbox, type SendResult } from "./outbox.ts";
@@ -136,6 +137,11 @@ export class SuperagentRuntime {
         this.options.log?.(`Source 拉取失败: ${String(error)}`);
       }
     }
+  }
+
+  /** 面板数据：人等什么、在干什么、本来会接什么、哪句话没发出去。 */
+  overview(): Overview {
+    return overview(this.store, this.effects);
   }
 
   /** 卡住的副作用（连续失败 ≥3 次）：面板与告警只看这一个快照。 */

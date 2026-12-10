@@ -282,6 +282,11 @@ export class SuperagentStore implements Repositories {
         .prepare("INSERT INTO outbox (id, value, status, reason) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, reason = excluded.reason")
         .run(receipt.id, JSON.stringify(receipt.message), receipt.status, receipt.reason ?? null);
     },
+    /** 被丢弃的消息（会话没了、被撤回）：面板要看得见"哪句话没说出口、为什么"。 */
+    dropped: (limit = 100): OutboxReceipt[] =>
+      (this.db.prepare("SELECT id, value, status, reason FROM outbox WHERE status = 'dropped' ORDER BY rowid DESC LIMIT ?").all(limit) as unknown as
+        { id: string; value: string; status: string; reason: string | null }[])
+        .map((row) => ({ id: row.id, message: JSON.parse(row.value) as OutboundMessage, status: "dropped" as const, ...(row.reason ? { reason: row.reason } : {}) })),
     /** 该工单在该会话上还没发出去的消息（按入队顺序），用于"先说的先到"。 */
     pending: (ticketId: string): OutboxReceipt[] =>
       (this.db.prepare("SELECT id, value, status, reason FROM outbox WHERE status = 'pending' ORDER BY rowid").all() as unknown as
@@ -315,6 +320,9 @@ export class SuperagentStore implements Repositories {
     },
     byThread: (key: string): Decision[] =>
       readAll<Decision>(this.db, "SELECT value FROM decision WHERE thread = ? ORDER BY id", key),
+    /** 全部决定，最新的在前（面板的 would_accept 列表只读这个）。 */
+    list: (limit = 200): Decision[] =>
+      readAll<Decision>(this.db, "SELECT value FROM decision ORDER BY rowid DESC LIMIT ?", limit),
   };
 }
 
