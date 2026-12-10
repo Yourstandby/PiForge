@@ -59,13 +59,11 @@ PIFORGE_BUILD_TAG=bob   npm run build:static     # → out-bob/   + .next-static
 `agent-host` 同理：`agent-host/dist-alice/` + `agent-host/bundle-alice/`。
 不设 tag 时路径与历史完全一致，打包链路（`pack` / `dist`）不受影响。
 
-## 6. 协作 loop：契约 → 各自工作树 → 闸门 → 合流
+## 6. 工作树隔离：一会话一树，自动调度交给 loop_run
 
 声明制（第 1 节）只能**事后归因**，改不了闸门的输入：`verify --precommit` 看的是整棵
 工作树的改动，所以别人改到一半的 `agent-host/*.ts` 会让你的 `test-changed` 红。彻底的解法
-是让每棵树只有自己的改动，再用一个循环把「谁该干什么、验过了没有、能不能合」串起来。
-
-两件工具：
+是让每棵树只有自己的改动；「谁该干什么、验过了没有、能不能合」由 `loop_run` 串（§8）。
 
 ```bash
 # 一会话一工作树（软链 node_modules，不复制 200MB）
@@ -73,30 +71,25 @@ node scripts/session-worktree.mjs create ui      # → ../PiForge-ui + 分支 wo
 node scripts/session-worktree.mjs list           # 每棵树：分支 / 脏不脏 / 领先几个提交
 node scripts/session-worktree.mjs remove ui      # 脏或未合并默认拒绝，--force 才丢
 
-# 协作 loop（读 .pi/tasks/<taskId>/contract.json）
-node scripts/collab-loop.mjs plan   <contract>   # 按契约建树 + 打印派活清单（含 SCOPE/验收命令）
-node scripts/collab-loop.mjs status <contract> [--json]  # 裁决下一步；--json 给编排器
-node scripts/collab-loop.mjs gate   <contract> [slice] [--retry-failed] [--parallel N]
-node scripts/collab-loop.mjs merge  <contract> [--dry]   # 按拓扑序合进 integration/<taskId>
-node scripts/collab-loop.mjs verify <contract> [--cmd "…"]  # 集成分支跑全量
-node scripts/collab-loop.mjs replan <contract> [--apply]     # 把重切建议写回 paths（默认预览）
-node scripts/collab-loop.mjs cleanup <contract> [--force]   # 回收工作树 + 分支
+# 自动调度不要手搓：用 loop_run 工具（agent-host/loop-*，见 §8）
 ```
 
-**loop 的六个阶段**（`status` 输出的 `action`，顺序即优先级）：
+**自动 loop 的止停理由**（`loop_run` 的 outcome，判据在 `agent-host/loop-tick.ts`）：
 
-| action | 含义 | 下一步 |
-| --- | --- | --- |
-| `dispatch` | 有切片还没自己的工作树 | `plan`，把清单贴给 worker |
-| `await-commit` | 树是脏的、或建了树没提交 | 等 worker 提交（闸门不验草稿） |
-| `gate` | 有提交但没验过 | `gate <slice>` |
-| `needs-fix` | 闸门红在自己的改动上 | `gate --retry-failed` 只重跑红的那几片；连续 3 次仍红才转 `stalled` |
-| `merge` | 全部切片闸门通过 | `merge`（拓扑序，冲突=规划错误） |
-| `verify-integration` | 已合流 | 在 integration 分支跑全量 |
-| `complete` / `stalled` | 集成验证通过 / 失败率到线 | 交人复核 / 改契约重切 |
+| outcome | 含义 |
+| --- | --- |
+| `complete` | 全部节点 verified，且集成验证通过 |
+| `awaiting-approval` | 有任务等人看产物：`loop_approve` 批准 / `loop_reject` 带上要改什么 |
+| `stalled` | 有未终结节点，但既没有可派的、也没有在跑的 —— 死锁，通常说明契约切错了 |
+| `budget-exhausted` | 预算到顶 |
+| `integration-verify-failed` | 每片都绿、合起来红（跨切片接口错位） |
 
-裁决是纯函数（`decideNext`，见 `scripts/collab-loop.test.mjs`），顺序不能换：先熔断，
-再分发——否则「没有切片」会被「全部通过」误判成可合并（空集合永远满足 all）。
+熔断看的是 DAG 上的事实（有没有可派的活、有没有在跑的），不是数字阈值 ——
+所以它不会误杀「一个跑了三小时的大任务」。
+
+契约切错了要重切：`agent-host/loop-replan.ts` 的 `suggestReplan` / `replanContract`
+（纯函数，跑在 loop 停下来之后；**没有 CLI** —— 它需要人看建议再决定，不该做成一条命令）。
+`selectGateTargets` 负责「只重跑上次红的那几片」。
 
 三条红线：
 
@@ -110,14 +103,12 @@ loop 是长跑：状态文件会丢、树会撞、合流会冲突。每一类都
 
 | 症状 | 真实原因 | 处理 |
 | --- | --- | --- |
-| `plan` 报「目录已存在」 | 上一轮残留，或 `state.json` 丢了 | 幂等：已有树直接复用并补记 state，不重复建。要重建先 `cleanup` |
-| 两个任务抢同一个工作树 | 目录只用了 `slice.id` | 已修：目录带 `taskId`（`<repo>-<taskId>-<slice>`），不撞 |
-| `state.json` 解析失败 / 被删 | 写入中途被打断 | 已修：原子写（`.tmp` + rename）。真丢了也没事：`status` 按磁盘现场探测，`plan` 会补记 |
-| `merge` 冲突 | 路径所有权切错了，不是技术问题 | `status` 转 `needs-replan`，打印「冲突文件 ← 声明者」以及**重切建议**（`move-ownership` / `declare-missing` / `split-file` / `self-conflict`，含 from → to）。照着改 `paths`，不要手工解冲突。`replan --apply` 能机械处理「文件级精确迁移」和「漏声明」，祖先目录那类会拒绝写回并说明原因 |
-| `verify` 说主仓不干净 | 有别人的在途改动 | 集成验证必须从干净状态开始，否则验的是别人的草稿（假绿）。等对方提交或换 worktree |
-| 集成验证失败 | 跨切片接口错位 | 已留在 `integration/<taskId>` 分支上，现场留给人看；改完在集成分支上补提交，再跑一次 `verify` |
-| `gate --parallel 4` 直接 OOM | 并发 `tsc` 吃堆（`PIFORGE_HEAP_MB` 默认 6144） | 默认并行度就是 1；要快按 CPU 核数减半给，别按「越多越快」给 |
-| `cleanup` 拒绝回收 | 树里还有未提交改动 | 这是保护：回收不是丢弃。确认不要了再加 `--force` |
+| `session-worktree create` 报「目录已存在」 | 上一轮残留 | 想复用就直接进那个目录；要重建先 `remove` |
+| `session-worktree remove` 拒绝 | 树里还有未提交改动，或分支没合并 | 这是保护：回收不是丢弃。确认不要了再加 `--force` |
+| `loop_run` 报 `stalled` | 死锁：有未终结节点，但没有可派的、也没有在跑的 | 契约切错了 —— 用 `suggestReplan` / `replanContract` 重切，别重派同一份契约 |
+| 合流冲突 | 路径所有权切错了，不是技术问题 | `replanContract` 会给出可执行的 paths 迁移（`move-ownership` / `declare-missing` / `split-file` / `self-conflict`，含 from → to）；祖先目录那类会拒绝并说明原因。**不要手工解冲突** |
+| 集成验证失败 | 跨切片接口错位 | 留在 `integration/<projectId>` 分支上，现场留给人看；改完补提交再跑一次 |
+| `E_VERIFY_CWD_GONE` | worker 的工作树在 verify 之前没了 | 按失败计，**不回落主仓**（回落会把「没改动」验成绿）。查 orchestrator 是否提前回收了那棵树 |
 
 退出码约定（给 CI / 编排用）：
 
@@ -128,16 +119,16 @@ loop 是长跑：状态文件会丢、树会撞、合流会冲突。每一类都
 
 仓库里有两个名字像「loop」的东西，职责必须分清，否则会各写一套决策机：
 
-| | `agent-host/loop-*` + `loop_run` 工具 | `scripts/collab-loop.mjs` |
+| | `agent-host/loop-*` + `loop_run` 工具 | `agent-host/loop-replan.ts` |
 | --- | --- | --- |
-| 定位 | **唯一驱动者**：决策、预算、熔断、审批、崩溃恢复 | **有人在场时的手动工具**：逐片闸门、重新切分、回收工作树 |
-| 决策 | `decideTick`（纯函数，DAG 死锁判据，不猜阈值） | 只输出「下一步动作」，不自己做决定 |
-| 合流 | worker 分支 → `integration/<projectId>`，绝不碰主干 | 同一套 `task-merge.mjs` |
-| 何时用 | 人不在场、要自己跑完 | 出了问题要逐片排查、或契约切错了要重切 |
+| 定位 | **唯一驱动者**：决策、预算、熔断、审批、崩溃恢复 | **停下来之后的人工接管**：重切契约、只重跑红片 |
+| 决策 | `decideTick`（纯函数，DAG 死锁判据，不猜阈值） | 不做决定，只算「契约该怎么改」 |
+| 合流 | worker 分支 → `integration/<projectId>`，绝不碰主干 | 不参与 |
+| 何时用 | 人不在场、要自己跑完 | `stalled` / 合流冲突之后 |
 
-两者共用同一份输入：`.pi/tasks/<taskId>/contract.json`（切片、路径、验收命令）。
-所以 `collab-loop` 的 `replan` / `gate --retry-failed` 可以作为 `loop_run` 停下来之后的下一步动作来源，
-但**不要让两个驱动同时跑**：`loop-driver` 是 `.pi/project.json` 的唯一写者且不可重入。
+历史说明：`scripts/collab-loop.mjs`（671 行）曾把这批能力重写一遍，审计确认**零真实使用**
+且与 `agent-host/loop-*` 重复，已删除；只剩这三个纯函数搬进 `agent-host/loop-replan.ts`。
+不要再造第三个驱动：`loop-driver` 是 `.pi/project.json` 的唯一写者且不可重入。
 
 ### verify 的锚点（假绿防线）
 

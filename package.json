@@ -51,7 +51,6 @@
     "task:check": "node scripts/task-contract.mjs validate",
     "task:merge": "node scripts/task-merge.mjs",
     "session:worktree": "node scripts/session-worktree.mjs",
-    "collab:loop": "node scripts/collab-loop.mjs",
     "setup:hooks": "node scripts/install-hooks.mjs",
     "check:mergeable": "node scripts/check-mergeable.mjs",
     "session:bundle": "node scripts/session-bundle.mjs create",

@@ -121,7 +121,8 @@ export function parseContract(raw, source) {
     assumptions,
     /* 集成验证：合流之后在 integration 分支上跑的命令。与 slice.verify 分开 ——
        那验的是「切片自己那棵树」，这验的是「合起来之后」，混用会把「每片都绿」
-       误当成「合起来也绿」。留空由 collab-loop 用默认命令兜底，不是「不用验」。 */
+       误当成「合起来也绿」。留空由调用方（plan_create / loop_run）用默认命令兜底，
+       不是「不用验」。 */
     integrationVerify: (Array.isArray(parsed.integrationVerify)
       ? parsed.integrationVerify
       : typeof parsed.integrationVerify === "string" ? [parsed.integrationVerify] : []
