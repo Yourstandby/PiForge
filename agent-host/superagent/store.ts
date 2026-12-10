@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS trigger (id TEXT PRIMARY KEY, value TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS disposition (id TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decision (id TEXT PRIMARY KEY, thread TEXT NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS thread (
   key TEXT PRIMARY KEY,
@@ -160,6 +161,22 @@ export class SuperagentStore implements Repositories {
     list: (): Ticket[] => readAll<Ticket>(this.db, "SELECT value FROM ticket ORDER BY id"),
     open: (): Ticket[] => readAll<Ticket>(this.db, "SELECT value FROM ticket WHERE open = 1 ORDER BY id"),
     active: (): Ticket[] => readAll<Ticket>(this.db, "SELECT value FROM ticket WHERE active = 1 ORDER BY id"),
+  };
+
+  /** 无类型的键值记录：Source 的读位置、显示名等"不属于域"的东西。 */
+  kv = {
+    get: (key: string): string | undefined => {
+      const row = this.db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as { value: string } | undefined;
+      return row?.value;
+    },
+    set: (key: string, value: string): void => {
+      this.db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+    },
+    delete: (key: string): void => {
+      this.db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+    },
+    keys: (): string[] =>
+      (this.db.prepare("SELECT key FROM kv ORDER BY key").all() as unknown as { key: string }[]).map((row) => row.key),
   };
 
   decisions = {
