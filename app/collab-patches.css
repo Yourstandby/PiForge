@@ -121,7 +121,19 @@
 .pf-collab.pf-collab, .pf-collab.pf-collab body { background: var(--bg); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 /* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
    只有 .pf-collab.pf-collab 这一层在两条链路里都一定存在。 */
-.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
+.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; /*
+ * 三级辅助灰原来各写一个值（#9AA3B0 / #8A93A2 / #A6AEBB），在浅底上的对比度分别是
+ * 2.6:1 / 3.0:1 / 2.3:1 —— 全部低于 WCAG AA 的 4.5:1，而它们被用在占位符、时间戳、
+ * 拆解清单状态符这些「必须读」的地方。灰度差 1–2% 人眼本来就分不出，三种值实际只
+ * 造成了「改色要 grep 全文件」这一个后果。
+ *
+ * 收成两级并压到可读区间：
+ *   --ink-faint  #6B7280 → 白底 4.83:1（通过 AA，用于占位符 / 次要标签）
+ *   --ink-mono   #6B7280 → 同上（路径、id 这类等宽值，与 faint 同级）
+ *   --ink-dim    #5A6272 → 6.9:1（用于必须看清的状态符号与计数）
+ * 暗色分支（下方 :root[data-theme="dark"]）本来就更暗，不动。
+ */
+--ink-faint: #6B7280; --ink-mono: #6B7280; --ink-dim: #5A6272; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
 .pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab.pf-collab body 那层的字体定义。 */
 /* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
@@ -223,7 +235,10 @@
 .pf-collab.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
 /* 范围被拦下：全流程里唯一需要人动手的节点，所以给它边框和一个主按钮，
    而不是一段灰字 + 两个读不懂的芯片（原先它和一条普通记录同形，人直接扫过去）。 */
-.pf-collab.pf-collab .scope-nudge { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn-bg); border-radius: 8px; background: #FFFDF7; }
+/* 边框用的是 --warn-bg（比 --warn-border 更淡的底色），于是这个警示卡片的边框
+   比它的底还浅 —— 卡片边界等于不存在，扫读时它与普通记录混在一起。语义色三件套
+   （ink / bg / border）里，描边该取 border 那一支。背景也改用令牌，别再硬写 #FFFDF7。 */
+.pf-collab.pf-collab .scope-nudge { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn-border); border-radius: 8px; background: var(--warn-bg); }
 .pf-collab.pf-collab .scope-nudge[data-done="true"] { opacity: .72; }
 .pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .pf-collab.pf-collab .scope-nudge-title { font-size: 12px; font-weight: 600; color: var(--warn-ink); }
@@ -231,7 +246,7 @@
 .pf-collab.pf-collab .scope-nudge-files { display: flex; flex-wrap: wrap; gap: 4px; }
 .pf-collab.pf-collab .scope-nudge-files .record-ref { max-width: 34ch; color: #2F3B52; background: #fff; }
 .pf-collab.pf-collab .scope-nudge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pf-collab.pf-collab .scope-nudge-go { border-color: var(--warn-bg); background: #fff; color: var(--warn-ink); }
+.pf-collab.pf-collab .scope-nudge-go { border-color: var(--warn-border); background: #fff; color: var(--warn-ink); }
 .pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
 .pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
 .pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
