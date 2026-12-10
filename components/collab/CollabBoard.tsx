@@ -450,6 +450,64 @@ function sameNodeCard(prev: NodeCardProps, next: NodeCardProps): boolean {
   return true;
 }
 
+/**
+ * 候选答案的显示文案：一句话说清"选了会发生什么"，不抄一整段模型原文。
+ * 原样贴 label 时，一条 80 字的总结会把整行撑满、方框被挤到看不见；
+ * 这里只取第一个分句（中英标点都切），超过 18 字再截到 18 并加省略号。
+ */
+function shortChoiceLabel(label: string): string {
+  const raw = label.trim();
+  if (!raw) return "…";
+  // 第一个分句：句号/分号/叹号/问号/换行都算断句，中英标点一起切。
+  const first = raw.split(/[。；;！!？?\n]/)[0]?.trim() ?? "";
+  const text = first || raw;
+  const chars = Array.from(text);
+  return chars.length > 18 ? chars.slice(0, 18).join("") + "…" : text;
+}
+
+/**
+ * 未决提问下面的候选答案：上下列、每行自带一个自绘方框。
+ * 用 li/button 而不是原生 input —— 方框要自己控样式与勾选动画；
+ * 点击后锁住（disabled）避免连点把同一个选择派发两次。
+ */
+function AskChoices({
+  choices,
+  onPick,
+}: {
+  choices: readonly { id: string; label: string }[];
+  onPick: (choice: { id: string; label: string }) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <ul className="node-ask" role="group" aria-label="可选答案">
+      {choices.slice(0, 4).map((choice) => {
+        const active = picked === choice.id;
+        return (
+          <li key={choice.id}>
+            <button
+              type="button"
+              className="ask-choice"
+              aria-pressed={active}
+              data-picked={active ? "true" : "false"}
+              disabled={picked !== null}
+              onClick={() => {
+                if (picked) return;
+                setPicked(choice.id);
+                onPick(choice);
+              }}
+            >
+              <span className="ask-box" aria-hidden="true">
+                <i className="ask-tick" />
+              </span>
+              <span className="ask-label">{shortChoiceLabel(choice.label)}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function PendingNode({
   item,
   onApprove,
@@ -1011,18 +1069,11 @@ export function CollabBoard({
         </span>
         {/* 待办落点：这个人就是那张未决提问的作者时，答案直接摆在卡下面。 */}
         {ask && ask.agentId === agent.id && ask.choices.length > 0 && (
-          <span className="node-ask">
-            {ask.choices.slice(0, 2).map((choice) => (
-              <button
-                key={choice.id}
-                type="button"
-                className="gate-go gate-go-chip"
-                onClick={() => onDecide?.(choice)}
-              >
-                {choice.label}
-              </button>
-            ))}
-          </span>
+          <AskChoices
+            /* 最多 4 条：上下列后不再挤，但再多就是选项爆炸，超出不显示。 */
+            choices={ask.choices.slice(0, 4)}
+            onPick={(choice) => onDecide?.(choice)}
+          />
         )}
         {/* 交接方向：一条沿导轨持续流动的短线（只有真的有去向才跑）。 */}
         {nextOf(agent.id) ? <span className="link-flow" aria-hidden="true" /> : null}

@@ -1442,3 +1442,31 @@
 .pf-collab.pf-collab .btn-send:disabled {
   background: var(--sunken); color: #A6AEBB; border-color: var(--border); box-shadow: none;
 }
+
+/* ═══ 未决提问的候选答案：上下列 + 自绘选择方框 ═════════════════════════════════
+ *
+ * 原来是两颗横排的 .gate-go-chip，label 一长就把 400px 的栏宽撑满、第二条掉行；
+ * 现在每行一条（.node-ask 转纵向 flex），行首一个 14px 自绘方框，勾选后打勾 + 一圈
+ * pop 描边（180ms，reduced-motion 下关掉）。
+ *
+ * 左边距 38px 与 .msg-run 的缩进同一依据：对齐到卡片头像右侧的正文列，而不是贴着
+ * 卡片左边框 —— 候选答案属于「这个人说的话下属的内容」，不该顶格。
+ * 注意：本文件 ~764 行已有一条 .node-ask 的 margin/gap 规则，这里以同优先级覆盖
+ * （同为 .pf-collab.pf-collab 双类选择器，后加载者胜），不需要改那条老规则。
+ */
+.pf-collab.pf-collab .node-ask { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0 38px; padding: 0; list-style: none; }
+.pf-collab.pf-collab .ask-choice { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; text-align: left; font: 400 11.5px/1.45 Inter, system-ui, sans-serif; color: var(--ink-2); transition: border-color .12s ease, background .12s ease; }
+.pf-collab.pf-collab .ask-choice:hover:not([data-picked="true"]):not(:disabled) { border-color: var(--border-2); background: var(--paper-2, #FAFAFB); }
+.pf-collab.pf-collab .ask-choice:focus-visible { outline: 2px solid var(--accent-focus, var(--accent)); outline-offset: 1px; }
+.pf-collab.pf-collab .ask-choice[data-picked="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); cursor: default; }
+/* 选中后整组锁住（disabled 是因为「已经答过了」而不是「不可用」）：不降透明度、不改色，
+   只有被选中的那行亮起来。 */
+.pf-collab.pf-collab .ask-choice:disabled { cursor: default; }
+.pf-collab.pf-collab .ask-choice:not([data-picked="true"]):disabled { color: var(--ink-sub); border-color: var(--border); background: #fff; }
+.pf-collab.pf-collab .ask-box { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--border-2); border-radius: 4px; display: grid; place-items: center; background: #fff; transition: border-color .14s ease, background .14s ease; }
+.pf-collab.pf-collab .ask-choice[data-picked="true"] .ask-box { border-color: var(--accent); background: var(--accent); animation: ask-pop .18s ease-out; }
+.pf-collab.pf-collab .ask-tick { width: 7px; height: 4px; border-left: 1.5px solid #fff; border-bottom: 1.5px solid #fff; transform: rotate(-45deg) translate(0.5px, -1px) scale(0); transition: transform .14s ease; }
+.pf-collab.pf-collab .ask-choice[data-picked="true"] .ask-tick { transform: rotate(-45deg) translate(0.5px, -1px) scale(1); }
+@keyframes ask-pop { 0% { box-shadow: 0 0 0 0 rgb(64 86 110 / .28) } 100% { box-shadow: 0 0 0 6px rgb(64 86 110 / 0) } }
+.pf-collab.pf-collab .ask-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .pf-collab.pf-collab .ask-choice[data-picked="true"] .ask-box { animation: none; } .pf-collab.pf-collab .ask-tick { transition: none; } }
