@@ -705,6 +705,14 @@ export function dispatchHint(pre: DispatchPreflight): string | null {
 /**
  * 派活并拉起子 Agent。返回真正拉起的席位名；不抛错（调用方是写板的热路径）。
  */
+/**
+ * 会改文件的席位：只有它们需要独享 worktree。
+ *
+ * 与 lib/collab/model.ts 的 "能接改代码活的席位" 同源（Coder / UI），但这里按
+ * **席位 id** 收成常量，而不是每轮跑一遍团队表 —— 派活热路径上少一次遍历。
+ */
+const WRITE_SEATS: ReadonlySet<string> = new Set(["coder", "ui"]);
+
 export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<string[]> {
   const verdict = await planDispatch(input);
   if (!verdict.ok) {
@@ -817,6 +825,15 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
         task: target.task,
         cwd,
         parentSessionId: input.sessionId,
+        /**
+         * 每个写代码的席位一棵自己的 worktree（人在方案里选的 3b）。
+         *
+         * 以前这里不传，靠 spawnSubagent 内部按「子 Agent 有没有写工具」去推；
+         * 推导的默认值改一次，四个席位就会同时落到父 checkout 上互相覆盖，而且
+         * 没有任何地方能看出这件事发生过。派活侧显式声明：会改文件的席位隔离，
+         * 只读席位（qa / ops）不隔离 —— 它们本来就不写，多开一棵树只是多一个要回收的目录。
+         */
+        isolate: WRITE_SEATS.has(target.seat) ? "worktree" : "shared",
       });
       started.push(target.name);
       /* 自动流转计跳：只有真拉起了才加，失败重试不该提前吃掉额度。 */

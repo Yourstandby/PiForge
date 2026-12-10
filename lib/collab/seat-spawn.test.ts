@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "../../contract/domains/board.ts";
-import { DISPATCH_FAILED_REF, alreadyTried, pendingSeatSpawns, seatFailText } from "./seat-spawn.ts";
+import {
+  DISPATCH_FAILED_REF,
+  DISPATCH_MISS_REF,
+  alreadyTried,
+  pendingSeatMisses,
+  pendingSeatSpawns,
+  seatFailText,
+  seatMissText,
+} from "./seat-spawn.ts";
 
 function entry(over: Partial<BoardEntry> = {}): BoardEntry {
   return {
@@ -57,4 +65,88 @@ test("普通记录、认不出的席位、@ 陌生人一律不派", () => {
   assert.deepEqual(pendingSeatSpawns([entry({ seq: 1, text: "x", refs: ["assign:designer"] })]), []);
   assert.deepEqual(pendingSeatSpawns([entry({ seq: 1, text: "@someone 你好" })]), []);
   assert.equal(alreadyTried([], { seatId: "designer", seq: 1, text: "x" }), true);
+});
+
+/**
+ * 派活归谁拉起：口径锁在这三条里。
+ *
+ * 模型用 board 工具写的派活，Host 在写板出口已经派过了（agent-host/board-dispatch.ts，
+ * 会改文件的席位各开一棵 worktree）。面板再跟一手就是两个 worker 抢同一批文件 ——
+ * 一条派活只归一方。
+ */
+test("模型写的派活（parent / subagent / fleet / worker）不由面板拉起：Host 已派过", () => {
+  for (const role of ["parent", "subagent", "fleet", "worker", "Parent"]) {
+    const board = [
+      entry({
+        seq: 5,
+        text: "改登录页",
+        refs: ["assign:coder"],
+        author: { id: "agent:s1", name: "主 Agent", role } as BoardEntry["author"],
+      }),
+    ];
+    assert.deepEqual(pendingSeatSpawns(board), [], role);
+  }
+});
+
+test("人写的派活（role=user，或历史记录没写角色）由面板拉起", () => {
+  for (const role of ["user", ""]) {
+    const board = [
+      entry({
+        seq: 5,
+        text: "改登录页",
+        refs: ["assign:coder"],
+        author: { id: "human", name: "我", role } as BoardEntry["author"],
+      }),
+    ];
+    assert.deepEqual(pendingSeatSpawns(board), [{ seatId: "coder", seq: 5, text: "改登录页" }], role);
+  }
+});
+
+test("同一席位最新一条被 Host 接管 → 人写的老派活也不再跟（已被取代）", () => {
+  const board = [
+    entry({ seq: 3, text: "人写的旧版", refs: ["assign:ui"] }),
+    entry({
+      seq: 6,
+      text: "模型写的新版",
+      refs: ["assign:ui"],
+      author: { id: "agent:s1", name: "主 Agent", role: "parent" } as BoardEntry["author"],
+    }),
+  ];
+  assert.deepEqual(pendingSeatSpawns(board), []);
+});
+
+test("认不出席位的派活要留一条 miss：以前这里静默跳过，板上像派成功了", () => {
+  const board = [
+    entry({ seq: 7, text: "@小林 附件 404 你看下", refs: ["assign:9f2c1b40-aa11-4d2e-9c33"] }),
+  ];
+  assert.deepEqual(pendingSeatMisses(board), [{ seatRef: "9f2c1b40-aa11-4d2e-9c33", seq: 7 }]);
+  assert.deepEqual(pendingSeatSpawns(board), []);
+});
+
+test("认得出的席位、普通人（to:<agentId>）都不算 miss", () => {
+  const board = [
+    entry({ seq: 1, text: "查一遍视觉问题", refs: ["assign:ui"] }),
+    entry({ seq: 2, text: "@spare-1 帮我看下", refs: ["to:spare-1"] }),
+    entry({ seq: 3, text: "普通记录", refs: ["src/a.ts"] }),
+  ];
+  assert.deepEqual(pendingSeatMisses(board), []);
+});
+
+test("已经写过 miss → 同一条不再重写（重挂载不刷屏）", () => {
+  const board = [
+    entry({ seq: 7, text: "@小林 你看下", refs: ["assign:spare-1"] }),
+    entry({ seq: 8, text: seatMissText("spare-1", 7), refs: [DISPATCH_MISS_REF] }),
+  ];
+  assert.deepEqual(pendingSeatMisses(board), []);
+});
+
+test("同一个坏 id 写了三条 → 只写一条 miss；更晚的新记录才另算", () => {
+  const board = [
+    entry({ seq: 7, text: "第一版", refs: ["assign:spare-1"] }),
+    entry({ seq: 9, text: "第二版", refs: ["assign:spare-1"] }),
+    entry({ seq: 10, text: seatMissText("spare-1", 9), refs: [DISPATCH_MISS_REF] }),
+  ];
+  assert.deepEqual(pendingSeatMisses(board), []);
+  const later = [...board, entry({ seq: 12, text: "第三版", refs: ["assign:seat:spare-1"] })];
+  assert.deepEqual(pendingSeatMisses(later), [{ seatRef: "spare-1", seq: 12 }]);
 });

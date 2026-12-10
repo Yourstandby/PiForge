@@ -240,3 +240,27 @@ test("点名派活且正文没有任何路径线索：不 spawn，照旧回问�
   assert.deepEqual(started, [], "没有范围线索时该由 resolveChangeScope 硬拒");
   assert.deepEqual(spawned, [], "回问人的那一步不该拉起子 Agent");
 });
+
+test("席位派活的隔离方式显式声明：写代码的席位要 worktree，只读席位用 shared", async () => {
+  /*
+   * 3b（每席位一棵 worktree）以前靠 spawnSubagent 内部按「有没有写工具」去推。
+   * 推导的默认值改一次，四个席位就会同时落到父 checkout 上互相覆盖，而且没有任何
+   * 地方能看出这件事发生过 —— 派活侧显式声明，改默认值也撞不掉隔离。
+   */
+  resetBoardDispatchForTest();
+  const seen: { name: string; isolate?: string }[] = [];
+  const spawn = async (input: { name: string; isolate?: string }) => {
+    seen.push({ name: input.name, ...(input.isolate ? { isolate: input.isolate } : {}) });
+    return {};
+  };
+  await withScope({
+    sessionId: "isolate",
+    entry: entry({ seq: 61, text: "实现登录页\n改动范围：lib/a.ts", refs: [], assign: [{ seat: "coder", task: "实现登录页", files: ["lib/a.ts"] }] }),
+    cwd: "/repo",
+    spawn,
+    env: { PIFORGE_SEAT_AUTOROUTE: "0" },
+  });
+  assert.equal(seen[0]?.name, "Coder");
+  assert.equal(seen[0]?.isolate, "worktree");
+});
+

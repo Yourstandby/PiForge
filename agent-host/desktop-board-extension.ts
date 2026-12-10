@@ -15,6 +15,7 @@ import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adap
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
 import { dispatchHint, dispatchSeatAgents, preflightDispatch } from "./board-dispatch.ts";
+import { auditBoardDelivery } from "./delivery-audit.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
 import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
@@ -139,6 +140,14 @@ export function createDesktopBoardFactory(): ExtensionFactory {
             void dispatchSeatAgents(dispatchInput).catch(() => undefined);
             const hint = pre ? dispatchHint(pre) : null;
             if (hint) text = text + "\n\n" + hint;
+            /**
+             * 交付自动对账：这条记录带 commit 锚点时，立刻用 git 核一次越界。
+             *
+             * 和派活一样放在写板出口：席位交完就判，结论当场回到工具结果里 ——
+             * 等人下次打开面板才发现越界，那时改动早已和别人的混在一起。
+             */
+            const audited = await auditBoardDelivery(dispatchInput).catch(() => null);
+            if (audited) text = text + "\n\n⚠ " + audited;
           }
           return {
             content: [{ type: "text" as const, text }],

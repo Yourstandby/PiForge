@@ -56,21 +56,107 @@ export function alreadyTried(board: readonly BoardEntry[], spawn: SeatSpawn): bo
 }
 
 /**
+ * 这条派活是不是已经在 Host 的写板出口派过了 —— 也就是「归 Host，不归面板」。
+ *
+ * 两条派活路径必须互斥，否则同一个席位被拉起两份，抢同一批文件：
+ *   - 模型侧（board 工具，role = parent / subagent / fleet / worker）：写板的那一刻
+ *     Host 就派了（agent-host/board-dispatch.ts，会改文件的席位还各开一棵 worktree、
+ *     串行类走席位队列）。面板再跟一手 = 两条会话改同一份代码。
+ *   - 人侧（协作面板输入框，/api/board 把作者写成 role = user）：Host 的钩子只挂在
+ *     模型的 board 工具上，人写板不触发它；而人写字只有面板这一个入口（面板必然开着），
+ *     所以这一路归面板，用常驻 fleet 席位拉起来，人能接着续问。
+ *
+ * 历史记录可能没写角色（role = ""）：按人算，宁可面板兜一手，也不让活沉在板上。
+ */
+const HOST_DISPATCH_ROLES: ReadonlySet<string> = new Set(["parent", "subagent", "fleet", "worker"]);
+
+export function hostDispatchesIt(entry: BoardEntry): boolean {
+  return HOST_DISPATCH_ROLES.has((entry.author?.role ?? "").trim().toLowerCase());
+}
+
+/**
  * 这一轮真的该拉起的派活。
  *
  * 同一席位只留**最新**那条：板上连着三条 assign:ui 时，前两条已经被第三条取代，
  * 逐条拉起只会让同一个席位抢着改同一批文件（而且失败文案会按条数翻倍）。
  */
 export function pendingSeatSpawns(board: readonly BoardEntry[]): SeatSpawn[] {
-  const latest = new Map<string, SeatSpawn>();
+  const latest = new Map<string, { spawn: SeatSpawn; host: boolean }>();
   for (const entry of board) {
     const assignment = parseSeatAssignment(entry);
     if (!assignment) continue;
     latest.set(assignment.seatId, {
-      seatId: assignment.seatId,
-      seq: entry.seq,
-      text: assignment.text,
+      spawn: { seatId: assignment.seatId, seq: entry.seq, text: assignment.text },
+      host: hostDispatchesIt(entry),
     });
   }
-  return [...latest.values()].filter((spawn) => !alreadyTried(board, spawn));
+  return [...latest.values()]
+    /* 席位只留最新一条：最新那条归 Host，就整条不归面板 —— 前几版已被它取代。 */
+    .filter((row) => !row.host)
+    .map((row) => row.spawn)
+    .filter((spawn) => !alreadyTried(board, spawn));
+}
+
+/** 一条「点了名、却落不了地」的派活：refs 里写了 assign:<x>，可 x 不是席位。 */
+export interface SeatMiss {
+  /** refs 里原样的那个 id（`ui-1`、uuid……）：写进正文，人才知道该改哪条记录。 */
+  seatRef: string;
+  seq: number;
+}
+
+/**
+ * miss 文案的唯一构造点；末尾的 `（黑板 #seq）` 兼作幂等键。
+ *
+ * 和 seatFailText 一样，判重与阅读共用同一句：两边各写一套，迟早会漂成
+ * 「判重认得、人读不懂」。
+ */
+export function seatMissText(seatRef: string, seq: number): string {
+  return "派活未落地：认不出席位 " + seatRef + "（黑板 #" + seq + "）";
+}
+
+/**
+ * 这条记录点了名，但点到的不是席位 —— 返回那个认不出的 id。
+ *
+ * 这里刻意比 parseSeatAssignment 的正则**宽**：解析器必须严格（认错一条会真的
+ * 拉起一个子 Agent，烧 token、改文件），而这一层只负责回答「是不是说了派活却没说清
+ * 派给谁」。所以 `assign:<uuid>`、`assign:ui-1` 这类历史写法都算 miss，而严格解析器
+ * 本来就匹配不到 uuid 开头的数字，两边判据不同是正确的。
+ */
+function unknownSeatRef(entry: BoardEntry): string | null {
+  for (const raw of entry.refs ?? []) {
+    const match = /^assign:(?:seat:)?(\S+)$/i.exec(raw.trim());
+    if (!match) continue;
+    if (!findSeat(match[1]!)) return match[1]!;
+  }
+  return null;
+}
+
+/** 这条 miss 是不是已经在板上留过记录（同一 ref、同一 seq）。 */
+function missReported(board: readonly BoardEntry[], miss: SeatMiss): boolean {
+  const needle = seatMissText(miss.seatRef, miss.seq);
+  return board.some(
+    (entry) =>
+      entry.seq > miss.seq &&
+      (entry.refs ?? []).some((ref) => ref.trim() === DISPATCH_MISS_REF) &&
+      entry.text.trim() === needle,
+  );
+}
+
+/**
+ * 这一轮该写进黑板的「没派出去」。
+ *
+ * 为什么非写不可：人 @ 了一个 id、refs 写成 `assign:<uuid>`，下游谁都认不出，
+ * 于是既不 spawn 也不报错 —— 板上一条痕迹都没有，看起来就像派活成功了。
+ * 主 Agent 也只能看到「没人接」，转手自己上手把活干完（CSS 被它改掉那次就是这样）。
+ *
+ * 同一 ref 只留最新一条：连着三条 `assign:<同一个坏 id>` 是同一个误会，逐条写等于刷屏。
+ */
+export function pendingSeatMisses(board: readonly BoardEntry[]): SeatMiss[] {
+  const latest = new Map<string, SeatMiss>();
+  for (const entry of board) {
+    const seatRef = unknownSeatRef(entry);
+    if (!seatRef) continue;
+    latest.set(seatRef, { seatRef, seq: entry.seq });
+  }
+  return [...latest.values()].filter((miss) => !missReported(board, miss));
 }

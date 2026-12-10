@@ -83,23 +83,47 @@ export interface DeliveryAudit {
  * `changed` 由调用方给（真实来源是 `git show --name-only <sha>`）；这里只做判定，
  * 不碰进程 —— 规则能被单测锁住，也不必为了测一句「改没改别的文件」起一个 git。
  */
+/** 黑板里最后一次派活的范围标记 seq（没有标记时 undefined）。 */
+export function latestScopeSeq(entries: readonly BoardEntry[]): number | undefined {
+  let latest: number | undefined;
+  for (const entry of entries) {
+    for (const ref of entry.refs ?? []) {
+      const match = /^scope:(\d+)$/.exec(ref.trim());
+      if (!match) continue;
+      const seq = Number(match[1]);
+      if (latest === undefined || seq > latest) latest = seq;
+    }
+  }
+  return latest;
+}
+
 /**
  * 从黑板回收「这条交付声明的改动范围」。
  *
  * 范围有两个来源，顺序固定：
- *  1. 派活那条记录正文里的「改动范围：」一行（人写的）；
- *  2. Host 派活时钉在板上的 `scope:<派活seq>` + `file:<路径>` 标记（推导演出来的范围
- *     没有正文可读，见 agent-host/board-dispatch.ts）。
+ *  1. Host 派活时钉在板上的 `scope:<派活seq>` + `file:<路径>` 标记（推导演出来的范围
+ *     没有正文可读，见 agent-host/board-dispatch.ts）；
+ *  2. 派活记录正文里的「改动范围：」一行（人写的）。
  *
  * 为什么需要它：QA 的验收口径是「git show 的实际文件 vs 声明范围」，而没有这一步，
  * 判定方拿到的 declared 永远是 undefined —— 越界判定静默失效，正是这个功能最该防的事。
  *
  * 两条都拿不到就返回 undefined（未知 ≠ 越界），不猜。
  */
-export function declaredScope(entries: readonly BoardEntry[], seq: number): string[] | undefined {
+export function declaredScope(
+  entries: readonly BoardEntry[],
+  /**
+   * 哪一单的边界。省略 = 黑板里最新那一单 —— 交付记录没有指回派活 seq 的反向指针，
+   * 而串行派活时「最近一次声明的范围」就是当前这批的边界（错判的代价是会多报一条
+   * 越界提醒，比完全不判要小）。
+   */
+  seq?: number,
+): string[] | undefined {
+  const wanted = seq ?? latestScopeSeq(entries);
   const files = new Set<string>();
-  const marker = "scope:" + seq;
+  const marker = wanted === undefined ? null : "scope:" + wanted;
   for (const entry of entries) {
+    if (marker === null) break;
     const refs = entry.refs ?? [];
     if (!refs.includes(marker)) continue;
     for (const ref of refs) {
@@ -117,7 +141,7 @@ export function declaredScope(entries: readonly BoardEntry[], seq: number): stri
    */
   const own = (entry: BoardEntry): boolean => {
     const refs = entry.refs ?? [];
-    return !refs.some((ref) => /^scope:\d+$/.test(ref.trim())) || refs.includes(marker);
+    return !refs.some((ref) => /^scope:\d+$/.test(ref.trim())) || (marker !== null && refs.includes(marker));
   };
   for (const entry of entries) {
     if (!own(entry)) continue;
