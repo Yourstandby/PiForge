@@ -402,6 +402,24 @@
   border-left: 1px solid var(--border-2);
   font-size: 11.5px; line-height: 1.6; color: var(--ink-mut);
 }
+/* 人说的话统一穿「引线 + 类型胶囊 + 正文」那件壳（原先是 .record 独有）：
+ * 短的都由 lib/collab/model.ts 的 boardItemShape 判成 record，长的仍是正文。
+ * 人的卡里胶囊做成浅灰圆角（别处保持等宽小字），看起来是标签而不是一行日志。 */
+.pf-collab.pf-collab .msg-blocks[data-user="true"] .record {
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--border-2);
+  align-items: baseline; gap: 8px;
+  font-size: 12px; line-height: 1.65;
+}
+.pf-collab.pf-collab .msg-blocks[data-user="true"] .record-text {
+  font-family: inherit; font-size: 12.5px; color: var(--ink);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.pf-collab.pf-collab .msg-blocks[data-user="true"] .record-kind {
+  flex: none; height: 20px; padding: 0 8px; border-radius: 5px;
+  font: 400 11.5px/20px Inter, system-ui, sans-serif; letter-spacing: 0; text-transform: none;
+  color: var(--ink-2); background: var(--sunken); border: 1px solid var(--border);
+}
 .pf-collab.pf-collab .record-kind {
   font: 10px/1.5 "JetBrains Mono", monospace; text-transform: uppercase;
   color: var(--ink-faint); letter-spacing: 0.03em;

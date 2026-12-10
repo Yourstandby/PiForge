@@ -536,7 +536,10 @@ export type BoardItemShape = "note" | "record" | "text";
 
 export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text">): BoardItemShape {
   const kind = item.boardKind ?? "note";
+  /* 人说的话也穿同一件壳（引线 + 类型胶囊，note 的胶囊叫「记录」）：短句走 record，
+     与 claim / task 同一套判定；长段或带换行才退回正文，免得整段挤进一行块。 */
   if (kind === "note") {
+    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
     return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
   }
   /* claim / task 多是短句，一行 chip + 文本最省地方；一旦写成长段（换行或超长），

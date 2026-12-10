@@ -411,7 +411,10 @@ export function CollabStream({
                   <span className="msg-role">{t(ROLE_KEY[group.role])}</span>
                   {/* 时间戳已删：每条右侧那串 HH:MM 与顶栏的轮次/时钟重复，扫读时只添噪。 */}
                 </header>
-                <div className="msg-blocks">
+                {/* 人说的话统一穿成同一种块：左边一条灰引线 + 类型胶囊 + 正文。
+                   这条样式本来只长在「任务」这种带类型的记录上（record-kind），人说要全部照它来，
+                   于是短消息都套同一个壳；写成长段（换行或超长）仍然落回 markdown 正文。 */}
+                <div className="msg-blocks" data-user="true">
                   {/*
                     拆成"正文块 / 工具块对"各自带附件。
                     原先把整组丢进 groupTools 再逐块渲染，附件是无条件挂在正文下面的，
