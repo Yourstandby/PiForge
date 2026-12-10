@@ -80,7 +80,7 @@ function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): stri
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
-import { SuperagentChip, SuperagentCardHost } from "./SuperagentCard";
+import { SuperagentChip, SuperagentCardHost, SuperagentDisabledChip } from "./SuperagentCard";
 import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
 import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
@@ -1302,6 +1302,9 @@ function SurfaceLive({
 
         {/* 驻场：默认收成一枚 chip；点开才在板头下方铺成卡片。未启用时两者都不渲染。 */}
         <div className="px-3 pb-1">
+          {superagentCard && "enabled" in superagentCard ? (
+            <SuperagentDisabledChip open={superagentOpen} onToggle={() => setSuperagentOpen((open) => !open)} />
+          ) : null}
           {superagentCard && !("enabled" in superagentCard) && !superagentOpen ? (
             <SuperagentChip card={superagentCard} onExpand={() => setSuperagentOpen(true)} />
           ) : null}

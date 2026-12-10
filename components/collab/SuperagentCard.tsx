@@ -164,7 +164,47 @@ export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExp
   );
 }
 
+/**
+ * 未启用态：**也要有一枚 chip**。
+ *
+ * 留空的话用户只看到"这里什么都没有"，分不清「功能不存在」「构建是旧的」「只是没配」。
+ * 展开里给三行可照抄的启用说明，配完重启就变真数据。
+ */
+const ENABLE_HINT = [
+  "PIFORGE_SUPERAGENT=1",
+  "PIFORGE_SUPERAGENT_REPO=owner/repo",
+  "PIFORGE_SUPERAGENT_TOKEN=ghp_xxx",
+  "PIFORGE_SUPERAGENT_AGENT_LOGINS=你的 bot 账号",
+  "PIFORGE_SUPERAGENT_ALLOWED=允许派活的人",
+  "PIFORGE_SUPERAGENT_MODE=observe",
+].join("\n");
+
+export function SuperagentDisabledChip({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-fit items-center gap-1.5 rounded-[var(--r-sm)] px-2 py-1 text-[length:var(--fs-meta)] text-[var(--ink-sub)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ring)]"
+      >
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--ink-faint)]" />
+        <span>驻场</span>
+        <span className="text-[var(--ink-mut)]">未启用</span>
+      </button>
+      {open ? (
+        <div className="rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] text-[var(--ink-sub)]">
+          <p className="text-[var(--ink)]">配下面这些环境变量后重启即可启用（照抄）：</p>
+          <pre className="mt-2 overflow-x-auto rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
+          <p className="mt-2 text-[var(--ink-mut)]">只想看版式：再加一行 PIFORGE_SUPERAGENT_DEMO=1。</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** 未启用时不渲染任何东西（不是错误态，不要红条）。 */
+
 export function SuperagentCardHost(props: {
   card?: SuperagentCard | { enabled: false };
   onOpen?: SuperagentCardProps["onOpen"];

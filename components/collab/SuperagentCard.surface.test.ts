@@ -41,11 +41,16 @@ test("组件不算：没有排序、截断、上限", () => {
   assert.doesNotMatch(component, /limit/, "上限只能来自 Host");
 });
 
-test("空态与未启用态都在，且未启用不渲染任何东西", () => {
+test("空态与未启用态都在：未启用有 chip + 启用说明，不画错误态", () => {
+  const surface = read("components/collab/CollabSurface.tsx");
   assert.match(component, /section\.empty/, "段空态要画");
   assert.match(component, /没有需要你的事/, "收起态要有一行话");
-  assert.match(component, /"enabled" in props\.card/, "未启用直接 return null");
+  assert.match(component, /"enabled" in props\.card/, "卡片本体在未启用时不渲染");
   assert.doesNotMatch(component, /role="alert"/, "未启用不是错误态");
+  // 未启用必须有一枚 chip + 可照抄的启用说明，否则用户只看到"这里什么都没有"。
+  assert.match(component, /export function SuperagentDisabledChip/);
+  assert.match(component, /PIFORGE_SUPERAGENT_REPO/);
+  assert.match(surface, /SuperagentDisabledChip/);
 });
 
 test("只渲染 props：不 fetch、不 import Host", () => {
