@@ -12,6 +12,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { BoardEntry } from "../contract/domains/board.ts";
+import type { CommitFact } from "../lib/collab/delivery-scribe.ts";
 import { auditDelivery, type DeliveryAudit } from "../lib/collab/review.ts";
 
 const run = promisify(execFile);
@@ -47,6 +48,40 @@ export async function gitShowFiles(cwd: string, commit: string): Promise<GitFile
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * 时间窗内的提交事实：sha、提交时刻、message 全文（trailer 从 message 里认）。
+ *
+ * 判据用 `git log --since` 而不是 `git status`：正在写、还没提交的改动不属于任何交付，
+ * 而且多席位共用一个 checkout 时 status 里混着别人的活。
+ */
+export async function gitCommitsSince(cwd: string, sinceMs: number, limit = 40): Promise<CommitFact[]> {
+  const since = new Date(Math.max(0, sinceMs)).toISOString();
+  try {
+    const { stdout } = await run(
+      "git",
+      ["log", "--since=" + since, "-n", String(limit), "--format=%H%x1f%ct%x1f%B%x1e"],
+      { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+    );
+    return parseCommitLog(stdout);
+  } catch {
+    /* 不是仓库 / git 不在 PATH / 超时：都当成"没有提交"。取数失败不许把收尾搞挂。 */
+    return [];
+  }
+}
+
+/** `%H\x1f%ct\x1f%B\x1e` 的解析（单位分隔符选 0x1f/0x1e：commit message 里不会出现）。 */
+export function parseCommitLog(stdout: string): CommitFact[] {
+  const out: CommitFact[] = [];
+  for (const record of stdout.split("\u001e")) {
+    const trimmed = record.replace(/^\n+/, "");
+    if (!trimmed) continue;
+    const [sha, seconds, message] = trimmed.split("\u001f");
+    if (!sha || !seconds) continue;
+    out.push({ sha: sha.trim(), at: Number(seconds) * 1000, message: message ?? "" });
+  }
+  return out;
 }
 
 /**

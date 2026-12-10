@@ -564,6 +564,28 @@ export class AgentSessionWrapper {
           console.error("board mirror failed:", error);
         }
         /**
+         * 交付落板：这一轮提交过东西就补一条 artifact（见 delivery-scribe.ts）。
+         *
+         * 为什么必须在 Host 自动做：gate 的 deliver 条件只数板上记录，模型干完活
+         * 只 commit 没写板，gate 就一直红着、人只能自己点「放行」。让谁"记得写"
+         * 都是记忆型规则，换会话/换模型就失效 —— 这里用 git 这个不可否认的事实兜住。
+         * 与上面的镜像并列：一个记「说了什么」，一个记「交了哪些提交」。
+         */
+        void (async () => {
+          try {
+            const scribeCwd = this.inner?.sessionManager?.getHeader?.()?.cwd ?? process.cwd();
+            const { scribeTurnDelivery } = await import("./delivery-scribe.ts");
+            await scribeTurnDelivery({
+              sessionId: this.sessionId,
+              turnStartedAt: this.runStartedAt,
+              cwd: scribeCwd,
+            });
+          } catch (error) {
+            /* 补漏失败不许影响收尾。 */
+            if (process.env.PIFORGE_DEBUG_BOARD === "1") console.error("delivery scribe failed:", error);
+          }
+        })();
+        /**
          * 历史图片占位：图片按像素计价且**每轮都随历史重发**，所以只留最近几轮的真图，
          * 更早的用 context_edit 换成占位符 —— 只在投影时替换，会话文件与界面里的图都不动，
          * 变的只有发给模型的上下文。失败必须吞掉：省钱是优化，不是出话的前置条件。
