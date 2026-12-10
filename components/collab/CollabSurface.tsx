@@ -39,7 +39,7 @@ import {
   subscribeAvatarOverrides,
   type MotionMode,
 } from "@/lib/collab/avatar-store";
-import { parseSeatAssignment } from "@/lib/collab/assign";
+import { mentionRefs, parseSeatAssignment } from "@/lib/collab/assign";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
@@ -705,9 +705,13 @@ function SurfaceLive({
   /**
    * `mentions` = 人在输入框里用 `@` 选中的人（带 id）。
    *
-   * 它们以 `assign:<id>` 写进 refs：这样"这条是给谁的"是板上的一条事实，
-   * 而不是下游从正文里正则解析 `@名字` 猜出来的——名字会重名、会改名，
-   * 猜错时人看不出任何异常。正文里仍保留 `@名字` 供人阅读。
+   * 它们以 ref 写进黑板：这样"这条是给谁的"是板上的一条事实，而不是下游从正文里
+   * 正则解析 `@名字` 猜出来的——名字会重名、会改名，猜错时人看不出任何异常。
+   * 正文里仍保留 `@名字` 供人阅读。
+   *
+   * id 的语义在 mentionRefs 里收口：人选中是 **agent**（id 可能是 uuid、名字才是
+   * "UI"），而下游解析器只认 **席位**。以前两条路径都直接写 `assign:<id>`，于是
+   * `assign:<uuid>` 谁都匹配不上，派活静默落空。
    */
   const send = (
     text: string,
@@ -715,10 +719,7 @@ function SurfaceLive({
     attachments?: readonly BoardAttachment[],
     mentions?: readonly { id: string; name: string }[],
   ) => {
-    const refs =
-      mentions && mentions.length > 0
-        ? Array.from(new Set(mentions.map((row) => `assign:${row.id}`)))
-        : undefined;
+    const refs = mentions ? mentionRefs(mentions) : undefined;
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -960,20 +961,46 @@ function SurfaceLive({
   }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId, agentRunning]);
 
   const spawnedAssignments = useRef<Set<number>>(new Set());
+  /** 哪条派活已经喊过"没落地"了 —— 同一个 seq 只吵一次，别让失败刷屏。 */
+  const missLogged = useRef<Set<number>>(new Set());
   useEffect(() => {
     for (const entry of board) {
       if (spawnedAssignments.current.has(entry.seq)) continue;
       const assignment = parseSeatAssignment(entry);
       if (!assignment) continue;
       spawnedAssignments.current.add(entry.seq);
+      if (missLogged.current.has(entry.seq)) continue;
+      const remember = () => missLogged.current.add(entry.seq);
+      /**
+       * 失败的两条出口必须留痕。
+       *
+       * 以前全是 `continue` / `.catch(() => undefined)`：派活没落地时板上一个字都不多，
+       * 人看到的是"发出去以后什么都没发生"，只能猜。认出席位失败尤其要喊 —— 它意味着
+       * 上游写了一个下游不认的 ref（历史那批 `assign:<agentId>` 就是这么沉底的）。
+       */
       const seat = findSeat(assignment.seatId);
-      if (!seat) continue;
+      if (!seat) {
+        remember();
+        record("派活未落地：认不出席位 " + assignment.seatId, "note", ["dispatch:miss"]);
+        continue;
+      }
       const taken = agents.some(
         (agent) => !agent.placeholder && agent.name.toLowerCase() === seat.name.toLowerCase(),
       );
+      /* 同名 Agent 已在场 = 正常接替，不是失败：这条交给它接着做，板上不必留噪声。 */
       if (taken) continue;
-      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, assignment.text) }).catch(() => undefined);
+      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, assignment.text) }).catch(
+        (cause: unknown) => {
+          remember();
+          record(
+            "席位 " + seat.name + " 拉起失败：" + (cause instanceof Error ? cause.message : String(cause)),
+            "note",
+            ["dispatch:failed"],
+          );
+        },
+      );
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数，列进来会让 effect 每帧重跑；重复派活已由 spawnedAssignments 挡住
   }, [board, agents, spawnRecruit]);
 
   return (
