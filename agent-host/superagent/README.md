@@ -44,6 +44,27 @@ const runtime = new SuperagentRuntime({
 await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 ```
 
+## Host 侧接线（真跑只差这一段）
+
+```ts
+import { registerSuperagentProviders, createSubagentSpawn, createTextComplete } from "./agent-host/superagent/index.ts";
+
+const sessionId = () => /* 当前可用作父级的会话 id；没有就 undefined */;
+
+registerSuperagentProviders({
+  spawnSubagent: createSubagentSpawn({ spawnSubagent, sessionId }),          // worker-<ticketId> 派活
+  complete: createTextComplete({                                           // 研判：一次短会话
+    run: async ({ prompt }) => (await spawnSubagent({
+      name: "superagent-assess", task: prompt, cwd: execRoot, parentSessionId: sessionId()!,
+    })).text,
+  }),
+});
+```
+
+要点：`sessionId` 是惰性的（会话随客户端连接来，没有就用不了父会话），
+没有父会话时 `createSubagentSpawn` 会**明确失败**而不是拿假 id 去派活。
+注册可以晚于 `startSuperagentFromEnv`：后到会补一次启动。
+
 ## 上线节奏（别跳）
 
 1. `acceptMode: "observe"` 跑一周，只看 `would_accept` 记录准不准；
@@ -67,7 +88,8 @@ await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 
 worktree：`host.prepareDir(ticket)` 就是接入点，给了它就不再默默 mkdir；抛错按"准备失败"报 failed。
 
-还没做：真正的 UI（数据已经有了）、Feishu 源、后台作业保槽（上游"shell job 未完成则留 slot + 30 分钟上限"）。
+还没做：真正的 UI（数据已经有了）、Feishu 源、后台作业保槽（上游"shell job 未完成则留 slot + 30 分钟上限"）、
+worktree 自动创建（钩子是 `createSubagentSpawn({ before })`）。
 
 ## 自检
 

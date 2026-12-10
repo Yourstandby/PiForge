@@ -18,6 +18,7 @@ export { Effects, Later } from "./effects.ts";
 export { Passes } from "./passes.ts";
 export { PiForgeExecutor, shortName, briefOf } from "./adapters/pi-executor.ts";
 export { createTextComplete, type TextCompleteDeps } from "./adapters/subagent-complete.ts";
+export { createSubagentSpawn, type SubagentSpawnDeps } from "./adapters/subagent-spawn.ts";
 export { PromptAssessor, buildPrompt, parseAssessment } from "./assessor.ts";
 export { createPolicy, assessmentOutcome, defaultAdmission, type AdmissionRow, type AcceptMode, type PolicyRules } from "./policy.ts";
 export { GitHubSource, type Cursors, type GitHubClient } from "./sources/github/poll.ts";

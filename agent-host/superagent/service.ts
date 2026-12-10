@@ -23,10 +23,15 @@ export interface SuperagentProviders {
 
 let providers: SuperagentProviders | undefined;
 let running: SuperagentRuntime | undefined;
+/** 上次启动尝试的日志器；注册晚于启动时用它补一次启动。 */
+let pendingLog: ((message: string) => void) | undefined;
+let pendingStateDir: string | undefined;
 
 /** Host 启动完后注册一次；重复注册以最后一次为准（热重载/换模型时用）。 */
 export function registerSuperagentProviders(next: SuperagentProviders): void {
   providers = next;
+  // Host 常常先起服务、后才有会话可用：注册晚到时补一次启动，不让它永远停在"缺提供者"。
+  if (pendingLog && !running) void startSuperagentFromEnv(pendingLog, pendingStateDir).catch(() => {});
 }
 
 export interface EnvConfig {
@@ -93,6 +98,8 @@ export async function startSuperagent(
 
 /** Host 启动时调：没开/缺提供者就返回 undefined，不抛。 */
 export async function startSuperagentFromEnv(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
+  pendingLog = log;
+  pendingStateDir = defaultStateDir;
   const config = superagentConfigFromEnv(process.env, defaultStateDir);
   if (!config) return undefined;
   if (!providers) {
