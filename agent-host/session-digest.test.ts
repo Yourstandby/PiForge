@@ -89,6 +89,19 @@ test("摘要：缺源标 ABSENT，读到的给一行汇总，并明令不要再�
   assert.match(filled.markdown, /当前 worker 状态：working/);
 });
 
+test("摘要：状态日志从约定位置自读，未决决策拿不到就不写这一行", () => {
+  const cwd = workspace();
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  writeFileSync(join(cwd, ".pi", "crew.status"), "working: 改中间件\nneeds-decision: 选 A 还是 B [key=ab]\n", "utf8");
+  const digest = buildSessionDigest({ cwd, now });
+  assert.match(digest.markdown, /当前 worker 状态：needs-decision/);
+  /* 拿不到未决决策时整行不出现：写 ABSENT 会被读成"没有未决决策"。 */
+  assert.doesNotMatch(digest.markdown, /未决决策/);
+
+  const withCount = buildSessionDigest({ cwd, now, openDecisions: 1 });
+  assert.match(withCount.markdown, /未决决策：1/);
+});
+
 test("摘要：锁在别人手里就标只读", () => {
   const cwd = workspace();
   mkdirSync(join(cwd, ".pi"), { recursive: true });

@@ -1630,6 +1630,34 @@ test("a live stream (recent events) is still rejected, never aborted", async () 
   }
 });
 
+test("收尾守卫：agent_end 之后既不打断会话，也不自己续一轮（没有 loop 计划时）", async () => {
+  let receive: (event: unknown) => void = () => {};
+  let aborted = 0;
+  let prompted = 0;
+  const inner = makeStubInner({
+    isStreaming: true,
+    subscribe: (cb) => { receive = cb; return () => {}; },
+    prompt: async () => {
+      prompted += 1;
+      return {};
+    },
+  }) as unknown as { abort: () => Promise<void> };
+  inner.abort = async () => {
+    aborted += 1;
+  };
+  const w = new AgentSessionWrapper(inner as never);
+  w.start();
+  try {
+    receive({ type: "agent_end", messages: [] });
+    /* 守卫是 fire-and-forget：给它的 dynamic import 一点时间再判。 */
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(aborted, 0);
+    assert.equal(prompted, 0, "没有未终结的活，不许自己续一轮");
+  } finally {
+    await w.destroy();
+  }
+});
+
 test("a pending agent_end blocks recovery: that turn is settling, not stuck", async () => {
   let receive: (event: unknown) => void = () => {};
   let aborted = 0;

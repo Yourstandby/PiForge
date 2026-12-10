@@ -184,6 +184,13 @@ export interface TurnEndGuardDeps {
   followUp: (message: string) => Promise<unknown>;
   /** 会话键，用来记预算；缺省用 cwd。 */
   sessionKey?: string;
+  /**
+   * 调用方才知道的额外活（典型：Host 内存里还在跑的子 agent）。
+   *
+   * 为什么必须由调用方给：子 agent 是进程内状态，没有文件可读。而"派出三个子 agent
+   * 却没写 loop 计划"正是最常见的带活停手 —— 只看 .pi/project.json 会把它漏掉。
+   */
+  extraLiveWork?: readonly string[];
   now?: number;
   graceMs?: number;
   budget?: number;
@@ -199,7 +206,7 @@ export async function maybeGuardTurnEnd(deps: TurnEndGuardDeps): Promise<TurnEnd
   const now = deps.now ?? Date.now();
   const key = deps.sessionKey ?? deps.cwd;
   try {
-    const liveWork = detectLiveWork(deps.cwd);
+    const liveWork = [...detectLiveWork(deps.cwd), ...(deps.extraLiveWork ?? [])];
     const decision = decideTurnEndGuard({
       now,
       lastBeatAt: readSupervisionBeacon(deps.cwd),

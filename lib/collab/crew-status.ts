@@ -16,6 +16,8 @@
  * 这种问题每轮都会问。状态行是这条通道的廉价版：一行前缀 + 一句话，归并交给纯函数。
  */
 
+import { parseDecisionKey } from "./decision-key.ts";
+
 export const CREW_STATUS_STATES = [
   "working",
   "needs-decision",
@@ -39,7 +41,7 @@ export interface CrewStatusEvent {
 }
 
 const STATUS_LINE = /^\s*(working|needs-decision|blocked|paused|done|failed|resolved)\s*:\s*(.*)$/i;
-const KEY_MARKER = /\[key=([A-Za-z0-9][A-Za-z0-9._:-]{0,39})\]/;
+/* key 的解析与决策 key 共用一份实现：两处各写一条正则会慢慢漂成两套语义。 */
 const UNTIL_MARKER = /\buntil\s+(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)\b/i;
 
 /**
@@ -53,7 +55,7 @@ export function parseStatusLine(raw: string, line = 1): CrewStatusEvent | null {
   if (!hit) return null;
   const state = hit[1].toLowerCase() as CrewStatusState;
   const body = (hit[2] ?? "").trim();
-  const key = KEY_MARKER.exec(body)?.[1] ?? null;
+  const key = parseDecisionKey(body);
   let until: number | null = null;
   if (state === "paused") {
     const stamp = UNTIL_MARKER.exec(body)?.[1];

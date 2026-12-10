@@ -578,9 +578,20 @@ export class AgentSessionWrapper {
         void (async () => {
           try {
             const { maybeGuardTurnEnd } = await import("./turnend-guard.ts");
+            /* 子 agent 是进程内状态，没有文件可读：这里把还在跑的那些交给守卫。 */
+            let extraLiveWork: string[] = [];
+            try {
+              const { listSubagents } = await import("./subagents.ts");
+              extraLiveWork = listSubagents()
+                .filter((view) => view.status === "running" && view.parentSessionId === guardSessionId)
+                .map((view) => "subagent:" + view.name);
+            } catch {
+              /* 拿不到子 agent 列表不影响守卫的文件判据。 */
+            }
             await maybeGuardTurnEnd({
               cwd: guardCwd,
               sessionKey: guardSessionId,
+              extraLiveWork,
               followUp: async (message: string) => {
                 const { sendFollowUp } = await import("../lib/collab/dispatch.ts");
                 await sendFollowUp(guardSessionId, message);

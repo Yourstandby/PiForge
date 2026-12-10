@@ -122,6 +122,24 @@ test("守卫自身失败也必须放行（不当出话的前置条件）", async
   assert.match(decision.reason, /守卫自身失败/);
 });
 
+test("调用方给的额外活也算活：派出子 agent 却没有 loop 计划时不会漏判", async () => {
+  resetTurnEndGuardForTest();
+  const dir = workspace();
+  const sent: string[] = [];
+  const decision = await maybeGuardTurnEnd({
+    cwd: dir,
+    sessionKey: "sub-1",
+    now,
+    followUp: async (message: string) => {
+      sent.push(message);
+    },
+    extraLiveWork: ["subagent:Coder", "subagent:QA"],
+  });
+  assert.equal(decision.action, "follow-up");
+  assert.match(decision.reason, /subagent:Coder/);
+  assert.equal(sent.length, 1);
+});
+
 test("总开关：默认开，PIFORGE_TURNEND_GUARD=0 关（关掉后一次文件读都不做）", async () => {
   resetTurnEndGuardForTest();
   assert.equal(turnEndGuardEnabled({}), true);

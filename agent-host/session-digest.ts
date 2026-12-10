@@ -23,6 +23,8 @@ import { readSupervisionBeacon } from "./turnend-guard.ts";
 export const SESSION_LOCK_RELATIVE = join(".pi", "session.lock");
 /** 摘要落盘位置：与监督心跳同一个目录，冷启动时一次读一份。 */
 export const DIGEST_RELATIVE = join(".pi", "supervision", "digest.md");
+/** worker 状态行日志的约定位置：摘要自己会去读，不必调用方再传一遍。 */
+export const CREW_STATUS_LOG_RELATIVE = join(".pi", "crew.status");
 
 export interface SessionLockInfo {
   pid: number;
@@ -158,6 +160,15 @@ export interface SessionDigest {
   readOnly: boolean;
 }
 
+/** 状态日志读不到就是 null（文件不存在），而不是空串：两者含义不同。 */
+function readStatusLog(cwd: string): string | null {
+  try {
+    return readFileSync(join(cwd, CREW_STATUS_LOG_RELATIVE), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /** 缺源要显式写出来：空值被当成"没有"跟"读不到"是两回事。 */
 function line(label: string, value: string | null): string {
   return "- " + label + "：" + (value === null ? "ABSENT" : value);
@@ -191,9 +202,11 @@ export function buildSessionDigest(input: DigestInput): SessionDigest {
   const beatText = beat === null ? null : Math.max(0, Math.round((input.now - beat) / 1000)) + "s 前";
   if (beat === null) absent.push(".pi/supervision/last-beat");
 
+  /* 没传就去读约定位置：让每个调用方自己传一遍状态日志，迟早有人忘了传。 */
+  const statusLog = input.statusLog === undefined ? readStatusLog(input.cwd) : input.statusLog;
   let crewText: string | null = null;
-  if (input.statusLog && input.statusLog.trim().length > 0) {
-    const current = reconcileCrewState(parseStatusLog(input.statusLog), input.now);
+  if (statusLog && statusLog.trim().length > 0) {
+    const current = reconcileCrewState(parseStatusLog(statusLog), input.now);
     crewText =
       current.state +
       (current.expired ? "（声明的等待已到期，不再算在等）" : "") +
@@ -210,7 +223,8 @@ export function buildSessionDigest(input: DigestInput): SessionDigest {
     line("计划", planText),
     line("监督心跳", beatText),
     line("当前 worker 状态", crewText),
-    line("未决决策", input.openDecisions === undefined ? null : String(input.openDecisions)),
+    /* 拿不到就不写这一行：写成 ABSENT 会被读成"没有未决决策"，那是另一个意思。 */
+    ...(input.openDecisions === undefined ? [] : [line("未决决策", String(input.openDecisions))]),
     line("缺失的源", absent.length === 0 ? "无" : absent.join("、")),
     "",
     readOnly
