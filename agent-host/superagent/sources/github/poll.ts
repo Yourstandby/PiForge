@@ -18,7 +18,7 @@ export interface Cursors {
 
 /** 只用到 fetch 的这一小块：URL + headers 进，状态码 + JSON 出。测试注入假的即可。 */
 export interface FetchLike {
-  (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<{
+  (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }): Promise<{
     status: number;
     headers?: { get(name: string): string | null };
     json(): Promise<unknown>;

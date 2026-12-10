@@ -13,7 +13,21 @@
 | `policy` | `() => Policy` | `createPolicy(rules, scope)`，规则现读 | 用不了准入 |
 | `sources` | `{ poll(): Promise<{triggers}> }[]` | `GitHubSource` + `createGitHubClient` | 只能人推，没有外部事件 |
 
-## 开机
+## 开机（推荐：一个函数）
+
+```ts
+import { createSuperagentHost } from "./index.ts";
+
+const { runtime, assessor } = createSuperagentHost({
+  stateDir, repo: "acme/app", token,
+  agentLogins: ["pi-forge-bot"], allowed: [...], acceptMode: "observe", enabledRules: ["bug"],
+  complete,                                  // 一次文本补全
+  spawnSubagent: async (input) => { ... },   // 包 spawnSubagent
+});
+await runtime.start();
+```
+
+手动组装（需要更多控制时）：
 
 ```ts
 import { SuperagentRuntime, PromptAssessor, createPolicy, GitHubSource, createGitHubClient, createTextComplete } from "./index.ts";
@@ -44,7 +58,12 @@ await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 已有：`store.prune({ days })` / `runtime.prune()` —— 只删没有活物引用的旧记录（未结束工单引用的 Trigger、
 被 follow 的 Thread、挂在活工单上的 Decision 一律保留）。宿主每天调一次。
 
-还没做（P5）：面板（stage 视图 / would_accept 列表 / dropped 消息）、Channel 回写（评论与 PR）、Feishu 源。
+回写：`EffectOutbox`（幂等、保序、会话没了记 dropped、源关了 Later）+ `createGitHubChannel`（POST 评论，404/410/403 → gone）。
+健康：`runtime.health()` 给出连续失败 ≥3 次的 effect 行（面板与告警只看这一个快照）。
+清理：`runtime.start()` 后每天自动 prune 一次（`maintenanceIntervalMs` 可调，0 关闭）。
+
+还没做：面板（stage 视图 / would_accept 列表 / dropped 消息）、Feishu 源、worktree 接入（执行目录现在是普通子目录）、
+后台作业保槽（上游的"shell job 未完成则留 slot + 30 分钟上限"）。
 
 ## 自检
 

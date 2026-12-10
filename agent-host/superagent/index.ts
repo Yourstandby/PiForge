@@ -10,6 +10,8 @@
  * 其余一切（事务、队列、恢复、observe 模式）都在模块内，宿主管不着。
  */
 export { SuperagentRuntime, type SourceLike, type SuperagentRuntimeOptions } from "./runtime.ts";
+export { createSuperagentHost, type SuperagentHost, type SuperagentHostConfig } from "./host.ts";
+export { EffectOutbox, type OutboxReceipt, type SendResult } from "./outbox.ts";
 export { SuperagentStore, SCHEMA_VERSION } from "./store.ts";
 export { Effects, Later } from "./effects.ts";
 export { Passes } from "./passes.ts";
@@ -19,4 +21,5 @@ export { PromptAssessor, buildPrompt, parseAssessment } from "./assessor.ts";
 export { createPolicy, assessmentOutcome, defaultAdmission, type AdmissionRow, type AcceptMode, type PolicyRules } from "./policy.ts";
 export { GitHubSource, type Cursors, type GitHubClient } from "./sources/github/poll.ts";
 export { createGitHubClient } from "./sources/github/client.ts";
+export { createGitHubChannel } from "./sources/github/channel.ts";
 export { toTrigger, addressedTo, isBot, type GitHubEvent } from "./sources/github/read.ts";

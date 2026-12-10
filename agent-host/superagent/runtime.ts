@@ -10,12 +10,22 @@
  * 关闭：停 pass → 关库。队列里没跑的行留着，下次启动接着跑（这是 durable 的意义）。
  */
 import { join } from "node:path";
-import { Engine, latestAssignment, type Assessor, type DomainEvent, type Outbox, type Policy, type SourceScope } from "../../packages/superagent-core/src/core/index.ts";
+import {
+  Engine,
+  latestAssignment,
+  type Assessor,
+  type DomainEvent,
+  type OutboundMessage,
+  type Outbox,
+  type Policy,
+  type SourceScope,
+  type Trigger,
+} from "../../packages/superagent-core/src/core/index.ts";
 import { Effects } from "./effects.ts";
 import { Passes } from "./passes.ts";
 import { PiForgeExecutor, type PiForgeExecutorOptions } from "./adapters/pi-executor.ts";
 import { SuperagentStore } from "./store.ts";
-import type { Trigger } from "../../packages/superagent-core/src/core/index.ts";
+import { EffectOutbox, type SendResult } from "./outbox.ts";
 
 /** Source 只需要这一个方法：拉一轮，给 Trigger。读位置记在 Source 自己里。 */
 export interface SourceLike {
@@ -30,7 +40,13 @@ export interface SuperagentRuntimeOptions {
   policy: () => Policy;
   scope: SourceScope;
   assessor: Assessor;
-  outbox: Outbox;
+  /** 直接给一个 Outbox，或者只给 `send`（运行时替你造一个带幂等与保序的 EffectOutbox）。 */
+  outbox?: Outbox;
+  send?: (message: OutboundMessage) => Promise<SendResult>;
+  /** 清理周期（毫秒）；默认 24 小时，传 0 关闭。 */
+  maintenanceIntervalMs?: number;
+  /** 旧记录保留天数，默认 30。 */
+  retentionDays?: number;
   spawn: PiForgeExecutorOptions["spawn"];
   /** Source 列表：每轮 pass 先拉一遍，把 Trigger 送进域（只读，回写走 Outbox）。 */
   sources?: SourceLike[];
@@ -48,6 +64,8 @@ export class SuperagentRuntime {
   readonly executor: PiForgeExecutor;
   readonly engine: Engine;
   readonly passes: Passes;
+  readonly outbox: Outbox;
+  private maintenance: ReturnType<typeof setInterval> | undefined;
   private readonly options: SuperagentRuntimeOptions;
   private started = false;
 
@@ -55,6 +73,10 @@ export class SuperagentRuntime {
     this.options = options;
     this.store = new SuperagentStore(join(options.stateDir, "superagent.sqlite"));
     this.effects = new Effects(this.store);
+    this.outbox = options.outbox ?? new EffectOutbox(this.store, this.effects, {
+      send: options.send ?? (async () => "gone" as const),
+      log: options.log,
+    });
     this.executor = new PiForgeExecutor(() => this.engine, {
       root: options.root ?? join(options.stateDir, "work"),
       spawn: options.spawn,
@@ -70,7 +92,7 @@ export class SuperagentRuntime {
       scope: options.scope,
       assessor: options.assessor,
       executor: this.executor,
-      outbox: options.outbox,
+      outbox: this.outbox,
       prepareTicket: (ticket, outcome) => this.executor.prepare(ticket, outcome),
       ...(options.clock ? { now: options.clock } : {}),
       ...(options.emit ? { emit: options.emit } : {}),
@@ -91,12 +113,15 @@ export class SuperagentRuntime {
     this.executor.connect();
     this.resumeInterrupted();
     this.passes.start();
+    this.startMaintenance();
     await this.effects.drain();
   }
 
   /** 停 pass 并关库；队列里没跑完的行保留，下次启动继续。 */
   async stop(): Promise<void> {
     this.passes.stop();
+    if (this.maintenance) clearInterval(this.maintenance);
+    this.maintenance = undefined;
     this.started = false;
     this.store.close();
   }
@@ -111,6 +136,25 @@ export class SuperagentRuntime {
         this.options.log?.(`Source 拉取失败: ${String(error)}`);
       }
     }
+  }
+
+  /** 卡住的副作用（连续失败 ≥3 次）：面板与告警只看这一个快照。 */
+  health(): { struggling: ReturnType<Effects["struggling"]>; pending: boolean } {
+    return { struggling: this.effects.struggling(), pending: this.effects.pending() };
+  }
+
+  /** 每天自动清一次旧记录；宿主也可以手动 `prune()`。 */
+  private startMaintenance(): void {
+    const interval = this.options.maintenanceIntervalMs ?? 24 * 60 * 60_000;
+    if (!interval || this.maintenance) return;
+    this.maintenance = setInterval(() => {
+      try {
+        this.prune({ days: this.options.retentionDays ?? 30 });
+      } catch (error) {
+        this.options.log?.(`清理失败: ${String(error)}`);
+      }
+    }, interval);
+    this.maintenance.unref?.();
   }
 
   /** 清理旧记录（默认保留 30 天）。宿主每天调一次即可；不调，库会一直涨。 */

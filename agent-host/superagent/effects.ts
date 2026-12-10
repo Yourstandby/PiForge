@@ -133,6 +133,13 @@ export class Effects {
     }
   }
 
+  /** 反复失败的 kind/行：面板只看这一个查询就知道"哪里卡住了"。 */
+  struggling(threshold = 3): { kind: string; key: string; attempts: number; error: string; due: number }[] {
+    return (this.store.db
+      .prepare("SELECT kind, key, attempts, error, due FROM effect WHERE attempts >= ? ORDER BY attempts DESC, due")
+      .all(threshold) as unknown as { kind: string; key: string; attempts: number; error: string; due: number }[]);
+  }
+
   /** 某个 kind 当前到期的行；ordered 的 kind 一次只给一行，且它没跑完就不给后面的。 */
   private rows(kind: string, handler: Handler): Row[] {
     const sql = handler.ordered

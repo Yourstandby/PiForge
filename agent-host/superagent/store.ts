@@ -16,12 +16,14 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
   Decision,
+  OutboundMessage,
   Repositories,
   Thread,
   Ticket,
   Trigger,
   TriggerDisposition,
 } from "../../packages/superagent-core/src/core/index.ts";
+import type { OutboxReceipt } from "./outbox.ts";
 
 /** 当前 schema 版本。只增不减；打开更新的库直接拒绝启动。 */
 export const SCHEMA_VERSION = 1;
@@ -36,6 +38,15 @@ CREATE TABLE IF NOT EXISTS trigger (id TEXT PRIMARY KEY, value TEXT NOT NULL, at
 CREATE TABLE IF NOT EXISTS disposition (id TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decision (id TEXT PRIMARY KEY, thread TEXT NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- 每条要发出去的消息一张回执；id 入过库就永不重复入队（幂等）。
+CREATE TABLE IF NOT EXISTS outbox (
+  id TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS outbox_status ON outbox(status) WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS thread (
   key TEXT PRIMARY KEY,
@@ -251,6 +262,33 @@ export class SuperagentStore implements Repositories {
       return report;
     });
   }
+
+  /** 消息回执：谁发出去了、谁被丢弃（丢弃也要留原因，供面板与对账）。 */
+  receipts = {
+    get: (id: string): OutboxReceipt | undefined => {
+      const row = this.db.prepare("SELECT id, value, status, reason FROM outbox WHERE id = ?").get(id) as
+        | { id: string; value: string; status: string; reason: string | null }
+        | undefined;
+      if (!row) return undefined;
+      return {
+        id: row.id,
+        message: JSON.parse(row.value) as OutboundMessage,
+        status: row.status as "pending" | "sent" | "dropped",
+        ...(row.reason ? { reason: row.reason } : {}),
+      };
+    },
+    put: (receipt: OutboxReceipt): void => {
+      this.db
+        .prepare("INSERT INTO outbox (id, value, status, reason) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, reason = excluded.reason")
+        .run(receipt.id, JSON.stringify(receipt.message), receipt.status, receipt.reason ?? null);
+    },
+    /** 该工单在该会话上还没发出去的消息（按入队顺序），用于"先说的先到"。 */
+    pending: (ticketId: string): OutboxReceipt[] =>
+      (this.db.prepare("SELECT id, value, status, reason FROM outbox WHERE status = 'pending' ORDER BY rowid").all() as unknown as
+        { id: string; value: string; status: string; reason: string | null }[])
+        .map((row) => ({ id: row.id, message: JSON.parse(row.value) as OutboundMessage, status: "pending" as const }))
+        .filter((receipt) => receipt.message.ticketId === ticketId),
+  };
 
   /** 无类型的键值记录：Source 的读位置、显示名等"不属于域"的东西。 */
   kv = {
