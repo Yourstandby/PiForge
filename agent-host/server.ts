@@ -2319,12 +2319,24 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and text are required");
           return;
         }
+        /**
+         * 半声明在这里就拒掉：只给 deliveryMode 或只给 mergeAuthority，
+         * 比两个都不给更危险 —— 人以为自己定过合并权限了，实际这单要么被下游拒，
+         * 要么按默认 canonical + human 悄悄跑掉，两种都不是他点下去时以为的那件事。
+         * 两个都不给是合法的「没声明」：下游会按默认走并在任务文本里标「未显式声明」。
+         */
+        const deliveryMode = readString(params, "deliveryMode");
+        const mergeAuthority = readString(params, "mergeAuthority");
+        if (Boolean(deliveryMode) !== Boolean(mergeAuthority)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deliveryMode 与 mergeAuthority 必须成对给");
+          return;
+        }
         try {
           const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
           /**
            * 交付策略的两个参数：缺省不传 = 没显式声明（Host 会按 canonical + human 走，
-           * 并在任务文本里标「未显式声明」）。只传一个会在 board-dispatch 里被拒 ——
-           * 半声明比不声明更危险，所以这里原样透传，不做补全。
+           * 并在任务文本里标「未显式声明」）。成对给了就原样透传，这里不做补全、
+           * 也不猜值 —— 补全会把「人只填了一半」伪装成「人定过了」。
            */
           const entry = board.post({
             author: {
@@ -2347,15 +2359,24 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
            * 这条记录同样要真的拉起子 Agent，否则右栏只有一张"正在派活"的卡。
            */
-          const deliveryMode = readString(params, "deliveryMode");
-          const mergeAuthority = readString(params, "mergeAuthority");
           void dispatchSeatAgents({
             sessionId,
             entry,
             cwd: sessionCwdOf(sessionId) ?? null,
             ...(deliveryMode ? { deliveryMode } : {}),
             ...(mergeAuthority ? { mergeAuthority } : {}),
-          }).catch(() => undefined);
+          }).catch((error: unknown) => {
+            /*
+             * 这里曾经是 .catch(() => undefined)：派发一挂，界面照样显示「发送成功」，
+             * 然后永远没动静 —— 黑板假装派了、子 agent 一个没起，排查时没有任何线索。
+             * 至少留一行日志，别让失败只存在于「什么都没发生」里。
+             */
+            console.warn(
+              "[board.post] dispatchSeatAgents failed",
+              sessionId,
+              error instanceof Error ? error.message : String(error),
+            );
+          });
           result(state, frame.id, { entry, head: board.head });
         } catch (error) {
           fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
