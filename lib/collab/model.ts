@@ -301,22 +301,43 @@ export interface CollabCapDecl {
   requiresGate?: boolean;
 }
 
-export const CAP_POOL: readonly CollabCapDecl[] = [
-  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 42 },
-  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 18 },
-  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 7 },
+export const CAP_LABELS: readonly CollabCapDecl[] = [
+  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 0 },
+  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 0 },
+  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 0 },
   { id: "sql-tune", kind: "skill", label: "查询调优", scope: "db", calls: 0 },
-  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 12 },
-  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 31 },
-  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0, requiresGate: true },
-  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 5 },
+  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 0 },
+  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 0 },
+  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0 },
+  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 0 },
 ];
+
+/**
+ * 把真清单（这台机器上装了什么）翻译成面板用的声明。
+ *
+ * 去重按 kind:id：同名 skill 与 MCP server 是两样东西，不能互相顶掉。
+ * 真清单里没有的一律不出现 —— 所谓“可选”必须等于“装得上”。
+ */
+export function capsFromInstalled(
+  installed: readonly { id: string; kind: "mcp" | "skill"; label?: string }[],
+): CollabCapDecl[] {
+  const seen = new Set<string>();
+  const out: CollabCapDecl[] = [];
+  for (const item of installed) {
+    const id = String(item.id ?? "").trim();
+    if (id.length === 0 || seen.has(item.kind + ":" + id)) continue;
+    seen.add(item.kind + ":" + id);
+    const known = CAP_LABELS.find((decl) => decl.id === id && decl.kind === item.kind);
+    out.push(known ?? { id, kind: item.kind, label: item.label ?? id, scope: item.kind === "mcp" ? "MCP" : "skill", calls: 0 });
+  }
+  return out;
+}
 
 /** 每个席位默认声明哪些能力：新招的 Agent 一入场就有可编辑的能力面。 */
 export const SEAT_CAP_DECL: Record<CollabSeat, readonly string[]> = {
-  parent: ["ts-refactor", "playwright", "github"],
-  subagent: ["ts-refactor", "filesystem"],
-  fleet: ["github", "sentry"],
+  parent: [],
+  subagent: [],
+  fleet: [],
 };
 
 export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
@@ -325,7 +346,7 @@ export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
 export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate): CapState {
   if (!cap.granted) return "revoked";
   if (agent.state === "archived") return "suspended";
-  const decl = CAP_POOL.find((item) => item.id === cap.id);
+  const decl = CAP_LABELS.find((item) => item.id === cap.id && item.kind === cap.kind);
   if (decl?.requiresGate && gate.state !== "open") return "gated";
   return "on";
 }
@@ -333,7 +354,7 @@ export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate)
 /** 席位声明落到具体 Agent：没有授权记录时用它兜底，卡片/抽屉不会空着。 */
 export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
   return SEAT_CAP_DECL[seat].flatMap((id) => {
-    const decl = CAP_POOL.find((item) => item.id === id);
+    const decl = CAP_LABELS.find((item) => item.id === id);
     return decl ? [{ agentId, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
   });
 }
@@ -344,8 +365,14 @@ export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
  * 不再截 3 个：卡片上「还可以接入」原本只露 3 个，其余能力（github / postgres / sentry）
  * 要先把已有的撤掉才轮得到 —— 看起来像"这个项目只能这三项"，实际池子有 8 个。
  * 这是抽屉里的清单，不是首页 KPI，铺开比藏起来有用。顺序仍按 CAP_POOL 声明。 */
-export function capPoolFor(caps: readonly CollabCap[]): CollabCapDecl[] {
-  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id));
+/**
+ * 池子里剩下的项：只从真清单里挑（installed），并去掉这个 Agent 已经接上的。
+ *
+ * 池子的来源必须是“这台机器装了哪些”，不是一张常量表：否则装没装都在里面，
+ * 点下去只是黑板上多一条 grant 记录。
+ */
+export function capPoolFor(caps: readonly CollabCap[], installed: readonly CollabCapDecl[]): CollabCapDecl[] {
+  return installed.filter((decl) => !caps.some((cap) => cap.id === decl.id && cap.kind === decl.kind));
 }
 
 export interface CollabStats {

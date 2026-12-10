@@ -18,12 +18,14 @@ import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
 import { gateFixDraft } from "@/lib/collab/gate-fix";
 import {
-  CAP_POOL,
+  CAP_LABELS,
   capPoolFor,
+  capsFromInstalled,
   defaultCaps,
   type CollabAgent,
   type CollabAvatar,
   type CollabCap,
+  type CollabCapDecl,
   type CollabTask,
   GATE_RELEASED_REF,
   liveCounts,
@@ -293,6 +295,30 @@ function SurfaceLive({
   const selectedId = selection.selectedId;
   const setSelectedId = selection.setSelectedId;
   const [capsOpen, setCapsOpen] = useState(false);
+  /**
+   * 这台机器上真的装了哪些 MCP / skill —— 抽屉里「还可以接入」只从这里挑。
+   *
+   * 以前池子是一张手写常量（ts-refactor / github / sentry…），点下去只是黑板上多一条
+   * grant 记录，模型那边根本没有那个能力。现在装了什么才列什么：没装就一个都没有，
+   * 先在 MCP 设置页 / skill 页装好，回来刷新这个面板就能看见。
+   */
+  const [installedCaps, setInstalledCaps] = useState<CollabCapDecl[]>([]);
+  useEffect(() => {
+    const cwd = typeof window === "undefined" ? "" : window.location.search;
+    void (async () => {
+      try {
+        const res = await fetch("/api/collab/installed-caps" + cwd, { cache: "no-store" });
+        const data = (await res.json().catch(() => ({}))) as {
+          caps?: { id: string; kind: "mcp" | "skill"; label?: string }[];
+        };
+        setInstalledCaps(capsFromInstalled(data.caps ?? []));
+      } catch {
+        /* 读不到就当没装：宁可少显示，也不编一个装不了的东西让人去点。 */
+        setInstalledCaps([]);
+      }
+    })();
+    /* 只在挂载时读一次：装在别处改了配置，回来重挂面板即可（与 MCP 设置页同一节奏）。 */
+  }, []);
   const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
@@ -417,7 +443,7 @@ function SurfaceLive({
     const ids = agent.capIds && agent.capIds.length > 0 ? agent.capIds : findSeat(agent.name) ? seatCapIds(agent.name) : null;
     if (ids) {
       return ids.flatMap((id) => {
-        const decl = CAP_POOL.find((item) => item.id === id);
+        const decl = CAP_LABELS.find((item) => item.id === id);
         return decl ? [{ agentId: agent.id, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
       });
     }
@@ -1143,7 +1169,7 @@ function SurfaceLive({
                     tasks={tasks}
                     evidenceByTask={view.evidenceByTask}
                     caps={capsByAgent[selected.id] ?? []}
-                    pool={capPoolFor(capsByAgent[selected.id] ?? [])}
+                    pool={capPoolFor(capsByAgent[selected.id] ?? [], installedCaps)}
                     recalls={recalls[selected.id] ?? 0}
                     released={Boolean(releasedIds[selected.id])}
                     motionMode={motionMode}

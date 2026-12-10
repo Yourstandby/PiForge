@@ -51,8 +51,13 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
   assert.match(message, /refs=src\/sync\/a\.ts,src\/sync\/b\.ts/);
   assert.match(message, /board post/);
   assert.match(message, /spawn_agent/);
-  // 主 Agent 必须知道默认席位各自带什么能力，以及怎么把活交给它们。
-  assert.match(message, /Coder（实现 · 改造 · skill ts-refactor\/git-flow · MCP filesystem）/);
+  /**
+   * 主 Agent 必须知道有哪几个席位、怎么把活交给它们。
+   *
+   * 席位的 skill/MCP 一律留空：那些名字原来是手写的，机器上多半没装（见
+   * lib/collab/installed-caps.ts）。清单里现在只承诺职责与分工，不承诺能力。
+   */
+  assert.match(message, /Coder（实现 · 改造 · skill 无 · MCP 无）/);
   assert.match(message, /#7 \[task\]/);
   assert.match(message, /assign:<coder\|ui\|qa\|ops>/);
 });
@@ -69,10 +74,17 @@ test("派活正文强制带「改动范围：」前缀", () => {
   assert.match(message, /派活正文首行必须是「改动范围：/, "没有边界要求就等于鼓励撞车");
 });
 
-test("seatRoster 覆盖四个席位与它们的固定能力", () => {
+/**
+ * 席位清单只列职责，不再列固定 skill/MCP。
+ *
+ * 原来这里钉的是「QA 自带 playwright + github/sentry」—— 而那张表是手写的，机器上
+ * 装没装没人知道；任务书把没装的东西写进 prompt，模型就会以为自己能用。
+ * 能力现在只来自真清单（/api/collab/installed-caps），由人挑。
+ */
+test("seatRoster 覆盖四个席位，且不预设它们有什么能力", () => {
   const roster = seatRoster();
   for (const name of ["Coder", "UI", "QA", "Ops"]) assert.ok(roster.includes(name + "（"), name);
-  assert.match(roster, /QA（回归 · 闸门 · skill playwright · MCP github\/sentry）/);
+  assert.match(roster, /QA（回归 · 闸门 · skill 无 · MCP 无）/);
 });
 
 test("一句话提问走轻量回答：不带席位清单、不要求拆解", () => {

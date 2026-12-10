@@ -398,10 +398,21 @@ export class AgentSessionWrapper {
   /**
    * 当前会话的泳道。内存里没结论时从黑板恢复；任何异常都退回 solo ——
    * 裁错方向的代价（普通会话失去 edit/write）远大于没裁上。
+   *
+   * 为什么每轮都读板而不是内存优先：Host 重启后内存是空的，人可能早就在面板上
+   * 切进了协作，而内存还躺着一个没人再写的旧状态 —— 结果就是「人说是协作模式，
+   * Director 却还拿着 solo 工具集」，于是它自己改文件、自己跑，一次都不派人。
+   * 板上的 ref（recordLane 每次切换写一条 mode:<x>），才是唯一真源；读板失败才
+   * 退回内存，最后才退 solo。
    */
   collabLaneMode(): "solo" | "collab" {
     try {
-      return hydrateLane(this.sessionId);
+      return hydrateLane(this.sessionId, undefined, { refresh: true });
+    } catch {
+      /* 读板失败不该让整轮工具裁剪挂掉 */
+    }
+    try {
+      return laneFor(this.sessionId).mode;
     } catch {
       return "solo";
     }

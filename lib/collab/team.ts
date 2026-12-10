@@ -25,22 +25,27 @@ export const TEAM_SEATS: readonly TeamSeat[] = [
   {
     id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec",
     illusId: "deepseek", hue: "#4D6BFE",
-    skills: ["ts-refactor", "git-flow"], mcp: ["filesystem"],
+    /**
+     * 技能/MCP 一律留空：这些名字原来是手写的（ts-refactor / github / sentry…），
+     * 面板照它渲染“可以接入”，但机器上多半没装 —— 模型那边既没有那个 skill 也没有
+     * 那个 MCP server。现在由人从真清单（/api/collab/installed-caps）里挑。
+     */
+    skills: [], mcp: [],
   },
   {
     id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", inbound: "brief",
     illusId: "gemini", hue: "#4285F4",
-    skills: ["playwright", "ts-refactor"], mcp: ["filesystem"],
+    skills: [], mcp: [],
   },
   {
     id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", inbound: "impl",
     illusId: "glm", hue: "#0F62FE",
-    skills: ["playwright"], mcp: ["github", "sentry"],
+    skills: [], mcp: [],
   },
   {
     id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", inbound: "gate",
     illusId: "grok", hue: "#111827",
-    skills: ["git-flow"], mcp: ["github", "postgres"],
+    skills: [], mcp: [],
   },
 ];
 

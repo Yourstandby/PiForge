@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { listInstalledCaps } from "./installed-caps.ts";
+import { CAP_LABELS, capsFromInstalled, capPoolFor, defaultCaps, SEAT_CAP_DECL } from "./model.ts";
+
+/**
+ * 「可选接入」必须等于「真装得上」。
+ *
+ * 这一组钉的是那条曾经说谎的清单：CAP_POOL 手写了 ts-refactor / github / sentry，
+ * 面板据此渲染按钮，点下去只在黑板上多一条 grant —— 模型那边根本没有那个能力。
+ * 现在池子只来自 listInstalledCaps 读到的真实配置，所以这里全部用注入的 loader 测。
+ */
+
+test("什么都没装：池子是空的（不编）,默认席位也不再顶着能力开场", async () => {
+  const caps = await listInstalledCaps({ loadMcp: async () => [], loadSkills: async () => [] });
+  assert.deepEqual(caps, []);
+  assert.deepEqual(capsFromInstalled(caps), []);
+  for (const seat of ["parent", "subagent", "fleet"] as const) {
+    assert.deepEqual(SEAT_CAP_DECL[seat], []);
+  }
+  assert.deepEqual(defaultCaps("subagent", "a-1"), []);
+});
+
+test("装了才列：MCP 带连接状态，skill 只有名字", async () => {
+  const caps = await listInstalledCaps({
+    loadMcp: async () => [{ id: "filesystem", status: "connected" }],
+    loadSkills: async () => [{ name: "ts-refactor" }],
+  });
+  assert.deepEqual(caps, [
+    { id: "filesystem", kind: "mcp", label: "filesystem", status: "connected" },
+    { id: "skill-x", kind: "skill", label: "skill-x" },
+  ].filter((item) => item.id !== "skill-x").concat([{ id: "ts-refactor", kind: "skill", label: "ts-refactor" }]));
+});
+
+test("同名 skill 与 MCP server 是两样东西，不互相顶掉；重复项去重", async () => {
+  const caps = await listInstalledCaps({
+    loadMcp: async () => [{ id: "github" }, { id: "github" }],
+    loadSkills: async () => [{ name: "github" }, { name: "github" }],
+  });
+  assert.equal(caps.length, 2);
+  assert.deepEqual(caps.map((cap) => cap.kind).sort(), ["mcp", "skill"]);
+});
+
+test("读不到（loader 抛错）就当没装：宁可少显示，也不编一个装不了的东西", async () => {
+  const caps = await listInstalledCaps({
+    loadMcp: async () => {
+      throw new Error("boom");
+    },
+    loadSkills: async () => {
+      throw new Error("boom");
+    },
+  });
+  assert.deepEqual(caps, []);
+});
+
+test("真清单里认识的 id 用中文显示名，不认识的照样能接（用原 id）", () => {
+  const decls = capsFromInstalled([
+    { id: "ts-refactor", kind: "skill" },
+    { id: "my-own-mcp", kind: "mcp" },
+  ]);
+  assert.equal(decls[0]!.label, CAP_LABELS.find((decl) => decl.id === "ts-refactor")!.label);
+  assert.equal(decls[1]!.label, "my-own-mcp");
+  assert.equal(decls[1]!.scope, "MCP");
+});
+
+test("池子按 kind:id 去重：接上 filesystem 只去掉 MCP 那条，不动同名 skill", () => {
+  const installed = capsFromInstalled([
+    { id: "filesystem", kind: "mcp" },
+    { id: "filesystem", kind: "skill" },
+  ]);
+  const pool = capPoolFor([{ agentId: "a", kind: "mcp", id: "filesystem", label: "x", granted: true }], installed);
+  assert.deepEqual(pool.map((decl) => decl.kind), ["skill"]);
+});
