@@ -245,7 +245,14 @@ export function resolveScopePick(
     if (at === files.length) return { task: input.entry.text, files: [] };
     return null;
   }
-  if (/(自己找|你看着办|你决定|任意|随便)/.test(text)) return { task: input.entry.text, files: [] };
+  /**
+   * 「你自己找」= 人授权 Host 从索引里挑，此时问句本身（上一条）就是范围线索。
+   * 用上一条提问的正文当 task：否则推导只看到「你自己找」四个字，一个路径都认不出，
+   * 又退回去硬拒 —— 人会以为按钮坏了。
+   */
+  if (/(自己找|你看着办|你决定|任意|随便)/.test(text)) {
+    return { task: ask.text.trim() || input.entry.text, files: [] };
+  }
 
   /* 人直接把路径打了出来：路径必须真的在索引里，否则宁可不认（写错了就白改一个文件）。 */
   const typed = files.filter((file) => text.includes(file));
@@ -262,6 +269,65 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
   if (isGateNudge(input.entry) || isScopeNudge(input.entry)) return null;
 
   /**
+   * 人刚回答完「要我改哪个文件？」：那条回答本身就是派活指令。
+   *
+   * 必须排在推导**前面**：回答的正文（"1" / "你自己找"）在推导看来只是一句没有范围的话，
+   * 先推就会拿到 null 直接返回，人点了按钮却什么也没发生 —— 上一版就是这么卡住的。
+   */
+  const picked = resolveScopePick(input, index);
+  /**
+   * 「你自己找」不带文件：这时才轮到推导。
+   *
+   * 上一版把 picked 直接当派活指令，files 为空就等于"范围为空"，于是人点了「你自己找」
+   * 反而被硬拒 —— 按钮看起来坏了。现在：先按索引推，推得出来就派（任务书说清是
+   * 人授权自己挑的），推不出来照常硬拒并催人补范围。
+   */
+  if (picked && picked.files.length === 0) {
+    const moved = deriveScopeMoves({
+      index,
+      seats: writeCapableSeats(),
+      /* task 是上一条提问的正文（见 resolveScopePick）：那里才有真正的路径线索。 */
+      prefer: picked.task,
+      singleTarget: true,
+    });
+    if (!moved || moved.length === 0) return null;
+    return moved.map((move) => {
+      const seat = findSeat(move.seat);
+      const name = seat?.name ?? move.seat;
+      const task = [
+        input.entry.text.trim(),
+        "",
+        /*
+         * 「改动范围：」必须紧贴冒号：SCOPE_LINE 是行首锚定的 `改动范围：<内容>`，
+         * 写成「改动范围（说明）：路径」会让 ChangeScope 读不到路径，派活又被自己拦下。
+         * 说明放到下一行，纯文本。
+         */
+        move.files.length > 0
+          ? "改动范围：" + move.files.join("、") + "\n（人说的是「你自己找」，范围由 Host 按代码索引挑的）"
+          : "改动范围：人授权你自己从代码索引里挑，先 board post 一句你选了哪些文件再动手。",
+        "按这个范围改；如果确实该改别的文件，先 board post 一条说明再动手。",
+      ].join("\n");
+      return { seat: move.seat, name, task: seat ? seatBriefing(seat, task) : task };
+    });
+  }
+  if (picked) {
+    const seatId = writeCapableSeats()[0] ?? "coder";
+    const seat = findSeat(seatId);
+    const name = seat?.name ?? seatId;
+    const scopeFiles = picked.files.length > 0
+      ? picked.files
+      : deriveScopeMoves({ index, seats: writeCapableSeats(), prefer: input.entry.text, singleTarget: true })
+          ?.map((move) => move.files[0] ?? "") ?? [];
+    const task = [
+      input.entry.text.trim(),
+      "",
+      "改动范围（从上一条反问里选的）：" + (scopeFiles.join("、") || "（没有具体文件，按代码索引自己挑）"),
+      "按这个范围改；如果确实该改别的文件，先 board post 一条说明再动手。",
+    ].join("\n");
+    return [{ seat: seatId, name, task: seat ? seatBriefing(seat, task) : task }];
+  }
+
+  /**
    * 先试着自己推：推得出来就不打扰人。
    *
    * 顺序不能反 —— 先问再推，会把「帮我修登录页的报错」这种活也变成一轮反问：
@@ -275,27 +341,6 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
     singleTarget: true,
   });
   if (!moves || moves.length === 0) return null;
-
-  /**
-   * 人刚回答完「要我改哪个文件？」：那条回答本身就是派活指令。
-   *
-   * 必须排在最前面 —— 回答的正文（"2. lib/a.ts"）在推导看来只是一句没有范围的话，
-   * 会再走一遍推导、再反问一次，人就会觉得按钮根本没用。
-   */
-  const picked = resolveScopePick(input, index);
-  if (picked) {
-    const seatId = writeCapableSeats()[0] ?? "coder";
-    const seat = findSeat(seatId);
-    const name = seat?.name ?? seatId;
-    const scopeFiles = picked.files.length > 0 ? picked.files : moves.map((move) => move.files[0] ?? "");
-    const task = [
-      input.entry.text.trim(),
-      "",
-      "改动范围（从上一条反问里选的）：" + scopeFiles.join("、"),
-      "按这个范围改；如果确实该改别的文件，先 board post 一条说明再动手。",
-    ].join("\n");
-    return [{ seat: seatId, name, task: seat ? seatBriefing(seat, task) : task }];
-  }
 
   const candidates = suggestCandidates(input.entry, index);
   if (scopeNeedsHuman({ text: input.entry.text, candidates })) {
@@ -543,16 +588,34 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
   const derived = explicit.length === 0 && auto.length === 0 && targets.length > 0;
   /** 人回答「要我改哪个文件？」时选定的文件：范围以它为准，不必再让 derive 自己挑。 */
   const picked = derived ? resolveScopePick(input, index) : null;
+  /**
+   * 「你自己找」时 picked.files 为空，但 picked.task 是上一条提问的正文 —— 那才是范围线索。
+   * 只把 picked.files 传下去，推导看到的仍是「你自己找」四个字，于是读不到任何路径、判成
+   * no-files，人点了按钮反而被拦下。
+   */
+  const pickedHint = picked ? [picked.task, ...picked.files].join(" ").trim() : "";
   if (picked && picked.files.length > 0) {
     /** 选定的文件要能展开（写错路径就白改），展开失败照常走下面的硬拒。 */
-    const scope = resolveChangeScope({ entry: { ...input.entry, text: input.entry.text + "\n改动范围：" + picked.files.join(" ") }, index });
+    const scope = resolveChangeScope({
+      entry: { ...input.entry, text: input.entry.text + "\n改动范围：" + picked.files.join(" ") },
+      index,
+      derive: true,
+      deriveSeats: targets.map((target) => target.seat),
+    });
     return scope.ok
       ? { ok: true, cwd, targets, scope, auto }
       : { ok: false, kind: "scope", targets, note: "范围没写清：" + scope.detail, rejection: scope };
   }
   const scope = resolveChangeScope(
     derived
-      ? { entry: input.entry, index, derive: true, deriveSeats: targets.map((target) => target.seat) }
+      ? {
+          entry: input.entry,
+          index,
+          derive: true,
+          deriveSeats: targets.map((target) => target.seat),
+          /* 人刚选的文件也要一起传：合成正文里那行「改动范围：」在 derive 档之前不会被读。 */
+          ...(pickedHint.length > 0 ? { derivePrefer: pickedHint } : {}),
+        }
       : { entry: input.entry, index },
   );
   if (!scope.ok) {

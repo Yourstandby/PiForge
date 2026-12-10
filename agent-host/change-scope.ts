@@ -145,6 +145,8 @@ export interface ResolveScopeInput {
   deriveSeats?: readonly string[];
   /** 推导档里席位不够时由主 Agent 自己接。 */
   deriveDirector?: string;
+  /** 推导档的额外范围线索（人刚选中的文件等）。 */
+  derivePrefer?: string;
 }
 
 /**
@@ -212,6 +214,8 @@ export function deriveScopeMoves(input: {
   maxMoves?: number;
   /** 原话：里面写到的代码路径优先派。 */
   prefer?: string;
+  /** 附件路径等额外线索（同样只用来认人已经指出的路径）。 */
+  hints?: readonly string[];
   /** 只派一个席位（Host 兜底导流用）：没人点名时不该同时惊动两个人。 */
   singleTarget?: boolean;
 }): ScopeMove[] | null {
@@ -237,7 +241,8 @@ export function deriveScopeMoves(input: {
    * 当候选足够多时，避开它们比拒绝整条请求有用得多。
    */
   const cold = pool.filter((file) => hotHits([file]).length === 0);
-  const candidates = cold.length >= 2 ? cold : pool;
+  /** 排序用的主候选：冷文件够多就优先冷文件，否则全池（与点击后的判定口径一致）。 */
+  const primary = cold.length >= 2 ? cold : pool;
 
   /**
    * 推导档只交**一个**人接：Host 自己挑的文件没有"谁的活"这层语义，
@@ -248,8 +253,23 @@ export function deriveScopeMoves(input: {
   const limit = input.singleTarget ? 1 : Math.max(1, input.maxMoves ?? DERIVE_MAX_MOVES);
   const seatsForWork = [...seats];
   if (input.directorId && seatsForWork.length === 0) seatsForWork.push(input.directorId);
+
+  /**
+   * 候选只能来自【本次请求】的正文/附件，不能是索引里的任意文件。
+   *
+   * 截图的错就在这儿：人 @ 了席位（等于点名要谁干），请求本身没写范围，于是这里
+   * "先浅后深"挑出 .pi/attachments/mxe39tcc-image.jpg —— 人随手贴的一张图，
+   * 却被当成"这次要改的文件"去派活，还据此把派活拦了下来。
+   * 文件索引只用来**展开/校验**人写下的范围（glob、后缀匹配），不用来**发明**范围。
+   * 所以：derive 只有在正文或附件里真的指出了路径时才产出候选，否则返回 null，
+   * 调用方照旧硬拒并催人补一句「改动范围：」。
+   */
+  const hinted = mentionedPaths([input.prefer ?? "", ...(input.hints ?? [])].join(" "), pool).filter(
+    (file) => !hotHits([file]).length,
+  );
+  if (hinted.length === 0) return null;
   /** 同一批文件并发改必然撞车 → 文件数和席位取小，多出来的活留在原处。 */
-  const count = Math.min(seatsForWork.length, candidates.length, Math.min(limit, maxMoves), maxFiles);
+  const count = Math.min(seatsForWork.length, hinted.length, Math.min(limit, maxMoves), maxFiles);
   if (count === 0) return null;
 
   /**
@@ -258,7 +278,7 @@ export function deriveScopeMoves(input: {
    * 排序必须在这里做：上面把 named 拼进 pool 只是为了让它们进入候选集，
    * 这一段的无条件重排会把顺序又打回浅层优先 —— 人就白写了路径。
    */
-  const ordered = [...candidates].sort((a, b) => {
+  const ordered = [...primary].sort((a, b) => {
     const aNamed = named.includes(a) ? 0 : 1;
     const bNamed = named.includes(b) ? 0 : 1;
     if (aNamed !== bNamed) return aNamed - bNamed;
@@ -267,8 +287,9 @@ export function deriveScopeMoves(input: {
   });
 
   const moves: ScopeMove[] = [];
+  /** 每个席位只拿**一条**人点名过的路径：没点名的那些只是排序参考，不能变成范围。 */
   for (let i = 0; i < count; i += 1) {
-    moves.push({ seat: seatsForWork[i]!, files: [ordered[i]!] });
+    moves.push({ seat: seatsForWork[i]!, files: [hinted[i] ?? ordered[i]!] });
   }
   return moves;
 }
@@ -403,6 +424,14 @@ export function resolveChangeScope(input: ResolveScopeInput): ChangeScope | Scop
     const derived = deriveScopeMoves({
       index,
       seats: input.deriveSeats ?? [],
+      /**
+       * 范围线索取三处，缺一处就会误判：
+       *   - entry.text：人自己写的路径；
+       *   - attachments[].path：贴文件/图时带上的路径（@席位并贴文件的常见形态）；
+       *   - input.derivePrefer：调用方算好的线索（例如人刚在反问里选中的文件）。
+       */
+      prefer: [entry.text, input.derivePrefer ?? ""].join(" "),
+      hints: (entry.attachments ?? []).map((item) => item.path),
       ...(input.deriveDirector !== undefined ? { directorId: input.deriveDirector } : {}),
       maxFiles,
     });

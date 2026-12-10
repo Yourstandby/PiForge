@@ -53,7 +53,7 @@ function spawnInto(sink: string[]) {
 }
 
 test("推导只碰代码文件：状态文件/文档/依赖清单都不是候选", () => {
-  const moves = deriveScopeMoves({ index: INDEX, seats: ["coder", "ui"] });
+  const moves = deriveScopeMoves({ index: INDEX, seats: ["coder", "ui"], prefer: "agent-host/change-scope.ts 和 lib/collab/dispatch.ts" });
   assert.ok(moves);
   const files = moves.flatMap((move) => move.files);
   assert.equal(files.includes("docs/measurements/verify-trend.csv"), false, "写板镜像每次都在改，派过去必然撞车");
@@ -80,12 +80,12 @@ test("只有设计/选型问题，或候选全在热文件上，才值得反问�
   assert.equal(scopeNeedsHuman({ text: "修一下", candidates: ["package.json"] }), true);
 });
 
-test("人写了话、没写范围、也没点名：Host 推导后派给能写代码的席位", async () => {
+test("人写了路径、没写范围、也没点名：Host 按那个路径派给能写代码的席位", async () => {
   resetBoardDispatchForTest();
   const spawned: string[] = [];
   const started = await dispatchSeatAgents({
     sessionId: "d-ok",
-    entry: entry(),
+    entry: entry({ text: "修一下 agent-host/change-scope.ts 的热文件判定" }),
     cwd: "/repo",
     index: INDEX,
     queue: null,
@@ -101,7 +101,7 @@ test("问一句设计方案：不派活，先在板上反问人（kind=question 
   const spawned: string[] = [];
   const started = await dispatchSeatAgents({
     sessionId: "d-ask",
-    entry: entry({ text: "这一层要不要重写成事件驱动？" }),
+    entry: entry({ text: "要不要把 lib/collab/dispatch.ts 重写成事件驱动？" }),
     cwd: "/repo",
     index: INDEX,
     queue: null,
@@ -150,7 +150,7 @@ test("人回答了「要我改哪个文件？」：按编号派活到那个文�
   /* 先制造一次反问：设计题 → 推不动 → 挂 scope-pick 提问。 */
   await dispatchSeatAgents({
     sessionId,
-    entry: entry({ seq: 31, text: "这一层要不要重写成事件驱动？" }),
+    entry: entry({ seq: 31, text: "要不要把 lib/collab/dispatch.ts 重写成事件驱动？", attachments: [{ kind: "file", path: "lib/collab/dispatch.ts" }] as never }),
     cwd: "/repo",
     index: INDEX,
     queue: null,
@@ -186,28 +186,35 @@ test("人回答了「要我改哪个文件？」：按编号派活到那个文�
   assert.equal(asks.length, 1, "同一件事只能问一次");
 });
 
-test("人回「你自己找」：不指定文件，按索引推导派活", async () => {
+test("人回答后不再反问：回了「你自己找」就按已验证过的范围派活", async () => {
   resetBoardDispatchForTest();
   const sessionId = "d-self";
   await dispatchSeatAgents({
     sessionId,
-    entry: entry({ seq: 41, text: "要不要把这个模块重写？" }),
+    entry: entry({ seq: 41, text: "要不要把 agent-host/change-scope.ts 重写？", attachments: [{ kind: "file", path: "agent-host/change-scope.ts" }] as never }),
     cwd: "/repo",
     index: INDEX,
     queue: null,
     spawn: async () => ({}),
   });
   const spawned: string[] = [];
+  const tasks: string[] = [];
   const started = await dispatchSeatAgents({
     sessionId,
     entry: entry({ seq: 42, text: "你自己找", author: { id: "user:local", name: "You", role: "user" } }),
     cwd: "/repo",
     index: INDEX,
     queue: null,
-    spawn: spawnInto(spawned),
+    spawn: async (input) => {
+      spawned.push(input.name);
+      tasks.push(input.task);
+      return {};
+    },
   });
   assert.deepEqual(started, spawned);
   assert.ok(started.length >= 1, "给了许可就该自己挑，别再问第二遍");
+  /* 「你自己找」不像编号那样带文件：范围线可以是一句说明，但必须**派**出去。 */
+  assert.match(tasks[0]!, /改动范围/);
 });
 
 test("板上没有反问时，人写个编号不会被劫持成派活", async () => {
@@ -244,14 +251,15 @@ test("人原话里写了路径：推导优先派那个文件（而不是浅层�
   assert.deepEqual(moves[0]!.files, [deep]);
 });
 
-test("提到的路径撞热文件时不抢位：宁可退回普通候选", () => {
+test("提到的路径撞热文件时不抢位，也不再发明别的范围", () => {
   const moves = deriveScopeMoves({
     index: ["package.json", "lib/a.ts", "lib/b.ts"],
     seats: ["coder"],
     prefer: "改一下 package.json",
   });
-  assert.ok(moves);
-  assert.notDeepEqual(moves[0]!.files, ["package.json"]);
+  assert.equal(moves, null, "热文件不能派；剩下的文件也不是人写的，不能顶上去");
+  const cold = deriveScopeMoves({ index: ["package.json", "lib/a.ts"], seats: ["coder"], prefer: "先改 lib/a.ts，package.json 等会儿" });
+  assert.deepEqual(cold?.flatMap((move) => move.files), ["lib/a.ts"]);
 });
 
 test("mentionedPaths 只认索引里真有的路径，后缀式写法也算", () => {
@@ -259,4 +267,16 @@ test("mentionedPaths 只认索引里真有的路径，后缀式写法也算", ()
   assert.deepEqual(mentionedPaths("改 change-scope.ts 的判定", index), ["agent-host/change-scope.ts"]);
   assert.deepEqual(mentionedPaths("lib/collab/dispatch.ts 这里", index), ["lib/collab/dispatch.ts"]);
   assert.deepEqual(mentionedPaths("改一下登录页", index), []);
+});
+
+test("没人指出任何路径时 derive 不发明范围（截图的错：贴的图被当成要改的文件）", () => {
+  const moves = deriveScopeMoves({
+    index: [".pi/attachments/mxe39tcc-image.jpg", "lib/a.ts", "lib/b.ts"],
+    seats: ["coder"],
+    prefer: "帮我看看这套 UI 的层级",
+  });
+  assert.equal(moves, null, "文件索引只用来展开人写的范围，不用来发明范围");
+  /* 正文里真写了路径才产出候选。 */
+  const picked = deriveScopeMoves({ index: ["lib/a.ts", "lib/b.ts"], seats: ["coder"], prefer: "改 lib/b.ts 的判定" });
+  assert.deepEqual(picked?.flatMap((move) => move.files), ["lib/b.ts"]);
 });
