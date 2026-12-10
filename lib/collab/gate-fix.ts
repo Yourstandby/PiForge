@@ -24,6 +24,12 @@ export interface GateFixView {
    * 只收一个已经算好的列表，规则本身能被单测锁住。
    */
   unverifiedSeats?: readonly { name: string; reason: string }[];
+  /**
+   * 空板判定用的两个数：在场的人（含空位席）与已发出的指令条数。
+   *
+   * 可选：老调用方不传时按「有人」处理（保守，不改旧结论）。见 gateFixDraft 的 wait 分支。
+   */
+  board?: { people: number; dispatches: number };
 }
 
 /**
@@ -35,6 +41,8 @@ export interface GateFixView {
  */
 export type GateFixDraft =
   | { kind: "answer-question"; detail: string }
+  /** 还没开工：一条指令都发过、也没人在跑。催办与等都没意义，该先派活。 */
+  | { kind: "recruit"; ids: GateConditionId[]; key: string }
   | { kind: "ask-review"; value: string }
   | { kind: "nudge"; ids: GateConditionId[]; key: string }
   | { kind: "wait"; ids: GateConditionId[]; key: string }
@@ -78,6 +86,17 @@ export function gateFixDraft(view: GateFixView): GateFixDraft {
    */
   if (first === "idle" && view.gate.blockedBy.every((id) => id === "idle")) {
     return { kind: "wait", ids: ["idle"], key: "idle" };
+  }
+  /**
+   * 刚开始的一轮：一条指令都没发出去。deliver 在这时候红着不是"缺交付"，是"还没派活"。
+   *
+   * 上一版对这种空板照样发 nudge —— 催办本身就是一条黑板记录，它让
+   * 「没有未决提问 / 没有运行中的 Agent」继续算绿，唯一的红点 deliver 纹丝不动，
+   * 人点一次只是往板子上多写一句话，条件一条也没变绿。真正能让它变绿的动作只有一个：
+   * 派一个活出去（写 assign/claim/command，或者在输入框直接派活）。
+   */
+  if ((view.board?.dispatches ?? 0) === 0 && view.gate.blockedBy.includes("deliver")) {
+    return { kind: "recruit", ids: [...view.gate.blockedBy], key: "recruit" };
   }
   const ids = [...view.gate.blockedBy];
   return { kind: "nudge", ids, key: ids.join("|") };

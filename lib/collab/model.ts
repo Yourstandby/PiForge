@@ -207,6 +207,8 @@ export interface CollabGate {
   conditions: CollabGateCondition[];
   /** 未通过的条件 id，按条件顺序；gate 卡直接照它写「阻塞于」。 */
   blockedBy: GateConditionId[];
+  /** 黑板上已发出的指令条数（claim / assign / @席位 / task）。0 = 这一轮还没开工。 */
+  dispatches?: number;
 }
 
 export type AgentKind = "parent" | "seat" | "resident" | "temp" | "fleet";
@@ -1619,6 +1621,21 @@ export function buildView(input: CollabViewInput): CollabView {
    */
   const artifacts = input.board.filter((entry) => entry.kind === "artifact" || isDelivery(entry)).length;
   /**
+   * 已发出的指令条数：黑板上一行真派活都没有时，deliver 的红不是"缺交付"，是"还没开工"。
+   *
+   * 判据只认**能拉起人**的记录：claim（认领）、带 assign: 锚点的记录、@席位 点名的
+   * 记录、task（人派的活）。note / question / answer 不算 —— 上一版对空板发的那句
+   * 「gate 还阻塞在这些条件上」正是 note，它自己被算成指令就成了自指，催办后条件一条
+   * 也没变绿。规则本体在 lib/collab/gate-fix.ts（recruit 分支）。
+   */
+  const dispatches = input.board.filter(
+    (entry) =>
+      entry.kind === "claim" ||
+      entry.kind === "task" ||
+      (entry.refs ?? []).some((ref) => /^assign:/i.test(ref.trim())) ||
+      /^\s*@[a-z]/i.test(entry.text),
+  ).length;
+  /**
    * 空转：主 Agent 说「我马上去做」却一次工具都没调。判据见 lib/collab/stall.ts。
    *
    * 只报不卡（和 reviewed / audit 同一档）：这是启发式判断，误报时不该把整个
@@ -1752,7 +1769,7 @@ export function buildView(input: CollabViewInput): CollabView {
     stream: visible,
     groups: groupStream(visible),
     handoffs,
-    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy, dispatches },
     triage: triageSignals(input.board, input.now),
     evidenceByTask: evidenceByTask(input.board),
     gateReleased: gateReleased(input.board),

@@ -548,9 +548,20 @@ function GateCard({
    * gateReleased 于是恒为 false —— 文案说「条件已满足 — 放行即交接」，那颗按钮却
    * 点不动，等于把人请到一个没有门的门口。只有按过之后才该锁住。
    */
+  /**
+   * 一行都还没派出去的时候，别把「贴一条 commit:/verify: 证据」当成人的下一步。
+   *
+   * 空板上 deliver 是红的，可它缺的不是证据 —— 是还没开工。这一版之前，条件行印出
+   * 「贴一条 commit:/verify: 证据」、结论行再印「阻塞于 黑板上有交付物 · 1 条未达」，
+   * 底下那颗按钮发的却是一句催办 note：三句话指向三个动作，而一个都做不到。
+   * 现在三处统一说同一件事：先派活。
+   */
+  const idleBoard = tone === "blocked" && (gate.dispatches ?? 0) === 0 && blocking.length <= 1;
   const note =
     tone === "blocked" && waitNote
       ? waitNote
+      : idleBoard
+      ? t("collab.gate.notStarted")
       : tone === "blocked"
       ? t("collab.gate.blockedBy", { items: blockerNames }) + " · " + blocking.length + " 条未达"
       : released
@@ -585,7 +596,11 @@ function GateCard({
              * 可行动作是「让那个席位补证据 / 重跑失败的那条命令」—— 谁、哪条命令，
              * 只有点在这一行上跳过去才看得到。把「还差什么」直接印在行里。
              */
-            const missing = condition.pass ? "" : (conditionHints[condition.id] ?? "");
+            const missing = condition.pass
+              ? ""
+              : idleBoard && condition.id === "deliver"
+                ? t("collab.gate.deliverEmptyNext")
+                : (conditionHints[condition.id] ?? "");
             const label = t(CONDITION_KEY[condition.id]);
             /**
              * 分母为 0 的「0/0」既不是 0% 也不是 100%，读起来只像故障。
@@ -626,13 +641,18 @@ function GateCard({
           })}
         </div>
         <div className="gate-foot">
-          <span className="gate-note" data-state={tone}>
+          <span className="gate-note" data-state={idleBoard ? "idle" : tone}>
             {note}
           </span>
           <span className="gate-act">
             {tone === "blocked" ? (
-              <button type="button" className="gate-go" onClick={onFix}>
-                {t("collab.gate.unblock")}
+              <button
+                type="button"
+                className="gate-go"
+                onClick={onFix}
+                data-tone={idleBoard ? "start" : undefined}
+              >
+                {idleBoard ? t("collab.gate.startInstead") : t("collab.gate.unblock")}
               </button>
             ) : (
               <button
