@@ -80,7 +80,7 @@ function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): stri
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
-import { SuperagentCardHost } from "./SuperagentCard";
+import { SuperagentChip, SuperagentCardHost } from "./SuperagentCard";
 import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
 import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
@@ -364,6 +364,8 @@ function SurfaceLive({
    * 未启用时接口回 { enabled: false }，卡片自己 return null —— 不留占位、不画红条。
    */
   const [superagentCard, setSuperagentCard] = useState<SuperagentCardResult | undefined>(undefined);
+  /** 默认收纳：健康时它只该在视线边缘，铺开是人的主动选择（选中状态只活在这个组件里）。 */
+  const [superagentOpen, setSuperagentOpen] = useState(false);
   useEffect(() => {
     let stopped = false;
     const load = () => {
@@ -376,7 +378,7 @@ function SurfaceLive({
     // 与 watchdog.status 同节奏：10 秒一次，别跟 collab 主循环绑。
     const timer = setInterval(load, 10_000);
     return () => { stopped = true; clearInterval(timer); };
-  }, []);
+  }, [sessionId]);
   const selection = useCollabSelection(remembered.selectedId);
   const selectedId = selection.selectedId;
   const setSelectedId = selection.setSelectedId;
@@ -1294,9 +1296,14 @@ function SurfaceLive({
           </span>
         </header>
 
-        {/* 驻场卡片：常驻在板头下方。健康时只有一行，要人时才展开。 */}
-        <div className="px-3 pb-2">
+        {/* 驻场：默认收成一枚 chip；点开才在板头下方铺成卡片。未启用时两者都不渲染。 */}
+        <div className="px-3 pb-1">
+          {superagentCard && !("enabled" in superagentCard) && !superagentOpen ? (
+            <SuperagentChip card={superagentCard} onExpand={() => setSuperagentOpen(true)} />
+          ) : null}
+          {superagentOpen ? (
           <SuperagentCardHost
+            onCollapse={() => setSuperagentOpen(false)}
             card={superagentCard}
             onAction={(id) => {
               if (id === "openState") return;
@@ -1311,6 +1318,7 @@ function SurfaceLive({
               if (row.action) setSelectedId(row.action.ref);
             }}
           />
+          ) : null}
         </div>
 
         <div className="split">

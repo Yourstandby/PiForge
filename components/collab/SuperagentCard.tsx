@@ -28,10 +28,12 @@ export interface SuperagentCardProps {
   onAction?: (id: CardModel["actions"][number]["id"]) => void;
   /** 「还有 N 条」：打开详情。 */
   onMore?: () => void;
+  /** 收起：回到 chip。缺省不给就是不可收（chip 自己带展开）。 */
+  onCollapse?: () => void;
   className?: string;
 }
 
-export function SuperagentCardView({ card, onOpen, onAction, onMore, className }: SuperagentCardProps) {
+export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse, className }: SuperagentCardProps) {
   const quiet = card.sections.length === 0;
   return (
     <section
@@ -63,6 +65,16 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, className }
               : `${card.counts.open} 开 · ${card.counts.ended} 结束`}
           </span>
         )}
+        {onCollapse ? (
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="收起驻场"
+            className="rounded-[var(--r-sm)] px-2 py-0.5 text-[length:var(--fs-meta)] text-[var(--ink-mut)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ring)]"
+          >
+            收起
+          </button>
+        ) : null}
         {card.actions.map((action) => (
           <button
             key={action.id}
@@ -130,8 +142,44 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, className }
   );
 }
 
+/**
+ * 收纳态：一行 chip（≈24px），不占版面。
+ *
+ * 默认就该是这一态——健康时它只该在视线边缘存在，展开是人的主动选择。
+ */
+export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExpand: () => void }) {
+  const attention = card.sections.find((section) => section.kind === "attention")?.rows.length ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onExpand}
+      aria-label="展开驻场"
+      className="flex items-center gap-1.5 rounded-[var(--r-sm)] px-2 py-1 text-[length:var(--fs-meta)] text-[var(--ink-sub)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ring)]"
+    >
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[card.status.tone]}`} />
+      <span>驻场</span>
+      <span className="text-[var(--ink-mut)]">{card.status.label}</span>
+      {attention > 0 ? <span className="font-mono text-[var(--ink-sub)]">· {attention}</span> : null}
+    </button>
+  );
+}
+
 /** 未启用时不渲染任何东西（不是错误态，不要红条）。 */
-export function SuperagentCardHost(props: { card?: SuperagentCard | { enabled: false }; onOpen?: SuperagentCardProps["onOpen"]; onAction?: SuperagentCardProps["onAction"]; onMore?: SuperagentCardProps["onMore"] }) {
+export function SuperagentCardHost(props: {
+  card?: SuperagentCard | { enabled: false };
+  onOpen?: SuperagentCardProps["onOpen"];
+  onAction?: SuperagentCardProps["onAction"];
+  onMore?: SuperagentCardProps["onMore"];
+  onCollapse?: SuperagentCardProps["onCollapse"];
+}) {
   if (!props.card || "enabled" in props.card) return null;
-  return <SuperagentCardView card={props.card} onOpen={props.onOpen} onAction={props.onAction} onMore={props.onMore} />;
+  return (
+    <SuperagentCardView
+      card={props.card}
+      onOpen={props.onOpen}
+      onAction={props.onAction}
+      onMore={props.onMore}
+      onCollapse={props.onCollapse}
+    />
+  );
 }

@@ -77,6 +77,10 @@ test("已挂载：CollabSurface 在板头下方渲染它，且轮询有清理", 
   assert.match(surface, /<SuperagentCardHost/, "卡片必须真的挂上去，否则再好的组件也不存在");
   assert.match(surface, /setInterval\(load, 10_000\)/, "轮询节奏 10s，与 watchdog 同级");
   assert.match(surface, /clearInterval\(timer\)/, "卸载要清定时器");
+  // 收纳是默认态：健康时只该占一枚 chip，铺开必须是人的动作。
+  assert.match(surface, /SuperagentChip/);
+  assert.match(surface, /useState\(false\)/, "默认收纳（open 初始 false）");
+  assert.match(component, /export function SuperagentChip/);
   assert.match(surface, /fetchSuperagentCard/, "数据只从 /api 来");
 });
 
