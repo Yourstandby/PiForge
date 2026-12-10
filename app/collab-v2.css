@@ -651,7 +651,11 @@
 /* Gate 卡：右栏唯一的「结论块」——虚线框 + 三态底色，和席位卡区分开层次。
    注意 :::before 画的是「从泳道下来的那一小段引线」(design 里 gate-slot::before)，
    这里不碰它。 */
-.pf-collab.pf-collab .gate-slot { margin: 14px 0 0 34px; }
+.pf-collab.pf-collab .gate-slot { margin: 18px 0 0 34px; }
+/* 兜底：Gate 的「泳道终点」语义靠 DOM 顺序 + order:1 保证，不靠定位。
+   别再让别处的规则把它抬成吸底浮层 —— 那会压住最后一张席位卡，
+   并在卡片下方留出一块空白（人报的 QA 卡被盖 + 导轨断口就是这个）。 */
+.pf-collab.pf-collab .bus > .gate-slot { position: static; margin: 18px 0 0 34px; }
 .pf-collab.pf-collab .gate {
   border: 1px dashed var(--border-2);
   border-radius: var(--r-lg);

@@ -304,25 +304,20 @@
    Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
    地方去，也不该在内容少的时候飘在中间、底下空出一片。 */
 /*
- * Gate 贴住面板底部，但**不能压住节点卡里的立绘**。
+ * 不再吸底：sticky + bottom:0 会把「泳道终点」压到最后一个节点上面 ——
+ * 截图里 QA 卡片被盖掉下半截、左边导轨断了一截，就是它。Gate 是列表里的
+ * 一员（还有个 order:1 兜底），排在最后一个节点之后即可，不需要浮层。
  *
- * 原来给的是 position: sticky + z-index: 1 且没有背景色：立绘（.node-av 是
- * position: relative，同样在 z-index: auto 层）与 Gate 抢同一层，滚动时立绘会
- * 透出来盖在 Gate 上，看起来像「Gate 被头像刺穿」。
- *
- * 两处修正：
- *   1. z-index 提到 2（仍在抽屉的 5/6 之下），让 Gate 稳定在节点卡之上；
- *   2. 自己带不透明底色 —— sticky 元素没有背景，滚动经过的内容会从它底下透出来，
- *      这跟层级无关，是 sticky 的固有行为。
+ * 顺带撤掉的三条都是为 sticky 服务的：z-index:2 是抢层，background: var(--canvas)
+ * 是给吸底浮层遮挡滚动内容，padding 是渐隐留白。回到文档流后它们只会把 Gate
+ * 画成一个带底色的小方块，与 design 稿的 .gate-slot（position: relative）不符。
  */
 .pf-collab.pf-collab .gate-slot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  background: var(--canvas);
-  /* 上下各留一点渐隐，滚动经过的内容不会硬切在卡片边缘。 */
-  padding: 6px 0 2px;
-  margin-top: 14px;
+  position: static;
+  z-index: auto;
+  background: transparent;
+  padding: 0;
+  margin-top: 18px;
 }
 /* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
    ring: same size, no fill, so done and in-progress never look alike. */
