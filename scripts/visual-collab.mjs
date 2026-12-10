@@ -25,7 +25,7 @@
  * 基线入库（tests/visual-collab/）：不入库的话新 clone 没有可比对象，
  * 这一关等于没开。渲染产物在 artifacts（已 gitignore）。
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -214,10 +214,34 @@ const fixture = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>.pf-collab{display:flex;height:100%}</style>
 </head><body>${BODY}<script>${MEASURE}</script></body></html>`;
 
-const flags = [
+/*
+ * 启动参数里有两处是「白等」，一共占掉一次运行的 ~5.6s：
+ *   1. --virtual-time-budget=3000 —— 夹具是纯内联 HTML（无网络、无异步），MEASURE 在
+ *      DOMContentLoaded 之前就跑完了。3000ms 只是让浏览器空转到预算耗尽才退出。
+ *      降到 600ms：度量与逐格指纹完全一致（下面 verify 会红就说明不够）。
+ *   2. 默认 profile —— 会加载用户扩展/同步/组件更新，冷启动多 1~2s。用 artifacts 下的
+ *      固定 profile（已 gitignore），第二次起是热的。
+ * 另外两次调用（--dump-dom 取度量 + --screenshot 出图）各起一次浏览器，Chrome 同一次
+ * 调用只做其中一件；但两者互不依赖，所以并行起两个进程（各用一份 profile）。
+ */
+const baseFlags = [
   "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-  "--window-size=1280,900", "--virtual-time-budget=3000", "--allow-file-access-from-files",
+  "--window-size=1280,900", "--allow-file-access-from-files",
+  "--virtual-time-budget=600",
+  "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+  "--disable-background-networking", "--disable-sync", "--disable-component-update",
 ];
+/* 两次调用（取度量 / 出图）互不依赖，并行跑：耗时从「两次启动相加」变成「取较慢的那次」。
+   Chrome 对同一个 --user-data-dir 并发会拒绝，所以各给一份固定 profile（已 gitignore）。 */
+const edge = (profile, args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      [...baseFlags, "--user-data-dir=" + join(OUT, "profile-" + profile), ...args],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120000 },
+      (error, stdout) => (error ? reject(error) : resolve(String(stdout ?? ""))),
+    );
+  });
 
 mkdirSync(OUT, { recursive: true });
 mkdirSync(BASE, { recursive: true });
@@ -226,7 +250,14 @@ const fixturePath = join(OUT, "fixture.html");
 writeFileSync(fixturePath, fixture);
 const url = pathToFileURL(fixturePath).href;
 
-const dom = execFileSync(bin, [...flags, "--dump-dom", url], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const currentPngEarly = join(OUT, "current.png");
+const domArgs = ["--dump-dom", url];
+const shotArgs = ["--screenshot=" + currentPngEarly, url];
+/* 逃生门：低配机器上两个浏览器并排可能比串行还慢（抢内存/杀毒扫描），
+   VISUAL_SERIAL=1 退回一次一个。默认并行。 */
+const [dom] = process.env.VISUAL_SERIAL === "1"
+  ? [await edge("dom", domArgs), await edge("shot", shotArgs)]
+  : await Promise.all([edge("dom", domArgs), edge("shot", shotArgs)]);
 const hit = dom.match(/data-metrics="([^"]+)"/);
 if (!hit) {
   console.error("夹具页没跑出度量：headless 渲染失败（看 artifacts/visual-collab/fixture.html）");
@@ -234,8 +265,7 @@ if (!hit) {
 }
 const metrics = JSON.parse(decodeURIComponent(hit[1]));
 
-const currentPng = join(OUT, "current.png");
-execFileSync(bin, [...flags, "--screenshot=" + currentPng, url], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const currentPng = currentPngEarly;
 
 const baseJson = join(BASE, "baseline.json");
 const problems = [];
