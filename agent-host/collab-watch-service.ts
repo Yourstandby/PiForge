@@ -17,6 +17,9 @@ import { join } from "node:path";
 import { getAgentDir } from "./agent-dir.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { startWatchLoop, type WatchLoop } from "./collab-watch.ts";
+import { assignText, routeGoal, pendingGoals, GOAL_ASSESSED_REF } from "./collab-goal.ts";
+import type { WatchRouter } from "./collab-watch.ts";
+import { createTextComplete } from "./superagent/adapters/subagent-complete.ts";
 
 let loop: WatchLoop | undefined;
 
@@ -55,7 +58,26 @@ export async function startCollabWatch(options: WatchStartOptions = {}): Promise
       return [...ids];
     });
 
+  /**
+   * 研判层：只在 PIFORGE_COLLAB_ROUTE=1 时接上。
+   *
+   * 为什么要单独一个开关：它会在没人开面板时**真的调模型**（一次研判 = 一次短会话），
+   * 和"拉起已经是人点过名的派活"是两个成本量级。想试无人值守先开 WATCH，确认账本没问题，
+   * 再开 ROUTE 让它自己判断该派给谁。
+   */
+  const router: WatchRouter | undefined = process.env.PIFORGE_COLLAB_ROUTE === "1"
+    ? {
+        goals: (board) => pendingGoals(board),
+        assessedRef: GOAL_ASSESSED_REF,
+        route: async (goal) => {
+          const complete = await routeComplete();
+          const decision = await routeGoal({ complete, log }, goal);
+          return decision.kind === "assign" ? { seatId: decision.seatId, text: assignText(decision) } : null;
+        },
+      }
+    : undefined;
   loop = startWatchLoop({
+    ...(router ? { router } : {}),
     stateDir: join(agentDir, "collab"),
     ...(options.intervalMs ? { intervalMs: options.intervalMs } : {}),
     log,
@@ -73,7 +95,7 @@ export async function startCollabWatch(options: WatchStartOptions = {}): Promise
       return { ok: result.ok !== false, text: result.text ?? "", ...(result.error ? { error: String(result.error) } : {}) };
     },
   });
-  log("[collab-watch] 无人值守值守员已启动");
+  log("[collab-watch] 无人值守值守员已启动" + (process.env.PIFORGE_COLLAB_ROUTE === "1" ? "（含目标研判：人只说目标，调度员判断派给谁）" : ""));
   return loop;
 }
 
@@ -93,4 +115,27 @@ function sessionDisplayName(session: unknown): string {
 export function stopCollabWatch(): void {
   loop?.stop();
   loop = undefined;
+}
+
+/**
+ * 研判用的文本补全。
+ *
+ * 与 superagent 的研判同一个做法（createTextComplete 包一次短会话），但这里不走
+ * GitHub 那条线、也不建工单库：它只回答一句「这活该给谁」。父会话必须活着 ——
+ * 没有父级的子会话 spawnSubagent 会直接拒（判据在 subagents.ts），
+ * 所以这里先给出可读的失败原因，让人在日志里看到"为什么没研判"，而不是静默。
+ */
+async function routeComplete(): Promise<(prompt: string) => Promise<string>> {
+  const [{ spawnSubagent }, { listRpcSessions }] = await Promise.all([
+    import("./subagents.ts"),
+    import("./rpc-manager.ts"),
+  ]);
+  return createTextComplete({
+    run: async ({ prompt }: { prompt: string }) => {
+      const parent = listRpcSessions()[0];
+      if (!parent) throw new Error("没有活着的会话，研判无法进行");
+      const result = await spawnSubagent({ name: "collab-router", task: prompt, cwd: process.cwd(), parentSessionId: parent.sessionId });
+      return result.text;
+    },
+  });
 }

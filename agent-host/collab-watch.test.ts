@@ -153,3 +153,69 @@ test("循环能停：stop 之后不再扫", async () => {
   assert.equal(calls, seen, "stop 之后不该再有 tick");
   assert.ok(seen >= 1, "至少扫过一次");
 });
+
+test("研判层：只说了目标 → 写一条 assign 记录 → 同一轮就派给该席位", () => withDir(async (dir) => {
+  const entries: BoardEntry[] = [entry(1, "把协作页的任务流按状态分组，缺省只显示在跑和卡住的", ["goal"])];
+  const posted: Array<{ text: string; refs: string[]; role: string }> = [];
+  const board = {
+    sessionId: "s1",
+    read: () => ({ sessionId: "s1", entries, head: entries.length }),
+    post: (input: { text: string; refs?: string[]; author: { role: string } }) => {
+      posted.push({ text: input.text, refs: input.refs ?? [], role: input.author.role });
+      const created = entry(entries.length + 1, input.text, input.refs ?? [], input.author.role);
+      entries.push(created);
+      return created;
+    },
+  };
+  const spawned: string[] = [];
+  const routed: number[] = [];
+  const rows = await sweepSession(
+    {
+      stateDir: dir,
+      boardOf: () => board,
+      spawn: async ({ name }: { name: string }) => { spawned.push(name); return { ok: true, text: "" }; },
+      router: {
+        goals: (boardEntries: readonly BoardEntry[]) => boardEntries.filter((row) => (row.refs ?? []).includes("goal")).map((row) => ({ seq: row.seq, text: row.text })),
+        assessedRef: "goal:assessed",
+        route: async (goal: { seq: number }) => { routed.push(goal.seq); return { seatId: "ui", text: "按状态分组" }; },
+      },
+    },
+    "s1",
+  );
+  assert.deepEqual(routed, [1], "目标研判一次");
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0]!.refs, ["assign:ui", "goal:assessed"]);
+  assert.equal(posted[0]!.role, "user", "派工记录要让人/面板都认得出来");
+  assert.deepEqual(rows.map((row) => row.seatId), ["ui"], "同一轮就把席位拉起来，不等下一次扫描");
+  assert.deepEqual(spawned, ["UI"]);
+}));
+test("研判层：模型跳过也要记账，板上不留派工，也不反复调模型", () => withDir(async (dir) => {
+  const entries: BoardEntry[] = [entry(1, "把协作页的任务流按状态分组，缺省只显示在跑和卡住的", ["goal"])];
+  const posted: string[][] = [];
+  const board = {
+    sessionId: "s1",
+    read: () => ({ sessionId: "s1", entries, head: entries.length }),
+    post: (input: { text: string; refs?: string[] }) => {
+      posted.push(input.refs ?? []);
+      return entry(entries.length + 1, input.text, input.refs ?? []);
+    },
+  };
+  let calls = 0;
+  const deps = {
+    stateDir: dir,
+    boardOf: () => board,
+    spawn: async () => ({ ok: true, text: "" }),
+    router: {
+      goals: (boardEntries: readonly BoardEntry[]) =>
+        boardEntries.filter((row) => (row.refs ?? []).includes("goal")).map((row) => ({ seq: row.seq, text: row.text })),
+      assessedRef: "goal:assessed",
+      route: async () => { calls += 1; return null; },
+    },
+  };
+  const first = await sweepSession(deps, "s1");
+  assert.deepEqual(first, [], "研判跳过：不派席位");
+  assert.equal(claimedThrough(readLedger(dir), "s1", ";target"), 1, "跳过的目标也要记账");
+  assert.deepEqual(posted, []);
+  await sweepSession(deps, "s1");
+  assert.equal(calls, 1, "记了账，不再反复调模型");
+}));

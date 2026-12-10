@@ -329,7 +329,7 @@ export function SuperagentDisabledHelp({ id }: { id: string }) {
         <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink-2)]">
           PIFORGE_COLLAB_WATCH=1
         </code>
-        （Host 侧值守员，账本落盘、不重复派）。
+        （Host 侧值守员，账本落盘、不重复派）；再加 PIFORGE_COLLAB_ROUTE=1 它才会自己判断该把目标派给谁。
       </p>
       <p className="mt-1 text-[var(--ink-mut)]">
         只想先看版式：再加一行{" "}

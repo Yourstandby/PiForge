@@ -55,6 +55,22 @@ export interface WatchSpawner {
   seated?(seatName: string): boolean | Promise<boolean>;
 }
 
+/**
+ * 研判层（可选）：把「只说了目标、没点名」的记录判断成一条派工。
+ *
+ * 为什么挂在值守员里：两条链路要串起来 —— 研判的结果**就是**一条 `assign:<seat>`
+ * 记录，写回黑板之后由下一轮（或面板）按常规路径拉起席位。这样只有"判断"是新代码，
+ * 拉起、幂等、失败留痕全部复用已有那套。
+ */
+export interface WatchRouter {
+  /** 这一轮要研判的目标（缺省由 Host 侧的 pendingGoals 给出）。 */
+  goals(board: readonly BoardEntry[]): Array<{ seq: number; text: string }>;
+  /** 研判一条；返回 null 表示不派。 */
+  route(goal: { seq: number; text: string }): Promise<{ seatId: string; text: string } | null>;
+  /** 研判过（不论结论）之后要留下的 ref，挡下一轮重复调模型。 */
+  assessedRef: string;
+}
+
 export interface WatchDeps {
   /** 状态目录：账本落 `<stateDir>/ledger.json`。 */
   stateDir: string;
@@ -68,6 +84,10 @@ export interface WatchDeps {
   log?: (message: string) => void;
   /** 账本最多留几条（按会话，FIFO）；黑板长命，账本不必无限长。 */
   maxClaims?: number;
+  /** 研判层：给了才会把"只说了目标"的记录变成派工。缺省不研判（只在人点名时工作）。 */
+  router?: WatchRouter;
+  /** 研判记录的作者署名：必须是"人"，否则下一轮 pendingGoals 认不出来。 */
+  goalAuthor?: { id: string; name: string; role: "user" };
 }
 
 const DEFAULT_MAX_CLAIMS = 2_000;
@@ -137,7 +157,13 @@ export async function sweepSession(deps: WatchDeps, sessionId: string): Promise<
   const now = deps.now ?? Date.now;
   const board = deps.boardOf(sessionId);
   const ledger = readLedger(deps.stateDir);
-  const entries = board.read({ limit: 200 }).entries as BoardEntry[];
+  let entries = board.read({ limit: 200 }).entries as BoardEntry[];
+
+  /* 先研判、再派活：研判写完的 assign 记录要参与后一段，否则要多等一轮才拉起席位。 */
+  if (deps.router) {
+    const scored = await assessGoals(deps, sessionId, board, entries);
+    if (scored) entries = board.read({ limit: 200 }).entries as BoardEntry[];
+  }
   /* 人写的派活：pendingSeatSpawns 已经按席位只留最新、且剔除了 Host 派过与已失败的。 */
   const humanOnly = entries.filter((entry) => !hostDispatchesIt(entry));
   const todo = watchableAssignments(ledger, sessionId, humanOnly).filter((spawn) => {
@@ -178,6 +204,64 @@ export async function sweepSession(deps: WatchDeps, sessionId: string): Promise<
   }
   return done;
 }
+
+/**
+ * 把这一轮该研判的目标研判掉，并把结论写回黑板。
+ *
+ * 两个写回：
+ *   - 派工：`kind="note"` + refs `["assign:<seat>"]`，作者是人（role=user）——
+ *     这样下一段 pendingSeatSpawns 认得出来、面板也认得出来；
+ *   - 研判留痕：refs 里加 `goal:assessed`，挡下一轮重复调模型。
+ *
+ * 为什么作者写成"人"而不是"值守员"：pendingSeatSpawns 会跳过 hostDispatchesIt 为真的
+ * 记录（模型写板 = Host 已经派过）。研判出来的这条**还没有人派过**，必须让下一段接手，
+ * 所以它是"人下的派工"——正文里已经写明是调度给的，别在作者字段上再藏一道。
+ * 失败记录（seatFailText）才用 parent，那是"这件事已经处理过"的事实。
+ */
+async function assessGoals(
+  deps: WatchDeps,
+  sessionId: string,
+  board: Pick<CollabBoard, "read" | "post" | "sessionId">,
+  entries: readonly BoardEntry[],
+): Promise<boolean> {
+  const router = deps.router!;
+  const goals = router.goals(entries);
+  if (!goals.length) return false;
+  const author = deps.goalAuthor ?? { id: "router", name: "调度", role: "user" as const };
+  const ledger = readLedger(deps.stateDir);
+  let wrote = false;
+  for (const goal of goals) {
+    /* 账本里的 seq 是"处理过哪些目标"：与席位账本分开命名（target:<seq>），不复用席位键。 */
+    if (claimedThrough(ledger, sessionId, TARGET_KEY) >= goal.seq) continue;
+    const routed = await router.route(goal);
+    if (routed) {
+      board.post({
+        author: { id: author.id, name: author.name, role: author.role },
+        kind: "note",
+        text: routed.text,
+        refs: ["assign:" + routed.seatId, router.assessedRef],
+      });
+      deps.log?.(`[collab-watch] ${sessionId} 目标 #${goal.seq} → 派给 ${routed.seatId}`);
+    }
+    writeLedger(deps.stateDir, claim(readLedger(deps.stateDir), sessionId, {
+      seatId: TARGET_KEY,
+      seq: goal.seq,
+      at: (deps.now ?? Date.now)(),
+      outcome: routed ? "done" : "skipped",
+    }));
+    wrote = true;
+  }
+  return wrote;
+}
+
+/**
+ * 目标账本的键。
+ *
+ * 复用 SeatClaim 的形状（seatId/seq/outcome）而不是再建一张表：账本只有一个，
+ * 语义也只有一句「这个 seq 处理过了」。用 `;target` 前缀保证它永远撞不上真的席位 id
+ * （席位列名不含 ';'，见 TEAM_SEATS）。
+ */
+const TARGET_KEY = ";target";
 
 /** 值守员的循环句柄。 */
 export interface WatchLoop {
