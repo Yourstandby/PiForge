@@ -1,0 +1,12 @@
+{
+  "name": "@piforge/superagent-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vendored dsh-superagent core: the proactive-agent domain engine (Engine, parts, model, ports). MIT.",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/core/index.ts",
+    "./*": "./src/core/*"
+  }
+}
