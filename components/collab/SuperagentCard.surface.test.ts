@@ -44,7 +44,12 @@ test("组件不算：没有排序、截断、上限", () => {
 test("空态与未启用态都在：未启用有 chip + 启用说明，不画错误态", () => {
   const surface = read("components/collab/CollabSurface.tsx");
   assert.match(component, /section\.empty/, "段空态要画");
-  assert.match(component, /没有需要你的事/, "收起态要有一行话");
+  /* 安静态由 tallies === 0 说一句话（「安静」）；原先它还额外挂「没有需要你的事」，
+     同一行两个说法都说没事 —— 现在只剩一个口径。 */
+  assert.match(component, /tallies === 0 \? "安静"/, "安静态要有一句话");
+  assert.match(component, /const tallies = card\.counts\.open \+ card\.counts\.ended;/, "卡头只有一个计数口径");
+  /* 不许再出现一个「没有需要你的事」的 JSX 文本（注释里说明历史可以）。 */
+  assert.doesNotMatch(component, />没有需要你的事</, "安静态不许再说第二遍");
   assert.match(component, /"enabled" in props\.card/, "卡片本体在未启用时不渲染");
   assert.doesNotMatch(component, /role="alert"/, "未启用不是错误态");
   // 未启用必须有一枚 chip + 可照抄的启用说明，否则用户只看到"这里什么都没有"。

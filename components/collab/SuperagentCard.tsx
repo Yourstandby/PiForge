@@ -11,7 +11,27 @@
  *
  * 挂载位置：CollabSurface 的板头下方、TriageBar 之上。
  */
+import { useId } from "react";
 import type { CardRow, SuperagentCard as CardModel, SuperagentCard } from "../../contract/domains/superagent.ts";
+
+/**
+ * 顶栏那一排的**唯一**控件度量。
+ *
+ * 这一排（席位计数 / 只读药丸 / 工作台徽标 / 头像堆叠）全是 22px 高、
+ * 11px（--fs-meta）500 字重的药丸，见 app/collab-v2.css 的 .health-pill 与 .demo-badge。
+ * 驻场 chip 原来走 Tailwind（px-2 py-1 + --fs-meta，没有高度、没有字号行高约束），
+ * 结果同一条栏里出现两种身高、两种字形 —— 它看起来像「贴上去的一张标签」而不是控件。
+ *
+ * 这里不新增 CSS 类（那又要登记 DEVIATIONS），而是把同一套度量写成常量在组件里复用：
+ * 改药丸只需要改这一处，chip 和头部按钮跟着一起变。
+ */
+const CHIP =
+  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] " +
+  "px-[7px] text-[length:var(--fs-meta)] font-medium leading-none text-[var(--ink-2)] " +
+  "transition-colors hover:bg-[var(--surface)] focus-visible:outline-2 focus-visible:outline-offset-2 " +
+  "focus-visible:outline-[var(--accent-ring)]";
+/** 22px 是顶栏一排控件的统一高度（.health-pill / .demo-badge 同值）。 */
+const CHIP_STYLE = { height: 22 } as const;
 
 const TONE_DOT: Record<CardModel["status"]["tone"], string> = {
   ok: "bg-[var(--st-done)]",
@@ -35,6 +55,12 @@ export interface SuperagentCardProps {
 
 export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse, className }: SuperagentCardProps) {
   const quiet = card.sections.length === 0;
+  /**
+   * 卡头曾经永远显示「N 开 · M 结束」，安静态还额外挂一句「没有需要你的事」——
+   * 于是在「安静」时同一行写着 0 开 · 0 结束 + 没有需要你的事，两个说法都说没事。
+   * 现在只有一个口径：有待办才报数，没有就一句话。
+   */
+  const tallies = card.counts.open + card.counts.ended;
   return (
     <section
       role="region"
@@ -56,15 +82,9 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse,
         {card.status.detail ? (
           <span className="truncate text-[length:var(--fs-meta)] text-[var(--ink-mut)]">· {card.status.detail}</span>
         ) : null}
-        {quiet ? (
-          <span className="ml-1 text-[length:var(--fs-meta)] text-[var(--ink-mut)]">没有需要你的事</span>
-        ) : (
-          <span className="ml-auto font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">
-            {card.counts.open + card.counts.ended === 0
-              ? "安静"
-              : `${card.counts.open} 开 · ${card.counts.ended} 结束`}
-          </span>
-        )}
+        <span className="ml-auto shrink-0 font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">
+          {tallies === 0 ? "安静" : `${card.counts.open} 开 · ${card.counts.ended} 结束`}
+        </span>
         {onCollapse ? (
           <button
             type="button"
@@ -154,12 +174,14 @@ export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExp
       type="button"
       onClick={onExpand}
       aria-label="展开驻场"
-      className="flex items-center gap-1.5 rounded-[var(--r-sm)] px-2 py-1 text-[length:var(--fs-meta)] text-[var(--ink-sub)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ring)]"
+      style={CHIP_STYLE}
+      className={CHIP}
     >
-      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[card.status.tone]}`} />
-      <span>驻场</span>
+      <i aria-hidden className={`block size-1.5 shrink-0 rounded-full ${TONE_DOT[card.status.tone]}`} />
+      <span className="text-[var(--ink)]">驻场</span>
       <span className="text-[var(--ink-mut)]">{card.status.label}</span>
-      {attention > 0 ? <span className="font-mono text-[var(--ink-sub)]">· {attention}</span> : null}
+      {/* 待办数不是装饰：有它才值得展开，所以给强调色而不是灰。 */}
+      {attention > 0 ? <span className="font-mono text-[var(--st-block)]">· {attention}</span> : null}
     </button>
   );
 }
@@ -180,22 +202,33 @@ const ENABLE_HINT = [
 ].join("\n");
 
 export function SuperagentDisabledChip({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  /* id 走 useId：同一页可能出现两枚（预览 + 真实会话），手写死 id 会撞。 */
+  const panelId = useId();
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-open={open ? "true" : "false"}>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex w-fit items-center gap-1.5 rounded-[var(--r-sm)] px-2 py-1 text-[length:var(--fs-meta)] text-[var(--ink-sub)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ring)]"
+        aria-controls={panelId}
+        title="点开看怎么启用"
+        style={CHIP_STYLE}
+        className={CHIP}
       >
-        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--ink-faint)]" />
-        <span>驻场</span>
+        {/* 状态点与 .health-pill i 同尺寸（6px）：同一条栏里的圆点不该有三种大小。 */}
+        <i aria-hidden className="block size-1.5 shrink-0 rounded-full bg-[var(--st-idle)]" />
+        <span className="text-[var(--ink)]">驻场</span>
         <span className="text-[var(--ink-mut)]">未启用</span>
+        <span aria-hidden className="text-[10px] opacity-60">{open ? "▴" : "▾"}</span>
       </button>
       {open ? (
-        <div className="rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] text-[var(--ink-sub)]">
+        <div
+          id={panelId}
+          className="ml-1 max-w-[420px] rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-sub)] shadow-[var(--shadow-card)]"
+        >
           <p className="text-[var(--ink)]">配下面这些环境变量后重启即可启用（照抄）：</p>
-          <pre className="mt-2 overflow-x-auto rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
+          {/* 代码块只许横向滚，不许折行：变量名被拆成两行就抄不出来了。 */}
+          <pre className="mt-2 overflow-x-auto whitespace-pre rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
           <p className="mt-2 text-[var(--ink-mut)]">只想看版式：再加一行 PIFORGE_SUPERAGENT_DEMO=1。</p>
         </div>
       ) : null}
