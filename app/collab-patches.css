@@ -1763,6 +1763,21 @@
 .pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
 /* 配额已满：与「等人手」的琥珀分开 —— 一个是在排队，一个是排不进去。 */
 .pf-collab.pf-collab .node-chip[data-tone="deny"] { color: #B42318; background: #FDECEA; }
+/*
+ * 状态角标不能只靠底色区分（WCAG 1.4.1「不要只用颜色传达信息」）：
+ * 常驻 / 临时 / 已召回 / 等人手 / 配额已满 五档目前是浅绿 / 浅灰 / 浅灰 / 琥珀 / 浅红
+ * 的胶囊，灰度打印或红绿色弱下前两档几乎同色，而它们决定的动作完全相反
+ * （常驻一直占位、临时跑完就退场）。给每档一个前置字形：字形与文字一起读，
+ * 不占额外横向空间，也不依赖颜色。
+ *
+ * 用 CSS content 而不是改 TSX：这几档角标在三个组件里各拼一次，改结构要动三处，
+ * 而字形是纯装饰 —— 角标本身就是文本，读屏已经能读到中文。
+ */
+.pf-collab.pf-collab .node-chip[data-tone="resident"]::before { content: "◉ "; }
+.pf-collab.pf-collab .node-chip[data-tone="temp"]::before { content: "○ "; }
+.pf-collab.pf-collab .node-chip[data-tone="recall"]::before { content: "↺ "; }
+.pf-collab.pf-collab .node-chip[data-tone="ask"]::before { content: "◔ "; }
+.pf-collab.pf-collab .node-chip[data-tone="deny"]::before { content: "⛔ "; }
 
 /* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
 .pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }
