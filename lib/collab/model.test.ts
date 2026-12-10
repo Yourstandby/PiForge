@@ -550,7 +550,8 @@ test("落定正文由 settledText 接管：气泡撤掉后这一段不能从流�
 });
 
 test("半截气泡与终稿是同一段话时只留一条（同一段话不许在流里出现两遍）", () => {
-  const body = "设计原则已经清楚：rb-note 本来就该在第二行，因为外层已设 nowrap。";
+  /* 要长过短句阈值（24 字）：短句不做包含判定 —— 一句「好的」会命中任何回答。 */
+  const body = "设计原则已经清楚：rb-note 本来就该在第二行，因为外层已设 nowrap，而它是唯一的例外，需要单独处理。";
   const shared = {
     sessionId: "s",
     subagents: [],
@@ -561,7 +562,7 @@ test("半截气泡与终稿是同一段话时只留一条（同一段话不许�
   /* 场景：message_end 已留终稿，下一轮工具刚开、流式又推了同一段的开头。 */
   const dup = buildView({
     ...shared,
-    parentActivity: { streaming: body.slice(0, 20), settledText: { text: body, at: FIXED_NOW } },
+    parentActivity: { streaming: body.slice(0, 40), settledText: { text: body, at: FIXED_NOW } },
   });
   /* 只数「同一条作者 + 正文是这一段的前缀」的条目：工具行的 text 是命令名，
      用 includes 会把它们也数进去。 */

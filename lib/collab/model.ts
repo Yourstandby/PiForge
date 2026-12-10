@@ -1478,6 +1478,8 @@ export function buildView(input: CollabViewInput): CollabView {
     const full = stripTailNote(talk.text);
     if (!part || !full) return false;
     if (part === full) return true;
+    /* 短句不靠包含关系判：一句「好的」会出现在任何回答里，那是误杀。 */
+    if (Math.min(part.length, full.length) < 24) return false;
     if (full.startsWith(part) || part.startsWith(full)) return true;
     /* 两边都被 HMAC… 不需要：都是「末尾一段」，所以比中段：较长者的尾部或头部
        包含较短者即算同一条。1200 字尾巴永远是终稿 4000 字尾巴的尾部子串。 */
