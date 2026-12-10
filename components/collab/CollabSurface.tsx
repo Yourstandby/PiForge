@@ -80,7 +80,7 @@ function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): stri
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
-import { SuperagentChip, SuperagentCardHost, SuperagentDisabledChip, SuperagentDisabledHelp } from "./SuperagentCard";
+import { SuperagentChip, SuperagentCardHost, SuperagentDisabledHelp } from "./SuperagentCard";
 import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
 import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
@@ -366,9 +366,11 @@ function SurfaceLive({
   const [superagentCard, setSuperagentCard] = useState<SuperagentCardResult | undefined>(undefined);
   /** 默认收纳：健康时它只该在视线边缘，铺开是人的主动选择（选中状态只活在这个组件里）。 */
   const [superagentOpen, setSuperagentOpen] = useState(false);
-  /* chip 在顶栏、说明卡在顶栏下的驻场条：两处要同一个 id，所以在这里生成一次下发。
+  /* chip 与浮层在同一个锚点里：两处要同一个 id，所以在这里生成一次下发。
      useId 而不是写死 —— 同一页可能有两块协作面（预览 + 真实会话）。 */
   const superagentPanelId = useId();
+  /* 浮层的锚点：点外面要判断"在不在浮层里"，就得有一个包含 chip + 浮层的节点。 */
+  const superagentAnchorRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     let stopped = false;
     const load = () => {
@@ -386,6 +388,33 @@ function SurfaceLive({
     const timer = setInterval(load, 10_000);
     return () => { stopped = true; clearInterval(timer); };
   }, [sessionId]);
+  /* 浮层脱流、不占版面，但焦点必须跟进去 —— 否则 Tab 还留在顶栏，Esc 也没有明确的归还点。
+     三条关闭路径：再点 chip、Esc、点浮层外面（pointerdown 而不是 click，否则打开那一下会立刻关）。 */
+  useEffect(() => {
+    if (!superagentOpen) return;
+    const anchor = superagentAnchorRef.current;
+    if (!anchor) return;
+    const panel = anchor.querySelector<HTMLElement>(".sa-pop");
+    const focusable = panel?.querySelector<HTMLElement>(
+      "button, [href], input, select, textarea, [tabindex='0']",
+    );
+    (focusable ?? panel)?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      if (anchor.contains(event.target as Node)) return;
+      setSuperagentOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSuperagentOpen(false);
+      anchor.querySelector<HTMLElement>("button")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [superagentOpen]);
   const selection = useCollabSelection(remembered.selectedId);
   const selectedId = selection.selectedId;
   const setSelectedId = selection.setSelectedId;
@@ -1294,16 +1323,47 @@ function SurfaceLive({
           <ReadOnlyBanner health={health} now={now} />
           <span className="demo-badge">{t("collab.workspace")}</span>
           {/* 驻场：一枚 22px 药丸，和同排的席位计数/只读药丸/工作台徽标同一度量 —— 它属于这条栏。
-              点开后的卡片装不进 44px，交给下面那条驻场条。 */}
-          {superagentCard && "enabled" in superagentCard ? (
-            <SuperagentDisabledChip
-              open={superagentOpen}
-              controls={superagentPanelId}
-              onToggle={() => setSuperagentOpen((open) => !open)}
-            />
-          ) : null}
-          {superagentCard && !("enabled" in superagentCard) && !superagentOpen ? (
-            <SuperagentChip card={superagentCard} onExpand={() => setSuperagentOpen(true)} />
+              点开的内容落在 chip 右缘下方的浮层里（.sa-pop，绝对定位、脱流）：它不进 .app 的网格，
+              所以展开时主舞台的 1fr 一分不变（早先它独占一行 auto，一开就挤压画面）。 */}
+          {superagentCard ? (
+            <span className="sa-anchor" ref={superagentAnchorRef}>
+              <SuperagentChip
+                card={superagentCard}
+                open={superagentOpen}
+                controls={superagentPanelId}
+                onToggle={() => setSuperagentOpen((open) => !open)}
+              />
+              {superagentOpen ? (
+                <div
+                  className="sa-pop"
+                  id={superagentPanelId}
+                  role="dialog"
+                  aria-label="驻场"
+                  tabIndex={-1}
+                >
+                  {superagentCard && "enabled" in superagentCard ? (
+                    <SuperagentDisabledHelp />
+                  ) : (
+                    <SuperagentCardHost
+                      onCollapse={() => setSuperagentOpen(false)}
+                      card={superagentCard}
+                      onAction={(id) => {
+                        if (id === "openState") return;
+                        const paused = id === "pause";
+                        void setSuperagentPaused(paused, sessionId)
+                          .then(() => fetchSuperagentCard({ mode: "observe", sessionId }))
+                          .then(setSuperagentCard)
+                          .catch(() => setSuperagentCard(undefined));
+                      }}
+                      onOpen={(row) => {
+                        // 行的目标由 Host 给（ticket / thread / decision / effect）：这里只做选择，不猜语义。
+                        if (row.action) setSelectedId(row.action.ref);
+                      }}
+                    />
+                  )}
+                </div>
+              ) : null}
+            </span>
           ) : null}
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
@@ -1314,36 +1374,6 @@ function SurfaceLive({
             {extra > 0 && <span className="stack-more">+{extra}</span>}
           </span>
         </header>
-
-        {/* 驻场条：只承载点开后的内容（启用说明卡 / 驻场卡），chip 本身在顶栏那一排。
-            这一格**必须常驻**：.app 的行定义按直接子元素顺序排
-            （44px 顶栏 / auto 本条 / minmax(0,1fr) 主舞台 / auto 用量条），
-            条件渲染少一个孩子，.split 就掉进 auto 行、1fr 被上一条吃掉，
-            主舞台塌成一条 100px 的缝 —— 这就是「驻场 UI 坏掉」的真身。
-            没展开时它是空 div，auto 行塌成 0 高，不占版面。 */}
-        <div className={superagentOpen ? "px-3 pb-2" : undefined}>
-          {superagentCard && "enabled" in superagentCard && superagentOpen ? (
-            <SuperagentDisabledHelp id={superagentPanelId} />
-          ) : null}
-          {superagentOpen ? (
-          <SuperagentCardHost
-            onCollapse={() => setSuperagentOpen(false)}
-            card={superagentCard}
-            onAction={(id) => {
-              if (id === "openState") return;
-              const paused = id === "pause";
-              void setSuperagentPaused(paused, sessionId)
-                .then(() => fetchSuperagentCard({ mode: "observe", sessionId }))
-                .then(setSuperagentCard)
-                .catch(() => setSuperagentCard(undefined));
-            }}
-            onOpen={(row) => {
-              // 行的目标由 Host 给（ticket / thread / decision / effect）：这里只做选择，不猜语义。
-              if (row.action) setSelectedId(row.action.ref);
-            }}
-          />
-          ) : null}
-        </div>
 
         <div className="split">
           <TaskThread

@@ -63,18 +63,19 @@
 }
 
 /* ============================ 1. 外壳 ============================ */
-/* 四行 = 四个直接子元素，顺序必须一一对上：
+/* 三行 = 三个直接子元素，顺序必须一一对上：
  *   1) 44px  顶栏 .top
- *   2) auto  驻场条（chip 在顶栏，这里只放点开后的说明卡/驻场卡）：内容为空时塌成 0 高
- *   3) 1fr   主舞台 .split
- *   4) auto  用量条 .collab-usage（reported=false 时它返回 null，同样塌成 0 高）
+ *   2) 1fr   主舞台 .split
+ *   3) auto  用量条 .collab-usage（reported=false 时它返回 null，同样塌成 0 高）
  *
- * 少写一行的代价不是"稍微挤一点"：多出来的孩子落进**隐式行**，而 1fr 已经被上一个
- * 孩子吃掉，主舞台被挤成一条缝、内容溢出被裁 —— 用量条那次是"重启了、代码也对、
- * UI 上什么都没有"，驻场条这次是"顶栏下面一大片空白、板面塌成一条"。
+ * 少写一行的代价不是“稍微挤一点”：多出来的孩子落进**隐式行**，而 1fr 已经被上一个
+ * 孩子吃掉，主舞台被挤成一条缝、内容溢出被裁 —— 用量条那次是“重启了、代码也对、
+ * UI 上什么都没有”。
+ * **展开的内容一律不进这里**：驻场点开是 .sa-pop 浮层（绝对定位、脱流），
+ * 早先它独占一行 auto，一展开就把主舞台顶掉 —— 那正是“点开挤压画面”的成因。
  * 加/删 .app 的直接子元素时，先数一遍这里有几行。 */
 .pf-collab.pf-collab .app {
-  grid-template-rows: 44px auto minmax(0, 1fr) auto;
+  grid-template-rows: 44px minmax(0, 1fr) auto;
   background: var(--bg);
 }
 
@@ -996,6 +997,35 @@
   text-align: left;
   animation: pf-health-in 140ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
+/* 驻场浮层：锚在顶栏 chip 右缘下方，绝对定位脱流 —— 展开不改变任何一行的高度。
+   与 .health-card 同一套度量（间距 8px、z-index 60、shadow-lift、140ms 同曲线），
+   因为两枚药丸就挨在一起，同一排里的浮层不该有两种入场节奏。 */
+.pf-collab.pf-collab .sa-anchor {
+  position: relative; display: inline-flex; flex: none;
+}
+.pf-collab.pf-collab .sa-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+  width: min(420px, 78vw);
+  max-height: min(60vh, 480px);
+  /* 外层滚、内层不滚：卡片自带 header，只滚内容才不会把标题卷走。 */
+  overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lift);
+  text-align: left;
+  animation: pf-health-in 140ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.pf-collab.pf-collab .sa-pop:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+/* 窄屏：420px 贴着右缘展开会把窗口左半也盖住，改成底部 sheet。 */
+@media (max-width: 760px) {
+  .pf-collab.pf-collab .sa-pop {
+    position: fixed; inset: auto 8px 8px; width: auto; max-height: 70vh;
+  }
+}
+
 @keyframes pf-health-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: none; }

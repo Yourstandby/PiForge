@@ -10,7 +10,9 @@
  *   - 只用 collab 既有令牌（通过 Tailwind 任意值引用 CSS 变量），不新增颜色。
  *
  * 挂载位置：chip 在 CollabSurface 顶栏右簇（和席位计数/只读药丸/工作台徽标同一条 22px 的排），
- * 点开后的说明卡/驻场卡落在顶栏下面的驻场条 —— 44px 的顶栏装不下一张卡。
+ * 点开后的说明卡/驻场卡落在 chip 右缘下方的浮层（.sa-anchor / .sa-pop）里。
+ * **不再占 .app 的任何一行**：早先它独占一条 auto 行，展开就把主舞台的 1fr 顶掉，
+ * 「点开挤压画面」就是这么来的 —— 浮层是绝对定位，展开时版面高度一分不变。
  */
 import type { CardRow, SuperagentCard as CardModel, SuperagentCard } from "../../contract/domains/superagent.ts";
 
@@ -66,11 +68,11 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse,
       role="region"
       aria-label="驻场"
       className={[
-        "rounded-[var(--r-md)] border bg-[var(--surface)] shadow-[var(--shadow-card)]",
+        /* 外框、底色、阴影由浮层 .sa-pop 承担：卡里再套一层边框，展开像“浮层里又长了一张卡”。 */
         quiet ? "px-3 py-2" : "px-3 py-3",
         card.status.tone === "attention" && card.sections.some((section) => section.alarming)
-          ? "border-[var(--st-block)]"
-          : "border-[var(--border)]",
+          ? "border-l-2 border-l-[var(--st-block)] pl-2.5"
+          : "",
         card.status.tone === "off" ? "opacity-60" : "",
         className ?? "",
       ].join(" ")}
@@ -163,35 +165,50 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse,
 }
 
 /**
- * 收纳态：一行 chip（≈24px），不占版面。
+ * 顶栏那一枚 chip：**唯一**的收纳态，已启用与未启用都走它。
  *
- * 默认就该是这一态——健康时它只该在视线边缘存在，展开是人的主动选择。
+ * 早先是两个组件（SuperagentChip / SuperagentDisabledChip）各写一套 DOM：同一条 22px 的排里
+ * 出现两种结构、两种可访问性属性，改一处忘一处。现在只有一枚，差别只是状态标签与状态点颜色。
+ * 未启用也要有它 —— 留空的话用户只看到“这里什么都没有”，分不清「功能不存在」「构建是旧的」「只是没配」。
  */
-export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExpand: () => void }) {
-  const attention = card.sections.find((section) => section.kind === "attention")?.rows.length ?? 0;
+export function SuperagentChip({
+  card,
+  open,
+  controls,
+  onToggle,
+}: {
+  card: SuperagentCard | { enabled: false };
+  open: boolean;
+  /** 浮层的 id：chip 与浮层两处必须指向同一个节点。 */
+  controls: string;
+  onToggle: () => void;
+}) {
+  const enabled = !("enabled" in card);
+  const attention = enabled
+    ? card.sections.find((section) => section.kind === "attention")?.rows.length ?? 0
+    : 0;
+  const tone: CardModel["status"]["tone"] = enabled ? card.status.tone : "off";
   return (
     <button
       type="button"
-      onClick={onExpand}
-      aria-label="展开驻场"
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-label={enabled ? "展开驻场" : "点开看怎么启用驻场"}
+      title={enabled ? undefined : "点开看怎么启用"}
       style={CHIP_STYLE}
       className={CHIP}
     >
-      <i aria-hidden className={`block size-1.5 shrink-0 rounded-full ${TONE_DOT[card.status.tone]}`} />
+      {/* 状态点与 .health-pill i 同尺寸（6px）：同一条栏里的圆点不该有三种大小。 */}
+      <i aria-hidden className={`block size-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`} />
       <span className="text-[var(--ink)]">驻场</span>
-      <span className="text-[var(--ink-mut)]">{card.status.label}</span>
+      <span className="text-[var(--ink-mut)]">{enabled ? card.status.label : "未启用"}</span>
       {/* 待办数不是装饰：有它才值得展开，所以给强调色而不是灰。 */}
       {attention > 0 ? <span className="font-mono text-[var(--st-block)]">· {attention}</span> : null}
+      <span aria-hidden className="text-[10px] opacity-60">{open ? "▴" : "▾"}</span>
     </button>
   );
 }
-
-/**
- * 未启用态：**也要有一枚 chip**。
- *
- * 留空的话用户只看到"这里什么都没有"，分不清「功能不存在」「构建是旧的」「只是没配」。
- * 展开里给三行可照抄的启用说明，配完重启就变真数据。
- */
 /**
  * 启用说明的**取值**拆开存：变量名左侧一列（等宽对齐），右侧一列是取值。
  *
@@ -226,54 +243,22 @@ const ENABLE_FLOW: ReadonlyArray<{ step: string; body: string }> = [
   { step: "3", body: "看顺了把 MODE 换成 auto，它就把活派给工作台里的席位，做完回写到 issue。" },
 ];
 
-export function SuperagentDisabledChip({
-  open,
-  onToggle,
-  controls,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  /** 说明卡的 id：chip 在顶栏、卡片在驻场条，两处必须指向同一个节点。 */
-  controls: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-expanded={open}
-      aria-controls={controls}
-      title="点开看怎么启用"
-      style={CHIP_STYLE}
-      className={CHIP}
-    >
-      {/* 状态点与 .health-pill i 同尺寸（6px）：同一条栏里的圆点不该有三种大小。 */}
-      <i aria-hidden className="block size-1.5 shrink-0 rounded-full bg-[var(--st-idle)]" />
-      <span className="text-[var(--ink)]">驻场</span>
-      <span className="text-[var(--ink-mut)]">未启用</span>
-      <span aria-hidden className="text-[10px] opacity-60">{open ? "▴" : "▾"}</span>
-    </button>
-  );
-}
-
 /**
- * 启用说明卡：**不挂在自己 chip 下面**，由 CollabSurface 塞进顶栏下的驻场条。
+ * 启用说明：落在浮层里（chip 与它只靠 aria-controls / id 连起来）。
  *
- * chip 是 22px 药丸，属于顶栏那一排；卡片是三位数像素高的正文块，塞回那一排会把
- * 44px 的顶栏撑破。所以 chip 与卡片分离，只靠 aria-controls/id 连起来。
+ * chip 是 22px 药丸，属于顶栏那一排；正文块是三位数像素高，塞回那一排会把 44px 顶栏撑破，
+ * 塞进 .app 的网格行则会顶掉主舞台 —— 所以它只出现在绝对定位的浮层内部。
  */
-export function SuperagentDisabledHelp({ id }: { id: string }) {
+export function SuperagentDisabledHelp() {
   return (
     <div
-      id={id}
       /**
-       * 之前这张卡是"一整块 520px 宽的灰面 + 六行灰字"，和右侧的工作台是同一档白底卡片，
-       * 展开时看起来像是主舞台上多长了一张没主的卡。现在：
-       *   - 左侧一条 3px 的 accent 竖条把它标成"驻场的说明"，不是主舞台的产物；
-       *   - 底色降到 --bg，比 --surface 低一档，压在主舞台下面而不是浮上来；
-       *   - 变量拆成左右两列、行高收紧，六行从 160px 缩到一张能一眼扫完的表。
+       * 底色/边框/阴影由外面的 .sa-pop 浮层给，这里只剩文字：
+       *   - 变量拆成左右两列、行高收紧，六行从 160px 缩到一张能一眼扫完的表；
+       *   - 「怎么开」（变量表）与「怎么用」（三步）分成两段，中间一条分隔线。
        * 只用既有令牌，不新增颜色（见 surface.test.ts 的令牌白名单）。
        */
-      className="max-w-[560px] rounded-[var(--r-md)] border border-[var(--border)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg)] p-3 pl-3.5 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-2)] shadow-[var(--shadow-card)]"
+      className="p-3 pl-3.5 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-2)]"
     >
       <header className="flex items-baseline gap-2">
         <h4 className="text-[var(--ink)]">启用驻场</h4>

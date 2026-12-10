@@ -53,14 +53,15 @@ test("空态与未启用态都在：未启用有 chip + 启用说明，不画错
   assert.match(component, /"enabled" in props\.card/, "卡片本体在未启用时不渲染");
   assert.doesNotMatch(component, /role="alert"/, "未启用不是错误态");
   // 未启用必须有一枚 chip + 可照抄的启用说明，否则用户只看到"这里什么都没有"。
-  assert.match(component, /export function SuperagentDisabledChip/);
+  // 只留一枚 chip（已启用/未启用合并）：两枚会让同一条 22px 的栏里出现两种结构，改一处忘一处。
+  assert.doesNotMatch(component, /export function SuperagentDisabledChip/);
+  assert.match(component, /export function SuperagentChip/);
   assert.match(component, /PIFORGE_SUPERAGENT_REPO/);
   /* 开关 ≠ 用法：卡上既要能照抄地开，也要说清开了以后人做什么（@ bot → 研判候选 → 看顺了切 auto）。
      只列环境变量的话，用户读完仍然问「这功能怎么用」。 */
   assert.match(component, /const ENABLE_FLOW/, "启用说明要带使用流程");
   assert.match(component, /would_accept/, "要说清 observe 模式只记不派");
   assert.match(component, /MODE 换成 auto/, "要说清验收后怎么切自动");
-  assert.match(surface, /SuperagentDisabledChip/);
 });
 
 test("只渲染 props：不 fetch、不 import Host", () => {
@@ -99,22 +100,26 @@ test("已挂载：CollabSurface 在板头下方渲染它，且轮询有清理", 
   assert.match(surface, /fetchSuperagentCard/, "数据只从 /api 来");
 });
 
-test("驻场条不撑破 .app 网格：chip 在顶栏药丸排，展开区常驻", () => {
+test("展开不占网格：chip 在顶栏，内容落在脱流的浮层里", () => {
   const surface = read("components/collab/CollabSurface.tsx");
   const laid = read("app/collab-v2.css");
-  /* .app 的行定义按直接子元素顺序排，四个孩子四行：顶栏 / 驻场条 / 主舞台 / 用量条。
-     设计稿只写了两行 —— 第三个孩子掉进隐式行，1fr 被上一个孩子吃掉，
-     主舞台挤成一条缝、内容被裁（用量条当年就是这么"渲染了但看不见"的）。 */
-  assert.match(laid, /grid-template-rows: 44px auto minmax\(0, 1fr\) auto/, ".app 必须给驻场条留一行");
-  /* 驻场条不许条件渲染（否则 .split 换行号）；空内容靠 auto 行塌成 0 高。 */
-  assert.match(surface, /className=\{superagentOpen \? "px-3 pb-2" : undefined\}/, "驻场条必须常驻");
+  /* .app 只有三个直接子元素：顶栏 / 主舞台 / 用量条。展开的内容绝不能再进网格 ——
+     它一旦占一行 auto，主舞台的 minmax(0,1fr) 就被顶掉，"点开挤压画面"就是这么来的。 */
+  assert.match(laid, /grid-template-rows: 44px minmax\(0, 1fr\) auto/, ".app 三行：顶栏 / 主舞台 / 用量条");
+  assert.doesNotMatch(laid, /44px auto minmax\(0, 1fr\)/, ".app 不许再给驻场条留一行");
+  assert.match(laid, /\.sa-pop \{[^}]*position: absolute/, "浮层必须脱流（绝对定位）");
+  assert.match(surface, /className="sa-anchor"/, "chip 要包在锚点里，点外面才知道关谁");
+  assert.match(surface, /className="sa-pop"/, "展开内容落在浮层里");
+  assert.doesNotMatch(surface, /px-3 pb-2/, "旧的常驻驻场条必须删掉");
   /* chip 在顶栏里（工作台徽标之后、头像堆叠之前），不许回到顶栏下面自成一行。 */
   const header = surface.slice(surface.indexOf('className="demo-badge"'), surface.indexOf('className="stack"'));
-  assert.match(header, /SuperagentDisabledChip/, "未启用 chip 在顶栏药丸排里");
-  assert.match(header, /<SuperagentChip/, "驻场 chip 在顶栏药丸排里");
-  assert.match(surface, /<SuperagentDisabledHelp id=\{superagentPanelId\} \/>/, "说明卡落在驻场条里");
+  assert.match(header, /<SuperagentChip/, "chip 在顶栏药丸排里");
+  assert.match(header, /className="sa-pop"/, "浮层挂在 chip 的锚点上");
+  assert.match(surface, /<SuperagentDisabledHelp \/>/, "说明卡落在浮层里");
+  /* 关闭路径：Esc 与点外面都要有，Esc 还要把焦点还给 chip。 */
+  assert.match(surface, /event\.key !== "Escape"/, "Esc 必须能关");
+  assert.match(surface, /addEventListener\("pointerdown"/, "点外面必须能关");
 });
-
 test("契约与 Host 同形：字段名只在 contract 定义一次", () => {
   for (const field of ["CardTone", "CardRow", "CardSection", "SuperagentCard", "SuperagentCardResult"]) {
     const pattern = new RegExp("export (type|interface) " + field);
