@@ -745,10 +745,24 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     for (const target of targets) noteFailure(input.sessionId, target, lockNote);
     return [];
   }
-  /* 交付策略钉进任务文本：worker 与人在同一处看到「做完算不算完、谁点头才合」。 */
-  const deliveryLine = describeDeliveryPolicy(
-    deliveryPolicyOrDefault({ mode: input.deliveryMode, mergeAuthority: input.mergeAuthority }),
-  );
+  /**
+   * 交付策略钉进任务文本：worker 与人在同一处看到「做完算不算完、谁点头才合」。
+   *
+   * 解析失败只可能是参数不合法（半声明 / 拼错值）。原来这里是同步抛，而且抛在
+   * 任何 noteFailure 之前 —— 调用方 .catch 一吞，黑板上就只剩「派活成功」的记录，
+   * 一个子 agent 都没起，谁也看不出为什么没动静。所以这里改成落一条失败留痕再
+   * 返回空：不抛、不 spawn，但人要能在板上看到这件事被拒了。
+   */
+  let deliveryLine: string;
+  try {
+    deliveryLine = describeDeliveryPolicy(
+      deliveryPolicyOrDefault({ mode: input.deliveryMode, mergeAuthority: input.mergeAuthority }),
+    );
+  } catch (error) {
+    const reason = "交付策略不合法：" + (error instanceof Error ? error.message : String(error));
+    for (const target of targets) noteFailure(input.sessionId, target, reason);
+    return [];
+  }
   const dispatchTargets = targets.map((target) => ({ ...target, task: target.task + "\n\n" + deliveryLine }));
   /** 只有串行类才进队列：并行类要的是同时开跑，排队等于把并行退化成串行。 */
   const serialQueue =
