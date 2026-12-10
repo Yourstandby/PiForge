@@ -557,6 +557,19 @@ function GateCard({
    * 现在三处统一说同一件事：先派活。
    */
   const idleBoard = tone === "blocked" && (gate.dispatches ?? 0) === 0 && blocking.length <= 1;
+  /**
+   * 通过的条件默认收起 —— 七行里六行是绿的，可绿色那几行既不是问题也不是动作，
+   * 却把「哪儿卡着」和「解除阻塞」挤到折叠区边缘。默认只留没通过的几行（它们才是
+   * 按钮管的那几条），绿色收成一行「其余 N 条已通过 · 展开」。
+   *
+   * 判据是 pass，不是 blocking：只报不卡的 reviewed / audit / stall 没通过时也算「问题行」，
+   * 收起来就等于把它们藏掉（那几行本来就没有别处可看）。点击状态记在组件里，
+   * 不写黑板 —— 展开与否是看的人的事，不是团队事实（与 gateWait 同一分寸）。
+   */
+  const [showPassed, setShowPassed] = useState(false);
+  const failedConds = gate.conditions.filter((condition) => !condition.pass);
+  const passedConds = gate.conditions.filter((condition) => condition.pass);
+  const shownConds = showPassed ? gate.conditions : failedConds;
   const note =
     tone === "blocked" && waitNote
       ? waitNote
@@ -586,7 +599,23 @@ function GateCard({
           </span>
         </div>
         <div className="gate-conds">
-          {gate.conditions.map((condition) => {
+          {passedConds.length > 0 ? (
+            <button
+              type="button"
+              className="gate-fold"
+              aria-expanded={showPassed}
+              onClick={() => setShowPassed((open) => !open)}
+            >
+              <i className="gate-cond-dot" aria-hidden="true" />
+              <span className="gate-fold-label">
+                {t("collab.gate.passedFold", { count: passedConds.length })}
+              </span>
+              <span className="gate-fold-go" aria-hidden="true">
+                {showPassed ? t("collab.gate.foldCollapse") : t("collab.gate.foldExpand")}
+              </span>
+            </button>
+          ) : null}
+          {shownConds.map((condition) => {
             /* 没通过、且能指到具体的人 → 这一行可点，点了跳到第一个卡住的人。 */
             const stuck = condition.pass ? [] : (targets[condition.id] ?? []);
             /**

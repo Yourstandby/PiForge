@@ -209,6 +209,11 @@ export interface CollabGate {
   blockedBy: GateConditionId[];
   /** 黑板上已发出的指令条数（claim / assign / @席位 / task）。0 = 这一轮还没开工。 */
   dispatches?: number;
+  /**
+   * 已通过的条件条数。默认折叠时靠它写「其余 N 条已通过」，省得点开才知道绿了几条。
+   * 可选：老调用方不传时组件自己数。
+   */
+  passed?: number;
 }
 
 export type AgentKind = "parent" | "seat" | "resident" | "temp" | "fleet";
@@ -1769,7 +1774,13 @@ export function buildView(input: CollabViewInput): CollabView {
     stream: visible,
     groups: groupStream(visible),
     handoffs,
-    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy, dispatches },
+    gate: {
+      state: blockedBy.length === 0 ? "open" : "blocked",
+      conditions,
+      blockedBy,
+      dispatches,
+      passed: conditions.filter((condition) => condition.pass).length,
+    },
     triage: triageSignals(input.board, input.now),
     evidenceByTask: evidenceByTask(input.board),
     gateReleased: gateReleased(input.board),

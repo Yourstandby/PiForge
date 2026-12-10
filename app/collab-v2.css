@@ -651,6 +651,22 @@
   margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
 }
 .pf-collab.pf-collab .gate-cond { padding: 2px 0; gap: 6px; }
+/* 通过的条件默认收起（CollabBoard 的 showPassed）：这一行是开关，形状与条件行同构，
+   但它是「其余几条都过了」的摘要，不是一条可点的条件，所以用弱色。 */
+.pf-collab.pf-collab .gate-fold {
+  display: flex; align-items: baseline; gap: 6px; width: 100%;
+  padding: 2px 0; margin: 1px 0 2px; border: 0; background: none;
+  text-align: left; cursor: pointer;
+  font: 400 11.5px/1.5 Inter, system-ui, sans-serif; color: var(--ink-mut);
+}
+.pf-collab.pf-collab .gate-fold:hover .gate-fold-label { text-decoration: underline; }
+.pf-collab.pf-collab .gate-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-collab.pf-collab .gate-fold-label { min-width: 0; }
+.pf-collab.pf-collab .gate-fold-go {
+  margin-left: auto; flex: none;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif; color: var(--ink-faint);
+}
+.pf-collab.pf-collab .gate-fold .gate-cond-dot { background: var(--st-idle); }
 .pf-collab.pf-collab .gate-cond-label { font-size: 11.5px; line-height: 1.5; color: var(--ink-2); }
 .pf-collab.pf-collab .gate-cond-val {
   font: 10.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-mut);
