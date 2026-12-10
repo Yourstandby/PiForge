@@ -381,6 +381,26 @@ export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
  * 池子的来源必须是“这台机器装了哪些”，不是一张常量表：否则装没装都在里面，
  * 点下去只是黑板上多一条 grant 记录。
  */
+/**
+ * 去重：同一个 (kind, id) 只能出现一次。
+ *
+ * 为什么必须去重：授权一次会同时落两处 —— 黑板上那条 grant（view.caps）与组件里的乐观
+ * 状态（extraCaps），两边合起来就成两条一模一样的「ui-ux-pro-max」。截图里「本机技能 2/2」
+ * 实际只有一项，就是这条重复被算了两遍。板上的记录优先（它是持久事实），乐观态只补空缺。
+ */
+export function dedupeCaps(caps: readonly CollabCap[]): CollabCap[] {
+  const seen = new Set<string>();
+  const out: CollabCap[] = [];
+  for (const cap of caps) {
+    const key = cap.kind + ":" + cap.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cap);
+  }
+  return out;
+}
+
+/** 这个 Agent 还没接上的项：同一 (kind,id) 已经接上就不再进池子。 */
 export function capPoolFor(caps: readonly CollabCap[], installed: readonly CollabCapDecl[]): CollabCapDecl[] {
   return installed.filter((decl) => !caps.some((cap) => cap.id === decl.id && cap.kind === decl.kind));
 }

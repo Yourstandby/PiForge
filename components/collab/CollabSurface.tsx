@@ -21,6 +21,7 @@ import {
   CAP_LABELS,
   capPoolFor,
   capsFromInstalled,
+  dedupeCaps,
   defaultCaps,
   type CollabAgent,
   type CollabAvatar,
@@ -438,7 +439,11 @@ function SurfaceLive({
   });
   const capsOf = (agent: CollabAgent): CollabCap[] => {
     const recorded = view.caps[agent.id];
-    if (recorded && recorded.length > 0) return [...recorded, ...(extraCaps[agent.id] ?? [])];
+    /**
+     * 板上记录 + 乐观态合并后必须去重：授权一次两边都写（黑板 grant 与组件的
+     * extraCaps），照着拼会得到两条一模一样的「ui-ux-pro-max」，计数也变成 2/2。
+     */
+    if (recorded && recorded.length > 0) return dedupeCaps([...recorded, ...(extraCaps[agent.id] ?? [])]);
     /* 默认席位（以及接管了席位的同名真实 Agent）带固定能力声明。 */
     const ids = agent.capIds && agent.capIds.length > 0 ? agent.capIds : findSeat(agent.name) ? seatCapIds(agent.name) : null;
     if (ids) {
@@ -447,7 +452,7 @@ function SurfaceLive({
         return decl ? [{ agentId: agent.id, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
       });
     }
-    return [...defaultCaps(agent.seat, agent.id), ...(extraCaps[agent.id] ?? [])];
+    return dedupeCaps([...defaultCaps(agent.seat, agent.id), ...(extraCaps[agent.id] ?? [])]);
   };
   const capsByAgent: Record<string, CollabCap[]> = {};
   for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);

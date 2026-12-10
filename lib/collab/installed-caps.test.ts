@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { listInstalledCaps } from "./installed-caps.ts";
-import { CAP_LABELS, capsFromInstalled, capPoolFor, defaultCaps, SEAT_CAP_DECL } from "./model.ts";
+import { CAP_LABELS, capsFromInstalled, capPoolFor, dedupeCaps, defaultCaps, SEAT_CAP_DECL } from "./model.ts";
 
 /**
  * 「可选接入」必须等于「真装得上」。
@@ -86,4 +86,18 @@ test("同名 MCP 与 skill 用 scope 区分，label 不加前缀（按钮宽度�
   ]);
   assert.deepEqual(decls.map((decl) => decl.label), ["fast-anything", "fast-anything"]);
   assert.deepEqual(decls.map((decl) => decl.scope), ["MCP", "skill"]);
+});
+
+test("授权一次只出现一条：黑板记录与乐观态重复时去重（截图里的「本机技能 2/2」）", () => {
+  const one = { agentId: "a", kind: "skill", id: "ui-ux-pro-max", label: "ui-ux-pro-max", granted: true } as const;
+  assert.deepEqual(dedupeCaps([{ ...one }, { ...one }]), [{ ...one }]);
+  assert.deepEqual(capPoolFor([one, { ...one }], capsFromInstalled([{ id: "ui-ux-pro-max", kind: "skill" }])), []);
+});
+
+test("去重按 kind:id：同名 MCP 与 skill 两条都留", () => {
+  const caps = dedupeCaps([
+    { agentId: "a", kind: "mcp", id: "fast-anything", label: "fast-anything", granted: true },
+    { agentId: "a", kind: "skill", id: "fast-anything", label: "fast-anything", granted: true },
+  ]);
+  assert.equal(caps.length, 2);
 });
