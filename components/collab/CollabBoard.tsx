@@ -939,6 +939,20 @@ export function CollabBoard({
   const handleHover = useCallback((agentId: string | null) => setHovered(agentId), []);
   const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
+  /**
+   * 预设席位的四张空位卡默认收纳。
+   *
+   * 四张 idle 空位卡常驻在主线上，一进来就把板面撑满，而它们此刻没有任何信息量
+   * ——谁被招募谁才该占地方。所以只把「还空着」的（placeholder=true）折进一行，
+   * 招募后同一张卡变成真实 Agent（placeholder 已为 false），自然离开这个集合、
+   * 回到主线正常显示；跑完归档则走 ArchivedRow，不再回到空位集合。
+   * 只剩一张时不折叠：一张卡和折叠行占的高度差不多，折起来反而多一次点击。
+   */
+  const emptySeats = roots.filter((agent) => agent.placeholder);
+  /** 折叠判据只有一个：空位卡多于一张才折。 */
+  const idleSeats = emptySeats.length > 1 ? emptySeats : [];
+  const visibleRoots = idleSeats.length > 0 ? roots.filter((agent) => !agent.placeholder) : roots;
+  const [showSeats, setShowSeats] = useState(false);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
 
   /* 键盘：板面级快捷键与焦点移动。设计稿里 ↑↓ 走节点、N 招募、A/R 批准拒绝。 */
@@ -1190,7 +1204,23 @@ export function CollabBoard({
             /* busy 档位交给 CSS：同时干活的卡一多，流光就该退成静态色环，
                否则整块板子变成跑马灯，反而看不出谁在动。 */
             <div className="bus" data-busy={shown.filter((agent) => agent.status === "working").length >= 4 ? "many" : "few"}>
-              {roots.map(renderNode)}
+              {/* 折叠行排在主线之前：它代表被收起来的那批空位，位置就是它们本来的位置。 */}
+              {idleSeats.length > 0 && (
+                <div key="seat-fold" className="seat-fold">
+                  <button
+                    type="button"
+                    className="seat-fold-go"
+                    aria-expanded={showSeats}
+                    onClick={() => setShowSeats((open) => !open)}
+                  >
+                    <i aria-hidden="true" />
+                    <span>预设席位 {idleSeats.length} 张 · 未招募</span>
+                    <span className="seat-fold-act">{showSeats ? "收起" : "展开"}</span>
+                  </button>
+                  {showSeats && <div className="seat-fold-list">{idleSeats.map(renderNode)}</div>}
+                </div>
+              )}
+              {visibleRoots.map(renderNode)}
               {pending.map((item) => (
                 <div key={item.id} className="slot">
                   <span className="tick" aria-hidden="true" />

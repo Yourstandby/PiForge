@@ -1474,3 +1474,12 @@
 @keyframes ask-pop { 0% { box-shadow: 0 0 0 0 rgb(64 86 110 / .28) } 100% { box-shadow: 0 0 0 6px rgb(64 86 110 / 0) } }
 .pf-collab.pf-collab .ask-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .pf-collab.pf-collab .ask-choice[data-picked="true"] .ask-box { animation: none; } .pf-collab.pf-collab .ask-tick { transition: none; } }
+
+/* 预设席位折叠行：四张空位卡默认收成一行，招募后那一张自动回到主线。 */
+.pf-collab.pf-collab .seat-fold { margin: 6px 0 0 34px; }
+.pf-collab.pf-collab .seat-fold-go { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 1px dashed var(--border-2); border-radius: 8px; background: transparent; cursor: pointer; font: 400 11px/1.45 Inter, system-ui, sans-serif; color: var(--ink-mut); text-align: left; transition: background .12s ease, border-color .12s ease; }
+.pf-collab.pf-collab .seat-fold-go:hover { background: var(--paper-2, #FAFAFB); border-color: var(--accent-focus, var(--accent)); }
+.pf-collab.pf-collab .seat-fold-go:focus-visible { outline: 2px solid var(--accent-focus, var(--accent)); outline-offset: 1px; }
+.pf-collab.pf-collab .seat-fold-go > i { width: 6px; height: 6px; border-radius: 999px; background: var(--st-idle); flex: none; }
+.pf-collab.pf-collab .seat-fold-act { margin-left: auto; color: var(--ink-faint); }
+.pf-collab.pf-collab .seat-fold-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
