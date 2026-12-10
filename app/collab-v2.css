@@ -1055,3 +1055,132 @@
 .pf-collab.pf-collab .activity-plan[data-stalled="true"] .activity-plan-dot[data-state="current"] {
   background: #d97706; box-shadow: 0 0 0 2px rgb(217 119 6 / 0.16);
 }
+
+/* ============================ 10. 正文阅读层（.note / .msg-text） ============================
+ *
+ * 流里的正文有两种容器：`.note`（叙事行 / 回复）与 `.msg-text`（消息）。此前 `.msg-text`
+ * 有一套 13.5/1.72 的排版，`.note` 却落在补丁层的 13px + 段距 6px 上 —— 同一段回答换
+ * 个容器就换一种密度，读者形成不了稳定的阅读节奏。
+ *
+ * 这一节把两者收到同一套度量上，只做四件事：
+ *   ① 一档行宽：板面宽时正文不再横跨整张卡片（一行三十多个汉字，眼睛回行会丢位）。
+ *   ② 四级阶梯：正文 / 小标题 / 列表 / 代码 —— 不再 12.5、13、13.5、14 混着用。
+ *   ③ 色彩只给标记位：列表 marker、标题左竖条、行内代码、引用框、表格首行。正文文字永远
+ *      是 --ink-2——长段落上色是廉价感的来源，也是最难读的排版。
+ *   ④ 淡色一律 color-mix(in oklab, var(--accent) N%, transparent)：暗色主题自动跟着走，
+ *      不必再维护一份 :root[data-theme="dark"] 的影子规则。
+ */
+
+/* ① 度量 —— 纯文本行走的是 .msg-text 自身规则（无 .markdown-body 包裹），一并对齐。 */
+.pf-collab.pf-collab .msg-text { line-height: 1.75; text-wrap: pretty; }
+.pf-collab.pf-collab .note .markdown-body,
+.pf-collab.pf-collab .msg-text .markdown-body {
+  max-width: 68ch;
+  font-size: var(--fs-body); line-height: 1.75;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+/* 段距 9px：6px 在三行以上的段里会粘成一块，14px 又让短段之间空成断裂。 */
+.pf-collab.pf-collab .note .markdown-body p,
+.pf-collab.pf-collab .msg-text .markdown-body p { margin: 0 0 9px; }
+.pf-collab.pf-collab .note .markdown-body > :first-child,
+.pf-collab.pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
+.pf-collab.pf-collab .note .markdown-body > :last-child,
+.pf-collab.pf-collab .msg-text .markdown-body > :last-child { margin-bottom: 0; }
+
+/* ② 列表：这段回复里面积最大的部件。marker 取 accent 与 --ink-mut 的混色——比纯灰更容易
+   定位行首，又不至于变成一排彩色圆点。 */
+.pf-collab.pf-collab .note .markdown-body ul,
+.pf-collab.pf-collab .note .markdown-body ol,
+.pf-collab.pf-collab .msg-text .markdown-body ul,
+.pf-collab.pf-collab .msg-text .markdown-body ol { margin: 6px 0 10px; padding-left: 20px; }
+.pf-collab.pf-collab .note .markdown-body li,
+.pf-collab.pf-collab .msg-text .markdown-body li { margin: 0; }
+.pf-collab.pf-collab .note .markdown-body li + li,
+.pf-collab.pf-collab .msg-text .markdown-body li + li { margin-top: 4px; }
+.pf-collab.pf-collab .note .markdown-body li::marker,
+.pf-collab.pf-collab .msg-text .markdown-body li::marker {
+  color: color-mix(in oklab, var(--accent) 55%, var(--ink-mut));
+}
+/* 嵌套只加 16px：窄栏里第二层再深就贴到右边界了。 */
+.pf-collab.pf-collab .note .markdown-body ul ul,
+.pf-collab.pf-collab .note .markdown-body ol ol,
+.pf-collab.pf-collab .note .markdown-body ul ol,
+.pf-collab.pf-collab .note .markdown-body ol ul,
+.pf-collab.pf-collab .msg-text .markdown-body ul ul,
+.pf-collab.pf-collab .msg-text .markdown-body ol ol,
+.pf-collab.pf-collab .msg-text .markdown-body ul ol,
+.pf-collab.pf-collab .msg-text .markdown-body ol ul { margin: 3px 0 4px; padding-left: 16px; }
+
+/* ③ 小标题当标签用：12.5px + 650 + 左竖条。正文里出现 ## 是为了断开话题，不是为了做字号
+   对比——流里已经有阶段条和卡片在抢注意力，标题再放大就成了第二套标题系统。 */
+.pf-collab.pf-collab .note .markdown-body h1,
+.pf-collab.pf-collab .note .markdown-body h2,
+.pf-collab.pf-collab .note .markdown-body h3,
+.pf-collab.pf-collab .note .markdown-body h4,
+.pf-collab.pf-collab .msg-text .markdown-body h1,
+.pf-collab.pf-collab .msg-text .markdown-body h2,
+.pf-collab.pf-collab .msg-text .markdown-body h3,
+.pf-collab.pf-collab .msg-text .markdown-body h4 {
+  font-size: 12.5px; font-weight: 650; line-height: 1.5;
+  letter-spacing: 0; color: var(--ink);
+  margin: 16px 0 5px; margin-left: -11px;
+  padding-left: 9px;
+  border-left: 2px solid color-mix(in oklab, var(--accent) 60%, transparent);
+}
+
+/* ④ 强调：加粗只加深到 --ink（与正文 --ink-2 拉开一档），再涂下半截 accent 荧光底。
+   整块底色会把长句变成色块；只涂下半个行高，扫读时抓得住词，行距不受影响。 */
+.pf-collab.pf-collab .note .markdown-body strong,
+.pf-collab.pf-collab .msg-text .markdown-body strong {
+  color: var(--ink); font-weight: 650;
+  background: linear-gradient(transparent 58%, color-mix(in oklab, var(--accent) 18%, transparent) 58%);
+}
+
+/* 行内代码做成 chip：截图里 `agent-host/rpc-manager.ts` 与普通文字完全同色，等于没标。 */
+.pf-collab.pf-collab .note .markdown-body code,
+.pf-collab.pf-collab .msg-text .markdown-body code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px; border-radius: 5px;
+  color: color-mix(in oklab, var(--accent) 78%, var(--ink));
+  background: color-mix(in oklab, var(--accent) 7%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 16%, transparent);
+}
+/* 代码块里的 code 必须卸掉 chip：否则每个括号、每个换行都描一圈边，整块代码碎成一片。 */
+.pf-collab.pf-collab .note .markdown-body pre code,
+.pf-collab.pf-collab .msg-text .markdown-body pre code {
+  padding: 0; border: 0; border-radius: 0;
+  background: none; color: inherit; font-size: inherit;
+}
+
+.pf-collab.pf-collab .note .markdown-body a,
+.pf-collab.pf-collab .msg-text .markdown-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.pf-collab.pf-collab .note .markdown-body blockquote,
+.pf-collab.pf-collab .msg-text .markdown-body blockquote {
+  margin: 9px 0; padding: 5px 12px;
+  border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: color-mix(in oklab, var(--accent) 5%, transparent);
+  color: var(--ink-2);
+}
+
+/* 表格：窄栏里放不下就自己横向滚，别把列压成一条竖缝。 */
+.pf-collab.pf-collab .note .markdown-body table,
+.pf-collab.pf-collab .msg-text .markdown-body table {
+  display: block; overflow-x: auto;
+  width: max-content; max-width: 100%;
+  font-size: 12.5px;
+}
+.pf-collab.pf-collab .note .markdown-body th,
+.pf-collab.pf-collab .msg-text .markdown-body th {
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
+  color: var(--ink); font-weight: 650;
+}
