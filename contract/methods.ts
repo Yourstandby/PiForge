@@ -440,6 +440,14 @@ export interface AgentHostMethods {
     params: { mode?: "off" | "observe" | "auto"; paused?: boolean };
     result: import("./domains/superagent.ts").SuperagentCardResult;
   };
+  /**
+   * 暂停/恢复。只挡派工、投递、回写与新 Eval；Source 继续记录事件，正在跑的 turn 不中断。
+   * 未启用时回 `{ enabled: false }`（不是错误）。
+   */
+  "superagent.pause": {
+    params: { paused: boolean };
+    result: { enabled: false } | { enabled: true; paused: boolean };
+  };
 
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
@@ -996,6 +1004,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "memory.stats",
   "models.refresh",
   "superagent.overview",
+  "superagent.pause",
   "watchdog.status",
   "watchdog.configure",
   "watchdog.task",

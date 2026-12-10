@@ -61,12 +61,15 @@ test("无障碍：region + label + 段用 labelledby + 可见焦点", () => {
   assert.match(component, /focus-visible:outline/);
 });
 
-test("路由只读：只导出 GET，且只转发 superagent.overview", () => {
+test("路由：GET 只读，POST 只转发 superagent.pause", () => {
   assert.match(route, /export async function GET/);
-  assert.doesNotMatch(route, /export async function POST/);
-  assert.match(route, /"superagent\.overview"/);
+  assert.match(route, /export async function POST/);
+  // 只允许这两个方法名，多一个就说明有人把写操作塞进来了
+  const called = [...route.matchAll(/\.call\("([a-z.]+)"/g)].map((match) => match[1]!).sort();
+  assert.deepEqual(called, ["superagent.overview", "superagent.pause"]);
   assert.doesNotMatch(route, /fetch\(/, "外部请求只能由 Host 发");
-  assert.match(route, /no-store/, "只读快照必须禁用缓存");
+  assert.doesNotMatch(route, /writeFile|restart|reload/, "不写配置、不重启");
+  assert.match(route, /no-store/, "快照必须禁用缓存");
 });
 
 test("契约与 Host 同形：字段名只在 contract 定义一次", () => {

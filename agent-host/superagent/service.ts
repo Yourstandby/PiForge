@@ -156,6 +156,12 @@ export function superagentOverview(): Overview | undefined {
   return running?.overview();
 }
 
+/** 暂停/恢复（RPC `superagent.pause`）。没启用时回 { enabled: false }，不做假动作。 */
+export function superagentSetPaused(paused: boolean): { enabled: false } | { enabled: true; paused: boolean } {
+  if (!running) return { enabled: false };
+  return { enabled: true, paused: running.setPaused(paused) };
+}
+
 /** 卡片模型（RPC `superagent.overview` 直接回它）。 */
 export function superagentCard(
   overview: Overview,

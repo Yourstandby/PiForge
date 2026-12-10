@@ -1,4 +1,5 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
+// POST /api/superagent 只转发 superagent.pause：不写配置、不重启 Host。
 import { getRequestId } from "../../../lib/api-error.ts";
 import { getAgentHostClient } from "../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../lib/agent-host-http.ts";
@@ -26,5 +27,30 @@ export async function GET(req: Request) {
     });
   } catch (error) {
     return jsonAgentHostError(req, error, { route: "/api/superagent", method: "GET" });
+  }
+}
+
+/**
+ * POST /api/superagent — 暂停/恢复。
+ *
+ * 只转发一条 `superagent.pause`：Host 负责只翻开关（Source 继续记事件、在跑的 turn 不中断）。
+ * 不写配置文件、不重启 Host，所以不存在「暂停导致丢事件」的路径。
+ */
+export async function POST(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const body = (await req.json().catch(() => null)) as { paused?: unknown } | null;
+    if (typeof body?.paused !== "boolean") {
+      return NextResponse.json(
+        { error: "paused must be a boolean", code: "E_INVALID_PARAMS" },
+        { status: 400, headers: { "x-request-id": requestId, "cache-control": "no-store" } },
+      );
+    }
+    const state = await getAgentHostClient().call("superagent.pause", { paused: body.paused });
+    return NextResponse.json(state, {
+      headers: { "x-request-id": requestId, "cache-control": "no-store" },
+    });
+  } catch (error) {
+    return jsonAgentHostError(req, error, { route: "/api/superagent", method: "POST" });
   }
 }

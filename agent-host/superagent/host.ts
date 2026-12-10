@@ -84,7 +84,8 @@ export function createSuperagentHost(config: SuperagentHostConfig): SuperagentHo
   const runtime = new SuperagentRuntime({
     stateDir: config.stateDir,
     ...(config.execRoot ? { root: config.execRoot } : {}),
-    policy: () => createPolicy(policyRules, scope),
+    // paused 每次现读：暂停开关是运行期状态，不能焊进规则对象里。
+    policy: () => createPolicy({ ...policyRules, paused: holder.runtime?.isPaused() ?? false }, scope),
     scope,
     // 研判器要在 runtime 之后建（它回调 engine），但 Engine 构造时就要 assessor：
     // 用一个转发壳，真正的方法在下面赋上。

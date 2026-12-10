@@ -20,6 +20,11 @@ export interface PassesOptions {
   autoStart?: boolean;
   /** 每轮 drain 之前先做的事：拉 Source、把 Trigger 送进域。失败要自己吞掉并记健康项。 */
   onTick?: () => Promise<void>;
+  /**
+   * 是否暂停（docs/003「Pause processing」）：暂停时**仍然拉 Source、仍然记 Trigger**，
+   * 但不再派工、不投递、不回写、不推进 Eval。这样恢复后不会丢事件，也不会把活干一半。
+   */
+  paused?: () => boolean;
 }
 
 export class Passes {
@@ -61,6 +66,7 @@ export class Passes {
         this.fail(error);
       }
     }
+    if (this.options.paused?.()) return; // 暂停：事件已记下，其余一律不动
     await this.effects.drain();
     try {
       this.engine.evaluateDue();

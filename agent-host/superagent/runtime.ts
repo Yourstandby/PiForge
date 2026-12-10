@@ -67,6 +67,8 @@ export class SuperagentRuntime {
   readonly passes: Passes;
   readonly outbox: Outbox;
   private maintenance: ReturnType<typeof setInterval> | undefined;
+  /** 暂停只挡住派工/Eval/投递/回写；Source 继续记录事件（docs/003）。 */
+  private pausedFlag = false;
   private readonly options: SuperagentRuntimeOptions;
   private started = false;
 
@@ -101,6 +103,7 @@ export class SuperagentRuntime {
     // handler 注册没有副作用，构造时就接上：这样哪怕有人忘了 start，tick 也能派工。
     this.executor.connect();
     this.passes = new Passes(this.engine, this.effects, {
+      paused: () => this.pausedFlag,
       onTick: options.sources?.length ? () => this.pollSources(options.sources!) : undefined,
       intervalMs: options.intervalMs,
       onError: (error) => options.log?.(`pass 失败: ${String(error)}`),
@@ -137,6 +140,17 @@ export class SuperagentRuntime {
         this.options.log?.(`Source 拉取失败: ${String(error)}`);
       }
     }
+  }
+
+  /** 当前是否暂停。 */
+  isPaused(): boolean {
+    return this.pausedFlag;
+  }
+
+  /** 暂停/恢复。不中断正在跑的 turn（与上游一致）；返回设置后的值。 */
+  setPaused(paused: boolean): boolean {
+    this.pausedFlag = paused;
+    return this.pausedFlag;
   }
 
   /** 面板数据：人等什么、在干什么、本来会接什么、哪句话没发出去。 */
