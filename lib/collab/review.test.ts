@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "../../contract/domains/board.ts";
-import { isReviewed, outOfScopeChanges, reviewFindings, reviewers } from "./review.ts";
+import { auditDelivery, isReviewed, outOfScopeChanges, reviewFindings, reviewers } from "./review.ts";
 
 const coder = { id: "coder", name: "Coder", role: "subagent" as const };
 
@@ -60,3 +60,54 @@ test("范围未知不等于越界", () => {
   assert.deepEqual(outOfScopeChanges(["lib/x.ts"], undefined), []);
   assert.deepEqual(outOfScopeChanges(["lib/x.ts"], []), []);
 });
+
+test("核对一次交付：越界优先于缺证据，且没有声明时不判越界", () => {
+  /*
+   * QA 的活的判据。两个来源合成一句结论：
+   *  - 黑板上的证据（commit / verify）说「做过并且验过」；
+   *  - 声明范围 vs 实际改动说「改的是不是他该改的」。
+   * 越界比缺证据更严重：它动到了别人声明的地方（多席位共用一个 checkout 时最贵的事故）。
+   */
+  const delivered = (refs: string[]) => ({ refs });
+
+  /* 证据齐、范围也齐 → 没问题。 */
+  assert.equal(
+    auditDelivery({
+      entry: delivered(["commit:abc1234", "verify:0:pnpm test"]),
+      declared: ["lib/collab/review.ts"],
+      changed: ["./lib/collab/review.ts"],
+    }).verdict,
+    "",
+  );
+
+  /* 越界：实际改了声明之外的 2 个文件，结论点名它们（绝对路径归一化后比较）。 */
+  const over = auditDelivery({
+    entry: delivered(["commit:abc1234", "verify:0:pnpm test"]),
+    declared: ["lib/collab/review.ts"],
+    changed: ["lib/collab/review.ts", "lib/collab/model.ts", "components/collab/CollabBoard.tsx"],
+  });
+  assert.deepEqual(over.outOfScope, ["lib/collab/model.ts", "components/collab/CollabBoard.tsx"]);
+  assert.match(over.verdict, /^越界 2 个文件：lib\/collab\/model\.ts, components/);
+
+  /* 没证据：结论说缺校验证据，而不是空（空 = 可以放行）。 */
+  assert.equal(
+    auditDelivery({ entry: delivered(["commit:abc1234"]), declared: ["a.ts"], changed: ["a.ts"] }).verdict,
+    "缺校验证据",
+  );
+
+  /* 没声明范围 = 未知，不是越界：只写了一句话的派活不该全部变红。 */
+  const unknown = auditDelivery({
+    entry: delivered(["commit:abc1234", "verify:0:pnpm test"]),
+    changed: ["lib/collab/model.ts"],
+  });
+  assert.deepEqual(unknown.outOfScope, []);
+  assert.equal(unknown.declared, undefined);
+  assert.equal(unknown.verdict, "");
+
+  /* 拿不到实际改动（没跑 git show）：不判越界，但仍能判证据。 */
+  assert.deepEqual(
+    auditDelivery({ entry: delivered(["commit:abc1234"]), declared: ["a.ts"] }).outOfScope,
+    [],
+  );
+});
+
