@@ -49,6 +49,26 @@ import {
   seatMissText,
 } from "@/lib/collab/seat-spawn";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
+import { decisionKeyRef, resolveDecisions } from "@/lib/collab/decision-key";
+import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
+import { useCollabHealth } from "@/hooks/useCollabHealth";
+import { ReadOnlyBanner, readOnlyReason } from "./ReadOnlyBanner";
+
+/**
+ * 回答提问时自动带上的 `resolve:<key>`。
+ *
+ * 取**最近一条还开着、且带 key** 的决策 —— 那就是人正在答的那个。没有 key 的提问
+ * 不需要它（人回话本来就会关掉最近一条）；而带 key 的提问如果没人点名，就会一直挂着，
+ * 面板上「N 个待回答」永远不减少。
+ */
+function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): string[] {
+  const { open } = resolveDecisions(board);
+  for (let at = open.length - 1; at >= 0; at -= 1) {
+    const key = open[at]?.key;
+    if (key) return [decisionKeyRef(key)];
+  }
+  return [];
+}
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
@@ -216,6 +236,22 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   const { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm } = useCollabWorkspace(sessionId, !live);
+  /**
+   * 工作区健康（锁 / 心跳 / worker 状态行）。
+   *
+   * 20 秒拉一次，与推送通道无关：锁是低频事实，心跳本来每 12 秒才动。它决定的是
+   * 「派活和合并能不能点」—— 后端早就会拒，但拒绝只表现为一次静默失败。
+   */
+  const { health, setGuard } = useCollabHealth(cwd ?? null);
+  /**
+   * 已被点名关闭的决策 key → 关它的 seq。
+   *
+   * 用后端的 resolveDecisions，不在这里另写一套扫法：`resolve:<key>` 的语义
+   * （谁关的、人回话算不算关、模型答非所问算不算）都收在那一个函数里，面板只负责显示。
+   */
+  const closedDecisionKeys = Object.fromEntries(
+    resolveDecisions(board).resolvedKeys.map((row) => [row.key, row.seq]),
+  );
   /**
    * 底栏那一行的计量：与单 Agent 的 UsageStrip 同源（lib/collab/session-meters）。
    * 上游额度按会话当前 provider 查 —— provider 来自一次 get_state，拿不到就不查。
@@ -757,8 +793,13 @@ function SurfaceLive({
     kind: BoardKind,
     attachments?: readonly BoardAttachment[],
     mentions?: readonly { id: string; name: string }[],
+    /** 派活策略：成对给才发（半声明会被 Host 拒，且人看不出原因）。 */
+    policy?: { deliveryMode?: TaskDeliveryMode; mergeAuthority?: MergeAuthority },
   ) => {
-    const refs = mentions ? mentionRefs(mentions) : undefined;
+    /* 人回答一条带 key 的提问 = 点名关闭它。模型写的 answer 不走这条路，所以它不会被
+       顺手关掉一个带 key 的决策（那等于假通过），只有人的回答算权威。 */
+    const baseRefs = (mentions ? mentionRefs(mentions) : null) ?? [];
+    const refs = [...baseRefs, ...(kind === "answer" ? decisionAnswerRefs(board) : [])];
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -776,7 +817,13 @@ function SurfaceLive({
        * 于是每一轮都被判成「只答一句」，面板里连着几轮只有散文、一个席位都没动。
        * 发送本身就是最强的 act 信号：人写完按了回车，不是来问一句的。
        */
-      return post(text, kind, refs, { dispatch: true, attachments, cwd, intent: "act" });
+      return post(text, kind, refs.length > 0 ? refs : undefined, {
+        dispatch: true,
+        attachments,
+        cwd,
+        intent: "act",
+        ...(policy ?? {}),
+      });
     })()
       /**
        * 拿不到 seq 就**别动**锚点，绝不要写 null。
@@ -853,6 +900,45 @@ function SurfaceLive({
     void post(text, kind, refs).catch((cause: unknown) => {
       setPostError(cause instanceof Error ? cause.message : String(cause));
     });
+  };
+
+  /**
+   * 控制面：打断 / 重开。
+   *
+   * 重开**不是**发一条文本让 worker「重启自己」—— Host 对这类数据面文本返回 ok:false，
+   * 会话里只会多一句没人执行的话。这里走会话重建：先停掉旧会话，按同一个名字新开一个，
+   * 新会话的第一句话是「先读黑板最新派活」—— 上下文由黑板恢复，不靠旧会话的记忆。
+   */
+  const controlSeat = async (agentId: string, action: "interrupt" | "restart") => {
+    try {
+    const reason = readOnlyReason(health);
+    if (reason) throw new Error(reason);
+    const name = view.byId[agentId]?.name ?? agentId;
+    if (action === "interrupt") {
+      const ok = await abortSession(agentId).catch(() => false);
+      if (!ok) throw new Error("打断失败：这个会话没在跑，或 Host 不认这个 id");
+      record("打断 " + name, "note");
+      return;
+    }
+    await abortSession(agentId).catch(() => false);
+    if (!cwd) throw new Error("重开需要工作区路径（cwd 还没就绪）");
+    const response = await fetch("/api/herdr", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "spawn",
+        name,
+        task: "接续上一轮：「" + name + "」的会话被重开，先读黑板最新派活与 worker 状态行再继续。",
+        cwd,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
+    record("重开 " + name, "note");
+    } catch (cause) {
+      /* 控制失败必须留痕：点了不吭声，人只会再点一次，而每一次重开都是一个新进程。 */
+      record("控制失败：" + (cause instanceof Error ? cause.message : String(cause)), "note");
+    }
   };
 
   /**
@@ -1134,9 +1220,16 @@ function SurfaceLive({
           </span>
         </header>
 
+        {/* 只读横幅紧贴顶栏：它解释的是「下面那些按钮为什么点不动」，必须在按钮之前读到。 */}
+        <ReadOnlyBanner health={health} now={now} />
+
         <div className="split">
           <TaskThread
             cwd={cwd}
+            /* 只读时把「派活」置灰并给出原因：后端本来就拒，缺的是这句解释。 */
+            readOnly={Boolean(health?.readOnly)}
+            readOnlyReason={readOnlyReason(health)}
+            closedDecisionKeys={closedDecisionKeys}
             sessionId={sessionId}
             memoryKey={memoryKey}
             groups={view.groups}
@@ -1225,6 +1318,10 @@ function SurfaceLive({
             gateWaitNote={gateWait}
             onGateRelease={gateRelease}
             gateReleased={view.gateReleased}
+            crew={health?.crew ?? {}}
+            readOnly={Boolean(health?.readOnly)}
+            readOnlyReason={readOnlyReason(health)}
+            onControlSeat={controlSeat}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
@@ -1304,6 +1401,8 @@ function SurfaceLive({
         {capsOpen && (
           <CapabilityPanel
             cwd={cwd}
+            health={health}
+            onToggleGuard={setGuard}
             onClose={() => setCapsOpen(false)}
             /* 模式放在这里：面板回答「这个项目能做什么」，工具集正是同一类问题。 */
             footerSlot={

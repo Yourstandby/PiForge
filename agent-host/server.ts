@@ -27,6 +27,7 @@ import { hostPhase } from "./host-phases.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
+import { collectSessionHealth, type SessionHealth } from "../lib/collab/session-health.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { readLoopStatus } from "./loop-status.ts";
 import type { HostHealth } from "../contract/methods.ts";
@@ -2320,6 +2321,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }
         try {
           const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+          /**
+           * 交付策略的两个参数：缺省不传 = 没显式声明（Host 会按 canonical + human 走，
+           * 并在任务文本里标「未显式声明」）。只传一个会在 board-dispatch 里被拒 ——
+           * 半声明比不声明更危险，所以这里原样透传，不做补全。
+           */
           const entry = board.post({
             author: {
               id: "user:local",
@@ -2341,9 +2347,15 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
            * 这条记录同样要真的拉起子 Agent，否则右栏只有一张"正在派活"的卡。
            */
-          void dispatchSeatAgents({ sessionId, entry, cwd: sessionCwdOf(sessionId) ?? null }).catch(
-            () => undefined,
-          );
+          const deliveryMode = readString(params, "deliveryMode");
+          const mergeAuthority = readString(params, "mergeAuthority");
+          void dispatchSeatAgents({
+            sessionId,
+            entry,
+            cwd: sessionCwdOf(sessionId) ?? null,
+            ...(deliveryMode ? { deliveryMode } : {}),
+            ...(mergeAuthority ? { mergeAuthority } : {}),
+          }).catch(() => undefined);
           result(state, frame.id, { entry, head: board.head });
         } catch (error) {
           fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
@@ -2520,6 +2532,49 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         void stopHerdrAgent(id)
           .then((ok) => result(state, frame.id, { ok }))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      /**
+       * 工作区健康：会话锁 / 只读态 / 心跳 / 守卫开关 / worker 状态行。
+       *
+       * 判据必须在这里算：锁的持有者通常就是**本进程**（开会话时抢的锁），
+       * 让渲染进程拿自己的 pid 去比会天天误报「只读」。process.pid 只有在 Host 里才对。
+       */
+      case "session.health": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        void authorizePath(cwd, "read")
+          .then((authorized: string) => {
+            const health: SessionHealth = collectSessionHealth({ cwd: authorized, pid: process.pid });
+            result(state, frame.id, health);
+          })
+          .catch((error: unknown) => {
+            if (error instanceof AccessDeniedError) {
+              fail(state, frame.id, "ACCESS_DENIED", error.message);
+              return;
+            }
+            fail(state, frame.id, "INTERNAL", errorText(error));
+          });
+        return;
+      }
+      /**
+       * 收尾守卫总开关。守卫读的是**本进程**的 PIFORGE_TURNEND_GUARD，
+       * 所以开关必须落在本进程；渲染层改自己的 env 只会显示成功而什么都不改。
+       */
+      case "guard.flag": {
+        if (typeof params.enabled !== "boolean") {
+          fail(state, frame.id, "E_INVALID_PARAMS", "enabled must be a boolean");
+          return;
+        }
+        if (params.enabled) {
+          delete process.env.PIFORGE_TURNEND_GUARD;
+        } else {
+          process.env.PIFORGE_TURNEND_GUARD = "0";
+        }
+        result(state, frame.id, { enabled: process.env.PIFORGE_TURNEND_GUARD !== "0" });
         return;
       }
       case "env.probe": {

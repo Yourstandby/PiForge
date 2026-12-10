@@ -33,6 +33,7 @@ import {
   type DispatchMode,
 } from "@/lib/collab/dispatch";
 import type { DispatchIntent } from "@/lib/collab/dispatch-hints";
+import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -90,6 +91,12 @@ export interface CollabWorkspaceData {
       cwd?: string | null;
       /** 显式意图：回车提交 = act；只想要一句话结论时传 ask。缺省由 resolveIntent 判。 */
       intent?: DispatchIntent;
+      /**
+       * 交付策略：两个**必须成对**给。只给一个时后端会拒（半声明比不声明更危险），
+       * 所以调用方自己先挡（见 DispatchConfirmBar.policyPayload），这里只负责原样透传。
+       */
+      deliveryMode?: TaskDeliveryMode;
+      mergeAuthority?: MergeAuthority;
     },
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
@@ -413,6 +420,8 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
         attachments?: readonly BoardAttachment[] | undefined;
         cwd?: string | null;
         intent?: DispatchIntent;
+        deliveryMode?: TaskDeliveryMode;
+        mergeAuthority?: MergeAuthority;
       },
     ) => {
       /**
@@ -439,6 +448,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
           ...(refs ? { refs } : {}),
           ...(options?.attachments && options.attachments.length > 0
             ? { attachments: options.attachments }
+            : {}),
+          /* 成对才发：半声明会被 Host 拒，而一次被拒的派活人看不出原因。 */
+          ...(options?.deliveryMode && options?.mergeAuthority
+            ? { deliveryMode: options.deliveryMode, mergeAuthority: options.mergeAuthority }
             : {}),
         }),
       });

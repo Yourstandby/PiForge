@@ -4,6 +4,7 @@
  * Naming: `<domain>.<verb>`, lower-case, dot separated. Parameters and
  * results are always objects so additive fields stay backwards compatible.
  */
+import type { SessionHealth } from "../lib/collab/session-health.ts";
 import type {
   AgentCommandDto,
   AgentLiveState,
@@ -495,6 +496,23 @@ export interface AgentHostMethods {
     result: InterventionResult;
   };
 
+  // ---- workspace health / guard switches ----
+  /**
+   * 工作区健康：会话锁 / 只读态 / 心跳 / 收尾守卫开关 / worker 状态行。
+   *
+   * 为什么由 Host 算而不是渲染层算：锁的持有者通常就是 **Host 进程**（开会话时抢的锁），
+   * 拿别人的 pid 去比会天天误报只读。
+   */
+  "session.health": {
+    params: { cwd: string };
+    result: SessionHealth;
+  };
+  /** 收尾守卫总开关：守卫读的是 Host 进程的 PIFORGE_TURNEND_GUARD，开关就必须落在 Host。 */
+  "guard.flag": {
+    params: { enabled: boolean };
+    result: { enabled: boolean };
+  };
+
   // ---- development environment probes ----
   "env.probe": {
     params: { refresh?: boolean };
@@ -900,6 +918,8 @@ export const IMPLEMENTED_HOST_METHODS = [
   "subagents.spawn",
   "subagents.reclaim",
   "subagents.resident",
+  "session.health",
+  "guard.flag",
   "env.probe",
   "toolOutput.read",
   "sessions.getBranches",

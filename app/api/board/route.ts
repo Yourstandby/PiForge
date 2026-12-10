@@ -58,6 +58,13 @@ export async function POST(req: Request) {
       attachments?: unknown;
       /** [{seat, task, files?}]：派活明细。形状与长度由 Host 侧契约校验，这里只挡类型。 */
       assign?: unknown;
+      /**
+       * 交付策略：canonical / direct-pr / local-only × human / agent。
+       * **必须成对给**，缺一个 Host 会拒 —— 半声明比不声明更危险
+       * （人以为自己定过合并权限）。缺省两个都不传才算「未显式声明」。
+       */
+      deliveryMode?: unknown;
+      mergeAuthority?: unknown;
     };
     const sessionId = body?.sessionId?.trim();
     const text = body?.text?.trim();
@@ -70,6 +77,12 @@ export async function POST(req: Request) {
       ...(Array.isArray(body.refs) ? { refs: body.refs } : {}),
       ...(Array.isArray(body.attachments) ? { attachments: body.attachments } : {}),
       ...(Array.isArray(body.assign) ? { assign: body.assign } : {}),
+      ...(typeof body.deliveryMode === "string" && body.deliveryMode.trim()
+        ? { deliveryMode: body.deliveryMode.trim() }
+        : {}),
+      ...(typeof body.mergeAuthority === "string" && body.mergeAuthority.trim()
+        ? { mergeAuthority: body.mergeAuthority.trim() }
+        : {}),
       ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
     });
     return NextResponse.json(posted, { headers: { "x-request-id": requestId } });

@@ -1,5 +1,8 @@
 "use client";
 
+import { DispatchConfirmBar, EMPTY_POLICY, policyPayload, type DispatchPolicyDraft } from "./DispatchConfirmBar";
+import { DecisionKeyBadge } from "./DecisionKeyBadge";
+
 /**
  * 任务分配 / 汇报面板（设计稿左栏 .chat）。
  *
@@ -154,6 +157,56 @@ function attachTokenLabel(file: BoardAttachment): string | null {
   return formatTokenCount(estimateImageTokens(file.width, file.height)) + " · " + file.width + "×" + file.height;
 }
 
+/**
+ * 一张缩略图 = 一条按钮。抽出来只为一件事：**接住 404**。
+ *
+ * 附件是磁盘上的真文件，会被移走、改名、或者换机器后路径失效；`<img>` 加载失败时
+ * 浏览器只会画一个破图图标 + 截断的 alt（`.pi/attachments/mxe7rurc-image.webp`
+ * 第 3 条消息里那个孤零零的框）。人无法区分「文件没了」「还没加载完」「路径不对」，
+ * 只能靠猜 —— 而这三件事的处理方式完全不同。
+ *
+ * 降级态用 dashed 边框 + 文件名替身：仍然可点（点开由查看器给出明确报错），
+ * 但不再伪装成一张图。token 角标在破图时没有意义，一并撤掉。
+ */
+function RecordAttachThumb({
+  href,
+  name,
+  meter,
+  label,
+  onOpen,
+}: {
+  href: string;
+  name: string;
+  meter?: string | null;
+  label: string;
+  onOpen: () => void;
+}) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <button
+      type="button"
+      className={broken ? "record-attach-thumb is-broken" : "record-attach-thumb"}
+      onClick={onOpen}
+      title={meter ? name + " · " + meter : name}
+      aria-label={broken ? label + " · " + name : label}
+    >
+      {broken ? (
+        <>
+          <span className="record-attach-broken" aria-hidden>
+            ▧
+          </span>
+          <span className="record-attach-name">{name}</span>
+        </>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img src={href} alt={name} loading="lazy" onError={() => setBroken(true)} />
+      )}
+      {/* 缩略图只是原图的裁切，真正进 prompt 的尺寸与 token 落在这里。 */}
+      {!broken && meter ? <span className="attachment-meter">{meter}</span> : null}
+    </button>
+  );
+}
+
 function RecordAttachments({
   item,
   cwd,
@@ -175,24 +228,19 @@ function RecordAttachments({
         /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
         const href = attachmentHref(cwd, file.path);
         return file.kind === "image" ? (
-          <button
+          <RecordAttachThumb
             key={file.path}
-            type="button"
-            className="record-attach-thumb"
-            onClick={() =>
+            href={href}
+            name={file.name}
+            meter={attachTokenLabel(file)}
+            label={t("collab.composer.previewAttachment")}
+            onOpen={() =>
               onPreviewImages?.(
                 images.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
                 images.findIndex((row) => row.path === file.path),
               )
             }
-            title={attachTokenLabel(file) ? file.name + " · " + attachTokenLabel(file) : file.name}
-            aria-label={t("collab.composer.previewAttachment")}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={href} alt={file.name} loading="lazy" />
-            {/* 缩略图只是原图的裁切，真正进 prompt 的尺寸与 token 落在这里。 */}
-            {attachTokenLabel(file) ? <span className="attachment-meter">{attachTokenLabel(file)}</span> : null}
-          </button>
+          />
         ) : (
           <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
             ▤ {file.name}
@@ -592,6 +640,9 @@ export function TaskThread({
   tasks,
   queued,
   onStopAgent,
+  readOnly = false,
+  readOnlyReason,
+  closedDecisionKeys,
 }: {
   groups: readonly StreamGroup[];
   /**
@@ -625,6 +676,8 @@ export function TaskThread({
     kind: BoardKind,
     attachments?: readonly BoardAttachment[],
     mentions?: readonly AgentMention[],
+    /** 交付策略：两个成对才带（见 DispatchConfirmBar.policyPayload）。 */
+    policy?: ReturnType<typeof policyPayload>,
   ) => void;
   /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
   onWarm?: () => void;
@@ -669,6 +722,11 @@ export function TaskThread({
   queued?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
+  /** 工作区锁在别人手里：派活按钮置灰，并把原因挂在 title 上。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
+  /** 已被点名关闭的决策 key → 关闭它的 seq（见 lib/collab/decision-key.ts 的 resolvedKeys）。 */
+  closedDecisionKeys?: Record<string, number> | undefined;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
   /* busy = 派发中（琥珀呼吸点），见 TriageBar 的 noticeTone。 */
@@ -700,6 +758,13 @@ export function TaskThread({
    */
   const [rememberedUi, rememberUi] = useCollabUi(memoryKey ?? sessionId ?? null);
   const [text, setText] = useState(rememberedUi.draft);
+  /**
+   * 派活策略：默认空 = 未显式声明。
+   *
+   * 不预先填 canonical + human：填了就等于替人做了那个决定，而这条需求要解决的
+   * 恰恰是「默认被静默套用」。空着时界面上写「未显式声明，按默认」，人才知道发生了什么。
+   */
+  const [policy, setPolicy] = useState<DispatchPolicyDraft>(EMPTY_POLICY);
   const [kind, setKind] = useState<BoardKind>((rememberedUi.kind as BoardKind) || "note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
@@ -1121,9 +1186,14 @@ export function TaskThread({
     return () => cancelAnimationFrame(raf);
   }, [rows, followIfStuck]);
 
-  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。 */
+  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。
+     但平滑滚动在「减少动态效果」下要换成瞬时跳转：跨半屏的位移动画对前庭敏感的人是硬伤害，
+     而这里本来也没有「动了更好读」的收益 —— 目标就是那一条。 */
   const focusLatest = () => {
-    scrollToBottom(true);
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    scrollToBottom(!reduceMotion);
   };
 
   /**
@@ -1157,7 +1227,7 @@ export function TaskThread({
      */
     const live = aliveMentions(value, mentions);
     if (pending.length === 0) {
-      onPost(value, kind, undefined, live);
+      onPost(value, kind, undefined, live, policyPayload(policy));
       setText("");
       /* 提及跟着正文一起清：留着的话，下一条没 @ 的消息会继续带着上一条的收件人。 */
       setMentions([]);
@@ -1177,7 +1247,7 @@ export function TaskThread({
           setAttachError(describeAttachFailures(failures));
           if (saved.length === 0) return;
         }
-        onPost(value, kind, saved.length > 0 ? saved : undefined, live);
+        onPost(value, kind, saved.length > 0 ? saved : undefined, live, policyPayload(policy));
         /* 清什么、留什么由 postReset 决定：附件没全写进去时正文与提及都得留着。 */
         const reset = postReset({ saved: saved.map((row) => row.path), failures });
         setAttachments((current) =>
@@ -1366,6 +1436,8 @@ export function TaskThread({
                       )}
                     </span>
                   ) : null}
+                  {/* key 徽标跟着这一条走：它属于提问本身，不属于顶栏。 */}
+                  <DecisionKeyBadge item={item} closedKeys={closedDecisionKeys} />
                   <time className="msg-time">{clock(at)}</time>
                 </header>
                 <div className="msg-blocks">
@@ -1746,6 +1818,15 @@ export function TaskThread({
               onClose={() => setViewer(null)}
             />
           )}
+          {/* 派活策略 + 任务书审计：两件事都发生在「按下发送之前」，所以贴着输入框上方。 */}
+          <DispatchConfirmBar
+            draft={policy}
+            onChange={setPolicy}
+            brief={text}
+            onRewrite={(next) => setText(next)}
+            readOnly={readOnly}
+            disabled={posting || committing}
+          />
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
               {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
@@ -1791,7 +1872,14 @@ export function TaskThread({
               type="submit"
               className="btn-send"
               data-busy={activeAgents && activeAgents.length > 0 ? "true" : "false"}
-              disabled={posting || attaching || committing || (text.trim().length === 0 && attachments.length === 0)}
+              title={readOnly ? readOnlyReason : undefined}
+              disabled={
+                readOnly ||
+                posting ||
+                attaching ||
+                committing ||
+                (text.trim().length === 0 && attachments.length === 0)
+              }
             >
               {posting
                 ? t("collab.composer.sending")

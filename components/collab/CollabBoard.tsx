@@ -30,6 +30,8 @@ import {
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
 import { AgentAvatar } from "./AgentAvatar";
+import { CrewStateBadge } from "./CrewStateBadge";
+import type { CrewStateView } from "@/hooks/useCollabHealth";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
   working: "collab.status.working",
@@ -75,6 +77,12 @@ type NodeCardProps = {
   denied?: { reason: string | null; detail: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
+  /** worker 自己写的状态行归并结果：与面板推断的 status 并排显示，不互相覆盖。 */
+  crew?: CrewStateView | null;
+  /** 控制面：打断 / 重开（重开 = 新建会话，不是让它自己重启）。 */
+  onControl?: (agentId: string, action: "interrupt" | "restart") => void;
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
 };
 
 /**
@@ -104,6 +112,10 @@ const NodeCard = memo(function NodeCard({
   animated = false,
   fresh = false,
   denied = null,
+  crew = null,
+  onControl,
+  readOnly = false,
+  readOnlyReason,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -168,7 +180,7 @@ const NodeCard = memo(function NodeCard({
   const capGated = capStates.some((state) => state === "gated");
   const capTally = skillsOn || mcpOn ? "S" + skillsOn + " M" + mcpOn : "";
   const hop = isDir
-    ? "fan-out · " + agent.children.length + " tracks" +
+    ? t("collab.board.fanout", { count: String(agent.children.length) }) +
       (parallel > 1 ? " · " + t("collab.parallel", { n: String(parallel) }) : "")
     : next
       ? "→ " + next.name + " · " + (next.label ?? "handoff")
@@ -257,6 +269,46 @@ const NodeCard = memo(function NodeCard({
       <span className="node-text">
         <span className="node-line">
           <span className="node-name">{agent.name}</span>
+          {/* 状态紧贴名字：原来它孤零零挂在卡右端 56px 的 meta 列里，离头像 300px 远，
+              眼睛要在卡的两头来回跳才拼出「这是谁 + 他在干嘛」。颜色仍来自 STATUS_COLOR，
+              形状差异由 CSS 按 data-status 给（色盲不只靠色相）。 */}
+          <span className="node-status" data-status={agent.status} style={{ color: STATUS_COLOR[agent.status] }}>
+            {t(STATUS_KEY[agent.status])}
+          </span>
+          {/* 状态行是 worker 的**声明**，上面那个 status 是面板的**推断**。两者不一致
+              本身就是信息（它说 blocked，面板还在转圈 = 推断过期了），所以并排显示。 */}
+          <CrewStateBadge crew={crew} onJump={() => onSelect(agent.id)} />
+          {/* 控制面：有 API 没有操作者等于没有。两个动作结果不同（打断留会话、重开换会话），
+              所以是两枚按钮而不是一个「重新开始」。重开走会话重建，不由 worker 自己重启 ——
+              发一条文本让它「重启自己」Host 会返回 ok:false，会话里只多一句没人执行的话。 */}
+          {onControl ? (
+            <span className="node-controls inline-flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyReason : "打断这一轮（会话保留，可继续说话）"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onControl(agent.id, "interrupt");
+                }}
+                className="rounded-[5px] border border-[#E1E6EE] px-1 text-[10px] leading-4 text-[#4B5563] hover:bg-[#F2F3F6] disabled:opacity-40"
+              >
+                打断
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyReason : "重开 = 新建会话并让它从黑板恢复上下文，不是让它自己重启"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onControl(agent.id, "restart");
+                }}
+                className="rounded-[5px] border border-[#E1E6EE] px-1 text-[10px] leading-4 text-[#4B5563] hover:bg-[#F2F3F6] disabled:opacity-40"
+              >
+                重开
+              </button>
+            </span>
+          ) : null}
           {agent.placeholder && <span className="node-chip">{t("collab.seat.default")}</span>}
           {/* 常驻 / 临时一眼分得清：常驻跑完还在，临时跑完即终态。 */}
           {agentKindOf(agent) === "resident" && (
@@ -342,13 +394,13 @@ const NodeCard = memo(function NodeCard({
             </span>
           </>
         ) : null}
-        <span className="node-status" style={{ color: STATUS_COLOR[agent.status] }}>
-          {t(STATUS_KEY[agent.status])}
-        </span>
       </span>
-      {hop && (
+      {/* 第三行是一条「路径 + 时长」行：原来 .hop 独占一格且时距 2px，它和下面的
+          清单之间没有分隔，读起来像卡片溢出的残行。现在由 CSS 给它一条细分隔线。 */}
+      {(hop || time) && (
         <span className="hop">
           {hop}
+          {hop && time ? <span className="hop-sep" aria-hidden="true">·</span> : null}
           {time ? <span className="hop-time">{time}</span> : null}
         </span>
       )}
@@ -447,6 +499,8 @@ function GateCard({
   targets = {},
   onPick,
   waitNote,
+  readOnly = false,
+  readOnlyReason,
 }: {
   gate: CollabGate;
   /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
@@ -458,6 +512,9 @@ function GateCard({
   onPick?: (agentId: string) => void;
   /** 只剩 idle 时点「解除阻塞」的结果说明：那一条没有可发的指令，只解释为什么不发。 */
   waitNote?: string | null;
+  /** 只读（工作区锁在别人手里）：放行是落地动作，先置灰并给出原因。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
@@ -521,6 +578,14 @@ function GateCard({
              */
             const missing = condition.pass ? "" : (conditionHints[condition.id] ?? "");
             const label = t(CONDITION_KEY[condition.id]);
+            /**
+             * 分母为 0 的「0/0」既不是 0% 也不是 100%，读起来只像故障。
+             * 没有可统计的项时印一个破折号，并说明它为什么是空的；
+             * 「0/1」保留原样 —— 那是「1 条里 0 条过」，语义是准的。
+             */
+            const total = Number(condition.value.split("/")[1]);
+            const valueText = total === 0 ? "—" : condition.value;
+            const valueTitle = total === 0 ? "本轮没有可统计的项" : undefined;
             return (
               <button
                 type="button"
@@ -536,7 +601,9 @@ function GateCard({
                 <i className="gate-cond-dot" aria-hidden="true" />
                 <span className="gate-cond-label">{label}</span>
                 {missing ? <span className="gate-cond-next">{missing}</span> : null}
-                <span className="gate-cond-val">{condition.value}</span>
+                <span className="gate-cond-val" title={valueTitle}>
+                  {valueText}
+                </span>
               </button>
             );
           })}
@@ -551,7 +618,13 @@ function GateCard({
                 {t("collab.gate.unblock")}
               </button>
             ) : (
-              <button type="button" className="gate-go" onClick={onRelease} disabled={Boolean(released)}>
+              <button
+                type="button"
+                className="gate-go"
+                onClick={onRelease}
+                disabled={Boolean(released) || readOnly}
+                title={readOnly ? readOnlyReason : undefined}
+              >
                 {t("collab.gate.release")}
               </button>
             )}
@@ -633,6 +706,10 @@ export function CollabBoard({
   onDecide,
   awaiting = null,
   denied = null,
+  crew = {},
+  readOnly = false,
+  readOnlyReason,
+  onControlSeat,
 }: {
   view: CollabView;
   now: number;
@@ -644,6 +721,12 @@ export function CollabBoard({
   gateWaitNote?: string | null;
   /** 人真的按过放行：Gate 卡片的文案据此决定说"已放行"还是"条件已满足"。 */
   gateReleased?: boolean;
+  /** worker id / "*" → 状态行归并结果（来自 /api/collab/health）。 */
+  crew?: Record<string, CrewStateView>;
+  /** 只读（工作区锁在别人手里）：控制面与合并类按钮一律置灰。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
+  onControlSeat?: (agentId: string, action: "interrupt" | "restart") => void;
   onZoom?: (agentId: string) => void;
   pending?: readonly PendingRecruit[];
   onApprovePending?: (item: PendingRecruit) => void;
@@ -881,6 +964,10 @@ export function CollabBoard({
         <NodeCard
           agent={agent}
           tasks={tasks}
+          crew={crew[agent.id] ?? crew["*"] ?? null}
+          readOnly={readOnly}
+          readOnlyReason={readOnlyReason}
+          {...(onControlSeat ? { onControl: onControlSeat } : {})}
           caps={caps[agent.id] ?? []}
           selected={selectedId === agent.id}
           onSelect={onSelect}
@@ -967,6 +1054,10 @@ export function CollabBoard({
             <NodeCard
               agent={parent}
               tasks={tasks}
+              crew={crew[parent.id] ?? crew["*"] ?? null}
+              readOnly={readOnly}
+              readOnlyReason={readOnlyReason}
+              {...(onControlSeat ? { onControl: onControlSeat } : {})}
               caps={caps[parent.id] ?? []}
               selected={selectedId === parent.id}
               onSelect={onSelect}
@@ -1026,6 +1117,8 @@ export function CollabBoard({
             <GateCard
               gate={view.gate}
               released={gateReleased}
+              readOnly={readOnly}
+              readOnlyReason={readOnlyReason}
               targets={gateTargets}
               onPick={onSelect}
               {...(onGateFix ? { onFix: onGateFix } : {})}
