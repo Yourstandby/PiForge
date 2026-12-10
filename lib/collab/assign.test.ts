@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "@contract/domains/board";
-import { parseSeatAssignment, recoverAssignFromText } from "./assign.ts";
+import { mentionRefs, parseSeatAssignment, recoverAssignFromText } from "./assign.ts";
 
 const entry = (over: Partial<BoardEntry>): BoardEntry => ({
   seq: 1,
@@ -80,3 +80,40 @@ test("席位名称大小写不敏感", () => {
     text: "发布灰度",
   });
 });
+
+test("输入框里 @ 到的人：席位写 assign:<seatId>，不是席位写 to:<agentId>", () => {
+  /**
+   * 面板的 mentions 带的是 **agent id**（可能是 uuid），名字才是人对席位的叫法。
+   * 以前直接写 `assign:<agentId>`，下游 findSeat 认不出就静默跳过 —— 板上看着
+   * 点过名，实际一个席位都没起来。这条用例钉住映射规则本身。
+   */
+  assert.deepEqual(mentionRefs([{ id: "6f1a2b3c-0000-4000-8000-000000000001", name: "UI" }]), [
+    "assign:ui",
+  ]);
+  /* id 本身就是席位名（旧会话、手写记录）也要认。 */
+  assert.deepEqual(mentionRefs([{ id: "qa", name: "QA" }]), ["assign:qa"]);
+  /* 认不出席位 = 只是"给这个人看的"，不能伪装成派活。 */
+  assert.deepEqual(mentionRefs([{ id: "agent-42", name: "小助手" }]), ["to:agent-42"]);
+  /* 同一条里多个 @ 去重，且两种前缀可以混着来。 */
+  assert.deepEqual(
+    mentionRefs([
+      { id: "agent-42", name: "UI" },
+      { id: "ui", name: "UI" },
+      { id: "spare-1", name: "备用" },
+    ]),
+    ["assign:ui", "to:spare-1"],
+  );
+  assert.equal(mentionRefs([]), undefined);
+});
+
+test("assign 里的 id 译成席位后，下游解析器认得出来（回归：handler 端断链）", () => {
+  /* 端到端：人 @ 了 UI → refs 里是 assign:ui → 解析器给出 ui 席位。 */
+  const refs = mentionRefs([{ id: "6f1a2b3c-0000-4000-8000-000000000001", name: "UI" }]);
+  assert.deepEqual(parseSeatAssignment(entry({ text: "@UI 把状态角标加个字形", refs })), {
+    seatId: "ui",
+    text: "@UI 把状态角标加个字形",
+  });
+  /* to:<uuid> 不是派活；正文没点名言席名时不能凭空派活。 */
+  assert.equal(parseSeatAssignment(entry({ text: "这条给人看的", refs: ["to:agent-42"] })), null);
+});
+

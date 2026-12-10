@@ -118,3 +118,27 @@ export function parseSeatAssignment(entry: BoardEntry): SeatAssignment | null {
   if (!task) return null;
   return { seatId: seat.id, text: task };
 }
+
+/**
+ * 人在输入框里 `@` 选中的**人** → 黑板 refs。
+ *
+ * 这是 agent id 与 seat id 唯一会混的地方，所以收敛成一个纯函数：
+ * `mentions[].id` 是子 Agent 的 id（可能是 uuid），`name` 才是人对席位的叫法
+ * （"UI"）。以前这里直接写 `assign:<id>`，而下游（本文件的 parseSeatAssignment、
+ * Host 的 planSeatDispatch）只按**席位名**认 —— `assign:<uuid>` 于是等于什么都没说：
+ * 板上看着点过名，实际一个席位都不会被拉起来，而且失败是静默的。
+ *
+ * 规则：认得出席位就写 `assign:<seatId>`（下游唯一认的写法），
+ * 认不出就写 `to:<agentId>` —— "这条是给某个人看的"，不是派活。
+ */
+export function mentionRefs(
+  mentions: readonly { id: string; name: string }[],
+): string[] | undefined {
+  const refs = new Set<string>();
+  for (const row of mentions) {
+    const seat = findSeat(row.id) ?? findSeat(row.name);
+    if (seat) refs.add("assign:" + seat.id);
+    else if (row.id.trim().length > 0) refs.add("to:" + row.id.trim());
+  }
+  return refs.size > 0 ? [...refs] : undefined;
+}
