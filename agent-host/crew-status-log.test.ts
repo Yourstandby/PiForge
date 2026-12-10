@@ -11,17 +11,20 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendCrewStatus, CREW_STATUS_PREFIXES } from "./crew-status-log.ts";
-import { parseStatusLog, reconcileCrewState } from "../lib/collab/crew-status.ts";
+import { parseStatusLine, parseStatusLog, reconcileCrewState } from "../lib/collab/crew-status.ts";
 
 function workspace(): string {
   return mkdtempSync(join(tmpdir(), "piforge-crew-status-"));
 }
 
 test("前缀白名单与读侧解析器同一组词", () => {
-  assert.deepEqual(
-    [...CREW_STATUS_PREFIXES],
-    ["working", "needs-decision", "blocked", "paused", "done", "failed", "resolved"],
-  );
+  /* 不能拿硬编码字面量跟自己比：读侧删掉一个状态，这条仍然会绿。
+     真正的对偶是「写侧承认的每个前缀，读侧都能解析出同一个状态」。 */
+  for (const prefix of CREW_STATUS_PREFIXES) {
+    const parsed = parseStatusLine(prefix + ": 测试一行", 1);
+    assert.ok(parsed, "读侧不认识写侧承认的前缀：" + prefix);
+    assert.equal(parsed.state, prefix);
+  }
 });
 
 test("非法前缀被拒，且不建文件", () => {

@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseStatusLog, reconcileCrewState } from "../lib/collab/crew-status.ts";
+import { sessionLockBlock } from "../lib/collab/session-health.ts";
 import { readSupervisionBeacon } from "./turnend-guard.ts";
 
 /**
@@ -118,9 +119,16 @@ export function acquireSessionLock(
 }
 
 /** 只有持有者能释放：别人的锁不许顺手删。 */
-export function releaseSessionLock(cwd: string, pid: number): boolean {
+export function releaseSessionLock(cwd: string, pid: number, sessionId?: string | null): boolean {
   const holder = readSessionLock(cwd);
   if (!holder || holder.pid !== pid) return false;
+  /**
+   * 同 pid 不等于同一个会话。
+   *
+   * 只比 pid 时，同一个 Host 里的会话 B 收尾会顺手删掉会话 A 的锁 —— A 还在跑，
+   * 却已经「没锁」了，之后任何进程都能静默接管。锁上记了 sessionId 就必须比它。
+   */
+  if (sessionId && holder.sessionId && holder.sessionId !== sessionId) return false;
   try {
     rmSync(sessionLockPath(cwd), { force: true });
     return true;
@@ -165,6 +173,11 @@ export interface DigestInput {
   now: number;
   /** 当前进程 pid；给了就顺带报告锁归属。 */
   pid?: number;
+  /**
+   * 本会话 id。锁的判据是 (pid, sessionId) 而不是单个 pid —— 同一个 Host 里的第二个
+   * 会话也是同一个 pid，只比 pid 会把「别人持锁」读成「锁是我的」。
+   */
+  sessionId?: string | null;
   /** 未决决策条数（调用方从黑板算，摘要不自己读板）。 */
   openDecisions?: number;
   /** 最近一次监督心跳（epoch ms）。 */
@@ -198,7 +211,15 @@ function line(label: string, value: string | null): string {
 export function buildSessionDigest(input: DigestInput): SessionDigest {
   const absent: string[] = [];
   const lock = readSessionLock(input.cwd);
-  const readOnly = Boolean(lock && input.pid !== undefined && lock.pid !== input.pid && pidAlive(lock.pid));
+  /* 判据只写一份：这里和派活（board-dispatch）、面板（session.health）必须同一口径，
+     否则会出现「摘要告诉模型可以写、派活当场拒」这种自相矛盾。 */
+  const readOnly =
+    input.pid !== undefined &&
+    sessionLockBlock(lock, {
+      pid: input.pid,
+      sessionId: input.sessionId ?? null,
+      holderAlive: lock ? pidAlive(lock.pid) : false,
+    }) !== null;
 
   let lockText: string | null = null;
   if (lock) {

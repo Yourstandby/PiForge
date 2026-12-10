@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { acquireSessionLock, readSessionLock, sessionLockPath } from "./session-digest.ts";
+import { acquireSessionLock, readSessionLock, releaseSessionLock, sessionLockPath } from "./session-digest.ts";
 import { sessionLockBlock } from "../lib/collab/session-health.ts";
 
 function workspace(): string {
@@ -93,4 +93,16 @@ test("readSessionLock：三列写、三列读；老式两列文件的 sessionId 
 
   writeFileSync(sessionLockPath(cwd), process.pid + " " + now + "\n", "utf8");
   assert.deepEqual(readSessionLock(cwd), { pid: process.pid, at: now, sessionId: null });
+});
+
+test("同 pid 的另一个会话收尾不许释放别家的锁", () => {
+  const cwd = workspace();
+  assert.equal(acquireSessionLock(cwd, process.pid, now, "session-a").ok, true);
+
+  /* 只比 pid 时这里会把 A 的锁删掉：A 还在跑却已经「没锁」，之后谁都能静默接管。 */
+  assert.equal(releaseSessionLock(cwd, process.pid, "session-b"), false);
+  assert.equal(readSessionLock(cwd)?.sessionId, "session-a");
+
+  assert.equal(releaseSessionLock(cwd, process.pid, "session-a"), true);
+  assert.equal(readSessionLock(cwd), null);
 });

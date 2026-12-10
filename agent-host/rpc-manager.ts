@@ -1725,7 +1725,8 @@ export class AgentSessionWrapper {
     /* 只释放自己的锁：别人的锁不许多手（releaseSessionLock 内部再校验一次 pid）。 */
     try {
       const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
-      if (lockCwd) releaseSessionLock(lockCwd, process.pid);
+      /* 带 sessionId：同 pid 的另一个会话收尾不该删掉本会话的锁。 */
+      if (lockCwd) releaseSessionLock(lockCwd, process.pid, this.sessionId);
     } catch {
       /* 同上。 */
     }
