@@ -72,6 +72,14 @@ test("路由：GET 只读，POST 只转发 superagent.pause", () => {
   assert.match(route, /no-store/, "快照必须禁用缓存");
 });
 
+test("已挂载：CollabSurface 在板头下方渲染它，且轮询有清理", () => {
+  const surface = read("components/collab/CollabSurface.tsx");
+  assert.match(surface, /<SuperagentCardHost/, "卡片必须真的挂上去，否则再好的组件也不存在");
+  assert.match(surface, /setInterval\(load, 10_000\)/, "轮询节奏 10s，与 watchdog 同级");
+  assert.match(surface, /clearInterval\(timer\)/, "卸载要清定时器");
+  assert.match(surface, /fetchSuperagentCard/, "数据只从 /api 来");
+});
+
 test("契约与 Host 同形：字段名只在 contract 定义一次", () => {
   for (const field of ["CardTone", "CardRow", "CardSection", "SuperagentCard", "SuperagentCardResult"]) {
     const pattern = new RegExp("export (type|interface) " + field);

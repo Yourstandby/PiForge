@@ -80,6 +80,9 @@ function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): stri
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
+import { SuperagentCardHost } from "./SuperagentCard";
+import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
+import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
@@ -355,6 +358,25 @@ function SurfaceLive({
   const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   /* 选中态收进 hook：左栏/右栏/抽屉只操作「选中谁」，不必彼此知道。 */
+  /**
+   * 驻场卡片：只读快照 + 一个暂停开关。
+   * 数据（顺序/文案/上限/tone）由 Host 的 cardOf() 产出，这里只取和转交；
+   * 未启用时接口回 { enabled: false }，卡片自己 return null —— 不留占位、不画红条。
+   */
+  const [superagentCard, setSuperagentCard] = useState<SuperagentCardResult | undefined>(undefined);
+  useEffect(() => {
+    let stopped = false;
+    const load = () => {
+      // 上 auto 之前一直是 observe：卡片会显示"它会接什么"，包括"还没看到值得接的单"。
+      fetchSuperagentCard({ mode: "observe" })
+        .then((card) => { if (!stopped) setSuperagentCard(card); })
+        .catch(() => { if (!stopped) setSuperagentCard(undefined); });
+    };
+    load();
+    // 与 watchdog.status 同节奏：10 秒一次，别跟 collab 主循环绑。
+    const timer = setInterval(load, 10_000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, []);
   const selection = useCollabSelection(remembered.selectedId);
   const selectedId = selection.selectedId;
   const setSelectedId = selection.setSelectedId;
@@ -1271,6 +1293,25 @@ function SurfaceLive({
             {extra > 0 && <span className="stack-more">+{extra}</span>}
           </span>
         </header>
+
+        {/* 驻场卡片：常驻在板头下方。健康时只有一行，要人时才展开。 */}
+        <div className="px-3 pb-2">
+          <SuperagentCardHost
+            card={superagentCard}
+            onAction={(id) => {
+              if (id === "openState") return;
+              const paused = id === "pause";
+              void setSuperagentPaused(paused)
+                .then(() => fetchSuperagentCard({ mode: "observe" }))
+                .then(setSuperagentCard)
+                .catch(() => setSuperagentCard(undefined));
+            }}
+            onOpen={(row) => {
+              // 行的目标由 Host 给（ticket / thread / decision / effect）：这里只做选择，不猜语义。
+              if (row.action) setSelectedId(row.action.ref);
+            }}
+          />
+        </div>
 
         <div className="split">
           <TaskThread
