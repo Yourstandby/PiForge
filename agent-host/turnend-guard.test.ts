@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_GUARD_GRACE_MS,
+  turnEndGuardEnabled,
   buildTurnEndFollowUp,
   decideTurnEndGuard,
   detectLiveWork,
@@ -119,6 +120,31 @@ test("守卫自身失败也必须放行（不当出话的前置条件）", async
   });
   assert.equal(decision.action, "idle");
   assert.match(decision.reason, /守卫自身失败/);
+});
+
+test("总开关：默认开，PIFORGE_TURNEND_GUARD=0 关（关掉后一次文件读都不做）", async () => {
+  resetTurnEndGuardForTest();
+  assert.equal(turnEndGuardEnabled({}), true);
+  assert.equal(turnEndGuardEnabled({ PIFORGE_TURNEND_GUARD: "0" }), false);
+
+  const previous = process.env.PIFORGE_TURNEND_GUARD;
+  process.env.PIFORGE_TURNEND_GUARD = "0";
+  try {
+    const sent: string[] = [];
+    const decision = await maybeGuardTurnEnd({
+      cwd: "/这个目录根本不存在",
+      sessionKey: "off",
+      followUp: async (message: string) => {
+        sent.push(message);
+      },
+    });
+    assert.equal(decision.action, "idle");
+    assert.match(decision.reason, /已关闭/);
+    assert.equal(sent.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.PIFORGE_TURNEND_GUARD;
+    else process.env.PIFORGE_TURNEND_GUARD = previous;
+  }
 });
 
 test("续轮文案带定位信息，不复述全文", () => {

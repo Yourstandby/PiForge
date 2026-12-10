@@ -132,6 +132,18 @@ export function decideTurnEndGuard(input: TurnEndGuardInput): TurnEndGuardDecisi
   };
 }
 
+/**
+ * 总开关：`PIFORGE_TURNEND_GUARD=0` 关闭。默认开。
+ *
+ * 为什么要一个开关：这个守卫挂在**每一次** agent_end 上（单 agent 会话也在内）。
+ * 判据是"有活 + 心跳过期"，没有 loop 计划的工作区会直接返回 idle，代价只有两次文件读；
+ * 但"我只想聊两句，它却自己续了一轮"是那种一旦发生就很难受的体验，
+ * 与 PIFORGE_AUTO_RESUME / PIFORGE_WATCHDOG 同一套习惯：能给的一键关掉就给。
+ */
+export function turnEndGuardEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PIFORGE_TURNEND_GUARD !== "0";
+}
+
 /** 每会话的续轮计数；Host 单进程，不需要锁。 */
 const followUps = new Map<string, { count: number; windowStart: number }>();
 
@@ -183,6 +195,7 @@ export interface TurnEndGuardDeps {
  * 失败一律吞：守卫是补漏，不是出话的前置条件 —— 它自己报错不能影响会话收尾。
  */
 export async function maybeGuardTurnEnd(deps: TurnEndGuardDeps): Promise<TurnEndGuardDecision> {
+  if (!turnEndGuardEnabled()) return { action: "idle", reason: "收尾守卫已关闭（PIFORGE_TURNEND_GUARD=0）" };
   const now = deps.now ?? Date.now();
   const key = deps.sessionKey ?? deps.cwd;
   try {
