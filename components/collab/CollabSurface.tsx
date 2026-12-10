@@ -40,7 +40,14 @@ import {
   type MotionMode,
 } from "@/lib/collab/avatar-store";
 import { mentionRefs } from "@/lib/collab/assign";
-import { DISPATCH_FAILED_REF, pendingSeatSpawns, seatFailText } from "@/lib/collab/seat-spawn";
+import {
+  DISPATCH_FAILED_REF,
+  DISPATCH_MISS_REF,
+  pendingSeatMisses,
+  pendingSeatSpawns,
+  seatFailText,
+  seatMissText,
+} from "@/lib/collab/seat-spawn";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
@@ -1001,8 +1008,27 @@ function SurfaceLive({
    * 舰队占满 8 个槽位时就是同一句「Fleet is full」连刷四五条。
    */
   const spawnInFlight = useRef<Set<string>>(new Set());
+  /** 写 miss 记录也是异步的：板子还没刷新时重跑 effect 会重复写，所以同样在内存里挡一手。 */
+  const missInFlight = useRef<Set<string>>(new Set());
+  /**
+   * 点名了、却认不出席位：这条必须留在板上。
+   *
+   * 以前这里就是一句 `continue` —— 人 @ 了一个 id（refs 写成 `assign:<uuid>`），
+   * 下游谁都认不出，既不 spawn 也不报错，板上干净得像派成功了；主 Agent 只看得到
+   * 「没人接」，转手自己上手干完。落不到地的派活和失败一样需要人看见。
+   */
+  useEffect(() => {
+    for (const miss of pendingSeatMisses(board)) {
+      const key = miss.seatRef + "#" + miss.seq;
+      if (missInFlight.current.has(key)) continue;
+      missInFlight.current.add(key);
+      record(seatMissText(miss.seatRef, miss.seq), "note", [DISPATCH_MISS_REF]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数（同下）
+  }, [board]);
   useEffect(() => {
     for (const spawn of pendingSeatSpawns(board)) {
+      /* pendingSeatSpawns 只吐 findSeat 认得出来的席位，这里认不出属于实现漂移，不再派。 */
       const seat = findSeat(spawn.seatId);
       if (!seat) continue;
       const key = spawn.seatId + "#" + spawn.seq;
