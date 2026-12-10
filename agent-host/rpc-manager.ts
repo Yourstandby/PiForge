@@ -1258,6 +1258,23 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      /**
+       * 控制面入口（数据面之外的第二种动作）。
+       *
+       * 为什么单独一条命令而不是让调用方发文本：`请中断` 这种句子到了模型那里会被**当话题
+       * 推理**，而不是执行（决策与判据见 lib/collab/control-plane.ts）。interrupt 走真 abort；
+       * restart 明确拒绝 —— 它要销毁并重建会话，一条命令办不到，假装成功比拒绝更糟。
+       */
+      case "control_worker": {
+        const action = command.action === "restart" ? "restart" : "interrupt";
+        const { controlWorker } = await import("../lib/collab/control-plane.ts");
+        return controlWorker(action, {
+          post: async (payload) => {
+            if (payload.type === "abort") await this.inner.abort();
+          },
+        });
+      }
+
       case "abort":
         this.suppressQueuedDispatchOnSettled = true;
         try {

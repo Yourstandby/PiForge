@@ -35,6 +35,13 @@ test("决策 key 与 paused 期限都解析出来", () => {
   assert.equal(parseStatusLine("working: 等 until 2026-01-02T03:04:05Z")?.until, null);
 });
 
+test("截止时间认带时区偏移的写法：只认 Z 会把本地时间整条丢掉", () => {
+  const offset = parseStatusLine("paused: 等 CI until 2026-01-02T11:04:05+08:00");
+  assert.equal(offset?.until, Date.parse("2026-01-02T11:04:05+08:00"));
+  const utc = parseStatusLine("paused: 等 CI until 2026-01-02T03:04:05Z");
+  assert.equal(utc?.until, offset?.until, "同一个时刻，两种写法必须解析成同一个值");
+});
+
 test("解析整份日志，行号能指回原文", () => {
   const events = parseStatusLog(["working: 开始", "", "done: 好了"].join("\n"));
   assert.equal(events.length, 2);

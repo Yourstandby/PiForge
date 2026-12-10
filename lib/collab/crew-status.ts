@@ -42,7 +42,13 @@ export interface CrewStatusEvent {
 
 const STATUS_LINE = /^\s*(working|needs-decision|blocked|paused|done|failed|resolved)\s*:\s*(.*)$/i;
 /* key 的解析与决策 key 共用一份实现：两处各写一条正则会慢慢漂成两套语义。 */
-const UNTIL_MARKER = /\buntil\s+(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)\b/i;
+/**
+ * 截止时间：ISO 8601，`Z` 或带时区偏移（`+08:00`）都认。
+ *
+ * 只认 `Z` 会把"until 2026-01-02T11:04:05+08:00"整条丢掉，而那是人最容易写出来的形式
+ * （本地时间 + 偏移）。丢掉之后 paused 就不再算"在等"，于是本该死的等待变成了一次假唤醒。
+ */
+const UNTIL_MARKER = /\buntil\s+(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2}))/i;
 
 /**
  * 解析一行状态行。
