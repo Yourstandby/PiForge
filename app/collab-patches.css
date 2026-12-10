@@ -652,11 +652,12 @@
 }
 
 /* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。
-   margin-left:auto 原来挂在被删掉的 .run-state 身上（design.css 第 56 行），那是顶栏
-   唯一的 auto —— 少了它整簇（计数 / 面板徽标 / 头像堆叠）会紧贴在按钮后面悬在栏中间，
-   右边空出半条。所以这条 auto 必须跟着语义一起搬到新元素上。 */
+   把整簇（计数 / 面板徽标 / 头像堆叠）推到栏尾的 auto 挂在 .demo-badge 上
+   （app/collab-v2.css 的「顶栏右簇」块），**不要**再挂在这里。
+   原来这条挂在 .run-count 上，而 .run-count 在 DOM 里排在「能力」按钮之前，于是
+   auto 把空白劈成两半：左侧簇悬在栏中间，右边空出约 300px。同一排里只留一个 auto。 */
 .pf-collab.pf-collab .run-count {
-  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 5px;
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
   letter-spacing: .02em; white-space: nowrap;
 }

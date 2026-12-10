@@ -119,6 +119,11 @@
 }
 
 .pf-collab.pf-collab .demo-badge {
+  /* 顶栏右簇的**唯一** auto 在这里：这一簇（席位计数 / 面板徽标 / 头像堆叠）之后
+     没有别的可拉伸元素，所以空白全部落在右侧簇之前，左簇靠左、右簇靠右。
+     别把它搬到簇内别的元素上 —— .run-count 在 DOM 里排在「能力」按钮前面，
+     挂那儿就等于把空白劈成两半（左簇悬在栏中间、右边空半条）。 */
+  margin-left: auto;
   height: 22px; display: inline-flex; align-items: center;
   padding: 0 8px;
   font-size: 10.5px; font-weight: 500;
