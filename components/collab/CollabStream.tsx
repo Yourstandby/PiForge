@@ -36,6 +36,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { EvidenceBadges } from "./EvidenceBadges";
 import { ToolGroup } from "./ToolGroup";
+import { groupAgentTurns, turnExpandedByDefault, turnHeadline, type AgentTurn } from "@/lib/collab/agent-turns";
 import { useStickToBottom } from "./useStickToBottom";
 import { useElapsed } from "./useElapsed";
 
@@ -277,12 +278,19 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
  * 不再开头像与名字行，只把 blocks 接在上一条 run 下面。空组（整组只有思考或成功工具、
  * 左侧什么都不画）直接跳过，且不打断连续性 —— 否则一条被滤掉的组会把 run 劈成两段。
  */
+/**
+ * 一段 blocks 里能画出东西的两种元素：模型给的 StreamBlock（正文 / 工具组），
+ * 以及 mergeTurns 后处理插回来的回合段。两种都只走 renderBlocks 一套画法。
+ */
+type RenderBlock = StreamBlock | Extract<RunBlock, { type: "turn" }>;
+
 type RunBlock =
   | {
       type: "author";
       group: StreamGroup;
       index: number;
-      blocks: StreamBlock[];
+      /** 正文块 —— 除 StreamBlock 外还可能是 mergeTurns 插回的回合段。 */
+      blocks: RenderBlock[];
       /** 上一「有内容」的组也是同一作者：续组，渲染层不再画头像与名字行。 */
       sameAuthorAsPrev: boolean;
     }
@@ -293,7 +301,12 @@ type RunBlock =
       authorName: string;
       role: BoardRole;
       status: string;
-      blocks: StreamBlock[];
+      blocks: RenderBlock[];
+    }
+  | {
+      /** 回合段：同一作者在 180s 窗内的纯过程条目（lib/collab/agent-turns.ts）。 */
+      type: "turn";
+      turn: AgentTurn;
     };
 
 /**
@@ -306,8 +319,8 @@ type RunBlock =
  * 同一作者的续组不新开头像与名字行，只把 blocks 接在上一块（author 或 run）的 blocks
  * 后面 —— 于是十轮工具在流水里只剩一张头像、一个名字。
  */
-function buildRuns(groups: readonly StreamGroup[]): RunBlock[] {
-  const out: RunBlock[] = [];
+function buildRuns(groups: readonly StreamGroup[]): Extract<RunBlock, { type: "author" }>[] {
+  const out: Extract<RunBlock, { type: "author" }>[] = [];
   /** 上一「有内容」的组是谁；空组不写这里，所以它不打断连续性。 */
   let lastAuthor: string | null = null;
   for (let index = 0; index < groups.length; index++) {
@@ -318,7 +331,7 @@ function buildRuns(groups: readonly StreamGroup[]): RunBlock[] {
     const blocks = groupActivity(quiet);
     if (blocks.length === 0) continue;
     const prev = out[out.length - 1];
-    if (lastAuthor === group.authorId && prev) {
+    if (lastAuthor === group.authorId && prev?.type === "author") {
       prev.blocks.push(...blocks);
       continue;
     }
@@ -326,6 +339,113 @@ function buildRuns(groups: readonly StreamGroup[]): RunBlock[] {
     lastAuthor = group.authorId;
     out.push({ type: "author", group, index, blocks, sameAuthorAsPrev });
   }
+  return out;
+}
+
+/* ─── 回合段：把「连续的过程行」压成一段 ─────────────────────────────────────
+ *
+ * buildRuns 只按作者把这些组串成 run，段内的工具行仍然是一条条铺开的：四个 Agent
+ * 并行时，同一个人修文件的二十行被别人的行插在中间，读不出「谁在连续干活」。
+ * 这里再加一层后处理：把连续的 author 块里**纯过程**的流式项（kind === "tool" 且
+ * 不是思考卡、不带黑板交证）抽出来，按作者喂给 groupAgentTurns，回来的段改写成
+ * 一个 { type: "turn" } 块，插回**该段首条在时间线上原本的位置**。
+ *
+ * 不动的部分：board / recruit 是结论，原位留在时间线上；一段与一段之间的 board
+ * 记录因此不会被吸进段里，也不会被段挤走 —— 结论仍然独立成行、一眼扫到。
+ */
+
+/** 段里只收纯过程：工具行，不是思考卡，也不带黑板交证的折叠结论。 */
+function isProcessItem(item: CollabStreamItem): boolean {
+  return item.kind === "tool" && !item.thought && !item.evidence;
+}
+
+/** 把一段 block 拆成「过程条目」与「原位保留的条目」，顺序各自不变。 */
+function splitProcess(blocks: readonly RenderBlock[]): {
+  keep: RenderBlock[];
+  process: CollabStreamItem[];
+} {
+  const keep: RenderBlock[] = [];
+  const process: CollabStreamItem[] = [];
+  for (const block of blocks) {
+    const items = block.type === "item" ? [block.item] : block.type === "turn" ? block.turn.items : block.group.items;
+    const taken: RenderBlock[] = [];
+    for (const item of items) {
+      if (isProcessItem(item)) process.push(item);
+      else taken.push({ type: "item", item });
+    }
+    /* 整组都是过程就整组抽走；留下的按条目重画（原组里已经没有连续工具了）。 */
+    if (taken.length === items.length) keep.push(block);
+    else if (taken.length > 0) keep.push(...taken);
+  }
+  return { keep, process };
+}
+
+/**
+ * 段与段的插入位置：段首那条在时间线上原本扫到的位置。
+ *
+ * 从段首条目开始往后扫，停在第一条时间更晚的保留条目上（at 相同的算「还在这之前」，
+ * 保证同一毫秒里的记录不会被段挤到后面）。扫到尾巴就接在末尾，位置差被钳进 0..n。
+ */
+function insertAt(keep: readonly RenderBlock[], at: number): number {
+  for (let index = 0; index < keep.length; index++) {
+    const block = keep[index]!;
+    const item = block.type === "item" ? block.item : block.type === "turn" ? block.turn.items[0] : block.group.items[0];
+    if (item && item.at > at) return index;
+  }
+  return keep.length;
+}
+
+/**
+ * buildRuns 之后的后处理：连续 author 段 → keep 块 + turn 块。
+ *
+ * 纯函数（不碰 state），同一份 blocks 永远得到同一份结果。
+ * 只有一条工具的段不包装：一行套一个框，框比内容还重；那条工具按原样留在原位。
+ */
+function mergeTurns(blocks: readonly RunBlock[]): RunBlock[] {
+  const out: RunBlock[] = [];
+  /** 还没落地的连续 author 段：等遇到非 author 块（或末尾）再一次性结算。 */
+  let pending: Extract<RunBlock, { type: "author" }>[] = [];
+
+  const flush = () => {
+    if (pending.length === 0) return;
+    const pendingGroups = pending;
+    pending = [];
+    let keep: RenderBlock[] = [];
+    const process: CollabStreamItem[] = [];
+    for (const block of pendingGroups) {
+      const split = splitProcess(block.blocks);
+      keep.push(...split.keep);
+      process.push(...split.process);
+    }
+    /* 按 authorId 归桶 + 按 180s 窗切段（切段/排序全交给那个纯函数）。 */
+    const turns = groupAgentTurns(process).filter((turn) => turn.items.length > 1);
+    /* 自后向前插：后面的段先插，前面段的下标就不会被后面的插入顶偏。 */
+    for (let index = turns.length - 1; index >= 0; index--) {
+      const turn = turns[index]!;
+      keep.splice(insertAt(keep, turn.at), 0, { type: "turn", turn });
+    }
+    /* 保留条目按时间归位：跨组的交错在这里重新排成一条时间线，段落在原位。 */
+    const timeOf = (block: RenderBlock) =>
+      block.type === "turn" ? block.turn.at : block.type === "item" ? block.item.at : block.group.items[0]!.at;
+    keep = keep.sort((a, b) => timeOf(a) - timeOf(b));
+    const head = pendingGroups[0]!;
+    out.push({ ...head, blocks: keep });
+    /* 段尾组的 index 是「这一整段在 groups 里的最后一个」—— 折叠条据此认最新一组。 */
+    out[out.length - 1] = {
+      ...(out[out.length - 1] as Extract<RunBlock, { type: "author" }>),
+      index: pendingGroups.at(-1)!.index,
+    };
+  };
+
+  for (const block of blocks) {
+    if (block.type === "author") {
+      pending.push(block);
+      continue;
+    }
+    flush();
+    out.push(block);
+  }
+  flush();
   return out;
 }
 
@@ -342,11 +462,49 @@ function makeRun(block: Extract<RunBlock, { type: "author" }>, status: string): 
   };
 }
 
+/**
+ * 回合段：段头一行摘要（工具 ×N · 失败 · 耗时），点开才逐条铺明细。
+ *
+ * 段头是 button 本身（不是 div + role），aria-expanded / aria-controls 直接挂在它上面；
+ * 段体用同一套 ItemLine 画，不另写第二套。有失败的段默认展开 —— 失败不能藏在折叠里。
+ */
+function AgentTurnBlock({ turn, cwd }: { turn: AgentTurn; cwd?: string | null }) {
+  const [open, setOpen] = useState(() => turnExpandedByDefault(turn));
+  const bodyId = "agent-turn-" + turn.key.replace(/[^\w-]/g, "-");
+  return (
+    <div className="agent-turn" data-fail={turn.failed > 0 ? "true" : undefined}>
+      <button
+        type="button"
+        className="agent-turn-head"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <i className="agent-turn-dot" aria-hidden="true" data-fail={turn.failed > 0 ? "true" : undefined} />
+        <span>{turnHeadline(turn)}</span>
+        <span className="agent-turn-glyph" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+      </button>
+      {open && (
+        <div className="agent-turn-body" id={bodyId}>
+          <ToolGroup
+            items={turn.items}
+            renderItem={(item) => <ItemLine item={item} cwd={cwd} />}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 一组渲染块 → 节点。作者块与 run 块共用同一套画法，不许两处各写一份。 */
-function renderBlocks(blocks: readonly StreamBlock[], cwd?: string | null) {
+function renderBlocks(blocks: readonly RenderBlock[], cwd?: string | null) {
   return blocks.map((block) =>
     block.type === "item" ? (
       <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
+    ) : block.type === "turn" ? (
+      <AgentTurnBlock key={block.turn.key} turn={block.turn} cwd={cwd} />
     ) : block.group.items.length === 1 ? (
       <ItemLine key={block.group.key} item={block.group.items[0]!} cwd={cwd} />
     ) : (
@@ -453,7 +611,7 @@ export function CollabStream({
             {t("collab.emptyStreamHint")}
           </p>
         ) : (
-          buildRuns(groups).map((block, index, all) => {
+          mergeTurns(buildRuns(groups)).map((block, index, all) => {
             /*
              * 只有最后一块负责播报：新记录总是落在这里（run 块同理）。
              * 其余块 aria-live="off"，翻历史时读屏不会重读。
@@ -551,7 +709,7 @@ export function CollabStream({
                     groupTools 的切分不变，左右两栏仍是同一套规则。
                   */}
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
-                  {renderBlocks(block.blocks, cwd)}
+                  {renderBlocks((block as Extract<RunBlock, { type: "author" }>).blocks, cwd)}
                 </div>
               </div>
             </article>

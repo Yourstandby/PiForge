@@ -288,6 +288,44 @@
 .pf-collab.pf-collab .receipt-more { padding: 0 5px; font-size: 11px; line-height: 1.5; border-color: transparent; color: var(--ink-mono); }
 .pf-collab.pf-collab .receipt-more:hover { border-color: #d0d0d0; }
 .pf-collab.pf-collab .receipt-body { flex: 1 0 100%; margin-top: 4px; padding-left: 14px; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
+/* 回合段：同一 Agent 在 180s 窗内的一串过程行（lib/collab/agent-turns.ts）。
+   段头一行说「干了几件、多久」，点开才是明细。既然段头已经把「过程」收成一行，
+   块本身必须比正文轻一档（--sunken 底 + 1px --border），否则一行套一个框，
+   框比内容还重，扫读时反而比不段更吵。上下 4px：段与段、段与结论之间留一点缝。 */
+.pf-collab.pf-collab .agent-turn {
+  margin: 4px 0; padding: 2px 4px; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--sunken);
+}
+/* 段头是 button 本身：自带按钮壳子的底色/边框要抹掉，不然框里套框。
+   宽度铺满整个段，点击热区跟着段走，不是只点得到那串字。 */
+.pf-collab.pf-collab .agent-turn-head {
+  display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0;
+  padding: 1px 2px; border: 0; background: none; text-align: left; cursor: pointer;
+  font-size: 12px; line-height: 1.5; color: var(--ink-sub);
+  /* 数字（×3 / 1.4）宽度不一致时，几段行齐下来会左右抖。 */
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .agent-turn-head:hover { color: var(--ink-2); }
+/* 键盘可达：role 是原生 button，浏览器已能 Tab 到，但默认焦点环常被 reset 掉，这里显式补回。 */
+.pf-collab.pf-collab .agent-turn-head:focus-visible {
+  outline: 2px solid var(--st-work); outline-offset: 1px; border-radius: var(--r-sm);
+}
+/* 段头左侧那一点：成功时是中性色，失败时换成拦下的红（与 data-fail 同步）。 */
+.pf-collab.pf-collab .agent-turn-dot {
+  flex: 0 0 auto; width: 5px; height: 5px; border-radius: 999px;
+  background: var(--rail);
+}
+.pf-collab.pf-collab .agent-turn-dot[data-fail="true"] { background: var(--st-block); }
+.pf-collab.pf-collab .agent-turn-glyph { margin-left: auto; flex: 0 0 auto; color: var(--ink-sub); font-size: 10px; }
+/* 有失败的段：左 2px 竖条 + 头部字色提到 --ink。失败段默认就是展开的
+   （turnExpandedByDefault），竖条只是让它在一屏折叠行里也能一眼认出来。 */
+.pf-collab.pf-collab .agent-turn[data-fail="true"] {
+  border-left: 2px solid var(--st-block);
+}
+.pf-collab.pf-collab .agent-turn[data-fail="true"] .agent-turn-head { color: var(--ink); }
+/* 段体：左内缩 14px 与头像列右侧的正文列对齐（与 .receipt-body 同一个值）。 */
+.pf-collab.pf-collab .agent-turn-body { margin-top: 2px; padding-left: 14px; min-width: 0; }
 /* 次按钮：只把草稿填进输入框，不发。视觉上必须比主按钮轻，否则人会连点两个。 */
 .pf-collab.pf-collab .scope-nudge-edit {
   height: 26px; padding: 0 8px; border-radius: var(--r-sm);
