@@ -91,27 +91,84 @@ if (!bin) {
 
 const css = (p) => readFileSync(join(ROOT, p), "utf8");
 
-const BODY = `
-<div class="pf-collab">
+const BODY = `<div class="pf-collab">
   <div class="app">
-    <div class="top"><div class="brand"></div></div>
+    <div class="top"><div class="brand"><span class="brand-mark"></span><span class="brand-name">PiForge</span></div>
+      <nav class="crumbs"><span class="crumb">PiForge</span><span class="crumb-sep">›</span><span class="crumb">Director</span></nav>
+      <span class="run-state"><i data-live="true"></i>3 个在跑</span>
+      <span class="stack"><span class="stack-av"></span><span class="stack-av"></span><span class="stack-more">+4</span></span>
+    </div>
     <div class="split">
       <div class="chat">
+        <header class="stream-head"><div class="stream-title-wrap"><h2 class="stream-title">结论：现有协作页信息层级</h2><p class="stream-meta">1 个 Agent · 0 执行中 · 0 阻塞</p></div>
+          <div class="seg"><button aria-pressed="true">全部</button><button>阻塞事项</button></div></header>
         <div class="stream">
-          <div class="msg">
+          <article class="msg" data-agent="user:local" data-group="lead">
             <div class="avz"></div>
             <div class="msg-body">
-              <div class="msg-head"><span class="msg-name">主 Agent</span><span class="msg-time">15:13</span></div>
+              <header class="msg-head"><span class="msg-name-static">你</span><span class="msg-time">11:39</span></header>
+              <div class="msg-blocks"><p class="msg-text">我要的是视觉上明显的变化，你可以完全重构，而不是陷在我的设计基础上。</p></div>
+            </div>
+          </article>
+          <article class="msg" data-agent="Director" data-group="lead" data-status="working">
+            <div class="avz"></div>
+            <div class="msg-body">
+              <header class="msg-head"><span class="msg-name">Director</span><span class="msg-role">主</span><span class="msg-time">11:39</span></header>
               <div class="msg-blocks">
-                <p class="msg-text">已提交 a3d92df，precommit 全绿（lint / typecheck / test-changed）。立绘不动是因为 @keyframes 里的帧选择器被加了前缀，浏览器丢弃全部帧。</p>
-                <p class="msg-text">第二条正文段落：这里验证多行段落不会被压成一行省略号，也不会挤进头像列。</p>
+                <h3>结论：页面看起来像一块浅色底上的信息板</h3>
+                <p class="msg-text">彩色只点缀在几处：问题在于三种信息（谁在干活、聊天流、结论）使用了相同的字号、相同的卡片、相同的边框和圆角。</p>
+                <p class="msg-text">重构方案是把右栏改为以状态为第一层级的垂直泳道，每个席位对应一行状态。</p>
               </div>
             </div>
-          </div>
+          </article>
+          <article class="msg" data-agent="Director" data-group="cont">
+            <div class="avz"></div>
+            <div class="msg-body"><div class="msg-blocks">
+              <div class="tool"><span class="tool-name">read</span><span class="tool-args">components/collab/CollabBoard.tsx</span><span class="tool-res" data-ok="true">ok</span></div>
+              <div class="code"><div class="code-head"><span class="code-file">app/collab-v2.css</span><span class="code-lang">css</span></div>
+                <div class="code-body"><div class="cl" data-k="add"><span class="src">+ .pf-collab .node { border-radius: 10px }</span></div></div></div>
+            </div></div>
+          </article>
         </div>
-        <div class="composer-box"><div class="composer"><div class="composer-in"></div></div></div>
+        <div class="composer"><div class="composer-box"><div class="composer-in"><textarea placeholder="在黑板上派任务或回答…"></textarea></div>
+          <div class="composer-row"><span class="composer-hint">⌘↵ 发送</span><button class="btn-send">回复</button></div></div></div>
       </div>
-      <div class="board"><div class="board-body"><div class="node"><div class="node-av"></div><div class="node-name">Coder</div><div class="node-role">实现</div></div></div></div>
+      <div class="board">
+        <header class="board-head"><div class="board-title-wrap"><h2 class="board-title">任务流</h2><p class="board-meta">6 个席位 · 3 个在跑</p></div></header>
+        <div class="board-body">
+          <div class="recruit-bar">+ 招募一个席位<span class="rb-free">0/8</span></div>
+          <div class="flow">
+            <div class="slot"><div class="node" data-status="working" data-variant="director">
+              <span class="node-av avz"></span>
+              <span class="node-text"><span class="node-line"><i class="node-dot"></i><span class="node-name">Director</span><span class="node-status" data-status="working">空闲</span></span>
+                <span class="node-sub"><span class="node-role">主 Agent</span></span>
+                <span class="node-log">0 条分派跟踪，全部空闲</span></span>
+              <span class="node-meta"><span class="node-pct">62%</span><span class="hop"><span class="hop-time">11:39</span></span></span>
+            </div></div>
+            <div class="slot"><div class="node" data-status="blocked">
+              <span class="node-av avz"></span>
+              <span class="node-text"><span class="node-line"><i class="node-dot"></i><span class="node-name">Coder</span><span class="node-status" data-status="blocked">等待决策</span><span class="node-chip" data-tone="ask">key</span></span>
+                <span class="node-sub"><span class="node-role">实现</span></span>
+                <span class="node-log">docker-compose 里 redis 端口和本机 6379 撞了，需要确认是改端口还是停本机实例</span></span>
+              <span class="node-meta"><span class="node-pct">31%</span></span>
+            </div></div>
+            <div class="slot"><div class="node" data-status="done">
+              <span class="node-av avz"></span>
+              <span class="node-text"><span class="node-line"><i class="node-dot"></i><span class="node-name">QA</span><span class="node-status" data-status="done">已完成</span></span>
+                <span class="node-sub"><span class="node-role">核验</span></span>
+                <span class="node-tools"><span class="node-tool">test</span><span class="node-tool" data-tone="ok">lint</span></span></span>
+              <span class="node-meta"><span class="node-pct">100%</span><span class="meter"><i class="meter-fill" style="width:100%"></i></span></span>
+            </div></div>
+          </div>
+          <div class="gate-slot"><div class="gate" data-state="blocked">
+            <div class="gate-head"><span class="gate-glyph">✓</span><span class="gate-title">准入检查</span><span class="gate-chip" data-state="blocked">1 条未达</span></div>
+            <div class="gate-conds">
+              <span class="gate-cond"><i class="gate-cond-dot"></i><span class="gate-cond-label">全部子 Agent 通过核验</span><span class="gate-cond-val">2/3</span></span>
+              <span class="gate-cond"><i class="gate-cond-dot"></i><span class="gate-cond-label">每项交付都有独立复核</span><span class="gate-cond-val">0</span></span>
+            </div>
+          </div></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>`;
@@ -136,6 +193,13 @@ const metrics = {
   splitChildWidths: [...document.querySelectorAll(".pf-collab .split > *")].map((n) => Math.round(n.getBoundingClientRect().width)),
   surfaceToken: getComputedStyle(el(".pf-collab")).getPropertyValue("--surface").trim(),
   bodyFont: cs(".pf-collab", "font-family").split(",")[0],
+  // 三层纵深：底色必须依次变浅，否则「主次」这套设计就退回成三块白板。
+  shellBg: cs(".pf-collab .app", "background-color"),
+  boardBg: cs(".pf-collab .board", "background-color"),
+  nodeRadius: cs(".pf-collab .node", "border-radius"),
+  userBubbleBg: cs('.pf-collab .msg[data-agent^="user"] .msg-body', "background-color"),
+  gateBg: cs(".pf-collab .gate", "background-color"),
+  nodeStatusStrip: pseudo('.pf-collab .node[data-status="working"]', "background-color"),
   // 竖线已删除（用户不要）：::before 的 content 必须是 "none"。加回来这里就会红。
   msgRailContent: pseudo(".pf-collab .msg", "content"),
 };
