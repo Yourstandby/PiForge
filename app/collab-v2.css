@@ -1184,3 +1184,43 @@
   background: color-mix(in oklab, var(--accent) 6%, transparent);
   color: var(--ink); font-weight: 650;
 }
+
+/* ⑤ 首段当领句：这段回复的第一句就是结论。抬 1px、色上一档——与后面的依据列表
+   拉开梯度，扫读时第一眼落在结论上，而不是落在"首先/这说明"这种起手上。 */
+.pf-collab.pf-collab .note .markdown-body > p:first-child,
+.pf-collab.pf-collab .msg-text .markdown-body > p:first-child {
+  font-size: 14.5px; line-height: 1.7; color: var(--ink);
+}
+
+/* h4 是过渡句（「为什么老是这样」），不是标题：11px 灰标签 + 字距，竖条与缩进都不要。
+   它夹在段落与列表之间断句，不该有块级的重量。 */
+.pf-collab.pf-collab .note .markdown-body h4,
+.pf-collab.pf-collab .msg-text .markdown-body h4 {
+  font-size: var(--fs-meta); font-weight: 600; letter-spacing: 0.04em;
+  color: var(--ink-mut);
+  margin: 14px 0 4px; margin-left: 0; padding-left: 0;
+  border-left: 0;
+}
+
+/* ⑥ 两种语气块（MarkdownView 按引用块首词打 data-tone）：
+   action = 要你点头的事，整条回复里唯一该抢注意力的东西；
+   meta   = 审计信息（自主决策 / 备注），退成小字，读不读都不影响理解。 */
+.pf-collab.pf-collab .note .markdown-body blockquote[data-tone="action"],
+.pf-collab.pf-collab .msg-text .markdown-body blockquote[data-tone="action"] {
+  border-left-width: 3px;
+  border-left-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  background: color-mix(in oklab, var(--accent) 7%, transparent);
+}
+.pf-collab.pf-collab .note .markdown-body blockquote[data-tone="meta"],
+.pf-collab.pf-collab .msg-text .markdown-body blockquote[data-tone="meta"] {
+  margin: 14px 0 0; padding: 0;
+  border-left: 0; border-radius: 0; background: none;
+  font-size: var(--fs-meta); line-height: 1.65; color: var(--ink-mut);
+}
+/* 降级块里不再需要强调：小字里的荧光底会变成一块脏色。 */
+.pf-collab.pf-collab .note .markdown-body blockquote[data-tone="meta"] strong,
+.pf-collab.pf-collab .msg-text .markdown-body blockquote[data-tone="meta"] strong {
+  background: none; font-weight: 600; color: var(--ink-mut);
+}
+.pf-collab.pf-collab .note .markdown-body blockquote[data-tone="meta"] p,
+.pf-collab.pf-collab .msg-text .markdown-body blockquote[data-tone="meta"] p { margin: 0 0 4px; }

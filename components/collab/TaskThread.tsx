@@ -64,6 +64,7 @@ import { meterByTurn, meterForItems, meterFromRounds, type SegmentMeter, type Us
 import { agentsFeed } from "@/lib/collab/live-store";
 import { formatTokenCount } from "@/lib/token-format";
 import { estimateImageTokens } from "@/lib/image-attachment";
+import type { PlanStrip } from "@/lib/collab/plan-strip";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
@@ -640,6 +641,7 @@ export function TaskThread({
   activeAgents,
   handoff,
   progress,
+  plan,
   tasks,
   queued,
   onStopAgent,
@@ -719,6 +721,13 @@ export function TaskThread({
   handoff?: ActivityHandoff | null;
   /** 派发进度阶段（A 唤醒 / B 拆解 / C 认领）：有它就画阶段条，只剩「已交给」才用 handoff。 */
   progress?: ProgressStrip | null;
+  /**
+   * 这一轮的计划步骤（3/6 · 正在接入进度条）。
+   *
+   * 人问「卡住了吗」时想看的就是这一条：协作流只有「最终回复」，模型每轮要十几次
+   * 往返，中间那几分钟界面上没有任何可核对的东西。计划本来就有，只是没摆到这儿。
+   */
+  plan?: PlanStrip | null;
   /** 交付清单（拆解结果）：左侧那张可折叠清单的数据源。 */
   tasks?: readonly CollabTask[];
   /** Host 侧排队条数（follow-up queue）：消息没丢，它排在主 Agent 这一轮之后。 */
@@ -1608,6 +1617,7 @@ export function TaskThread({
         agents={activeAgents ?? []}
         handoff={handoff ?? null}
         progress={progress ?? null}
+        plan={plan ?? null}
         queued={queued ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}

@@ -5,6 +5,8 @@ import type { ProgressPhase } from "@/lib/collab/progress";
 import type { AgentStage } from "@/lib/collab/stage";
 import { stageOf } from "@/lib/collab/stage";
 import type { TranslationKey } from "@/lib/i18n";
+import type { PlanStrip } from "@/lib/collab/plan-strip";
+import { PLAN_DOTS_MAX } from "@/lib/collab/plan-strip";
 import { useI18n } from "../I18nProvider";
 
 /** 阶段徽标文案：颜色与措辞都由阶段决定，组件不再各自判断。 */
@@ -155,6 +157,10 @@ export type ProgressStrip = {
   stale: boolean;
 };
 
+
+/* 步骤条的派生在 lib/collab/plan-strip.ts（纯函数、有单测）：组件里算它就会和
+   「阶段条」「已交给谁」各自判断"还在不在推进"。这里只负责画。 */
+
 const PHASE_STEPS: readonly { phase: ProgressPhase; key: string }[] = [
   { phase: "waking", key: "collab.progress.step.waking" },
   { phase: "reading", key: "collab.progress.step.reading" },
@@ -165,9 +171,11 @@ const PHASE_STEPS: readonly { phase: ProgressPhase; key: string }[] = [
 function ProgressBar({
   progress,
   queued,
+  plan,
 }: {
   progress: ProgressStrip;
   queued: number;
+  plan?: PlanStrip | null;
 }) {
   const { t } = useI18n();
   const index = Math.max(0, PHASE_STEPS.findIndex((step) => step.phase === progress.phase));
@@ -187,6 +195,35 @@ function ProgressBar({
       <span className="activity-phase" role="status" aria-live="polite">
         {current ? t(current.key as never) : null}
       </span>
+      {/*
+        计划步骤：派发阶段的四个点回答「叫醒到没」，这组点回答「活做到哪一步」。
+        两件事同时需要 —— 只有前者时，长任务的几分钟里进度条一直停在「Working」。
+        标题截断由 CSS 做：这里把全文放进 title，不替它决定显示多长。
+      */}
+      {plan && plan.total > 0 ? (
+        <span
+          className="activity-plan"
+          data-stalled={plan.stalled ? "true" : "false"}
+          title={plan.current ?? t("collab.plan.strip.done", { total: String(plan.total) })}
+        >
+          <ol className="activity-plan-dots" aria-hidden="true">
+            {Array.from({ length: Math.min(plan.total, PLAN_DOTS_MAX) }, (_, at) => (
+              <li
+                key={at}
+                className="activity-plan-dot"
+                data-state={at < plan.settled ? "done" : at === plan.settled ? "current" : "todo"}
+              />
+            ))}
+          </ol>
+          <span className="activity-plan-text">
+            {t("collab.plan.strip", {
+              done: String(Math.min(plan.settled, plan.total)),
+              total: String(plan.total),
+            })}
+          </span>
+          {plan.current ? <span className="activity-plan-now">{plan.current}</span> : null}
+        </span>
+      ) : null}
       {/* 拆解结果：0 条时不出这一格 —— 「拆出 0 条」和「还没拆」是两回事。 */}
       {progress.taskCount > 0 && (
         <span className="activity-tasks">
@@ -221,6 +258,7 @@ export function ActivityBar({
   agents,
   handoff,
   progress,
+  plan = null,
   queued = 0,
   onStop,
   stopping,
@@ -245,6 +283,13 @@ export function ActivityBar({
   onStop?: (agentId: string) => void;
   stopping?: boolean;
   onFocusAgent?: (agentId: string) => void;
+  /**
+   * 这一轮的计划步骤（plan 工具的状态派生）。给了就贴在阶段条右边。
+   *
+   * 为什么不单独一条：人看「在跑吗」和「做到第几步」是同一个动作，拆成两行后
+   * 视线要在输入框上沿来回跳，第二条永远被忽略。
+   */
+  plan?: PlanStrip | null;
 }) {
   const { t } = useI18n();
   /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
@@ -268,7 +313,13 @@ export function ActivityBar({
    * 所以只在确实有席位在跑时画阶段条；空闲时退回「已交给 X」或整条不画。
    */
   const liveStage = strip !== null && (agents.length > 0 || !(strip.phase === "reading" || strip.phase === "waking"));
-  if (!pendingHandoff && !strip && agents.length === 0) return null;
+  /**
+   * 计划还在推进时，即使派发阶段已收工（settled）也要保留这一条：
+   * 收工那一刻人最想知道的是「几步里做完了几步」，把它藏起来等于最后一屏没有结论。
+   * 全收尾（settled === total）且没人跑时它没有信息量 —— 那正是"完事了"，收掉。
+   */
+  const planLive = plan && plan.total > 0 && (plan.settled < plan.total || agents.length > 0) ? plan : null;
+  if (!pendingHandoff && !strip && !planLive && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
   /* 只摊开前几位，但人数用全量 —— 折叠不该把「7 个在跑」读成「4 个」。 */
@@ -276,7 +327,32 @@ export function ActivityBar({
   const hidden = agents.length - shown.length;
 
   if (strip && liveStage && !pendingHandoff) {
-    return <ProgressBar progress={strip} queued={queued} />;
+    return <ProgressBar progress={strip} queued={queued} plan={planLive} />;
+  }
+  /* 没有派发阶段条、但有计划在推进：单独把它画出来，不再整条不渲染。 */
+  if (!pendingHandoff && agents.length === 0 && planLive) {
+    return (
+      <div className="activity-progress" data-stale={planLive.stalled ? "true" : "false"} data-phase="plan">
+        <span className="activity-plan" data-stalled={planLive.stalled ? "true" : "false"} title={planLive.current ?? undefined}>
+          <ol className="activity-plan-dots" aria-hidden="true">
+            {Array.from({ length: Math.min(planLive.total, PLAN_DOTS_MAX) }, (_, at) => (
+              <li
+                key={at}
+                className="activity-plan-dot"
+                data-state={at < planLive.settled ? "done" : at === planLive.settled ? "current" : "todo"}
+              />
+            ))}
+          </ol>
+          <span className="activity-plan-text">
+            {t("collab.plan.strip", {
+              done: String(Math.min(planLive.settled, planLive.total)),
+              total: String(planLive.total),
+            })}
+          </span>
+          {planLive.current ? <span className="activity-plan-now">{planLive.current}</span> : null}
+        </span>
+      </div>
+    );
   }
 
   if (pendingHandoff) {
