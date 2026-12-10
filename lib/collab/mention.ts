@@ -57,17 +57,31 @@ export interface MentionCandidate {
  * 排序：在跑的在前、归档的在后，同档按名字。人多数时候是要找"现在能干活的
  * 那个人"，归档的留在列表里是为了能说"你上次做的那个接着改"。
  */
+export interface MentionFilterOptions {
+  /**
+   * 是否把「已结束（归档）」的候选手列出来。
+   *
+   * 默认不列：提及的语义是「把这条交给谁」，而归档的 Agent（临时子 Agent、
+   * 已收工的席位）接不了活 —— 列出来只会让人点一个不回话的人。
+   * 真要指名它（「你上次做的那个接着改」）时，把名字打进去再给一次同类检索即可，
+   * 那时是人的明确意图，不是列表在替他推荐。
+   */
+  includeArchived?: boolean;
+}
+
 export function filterMentionCandidates<T extends MentionCandidate>(
   agents: readonly T[],
   query: string,
+  options: MentionFilterOptions = {},
 ): T[] {
   const needle = query.trim().toLowerCase();
+  const pool = options.includeArchived ? agents : agents.filter((agent) => !agent.archived);
   const matched = needle
-    ? agents.filter(
+    ? pool.filter(
         (agent) =>
           agent.name.toLowerCase().includes(needle) || agent.id.toLowerCase().includes(needle),
       )
-    : [...agents];
+    : [...pool];
   return matched.sort((left, right) => {
     const rank = (agent: T) => (agent.archived ? 1 : 0);
     return rank(left) - rank(right) || left.name.localeCompare(right.name);

@@ -573,7 +573,9 @@ export function TaskThread({
   /** 进行中气泡的副标题：主 Agent 最近一次工具调用（正在读 X / 正在跑 bash）。 */
   streamingAction?: string | null;
   /**
-   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
+   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent。
+   * 默认不含已归档（临时子 Agent / 收工的席位）：它们接不了活，列出来只会让人
+   * 点到不回话的人。
    *
    * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
    */
