@@ -235,25 +235,51 @@
 .pf-collab.pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
 /* 附件脚注：一排 chip，标签与值分开；点不动但能 hover 出全路径。 */
 .pf-collab.pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563; background: var(--sunken); border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-sub); background: var(--sunken); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-collab.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
 /* 范围被拦下：全流程里唯一需要人动手的节点，所以给它边框和一个主按钮，
    而不是一段灰字 + 两个读不懂的芯片（原先它和一条普通记录同形，人直接扫过去）。 */
 /* 边框用的是 --warn-bg（比 --warn-border 更淡的底色），于是这个警示卡片的边框
    比它的底还浅 —— 卡片边界等于不存在，扫读时它与普通记录混在一起。语义色三件套
-   （ink / bg / border）里，描边该取 border 那一支。背景也改用令牌，别再硬写 #FFFDF7。 */
-.pf-collab.pf-collab .scope-nudge { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn-border); border-radius: 8px; background: var(--warn-bg); }
+   （ink / bg / border）里，描边该取 border 那一支。背景也改用令牌（--warn-bg），别再手写一个更浅的底色。
+   现在再补两笔：10px 上边距 + 2px 左侧 --warn-border 竖条。没有这两笔，它在 336px
+   中栏里就是正文的续段 —— 和上一条记录之间没有缝，也没有可扫读的左边沿。 */
+.pf-collab.pf-collab .scope-nudge {
+  margin-top: 10px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border: 1px solid var(--warn-border); border-left: 2px solid var(--warn-border);
+  border-radius: 8px; background: var(--warn-bg);
+}
 .pf-collab.pf-collab .scope-nudge[data-done="true"] { opacity: .72; }
-.pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.pf-collab.pf-collab .scope-nudge-title { font-size: 12px; font-weight: 600; color: var(--warn-ink); }
-.pf-collab.pf-collab .scope-nudge-reason { font-size: 11px; color: var(--ink-sub); }
-.pf-collab.pf-collab .scope-nudge-files { display: flex; flex-wrap: wrap; gap: 4px; }
-.pf-collab.pf-collab .scope-nudge-files .record-ref { max-width: 34ch; color: #2F3B52; background: #fff; }
+/* 卡头：标题与理由之间原先只有一个空格，读起来像一句话。理由改成右侧弱标签，
+   前置「·」当分隔（::before，不动 DOM 文案），margin-left:auto 把它推到右边。 */
+.pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; row-gap: 2px; }
+.pf-collab.pf-collab .scope-nudge-title { flex: none; font-size: 12px; font-weight: 600; line-height: 1.4; color: var(--warn-ink); }
+.pf-collab.pf-collab .scope-nudge-reason { margin-left: auto; font-size: 11px; line-height: 1.4; color: var(--ink-sub); white-space: nowrap; }
+.pf-collab.pf-collab .scope-nudge-reason::before { content: "\00b7"; margin-right: 5px; color: var(--ink-sub); }
+/* 文件名 chip 行：原先 .record-ref 的 max-width:34ch 比 336px 卡的内宽还大，又没有 min-width:0，
+   于是 chip 顶出右边界被硬切且不出现省略号。这里把它压回卡片内宽（100%）并允许换行。 */
+.pf-collab.pf-collab .scope-nudge-files { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.pf-collab.pf-collab .scope-nudge-files .record-ref {
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 10px/1.4 "JetBrains Mono", monospace; padding: 1px 5px; border-radius: 4px;
+  color: var(--ink-2); background: var(--sunken); border: 1px solid var(--border);
+}
 .pf-collab.pf-collab .scope-nudge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pf-collab.pf-collab .scope-nudge-go { border-color: var(--warn-border); background: #fff; color: var(--warn-ink); }
-.pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
+/* 主按钮：保留醒目度（--warn-* 三件套），只把高度/圆角/内距收进按钮尺度。
+   底与 hover 底都改成令牌 / color-mix（原先硬编码白底与琥珀底，暗色主题下会露白）。 */
+.pf-collab.pf-collab .scope-nudge-go {
+  height: 26px; padding: 0 10px; border-radius: var(--r-sm);
+  border-color: var(--warn-border); background: color-mix(in srgb, var(--warn-bg) 45%, var(--surface)); color: var(--warn-ink);
+}
+.pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: var(--warn-bg); border-color: var(--warn-border); }
 .pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
-.pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
+/* 提示句：它是纯文本，不是按钮。原先它与 .msg-badge 按钮同排、同尺寸量级，看着像
+   一个点不动的按钮。这里显式抹掉底色/边框，字号压到 11px，并强制独占一行
+   （order 推到按钮下方 + flex-basis 100%），不动 DOM。 */
+.pf-collab.pf-collab .scope-nudge-hint {
+  order: 9; flex: 1 0 100%; background: none; border: 0; border-radius: 0; padding: 0;
+  font-size: 11px; line-height: 1.5; color: var(--ink-sub);
+}
 /* 派活回执：一行状态。它是「同一件事又说了一遍」的那一遍，视觉上必须最轻——
    否则折叠了正文却把行做得和正文一样重，等于白折。 */
 .pf-collab.pf-collab .receipt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 6px; }
@@ -263,8 +289,11 @@
 .pf-collab.pf-collab .receipt-more:hover { border-color: #d0d0d0; }
 .pf-collab.pf-collab .receipt-body { flex: 1 0 100%; margin-top: 4px; padding-left: 14px; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
 /* 次按钮：只把草稿填进输入框，不发。视觉上必须比主按钮轻，否则人会连点两个。 */
-.pf-collab.pf-collab .scope-nudge-edit { border-color: #d0d0d0; background: transparent; color: var(--ink-sub); }
-.pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: #fff; border-color: #999; color: #333; }
+.pf-collab.pf-collab .scope-nudge-edit {
+  height: 26px; padding: 0 8px; border-radius: var(--r-sm);
+  border-color: var(--border); background: transparent; color: var(--ink-sub);
+}
+.pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: var(--sunken); border-color: var(--border); color: var(--ink-2); }
 /* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
 .pf-collab.pf-collab [data-clipped="true"] .markdown-body { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
