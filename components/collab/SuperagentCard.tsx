@@ -9,9 +9,9 @@
  *   - 不用模态/抽屉：点行按 action.kind 上抛，由页面决定路由；
  *   - 只用 collab 既有令牌（通过 Tailwind 任意值引用 CSS 变量），不新增颜色。
  *
- * 挂载位置：CollabSurface 的板头下方、TriageBar 之上。
+ * 挂载位置：chip 在 CollabSurface 顶栏右簇（和席位计数/只读药丸/工作台徽标同一条 22px 的排），
+ * 点开后的说明卡/驻场卡落在顶栏下面的驻场条 —— 44px 的顶栏装不下一张卡。
  */
-import { useId } from "react";
 import type { CardRow, SuperagentCard as CardModel, SuperagentCard } from "../../contract/domains/superagent.ts";
 
 /**
@@ -201,37 +201,51 @@ const ENABLE_HINT = [
   "PIFORGE_SUPERAGENT_MODE=observe",
 ].join("\n");
 
-export function SuperagentDisabledChip({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  /* id 走 useId：同一页可能出现两枚（预览 + 真实会话），手写死 id 会撞。 */
-  const panelId = useId();
+export function SuperagentDisabledChip({
+  open,
+  onToggle,
+  controls,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  /** 说明卡的 id：chip 在顶栏、卡片在驻场条，两处必须指向同一个节点。 */
+  controls: string;
+}) {
   return (
-    <div className="flex flex-col gap-2" data-open={open ? "true" : "false"}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        aria-controls={panelId}
-        title="点开看怎么启用"
-        style={CHIP_STYLE}
-        className={CHIP}
-      >
-        {/* 状态点与 .health-pill i 同尺寸（6px）：同一条栏里的圆点不该有三种大小。 */}
-        <i aria-hidden className="block size-1.5 shrink-0 rounded-full bg-[var(--st-idle)]" />
-        <span className="text-[var(--ink)]">驻场</span>
-        <span className="text-[var(--ink-mut)]">未启用</span>
-        <span aria-hidden className="text-[10px] opacity-60">{open ? "▴" : "▾"}</span>
-      </button>
-      {open ? (
-        <div
-          id={panelId}
-          className="ml-1 max-w-[420px] rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-sub)] shadow-[var(--shadow-card)]"
-        >
-          <p className="text-[var(--ink)]">配下面这些环境变量后重启即可启用（照抄）：</p>
-          {/* 代码块只许横向滚，不许折行：变量名被拆成两行就抄不出来了。 */}
-          <pre className="mt-2 overflow-x-auto whitespace-pre rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
-          <p className="mt-2 text-[var(--ink-mut)]">只想看版式：再加一行 PIFORGE_SUPERAGENT_DEMO=1。</p>
-        </div>
-      ) : null}
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls={controls}
+      title="点开看怎么启用"
+      style={CHIP_STYLE}
+      className={CHIP}
+    >
+      {/* 状态点与 .health-pill i 同尺寸（6px）：同一条栏里的圆点不该有三种大小。 */}
+      <i aria-hidden className="block size-1.5 shrink-0 rounded-full bg-[var(--st-idle)]" />
+      <span className="text-[var(--ink)]">驻场</span>
+      <span className="text-[var(--ink-mut)]">未启用</span>
+      <span aria-hidden className="text-[10px] opacity-60">{open ? "▴" : "▾"}</span>
+    </button>
+  );
+}
+
+/**
+ * 启用说明卡：**不挂在自己 chip 下面**，由 CollabSurface 塞进顶栏下的驻场条。
+ *
+ * chip 是 22px 药丸，属于顶栏那一排；卡片是三位数像素高的正文块，塞回那一排会把
+ * 44px 的顶栏撑破。所以 chip 与卡片分离，只靠 aria-controls/id 连起来。
+ */
+export function SuperagentDisabledHelp({ id }: { id: string }) {
+  return (
+    <div
+      id={id}
+      className="max-w-[520px] rounded-[var(--r-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[length:var(--fs-meta)] leading-relaxed text-[var(--ink-sub)] shadow-[var(--shadow-card)]"
+    >
+      <p className="text-[var(--ink)]">配下面这些环境变量后重启即可启用（照抄）：</p>
+      {/* 代码块只许横向滚，不许折行：变量名被拆成两行就抄不出来了。 */}
+      <pre className="mt-2 overflow-x-auto whitespace-pre rounded-[var(--r-sm)] bg-[var(--sunken)] p-2 font-mono text-[length:var(--fs-meta)] text-[var(--ink-sub)]">{ENABLE_HINT}</pre>
+      <p className="mt-2 text-[var(--ink-mut)]">只想看版式：再加一行 PIFORGE_SUPERAGENT_DEMO=1。</p>
     </div>
   );
 }

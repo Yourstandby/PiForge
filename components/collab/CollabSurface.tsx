@@ -11,7 +11,7 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
@@ -80,7 +80,7 @@ function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): stri
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
-import { SuperagentChip, SuperagentCardHost, SuperagentDisabledChip } from "./SuperagentCard";
+import { SuperagentChip, SuperagentCardHost, SuperagentDisabledChip, SuperagentDisabledHelp } from "./SuperagentCard";
 import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
 import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
@@ -366,6 +366,9 @@ function SurfaceLive({
   const [superagentCard, setSuperagentCard] = useState<SuperagentCardResult | undefined>(undefined);
   /** 默认收纳：健康时它只该在视线边缘，铺开是人的主动选择（选中状态只活在这个组件里）。 */
   const [superagentOpen, setSuperagentOpen] = useState(false);
+  /* chip 在顶栏、说明卡在顶栏下的驻场条：两处要同一个 id，所以在这里生成一次下发。
+     useId 而不是写死 —— 同一页可能有两块协作面（预览 + 真实会话）。 */
+  const superagentPanelId = useId();
   useEffect(() => {
     let stopped = false;
     const load = () => {
@@ -1290,6 +1293,18 @@ function SurfaceLive({
               去和真正的错误抢注意力。点开是一张说明卡，写清是什么、被挡的是哪两个动作。 */}
           <ReadOnlyBanner health={health} now={now} />
           <span className="demo-badge">{t("collab.workspace")}</span>
+          {/* 驻场：一枚 22px 药丸，和同排的席位计数/只读药丸/工作台徽标同一度量 —— 它属于这条栏。
+              点开后的卡片装不进 44px，交给下面那条驻场条。 */}
+          {superagentCard && "enabled" in superagentCard ? (
+            <SuperagentDisabledChip
+              open={superagentOpen}
+              controls={superagentPanelId}
+              onToggle={() => setSuperagentOpen((open) => !open)}
+            />
+          ) : null}
+          {superagentCard && !("enabled" in superagentCard) && !superagentOpen ? (
+            <SuperagentChip card={superagentCard} onExpand={() => setSuperagentOpen(true)} />
+          ) : null}
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
               <span key={agent.id} className="stack-av" data-status={agent.status}>
@@ -1300,13 +1315,15 @@ function SurfaceLive({
           </span>
         </header>
 
-        {/* 驻场：默认收成一枚 chip；点开才在板头下方铺成卡片。未启用时两者都不渲染。 */}
-        <div className="px-3 pb-1">
-          {superagentCard && "enabled" in superagentCard ? (
-            <SuperagentDisabledChip open={superagentOpen} onToggle={() => setSuperagentOpen((open) => !open)} />
-          ) : null}
-          {superagentCard && !("enabled" in superagentCard) && !superagentOpen ? (
-            <SuperagentChip card={superagentCard} onExpand={() => setSuperagentOpen(true)} />
+        {/* 驻场条：只承载点开后的内容（启用说明卡 / 驻场卡），chip 本身在顶栏那一排。
+            这一格**必须常驻**：.app 的行定义按直接子元素顺序排
+            （44px 顶栏 / auto 本条 / minmax(0,1fr) 主舞台 / auto 用量条），
+            条件渲染少一个孩子，.split 就掉进 auto 行、1fr 被上一条吃掉，
+            主舞台塌成一条 100px 的缝 —— 这就是「驻场 UI 坏掉」的真身。
+            没展开时它是空 div，auto 行塌成 0 高，不占版面。 */}
+        <div className={superagentOpen ? "px-3 pb-2" : undefined}>
+          {superagentCard && "enabled" in superagentCard && superagentOpen ? (
+            <SuperagentDisabledHelp id={superagentPanelId} />
           ) : null}
           {superagentOpen ? (
           <SuperagentCardHost

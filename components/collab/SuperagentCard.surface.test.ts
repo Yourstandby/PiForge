@@ -94,6 +94,22 @@ test("已挂载：CollabSurface 在板头下方渲染它，且轮询有清理", 
   assert.match(surface, /fetchSuperagentCard/, "数据只从 /api 来");
 });
 
+test("驻场条不撑破 .app 网格：chip 在顶栏药丸排，展开区常驻", () => {
+  const surface = read("components/collab/CollabSurface.tsx");
+  const laid = read("app/collab-v2.css");
+  /* .app 的行定义按直接子元素顺序排，四个孩子四行：顶栏 / 驻场条 / 主舞台 / 用量条。
+     设计稿只写了两行 —— 第三个孩子掉进隐式行，1fr 被上一个孩子吃掉，
+     主舞台挤成一条缝、内容被裁（用量条当年就是这么"渲染了但看不见"的）。 */
+  assert.match(laid, /grid-template-rows: 44px auto minmax\(0, 1fr\) auto/, ".app 必须给驻场条留一行");
+  /* 驻场条不许条件渲染（否则 .split 换行号）；空内容靠 auto 行塌成 0 高。 */
+  assert.match(surface, /className=\{superagentOpen \? "px-3 pb-2" : undefined\}/, "驻场条必须常驻");
+  /* chip 在顶栏里（工作台徽标之后、头像堆叠之前），不许回到顶栏下面自成一行。 */
+  const header = surface.slice(surface.indexOf('className="demo-badge"'), surface.indexOf('className="stack"'));
+  assert.match(header, /SuperagentDisabledChip/, "未启用 chip 在顶栏药丸排里");
+  assert.match(header, /<SuperagentChip/, "驻场 chip 在顶栏药丸排里");
+  assert.match(surface, /<SuperagentDisabledHelp id=\{superagentPanelId\} \/>/, "说明卡落在驻场条里");
+});
+
 test("契约与 Host 同形：字段名只在 contract 定义一次", () => {
   for (const field of ["CardTone", "CardRow", "CardSection", "SuperagentCard", "SuperagentCardResult"]) {
     const pattern = new RegExp("export (type|interface) " + field);
