@@ -884,95 +884,146 @@
   font-size: 11px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
 }
 
-/* ── 在跑提示条（ActivityBar）美化 ────────────────────────────────────────────
-   原来是「一排等宽字挤在灰条里」：谁在跑看不出来（只有虚线下划线），
-   时长和正文同色、眼睛找不到，多个席位时任务文本互相挤压。
-   改法都落在不改变信息量的地方：
-   · 每个人的名字前加一个状态点，跑=绿、卡=橙；名字从虚线下划线改成实心底色药丸，
-     点击区域更大，也跟右栏节点卡片的语言一致；
-   · 任务文本降一级色、限一行、加 hover 全量 title，不再占用主线注意力；
-   · 时长与大数字用等宽 tabular-nums 靠右，卡住时整条变色并给左侧 2px 警示条；
-   · 停止按钮独立成描边按钮，hover 才上色 —— 常驻但不抢眼。 */
-.pf-collab.pf-collab .activity-bar {
-  gap: 9px; line-height: 1.5;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+/* ── 在跑提示条（ActivityBar）：一句话，不是一排小部件 ──────────────────────
+   上一版把四个词各装进一个盒子（名字药丸 / 阶段药丸 / 时长灰底 / 停止描边按钮），
+   再把绿色、蓝色、灰色、深色四种语义色同时压进八个字里 —— 读起来像仪表盘。
+   这一版只留「一句状态」：
+   ● 1 个在跑   clock-unify · 工具 bash · 38s                    停止
+   · 整条去掉灰底，只留顶部 1px 分隔线；高度收到 32px，字面统一 11px 一条基线；
+   · 名字只留状态点 + 文字（hover 下划线），不再有底色与描边；
+   · 「工具 bash」是词级标签，纯文本 --ink-2，用「·」分隔，不再用 accent 蓝勾边；
+   · 时长纯文本 + tabular-nums，数字对齐；卡住只换字色，不加框；
+   · 停止降为文字按钮（--ink-sub），hover 才上 danger 与下划线，靠 margin-left:auto 推右。
+   信息量不变：谁、什么阶段、在干什么、多久、能不能停，五件事都还在。 */
+/* 整条：透明底 + 顶部一条线。提权三级是必须的 —— collab-v2.css 在本文件之后加载，
+   同权重（.pf-collab.pf-collab）会被它的 --sunken 灰底覆盖回去。 */
+.pf-collab.pf-collab.pf-collab .activity-bar {
+  align-items: center; gap: 8px;
+  min-height: 32px; max-height: 36px; padding: 4px 10px;
+  background: transparent; border-top: 1px solid var(--line-soft);
+  box-shadow: none; font-size: 11px; line-height: 1.5; color: var(--ink-2);
 }
-/* 卡住不再整条铺橙底：那是"警告面板"的语气，而这里只是"这一轮慢了点"。
-   改成中性底 + 左侧一条窄的警示竖线 + 橙色只在文字与状态点上出现。 */
+/* 卡住：不再铺中性底（那还是「一块面板」），只留左侧 2px 警示竖线 + 橙色字。 */
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] {
-  background: var(--sunken-2);
+  background: transparent;
   border-left: 2px solid var(--warn-ink);
   color: var(--ink-2);
 }
 .pf-collab.pf-collab .activity-dot { flex: none;
-  box-shadow: 0 0 0 3px rgba(21,128,61,.14);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok-ink) 14%, transparent);
 }
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-dot {
-  box-shadow: 0 0 0 3px rgba(217,176,114,.22);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-ink) 18%, transparent);
 }
-.pf-collab.pf-collab .activity-count {
-  font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap;
+/* 人数：整条的主句。与正文同色阶（--ink-2），靠 600 字重而不是颜色抬起来。
+   i18n 给的是一整串「N 个在跑」，没法只给数字加粗；留 600 保持它是一句主句。 */
+.pf-collab.pf-collab.pf-collab .activity-count {
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .pf-collab.pf-collab .activity-list { gap: 12px; }
+/* 席位之间只留这一条竖线：药丸没了，它旁边不会再有第二条。
+   gap 收到了 5px（design 4 / v2 6）：三个词现在是一句话，既不能挤成一团，也不能像三个控件。 */
+.pf-collab.pf-collab.pf-collab .activity-agent { gap: 5px; }
 .pf-collab.pf-collab .activity-agent + .activity-agent {
   padding-left: 12px; border-left: 1px solid var(--line-soft);
 }
-.pf-collab.pf-collab .activity-name {
-  display: inline-flex; align-items: center; gap: 4px;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 5px; padding: 1px 6px; text-decoration: none;
-  transition: background-color .12s ease, border-color .12s ease;
+/* 名字：状态点 + 文字。没有底色、没有描边、没有内边距 ——
+   点击区域靠 gap 与行高撑，视觉上就是一个词。 */
+.pf-collab.pf-collab.pf-collab .activity-name {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  background: transparent; border: 0; border-radius: 0; padding: 0;
+  font-size: 11px; font-weight: 600; line-height: inherit;
+  color: var(--ink); text-decoration: none; cursor: pointer;
+  transition: color .12s ease;
 }
 .pf-collab.pf-collab .activity-name::before {
   content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ok-ink); flex: none;
 }
 .pf-collab.pf-collab .activity-agent[data-stalled="true"] .activity-name::before { background: var(--warn-ink); }
-.pf-collab.pf-collab .activity-name:hover { background: var(--accent-soft); border-color: var(--accent-line); }
-.pf-collab.pf-collab .activity-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab.pf-collab .activity-flag {
-  font-size: 10px; padding: 1px 5px; border-radius: 4px;
-  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-border);
+/* 悬停只给一条淡淡的实线下划线（accent-line 是线色不是填充色，不构成第二层底）。 */
+.pf-collab.pf-collab.pf-collab .activity-name:hover {
+  background: transparent; color: var(--ink);
+  text-decoration: underline; text-decoration-color: var(--accent-line);
+  text-decoration-thickness: 1px; text-underline-offset: 2px;
 }
-.pf-collab.pf-collab .activity-elapsed {
+.pf-collab.pf-collab .activity-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 阶段徽标（「工具」「在等」）在这一行里降为词级标签：没有边框、没有底色、没有蓝，
+   前面一个「·」跟名字接成一句话。内部的阶段点已由这枚标签文字本身表达，去掉，
+   否则「clock-unify ● · ● 工具」会在一行里出现两颗点。着色只在卡住时用（.activity-flag）。
+   选择器三级 = 与设计稿里 .activity-stage[data-stage="..."] 同权重后再靠文件顺序胜出。 */
+.pf-collab.pf-collab.pf-collab .activity-stage {
+  gap: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; font-weight: 400; line-height: inherit; letter-spacing: 0;
+  color: var(--ink-2);
+}
+.pf-collab.pf-collab.pf-collab .activity-stage::before {
+  content: "·"; margin-right: 6px; color: var(--ink-faint);
+}
+.pf-collab.pf-collab.pf-collab .activity-stage i { display: none; }
+/* 工具名 / 任务文本：与阶段标签同一档（11px / --ink-2），它们合起来读作「工具 bash」。 */
+.pf-collab.pf-collab.pf-collab .activity-task {
+  font-size: 11px; line-height: inherit; color: var(--ink-2);
+}
+/* 卡住的秒数：只在此时出现，纯文字 + 橙色，不再自带一个描边小框。 */
+.pf-collab.pf-collab.pf-collab .activity-flag {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; line-height: inherit; color: var(--warn-ink);
+}
+/* 进度卡（.activity-progress，另一块）里的时长维持上一版：那里是卡片内部的一行元信息，
+   不是这条状态句的尾巴 —— 这一条只是为了不让本段把别的组件带下水。 */
+.pf-collab.pf-collab .activity-progress .activity-elapsed {
   font-size: 10.5px; color: var(--ink-mut);
   padding: 1px 6px; border-radius: 5px; background: var(--sunken);
   font-variant-numeric: tabular-nums;
 }
-.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
-  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+/* 时长：纯文本 + tabular-nums，靠一个小小的「·」与前文分开，不再占一块灰底。
+   限定在 .activity-bar 里：.activity-elapsed 这个类在进度卡里还有一个实例。 */
+.pf-collab.pf-collab.pf-collab .activity-bar .activity-elapsed {
+  margin-left: 6px; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; line-height: inherit; color: var(--ink-mut);
+  font-variant-numeric: tabular-nums;
 }
-/* 停止：常驻但低对比，hover 才升起来。
-   ActivityBar 把停止从「整条一个 .seg-xs」改成「每位一个 .activity-stop」之后，
-   这里必须跟着换选择器：还是 .seg-xs button 的话按钮会落回浏览器默认外观
-   （灰底 3D 边框），一行里最刺眼的反而是最不该吸引注意的那个。 */
+.pf-collab.pf-collab.pf-collab .activity-bar .activity-elapsed::before {
+  content: "·"; margin-right: 6px; color: var(--ink-faint);
+}
+/* 卡住时时长是唯一的橙色文字（不加框、不加底），一眼就落在数字上。 */
+.pf-collab.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
+  color: var(--warn-ink); background: transparent;
+}
+/* 停止：文字按钮。常驻但不描边 —— 一行里最不该抢眼的那个就用最轻的形态，
+   hover 才上 danger 色与下划线；margin-left:auto 把它推到行尾，与信息分开。 */
 .pf-collab.pf-collab .activity-stop {
-  flex: none; font: inherit; font-size: 11px; line-height: 1.5;
-  padding: 1px 7px; border-radius: 5px; cursor: pointer;
-  color: var(--ink-2); background: var(--surface); border: 1px solid var(--border);
-  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+  flex: none; margin-left: auto; font: inherit; font-size: 11px; line-height: 1.5;
+  padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer;
+  color: var(--ink-sub); text-decoration: none;
+  transition: color .12s ease;
 }
 .pf-collab.pf-collab .activity-stop:hover:not(:disabled) {
-  color: var(--danger-ink); border-color: var(--danger-bg); background: var(--danger-bg);
+  color: var(--danger-ink); background: transparent;
+  text-decoration: underline; text-decoration-color: var(--danger-ink);
+  text-decoration-thickness: 1px; text-underline-offset: 2px;
 }
 .pf-collab.pf-collab .activity-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 停止中：保持宽度不变（文案换成「停止中…」），但要明显不可再点。 */
 .pf-collab.pf-collab .activity-stop:disabled { cursor: default; opacity: .55; }
 
-/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。 */
-.pf-collab.pf-collab .activity-more {
-  flex: none; font-size: 10.5px; color: var(--ink-mut); white-space: nowrap;
-  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。
+   与时长同样去掉灰底：这一行里任何底色都会重新变成「小部件」。 */
+.pf-collab.pf-collab.pf-collab .activity-more {
+  flex: none; font-size: 11px; color: var(--ink-mut); white-space: nowrap;
+  padding: 0; border: 0; border-radius: 0; background: transparent;
   font-variant-numeric: tabular-nums;
 }
-.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
-  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+.pf-collab.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
+  color: var(--warn-ink); background: transparent;
 }
-/* 暗色：渐变底与白内阴影在深底上会发脏，换成纯色 + 深内阴影。 */
+/* 暗色：这条现在没有底色，也就没有「深底上发脏」的问题，只需把顶部分隔线与
+   人数的色阶压回同一套令牌（第 794 行那条写死的深色底必须在这里被压掉）。 */
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-bar {
-  background: #1c2027; box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+  background: transparent; box-shadow: none; border-top-color: var(--line-soft);
 }
-:root[data-theme="dark"] .pf-collab.pf-collab .activity-name { background: #22262d; border-color: #2b3038; }
-:root[data-theme="dark"] .pf-collab.pf-collab .activity-elapsed { background: #22262d; }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-count { color: var(--ink-2); }
 
 /* ── 记录里的附件缩略图 ──────────────────────────────────────────────────────
    贴进对话的图必须以缩略图出现在正文上方：只留一行文件名，回头翻记录根本
