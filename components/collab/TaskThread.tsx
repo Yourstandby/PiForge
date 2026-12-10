@@ -349,8 +349,14 @@ function Block({
         </span>
         <span className="tool-name">{item.text}</span>
         {item.detail && <span className="tool-args">{item.detail}</span>}
-        <span className="tool-res" data-ok={item.tone === "fail" ? "false" : "true"}>
-          {TONE_MARK[item.tone]}{" "}
+        {/* 这一行只有颜色会变（失败红、成功绿），读屏拿不到任何区别 —— 把状态词
+            显式交给 aria-label，图标仍对视觉用户隐藏。 */}
+        <span
+          className="tool-res"
+          data-ok={item.tone === "fail" ? "false" : "true"}
+          aria-label={t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+        >
+          <span aria-hidden="true">{TONE_MARK[item.tone]}{" "}</span>
           {t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
         </span>
       </div>

@@ -108,6 +108,16 @@ export function ToolGroup({
           role="button"
           tabIndex={0}
           aria-expanded={failOpen}
+          /*
+           * 失败不只用红竖线表达：aria-label 让读屏念出「N 条工具调用失败」，
+           * 而不只是重复里面的「失败 / 点开查看」。
+           *
+           * 这里刻意不加 role="alert"：这个块本身已经是 role="button" 且可聚焦，
+           * 再叠一个 alert 会让它在出现的瞬间抢走焦点播报，并且两个 role 冲突时
+           * 浏览器只认第一个 —— 想要「自动播报」需要外层再包一个 aria-live 容器，
+           * 那是结构改动，不在这一步里做。
+           */
+          aria-label={failed + " 条工具调用失败，展开查看"}
           data-fail="true"
           onClick={() => setFailOpen((value) => !value)}
           onKeyDown={(event) => {

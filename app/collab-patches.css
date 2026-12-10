@@ -536,7 +536,20 @@
   white-space: normal; word-break: break-word;
 }
 .pf-collab.pf-collab .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
+/*
+ * 触控与键盘目标的尺寸底线：可点元素至少 24×24（WCAG 2.2 AA「Target Size (Minimum)」），
+ * 触屏 / 高 DPI 下要 32 以上才点得中。这里原来是一个 11px 的 ✕ 字，实际可点区
+ * 只有 11×11 —— 贴了 2 张图后想删掉其中一张，十次有三次点到旁边的图。
+ * 用 min-width/height + inline-flex 居中，而不是 padding：padding 会把 ✕ 推到
+ * 芯片边缘外，视觉上「删除」离图片更远、更难对应。
+ */
+.pf-collab.pf-collab .attach-remove {
+  border: 0; background: none; cursor: pointer; color: var(--ink-sub);
+  font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; min-height: 24px; padding: 0; border-radius: 4px;
+}
+.pf-collab.pf-collab .attach-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
 /* 缩略图是按钮不是链接：点开走 ImageLightbox，别再整页跳到 /api/files。 */
@@ -1772,12 +1785,18 @@
  *
  * 用 CSS content 而不是改 TSX：这几档角标在三个组件里各拼一次，改结构要动三处，
  * 而字形是纯装饰 —— 角标本身就是文本，读屏已经能读到中文。
+ *
+ * 读屏兼容：CSS ::before 的 content 在 Chromium 中**会**被读出来（"◉ 常驻"），
+ * 单靠 content 等于往无障碍树里塞了一个无名符号。所以配套用
+ * `content: "◉ " / ""` 的 alternative text 语法（Chromium 支持）：斜杠后面是空串，
+ * 屏幕阅读器读到的是空，视觉上仍是字形。不支持该语法的浏览器会退回整串
+ * （读到 "◉ / "），比丢失信息好；要完全干净就得上 aria-hidden 的真实 DOM。
  */
-.pf-collab.pf-collab .node-chip[data-tone="resident"]::before { content: "◉ "; }
-.pf-collab.pf-collab .node-chip[data-tone="temp"]::before { content: "○ "; }
-.pf-collab.pf-collab .node-chip[data-tone="recall"]::before { content: "↺ "; }
-.pf-collab.pf-collab .node-chip[data-tone="ask"]::before { content: "◔ "; }
-.pf-collab.pf-collab .node-chip[data-tone="deny"]::before { content: "⛔ "; }
+.pf-collab.pf-collab .node-chip[data-tone="resident"]::before { content: "◉ " / ""; }
+.pf-collab.pf-collab .node-chip[data-tone="temp"]::before { content: "○ " / ""; }
+.pf-collab.pf-collab .node-chip[data-tone="recall"]::before { content: "↺ " / ""; }
+.pf-collab.pf-collab .node-chip[data-tone="ask"]::before { content: "◔ " / ""; }
+.pf-collab.pf-collab .node-chip[data-tone="deny"]::before { content: "⛔ " / ""; }
 
 /* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
 .pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }
@@ -1791,6 +1810,9 @@
   font: inherit; color: inherit; text-align: left;
 }
 .pf-collab.pf-collab .gate-cond:not(:disabled) { cursor: pointer; }
+.pf-collab.pf-collab .gate-cond:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-collab.pf-collab .decomp-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-collab.pf-collab .node-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .pf-collab.pf-collab .gate-cond:not(:disabled):hover .gate-cond-label { text-decoration: underline; }
 
 /* 有交接去向的人：那条导轨线常亮，链路方向不再只靠一次性光点。 */
@@ -2124,6 +2146,7 @@
   outline: none;
 }
 .pf-collab.pf-collab .cap-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pf-collab.pf-collab .cap-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab.pf-collab .cap-search::placeholder { color: var(--ink-faint); }
 .pf-collab.pf-collab .cap-more {
   align-self: flex-start;
