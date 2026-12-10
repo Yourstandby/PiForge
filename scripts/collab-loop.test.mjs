@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { DEFAULT_INTEGRATION_VERIFY, attributeConflicts, decideNext, dispatchEntries, integrationCommands, runPool, sliceWorktreeDir } from "./collab-loop.mjs";
+import { DEFAULT_INTEGRATION_VERIFY, attributeConflicts, buildStatusReport, decideNext, dispatchEntries, integrationCommands, runPool, selectGateTargets, sliceWorktreeDir, suggestReplan } from "./collab-loop.mjs";
 import { parseContract } from "./task-contract.mjs";
 
 const slice = (over = {}) => ({ id: "w1", hasWorktree: true, dirty: false, commits: 1, gateRan: true, gateOk: true, failures: 0, ...over });
@@ -14,10 +14,19 @@ test("没有切片 = 契约错了，不是派活阶段", () => {
   assert.equal(decideNext({ slices: [] }).action, "stalled");
 });
 
-test("熔断优先于一切：失败率到线就停，不重派", () => {
-  const verdict = decideNext({ slices: [slice({ failures: 1 }), slice({ id: "w2", failures: 1 })], failureRatio: 0.5 });
+test("熔断：大面积同时红才停，单片红只是 needs-fix（否则 --retry-failed 没机会用）", () => {
+  const mass = decideNext({ slices: [slice({ failures: 1 }), slice({ id: "w2", failures: 1 })], failureRatio: 0.5 });
+  assert.equal(mass.action, "stalled");
+  assert.deepEqual(mass.ids, ["w1", "w2"]);
+  const single = decideNext({ slices: [slice({ gateOk: false, failures: 1 }), slice({ id: "w2" })], failureRatio: 0.5 });
+  assert.equal(single.action, "needs-fix", "1/2 红应当允许重试那一片");
+  assert.deepEqual(single.ids, ["w1"]);
+});
+
+test("单片重试到上限就停：重派同一契约只会重复同一个错", () => {
+  const verdict = decideNext({ slices: [slice({ gateOk: false, failures: 3 }), slice({ id: "w2" })], failureRatio: 0.5 });
   assert.equal(verdict.action, "stalled");
-  assert.deepEqual(verdict.ids, ["w1", "w2"]);
+  assert.deepEqual(verdict.ids, ["w1"]);
 });
 
 test("没建树先分发；有树但没提交先等提交", () => {
@@ -112,6 +121,56 @@ test("合流冲突归因：文件映射回声明者，没声明过的单独标�
   const rows = attributeConflicts(contract, [{ id: "w2", files: ["lib/render/table.ts", "app/page.tsx"] }]);
   assert.deepEqual(rows[0], { id: "w2", file: "lib/render/table.ts", owner: "w1" });
   assert.equal(rows[1].owner, "", "没人声明过的文件 = 漏声明，不能算到冲突方头上");
+});
+
+test("重切建议：越界改动的文件给出可执行的 paths 迁移（from → to）", () => {
+  const contract = parseContract(JSON.stringify({
+    taskId: "t10",
+    slices: [{ id: "w1", paths: ["lib/render"] }, { id: "w2", paths: ["components/preview"] }],
+  }), "test");
+  const [move] = suggestReplan(contract, [{ id: "w2", file: "lib/render/table.ts", owner: "w1" }]);
+  assert.equal(move.kind, "move-ownership");
+  assert.equal(move.from, "w1");
+  assert.equal(move.to, "w2");
+  assert.match(move.text, /挪给 w2/, "建议必须点名改哪一侧，不能只说「有冲突」");
+});
+
+test("重切建议：没人声明 = 漏声明；自己声明自己改 = 另一侧越界", () => {
+  const contract = parseContract(JSON.stringify({
+    taskId: "t11",
+    slices: [{ id: "w1", paths: ["lib/render"] }, { id: "w2", paths: ["components/preview"] }],
+  }), "test");
+  assert.equal(suggestReplan(contract, [{ id: "w1", file: "app/page.tsx", owner: "" }])[0].kind, "declare-missing");
+  assert.equal(suggestReplan(contract, [{ id: "w1", file: "lib/render/a.ts", owner: "w1" }])[0].kind, "self-conflict");
+});
+
+test("重切建议：两个切片声明了同一路径说明契约本身漂移了", () => {
+  const contract = parseContract(JSON.stringify({
+    taskId: "t12",
+    slices: [{ id: "w1", paths: ["lib/"] }, { id: "w2", paths: ["lib/"] }],
+  }), "test");
+  assert.equal(suggestReplan(contract, [{ id: "w1", file: "lib/a.ts", owner: "w1" }])[0].kind, "split-file");
+});
+
+test("status --json 的字段稳定：不含时间细节、带 next（编排器要解析它）", () => {
+  const contract = parseContract(JSON.stringify({
+    taskId: "t13",
+    integrationBranch: "integration/t13",
+    slices: [{ id: "w1", paths: ["a"] }],
+  }), "test");
+  const report = buildStatusReport({ contract, slices: [slice()], state: { mergedAt: 0, integratedAt: 0 } });
+  assert.deepEqual(Object.keys(report), ["schema", "taskId", "integrationBranch", "slices", "mergedAt", "integratedAt", "replanNeeded", "next"]);
+  assert.equal(report.next.action, "merge");
+  assert.equal(report.schema, 1);
+});
+
+test("--retry-failed 只选上次红的；没有红片时是空集（不是参数错）", () => {
+  const entries = [{ id: "w1" }, { id: "w2" }];
+  const slices = { w1: { gate: { ok: true } }, w2: { gate: { ok: false } } };
+  assert.deepEqual(selectGateTargets(entries, { retryFailed: true, slices }).map((row) => row.id), ["w2"]);
+  assert.deepEqual(selectGateTargets(entries, { retryFailed: true, slices: { w1: {}, w2: {} } }), []);
+  assert.equal(selectGateTargets(entries, {}).length, 2);
+  assert.deepEqual(selectGateTargets(entries, { onlyId: "w1", retryFailed: true, slices }).map((row) => row.id), ["w1"], "显式切片优先于 retry 过滤");
 });
 
 test("合流冲突后必须先重切契约：needs-replan 优先于熔断和分发", () => {

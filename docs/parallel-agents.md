@@ -75,9 +75,11 @@ node scripts/session-worktree.mjs remove ui      # 脏或未合并默认拒绝�
 
 # 协作 loop（读 .pi/tasks/<taskId>/contract.json）
 node scripts/collab-loop.mjs plan   <contract>   # 按契约建树 + 打印派活清单（含 SCOPE/验收命令）
-node scripts/collab-loop.mjs status <contract>   # 现场探测 + 裁决下一步
-node scripts/collab-loop.mjs gate   <contract> [slice]   # 在该片自己的树里跑 verify
+node scripts/collab-loop.mjs status <contract> [--json]  # 裁决下一步；--json 给编排器
+node scripts/collab-loop.mjs gate   <contract> [slice] [--retry-failed] [--parallel N]
 node scripts/collab-loop.mjs merge  <contract> [--dry]   # 按拓扑序合进 integration/<taskId>
+node scripts/collab-loop.mjs verify <contract> [--cmd "…"]  # 集成分支跑全量
+node scripts/collab-loop.mjs cleanup <contract> [--force]   # 回收工作树 + 分支
 ```
 
 **loop 的六个阶段**（`status` 输出的 `action`，顺序即优先级）：
@@ -87,7 +89,7 @@ node scripts/collab-loop.mjs merge  <contract> [--dry]   # 按拓扑序合进 in
 | `dispatch` | 有切片还没自己的工作树 | `plan`，把清单贴给 worker |
 | `await-commit` | 树是脏的、或建了树没提交 | 等 worker 提交（闸门不验草稿） |
 | `gate` | 有提交但没验过 | `gate <slice>` |
-| `needs-fix` | 闸门红在自己的改动上 | 带 feedback 打回该切片 |
+| `needs-fix` | 闸门红在自己的改动上 | `gate --retry-failed` 只重跑红的那几片；连续 3 次仍红才转 `stalled` |
 | `merge` | 全部切片闸门通过 | `merge`（拓扑序，冲突=规划错误） |
 | `verify-integration` | 已合流 | 在 integration 分支跑全量 |
 | `complete` / `stalled` | 集成验证通过 / 失败率到线 | 交人复核 / 改契约重切 |
@@ -110,7 +112,7 @@ loop 是长跑：状态文件会丢、树会撞、合流会冲突。每一类都
 | `plan` 报「目录已存在」 | 上一轮残留，或 `state.json` 丢了 | 幂等：已有树直接复用并补记 state，不重复建。要重建先 `cleanup` |
 | 两个任务抢同一个工作树 | 目录只用了 `slice.id` | 已修：目录带 `taskId`（`<repo>-<taskId>-<slice>`），不撞 |
 | `state.json` 解析失败 / 被删 | 写入中途被打断 | 已修：原子写（`.tmp` + rename）。真丢了也没事：`status` 按磁盘现场探测，`plan` 会补记 |
-| `merge` 冲突 | 路径所有权切错了，不是技术问题 | `status` 转 `needs-replan`，并打印「冲突文件 ← 哪个切片声明过它」。**按归因改契约重切，不要手工解冲突** |
+| `merge` 冲突 | 路径所有权切错了，不是技术问题 | `status` 转 `needs-replan`，打印「冲突文件 ← 声明者」以及**重切建议**（`move-ownership` / `declare-missing` / `split-file` / `self-conflict`，含 from → to）。照着改 `paths`，不要手工解冲突 |
 | `verify` 说主仓不干净 | 有别人的在途改动 | 集成验证必须从干净状态开始，否则验的是别人的草稿（假绿）。等对方提交或换 worktree |
 | 集成验证失败 | 跨切片接口错位 | 已留在 `integration/<taskId>` 分支上，现场留给人看；改完在集成分支上补提交，再跑一次 `verify` |
 | `gate --parallel 4` 直接 OOM | 并发 `tsc` 吃堆（`PIFORGE_HEAP_MB` 默认 6144） | 默认并行度就是 1；要快按 CPU 核数减半给，别按「越多越快」给 |

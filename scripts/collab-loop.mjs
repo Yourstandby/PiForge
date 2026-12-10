@@ -39,6 +39,14 @@ import { cleanupVerdict, forceRemoveDir, repoRootOf } from "./session-worktree.m
 /** 失败率熔断沿用契约里的口径：区分不了「不够努力」和「契约写错了」，只看比例。 */
 export const DEFAULT_FAILURE_RATIO = 0.5;
 
+/**
+ * 单片重试上限。到了就停 —— 重派同一个契约只会重复同一个错。
+ *
+ * 和 DEFAULT_FAILURE_RATIO 分工：这一条管「一片反复红」，那一条管「大面积同时红」。
+ * 只有失败率没有重试上限时，2 片的契约只要红 1 片就立刻熔断，--retry-failed 永远用不上。
+ */
+export const RETRY_LIMIT = 3;
+
 /** 集成验证的兜底命令：契约没写 integrationVerify 时用它，而不是「什么都不验」。 */
 export const DEFAULT_INTEGRATION_VERIFY = "npm run verify -- --precommit";
 
@@ -137,8 +145,13 @@ export function decideNext(input) {
   const slices = input.slices ?? [];
   const ratio = Number.isFinite(input.failureRatio) ? input.failureRatio : DEFAULT_FAILURE_RATIO;
   if (!slices.length) return { action: "stalled", ids: [], reason: "契约里没有切片：先补契约，不是先派活" };
+  const exhausted = slices.filter((s) => Number(s.failures ?? 0) >= RETRY_LIMIT);
+  if (exhausted.length) {
+    return { action: "stalled", ids: exhausted.map((s) => s.id), reason: "这些切片已重试 " + RETRY_LIMIT + " 次仍失败：重派同一契约只会重复同一个错" };
+  }
   const failed = slices.filter((s) => s.failures > 0);
-  if (slices.length && failed.length / slices.length >= ratio) {
+  /* 单片红不是熔断信号，是 --retry-failed 的场合；两片以上同时红才说明契约/环境有问题。 */
+  if (failed.length >= 2 && failed.length / slices.length >= ratio) {
     return { action: "stalled", ids: failed.map((s) => s.id), reason: "失败率 " + failed.length + "/" + slices.length + " 达到熔断线，重派同一契约只会重复同一个错" };
   }
   const noTree = slices.filter((s) => !s.hasWorktree);
@@ -154,6 +167,70 @@ export function decideNext(input) {
   if (!input.mergedAt) return { action: "merge", ids: slices.map((s) => s.id), reason: "全部切片闸门通过，按拓扑序合流" };
   if (!input.integratedAt) return { action: "verify-integration", ids: [], reason: "已合流：在 integration 分支上跑全量，再决定交不交人" };
   return { action: "complete", ids: [], reason: "集成验证通过：可以交人复核" };
+}
+
+/**
+ * 状态报告：给机器看的那一份。
+ *
+ * 字段必须稳定 —— 编排器/面板要解析它，所以这里不放 Date.now、不放绝对路径、
+ * 不放「看情况」的字段。人对同一份数据另走人类可读分支，两边不各算一遍。
+ */
+export function buildStatusReport({ contract, slices, state }) {
+  const next = decideNext({
+    slices,
+    mergedAt: state.mergedAt,
+    integratedAt: state.integratedAt,
+    failureRatio: contract.stop?.failureRatio,
+    replanNeeded: Boolean(state.replanNeeded),
+    replanIds: (state.replanNeeded?.conflicts ?? []).map((row) => row.id),
+  });
+  return {
+    schema: 1,
+    taskId: contract.taskId,
+    integrationBranch: contract.integrationBranch,
+    slices,
+    mergedAt: state.mergedAt ?? 0,
+    integratedAt: state.integratedAt ?? 0,
+    replanNeeded: state.replanNeeded ?? null,
+    next,
+  };
+}
+
+/** 闸门选片：显式切片优先，其次 --retry-failed（只跑上次被判红的），否则全量。 */
+export function selectGateTargets(entries, { onlyId, retryFailed, slices } = {}) {
+  if (onlyId) return entries.filter((entry) => entry.id === onlyId);
+  if (retryFailed) return entries.filter((entry) => slices?.[entry.id]?.gate?.ok === false);
+  return entries;
+}
+
+/**
+ * 重切建议：把「冲突归因」变成「契约该怎么改」。
+ *
+ * 冲突不是技术问题，是切片边界画错了。所以输出要能直接照着改 contract.json 的
+ * paths —— 只说「w2 改了 w1 的文件」等于让人自己推结论。
+ */
+export function suggestReplan(contract, rows) {
+  const out = [];
+  for (const row of rows ?? []) {
+    const claimants = contract.slices.filter((slice) => slice.paths.some((p) => row.file === p || row.file.startsWith(p + "/")));
+    const self = claimants.find((slice) => slice.id === row.id);
+    if (!claimants.length) {
+      out.push({ kind: "declare-missing", file: row.file, from: "", to: row.id, text: "把 " + row.file + " 加进切片 " + row.id + " 的 paths：现在没有任何切片声明过它" });
+      continue;
+    }
+    if (self && claimants.length > 1) {
+      const other = claimants.find((slice) => slice.id !== row.id);
+      out.push({ kind: "split-file", file: row.file, from: other.id, to: row.id, text: row.file + " 被 " + other.id + " 与 " + row.id + " 同时声明：契约本身漂移了，要么把它切成两个文件，要么只留一个声明者" });
+      continue;
+    }
+    if (!self) {
+      const owner = claimants[0];
+      out.push({ kind: "move-ownership", file: row.file, from: owner.id, to: row.id, text: "把 " + row.file + " 的声明从 " + owner.id + " 挪给 " + row.id + "（实际改它的是 " + row.id + "）；或者让 " + row.id + " 撤回越界改动" });
+      continue;
+    }
+    out.push({ kind: "self-conflict", file: row.file, from: row.id, to: row.id, text: row.file + " 的声明者自己就改了它，冲突来自另一侧分支的未声明改动：给另一侧补声明，或先在集成分支上落一次" });
+  }
+  return out;
 }
 
 /** 限并发跑批：结果按输入顺序返回，异常不中断其它项（由调用方决定怎么算红）。 */
@@ -241,11 +318,16 @@ function plan(repoRoot, contract, options) {
   return 0;
 }
 
-function status(repoRoot, contract) {
+function status(repoRoot, contract, options) {
   const state = loadState(repoRoot, contract);
   const entries = dispatchEntries(repoRoot, contract);
   const probed = entries.map((entry) => probe(repoRoot, entry, state.slices[entry.id]));
-  for (const row of probed) {
+  const report = buildStatusReport({ contract, slices: probed, state });
+  if (options.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return report.next.action === "stalled" ? 1 : 0;
+  }
+  for (const row of report.slices) {
     const bits = [row.hasWorktree ? "树在" : "无树", row.dirty ? "未提交" : "干净", row.commits + " 提交", row.gateRan ? (row.gateOk ? "闸门过" : "闸门红") : "未验"];
     console.log("  " + row.id.padEnd(12) + bits.join(" · "));
   }
@@ -253,27 +335,26 @@ function status(repoRoot, contract) {
     const rows = state.replanNeeded.conflicts ?? [];
     console.log("  ! 上次合流冲突，契约要重切（" + rows.length + " 个文件）：");
     for (const row of rows.slice(0, 8)) console.log("      " + row.file + "  ← 切片 " + row.id + (row.owner ? "" : "（没有切片声明过它：漏声明）"));
+    for (const row of (state.replanNeeded.suggestions ?? []).slice(0, 8)) console.log("      [" + row.kind + "] " + row.text);
   }
-  const next = decideNext({
-    slices: probed,
-    mergedAt: state.mergedAt,
-    integratedAt: state.integratedAt,
-    failureRatio: contract.stop?.failureRatio,
-    replanNeeded: Boolean(state.replanNeeded),
-    replanIds: (state.replanNeeded?.conflicts ?? []).map((row) => row.id),
-  });
+  const next = report.next;
   console.log("");
   console.log("下一步：" + next.action + "  " + (next.ids.length ? "[" + next.ids.join(", ") + "]  " : "") + next.reason);
   if (next.action === "verify-integration") console.log("  命令：node scripts/collab-loop.mjs verify <contract.json>");
   if (next.action === "merge") console.log("  命令：node scripts/collab-loop.mjs merge <contract.json>");
-  console.log(JSON.stringify(next));
+  if (next.action === "gate" || next.action === "needs-fix") console.log("  命令：node scripts/collab-loop.mjs gate <contract.json> --retry-failed");
   return next.action === "stalled" ? 1 : 0;
 }
 
 async function gate(repoRoot, contract, onlyId, options) {
   const state = loadState(repoRoot, contract);
-  const entries = dispatchEntries(repoRoot, contract).filter((entry) => !onlyId || entry.id === onlyId);
-  if (!entries.length) { console.error("没有匹配的切片：" + onlyId); return 1; }
+  const entries = selectGateTargets(dispatchEntries(repoRoot, contract), { onlyId, retryFailed: options.retryFailed, slices: state.slices });
+  if (!entries.length) {
+    /* --retry-failed 空集是好事（没有红片），不是参数错 —— 两者的退出码必须分开。 */
+    if (options.retryFailed && !onlyId) { console.log("没有需要重试的切片：上次没有闸门被判红"); return 0; }
+    console.error("没有匹配的切片：" + onlyId);
+    return 1;
+  }
   const ready = [];
   const skipped = [];
   for (const entry of entries) {
@@ -324,9 +405,12 @@ function merge(repoRoot, contract, options) {
   console.log(JSON.stringify(result, null, 2));
   if (!options.dry && result.status === "needs-replan") {
     const rows = attributeConflicts(contract, result.conflicted);
-    state.replanNeeded = { at: Date.now(), conflicts: rows };
+    const suggestions = suggestReplan(contract, rows);
+    state.replanNeeded = { at: Date.now(), conflicts: rows, suggestions };
     console.log("冲突归因（按它改契约重切，不要手工解冲突）：");
     for (const row of rows) console.log("  " + row.file + "  ← 切片 " + row.id + (row.owner ? "" : "（没有切片声明过它）"));
+    console.log("重切建议（照着改 contract.json 的 paths）：");
+    for (const row of suggestions) console.log("  [" + row.kind + "] " + row.text);
     saveState(repoRoot, state);
     return 1;
   }
@@ -432,9 +516,11 @@ async function main() {
     base: valueOf("base") || "HEAD",
     parallel: Number(valueOf("parallel") ?? 1) || 1,
     cmd: valueOf("cmd"),
+    retryFailed: flags.has("--retry-failed"),
+    json: flags.has("--json"),
   };
   if (command === "plan") return plan(repoRoot, contract, options);
-  if (command === "status") return status(repoRoot, contract);
+  if (command === "status") return status(repoRoot, contract, options);
   if (command === "gate") return gate(repoRoot, contract, positional[2], options);
   if (command === "merge") return merge(repoRoot, contract, options);
   if (command === "verify") return verify(repoRoot, contract, options);
