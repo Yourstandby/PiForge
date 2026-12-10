@@ -5,8 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { DEFAULT_INTEGRATION_VERIFY, attributeConflicts, buildStatusReport, decideNext, dispatchEntries, integrationCommands, runPool, selectGateTargets, sliceWorktreeDir, suggestReplan } from "./collab-loop.mjs";
-import { parseContract } from "./task-contract.mjs";
+import { DEFAULT_INTEGRATION_VERIFY, attributeConflicts, buildStatusReport, decideNext, dispatchEntries, integrationCommands, replanContract, runPool, selectGateTargets, sliceWorktreeDir, suggestReplan } from "./collab-loop.mjs";
+import { checkContract, parseContract } from "./task-contract.mjs";
 
 const slice = (over = {}) => ({ id: "w1", hasWorktree: true, dirty: false, commits: 1, gateRan: true, gateOk: true, failures: 0, ...over });
 
@@ -171,6 +171,74 @@ test("--retry-failed 只选上次红的；没有红片时是空集（不是参�
   assert.deepEqual(selectGateTargets(entries, { retryFailed: true, slices: { w1: {}, w2: {} } }), []);
   assert.equal(selectGateTargets(entries, {}).length, 2);
   assert.deepEqual(selectGateTargets(entries, { onlyId: "w1", retryFailed: true, slices }).map((row) => row.id), ["w1"], "显式切片优先于 retry 过滤");
+});
+
+test("replan：漏声明的文件补给实际改它的切片，且改完仍能过契约校验", () => {
+  const raw = {
+    version: 1, taskId: "t20", requirement: "r",
+    slices: [
+      { id: "w1", paths: ["lib/render"], verify: ["a"], custom: "keep" },
+      { id: "w2", paths: ["components/preview"], verify: ["b"] },
+    ],
+  };
+  const result = replanContract(raw, [{ id: "w1", file: "app/page.tsx", owner: "" }]);
+  assert.deepEqual(result.edits, [{ sliceId: "w1", add: ["app/page.tsx"], remove: [] }]);
+  assert.equal(result.raw.slices[0].custom, "keep", "未知字段必须保留：parseContract 会丢掉它们，用它写回等于删别人的东西");
+  assert.equal(raw.slices[0].paths.length, 1, "不能改进来的对象");
+  assert.deepEqual(checkContract(parseContract(JSON.stringify(result.raw))).errors, []);
+});
+
+test("replan：声明精确到文件才机械迁移（from 移除、to 新增）", () => {
+  const raw = { taskId: "t21", slices: [
+    { id: "w1", paths: ["lib/render/table.ts", "lib/render/util.ts"], verify: ["a"] },
+    { id: "w2", paths: ["components/preview"], verify: ["b"] },
+  ] };
+  const result = replanContract(raw, [{ id: "w2", file: "lib/render/table.ts", owner: "w1" }]);
+  assert.deepEqual(result.manual, []);
+  assert.deepEqual(result.raw.slices[0].paths, ["lib/render/util.ts"]);
+  assert.deepEqual(result.raw.slices[1].paths, ["components/preview", "lib/render/table.ts"]);
+  assert.deepEqual(checkContract(parseContract(JSON.stringify(result.raw))).errors, [], "自动改完的契约必须能过校验");
+});
+
+test("replan：移除后切片会变空 → 转人工，且不留半套 add（否则两片都声明同一文件）", () => {
+  const raw = { taskId: "t26", slices: [
+    { id: "w1", paths: ["lib/render/table.ts"] },
+    { id: "w2", paths: ["components/preview"] },
+  ] };
+  const result = replanContract(raw, [{ id: "w2", file: "lib/render/table.ts", owner: "w1" }]);
+  assert.deepEqual(result.edits, [], "必然不成立的契约不该生成");
+  assert.equal(result.manual[0].kind, "empty-after-move");
+  assert.deepEqual(result.raw.slices[0].paths, ["lib/render/table.ts"], "原契约不能被动");
+  assert.deepEqual(result.raw.slices[1].paths, ["components/preview"], "add 侧必须一起回退");
+});
+
+test("replan：祖先目录声明不自动切 —— 前缀表达不了「这个目录里除它以外」", () => {
+  const raw = { taskId: "t22", slices: [
+    { id: "w1", paths: ["lib/render"] },
+    { id: "w2", paths: ["components/preview"] },
+  ] };
+  const result = replanContract(raw, [{ id: "w2", file: "lib/render/table.ts", owner: "w1" }]);
+  assert.deepEqual(result.edits, [], "切不准就不该动契约");
+  assert.equal(result.manual[0].kind, "move-ownership");
+  assert.match(result.manual[0].reason, /前缀声明/);
+});
+
+test("replan：两片都声明 / 另一侧未声明 → 全部进 manual", () => {
+  const drift = { taskId: "t23", slices: [{ id: "w1", paths: ["lib/"] }, { id: "w2", paths: ["lib/"] }] };
+  assert.equal(replanContract(drift, [{ id: "w1", file: "lib/a.ts", owner: "w1" }]).manual[0].kind, "split-file");
+  const selfOnly = { taskId: "t24", slices: [{ id: "w1", paths: ["lib/render"] }, { id: "w2", paths: ["components/"] }] };
+  assert.equal(replanContract(selfOnly, [{ id: "w1", file: "lib/render/a.ts", owner: "w1" }]).manual[0].kind, "self-conflict");
+});
+
+test("replan：同一文件的重复建议合并，不产生重复路径", () => {
+  // app/boot.ts 必须落在 w2 声明之外（w2 声明的是 api/），否则它不算「漏声明」。
+  const raw = { taskId: "t25", slices: [{ id: "w1", paths: ["lib/"] }, { id: "w2", paths: ["api/"] }] };
+  const result = replanContract(raw, [
+    { id: "w2", file: "app/boot.ts", owner: "" },
+    { id: "w2", file: "app/boot.ts", owner: "" },
+  ]);
+  assert.equal(result.edits.length, 1);
+  assert.deepEqual(result.raw.slices[1].paths, ["api/", "app/boot.ts"]);
 });
 
 test("合流冲突后必须先重切契约：needs-replan 优先于熔断和分发", () => {

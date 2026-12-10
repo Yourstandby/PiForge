@@ -32,7 +32,7 @@ import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CONTRACT_DIR, checkContract, parseContract, resolveContractPath } from "./task-contract.mjs";
+import { CONTRACT_DIR, checkContract, normalizePath, parseContract, resolveContractPath } from "./task-contract.mjs";
 import { branchExists, currentBranch, git, isClean, mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
 import { cleanupVerdict, forceRemoveDir, repoRootOf } from "./session-worktree.mjs";
 
@@ -231,6 +231,91 @@ export function suggestReplan(contract, rows) {
     out.push({ kind: "self-conflict", file: row.file, from: row.id, to: row.id, text: row.file + " 的声明者自己就改了它，冲突来自另一侧分支的未声明改动：给另一侧补声明，或先在集成分支上落一次" });
   }
   return out;
+}
+
+/**
+ * 重切契约：把冲突归因变成对 contract.json 的增删，能机械化的才动。
+ *
+ * 为什么不是「一个开关全自动」：path 是**前缀声明**，表达不了「lib/render 里除了
+ * table.ts 以外」。所以只有两种情况能安全写回：
+ *   - 没有任何切片声明过这个文件 → 给实际改它的切片补声明；
+ *   - 声明恰好精确到文件 → 从原声明者移除、给实际改它的切片加上。
+ * 其余（祖先目录声明、两片都声明、另一侧未声明）一律进 manual，由人决定怎么拆。
+ *
+ * 输入是**原始 JSON**（不是 parseContract 的结果）：parseContract 会丢掉未知字段，
+ * 用它写回等于悄悄删掉别人在契约里留的东西。
+ */
+export function replanContract(raw, rows) {
+  const next = JSON.parse(JSON.stringify(raw ?? {}));
+  const slices = Array.isArray(next.slices) ? next.slices : [];
+  const pathsOf = (slice) => (Array.isArray(slice.paths) ? slice.paths.map(normalizePath).filter(Boolean) : []);
+  const edits = new Map();
+  const manual = [];
+  const editOf = (sliceId) => {
+    const found = edits.get(sliceId) ?? { sliceId, add: [], remove: [] };
+    edits.set(sliceId, found);
+    return found;
+  };
+  const push = (sliceId, add, remove) => {
+    const edit = editOf(sliceId);
+    for (const file of add) if (!edit.add.includes(file)) edit.add.push(file);
+    for (const file of remove) if (!edit.remove.includes(file)) edit.remove.push(file);
+  };
+
+  for (const row of rows ?? []) {
+    const claimants = slices.filter((slice) => pathsOf(slice).some((p) => row.file === p || row.file.startsWith(p + "/")));
+    const self = claimants.find((slice) => slice.id === row.id);
+    if (!claimants.length) { push(row.id, [row.file], []); continue; }
+    if (self && claimants.length > 1) {
+      manual.push({ file: row.file, kind: "split-file", reason: claimants.map((slice) => slice.id).join(" 与 ") + " 都声明了它：契约本身漂移了，要么拆文件，要么删掉一个声明者" });
+      continue;
+    }
+    if (!self) {
+      const owner = claimants[0];
+      const exact = pathsOf(owner).includes(normalizePath(row.file));
+      if (exact) { push(owner.id, [], [row.file]); push(row.id, [row.file], []); continue; }
+      manual.push({
+        file: row.file,
+        kind: "move-ownership",
+        reason: owner.id + " 声明的是目录（" + pathsOf(owner).filter((p) => row.file.startsWith(p + "/"))[0] + "）：前缀声明表达不了「这个目录里除它以外」，先把声明细化到文件级再 apply",
+      });
+      continue;
+    }
+    manual.push({ file: row.file, kind: "self-conflict", reason: "声明者自己改了它，冲突来自另一侧未声明的改动：给另一侧补声明，或先在集成分支落一次" });
+  }
+
+  /* 聚合判据：移除后某切片会变成「没有声明路径」时，整组回退成人工判断。
+     契约不允许空 paths（checkContract 的 E_PATHS_EMPTY），自动生成一个必然不成立的
+     契约等于把问题推迟到下一次 apply；而且必须连 add 侧一起回退，否则会留下
+     「两片都声明同一文件」——那比不改更糟。 */
+  const blocked = new Map();
+  for (const [id, edit] of [...edits.entries()]) {
+    const slice = slices.find((item) => item.id === id);
+    const existing = Array.isArray(slice?.paths) ? slice.paths : [];
+    const kept = existing.filter((p) => !edit.remove.some((r) => normalizePath(r) === normalizePath(p)));
+    if (edit.remove.length && !kept.length) {
+      blocked.set(id, edit.remove.map(normalizePath));
+      edits.delete(id);
+      manual.push({ file: edit.remove.join(", "), kind: "empty-after-move", reason: id + " 移除后没有任何声明路径：契约不允许空 paths，是删掉这个切片还是给它换一份声明，要人来定" });
+    }
+  }
+  if (blocked.size) {
+    const blockedFiles = new Set([...blocked.values()].flat());
+    for (const [id, edit] of [...edits.entries()]) {
+      edit.add = edit.add.filter((file) => !blockedFiles.has(normalizePath(file)));
+      if (!edit.add.length && !edit.remove.length) edits.delete(id);
+    }
+  }
+
+  for (const edit of edits.values()) {
+    const slice = slices.find((item) => item.id === edit.sliceId);
+    if (!slice) continue;
+    const existing = Array.isArray(slice.paths) ? slice.paths : [];
+    const kept = existing.filter((p) => !edit.remove.some((r) => normalizePath(r) === normalizePath(p)));
+    const added = edit.add.filter((file) => !kept.some((p) => normalizePath(p) === normalizePath(file)));
+    slice.paths = [...kept, ...added];
+  }
+  return { raw: next, edits: [...edits.values()].filter((edit) => edit.add.length || edit.remove.length), manual };
 }
 
 /** 限并发跑批：结果按输入顺序返回，异常不中断其它项（由调用方决定怎么算红）。 */
@@ -463,6 +548,56 @@ async function verify(repoRoot, contract, options) {
   return 1;
 }
 
+/**
+ * 重切契约：默认只预览，--apply 才写回。
+ *
+ * 全有或全无：只要还有一处 manual，就整份拒绝写回 —— 半自动改过的契约最危险，
+ * 人会以为「冲突已经处理完了」，然后拿着一个更偏的契约重跑一轮。
+ */
+function replan(repoRoot, contract, contractPath, options) {
+  const state = loadState(repoRoot, contract);
+  const rows = state.replanNeeded?.conflicts ?? [];
+  if (!rows.length) {
+    console.error("没有待重切的冲突：先跑 merge，冲突归因会写进 state.replanNeeded");
+    return 1;
+  }
+  const raw = JSON.parse(readFileSync(contractPath, "utf8"));
+  const result = replanContract(raw, rows);
+  if (!result.edits.length && !result.manual.length) { console.log("没有可改的路径：冲突文件与声明完全对不上"); return 1; }
+  console.log((options.apply ? "" : "[预览] ") + "将改动 " + result.edits.length + " 个切片：");
+  for (const edit of result.edits) {
+    const bits = [];
+    if (edit.add.length) bits.push("+" + edit.add.join(" +"));
+    if (edit.remove.length) bits.push("-" + edit.remove.join(" -"));
+    console.log("  " + edit.sliceId.padEnd(10) + bits.join("  "));
+  }
+  if (result.manual.length) {
+    console.log("");
+    console.log("以下 " + result.manual.length + " 处需要人改（paths 是前缀声明，机器切不准）：");
+    for (const row of result.manual) console.log("  " + row.file + "  [" + row.kind + "] " + row.reason);
+  }
+  if (!options.apply) {
+    console.log("");
+    console.log(result.manual.length ? "先处理上面这些，再 --apply" : "确认无误后加 --apply 写回契约");
+    return result.manual.length ? 1 : 0;
+  }
+  if (result.manual.length) { console.error("还有 " + result.manual.length + " 处待人工判断，整份拒绝写回（半自动改契约比不改更危险）"); return 1; }
+  const nextContract = parseContract(JSON.stringify(result.raw), contractPath);
+  const verdict = checkContract(nextContract);
+  if (verdict.errors.length) {
+    for (const error of verdict.errors) console.error("✗ [" + error.code + "] " + error.message);
+    console.error("改完的契约不成立，未写回");
+    return 1;
+  }
+  writeFileSync(contractPath + ".bak", readFileSync(contractPath, "utf8"));
+  writeFileSync(contractPath, JSON.stringify(result.raw, null, 2) + "\n");
+  delete state.replanNeeded;
+  saveState(repoRoot, state);
+  console.log("");
+  console.log("✓ 已写回 " + contractPath + "（备份 .bak）；下一步：node scripts/collab-loop.mjs plan <contract.json>");
+  return 0;
+}
+
 /** 收尾：逐片回收工作树与分支。脏树默认拒绝，--force 才丢。 */
 function cleanup(repoRoot, contract, options) {
   const state = loadState(repoRoot, contract);
@@ -517,6 +652,7 @@ async function main() {
     parallel: Number(valueOf("parallel") ?? 1) || 1,
     cmd: valueOf("cmd"),
     retryFailed: flags.has("--retry-failed"),
+    apply: flags.has("--apply"),
     json: flags.has("--json"),
   };
   if (command === "plan") return plan(repoRoot, contract, options);
@@ -525,7 +661,8 @@ async function main() {
   if (command === "merge") return merge(repoRoot, contract, options);
   if (command === "verify") return verify(repoRoot, contract, options);
   if (command === "cleanup") return cleanup(repoRoot, contract, options);
-  console.error("未知命令：" + command + "（plan | status | gate | merge | verify | cleanup）");
+  if (command === "replan") return replan(repoRoot, contract, contractPath, options);
+  console.error("未知命令：" + command + "（plan | status | gate | merge | verify | replan | cleanup）");
   return 1;
 }
 
