@@ -29,6 +29,8 @@ function trigger(id = "t1", text = "@pi-forge-bot 登录偶发 500，能修吗")
 function rig(reply: string | (() => Promise<string>), strength: Strength = "explicit", rules: PolicyRules = { version: "p1", acceptMode: "auto", allowed: ["alice"], enabledRules: ["bug"] }) {
   const repo = new MemoryRepositories();
   const policy: Policy = createPolicy(rules, scope);
+  // 闭包里要在构造后再赋值：先声明、后指向（构造时 executor/assessor 已经捕获了 getter）
+  // eslint-disable-next-line prefer-const
   let engine: Engine;
   const assessor = new PromptAssessor({
     complete: async () => (typeof reply === "function" ? reply() : reply),

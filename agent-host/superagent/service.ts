@@ -49,7 +49,11 @@ const csv = (value: string | undefined): string[] =>
  * 从环境变量读配置；`PIFORGE_SUPERAGENT=1` 才认为启用。
  * 返回 undefined 表示"没开"，调用方什么都不做。
  */
-export function superagentConfigFromEnv(env: NodeJS.ProcessEnv = process.env, defaultStateDir?: string): EnvConfig | undefined {
+export function superagentConfigFromEnv(
+  // 只要键值对，不要 NodeJS.ProcessEnv：测试能直接喂对象，也逼着这里只读它认识的键。
+  env: Record<string, string | undefined> = process.env,
+  defaultStateDir?: string,
+): EnvConfig | undefined {
   if (env.PIFORGE_SUPERAGENT !== "1") return undefined;
   const repo = (env.PIFORGE_SUPERAGENT_REPO ?? "").trim();
   if (!repo) return undefined;

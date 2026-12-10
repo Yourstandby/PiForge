@@ -54,11 +54,12 @@ export interface SuperagentHost {
 }
 
 export function createSuperagentHost(config: SuperagentHostConfig): SuperagentHost {
-  let runtime: SuperagentRuntime;
+  // runtime 先于 assessor 建，但 Engine 构造时就要 assessor：用 holder 打破这个环。
+  const holder: { runtime?: SuperagentRuntime; assessor?: PromptAssessor } = {};
   // 读位置存在库的 kv 里；库要等 runtime 造出来才有，所以这里用惰性引用。
   const cursors = {
-    get: (key: string) => runtime.store.kv.get(key),
-    set: (key: string, value: string) => runtime.store.kv.set(key, value),
+    get: (key: string) => holder.runtime!.store.kv.get(key),
+    set: (key: string, value: string) => holder.runtime!.store.kv.set(key, value),
   };
   const policyRules = {
     version: `${config.repo}:${config.acceptMode}:${config.allowed.join(",")}`,
@@ -76,18 +77,18 @@ export function createSuperagentHost(config: SuperagentHostConfig): SuperagentHo
     },
   };
   const client = config.client ?? createGitHubClient({ repo: config.repo, token: config.token, fetch: config.fetch, baseUrl: config.baseUrl });
+
   const source = new GitHubSource({ client, cursors, agentLogins: config.agentLogins });
   const channel = createGitHubChannel({ token: config.token, fetch: config.fetch, baseUrl: config.baseUrl });
 
-  let assessor: PromptAssessor;
-  runtime = new SuperagentRuntime({
+  const runtime = new SuperagentRuntime({
     stateDir: config.stateDir,
     ...(config.execRoot ? { root: config.execRoot } : {}),
     policy: () => createPolicy(policyRules, scope),
     scope,
     // 研判器要在 runtime 之后建（它回调 engine），但 Engine 构造时就要 assessor：
     // 用一个转发壳，真正的方法在下面赋上。
-    assessor: { request: (candidate) => assessor.request(candidate), release: (evalId) => assessor.release(evalId) },
+    assessor: { request: (candidate) => holder.assessor!.request(candidate), release: (evalId) => holder.assessor!.release(evalId) },
     send: (message): Promise<SendResult> => channel(message),
     spawn: config.spawnSubagent,
     ...(config.stopSubagent ? { stopWorker: config.stopSubagent } : {}),
@@ -99,11 +100,13 @@ export function createSuperagentHost(config: SuperagentHostConfig): SuperagentHo
     ...(config.log ? { log: config.log } : {}),
     sources: [source],
   });
-  assessor = new PromptAssessor({
+  const assessor = new PromptAssessor({
     complete: config.complete,
     policy: () => createPolicy(policyRules, scope),
     engine: () => runtime.engine,
     ...(config.log ? { log: config.log } : {}),
   });
+  holder.runtime = runtime;
+  holder.assessor = assessor;
   return { runtime, assessor };
 }

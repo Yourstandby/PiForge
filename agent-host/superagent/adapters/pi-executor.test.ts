@@ -49,6 +49,8 @@ function harness(options: { spawn?: (input: { name: string; task: string; cwd: s
     gate: () => ({ admissible: true, strength: "explicit", basis: BASIS }),
     revalidate: () => true, admitsInferred: () => true,
   };
+  // 闭包里要在构造后再赋值：先声明、后指向（构造时 executor/assessor 已经捕获了 getter）
+  // eslint-disable-next-line prefer-const
   let engine: Engine;
   const executor = new PiForgeExecutor(() => engine, {
     root: "/work",
