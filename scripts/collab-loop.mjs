@@ -1,39 +1,46 @@
 #!/usr/bin/env node
 /**
- * 协作 loop：把「契约 → 各树并行 → 闸门 → 合流 → 集成验证」写成一个可裁决的循环。
+ * 协作 loop：把「契约 → 各树并行 → 闸门 → 合流 → 集成验证 → 收尾」写成一个可裁决的循环。
  *
- * 它不写业务代码，只负责三件事：
- *   1. 分发：按契约给每个切片造独立工作树（session-worktree 的同一套做法），
- *      把 AGENT_SCOPE / verify 命令 / brief 一起塞进派活清单；
- *   2. 闸门：在切片自己的树里跑 slice.verify —— 因为那棵树只有它的改动，
- *      verify --precommit 的输入天然等于它的工作，不再被别人的在途改动污染；
- *   3. 裁决：decideNext 只看状态给出下一步动作，不让「总工觉得还行」参与判断。
+ * 它不写业务代码，只负责四件事：
+ *   1. 分发：按契约给每个切片造独立工作树，把 AGENT_SCOPE / verify 命令 / brief 一起塞进派活清单；
+ *   2. 闸门：在切片自己的树里跑 slice.verify —— 那棵树只有它的改动，verify 的输入天然干净；
+ *   3. 合流：按拓扑序合进 integration/<taskId>（冲突 = 规划错误，不解冲突）；
+ *   4. 集成验证：在 integration 分支上跑全量，过了才允许交人。
  *
- * 六个阶段（也是 next 的取值）：
+ * 七个阶段（也是 status 输出的 action）：
  *   dispatch → 建树派活       await-commit → 等 worker 提交
  *   gate     → 逐片跑闸门      needs-fix    → 打回重做
- *   merge    → 按拓扑序合流    verify-integration → 集成分支上跑全量
+ *   merge    → 按拓扑序合流    verify-integration → 集成分支跑全量
  *   complete / stalled
  *
  * 用法：
- *   node scripts/collab-loop.mjs plan   <contract.json>      # 建树 + 打印派活清单
- *   node scripts/collab-loop.mjs status <contract.json>      # 现场探测 + 裁决
- *   node scripts/collab-loop.mjs gate   <contract.json> [slice]
- *   node scripts/collab-loop.mjs merge  <contract.json> [--dry]
+ *   node scripts/collab-loop.mjs plan    <contract.json>          # 建树 + 派活清单
+ *   node scripts/collab-loop.mjs status  <contract.json>          # 现场探测 + 裁决
+ *   node scripts/collab-loop.mjs gate    <contract.json> [slice] [--parallel N]
+ *   node scripts/collab-loop.mjs merge   <contract.json> [--dry]
+ *   node scripts/collab-loop.mjs verify  <contract.json> [--cmd "<命令>"]
+ *   node scripts/collab-loop.mjs cleanup <contract.json> [--force]
+ *
+ * 并发闸门的默认是 1（串行）。理由不是保守：verify 里带 tsc，本仓的堆上限是
+ * PIFORGE_HEAP_MB（默认 6144），开 4 个并发 tsc 会真的 OOM。要快就显式 --parallel。
  *
  * 状态写在主仓 .pi/tasks/<taskId>/state.json（.pi/* 已被 gitignore，不进任何工作树）。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CONTRACT_DIR, checkContract, parseContract, resolveContractPath } from "./task-contract.mjs";
-import { mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
-import { git, repoRootOf, worktreeDir } from "./session-worktree.mjs";
+import { branchExists, currentBranch, git, isClean, mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
+import { repoRootOf, worktreeDir } from "./session-worktree.mjs";
 
 /** 失败率熔断沿用契约里的口径：区分不了「不够努力」和「契约写错了」，只看比例。 */
 export const DEFAULT_FAILURE_RATIO = 0.5;
+
+/** 集成验证的兜底命令：契约没写 integrationVerify 时用它，而不是「什么都不验」。 */
+export const DEFAULT_INTEGRATION_VERIFY = "npm run verify -- --precommit";
 
 export function statePath(repoRoot, taskId) {
   return path.join(repoRoot, CONTRACT_DIR, taskId, "state.json");
@@ -73,6 +80,18 @@ export function dispatchEntries(repoRoot, contract) {
 }
 
 /**
+ * 集成验证命令：CLI 覆盖 > 契约里的 integrationVerify > 兜底。
+ *
+ * 不读 slice.verify —— 那验的是「切片自己那棵树」，集成要验的是「合起来之后」。
+ * 两者混用会让「每片都绿」被误当成「合起来也绿」，而那正是冲突/接口错位的窗口。
+ */
+export function integrationCommands(contract, override) {
+  if (override) return [String(override).trim()].filter(Boolean);
+  const own = Array.isArray(contract?.integrationVerify) ? contract.integrationVerify : [];
+  return own.length ? own : [DEFAULT_INTEGRATION_VERIFY];
+}
+
+/**
  * 裁决：只回答「下一步做什么」，不猜是谁的错。
  *
  * 顺序不能换：先熔断（stalled），再分发，再等提交，再闸门，最后合流 ——
@@ -101,6 +120,38 @@ export function decideNext(input) {
   return { action: "complete", ids: [], reason: "集成验证通过：可以交人复核" };
 }
 
+/** 限并发跑批：结果按输入顺序返回，异常不中断其它项（由调用方决定怎么算红）。 */
+export async function runPool(items, limit, worker) {
+  const results = new Array(items.length);
+  const width = Math.max(1, Math.min(Number(limit) || 1, items.length || 1));
+  let cursor = 0;
+  const runners = Array.from({ length: width }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+function runCommand(cwd, command, env) {
+  return new Promise((resolve) => {
+    const child = spawn(command, { cwd, shell: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout?.on("data", (chunk) => { output += String(chunk); });
+    child.stderr?.on("data", (chunk) => { output += String(chunk); });
+    child.on("error", (error) => resolve({ ok: false, output: output + "\n" + error.message }));
+    child.on("close", (code) => resolve({ ok: code === 0, output }));
+  });
+}
+
+function tail(text, lines = 12) {
+  const rows = String(text || "").trim().split("\n");
+  return rows.slice(-lines).join("\n");
+}
+
 function probe(repoRoot, entry, stored) {
   const exists = existsSync(entry.dir);
   const dirty = exists ? git(entry.dir, ["status", "--porcelain", "-uall"]).stdout.split("\n").filter(Boolean).length > 0 : false;
@@ -125,17 +176,20 @@ function plan(repoRoot, contract, options) {
   }
   const state = loadState(repoRoot, contract);
   state.createdAt = state.createdAt || Date.now();
-  for (const entry of dispatchEntries(repoRoot, contract)) {
+  const entries = dispatchEntries(repoRoot, contract);
+  for (const entry of entries) {
     if (!existsSync(entry.dir) && !options.dry) {
       const added = git(repoRoot, ["worktree", "add", "-b", entry.branch, entry.dir, options.base || "HEAD"]);
       if (!added.ok) { console.error("✗ " + entry.id + " 建树失败：" + (added.stderr || added.stdout)); continue; }
-      if (process.platform === "win32") spawnSync("cmd", ["/c", "mklink", "/J", path.join(entry.dir, "node_modules"), path.join(repoRoot, "node_modules")], { stdio: "ignore" });
+      if (process.platform === "win32") {
+        spawn("cmd", ["/c", "mklink", "/J", path.join(entry.dir, "node_modules"), path.join(repoRoot, "node_modules")], { stdio: "ignore" });
+      }
     }
     state.slices[entry.id] = { ...(state.slices[entry.id] ?? {}), dir: entry.dir, branch: entry.branch, base: options.base || "HEAD", seat: entry.id };
   }
   saveState(repoRoot, state);
   console.log("派活清单（每条可直接贴给一个 worker）：");
-  for (const entry of dispatchEntries(repoRoot, contract)) {
+  for (const entry of entries) {
     console.log("");
     console.log("── " + entry.id + " ──");
     console.log("  cd " + entry.dir);
@@ -159,35 +213,55 @@ function status(repoRoot, contract) {
   const next = decideNext({ slices: probed, mergedAt: state.mergedAt, integratedAt: state.integratedAt, failureRatio: contract.stop?.failureRatio });
   console.log("");
   console.log("下一步：" + next.action + "  " + (next.ids.length ? "[" + next.ids.join(", ") + "]  " : "") + next.reason);
+  if (next.action === "verify-integration") console.log("  命令：node scripts/collab-loop.mjs verify <contract.json>");
+  if (next.action === "merge") console.log("  命令：node scripts/collab-loop.mjs merge <contract.json>");
   console.log(JSON.stringify(next));
   return next.action === "stalled" ? 1 : 0;
 }
 
-function gate(repoRoot, contract, onlyId) {
+async function gate(repoRoot, contract, onlyId, options) {
   const state = loadState(repoRoot, contract);
-  const targets = dispatchEntries(repoRoot, contract).filter((entry) => !onlyId || entry.id === onlyId);
-  if (!targets.length) { console.error("没有匹配的切片：" + onlyId); return 1; }
-  let allOk = true;
-  for (const entry of targets) {
-    if (!existsSync(entry.dir)) { console.error("✗ " + entry.id + " 还没建树，先跑 plan"); allOk = false; continue; }
+  const entries = dispatchEntries(repoRoot, contract).filter((entry) => !onlyId || entry.id === onlyId);
+  if (!entries.length) { console.error("没有匹配的切片：" + onlyId); return 1; }
+  const ready = [];
+  const skipped = [];
+  for (const entry of entries) {
+    if (!existsSync(entry.dir)) { skipped.push({ entry, reason: "还没建树，先跑 plan" }); continue; }
     const dirty = git(entry.dir, ["status", "--porcelain", "-uall"]).stdout.split("\n").filter(Boolean).length > 0;
-    if (dirty) { console.error("✗ " + entry.id + " 有未提交改动：闸门必须验在提交上"); allOk = false; continue; }
+    if (dirty) { skipped.push({ entry, reason: "有未提交改动：闸门必须验在提交上" }); continue; }
+    ready.push(entry);
+  }
+  const width = Math.max(1, Number(options.parallel) || 1);
+  if (ready.length > 1) console.log("并发闸门：" + ready.length + " 个切片 · 并行度 " + Math.min(width, ready.length));
+  const results = await runPool(ready, width, async (entry) => {
     let ok = true;
+    let output = "";
     for (const command of entry.verify) {
-      process.stdout.write("  " + entry.id + " → " + command + " … ");
-      const result = spawnSync(command, { cwd: entry.dir, shell: true, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: { ...process.env, AGENT_SCOPE: entry.scope, PIFORGE_BUILD_TAG: entry.buildTag } });
-      const passed = result.status === 0;
-      console.log(passed ? "通过" : "失败");
-      if (!passed) {
-        ok = false;
-        const tail = String(result.stdout || "").trim().split("\n").slice(-12).join("\n");
-        if (tail) console.log(tail);
-        break;
-      }
+      const result = await runCommand(entry.dir, command, { AGENT_SCOPE: entry.scope, PIFORGE_BUILD_TAG: entry.buildTag });
+      output += "$ " + command + "\n" + tail(result.output) + "\n";
+      if (!result.ok) { ok = false; break; }
     }
-    const previous = state.slices[entry.id] ?? {};
-    state.slices[entry.id] = { ...previous, gate: { ok, at: Date.now(), cmd: entry.verify.join(" && ") }, failures: ok ? 0 : Number(previous.failures ?? 0) + 1 };
-    allOk = allOk && ok;
+    return { id: entry.id, ok, output };
+  });
+  // 成组输出：并发时日志会交错，只有跑完再按切片打印才读得懂。
+  let allOk = true;
+  for (const row of results) {
+    console.log("");
+    console.log((row.ok ? "✓ " : "✗ ") + row.id + "  闸门" + (row.ok ? "通过" : "失败"));
+    if (!row.ok) console.log(row.output.trim());
+    const previous = state.slices[row.id] ?? {};
+    const entry = ready.find((item) => item.id === row.id);
+    state.slices[row.id] = {
+      ...previous,
+      gate: { ok: row.ok, at: Date.now(), cmd: (entry?.verify ?? []).join(" && ") },
+      failures: row.ok ? 0 : Number(previous.failures ?? 0) + 1,
+    };
+    allOk = allOk && row.ok;
+  }
+  for (const item of skipped) {
+    console.log("");
+    console.log("— " + item.entry.id + "  跳过：" + item.reason);
+    allOk = false;
   }
   saveState(repoRoot, state);
   return allOk ? 0 : 1;
@@ -204,13 +278,79 @@ function merge(repoRoot, contract, options) {
   return result.ok ? 0 : 1;
 }
 
-function main() {
+/**
+ * 集成验证：切到 integration 分支跑 integrationCommands。
+ *
+ * 三条纪律：
+ *   - 主仓必须干净才能切分支，否则会把别人的在途改动带进集成验证（假绿）；
+ *   - 成功切回原分支，失败**留在** integration —— 人要顺着分支看现场，不该让脚本替他切走；
+ *   - 只认「全绿」为通过：任一命令非零就记失败，不写 integratedAt。
+ */
+async function verify(repoRoot, contract, options) {
+  const state = loadState(repoRoot, contract);
+  if (!state.mergedAt) { console.error("还没合流：先跑 merge，不要直接验集成（会验一棵没有集成分支的主仓）"); return 1; }
+  const branch = contract.integrationBranch;
+  if (!branchExists(repoRoot, branch)) { console.error("找不到集成分支：" + branch); return 1; }
+  if (!isClean(repoRoot)) { console.error("主仓不干净：集成验证必须从干净状态开始，否则验的是别人的在途改动"); return 1; }
+  const before = currentBranch(repoRoot);
+  const switched = git(repoRoot, ["switch", branch]);
+  if (!switched.ok) { console.error("切不到 " + branch + "：" + (switched.stderr || switched.stdout)); return 1; }
+  const commands = integrationCommands(contract, options.cmd);
+  console.log("集成验证 · 分支 " + branch + " · " + commands.length + " 条命令");
+  let ok = true;
+  for (const command of commands) {
+    process.stdout.write("  " + command + " … ");
+    const result = await runCommand(repoRoot, command);
+    console.log(result.ok ? "通过" : "失败");
+    if (!result.ok) {
+      ok = false;
+      console.log(tail(result.output, 20));
+      break;
+    }
+  }
+  if (ok) {
+    state.integratedAt = Date.now();
+    saveState(repoRoot, state);
+    if (before && before !== branch) git(repoRoot, ["switch", before]);
+    console.log("✓ 集成验证通过，已切回 " + before + "；下一步 status 应为 complete");
+    return 0;
+  }
+  console.log("✗ 集成验证失败，已留在 " + branch + "（现场留给你看，不替你切走）");
+  return 1;
+}
+
+/** 收尾：逐片回收工作树与分支。脏树默认拒绝，--force 才丢。 */
+function cleanup(repoRoot, contract, options) {
+  const state = loadState(repoRoot, contract);
+  let failed = 0;
+  for (const entry of dispatchEntries(repoRoot, contract)) {
+    if (!existsSync(entry.dir)) { console.log("— " + entry.id + "  已经没有工作树"); continue; }
+    const dirty = git(entry.dir, ["status", "--porcelain", "-uall"]).stdout.split("\n").filter(Boolean).length > 0;
+    if (dirty && !options.force) {
+      console.log("✗ " + entry.id + "  工作树不干净，先提交或确认丢弃（--force）");
+      failed += 1;
+      continue;
+    }
+    const removed = git(repoRoot, ["worktree", "remove", "--force", entry.dir]);
+    if (!removed.ok) { console.log("✗ " + entry.id + "  移除失败：" + (removed.stderr || removed.stdout)); failed += 1; continue; }
+    if (branchExists(repoRoot, entry.branch)) git(repoRoot, ["branch", "-D", entry.branch]);
+    delete state.slices[entry.id];
+    console.log("✓ " + entry.id + "  已回收（" + entry.dir + " + 分支 " + entry.branch + "）");
+  }
+  saveState(repoRoot, state);
+  return failed ? 1 : 0;
+}
+
+async function main() {
   const argv = process.argv.slice(2);
   const positional = argv.filter((item) => !item.startsWith("--"));
   const flags = new Set(argv.filter((item) => item.startsWith("--")));
+  const valueOf = (name) => {
+    const at = argv.indexOf("--" + name);
+    return at >= 0 ? argv[at + 1] : undefined;
+  };
   const command = positional[0] || "status";
-  const target = positional[1];
-  const contractPath = resolveContractPath(target);
+  const contractPath = resolveContractPath(positional[1]);
   if (!existsSync(contractPath)) { console.error("找不到契约：" + contractPath); return 1; }
   let contract;
   try {
@@ -221,16 +361,23 @@ function main() {
   }
   const repoRoot = repoRootOf(process.cwd());
   if (!repoRoot) { console.error("不在 git 仓库里"); return 1; }
-  const baseAt = argv.indexOf("--base");
-  const options = { dry: flags.has("--dry"), base: baseAt >= 0 ? argv[baseAt + 1] : "HEAD" };
+  const options = {
+    dry: flags.has("--dry"),
+    force: flags.has("--force"),
+    base: valueOf("base") || "HEAD",
+    parallel: Number(valueOf("parallel") ?? 1) || 1,
+    cmd: valueOf("cmd"),
+  };
   if (command === "plan") return plan(repoRoot, contract, options);
   if (command === "status") return status(repoRoot, contract);
-  if (command === "gate") return gate(repoRoot, contract, positional[2]);
+  if (command === "gate") return gate(repoRoot, contract, positional[2], options);
   if (command === "merge") return merge(repoRoot, contract, options);
-  console.error("未知命令：" + command + "（plan | status | gate | merge）");
+  if (command === "verify") return verify(repoRoot, contract, options);
+  if (command === "cleanup") return cleanup(repoRoot, contract, options);
+  console.error("未知命令：" + command + "（plan | status | gate | merge | verify | cleanup）");
   return 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  process.exitCode = main();
+  main().then((code) => { process.exitCode = code; });
 }

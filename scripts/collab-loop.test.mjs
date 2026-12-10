@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decideNext, dispatchEntries } from "./collab-loop.mjs";
+import { DEFAULT_INTEGRATION_VERIFY, decideNext, dispatchEntries, integrationCommands, runPool } from "./collab-loop.mjs";
 import { parseContract } from "./task-contract.mjs";
 
 const slice = (over = {}) => ({ id: "w1", hasWorktree: true, dirty: false, commits: 1, gateRan: true, gateOk: true, failures: 0, ...over });
@@ -59,4 +59,35 @@ test("派活清单带齐四件套：目录 / 分支 / SCOPE / 验收命令", () 
 test("没写 verify 的切片给默认闸门：不写不等于不验", () => {
   const contract = parseContract(JSON.stringify({ taskId: "t2", slices: [{ id: "w1", paths: ["a/"] }] }), "test");
   assert.deepEqual(dispatchEntries("/r", contract)[0].verify, ["npm run verify -- --precommit"]);
+});
+
+test("集成验证命令：契约 > 兜底，CLI 覆盖一切（但绝不读 slice.verify）", () => {
+  const bare = parseContract(JSON.stringify({ taskId: "t3", slices: [{ id: "w1", paths: ["a/"], verify: ["npm run lint"] }] }), "test");
+  assert.deepEqual(integrationCommands(bare), [DEFAULT_INTEGRATION_VERIFY], "契约没写就用兜底，不能退回 slice.verify");
+  const own = parseContract(JSON.stringify({ taskId: "t4", integrationVerify: ["npm run verify -- --full"], slices: [{ id: "w1", paths: ["a/"] }] }), "test");
+  assert.deepEqual(integrationCommands(own), ["npm run verify -- --full"]);
+  assert.deepEqual(integrationCommands(own, "--cmd 自定命令"), ["--cmd 自定命令"], "CLI 只取第一条，不做拼接");
+});
+
+test("runPool：并发不超限、结果按输入顺序、空数组安全", async () => {
+  let running = 0;
+  let peak = 0;
+  const items = [30, 10, 20, 5];
+  const out = await runPool(items, 2, async (delay, index) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    running -= 1;
+    return index;
+  });
+  assert.equal(peak <= 2, true, "并发峰值 " + peak + " 超过 limit=2");
+  assert.deepEqual(out, [0, 1, 2, 3], "结果必须按输入顺序，不能被完成顺序打乱");
+  assert.deepEqual(await runPool([], 4, async () => 1), []);
+});
+
+test("runPool 的 limit 小于 1 或大于项数时被夹紧，不死锁", async () => {
+  const slow = await runPool([1, 2, 3], 0, async (n) => n);
+  assert.deepEqual(slow, [1, 2, 3]);
+  const wide = await runPool([1, 2], 99, async (n) => n * 2);
+  assert.deepEqual(wide, [2, 4]);
 });
