@@ -249,7 +249,12 @@ function SurfaceLive({
    * 20 秒拉一次，与推送通道无关：锁是低频事实，心跳本来每 12 秒才动。它决定的是
    * 「派活和合并能不能点」—— 后端早就会拒，但拒绝只表现为一次静默失败。
    */
-  const { health, setGuard } = useCollabHealth(cwd ?? null);
+  /**
+   * sessionId 必须一起传：锁的判据是 (pid, sessionId)，只比 pid 的话同一个 Host 里的
+   * 第二个会话会被判成「锁是我自己的」—— 正是那条「两个会话同时派 = 不可回滚混写」
+   * 想拦、而实际上一直放行的情形。
+   */
+  const { health, setGuard } = useCollabHealth(cwd ?? null, sessionId);
   /**
    * 已被点名关闭的决策 key → 关它的 seq。
    *
