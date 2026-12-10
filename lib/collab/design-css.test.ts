@@ -205,3 +205,19 @@ test("灰引线保留：泳道连接线与闸门入口竖线不许被清理", ()
   const slotStub = stub(designCss, ".pf-collab .slot::before");
   assert.ok(slotStub.includes("var(--rail)"), "泳道连接线不再走 --rail");
 });
+
+/** 同族规则的另一半：说话中的那条引导线原来是 accent 蓝，人要求统一成灰。 */
+test("引导线统一灰阶：说话中 / 流式的左侧竖线不用强调色", () => {
+  const v2 = read("app/collab-v2.css");
+  const streaming = v2.indexOf('[data-agent="streaming"] .msg-body');
+  assert.ok(streaming > 0, "流式预览的引导线规则没了");
+  assert.ok(
+    v2.slice(streaming, streaming + 260).includes("border-left: 2px solid var(--rail)"),
+    "流式预览的左侧竖线必须是灰的 --rail",
+  );
+  const at = v2.indexOf('[data-status="working"] .msg-body');
+  assert.ok(at > 0, "说话中的引导线规则没了");
+  const rule = v2.slice(at, at + 200);
+  assert.ok(rule.includes("border-left: 2px solid var(--rail)"), "左侧竖线必须是灰的 --rail");
+  assert.ok(!rule.includes("var(--accent)"), "引导线不能再用强调色");
+});

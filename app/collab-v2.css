@@ -271,10 +271,11 @@
 }
 .pf-collab.pf-collab .msg[data-agent^="user"] .msg-text { color: var(--ink); }
 
-/* 流式：左侧一条 accent 引导线，只在说话时出现。 */
+/* 流式：左侧一条引导线，只在说话时出现。颜色走 --rail（灰），与泳道连接线、「闸门入口」
+   那段竖线是同一支令牌：强调色留给真正要人点的动作，状态本身靠这条线的有无表达。 */
 .pf-collab.pf-collab .msg[data-agent="streaming"] .msg-body,
 .pf-collab.pf-collab .msg[data-status="working"] .msg-body {
-  border-left: 2px solid var(--accent);
+  border-left: 2px solid var(--rail);
   padding-left: 11px;
   margin-left: -1px;
 }
