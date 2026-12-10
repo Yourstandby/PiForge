@@ -58,6 +58,48 @@ PIFORGE_BUILD_TAG=bob   npm run build:static     # → out-bob/   + .next-static
 
 `agent-host` 同理：`agent-host/dist-alice/` + `agent-host/bundle-alice/`。
 不设 tag 时路径与历史完全一致，打包链路（`pack` / `dist`）不受影响。
+
+## 6. 协作 loop：契约 → 各自工作树 → 闸门 → 合流
+
+声明制（第 1 节）只能**事后归因**，改不了闸门的输入：`verify --precommit` 看的是整棵
+工作树的改动，所以别人改到一半的 `agent-host/*.ts` 会让你的 `test-changed` 红。彻底的解法
+是让每棵树只有自己的改动，再用一个循环把「谁该干什么、验过了没有、能不能合」串起来。
+
+两件工具：
+
+```bash
+# 一会话一工作树（软链 node_modules，不复制 200MB）
+node scripts/session-worktree.mjs create ui      # → ../PiForge-ui + 分支 work/ui
+node scripts/session-worktree.mjs list           # 每棵树：分支 / 脏不脏 / 领先几个提交
+node scripts/session-worktree.mjs remove ui      # 脏或未合并默认拒绝，--force 才丢
+
+# 协作 loop（读 .pi/tasks/<taskId>/contract.json）
+node scripts/collab-loop.mjs plan   <contract>   # 按契约建树 + 打印派活清单（含 SCOPE/验收命令）
+node scripts/collab-loop.mjs status <contract>   # 现场探测 + 裁决下一步
+node scripts/collab-loop.mjs gate   <contract> [slice]   # 在该片自己的树里跑 verify
+node scripts/collab-loop.mjs merge  <contract> [--dry]   # 按拓扑序合进 integration/<taskId>
+```
+
+**loop 的六个阶段**（`status` 输出的 `action`，顺序即优先级）：
+
+| action | 含义 | 下一步 |
+| --- | --- | --- |
+| `dispatch` | 有切片还没自己的工作树 | `plan`，把清单贴给 worker |
+| `await-commit` | 树是脏的、或建了树没提交 | 等 worker 提交（闸门不验草稿） |
+| `gate` | 有提交但没验过 | `gate <slice>` |
+| `needs-fix` | 闸门红在自己的改动上 | 带 feedback 打回该切片 |
+| `merge` | 全部切片闸门通过 | `merge`（拓扑序，冲突=规划错误） |
+| `verify-integration` | 已合流 | 在 integration 分支跑全量 |
+| `complete` / `stalled` | 集成验证通过 / 失败率到线 | 交人复核 / 改契约重切 |
+
+裁决是纯函数（`decideNext`，见 `scripts/collab-loop.test.mjs`），顺序不能换：先熔断，
+再分发——否则「没有切片」会被「全部通过」误判成可合并（空集合永远满足 all）。
+
+三条红线：
+
+- **闸门只验提交**：脏树一律先等提交。验草稿等于验一个即将被 amend 掉的东西。
+- **冲突不解**：`task-merge` 冲突 = 路径所有权切错了，abort 后改契约，别在合流阶段手工解。
+- **状态不入库**：`.pi/tasks/*/state.json` 已进 `.gitignore`；它记录哪棵树验过，是机器事实。
 `node scripts/verify-build-isolation.mjs --build` 会真跑两次并发构建来验证。
 
 ## 6. review 侧
