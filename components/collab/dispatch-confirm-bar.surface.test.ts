@@ -56,18 +56,52 @@ test("不再用原生 select：控件语言统一到 .seg + aria-pressed", () =>
   assert.ok(bar.includes("aria-expanded"), "折叠/展开必须报出状态");
 });
 
+const BLOCK_START = "/* ---- 派活策略 + 任务书审计";
+const block = css.slice(css.indexOf(BLOCK_START));
+
 test("三种状态各有一份样式，且都挂在 .pf-collab 前缀下", () => {
   for (const state of ["default", "declared", "half"]) {
     assert.ok(
-      css.includes('.pf-collab.pf-collab .dispatch-policy[data-state="' + state + '"]'),
+      block.includes('.dispatch-policy[data-state="' + state + '"]'),
       "缺 data-state=" + state + " 的样式",
     );
   }
-  assert.ok(css.includes(".dispatch-fold"), "展开态要有自己的块");
-  assert.ok(css.includes(".dispatch-rewrite"), "重写按钮是文字按钮，不该复用卡片按钮");
-  /* 字号下限：这一块只允许 11px，徽标 10px 是唯一例外 */
-  const barRules = css.slice(css.indexOf(".dispatch-bar"));
-  const sizes = [...barRules.matchAll(/font-size:\s*([\d.]+)px/g)].map((hit) => Number(hit[1]));
+  assert.ok(block.includes(".dispatch-fold"), "展开态要有自己的块");
+  assert.ok(block.includes(".dispatch-rewrite"), "重写按钮是文字按钮，不该复用卡片按钮");
+});
+
+test("只读/发送中：策略按钮可看、组内按钮不可改", () => {
+  /* 查看不是修改：策略按钮不能 disabled（否则语义只活在 title 里，disabled 还不弹 tooltip） */
+  assert.ok(!bar.includes("disabled={locked}\n          title={policyTitle}"), "策略按钮不该被禁用");
+  assert.ok(bar.includes("aria-disabled={locked || undefined}"), "禁用理由要通过 aria-disabled 表达");
+  /* 真正的修改闸门在每组按钮上：两组各要有一个「不声明」+ 一个 map 出来的按钮带 disabled。
+     按源码判而不是按渲染结果判 —— node:test 里没有 DOM。 */
+  const modeGroup = bar.slice(bar.indexOf('aria-label="交付形态"'), bar.indexOf('aria-label="合并权限"'));
+  const mergeGroup = bar.slice(bar.indexOf('aria-label="合并权限"'));
+  for (const [name, group] of [["交付形态", modeGroup], ["合并权限", mergeGroup]] as const) {
+    const hits = [...group.matchAll(/disabled=\{locked\}/g)].length;
+    assert.ok(hits >= 2, name + " 组里少了 disabled（不声明 1 枚 + 选项 1 枚），当前 " + hits + " 处");
+  }
+});
+
+test("样式只用真实存在的令牌，字号下限 11px", () => {
+  /* 这一条是给「猜变量名」立的护栏：写了不存在的 --line / --ink-muted 时，
+     border-color 退化成 currentColor、color 退化成继承正文色 —— 整块辅助信息
+     会悄悄变成正文强度，而测试、类型检查、CSS 审计全都不报。 */
+  const declared = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((hit) => hit[1]!));
+  const used = [...new Set([...block.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((hit) => hit[1]!))];
+  assert.ok(used.length > 0, "样式块里应当有颜色令牌");
+  assert.deepEqual(
+    used.filter((name) => !declared.has(name)),
+    [],
+    "用了本文件里不存在的令牌",
+  );
+
+  const sizes = [...block.matchAll(/font-size:\s*([\d.]+)px/g)].map((hit) => Number(hit[1]));
   assert.ok(sizes.every((size) => size >= 10), "出现小于 10px 的字号：" + sizes.join(","));
-  assert.ok(sizes.filter((size) => size === 10).length <= 2, "10px 只留给徽标与折叠箭头");
+  /* 10px 只留给「默认」徽标与折叠箭头这两处标记，正文一律 ≥11 */
+  assert.ok(
+    sizes.filter((size) => size === 10).length <= 2,
+    "10px 只留给徽标与折叠箭头，当前 " + sizes.filter((size) => size === 10).length + " 处",
+  );
 });

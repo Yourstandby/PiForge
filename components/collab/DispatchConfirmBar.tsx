@@ -68,6 +68,7 @@ export function DispatchConfirmBar({
   const [auditOpen, setAuditOpen] = useState(false);
   const policyButtonRef = useRef<HTMLButtonElement | null>(null);
   const modeGroupRef = useRef<HTMLDivElement | null>(null);
+  const foldRef = useRef<HTMLDivElement | null>(null);
 
   const warnings = useMemo(() => (brief.trim().length === 0 ? [] : auditSliceBrief(brief)), [brief]);
   const chip = policyChip(draft);
@@ -92,7 +93,11 @@ export function DispatchConfirmBar({
     const group = modeGroupRef.current;
     if (!group) return;
     const selected = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-    (selected ?? group.querySelector("button"))?.focus();
+    /* 只读/发送中时组里的按钮是 disabled，focus() 打在 disabled 元素上是 no-op ——
+       那时把焦点交给面板本身（tabIndex=-1），否则 Esc 收不到、焦点落回 body。 */
+    const target = selected ?? group.querySelector<HTMLButtonElement>("button");
+    if (target && !target.disabled) target.focus();
+    else foldRef.current?.focus();
   }, [policyOpen]);
 
   const closePolicy = () => {
@@ -106,10 +111,17 @@ export function DispatchConfirmBar({
     closePolicy();
   };
 
+  /**
+   * 只读 / 发送中时按钮**不 disabled**：查看不是修改。
+   *
+   * 语义（canonical 是跑全量验收还是直接开 PR）只活在 title 与展开面板里，
+   * 把按钮禁掉等于「只读时连它是什么意思都查不到」；而 disabled 元素在部分浏览器
+   * 连 tooltip 都不弹。真正的修改闸门放在面板里面的每组按钮上。
+   */
   const policyTitle = readOnly
-    ? "只读：这次派活已经发出，策略不能再改"
+    ? "只读：可以展开看语义，但策略不能再改"
     : disabled
-      ? "发送中：等这次派活完成再改策略"
+      ? "发送中：可以先看，等这次派活完成再改"
       : "点开选择交付形态与合并权限（两个都选才生效）";
 
   return (
@@ -122,7 +134,7 @@ export function DispatchConfirmBar({
           className="dispatch-policy"
           data-state={chip.half ? "half" : chip.badge ? "default" : "declared"}
           aria-expanded={policyOpen}
-          disabled={locked}
+          aria-disabled={locked || undefined}
           title={policyTitle}
           onClick={() => setPolicyOpen((open) => !open)}
         >
@@ -148,17 +160,23 @@ export function DispatchConfirmBar({
       </div>
 
       {policyOpen ? (
-        <div className="dispatch-fold" onKeyDown={onPanelKeyDown}>
+        <div className="dispatch-fold" ref={foldRef} tabIndex={-1} onKeyDown={onPanelKeyDown}>
           <div className="dispatch-group" role="group" aria-label="交付形态">
             <span className="dispatch-group-label">交付形态</span>
             <div className="seg" ref={modeGroupRef}>
-              <button type="button" aria-pressed={draft.mode === ""} onClick={() => onChange({ ...draft, mode: "" })}>
+              <button
+                type="button"
+                disabled={locked}
+                aria-pressed={draft.mode === ""}
+                onClick={() => onChange({ ...draft, mode: "" })}
+              >
                 不声明
               </button>
               {TASK_DELIVERY_MODES.map((mode) => (
                 <button
                   key={mode}
                   type="button"
+                  disabled={locked}
                   title={MODE_LABEL[mode]}
                   aria-pressed={draft.mode === mode}
                   onClick={() => onChange({ ...draft, mode })}
@@ -173,6 +191,7 @@ export function DispatchConfirmBar({
             <div className="seg">
               <button
                 type="button"
+                disabled={locked}
                 aria-pressed={draft.mergeAuthority === ""}
                 onClick={() => onChange({ ...draft, mergeAuthority: "" })}
               >
@@ -182,6 +201,7 @@ export function DispatchConfirmBar({
                 <button
                   key={authority}
                   type="button"
+                  disabled={locked}
                   title={MERGE_LABEL[authority]}
                   aria-pressed={draft.mergeAuthority === authority}
                   onClick={() => onChange({ ...draft, mergeAuthority: authority })}
