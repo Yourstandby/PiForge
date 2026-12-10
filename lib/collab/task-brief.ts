@@ -181,6 +181,58 @@ export function auditSliceBrief(brief: string | undefined | null): string[] {
   return problems;
 }
 
+/** 任务形状：ship 产出改动，scout 产出报告（不 push、不开 PR）。 */
+export const TASK_SHAPES = ["ship", "scout"] as const;
+export type TaskShape = (typeof TASK_SHAPES)[number];
+
+/**
+ * 解析任务形状：**拒绝猜值**。
+ *
+ * 为什么必须显式：`scout` 的产物是报告，不占分支、不开 PR。把它当 ship 派出去，
+ * worker 会顺手改代码——而人只是想要一份结论。反过来把 ship 当 scout 派，
+ * 活干完了却没有可落的改动。两种误判都要重跑一轮。
+ */
+export function resolveTaskShape(shape?: string | null): TaskShape {
+  const value = String(shape ?? "").trim();
+  if (!value) throw new Error("派活缺任务形状：显式给 ship / scout（scout 只产出报告，不改代码）");
+  if (!(TASK_SHAPES as readonly string[]).includes(value)) {
+    throw new Error("任务形状必须是 " + TASK_SHAPES.join(" / ") + "，收到 " + value);
+  }
+  return value as TaskShape;
+}
+
+/** scout 的报告必须写什么：结论、证据、下一步（下一步要能直接派成活）。 */
+export const SCOUT_REPORT_SECTIONS = ["结论", "证据", "下一步"] as const;
+
+/** 按形状给验收口径。scout 不看 delivery mode：它根本不交付改动。 */
+export function definitionOfDoneForShape(shape: TaskShape, mode: TaskDeliveryMode): string[] {
+  if (shape === "scout") {
+    return [
+      "产出报告 " + SCOUT_REPORT_SECTIONS.join(" / ") + " 三段齐全，落在任务目录的 report.md",
+      "不 push、不开 PR、不改代码：报告里能引用的证据（命令与输出）要原样贴",
+      "下一步写成能直接派活的粒度（谁改哪个文件、验收命令是什么）",
+    ];
+  }
+  return definitionOfDone(mode);
+}
+
+export interface ScoutReport {
+  path: string;
+  /** 有没有写出「下一步」这一段：没有就不该提升成实现任务。 */
+  hasNextStep: boolean;
+}
+
+/**
+ * scout 能不能提升成 ship。
+ *
+ * 判据只有两条，都是硬的：报告真的存在过（有路径）、而且写清了下一步。
+ * 缺任一条就回去补报告 —— 拿一份没有下一步的报告去派实现，等于让 worker 重新调研一遍。
+ */
+export function promotionEligible(report: ScoutReport | null | undefined): boolean {
+  if (!report) return false;
+  return report.path.trim().length > 0 && report.hasNextStep;
+}
+
 /** 硬判据版本（给未来的 spawn 闸门用）：有问题就抛，第一个问题原样带出。 */
 export function assertTaskBrief(brief: string | undefined | null): void {
   const problems = auditSliceBrief(brief);

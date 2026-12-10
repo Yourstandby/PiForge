@@ -33,6 +33,7 @@ import {
 } from "./project-plan.ts";
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
 import { touchSupervisionBeacon } from "./turnend-guard.ts";
+import { writeSessionDigest } from "./session-digest.ts";
 import {
   EMPTY_CAPABILITIES,
   detectCapabilityGaps,
@@ -387,6 +388,11 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   let plan = loaded.plan;
   /* 第一拍立刻打：run 刚起来就崩也不会留下「从未有心跳」的假死状态。 */
   touchSupervisionBeacon(planRoot);
+  /*
+   * 冷启动摘要：一次写全（锁 / 计划计数 / 心跳 / 未决决策 / 缺源标 ABSENT），
+   * 下次会话读这一份就够，不必再逐个读它汇总过的源。写不进去就算了 —— 摘要不是前置条件。
+   */
+  writeSessionDigest({ cwd: planRoot, now: now(), lastBeatAt: now() });
 
   // 每个任务最近几次失败的原文。只在内存里：崩溃后重派会丢掉旧输出，
   // 但 attempt 计数和指纹都在计划文件里有，闸门本身不受影响。

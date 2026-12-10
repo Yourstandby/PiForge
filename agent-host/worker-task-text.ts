@@ -69,6 +69,9 @@ const GUARD_RAIL = [
   "   把边界条件说成\"超出范围\"来让它变绿。改不动就停下来，说清卡在哪一行。",
   "2. 只改这个任务声明的路径，越界改动会被 check-diff-scope 拦下。",
   "3. 结束时用不超过 8 行说明：做了什么、改了哪些文件、有没有风险。",
+  "4. 回答的**第一行**写一行状态行，之后才是正文。可选值：",
+  "   working: 在做什么 / needs-decision: 要人拍板的内容 [key=短标识] / blocked: 缺什么 / paused: 在等什么 until <UTC ISO> / done: 结论 / failed: 原因。",
+  "   只写一行，写给 supervisor 看（要拍板、被挡住、完了），不要拿它记流水账。",
 ].join("\n");
 
 function renderFailures(
