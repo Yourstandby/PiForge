@@ -1015,3 +1015,43 @@
   color: #f0a3a3; background: #31201f; border-color: #4a2c2a;
 }
 
+/* ============================ 9. 计划步骤条（「做到第几步」） ============================
+ *
+ * 人问「为什么老卡住」时，界面上只有「最终回复」和「已执行 N 个操作」——模型每轮要
+ * 十几次往返读结构、改代码、跑测试，中间那几分钟没有任何可核对的进度。计划本来就有
+ * （plan 工具每步的状态），但只在输入框上方那张卡里，卡还会随轮次收起。
+ *
+ * 这里把它压成一行贴在阶段条右边：几个圆点 + 「第 3/6 步」+ 当前步标题。
+ * 点和字样都不抢注意力：字用 --ink-mut，只有"当前这一步"用 accent —— 一条进度里
+ * 只该有一个位置是强调色。
+ */
+.pf-collab.pf-collab .activity-plan {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; flex: 0 1 auto;
+  padding-left: 9px;
+  border-left: 1px solid var(--border);
+  font-family: Inter, system-ui, sans-serif;
+  font-size: var(--fs-meta); color: var(--ink-mut);
+}
+.pf-collab.pf-collab .activity-plan-dots {
+  display: inline-flex; align-items: center; gap: 3px;
+  margin: 0; padding: 0; list-style: none; flex: none;
+}
+.pf-collab.pf-collab .activity-plan-dot { width: 5px; height: 5px; border-radius: 999px; background: var(--border-2); }
+.pf-collab.pf-collab .activity-plan-dot[data-state="done"] { background: var(--st-done); }
+.pf-collab.pf-collab .activity-plan-dot[data-state="current"] {
+  background: var(--accent); box-shadow: 0 0 0 2px rgb(79 70 229 / 0.16);
+}
+.pf-collab.pf-collab .activity-plan-text { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 当前这一步的标题：能占多宽占多宽，超出省略 —— 全文在 title 里。 */
+.pf-collab.pf-collab .activity-plan-now {
+  min-width: 0; max-width: 22ch;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink-2);
+}
+.pf-collab.pf-collab .activity-plan-now::before { content: "· "; color: var(--border-2); }
+/* 停在某一步不动：只把文字与当前点染成警示色，整条底色不变（和 stalled 同一套语气）。 */
+.pf-collab.pf-collab .activity-plan[data-stalled="true"] .activity-plan-text { color: #92400e; }
+.pf-collab.pf-collab .activity-plan[data-stalled="true"] .activity-plan-dot[data-state="current"] {
+  background: #d97706; box-shadow: 0 0 0 2px rgb(217 119 6 / 0.16);
+}
