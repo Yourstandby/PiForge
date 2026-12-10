@@ -2060,27 +2060,41 @@
 .pf-collab .cap-pool-groups { display: flex; flex-direction: column; gap: 7px; }
 .pf-collab .cap-group { display: flex; flex-direction: column; gap: 4px; }
 .pf-collab .cap-group-head { display: flex; align-items: center; gap: 5px; }
-.pf-collab .cap-group-title {
-  display: inline-flex; align-items: center; gap: 3px; flex: none;
-  font-size: 8.5px; font-weight: 600; letter-spacing: .04em; color: var(--ink-2);
+/*
+ * 这一组是唯一没有跟着 11px 中文底线走的：分组标题 8.5px、计数 7.5px、搜索框 9px，
+ * 而全站中文标签的底线是 11px（见上方「字号底线」那段）。8.5px 的中文在 100% 缩放下
+ * 已经糊成一团，「MCP / 技能」这两个组名反而比组里的条目更难认 —— 标题比正文弱到
+ * 读不出来不是层级，是缺陷。
+ *
+ * 同时补三件缺的：
+ *   · 选择器只写了 .pf-collab（单类），设计稿里 3 类选择器能压过它，组名随时可能被
+ *     打回 8px 等宽；补丁层统一写双类提权。
+ *   · 搜索框 18px 高 + 9px 字，是这一屏里唯一的输入控件，点起来像装饰；给到 24px。
+ *   · 暗色下 #fff 底与 #A6AEBB/#B6BCC8 字都是硬编码，深色主题里会亮成一块膏药。
+ */
+.pf-collab.pf-collab .cap-group-title {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font: 600 11px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; color: var(--ink-2);
   background: none; border: 0; padding: 0; cursor: pointer;
 }
-.pf-collab .cap-group-title:hover { color: var(--accent); }
-.pf-collab .cap-group-n {
-  font: 7.5px/1 "JetBrains Mono", monospace; color: #A6AEBB;
-  background: #F2F4F7; border-radius: 4px; padding: 1px 3px;
+.pf-collab.pf-collab .cap-group-title:hover { color: var(--accent); }
+.pf-collab.pf-collab .cap-group-n {
+  font: 500 10px/1.35 ui-monospace, "JetBrains Mono", monospace; color: var(--ink-mut);
+  background: var(--sunken); border-radius: 4px; padding: 1px 4px;
+  font-variant-numeric: tabular-nums;
 }
-.pf-collab .cap-search {
-  flex: 1; min-width: 0; height: 18px;
-  font: 9px/1 -apple-system, "Segoe UI", sans-serif; color: var(--ink-2);
-  background: #fff; border: 1px solid var(--border-2); border-radius: 5px; padding: 0 5px;
+.pf-collab.pf-collab .cap-search {
+  flex: 1; min-width: 0; height: 24px;
+  font: 400 11px/1.4 Inter, system-ui, sans-serif; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: 6px; padding: 0 7px;
   outline: none;
 }
-.pf-collab .cap-search:focus { border-color: var(--accent); }
-.pf-collab .cap-search::placeholder { color: #B6BCC8; }
-.pf-collab .cap-more {
-  align-self: flex-start; font-size: 8.5px; color: var(--accent);
-  background: none; border: 0; padding: 0; cursor: pointer;
+.pf-collab.pf-collab .cap-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pf-collab.pf-collab .cap-search::placeholder { color: var(--ink-faint); }
+.pf-collab.pf-collab .cap-more {
+  align-self: flex-start;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif; color: var(--accent);
+  background: none; border: 0; padding: 2px 0; cursor: pointer;
 }
 .pf-collab .cap-more:hover { text-decoration: underline; }
 
@@ -2106,16 +2120,22 @@
 .pf-collab.pf-collab .decomp-row { padding: 3px 0; border-top: 1px dotted #E3E7F0; }
 .pf-collab.pf-collab .decomp-row:first-child { border-top: 0; }
 .pf-collab.pf-collab .decomp-mark {
-  flex: 0 0 auto; width: 10px; text-align: center; font-size: 8px; line-height: 1;
-  color: #C2C8D6;
+  /* 8px 的字形符号（✓ / ◐ / ○）在 retina 下也是一个灰点；它承担的是「这一行做完没有」
+     的唯一非颜色信号，得先能看清形状。10px + 提到 --ink-faint 才不会在浅底上消失。
+     9px 宽放 10px 字形会挤，一并放到 12px 宽（不与后面的 .decomp-label 抢位，
+     因为行内已经 flex 排布）。 */
+  flex: 0 0 auto; width: 12px; text-align: center; font-size: 10px; line-height: 1.3;
+  color: var(--ink-faint, #9CA3AF);
 }
 .pf-collab.pf-collab .decomp-row[data-state="claimed"] .decomp-mark { color: #4F46E5; }
 .pf-collab.pf-collab .decomp-row[data-state="done"] .decomp-mark { color: #12B76A; }
 .pf-collab.pf-collab .decomp-label:hover { color: var(--accent); }
 .pf-collab.pf-collab .decomp-label:disabled { cursor: default; }
 .pf-collab.pf-collab .decomp-owner {
+  /* 认领人是中文名字（Coder / UI / QA / Ops 之外还有真实人名），9.5px 低于 11px 底线。
+     100% 缩放下它比任务名小一号还有道理，小到 9.5px 就只剩色块了。 */
   display: inline-flex; align-items: center; gap: 4px;
-  flex: 0 0 auto; color: var(--ink-mut); font-size: 9.5px;
+  flex: 0 0 auto; color: var(--ink-mut); font: 400 11px/1.4 Inter, system-ui, sans-serif;
 }
 .pf-collab.pf-collab .decomp-av {
   display: inline-flex; align-items: center; justify-content: center;
