@@ -323,7 +323,15 @@ export function SuperagentDisabledHelp({ id }: { id: string }) {
         ))}
       </ol>
 
+      {/* 无人值守：值守员是 Host 侧的进程（agent-host/collab-watch.ts），面板关了它还在扫黑板。 */}
       <p className="mt-2 text-[var(--ink-mut)]">
+        想让它在没人开面板时也接活：加{" "}
+        <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink-2)]">
+          PIFORGE_COLLAB_WATCH=1
+        </code>
+        （Host 侧值守员，账本落盘、不重复派）。
+      </p>
+      <p className="mt-1 text-[var(--ink-mut)]">
         只想先看版式：再加一行{" "}
         <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink-2)]">
           PIFORGE_SUPERAGENT_DEMO=1
