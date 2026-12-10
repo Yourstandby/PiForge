@@ -41,8 +41,10 @@ await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 已有：事务化单写者、持久 effect 队列（幂等/退避/保序/重入保护）、崩溃恢复、GitHub 只读源（ETag + 去重 + 读位置）、
 准入三层 + observe 模式、研判层（提示词 + JSON 解析 + observe 折返）、执行器（trace 到 spawn 的完整映射）。
 
-还没做（P5）：面板（stage 视图 / would_accept 列表 / dropped 消息）、retention GC、Channel 回写（评论与 PR）、
-Feishu 源。store 明写着不删旧记录，**上生产前必须补 GC**。
+已有：`store.prune({ days })` / `runtime.prune()` —— 只删没有活物引用的旧记录（未结束工单引用的 Trigger、
+被 follow 的 Thread、挂在活工单上的 Decision 一律保留）。宿主每天调一次。
+
+还没做（P5）：面板（stage 视图 / would_accept 列表 / dropped 消息）、Channel 回写（评论与 PR）、Feishu 源。
 
 ## 自检
 

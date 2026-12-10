@@ -83,6 +83,15 @@ CREATE INDEX IF NOT EXISTS effect_due ON effect(kind, due, seq);
 
 interface Row { value: string }
 
+/** prune 的结果：删了多少条，按表分开（供日志与健康项用）。 */
+export interface PruneReport {
+  triggers: number;
+  dispositions: number;
+  decisions: number;
+  tickets: number;
+  threads: number;
+}
+
 export class SuperagentStore implements Repositories {
   readonly db: DatabaseSync;
   private depth = 0;
@@ -162,6 +171,86 @@ export class SuperagentStore implements Repositories {
     open: (): Ticket[] => readAll<Ticket>(this.db, "SELECT value FROM ticket WHERE open = 1 ORDER BY id"),
     active: (): Ticket[] => readAll<Ticket>(this.db, "SELECT value FROM ticket WHERE active = 1 ORDER BY id"),
   };
+
+  /**
+   * 清理旧记录。上游明写着"什么都不删"，所以这一块是 PiForge 侧必须补的：
+   * 上生产前不跑它，库会比代码先维护不动。
+   *
+   * 只删"没有任何活物引用"的记录：
+   *   - 老 Trigger：没被任何**未结束**工单引用；
+   *   - 老 Decision：不挂在未结束工单上；
+   *   - 已结束的工单：结束时间早于 cutoff，并从 Thread 的订阅里摘掉；
+   *   - 空 Thread：没有订阅、没有排队、没有在跑的 Eval、也没有工单在跟。
+   * 整个过程一个事务，删多少条都返回计数（供健康项/日志用）。
+   */
+  prune(options: { days?: number; now?: () => string } = {}): PruneReport {
+    const days = Math.max(1, options.days ?? 30);
+    const now = (options.now ?? (() => new Date().toISOString()))();
+    const cutoff = new Date(Date.parse(now) - days * 86_400_000).toISOString();
+    return this.atomic(() => {
+      const report: PruneReport = { triggers: 0, dispositions: 0, decisions: 0, tickets: 0, threads: 0 };
+      const open = this.tickets.open();
+      const keepTriggers = new Set<string>();
+      const keepDecisions = new Set<string>();
+      const keepThreads = new Set<string>();
+      for (const ticket of open) {
+        keepTriggers.add(ticket.origin.triggerId);
+        for (const id of ticket.origin.triggerIds) keepTriggers.add(id);
+        for (const input of ticket.inputs) if (input.kind === "trigger") keepTriggers.add(input.triggerId);
+        if (ticket.decisionId) keepDecisions.add(ticket.decisionId);
+        for (const follow of ticket.follows ?? []) keepThreads.add(follow.thread);
+      }
+
+      // 1. 老 Trigger（连同它的 disposition）
+      for (const row of this.db.prepare("SELECT id FROM trigger WHERE at < ?").all(cutoff) as unknown as { id: string }[]) {
+        if (keepTriggers.has(row.id)) continue;
+        this.db.prepare("DELETE FROM trigger WHERE id = ?").run(row.id);
+        this.db.prepare("DELETE FROM disposition WHERE id = ?").run(row.id);
+        report.triggers += 1;
+      }
+      // 2. 没有 Trigger 的 disposition（历史遗留/半条记录）
+      report.dispositions = Number(
+        (this.db.prepare("DELETE FROM disposition WHERE id NOT IN (SELECT id FROM trigger)").run().changes ?? 0) as number,
+      );
+      // 3. 老 Decision
+      for (const row of this.db.prepare("SELECT id, value FROM decision").all() as unknown as { id: string; value: string }[]) {
+        if (keepDecisions.has(row.id)) continue;
+        const at = String((JSON.parse(row.value) as { at?: string }).at ?? "");
+        if (at >= cutoff) continue;
+        this.db.prepare("DELETE FROM decision WHERE id = ?").run(row.id);
+        report.decisions += 1;
+      }
+      // 4. 早就结束的工单：先从线程订阅里摘掉，再删
+      const endedIds = new Set<string>();
+      for (const row of this.db.prepare("SELECT id, value FROM ticket WHERE open = 0").all() as unknown as { id: string; value: string }[]) {
+        const ticket = JSON.parse(row.value) as Ticket;
+        if ((ticket.ended?.at ?? "") >= cutoff) continue;
+        endedIds.add(row.id);
+        this.db.prepare("DELETE FROM ticket WHERE id = ?").run(row.id);
+        report.tickets += 1;
+      }
+      // 5. 空 Thread
+      for (const row of this.db.prepare("SELECT key, value FROM thread WHERE active = 0").all() as unknown as { key: string; value: string }[]) {
+        const thread = JSON.parse(row.value) as Thread;
+        const subscriptions = thread.subscriptions.filter((id) => !endedIds.has(id) && this.tickets.get(id));
+        const context = thread.context?.filter((id) => subscriptions.includes(id));
+        const changed = subscriptions.length !== thread.subscriptions.length;
+        const empty = !subscriptions.length && !thread.pending.length && !thread.evaluating;
+        const stale = (thread.lastAt ?? thread.createdAt) < cutoff;
+        const followed = keepThreads.has(thread.key);
+        // 刚摘掉死订阅：先把干净版本存回去，删不删留给下一轮判（避免同一轮里"摘完就删"丢掉上下文）。
+        if (changed) {
+          this.threads.save({ ...thread, subscriptions, ...(context?.length ? { context } : { context: undefined }) });
+          continue;
+        }
+        if (empty && stale && !followed) {
+          this.db.prepare("DELETE FROM thread WHERE key = ?").run(thread.key);
+          report.threads += 1;
+        }
+      }
+      return report;
+    });
+  }
 
   /** 无类型的键值记录：Source 的读位置、显示名等"不属于域"的东西。 */
   kv = {

@@ -113,6 +113,11 @@ export class SuperagentRuntime {
     }
   }
 
+  /** 清理旧记录（默认保留 30 天）。宿主每天调一次即可；不调，库会一直涨。 */
+  prune(options: { days?: number; now?: () => string } = {}): ReturnType<SuperagentStore["prune"]> {
+    return this.store.prune(options);
+  }
+
   /**
    * 库里还标着 running 的 Assignment，说明上个进程死在半路。
    * 交给域判断：报告已是 waiting/ready/blocked/failed 的就补投递，否则带恢复说明重启
