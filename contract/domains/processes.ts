@@ -68,6 +68,11 @@ export interface ManagedProcessView {
   cwd: string;
   shell: ManagedProcessShell;
   owner: ManagedProcessOwner;
+  /**
+   * 起它的会话（只有 agent 起的才有）。进程终态回灌用它决定叫醒哪个会话；
+   * 用户从「进程」面板手起的进程没有归属会话，结束不该唤醒任何会话。
+   */
+  sessionId: string | null;
   status: ManagedProcessStatus;
   readiness: ManagedProcessReadiness;
   exitReason: ManagedProcessExitReason | null;

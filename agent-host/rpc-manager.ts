@@ -2144,7 +2144,8 @@ export async function startRpcSession(
         // 自动 loop：默认 dryRun（只跑调度不派活），要真跑得显式传 dryRun: false。
         desktopLoopInlineExtension(),
         desktopLtmInlineExtension({ getCwd: () => cwd }),
-        desktopProcessInlineExtension({ getCwd: () => cwd }),
+        // 归属会话：进程终态唤醒要用它（PIFORGE_PROCESS_WAKE=1 才真叫醒，见 auto-resume.ts）。
+        desktopProcessInlineExtension({ getCwd: () => cwd, getSessionId: () => sessionId }),
         // 后台任务（bg_task / bg_status / /task）：以前只挂在 ~/.pi 的 settings 包上，
         // 实测 host 用 extensionFactories 建会话时不生效；内联注册才能随打包走。
         desktopBgTaskInlineExtension({ enabled: () => desktop.bgTaskEnabled !== false }),
