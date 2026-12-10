@@ -11,7 +11,7 @@
  */
 
 /** 已是结构化内容：不要再动它的换行。 */
-function isStructured(block: string): boolean {
+export function isStructured(block: string): boolean {
   const first = block.trimStart();
   if (first.startsWith("```") || first.startsWith("~~~")) return true;
   if (/^#{1,6}\s/.test(first)) return true;
