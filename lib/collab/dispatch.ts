@@ -246,6 +246,18 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
 /** 把 Host 的原始报错换成一句人话；原文留在 hint 里供排查。 */
 export function humanizeDispatchError(message: string): { text: string; raw: string | null } {
   const raw = message.trim();
+  /**
+   * 舰队槽位满了：Host 的原话是英文 + 一句「自己去停一个」，人在中文面板上连着
+   * 看到五条只会当成系统坏了，看不出真正要做的只有一件事 —— 腾一个槽位。
+   */
+  if (/fleet\s+is\s+full|max_fleet/i.test(raw)) {
+    const limit = /limit\s+(\d+)/i.exec(raw)?.[1];
+    const span = limit ? limit + " 个" : "全部";
+    return {
+      text: "舰队槽位满了（最多 " + span + " Agent 都在跑）：先在右栏停掉一个，或等它跑完再派这一单。",
+      raw,
+    };
+  }
   if (/timed out|timeout|ETIMEDOUT/i.test(raw) || /\b5\d\d\b/.test(raw)) {
     return { text: "Host 没有响应（服务可能正在重启）。可以稍等几秒重试，或回单 Agent 把会话唤醒一次。", raw };
   }

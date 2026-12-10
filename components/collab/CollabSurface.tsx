@@ -39,7 +39,8 @@ import {
   subscribeAvatarOverrides,
   type MotionMode,
 } from "@/lib/collab/avatar-store";
-import { mentionRefs, parseSeatAssignment } from "@/lib/collab/assign";
+import { mentionRefs } from "@/lib/collab/assign";
+import { DISPATCH_FAILED_REF, pendingSeatSpawns, seatFailText } from "@/lib/collab/seat-spawn";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
@@ -991,47 +992,39 @@ function SurfaceLive({
     }
   }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId, agentRunning]);
 
-  const spawnedAssignments = useRef<Set<number>>(new Set());
-  /** 哪条派活已经喊过"没落地"了 —— 同一个 seq 只吵一次，别让失败刷屏。 */
-  const missLogged = useRef<Set<number>>(new Set());
+  /**
+   * 席位拉起：判据全部交给 lib/collab/seat-spawn.ts（那一层从黑板派生幂等账）。
+   *
+   * 这里只剩两件事 —— 同一席位的一次派活在**本挂载内**不重复拉起（spawnInFlight），
+   * 失败时把话写成人能读的一句。以前整套判据都在 useRef 里：组件一重挂载（切会话、
+   * 两栏各挂一份、刷新视图）ref 就清空，板上每一条历史 assign 会被重新拉起一遍，
+   * 舰队占满 8 个槽位时就是同一句「Fleet is full」连刷四五条。
+   */
+  const spawnInFlight = useRef<Set<string>>(new Set());
   useEffect(() => {
-    for (const entry of board) {
-      if (spawnedAssignments.current.has(entry.seq)) continue;
-      const assignment = parseSeatAssignment(entry);
-      if (!assignment) continue;
-      spawnedAssignments.current.add(entry.seq);
-      if (missLogged.current.has(entry.seq)) continue;
-      const remember = () => missLogged.current.add(entry.seq);
-      /**
-       * 失败的两条出口必须留痕。
-       *
-       * 以前全是 `continue` / `.catch(() => undefined)`：派活没落地时板上一个字都不多，
-       * 人看到的是"发出去以后什么都没发生"，只能猜。认出席位失败尤其要喊 —— 它意味着
-       * 上游写了一个下游不认的 ref（历史那批 `assign:<agentId>` 就是这么沉底的）。
-       */
-      const seat = findSeat(assignment.seatId);
-      if (!seat) {
-        remember();
-        record("派活未落地：认不出席位 " + assignment.seatId, "note", ["dispatch:miss"]);
-        continue;
-      }
+    for (const spawn of pendingSeatSpawns(board)) {
+      const seat = findSeat(spawn.seatId);
+      if (!seat) continue;
+      const key = spawn.seatId + "#" + spawn.seq;
+      if (spawnInFlight.current.has(key)) continue;
       const taken = agents.some(
         (agent) => !agent.placeholder && agent.name.toLowerCase() === seat.name.toLowerCase(),
       );
       /* 同名 Agent 已在场 = 正常接替，不是失败：这条交给它接着做，板上不必留噪声。 */
       if (taken) continue;
-      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, assignment.text) }).catch(
+      spawnInFlight.current.add(key);
+      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, spawn.text) }).catch(
         (cause: unknown) => {
-          remember();
-          record(
-            "席位 " + seat.name + " 拉起失败：" + (cause instanceof Error ? cause.message : String(cause)),
-            "note",
-            ["dispatch:failed"],
-          );
+          /**
+           * 失败必须留痕（不写就变成「发出去以后什么都没发生」），但一次派活只写一条：
+           * 幂等键是「席位 + 派活 seq」，重挂载不会再写第二条，刷屏就没了。
+           */
+          const raw = cause instanceof Error ? cause.message : String(cause);
+          record(seatFailText(seat.name, humanizeDispatchError(raw).text), "note", [DISPATCH_FAILED_REF]);
         },
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数，列进来会让 effect 每帧重跑；重复派活已由 spawnedAssignments 挡住
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数，列进来会让 effect 每帧重跑；重复派活已由 spawnInFlight + 板上的失败记录挡住
   }, [board, agents, spawnRecruit]);
 
   return (
