@@ -138,6 +138,9 @@ function CapGroup({
               onClick={() => onAttach(decl)}
             >
               + {decl.id}
+              {/* 同名 MCP 与技能会并排出现两个按钮：种类标签必须可见，否则看着像重复项。
+                  （补丁层 .cap-chip-kind 一直在，之前重构分组时把这行漏掉了。） */}
+              <span className="cap-chip-kind">{decl.kind === "mcp" ? "MCP" : "技能"}</span>
             </button>
           ))}
         </div>
