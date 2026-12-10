@@ -532,3 +532,19 @@ test("同一毫秒：没有工具行时，答复与派活不被插队，且排�
   }).stream.map((item) => item.id);
   assert.deepEqual(again, ids);
 });
+
+test("落定正文由 settledText 接管：气泡撤掉后这一段不能从流水里消失", () => {
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [],
+    parentActivity: { settledText: { text: "已经改好两处，第三处等你定方向", at: FIXED_NOW } },
+  });
+  const row = view.stream.find((item) => item.id.startsWith("settled:"));
+  assert.ok(row, "气泡撤掉后要有条目接住这段正文");
+  assert.equal(row!.streaming, undefined, "它不是进行中，不能画成带光标的半截气泡");
+  assert.equal(row!.text, "已经改好两处，第三处等你定方向");
+  assert.equal(row!.authorId, view.agents[0]!.id, "作者必须是主 Agent");
+});

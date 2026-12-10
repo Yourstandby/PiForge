@@ -132,8 +132,13 @@ export function RecruitBar({
         {t("collab.recruit.policy")}
       </span>
       {/* 计数按「本会话在跑 / 席位+招募额度」显示，与按钮的拦截条件同一口径。 */}
-      <span className="rb-occ" aria-label={"本会话在跑 " + activeChildren.length + " / " + limits.perParent}>
-        {activeChildren.length}/{limits.perParent}
+      {/* 0/8 单独摆着是悬空的：它其实是「本会话在跑的席位 / 每主 Agent 上限」。 */}
+      <span
+        className="rb-occ"
+        title={"本会话在跑的席位 " + activeChildren.length + " / 上限 " + limits.perParent}
+        aria-label={"席位 " + activeChildren.length + " / 上限 " + limits.perParent}
+      >
+        席位 {activeChildren.length}/{limits.perParent}
       </span>
       <div className="seg seg-xs" role="group" aria-label={t("collab.recruit.policy")}>
         {(["ask", "auto", "off"] as const).map((option) => (

@@ -35,6 +35,15 @@ interface Entry {
   turn: number;
   /** 本轮正在输出的末尾一段（有界）：面板的「进行中气泡」用它。 */
   streaming?: string;
+  /**
+   * 上一轮已经落定的正文（message_end 时留下，不截断到 1200 字）。
+   *
+   * streaming 必须在一轮结束时清掉（半截气泡不能和正式条目并存），可这段正文
+   * 不一定会落板：主 Agent 常在回答里直接讲完，只把一句结论 post 到黑板。
+   * 于是几百字的说明随气泡一起消失，人看到的就是"闪一下没了"。这里把终稿留住，
+   * 由面板在气泡撤掉后接管（见 lib/collab/model.ts 的 settledText）。
+   */
+  settledText?: { text: string; at: number };
 }
 
 /** 流式正文只留末尾这么多字：完整正文在 message_end 后由黑板条目给出。 */
@@ -48,6 +57,21 @@ const STREAM_TAIL_CHARS = 1_200;
  * 不是全文重传）。真正的成本上限由「同一时刻只有一个会话在出字」兜住。
  */
 const STREAM_THROTTLE_MS = 120;
+/** 落定正文的上限：够长到能当一篇回答读，又不会让每帧推送变成几 MB。 */
+const SETTLED_MAX_CHARS = 4_000;
+
+/**
+ * 取末尾一段，但**从换行处下刀**。
+ *
+ * 原来直接 `text.slice(-1200)`：实测面板里出现过「入检查那几条因为右栏收窄…」
+ * 这种开头 —— 前一行的「准」被切掉了。人看到的是缺字的半句，还以为是渲染坏了。
+ */
+function tailOf(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const tail = text.slice(-max);
+  const lineBreak = tail.indexOf("\n");
+  return lineBreak >= 0 ? tail.slice(lineBreak + 1) : tail;
+}
 
 /** 从 message_update 里取出当前已有的正文（累计，不是增量），只留末尾一段。 */
 function streamingTextOf(message: { content?: unknown } | undefined): string {
@@ -56,7 +80,17 @@ function streamingTextOf(message: { content?: unknown } | undefined): string {
     .map((part) => String(part.text))
     .join("\n")
     .trim();
-  return text.length <= STREAM_TAIL_CHARS ? text : text.slice(-STREAM_TAIL_CHARS);
+  return tailOf(text, STREAM_TAIL_CHARS);
+}
+
+/** message_end 时的终稿：不截到 1200，但仍设上限，避免把整篇推给面板。 */
+function settledTextOf(message: { content?: unknown } | undefined): string {
+  return contentParts(message)
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => String(part.text))
+    .join("\n")
+    .trim()
+    .slice(-SETTLED_MAX_CHARS);
 }
 
 const entries = new Map<string, Entry>();
@@ -210,6 +244,17 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
        * 复用 usageOf 而不是在这里再解析一次：两条链路对 usage 的理解必须一致。
        */
       const usage = usageOf(typed.message);
+      /**
+       * 落定前把终稿接住，再撤气泡。
+       *
+       * 顺序不能反：先清 streaming 再读文本，读到的还是上一帧的末尾一段（有界版），
+       * 长回答的后半截就丢了。只收 assistant 的正文 —— message_end 也会送 user 的
+       * 消息，把人的提问存成「主 Agent 的回答」是另一类错误。
+       */
+      const settled = (typed.message as { role?: string } | undefined)?.role === "assistant"
+        ? settledTextOf(typed.message)
+        : "";
+      if (settled) entry.settledText = { text: settled, at: now };
       /* 这一轮的正文已经落定：半截的流式气泡必须撤掉，否则会和正式条目重复。 */
       entry.streaming = undefined;
       if (thinking || usage) {
@@ -267,6 +312,7 @@ export function getSessionActivity(): SessionActivityView[] {
       toolCalls: entry.toolCalls.map((call) => ({ ...call })),
       thoughts: entry.thoughts.map((thought) => ({ ...thought })),
       ...(entry.streaming ? { streaming: entry.streaming } : {}),
+      ...(entry.settledText ? { settledText: entry.settledText } : {}),
     }));
 }
 

@@ -519,8 +519,11 @@ function GateCard({
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
-  const failed = gate.conditions.filter((condition) => !condition.pass).length;
-  const blockedBy = gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · ");
+  /* 两个集合不等价，别混着数：conditions 有 7 条，blockedBy 只收真正挡路的几条
+     （reviewed / audit / stall 只报不卡）。上一版条数按 conditions 数、原因按
+     blockedBy 取，同一句里两半是两拨人（audit 也不过时印成「X · 2 条未达」）。 */
+  const blocking = gate.blockedBy;
+  const blockerNames = blocking.map((id) => t(CONDITION_KEY[id])).join(" · ");
   /**
    * 每个未通过条件「还差什么」的一句话。
    *
@@ -549,7 +552,7 @@ function GateCard({
     tone === "blocked" && waitNote
       ? waitNote
       : tone === "blocked"
-      ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed + " 条未达"
+      ? t("collab.gate.blockedBy", { items: blockerNames }) + " · " + blocking.length + " 条未达"
       : released
         ? "已放行 10% 灰度 · Ops 接管"
         : t("collab.gate.readyHint");
@@ -562,8 +565,13 @@ function GateCard({
           </span>
           {/* 「Gate · 灰度准入」是内部实现词：人要看的是「这一轮能不能交付」。 */}
           <span className="gate-title">准入检查</span>
-          <span className="gate-chip" data-state={tone}>
-            {t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
+          {/* 状态词把结论说完两遍了，第二遍换成「几条」。 */}
+          <span
+            className="gate-chip"
+            data-state={tone}
+            title={t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
+          >
+            {tone === "open" ? t("collab.gate.open") : blocking.length + " 条阻塞"}
           </span>
         </div>
         <div className="gate-conds">
@@ -604,6 +612,11 @@ function GateCard({
                 <i className="gate-cond-dot" aria-hidden="true" />
                 <span className="gate-cond-label">{label}</span>
                 {missing ? <span className="gate-cond-next">{missing}</span> : null}
+                {!condition.pass && !blocking.includes(condition.id) ? (
+                  <span className="gate-cond-tag" title="不算阻塞，计入只报不卡">
+                    只报不卡
+                  </span>
+                ) : null}
                 <span className="gate-cond-val">
                   <span aria-hidden={total === 0 ? "true" : undefined}>{valueText}</span>
                   {total === 0 ? <span className="sr-only">本轮没有可统计的项</span> : null}

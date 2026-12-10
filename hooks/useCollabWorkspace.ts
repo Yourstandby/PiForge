@@ -417,6 +417,25 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
     return pushedRunning === false ? null : text;
   }, [parentActivity, pushedRunning]);
 
+  /**
+   * 气泡撤掉之后接管的那一段（Host 在 message_end 留下的终稿）。
+   *
+   * 只在「黑板没有同一段话」时给：写进黑板的那条记录才是正式条目，同一个回答
+   * 在这儿再画一遍就是"同一条话说两遍"。
+   *
+   * 判据用正文开头 24 字做匹配 —— 落板文本可能被压成 summary，但正文段通常
+   * 原样带过去；匹配不上时宁可多显示一段，也好过把人的回答凭空删掉。
+   */
+  const parentSettled = useMemo(() => {
+    const settled = parentActivity?.settledText;
+    if (!settled) return null;
+    if (parentStreaming) return null;
+    /* 用第一行开头做指纹：落板文本通常是同一段的拷贝，前缀能对上就算接上了。 */
+    const head = (settled.text.trim().split("\n")[0] ?? "").trim().slice(0, 24);
+    if (head && board.some((entry) => entry.text.includes(head))) return null;
+    return settled;
+  }, [parentActivity, parentStreaming, board]);
+
   /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
   const warm = useCallback(() => {
     if (paused) return;
@@ -580,7 +599,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
           board,
           team: true,
           parentWorking: agentRunning,
-          parentActivity,
+          parentActivity: parentSettled ? { ...parentActivity, settledText: parentSettled } : parentActivity,
           /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
           now,
         }),
@@ -595,7 +614,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
      * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
      */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, seats],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats],
   );
 
   return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, warm };

@@ -128,3 +128,33 @@ test("没有思考文本但有用量时也要留一条（纯工具轮次同样�
   assert.equal(thoughts.length, 1, "有账就该留痕，不能因为没正文就整条丢掉");
   assert.equal(thoughts[0]!.usage!.input, 500);
 });
+
+test("message_end 把终稿留在 settledText：气泡撤了，正文不跟着消失", () => {
+  resetSessionActivityForTest();
+  const body = "前半段结论\n" + "长".repeat(1_400);
+  recordSessionActivity("s1", {
+    type: "message_update",
+    message: { role: "assistant", content: [{ type: "text", text: body }] },
+  });
+  const live = getSessionActivity()[0]!;
+  /* 进行中气泡只带末尾一段，而且从换行处下刀：切出「入检查…」这种缺字半句就是 bug。 */
+  assert.ok((live.streaming ?? "").length <= 1_200, "进行中气泡的正文有界");
+  assert.equal(live.streaming, "长".repeat(1_200), "从换行处切，不从字中间切出缺字半句");
+
+  recordSessionActivity("s1", {
+    type: "message_end",
+    message: { role: "assistant", content: [{ type: "text", text: body }] },
+  });
+  const settled = getSessionActivity()[0]!;
+  assert.equal(settled.streaming, undefined, "气泡必须撤掉，否则和正式条目重复");
+  assert.equal(settled.settledText?.text, body, "终稿要留全，不按 1200 字截");
+});
+
+test("settledText 只收 assistant 正文：人的提问不能被存成主 Agent 的回答", () => {
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", {
+    type: "message_end",
+    message: { role: "user", content: [{ type: "text", text: "这个是什么? 简答" }] },
+  });
+  assert.equal(getSessionActivity()[0]!.settledText, undefined);
+});

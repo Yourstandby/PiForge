@@ -1024,8 +1024,17 @@ export interface CollabViewInput {
   parentActivity?: {
     toolCalls?: readonly SubagentToolCallView[];
     thoughts?: readonly SubagentThoughtView[];
-    /** 本轮正在输出的末尾一段（Host 每 500ms 节流推）。 */
+    /** 本轮正在输出的末尾一段（Host 每 120ms 节流推）。 */
     streaming?: string;
+    /**
+     * 上一轮已落定的最后一段正文。
+     *
+     * Host 在 message_end 就清 streaming —— 半截气泡必须撤，否则会和正式条目
+     * 重复。但主 Agent 这一段回答不一定落板（Director 常在回答里直接讲完，
+     * 只把一句结论 post 到黑板），一撤就等于把几百字从协作页删掉，人只看到它
+     * 闪了一下。这里让它在气泡撤掉后接管：同一段话留在流里，语气转成已落定。
+     */
+    settledText?: { text: string; at: number };
   } | null;
 }
 
@@ -1428,6 +1437,22 @@ export function buildView(input: CollabViewInput): CollabView {
       text: input.parentActivity.streaming,
       streaming: true,
       tone: "running",
+    });
+  }
+  /* 气泡撤掉后接管的那一段（见 settledText 注释）。没有 streaming 标记：
+     它不是"正在说"，文案与光标都不该按进行中画。 */
+  if (input.parentActivity?.settledText) {
+    const { text, at } = input.parentActivity.settledText;
+    stream.push({
+      id: "settled:" + parent.id,
+      at,
+      kind: "board",
+      boardKind: "answer",
+      authorId: parent.id,
+      authorName: parent.name,
+      role: "parent",
+      text,
+      tone: "info",
     });
   }
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));

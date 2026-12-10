@@ -727,6 +727,36 @@
   .pf-collab.pf-collab .recruit-bar > .rb-go { padding: 0 6px; }
 }
 
+/* 准入检查（336px 右栏实测）：条件行 grid 1fr 1fr，每列 ~150px，七条全被截成同样的
+   「全部子 Agent …」，值也看不见。规则：单列，宽到 520px 才两列，值靠右成竖列。 */
+.pf-collab.pf-collab .gate-conds { grid-template-columns: minmax(0, 1fr); gap: 1px 14px; }
+.pf-collab.pf-collab .gate-cond { align-items: baseline; gap: 6px; }
+.pf-collab.pf-collab .gate-cond-label {
+  flex: 0 1 auto; min-width: 0;
+  /* 设计稿是 nowrap + ellipsis：单列下空间够，句子该完整出现。 */
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.pf-collab.pf-collab .gate-cond-next {
+  flex: 0 1 auto; min-width: 0;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif; color: var(--ink-faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pf-collab.pf-collab .gate-cond-val { flex: none; margin-left: auto; text-align: right; }
+/* 只报不卡：复核 / 审计 / 停滞由 Host 收口，标出来免得人以为七条都要自己动手。 */
+.pf-collab.pf-collab .gate-cond-tag {
+  flex: none; padding: 0 4px; border-radius: 3px;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-sub); background: var(--sunken);
+}
+/* .board 成了查询容器后，上面那条 @container (max-width:900px) 会把右栏当窄面板
+   把 node-log 收到 1 行，而那句正是「它在做什么」。右栏保持 2 行。 */
+@container (max-width: 900px) {
+  .pf-collab.pf-collab .board .node-log { -webkit-line-clamp: 2; }
+}
+@container (min-width: 520px) {
+  .pf-collab.pf-collab .gate-conds { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .msg,
   .pf-collab.pf-collab .node,
