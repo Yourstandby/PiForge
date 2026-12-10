@@ -1821,15 +1821,6 @@ export function TaskThread({
               onClose={() => setViewer(null)}
             />
           )}
-          {/* 派活策略 + 任务书审计：两件事都发生在「按下发送之前」，所以贴着输入框上方。 */}
-          <DispatchConfirmBar
-            draft={policy}
-            onChange={setPolicy}
-            brief={text}
-            onRewrite={(next) => setText(next)}
-            readOnly={readOnly}
-            disabled={posting || committing}
-          />
           <div className="composer-row">
             <div className="seg seg-xs" role="group" aria-label={t("collab.composer.hint")}>
               {/* 交付 / 答复也放在这里：gate 的三条件（交付物、未决提问）必须能从面板闭合，
@@ -1840,6 +1831,15 @@ export function TaskThread({
                 </button>
               ))}
             </div>
+            {/* 派活策略与任务书检查住在同一条工具行里：展开是浮层，不再把输入框顶高。 */}
+            <DispatchConfirmBar
+              draft={policy}
+              onChange={setPolicy}
+              brief={text}
+              onRewrite={(next) => setText(next)}
+              readOnly={readOnly}
+              disabled={posting || committing}
+            />
             {/*
               错误只在这里出现一次。
 

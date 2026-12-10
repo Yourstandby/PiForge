@@ -1,12 +1,12 @@
 /**
- * 结构护栏：输入框上方那行「派活策略 + 任务书审计」的三态与控件语言。
+ * 结构护栏：输入框工具行里的「派活策略 + 任务书检查」。
  *
- * 为什么钉住：
- *   1. 这一行曾经是两个**原生 select** + 一句把 select 值复述一遍的灰字，长得像
- *      把设置表单塞进聊天框；退回去只要有人手滑加一个 \`<select\`，视觉立刻分叉。
- *   2. 三态（未声明 / 半声明 / 已声明）各对应一种视觉与出参：未声明挂「默认」徽标、
- *      半声明显示「未成对」且**两个都不发**、已声明去掉徽标。这三条是纯逻辑，
- *      抽在 lib/collab/dispatch-policy.ts，能直接断言，不用靠 grep 源码。
+ * 钉的是排布纪律，不是像素：
+ *   1. 只占一排 —— 展开是浮层，不许在流内长高（否则「写黑板」跟着往下跳）；
+ *   2. 一个维度一行 —— 交付形态与合并权限各自竖排，不再把 7 个控件连成一串；
+ *   3. 两个浮层互斥，Esc 与点外都能收，收的时候焦点还给触发它的 chip；
+ *   4. 三态靠形状与文字区分；样式只能用本文件里真实存在的令牌（写过 --line 那种不存在的，
+ *      CSS 不报错、颜色却退化成继承色，整块辅助信息会悄悄变成正文强度）。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -17,7 +17,11 @@ import { EMPTY_POLICY, policyChip, policyPayload } from "../../lib/collab/dispat
 
 const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
 const bar = read("components/collab/DispatchConfirmBar.tsx");
+const thread = read("components/collab/TaskThread.tsx");
 const css = read("app/collab-patches.css");
+
+const BLOCK_START = "/* ---- 输入框工具行：派活策略 + 任务书检查";
+const block = css.slice(css.indexOf(BLOCK_START));
 
 test("未声明：显示默认值并挂「默认」徽标", () => {
   const chip = policyChip(EMPTY_POLICY);
@@ -48,58 +52,61 @@ test("半声明：显示「未成对」，且两个都不发", () => {
   });
 });
 
-test("不再用原生 select：控件语言统一到 .seg + aria-pressed", () => {
-  assert.ok(!bar.includes("<select"), "策略控件不许退回原生 select");
-  assert.ok(bar.includes('className="seg"'), "两组策略都用既有的 .seg 结构");
-  assert.ok(bar.includes("aria-pressed"), "seg 按钮要能被读屏读成开关");
-  assert.ok(bar.includes('role="group"'), "两组要各自成组，读屏才知道在选什么");
-  assert.ok(bar.includes("aria-expanded"), "折叠/展开必须报出状态");
+test("只占一排：组件挂在 .composer-row 里面", () => {
+  const rowAt = thread.indexOf('<div className="composer-row">');
+  const barAt = thread.indexOf("<DispatchConfirmBar");
+  assert.ok(rowAt > 0 && barAt > rowAt, "DispatchConfirmBar 必须在工具行内部，不能自成一行");
+  const rowEnd = thread.indexOf("</div>", thread.indexOf('className="btn-send"'));
+  assert.ok(barAt < rowEnd, "组件要排在发送按钮之前");
 });
 
-const BLOCK_START = "/* ---- 派活策略 + 任务书审计";
-const block = css.slice(css.indexOf(BLOCK_START));
-
-test("三种状态各有一份样式，且都挂在 .pf-collab 前缀下", () => {
-  for (const state of ["default", "declared", "half"]) {
-    assert.ok(
-      block.includes('.dispatch-policy[data-state="' + state + '"]'),
-      "缺 data-state=" + state + " 的样式",
-    );
-  }
-  assert.ok(block.includes(".dispatch-fold"), "展开态要有自己的块");
-  assert.ok(block.includes(".dispatch-rewrite"), "重写按钮是文字按钮，不该复用卡片按钮");
+test("展开是浮层：绝对定位、不参与流布局、按面板宽度自适应", () => {
+  assert.ok(block.includes(".dispatch-flyout {"), "缺浮层样式");
+  assert.ok(/\.dispatch-flyout \{[^}]*position: absolute/.test(block), "浮层必须绝对定位，否则推高输入框");
+  assert.ok(/\.dispatch-flyout \{[^}]*bottom: calc\(100% \+ 6px\)/.test(block), "浮层要向上弹出");
+  assert.ok(/z-index: 20/.test(block), "z-index 用现成档位（20）");
+  assert.ok(/100cqw/.test(block), "宽度按面板宽度算，不是视口");
+  assert.ok(/container-type: inline-size/.test(block), "没声明容器，cqw 会退化成视口");
+  assert.ok(block.includes(".dispatch-flyout-end"), "右端入口的浮层要向右对齐，避免溢出面板");
+  assert.ok(/prefers-reduced-motion/.test(block), "动效必须能在减少动态时关掉");
 });
 
-test("只读/发送中：策略按钮可看、组内按钮不可改", () => {
-  /* 查看不是修改：策略按钮不能 disabled（否则语义只活在 title 里，disabled 还不弹 tooltip） */
-  assert.ok(!bar.includes("disabled={locked}\n          title={policyTitle}"), "策略按钮不该被禁用");
-  assert.ok(bar.includes("aria-disabled={locked || undefined}"), "禁用理由要通过 aria-disabled 表达");
-  /* 真正的修改闸门在每组按钮上：两组各要有一个「不声明」+ 一个 map 出来的按钮带 disabled。
-     按源码判而不是按渲染结果判 —— node:test 里没有 DOM。 */
-  const modeGroup = bar.slice(bar.indexOf('aria-label="交付形态"'), bar.indexOf('aria-label="合并权限"'));
-  const mergeGroup = bar.slice(bar.indexOf('aria-label="合并权限"'));
-  for (const [name, group] of [["交付形态", modeGroup], ["合并权限", mergeGroup]] as const) {
-    const hits = [...group.matchAll(/disabled=\{locked\}/g)].length;
-    assert.ok(hits >= 2, name + " 组里少了 disabled（不声明 1 枚 + 选项 1 枚），当前 " + hits + " 处");
+test("一个维度一行：两组各自竖排，语义写在名字旁边", () => {
+  assert.ok(/\.dispatch-options \{[^}]*flex-direction: column/.test(block), "选项必须竖排");
+  assert.ok(bar.includes('className="dispatch-option-hint"'), "每个选项要带一句语义，不能只留 title");
+  assert.ok(bar.includes('aria-label="交付形态"') || bar.includes(">交付形态<"), "交付形态要有组标签");
+  assert.ok(bar.includes(">合并权限<"), "合并权限要有组标签");
+});
+
+test("两个浮层互斥，且都有 aria-expanded / aria-controls", () => {
+  assert.ok(bar.includes('useState<"policy" | "audit" | null>(null)'), "两个浮层必须共用一个状态，否则会同开");
+  assert.ok(bar.includes("aria-controls={POLICY_PANEL_ID}") && bar.includes("aria-controls={AUDIT_PANEL_ID}"));
+  assert.ok(bar.includes("POLICY_PANEL_ID") && bar.includes("AUDIT_PANEL_ID"));
+  assert.ok(bar.includes("pointerdown"), "点外面要能收起");
+  assert.ok(/onKeyDown|Escape/.test(bar), "Esc 要能收起");
+});
+
+test("只读/发送中：chip 可看、选项不可改", () => {
+  assert.ok(!/disabled=\{locked\}\s*\n\s*aria-expanded/.test(bar), "chip 不该被禁用（禁用后连语义都查不到）");
+  assert.ok(bar.includes("aria-disabled={locked || undefined}"));
+  /* 用带尖括号的形式定位：policyTitle 里也出现了「交付形态 × 合并权限」这句话，
+     拿纯文字找会把切片锚到 title 上，于是永远数不到禁用标记。 */
+  const modeAt = bar.indexOf(">交付形态<");
+  const mergeAt = bar.indexOf(">合并权限<");
+  for (const [name, from, to] of [["交付形态", modeAt, mergeAt], ["合并权限", mergeAt, bar.length]] as const) {
+    const hits = [...bar.slice(from, to).matchAll(/disabled=\{locked\}/g)].length;
+    assert.ok(hits >= 2, name + " 组里少了禁用标记，当前 " + hits + " 处");
   }
 });
 
 test("样式只用真实存在的令牌，字号下限 11px", () => {
-  /* 这一条是给「猜变量名」立的护栏：写了不存在的 --line / --ink-muted 时，
-     border-color 退化成 currentColor、color 退化成继承正文色 —— 整块辅助信息
-     会悄悄变成正文强度，而测试、类型检查、CSS 审计全都不报。 */
   const declared = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((hit) => hit[1]!));
   const used = [...new Set([...block.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((hit) => hit[1]!))];
   assert.ok(used.length > 0, "样式块里应当有颜色令牌");
-  assert.deepEqual(
-    used.filter((name) => !declared.has(name)),
-    [],
-    "用了本文件里不存在的令牌",
-  );
+  assert.deepEqual(used.filter((name) => !declared.has(name)), [], "用了本文件里不存在的令牌");
 
   const sizes = [...block.matchAll(/font-size:\s*([\d.]+)px/g)].map((hit) => Number(hit[1]));
   assert.ok(sizes.every((size) => size >= 10), "出现小于 10px 的字号：" + sizes.join(","));
-  /* 10px 只留给「默认」徽标与折叠箭头这两处标记，正文一律 ≥11 */
   assert.ok(
     sizes.filter((size) => size === 10).length <= 2,
     "10px 只留给徽标与折叠箭头，当前 " + sizes.filter((size) => size === 10).length + " 处",

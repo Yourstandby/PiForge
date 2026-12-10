@@ -1,23 +1,20 @@
 "use client";
 
 /**
- * 派活前的两件事：交付策略 + 任务书审计。
+ * 输入框工具行里的「派活策略 + 任务书审计」。
  *
- * 为什么要一对下拉、而且要同时出现：默认值（canonical + human）会**静默**生效 ——
- * 一次「先本地看看」在默认策略下会变成跑全量验收 + 开 PR，那是最贵的一类误会。
- * 所以两个值必须成对声明：只给一个后端会直接抛（半声明比不声明更危险，
- * 人以为自己定过合并权限了）。这里只给一个时**两个都不发**，并把这件事写在界面上。
- *
- * 审计折叠区的存在理由：verdict.warnings 本来就只躺在 Host 日志里，没人会去看。
- * 警告不阻断派活（设计如此），但「按四段模板重写」得伸手就能够到。
- *
- * 版式（2026-03 重做）：折叠态只留一行 22px 的辅助信息（无底色、无边框、11px）：
- *   派活策略  canonical / human  默认          任务书 3 条提示 ▾
- * 点策略值才在原地下方展开两组 .seg；不再是两个原生 select 混在 Tailwind 里。
- * 未声明 = 虚线描边 + 「默认」徽标；已声明 = 实心底；半声明 = 「未成对」+ 琥珀提示。
+ * 版式纪律（顶端约束，先读这段再改）：
+ *   1. **只占一排**。展开态是浮层（绝对定位、向上弹出），不许在流内长高 ——
+ *      否则「写黑板」会跟着往下跳，输入区占比被挤压，人刚打完字就找不到按钮。
+ *   2. **一层只留一个视觉主导项**：这一排里只有「写黑板」是实心主按钮，
+ *      策略 chip 是唯一带边界的元信息，类型 chips 与审计入口都是纯文字。
+ *   3. **一个维度占一行**：交付形态 4 项、合并权限 3 项各自竖排，不再把 7 个控件连成一串；
+ *      每项把语义写在名字旁边（canonical 是跑全量验收还是直接开 PR），不藏在 title 里。
+ *   4. 三态靠形状与文字区分，不只靠颜色：未声明 = 虚线描边 + 「默认」徽标；
+ *      已声明 = 实心底；半声明 = 值位置直接写「未成对」+ 琥珀一句。
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   MERGE_AUTHORITIES,
   TASK_DELIVERY_MODES,
@@ -25,7 +22,6 @@ import {
   buildTaskBrief,
   deliveryPolicyOrDefault,
 } from "@/lib/collab/task-brief";
-
 
 /**
  * 纯逻辑在 lib/collab/dispatch-policy.ts（可被 node:test 直接 import）。
@@ -47,6 +43,9 @@ import {
 export { EMPTY_POLICY, HALF_NOTE, AUDIT_NOTE, AUDIT_PREVIEW, MERGE_LABEL, MODE_LABEL, policyChip, policyPayload };
 export type { DispatchPolicyDraft, PolicyChip };
 
+export const POLICY_PANEL_ID = "dispatch-policy-panel";
+export const AUDIT_PANEL_ID = "dispatch-audit-panel";
+
 export function DispatchConfirmBar({
   draft,
   onChange,
@@ -64,15 +63,19 @@ export function DispatchConfirmBar({
   readOnly?: boolean;
   disabled?: boolean;
 }) {
-  const [policyOpen, setPolicyOpen] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
+  /* 两个浮层互斥：同时开两个会把上半屏铺满，而且它们回答的是同一个问题（这次怎么发）。 */
+  const [open, setOpen] = useState<"policy" | "audit" | null>(null);
+  const rootRef = useRef<HTMLSpanElement | null>(null);
   const policyButtonRef = useRef<HTMLButtonElement | null>(null);
-  const modeGroupRef = useRef<HTMLDivElement | null>(null);
-  const foldRef = useRef<HTMLDivElement | null>(null);
+  const auditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const firstOptionRef = useRef<HTMLButtonElement | null>(null);
 
   const warnings = useMemo(() => (brief.trim().length === 0 ? [] : auditSliceBrief(brief)), [brief]);
   const chip = policyChip(draft);
   const locked = readOnly || disabled;
+  const policyOpen = open === "policy";
+  const auditOpen = open === "audit";
 
   /**
    * 重写用默认值兜底：未声明 / 半声明都按 canonical + human 生成。
@@ -87,135 +90,165 @@ export function DispatchConfirmBar({
     [draft],
   );
 
-  // 打开就把焦点送进当前选中的那枚按钮（没有就第一枚，即「不声明」）。
-  useEffect(() => {
-    if (!policyOpen) return;
-    const group = modeGroupRef.current;
-    if (!group) return;
-    const selected = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-    /* 只读/发送中时组里的按钮是 disabled，focus() 打在 disabled 元素上是 no-op ——
-       那时把焦点交给面板本身（tabIndex=-1），否则 Esc 收不到、焦点落回 body。 */
-    const target = selected ?? group.querySelector<HTMLButtonElement>("button");
-    if (target && !target.disabled) target.focus();
-    else foldRef.current?.focus();
-  }, [policyOpen]);
+  const close = useCallback((panel: "policy" | "audit") => {
+    setOpen(null);
+    /* 焦点还给触发它的那枚 chip：落在 body 上等于键盘用户被踢出上下文。 */
+    (panel === "policy" ? policyButtonRef : auditButtonRef).current?.focus();
+  }, []);
 
-  const closePolicy = () => {
-    setPolicyOpen(false);
-    policyButtonRef.current?.focus();
-  };
+  /* 打开就把焦点送进浮层。只读/发送中时选项是 disabled，focus() 在 disabled 上是
+     no-op —— 那时把焦点交给面板本身（tabIndex=-1），否则 Esc 收不到。 */
+  useEffect(() => {
+    if (!open) return;
+    const target = firstOptionRef.current;
+    if (target && !target.disabled) target.focus();
+    else panelRef.current?.focus();
+  }, [open]);
+
+  /* 点外面收起来：工具栏里的浮层挡住输入框时，人多半是想继续打字。 */
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    closePolicy();
+    close(open === "audit" ? "audit" : "policy");
   };
 
   /**
-   * 只读 / 发送中时按钮**不 disabled**：查看不是修改。
+   * 只读 / 发送中时策略 chip **不 disabled**：查看不是修改。
    *
-   * 语义（canonical 是跑全量验收还是直接开 PR）只活在 title 与展开面板里，
-   * 把按钮禁掉等于「只读时连它是什么意思都查不到」；而 disabled 元素在部分浏览器
-   * 连 tooltip 都不弹。真正的修改闸门放在面板里面的每组按钮上。
+   * 语义（canonical 是跑全量验收还是直接开 PR）只活在浮层里，把 chip 禁掉等于
+   * 「只读时连它是什么意思都查不到」；而 disabled 元素在部分浏览器连 tooltip 都不弹。
+   * 真正的修改闸门放在浮层里的每一枚选项上。
    */
   const policyTitle = readOnly
     ? "只读：可以展开看语义，但策略不能再改"
     : disabled
       ? "发送中：可以先看，等这次派活完成再改"
-      : "点开选择交付形态与合并权限（两个都选才生效）";
+      : "交付形态 × 合并权限（两个都选才生效，成对发给 Host）";
 
   return (
-    <div className="dispatch-bar">
-      <div className="dispatch-meta">
-        <span className="dispatch-label">派活策略</span>
+    <span className="dispatch" ref={rootRef}>
+      <button
+        ref={policyButtonRef}
+        type="button"
+        className="dispatch-policy"
+        data-state={chip.half ? "half" : chip.badge ? "default" : "declared"}
+        aria-expanded={policyOpen}
+        aria-controls={POLICY_PANEL_ID}
+        aria-disabled={locked || undefined}
+        title={policyTitle}
+        onClick={() => setOpen((current) => (current === "policy" ? null : "policy"))}
+      >
+        <span className="dispatch-policy-key">派活</span>
+        <span className="dispatch-policy-value">{chip.text}</span>
+        {chip.badge ? <span className="dispatch-badge">{chip.badge}</span> : null}
+      </button>
+
+      {warnings.length > 0 ? (
         <button
-          ref={policyButtonRef}
+          ref={auditButtonRef}
           type="button"
-          className="dispatch-policy"
-          data-state={chip.half ? "half" : chip.badge ? "default" : "declared"}
-          aria-expanded={policyOpen}
-          aria-disabled={locked || undefined}
-          title={policyTitle}
-          onClick={() => setPolicyOpen((open) => !open)}
+          className="dispatch-audit"
+          aria-expanded={auditOpen}
+          aria-controls={AUDIT_PANEL_ID}
+          onClick={() => setOpen((current) => (current === "audit" ? null : "audit"))}
         >
-          <span className="dispatch-policy-value">{chip.text}</span>
-          {chip.badge ? <span className="dispatch-badge">{chip.badge}</span> : null}
+          任务书 {warnings.length} 条
+          <span aria-hidden="true" className="dispatch-caret">
+            {auditOpen ? "▴" : "▾"}
+          </span>
         </button>
-        {chip.half ? <span className="dispatch-half">{HALF_NOTE}</span> : null}
-        {warnings.length > 0 ? (
-          <button
-            type="button"
-            className="dispatch-audit"
-            aria-expanded={auditOpen}
-            onClick={() => setAuditOpen((open) => !open)}
-          >
-            任务书 {warnings.length} 条提示
-            <span aria-hidden="true" className="dispatch-caret">
-              {auditOpen ? "▴" : "▾"}
-            </span>
-          </button>
-        ) : brief.trim().length > 0 ? (
-          <span className="dispatch-audit-idle">任务书检查通过</span>
-        ) : null}
-      </div>
+      ) : brief.trim().length > 0 ? (
+        <span className="dispatch-audit-idle">任务书检查通过</span>
+      ) : null}
 
       {policyOpen ? (
-        <div className="dispatch-fold" ref={foldRef} tabIndex={-1} onKeyDown={onPanelKeyDown}>
-          <div className="dispatch-group" role="group" aria-label="交付形态">
-            <span className="dispatch-group-label">交付形态</span>
-            <div className="seg" ref={modeGroupRef}>
+        <div
+          id={POLICY_PANEL_ID}
+          ref={panelRef}
+          className="dispatch-flyout"
+          role="group"
+          aria-label="派活策略"
+          tabIndex={-1}
+          onKeyDown={onPanelKeyDown}
+        >
+          <p className="dispatch-group-label">交付形态</p>
+          <div className="dispatch-options">
+            <button
+              ref={firstOptionRef}
+              type="button"
+              className="dispatch-option"
+              disabled={locked}
+              aria-pressed={draft.mode === ""}
+              onClick={() => onChange({ ...draft, mode: "" })}
+            >
+              <span className="dispatch-option-name">不声明</span>
+              <span className="dispatch-option-hint">按默认 canonical</span>
+            </button>
+            {TASK_DELIVERY_MODES.map((mode) => (
               <button
+                key={mode}
                 type="button"
+                className="dispatch-option"
                 disabled={locked}
-                aria-pressed={draft.mode === ""}
-                onClick={() => onChange({ ...draft, mode: "" })}
+                aria-pressed={draft.mode === mode}
+                onClick={() => onChange({ ...draft, mode })}
               >
-                不声明
+                <span className="dispatch-option-name">{mode}</span>
+                <span className="dispatch-option-hint">{MODE_LABEL[mode]}</span>
               </button>
-              {TASK_DELIVERY_MODES.map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  disabled={locked}
-                  title={MODE_LABEL[mode]}
-                  aria-pressed={draft.mode === mode}
-                  onClick={() => onChange({ ...draft, mode })}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
-          <div className="dispatch-group" role="group" aria-label="合并权限">
-            <span className="dispatch-group-label">合并权限</span>
-            <div className="seg">
+
+          <p className="dispatch-group-label dispatch-group-label-second">合并权限</p>
+          <div className="dispatch-options">
+            <button
+              type="button"
+              className="dispatch-option"
+              disabled={locked}
+              aria-pressed={draft.mergeAuthority === ""}
+              onClick={() => onChange({ ...draft, mergeAuthority: "" })}
+            >
+              <span className="dispatch-option-name">不声明</span>
+              <span className="dispatch-option-hint">按默认 human</span>
+            </button>
+            {MERGE_AUTHORITIES.map((authority) => (
               <button
+                key={authority}
                 type="button"
+                className="dispatch-option"
                 disabled={locked}
-                aria-pressed={draft.mergeAuthority === ""}
-                onClick={() => onChange({ ...draft, mergeAuthority: "" })}
+                aria-pressed={draft.mergeAuthority === authority}
+                onClick={() => onChange({ ...draft, mergeAuthority: authority })}
               >
-                不声明
+                <span className="dispatch-option-name">{authority}</span>
+                <span className="dispatch-option-hint">{MERGE_LABEL[authority]}</span>
               </button>
-              {MERGE_AUTHORITIES.map((authority) => (
-                <button
-                  key={authority}
-                  type="button"
-                  disabled={locked}
-                  title={MERGE_LABEL[authority]}
-                  aria-pressed={draft.mergeAuthority === authority}
-                  onClick={() => onChange({ ...draft, mergeAuthority: authority })}
-                >
-                  {authority}
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
+
+          {chip.half ? <p className="dispatch-half">{HALF_NOTE}</p> : null}
         </div>
       ) : null}
 
       {auditOpen && warnings.length > 0 ? (
-        <div className="dispatch-audit-panel">
+        <div
+          id={AUDIT_PANEL_ID}
+          ref={panelRef}
+          className="dispatch-flyout dispatch-flyout-end"
+          role="group"
+          aria-label="任务书检查"
+          tabIndex={-1}
+          onKeyDown={onPanelKeyDown}
+        >
           <ul className="dispatch-audit-list">
             {warnings.slice(0, AUDIT_PREVIEW).map((warning, index) => (
               <li key={index + ":" + warning}>
@@ -251,6 +284,6 @@ export function DispatchConfirmBar({
           </button>
         </div>
       ) : null}
-    </div>
+    </span>
   );
 }
