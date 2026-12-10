@@ -674,10 +674,56 @@
 }
 .pf-collab.pf-collab .gate-cond-dot { width: 6px; height: 6px; border-radius: 999px; flex: none; }
 .pf-collab.pf-collab .gate-note { font-size: 11px; line-height: 1.5; color: var(--ink-sub); }
+/* 说明行的语气跟着状态走：阻塞用暖色（和按钮同一个声音），未开工归中性。
+   原来 data-state="blocked" 在这里没有声明，红字与蓝块各说各的。 */
+.pf-collab.pf-collab .gate-note[data-state="blocked"] { color: var(--warn-ink); }
+.pf-collab.pf-collab .gate-note[data-state="idle"] { color: var(--ink-mut); }
+/* 准入检查底部那颗按钮 —— 分三态，别再一个色块走全场。
+ *
+ * 原 bug：这里写死成实心靛蓝，而 collab-design.css 里的 hover / :disabled / 放行绿
+ * 全是单层 .pf-collab .gate-go（0,2,0），被这条 (0,3,0) 整体压过 —— 于是放行的按钮
+ * 绿不起来、按下后也没半点儿"已放行"的样子，一个色块走完整个交互。现在三态各归各：
+ *   可放行（open）→ 实心绿（ok-ink），是"可以交接了"的结论色；
+ *   阻塞（blocked）→ 描边弱按钮，红色留给状态点，按钮不该抢成警报；
+ *   未开工（start）→ 描边+品牌色字，是"去派活"的引导而不是告警。
+ * 用 .gate[data-state] 派生，不另加类名 —— 状态本来就写在 gate 上。 */
 .pf-collab.pf-collab .gate-go {
-  height: 22px; padding: 0 9px; font-size: 11px; font-weight: 500;
-  color: #fff; background: var(--accent); border-radius: var(--r-sm);
+  height: 22px; padding: 0 10px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--border-2); border-radius: 6px;
+  color: var(--ink-2); background: #fff;
+  cursor: pointer; transition: background .12s ease, border-color .12s ease, color .12s ease;
 }
+.pf-collab.pf-collab .gate-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pf-collab.pf-collab .gate-go:focus-visible { outline: 2px solid var(--accent-focus, var(--accent)); outline-offset: 1px; }
+.pf-collab.pf-collab .gate-go:disabled { color: #A6AEBB; background: var(--sunken); border-color: var(--border); cursor: not-allowed; }
+/* 只给 gate 底部那颗「主动作」上色：条件行里的选项 chip 用 .gate-go-chip，
+   否则「可放行」时整块面板的每个小按钮都变成实心绿。 */
+.pf-collab.pf-collab .gate-go:not(.gate-go-primary) {
+  border-color: var(--border); color: var(--ink-2); background: #fff;
+}
+.pf-collab.pf-collab .gate[data-state="open"] .gate-go-primary:not(:disabled) {
+  border-color: var(--ok-ink); background: var(--ok-ink); color: #fff;
+}
+.pf-collab.pf-collab .gate[data-state="open"] .gate-go-primary:not(:disabled):hover {
+  border-color: var(--ok-ink-deep); background: var(--ok-ink-deep); color: #fff;
+}
+.pf-collab.pf-collab .gate[data-state="blocked"] .gate-go-primary:not(:disabled) {
+  border-color: var(--warn-border); background: #fff; color: var(--warn-ink);
+}
+.pf-collab.pf-collab .gate[data-state="blocked"] .gate-go-primary:not(:disabled):hover {
+  border-color: var(--warn-ink); color: var(--warn-ink);
+}
+/* 选项 chip：小一号、没有底色，只在悬停时浮出来 —— 它回答的是「怎么答」，
+   不是这一块面板的结论。 */
+.pf-collab.pf-collab .gate-go-chip {
+  height: auto; padding: 1px 7px; font-size: 10.5px; border-radius: 999px;
+}
+/* 「先去派活」：这一颗是引导，不是告警 —— 描边 + 品牌色字。 */
+/* 可放行：实心绿。已按过（disabled）落到上面那条灰，不再假装"还能点一次"。 */
+.pf-collab.pf-collab .gate-go[data-tone="start"]:not(:disabled) {
+  border-color: var(--accent); color: var(--accent); background: #fff;
+}
+.pf-collab.pf-collab .gate-go[data-tone="start"]:not(:disabled):hover { background: var(--accent-soft); }
 
 /* 席位卡的信息层级（卡片级重排）：姓名行 → 任务行（可两行）→ 工具灰标 → 勾选清单。
    行间距 3px、任务行 11.5/1.55，让「谁 / 在做什么 / 做到哪」在 400px 宽里也读得下来。 */

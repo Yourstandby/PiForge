@@ -677,7 +677,7 @@ function GateCard({
             {tone === "blocked" ? (
               <button
                 type="button"
-                className="gate-go"
+                className="gate-go gate-go-primary"
                 onClick={onFix}
                 data-tone={idleBoard ? "start" : undefined}
               >
@@ -686,7 +686,7 @@ function GateCard({
             ) : (
               <button
                 type="button"
-                className="gate-go"
+                className="gate-go gate-go-primary"
                 onClick={onRelease}
                 disabled={Boolean(released) || readOnly}
                 title={readOnly ? readOnlyReason : undefined}
@@ -1016,7 +1016,7 @@ export function CollabBoard({
               <button
                 key={choice.id}
                 type="button"
-                className="gate-go"
+                className="gate-go gate-go-chip"
                 onClick={() => onDecide?.(choice)}
               >
                 {choice.label}
