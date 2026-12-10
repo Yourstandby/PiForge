@@ -52,6 +52,7 @@ import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane,
 import { decisionKeyRef, resolveDecisions } from "@/lib/collab/decision-key";
 import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
 import { useCollabHealth, type CollabHealth, type CrewStateView } from "@/hooks/useCollabHealth";
+import { planStrip } from "@/lib/collab/plan-strip";
 import { ReadOnlyBanner, readOnlyReason } from "./ReadOnlyBanner";
 
 /**
@@ -243,8 +244,9 @@ function SurfaceLive({
   }, []);
   const [live, setLive] = useState(true);
   /* cwd 给了才去拉项目工卡（seat-config）：读不到就按出厂默认，不算错误。 */
-  const { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, warm } =
+  const { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm } =
     useCollabWorkspace(sessionId, !live, cwd ?? undefined);
+
   /**
    * 工作区健康（锁 / 心跳 / worker 状态行）。
    *
@@ -474,6 +476,17 @@ function SurfaceLive({
   );
   /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
   const parentTool = latestToolByAgent(view.stream)["session:" + sessionId] ?? null;
+  /**
+   * 计划步骤条（「第 3/6 步 · 正在接入进度条」）。
+   *
+   * 人问「为什么老卡住」时界面上只有最终回复和工具计数；模型每轮要十几次往返，中间那几分钟
+   * 没有任何可核对的进度。计划本来就有（plan 工具每步状态），只是没摆到输入框上沿。
+   * stalled 要求「没人跑 且 静默 ≥3 分钟」——正在认真干活不该被标成卡住。
+   */
+  const planStripData = planStrip(plan, {
+    agentRunning,
+    quietMs: parentTool ? Math.max(0, now - parentTool.at) : 0,
+  });
   const activeAgents = pickActiveAgents(view.agents, now, {
     latest: latestToolByAgent(view.stream),
     streaming: Boolean(parentStreaming),
@@ -1251,6 +1264,7 @@ function SurfaceLive({
             groups={view.groups}
             streaming={parentStreaming}
             streamingAction={parentTool?.text ?? null}
+            plan={planStripData}
             triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}

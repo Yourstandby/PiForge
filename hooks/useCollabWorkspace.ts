@@ -15,6 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
 import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
+import { planFromActivity } from "@/lib/collab/plan-activity";
+import type { PlanProgress } from "@/lib/plan-progress";
 import { TEAM_SEATS, type TeamSeat } from "@/lib/collab/team";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import { ACTIVITY_STALE_MS, activityRunningOf, needsClock } from "@/lib/collab/clock";
@@ -145,6 +147,11 @@ export interface CollabWorkspaceData {
    * null = 没在输出 / 已收工：左栏据此画「进行中气泡」，落板即撤。
    */
   parentStreaming: string | null;
+  /**
+   * 这一轮的计划（plan 工具折叠出来的「第 3/6 步 · 当前步」）。
+   * null = 这一轮没写计划（或老 Host 不推参数）。
+   */
+  plan: PlanProgress | null;
   /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
   warm: () => void;
 }
@@ -443,6 +450,15 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
   }, [sessionId, paused]);
 
   /**
+   * 这一轮的计划（3/6 · 当前步）。
+   *
+   * 协作页没有会话消息流，拿不到 plan 的调用参数；Host 现在把 plan 的参数随 activity
+   * 推下来，这里用**和聊天页同一个** applyPlanCall 折叠 —— 两个视图的口径不许分叉，
+   * 否则同一份计划在「单 Agent」和「协作」里能显示成不同的步数。
+   */
+  const plan = useMemo(() => planFromActivity(parentActivity?.toolCalls), [parentActivity]);
+
+  /**
    * 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。
    * 主 Agent 也算：否则它跑着的时候右栏 Director 的时间与状态都冻住。
    */
@@ -617,5 +633,5 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
     [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats],
   );
 
-  return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
+  return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm };
 }

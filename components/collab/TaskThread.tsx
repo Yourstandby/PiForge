@@ -76,6 +76,7 @@ import {
   type ProgressStrip,
 } from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
+import { splitLiveRows, stabilizeStreaming } from "@/lib/collab/stream-live";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -1071,6 +1072,20 @@ export function TaskThread({
    */
   const triageSignals = triage;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
+  /**
+   * 进行中的主 Agent 正文只画一次。
+   *
+   * 同一段话有两个来源：buildView 把它放进流水（`stream:<id>`，带 streaming 标记），
+   * 末尾那个「进行中气泡」又按 streaming 属性再画一份 —— 逐字相同，人看到的是同一段话
+   * 上下各一条，中间还夹着光标。气泡是唯一该留的那一份（它带当前动作与光标），
+   * 所以把流水里主 Agent 的那条摘出来，正文交给气泡；子 Agent 的半截记录留在流水里，
+   * 气泡只服务主 Agent，摘掉它们会凭空少一条。
+   */
+  const liveSplit = splitLiveRows(items);
+  const liveRow = liveSplit.live;
+  const streamItems = liveSplit.rows;
+  /** 气泡正文：属性优先（它带动作），属性缺席时用流水里那条兜底。 */
+  const liveText = streaming ?? liveRow?.text ?? null;
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
     all: allItems.length,
@@ -1093,7 +1108,7 @@ export function TaskThread({
   };
   type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
   const blocks: RowBlock[] = [];
-  for (const item of items) {
+  for (const item of streamItems) {
     if (item.kind !== "tool") {
       blocks.push({ type: "item", item });
       continue;
@@ -1308,7 +1323,7 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {rows === 0 && pendingRows.length === 0 && !streaming ? (
+        {rows === 0 && pendingRows.length === 0 && !liveText ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
@@ -1354,7 +1369,7 @@ export function TaskThread({
                     <span className="msg-role">{t("collab.status.working")}</span>
                   </header>
                   <div className="msg-text is-open">
-                    <MarkdownView text={item.text} collapseAt={Infinity} />
+                    <MarkdownView text={stabilizeStreaming(item.text)} collapseAt={Infinity} />
                     <span aria-hidden="true" className="stream-caret">
                       ▍
                     </span>
@@ -1588,7 +1603,7 @@ export function TaskThread({
          * 只在「有人真的在说」时出现，落板即撤（Host 清 streaming + 这里判 running）。
          * 不复用 StreamLine：那条路径带折叠/展开状态，半截文本会让折叠开合抖动。
          */}
-        {streaming ? (
+        {liveText ? (
           <article
             className="msg"
             data-agent="streaming"
@@ -1598,11 +1613,11 @@ export function TaskThread({
           >
             <div className="msg-body">
               <header className="msg-head">
-                <span className="msg-name">{title}</span>
+                <span className="msg-name">{liveRow?.authorName ?? title}</span>
                 <span className="msg-role">{streamingAction ?? t("collab.status.working")}</span>
               </header>
               <div className="msg-text is-open">
-                <MarkdownView text={streaming} collapseAt={Infinity} />
+                <MarkdownView text={stabilizeStreaming(liveText)} collapseAt={Infinity} />
                 <span aria-hidden="true" className="stream-caret">
                   ▍
                 </span>

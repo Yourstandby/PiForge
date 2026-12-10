@@ -24,6 +24,13 @@ export interface SubagentToolCallView {
    * 而子 Agent 真正改过的文件永远是 0。
    */
   refs?: string[];
+  /**
+   * 计划调用（`plan`）的原始参数。
+   *
+   * 只有 plan 会带：面板要把「第几步 / 共几步 / 当前步标题」折叠出来，而这些全在参数里
+   * —— 一句 detail 摘要装不下。缺省 = 不是 plan 调用，或参数过大被丢掉。
+   */
+  args?: unknown;
   /** 结果摘录（有界）：面板把它画成终端块，不是完整日志。 */
   result?: string;
 }
