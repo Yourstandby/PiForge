@@ -1489,9 +1489,20 @@ export function buildView(input: CollabViewInput): CollabView {
   /* 去重放在推送之后做（调用点在这段下面）：流式那条要等这一帧 push 完才存在。 */
   const dropStaleStream = () => {
     for (const item of stream) {
-      if (!item.streaming) continue;
+      /* ② 终稿本身：黑板里已有同一段话的正式记录 -> 终稿让位。保留 board 记录，它信息量更大。 */
+      const isSettled = item.id.startsWith("settled:");
+      if (!item.streaming && !isSettled) continue;
       const talk = settledText.get(item.authorId);
-      if (talk && sameTalk(item, talk)) (item as { stale?: boolean }).stale = true;
+      const dupStream = item.streaming && talk && sameTalk(item, talk);
+      const dupSettled = isSettled && stream.some((other) =>
+        other !== item &&
+        other.authorId === item.authorId &&
+        other.kind === "board" &&
+        !other.streaming &&
+        !other.id.startsWith("settled:") &&
+        sameTalk({ text: other.text } as CollabStreamItem, { text: item.text }),
+      );
+      if (dupStream || dupSettled) (item as { stale?: boolean }).stale = true;
     }
     for (let i = stream.length - 1; i >= 0; i -= 1) {
       if ((stream[i] as { stale?: boolean }).stale) stream.splice(i, 1);

@@ -608,3 +608,31 @@ test("终稿中间有（已截断）标记时仍判为同一条", () => {
   });
   assert.equal(view.stream.filter((item) => item.streaming || item.id.startsWith("settled:")).length, 1);
 });
+
+test("board 记录与终稿只留一条：两条都完整时留能点进去的那条", () => {
+  /* 真实形态：一段回答既落了板（board 记录，带 refs / 证据），又留了一份 settledText，
+     流水里于是出现两条完整的、各带一个「详情」的同文气泡。 */
+  const body = "先说结论：这是设计缺陷，并非 bug。你看到的那一轮里，界面只显示了最终回复与工具计数，没有任何做到第几步的结构化进度。";
+  const view = buildView({
+    sessionId: "s",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: FIXED_NOW - 1000,
+        kind: "answer",
+        author: { id: "session:s", name: "Director", role: "parent" },
+        text: body,
+        refs: [],
+      } as never,
+    ],
+    now: FIXED_NOW,
+    parentActivity: { settledText: { text: body, at: FIXED_NOW } },
+  });
+  const talks = view.stream.filter((item) => item.streaming || item.id.startsWith("settled:"));
+  assert.ok(view.stream.some((item) => item.kind === "board" && item.text === body), "board 记录在流里");
+  console.log("DIAG ", JSON.stringify(view.stream.filter((i) => i.kind === "board").map((i) => ({ id: i.id, a: i.authorId, len: i.text.length, body: i.text }))));
+  assert.equal(talks.length, 0, "黑板已有同文记录，终稿不该再占一条");
+  assert.ok(view.stream.some((item) => item.kind === "board" && item.text === body), "保留的是 board 记录");
+});
