@@ -215,9 +215,26 @@ test("引导线统一灰阶：说话中 / 流式的左侧竖线不用强调色",
     v2.slice(streaming, streaming + 260).includes("border-left: 2px solid var(--rail)"),
     "流式预览的左侧竖线必须是灰的 --rail",
   );
-  const at = v2.indexOf('[data-status="working"] .msg-body');
+  const at = v2.indexOf('[data-agent="streaming"] .msg-body');
   assert.ok(at > 0, "说话中的引导线规则没了");
   const rule = v2.slice(at, at + 200);
   assert.ok(rule.includes("border-left: 2px solid var(--rail)"), "左侧竖线必须是灰的 --rail");
   assert.ok(!rule.includes("var(--accent)"), "引导线不能再用强调色");
+});
+
+/** 正在跑的 agent 前头不留线（人的要求）：跑的时候不画，跑完才落一条灰线。 */
+test("说话中不画引导线：working 态清掉边框与偏移", () => {
+  const v2 = read("app/collab-v2.css");
+
+  const marker = "msg[data-status=\"working\"] .msg-body {";
+  const at = v2.lastIndexOf(marker);
+  assert.ok(at > 0, "缺少 working 态的规则");
+
+  const end = v2.indexOf("}", at);
+  /* 取最靠后的那一条：前面「还在说」的合并规则也带 data-status="working"。 */
+  assert.ok(end > at, "语句块没闭合");
+  const rule = v2.slice(at, end);
+  assert.ok(rule.includes("border-left: 0"), "working 态必须去掉左边线");
+  /* 只清边框会把正文右移 11px：附带的内边距与负外边距必须一起归零。 */
+  assert.ok(rule.includes("padding-left: 0") && rule.includes("margin-left: 0"), "引导线附带的内边距/偏移要一起清掉");
 });

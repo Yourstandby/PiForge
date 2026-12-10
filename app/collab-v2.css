@@ -279,6 +279,17 @@
   padding-left: 11px;
   margin-left: -1px;
 }
+/* 正在跑的那个 agent 前头不留线。
+ *
+ * 上面那条线只表达「这条还在输出」。但头像本来就在呼吸、正文在滚动，再加一条竖线，
+ * 读完一段后它留在原地，像一句没关掉的引用。规则：跑的时候不画线，跑完才落一条。
+ * 注意别写成 border-left: 0 —— 上面那条规则还带着 padding-left: 11px 与 margin-left: -1px，
+ * 只清边框会把正文整段右移 11px。 */
+.pf-collab.pf-collab .msg[data-status="working"] .msg-body {
+  border-left: 0;
+  padding-left: 0;
+  margin-left: 0;
+}
 
 /* 空状态：居中 + 一行说明，不再是一句孤立灰字。 */
 .pf-collab.pf-collab .empty-note {
