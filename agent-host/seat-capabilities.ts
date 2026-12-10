@@ -33,6 +33,13 @@ export interface ResolveCapabilitiesInput {
   parent?: readonly CapabilityGrant[];
   /** 黑板上的 grant 记录（已解析成结构），key 是 agent 名或 id。 */
   granted?: readonly CapabilityGrant[];
+  /**
+   * 已解析的席位（含项目级工卡覆盖，见 agent-host/seat-registry.ts）。
+   *
+   * 给了就用它，不再查 TEAM_SEATS 常量：派活链路必须传，否则人改过工卡之后，
+   * 面板/正文是新配置、实际授权还是旧默认值 —— 配置只生效一半比不生效更难查。
+   */
+  seat?: TeamSeat;
 }
 
 export interface ResolvedCapabilities {
@@ -65,7 +72,7 @@ function pushAll(target: CapabilityGrant[], items: readonly string[], kind: "ski
 export function resolveCapabilities(input: ResolveCapabilitiesInput): ResolvedCapabilities {
   if (!input.name?.trim()) return EMPTY;
 
-  const seat: TeamSeat | undefined = findSeat(input.name);
+  const seat: TeamSeat | undefined = input.seat ?? findSeat(input.name);
   const grants: CapabilityGrant[] = [];
 
   if (seat) {

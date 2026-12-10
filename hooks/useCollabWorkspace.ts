@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
 import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
+import { TEAM_SEATS, type TeamSeat } from "@/lib/collab/team";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import { ACTIVITY_STALE_MS, activityRunningOf, needsClock } from "@/lib/collab/clock";
 import {
@@ -69,9 +70,45 @@ export interface DispatchState {
   intentSource?: "explicit" | "heuristic";
 }
 
+/**
+ * 空位席位的 S/M 徽标照工卡显示。
+ *
+ * agent.capIds 一直是个没人写的字段（CollabSurface 优先读它、读不到才回退源码常量），
+ * 于是人改过 seat-config 以后，面板还印着出厂能力 —— 最像 bug 的那种"改了没反应"。
+ *
+ * 只填空位卡：真实子 Agent 的 caps 来自黑板事实（grant 记录），不能被工卡盖掉。
+ */
+function withSeatCaps(
+  view: ReturnType<typeof buildView>,
+  seats: readonly TeamSeat[],
+): ReturnType<typeof buildView> {
+  const byName = new Map(seats.map((seat) => [seat.name.toLowerCase(), seat]));
+  let touched = false;
+  const agents = view.agents.map((agent) => {
+    if (!agent.placeholder) return agent;
+    const seat = byName.get(agent.name.toLowerCase());
+    if (!seat) return agent;
+    const capIds = [...seat.skills, ...seat.mcp];
+    if (capIds.length === 0) return agent;
+    touched = true;
+    return { ...agent, capIds };
+  });
+  if (!touched) return view;
+  /* byId 是同一批对象的索引：只换 agents 会让两条读路径看到不同能力。 */
+  const byId: typeof view.byId = { ...view.byId };
+  for (const agent of agents) byId[agent.id] = agent;
+  return { ...view, agents, byId };
+}
+
 export interface CollabWorkspaceData {
   view: ReturnType<typeof buildView>;
   board: BoardEntry[];
+  /**
+   * 合并过项目工卡的席位表（出厂默认 ← seat-config.json）。
+   *
+   * 面板派活要用它拼任务书：正文说它带什么能力，就必须和真正派出去的授权同源。
+   */
+  seats: TeamSeat[];
   now: number;
   error: string | null;
   /**
@@ -112,11 +149,34 @@ export interface CollabWorkspaceData {
   warm: () => void;
 }
 
-export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
+export function useCollabWorkspace(sessionId: string, paused = false, cwd?: string): CollabWorkspaceData {
   const subagents =
     useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null) ?? EMPTY_SUBAGENTS;
   const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
   const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
+  /**
+   * 席位工卡：先给出厂默认，拉到项目覆盖再替换。
+   *
+   * 失败不报错也不阻塞面板 —— 读不到工卡只意味着"按默认能力显示"，
+   * 而默认能力本来就是真的（源码里的 TEAM_SEATS）。
+   */
+  const [seats, setSeats] = useState<TeamSeat[]>(() => [...TEAM_SEATS]);
+  useEffect(() => {
+    if (!cwd) return;
+    let cancelled = false;
+    void fetch("/api/collab/seat-config?cwd=" + encodeURIComponent(cwd), { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<{ seats?: TeamSeat[] }>) : null))
+      .then((payload) => {
+        if (cancelled || !payload?.seats || payload.seats.length === 0) return;
+        setSeats(payload.seats);
+      })
+      .catch(() => {
+        /* 工卡读不到就按默认走，不写 error —— 它不是派活失败。 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
@@ -511,18 +571,21 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
 
   const view = useMemo(
     () =>
-      buildView({
-        sessionId,
-        ...(sessionTitle ? { sessionTitle } : {}),
-        subagents,
-        fleet,
-        board,
-        team: true,
-        parentWorking: agentRunning,
-        parentActivity,
-        /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
-        now,
-      }),
+      withSeatCaps(
+        buildView({
+          sessionId,
+          ...(sessionTitle ? { sessionTitle } : {}),
+          subagents,
+          fleet,
+          board,
+          team: true,
+          parentWorking: agentRunning,
+          parentActivity,
+          /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
+          now,
+        }),
+        seats,
+      ),
     /**
      * now 刻意**不在**依赖里。
      *
@@ -532,8 +595,8 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
      * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
      */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, seats],
   );
 
-  return { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
+  return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
 }

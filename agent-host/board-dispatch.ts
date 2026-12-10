@@ -17,7 +17,8 @@ import {
 } from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
 import { CANDIDATE_REF_PREFIX, CHOICE_SELF_PICK, choicesFromRefs } from "../lib/collab/decision.ts";
-import { findSeat, seatBriefing } from "../lib/collab/team.ts";
+import { findSeat, seatBriefing, type TeamSeat } from "../lib/collab/team.ts";
+import { seatFor } from "./seat-registry.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import {
@@ -104,7 +105,18 @@ export function isScopeNudge(entry: BoardEntry): boolean {
   return (entry.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF);
 }
 
-export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
+/**
+ * 席位解析的唯一入口：派活正文说它带什么能力，就必须和真正派出去的授权同源。
+ *
+ * 之前正文走 findSeat（常量），授权走 seatFor（带项目工卡覆盖）—— 人改了工卡以后，
+ * 黑板上的任务书还印着旧能力，QA 照着正文验收会判错。有 cwd 就带上覆盖，没有
+ * （老调用点、纯解析）回退出厂默认。
+ */
+function seatOf(value: string, cwd?: string | null): TeamSeat | undefined {
+  return cwd ? seatFor(value, cwd) : findSeat(value);
+}
+
+export function planSeatDispatch(entry: BoardEntry, cwd?: string | null): DispatchTarget[] {
   /**
    * 人从面板写的是 note（输入框的类型按钮里没有 task），派活信号是内容：
    * `@Coder …` 开头或带 `assign:<seat>` ref。所以这里只挡掉明确不是派活的类型，
@@ -119,7 +131,7 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
   const rows: DispatchTarget[] = [];
   const seen = new Set<string>();
   for (const item of entry.assign ?? []) {
-    const seat = findSeat(item.seat);
+    const seat = seatOf(item.seat, cwd);
     if (!seat || seen.has(seat.id)) continue;
     const task = item.task.trim();
     if (!task) continue;
@@ -130,7 +142,7 @@ export function planSeatDispatch(entry: BoardEntry): DispatchTarget[] {
 
   const single = parseSeatAssignment(entry);
   if (!single) return [];
-  const seat = findSeat(single.seatId);
+  const seat = seatOf(single.seatId, cwd);
   const task = single.text.trim();
   if (!seat || !task) return [];
   return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, task) }];
@@ -146,10 +158,11 @@ export function planAutoRoute(
   sessionId: string,
   entry: BoardEntry,
   env: Record<string, string | undefined> = process.env,
+  cwd?: string | null,
 ): DispatchTarget[] {
   const seatId = nextSeat({ entry, hops: flowHops.get(sessionId) ?? 0, env });
   if (!seatId) return [];
-  const seat = findSeat(seatId);
+  const seat = seatOf(seatId, cwd);
   if (!seat) return [];
   return [{ seat: seat.id, name: seat.name, task: seatBriefing(seat, seatHandoffTask(entry, seat.id)) }];
 }
@@ -305,7 +318,7 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
     });
     if (!moved || moved.length === 0) return null;
     return moved.map((move) => {
-      const seat = findSeat(move.seat);
+      const seat = seatOf(move.seat, input.cwd);
       const name = seat?.name ?? move.seat;
       const task = [
         input.entry.text.trim(),
@@ -325,7 +338,7 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
   }
   if (picked) {
     const seatId = writeCapableSeats()[0] ?? "coder";
-    const seat = findSeat(seatId);
+    const seat = seatOf(seatId, input.cwd);
     const name = seat?.name ?? seatId;
     const scopeFiles = picked.files.length > 0
       ? picked.files
@@ -362,7 +375,7 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
   }
 
   return moves.map((move) => {
-    const seat = findSeat(move.seat);
+    const seat = seatOf(move.seat, input.cwd);
     const name = seat?.name ?? move.seat;
     const task = [
       input.entry.text.trim(),
@@ -567,8 +580,10 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
    * 明确点名优先：人写了 `@qa` 就是他自己的决定，不该被自动流转改道。
    * 没有点名时才看上一棒交接给谁。
    */
-  const explicit = planSeatDispatch(input.entry);
-  const auto = explicit.length === 0 ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env) : [];
+  const explicit = planSeatDispatch(input.entry, input.cwd);
+  const auto = explicit.length === 0
+    ? planAutoRoute(input.sessionId, input.entry, input.env ?? process.env, input.cwd)
+    : [];
   let targets = explicit.length > 0 ? explicit : auto;
   /**
    * 没有点名时的兜底（见 planDerivedDispatch）：人只说了要什么、没写范围，

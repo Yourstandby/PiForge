@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：93
+ * 路由数量：94
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -121,6 +121,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/collab/installed-caps",
     segments: ["collab","installed-caps"],
     load: () => import("../app/api/collab/installed-caps/route.ts"),
+  },
+  {
+    pattern: "/api/collab/seat-config",
+    segments: ["collab","seat-config"],
+    load: () => import("../app/api/collab/seat-config/route.ts"),
   },
   {
     pattern: "/api/config/events",

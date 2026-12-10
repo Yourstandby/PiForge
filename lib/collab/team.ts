@@ -19,6 +19,38 @@ export interface TeamSeat {
   /** 固定能力：席位一接活就带着这些授权，卡片上的 S/M 就是它们。 */
   skills: readonly string[];
   mcp: readonly string[];
+  /**
+   * 席位默认模型（工卡的一部分）。
+   *
+   * 缺省不填 = 跟着派活方走（input.model 优先，见 agent-host/subagents.ts）。填了才有
+   * 「这个位子固定用某个模型」的效果 —— 不在这里写死任何具体型号，免得源码里出现一个
+   * 和设置面板可能互相矛盾的默认值。
+   */
+  model?: string;
+}
+
+/**
+ * 项目级工卡覆盖（<cwd>/.pi/collab/seat-config.json）。
+ *
+ * 只允许换「能力与模型」：id/name/role 是黑板 refs、席位接管判定和 UI 身份锚，
+ * 一旦可改，seat:coder 与卡片上的 Coder 就会指向两个东西。
+ */
+export interface SeatOverride {
+  skills?: readonly string[];
+  mcp?: readonly string[];
+  model?: string;
+}
+
+/** 纯函数合并：出厂默认 ← 项目覆盖。不读盘，Host 与浏览器都能调。 */
+export function applySeatOverride(seat: TeamSeat, override?: SeatOverride | null): TeamSeat {
+  if (!override) return seat;
+  const model = override.model?.trim() || seat.model;
+  return {
+    ...seat,
+    skills: override.skills ?? seat.skills,
+    mcp: override.mcp ?? seat.mcp,
+    ...(model ? { model } : {}),
+  };
 }
 
 export const TEAM_SEATS: readonly TeamSeat[] = [
@@ -75,6 +107,17 @@ export function seatBriefing(seat: TeamSeat, task: string): string {
   return [
     "你是协作面板的「" + seat.name + "」席位（" + seat.role + "）。",
     "固定能力：skill " + (seat.skills.join(", ") || "无") + "；MCP " + (seat.mcp.join(", ") || "无") + "。",
+    /*
+     * 技能正文只给路径，不塞正文：正文动辄几十行，每次派活都灌一遍等于白烧上下文，
+     * 而且盘上的版本才是唯一事实（人随时会改 SKILL.md）。席位基线工具里带着 read
+     * （见 agent-host/tool-grants.ts 的 SEAT_BASELINE_TOOLS），按需去读即可。
+     */
+    ...(seat.skills.length > 0
+      ? [
+          "技能正文：" + seat.skills.map((id) => ".pi/skills/" + id + "/SKILL.md").join("、") +
+            "（开工前先 read 它，按里面的步骤做；文件不存在就跳过，别自己编一套）。",
+        ]
+      : []),
     "本次分派：" + (task.trim() || "阅读黑板，认领属于本席位的待办。"),
     "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
     /* 席位是执行者，不是下一层派活人：不写这句会被模型顺着"director 该派活"的提示再套娃一级。 */

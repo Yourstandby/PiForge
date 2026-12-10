@@ -242,7 +242,9 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm } = useCollabWorkspace(sessionId, !live);
+  /* cwd 给了才去拉项目工卡（seat-config）：读不到就按出厂默认，不算错误。 */
+  const { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, warm } =
+    useCollabWorkspace(sessionId, !live, cwd ?? undefined);
   /**
    * 工作区健康（锁 / 心跳 / worker 状态行）。
    *
@@ -1123,11 +1125,12 @@ function SurfaceLive({
       record(seatMissText(miss.seatRef, miss.seq), "note", [DISPATCH_MISS_REF]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数（同下）
-  }, [board]);
+  }, [board, seats]);
   useEffect(() => {
     for (const spawn of pendingSeatSpawns(board)) {
       /* pendingSeatSpawns 只吐 findSeat 认得出来的席位，这里认不出属于实现漂移，不再派。 */
-      const seat = findSeat(spawn.seatId);
+      /* 工卡优先：任务书里印的能力必须和 Host 真正授权的同源（见 agent-host/seat-registry.ts）。 */
+      const seat = seats.find((item) => item.id === spawn.seatId) ?? findSeat(spawn.seatId);
       if (!seat) continue;
       const key = spawn.seatId + "#" + spawn.seq;
       if (spawnInFlight.current.has(key)) continue;
