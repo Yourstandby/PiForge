@@ -637,7 +637,16 @@ function SurfaceLive({
    * 用 question 会自锁：gate 的 quiet 条件数「未决提问」，这条指令本身就是一条
    * question，于是按一次 gate 就多一条未决，永远打不开。
    */
+  /**
+   * 「解除阻塞」按不下去时给一句说明。
+   *
+   * 只有 idle 落到这里：那一条没有可发的动作（发指令只会让 idle 更红，见 gate-fix.ts），
+   * 所以不写板、不唤醒，只在卡片上把原因说出来。
+   */
+  const [gateWait, setGateWait] = useState<string | null>(null);
+
   const gateFix = () => {
+    setGateWait(null);
     /*
      * 发哪种指令由 gate 上**第一个**未通过条件决定，规则本体在 lib/collab/gate-fix.ts
      * （卡 quiet 就回答那条提问、卡 reviewed 就叫别的席位复核、其余照原样催一次），
@@ -659,6 +668,10 @@ function SurfaceLive({
     }
     /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
        也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
+    if (draft.kind === "wait") {
+      setGateWait(t("collab.gate.waitIdle"));
+      return;
+    }
     if (lastGateFix === draft.key) return;
     setLastGateFix(draft.key);
     const items = draft.ids.map((id) => t("collab.gate." + id as never)).join(" · ");
@@ -1172,6 +1185,7 @@ function SurfaceLive({
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
+            gateWaitNote={gateWait}
             onGateRelease={gateRelease}
             gateReleased={view.gateReleased}
             pending={pending}

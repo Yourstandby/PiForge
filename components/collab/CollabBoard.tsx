@@ -446,6 +446,7 @@ function GateCard({
   onRelease,
   targets = {},
   onPick,
+  waitNote,
 }: {
   gate: CollabGate;
   /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
@@ -455,6 +456,8 @@ function GateCard({
   /** 条件 id → 卡在哪些 agent 身上（见 lib/collab/selectors.gateTargetsOf）。 */
   targets?: Partial<Record<string, string[]>>;
   onPick?: (agentId: string) => void;
+  /** 只剩 idle 时点「解除阻塞」的结果说明：那一条没有可发的指令，只解释为什么不发。 */
+  waitNote?: string | null;
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
@@ -472,7 +475,9 @@ function GateCard({
    * 点不动，等于把人请到一个没有门的门口。只有按过之后才该锁住。
    */
   const note =
-    tone === "blocked"
+    tone === "blocked" && waitNote
+      ? waitNote
+      : tone === "blocked"
       ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed + " 条未达"
       : released
         ? "已放行 10% 灰度 · Ops 接管"
@@ -594,6 +599,7 @@ export function CollabBoard({
   onRejectPending,
   live,
   onToggleLive,
+  gateWaitNote,
   tasks = [],
   caps = {},
   recalls = {},
@@ -612,6 +618,8 @@ export function CollabBoard({
   onSelect: (agentId: string) => void;
   onGateFix?: () => void;
   onGateRelease?: () => void;
+  /** 只剩 idle 时按「解除阻塞」的说明（见 CollabSurface 的 gateWait）。 */
+  gateWaitNote?: string | null;
   /** 人真的按过放行：Gate 卡片的文案据此决定说"已放行"还是"条件已满足"。 */
   gateReleased?: boolean;
   onZoom?: (agentId: string) => void;
@@ -999,6 +1007,7 @@ export function CollabBoard({
               targets={gateTargets}
               onPick={onSelect}
               {...(onGateFix ? { onFix: onGateFix } : {})}
+              {...(gateWaitNote ? { waitNote: gateWaitNote } : {})}
               {...(onGateRelease ? { onRelease: onGateRelease } : {})}
             />
           ) : null}

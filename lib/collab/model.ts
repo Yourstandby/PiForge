@@ -12,7 +12,7 @@ import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
-import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
+import { describeEvidence, isDelivery, unverifiedArtifacts, verifyTone } from "./evidence.ts";
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
@@ -1491,7 +1491,14 @@ export function buildView(input: CollabViewInput): CollabView {
   const unverified = children.filter(
     (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
   );
-  const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+  /**
+   * 「黑板上有交付物」：artifact 记录 **或** 带了 commit/verify 证据的汇报。
+   *
+   * 只数 kind=artifact 是错的：面板的输入框里根本没有 artifact 这个类型按钮，
+   * 而"做完一件事"的汇报天然带 commit:<sha> / verify:0:<cmd> 锚点（见 evidence.ts）。
+   * 旧口径下这件事干得再实，deliver 也永远是 0 —— 人只能自己去点「放行」绕过它。
+   */
+  const artifacts = input.board.filter((entry) => entry.kind === "artifact" || isDelivery(entry)).length;
   /**
    * 空转：主 Agent 说「我马上去做」却一次工具都没调。判据见 lib/collab/stall.ts。
    *

@@ -69,3 +69,21 @@ test("分流只看第一个未通过条件：quiet 排在 deliver 后面就不�
   );
   assert.deepEqual(draft, { kind: "nudge", ids: ["deliver", "quiet"], key: "deliver|quiet" });
 });
+
+test("只剩 idle 在卡：不发任何指令，返回 wait（催办只会让 idle 更红）", () => {
+  /*
+   * 真实事故（黑板 #7）：gate 报「没有运行中的 Agent」，人点「解除阻塞」→ 发一条催办
+   * → 主 Agent 被叫起来 → 它一跑 idle 又变红 → 再点再发。板上长出一串自指记录，
+   * 而这条条件永远不可能由一条指令满足。
+   */
+  assert.deepEqual(gateFixDraft(makeView(["idle"])), { kind: "wait", ids: ["idle"], key: "idle" });
+});
+
+test("idle 和其它条件一起卡：照常催其它条件（只挡掉「只有 idle」那种空转）", () => {
+  assert.deepEqual(gateFixDraft(makeView(["deliver", "idle"])), {
+    kind: "nudge",
+    ids: ["deliver", "idle"],
+    key: "deliver|idle",
+  });
+});
+
