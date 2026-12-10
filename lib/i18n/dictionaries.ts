@@ -956,6 +956,7 @@ export const en = {
   "collab.progress.claimed": "{claimed}/{active} seats on it",
   "collab.progress.waitedHint": "Time since you posted",
   "collab.progress.listTitle": "Decomposed tasks",
+  "collab.progress.done": "{done}/{count} delivered",
   "collab.progress.listEmpty": "Nothing decomposed yet",
   // 每条任务的「谁接了」占位：整个清单为空才用 listEmpty，别混用。
   "collab.progress.ownerEmpty": "Unassigned",
@@ -3052,6 +3053,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "collab.progress.claimed": "{claimed}/{active} 个席位在跟",
   "collab.progress.waitedHint": "从你发出这条到现在等了多久",
   "collab.progress.listTitle": "拆解清单",
+  "collab.progress.done": "{done}/{count} 已交付",
   "collab.progress.listEmpty": "还没有拆解出任务",
   // 每条任务的「谁接了」占位：整个清单为空才用 listEmpty，别混用。
   "collab.progress.ownerEmpty": "待认领",

@@ -1379,13 +1379,21 @@ export function TaskThread({
               aria-expanded={decompOpen}
             >
               <span className="decomp-glyph" aria-hidden="true">
-                {decompOpen ? "−" : "+"}
+                {decompOpen ? "▾" : "▸"}
               </span>
               <span className="decomp-title">{t("collab.progress.listTitle")}</span>
+              {/* 进度条 + 数字：原来只有「4 条任务 · 1 条已交付」一串灰字，扫不出还剩多少。 */}
+              <span
+                className="decomp-bar"
+                aria-hidden="true"
+                style={{ "--decomp-done": String(taskRows.length === 0 ? 0 : taskRows.filter((task) => task.done).length / taskRows.length) } as React.CSSProperties}
+              >
+                <i />
+              </span>
               <span className="decomp-count">
-                {t("collab.progress.tasks", {
-                  count: String(taskRows.length),
+                {t("collab.progress.done", {
                   done: String(taskRows.filter((task) => task.done).length),
+                  count: String(taskRows.length),
                 })}
               </span>
             </button>
@@ -1393,6 +1401,10 @@ export function TaskThread({
               <ul className="decomp-list">
                 {decomposed.map((row) => (
                   <li key={row.task.id} className="decomp-row" data-state={row.state}>
+                    {/* 状态用符号 + 颜色两路标：只有文字颜色时，色弱与低对比屏幕上看不出差别。 */}
+                    <span className="decomp-mark" aria-hidden="true">
+                      {row.state === "done" ? "✓" : row.state === "claimed" ? "●" : "○"}
+                    </span>
                     <button
                       type="button"
                       className="decomp-label"
@@ -1402,7 +1414,10 @@ export function TaskThread({
                     >
                       {row.task.label}
                     </button>
-                    <span className="decomp-owner">{row.owner ?? t("collab.progress.ownerEmpty")}</span>
+                    <span className="decomp-owner" data-owner={row.owner ? "true" : "false"}>
+                      {row.owner ? <span className="decomp-av" aria-hidden="true">{row.owner.slice(0, 1)}</span> : null}
+                      {row.owner ?? t("collab.progress.ownerEmpty")}
+                    </span>
                   </li>
                 ))}
               </ul>

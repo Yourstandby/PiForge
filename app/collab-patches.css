@@ -184,11 +184,19 @@
 }
 .pf-collab.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
-.pf-collab.pf-collab .activity-stage[data-stage="waiting"] { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
+/* 三档阶段点：正在想的那一档的圆点轻轻呼吸，其余保持静止。
+   pf-stage-beat 原来只有定义、没有任何 animation 引用它 —— 于是「阶段点」永远
+   是实心不动的一颗，人看不出现在卡在哪个阶段。引用与帧定义必须成对出现：
+   只留其中一半，浏览器要么丢弃动画（帧没了），要么白占 CSSOM（引用没了）。 */
 @keyframes pf-stage-beat {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.78); }
 }
+.pf-collab.pf-collab .activity-stage[data-stage="thinking"] i,
+.pf-collab.pf-collab .activity-stage[data-stage="tools"] i {
+  animation: pf-stage-beat 1.6s ease-in-out infinite;
+}
+.pf-collab.pf-collab .activity-stage[data-stage="waiting"] { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .activity-stage i { animation: none !important; }
 }
@@ -2083,4 +2091,47 @@
   background: none; border: 0; padding: 0; cursor: pointer;
 }
 .pf-collab .cap-more:hover { text-decoration: underline; }
+
+
+/* 拆解清单美化：原来四行灰字 + 一串灰计数，扫不出还剩多少、谁接了。
+   现在：进度条给出完成比例；每行前加状态符号（✓/●/○），认领人带小头像圆点，
+   行间加细点线——不用框线也能一眼对齐「任务名 | 谁」。 */
+.pf-collab.pf-collab .decomp { border-radius: 8px; background: #FBFCFE; }
+.pf-collab.pf-collab .decomp-head:hover { background: #F5F7FC; }
+.pf-collab.pf-collab .decomp-glyph { width: 9px; text-align: center; color: var(--ink-mut); }
+.pf-collab.pf-collab .decomp-title { font-weight: 600; color: var(--ink-2); }
+.pf-collab.pf-collab .decomp-bar {
+  flex: 0 1 58px; height: 3px; border-radius: 2px; overflow: hidden;
+  background: #E7EAF3; margin-left: auto;
+}
+.pf-collab.pf-collab .decomp-bar > i {
+  display: block; height: 100%; width: 100%;
+  background: #12B76A; transform-origin: left center;
+  transform: scaleX(var(--decomp-done, 0));
+  transition: transform .28s ease;
+}
+.pf-collab.pf-collab .decomp-count { margin-left: 0; color: var(--ink-mut); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.pf-collab.pf-collab .decomp-row { padding: 3px 0; border-top: 1px dotted #E3E7F0; }
+.pf-collab.pf-collab .decomp-row:first-child { border-top: 0; }
+.pf-collab.pf-collab .decomp-mark {
+  flex: 0 0 auto; width: 10px; text-align: center; font-size: 8px; line-height: 1;
+  color: #C2C8D6;
+}
+.pf-collab.pf-collab .decomp-row[data-state="claimed"] .decomp-mark { color: #4F46E5; }
+.pf-collab.pf-collab .decomp-row[data-state="done"] .decomp-mark { color: #12B76A; }
+.pf-collab.pf-collab .decomp-label:hover { color: var(--accent); }
+.pf-collab.pf-collab .decomp-label:disabled { cursor: default; }
+.pf-collab.pf-collab .decomp-owner {
+  display: inline-flex; align-items: center; gap: 4px;
+  flex: 0 0 auto; color: var(--ink-mut); font-size: 9.5px;
+}
+.pf-collab.pf-collab .decomp-av {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #EEF0FE; color: #4F46E5; font-size: 7.5px; font-weight: 600;
+}
+.pf-collab.pf-collab .decomp-row[data-state="open"] .decomp-owner {
+  color: #B45309; background: #FFFBEB; border: 1px solid #FDE68A;
+  border-radius: 5px; padding: 0 4px;
+}
 
