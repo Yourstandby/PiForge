@@ -46,6 +46,14 @@ export interface SubagentThoughtView {
   /** 第几轮助手消息（1 起）。 */
   turn: number;
   thinking: string;
+  /**
+   * 这段思考的耗时（毫秒）。
+   *
+   * 面板的流水是一列"谁 · 在做什么 · 多久"：工具行都带时长，思考行原先只有
+   * tokens 与费用，同一列里时间到它就断一次，看起来像"时间不连续"。
+   * 可选：拿不到起点就不写，不用 0 充数。
+   */
+  ms?: number;
   usage?: SubagentUsageView;
 }
 

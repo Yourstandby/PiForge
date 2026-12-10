@@ -45,6 +45,14 @@ interface Entry {
    * 由面板在气泡撤掉后接管（见 lib/collab/model.ts 的 settledText）。
    */
   settledText?: { text: string; at: number };
+  /**
+   * 当前这一轮第一次出现流式内容的时刻 —— 思考耗时（thought.ms）的起点。
+   *
+   * 起点必须是「这轮开始开口」，不是 tool_execution_end 那种"上一次活动"：
+   * 用上一次活动的时刻当起点，思考时长会把等待工具的墙钟时间也算进去（8 秒的
+   * 思考写成 90 秒）。message_end 时用它和 now 相减，然后清掉。
+   */
+  turnStartedAt?: number;
 }
 
 /**
@@ -255,6 +263,10 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
       /** 末尾一段随帧更新（不 notify 也不亏：下一帧就带上了）。 */
       const streaming = streamingTextOf(typed.message);
       if (streaming) entry.streaming = streaming;
+      /* 这一轮第一次开口：记下起点，供 message_end 算思考/生成耗时。 */
+      if (entry.turnStartedAt === undefined && (streaming || thinkingOf(typed.message))) {
+        entry.turnStartedAt = now;
+      }
       if (now - entry.updatedAt >= STREAM_THROTTLE_MS) {
         entry.status = entry.toolCalls.some((item) => item.status === "running") ? "working" : "thinking";
         entry.updatedAt = now;
@@ -289,12 +301,24 @@ export function recordSessionActivity(sessionId: string, event: unknown): void {
       /* 这一轮的正文已经落定：半截的流式气泡必须撤掉，否则会和正式条目重复。 */
       entry.streaming = undefined;
       if (thinking || usage) {
+        /**
+         * 思考耗时：这一行在流水里以前只有 tokens 与费用，没有时长 —— 同一列
+         * 工具行都写「12.3 s」，思考行突然不写，读下来像时间在那里断了一截。
+         * 起点取 turnStartedAt（本轮第一次开口），拿不到就退回到上一条工具结束时刻，
+         * 再没有就不写（宁可少一个数，不要用 0 充数）。
+         */
+        const since =
+          entry.turnStartedAt ??
+          entry.toolCalls.reduce((last, call) => Math.max(last, call.endedAt ?? 0), entry.updatedAt);
+        const ms = since > 0 ? now - since : 0;
         entry.thoughts.push({
           at: now,
           turn: entry.turn,
           thinking: thinking ?? "",
+          ...(ms > 0 && ms < 30 * 60_000 ? { ms } : {}),
           ...(usage ? { usage } : {}),
         });
+        entry.turnStartedAt = undefined;
         if (entry.thoughts.length > MAX_THOUGHTS) entry.thoughts.splice(0, entry.thoughts.length - MAX_THOUGHTS);
       }
       /* 这一轮还在跑（message_end 后面通常还有工具），状态由工具事件改。 */

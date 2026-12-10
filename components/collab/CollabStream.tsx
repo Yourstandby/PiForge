@@ -153,7 +153,7 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   const live = useElapsed(item.at, item.kind === "tool" && item.tone === "running");
   // 思考卡：默认折叠一行「思考过程 · N 段 · tokens · 费用」，点开看推理原文。
   if (item.thought) {
-    const { tokens, cost, turn } = item.thought;
+    const { tokens, cost, turn, ms } = item.thought;
     return (
       <details className="tool think">
         <summary className="think-head">
@@ -162,6 +162,12 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
           </span>
           <span className="tool-name">{t("collab.think.title")}</span>
           {typeof turn === "number" && <span className="tool-args">{t("collab.think.turn", { turn })}</span>}
+          {/* 思考时长：这一行以前没有时长，一抬头就与上面的工具行对不上（工具行是 ms/s），
+              于是每次思考都会从行里"消失"。ms 由 Host 从 thought_start→thought_end 的
+              timestamp 算出，没有就不印，不拿 0 充数。 */}
+          {typeof ms === "number" && ms > 0 && (
+            <span className="tool-args">{formatToolDuration(ms)}</span>
+          )}
           {typeof tokens === "number" && <span className="tool-args">{tokens} tokens</span>}
           {typeof cost === "number" && cost > 0 && <span className="tool-args">¥{cost.toFixed(6)}</span>}
         </summary>

@@ -66,6 +66,28 @@ test("主 Agent 的工具与思考进活动快照，agent_end 回到 idle", () =
   assert.equal(getSessionActivity()[0]!.status, "idle");
 });
 
+test("思考项带 ms：起点是本轮第一次开口，不是上一次活动", async () => {
+  /*
+   * 真实来路（人报的 bug）：流水里工具行都写「12.3 s」，思考行只写 tokens 与费用，
+   * 一抬头时间就断一次 —— 读起来像"时间不是连续的"。现在思考行也带时长。
+   * 起点必须取本轮第一次出现流式内容的时刻：拿上一次工具结束当起点，会把等工具的
+   * 墙钟时间也算进来（8 秒的思考写成 90 秒）。
+   */
+  resetSessionActivityForTest();
+  recordSessionActivity("s1", {
+    type: "message_update",
+    message: { role: "assistant", content: [{ type: "text", text: "先看下这个文件" }] },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  recordSessionActivity("s1", {
+    type: "message_end",
+    message: { role: "assistant", content: [{ type: "thinking", thinking: "先读代码再改" }] },
+  });
+  const thought = getSessionActivity()[0]!.thoughts.at(-1)!;
+  assert.ok(typeof thought.ms === "number", "思考项必须带 ms");
+  assert.ok(thought.ms! >= 50 && thought.ms! < 5_000, "时长要是本轮的，不是从进程启动算起：" + thought.ms);
+});
+
 test("agent_end 把没回包的工具结掉：不能永远转圈，也不能假装成功", () => {
   resetSessionActivityForTest();
   recordSessionActivity("s1", {

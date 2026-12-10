@@ -40,6 +40,7 @@ import type { BoardEntry } from "../contract/domains/board.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
+  billedContextTokens,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
@@ -56,7 +57,7 @@ import {
 } from "./subagent-budget.ts";
 import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
-import { findSeat } from "../lib/collab/team.ts";
+import { seatFor } from "./seat-registry.ts";
 import { resolveCapabilities, type CapabilityGrant } from "./seat-capabilities.ts";
 import {
   buildSubagentSystemPrompt,
@@ -156,6 +157,10 @@ interface SubagentRecord {
   contextBudget: number;
   /** 是否已经做过一次应急压缩：压缩过仍超预算才真熔断（见 checkContextBreaker 三态）。 */
   contextCompacted: boolean;
+  /** 连续多少轮「压不出任何可外置内容」。见熔断分支的说明。 */
+  contextFlatTurns?: number;
+  /** 上一轮的用量：判断"压不动"时上下文是否还在涨。 */
+  contextPrevTokens?: number;
   /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
   budgetTier: string;
   /** 上一次推送流式末尾的时刻（节流用）。 */
@@ -176,6 +181,8 @@ interface SubagentRecord {
   progress: ProgressState;
   /** 本轮是否已经出现过进展工具（在 assistant 回合结束时结算）。 */
   progressThisTurn: boolean;
+  /** 本轮第一次开口的时刻：思考耗时（thought.ms）的起点，message_end 结算后清掉。 */
+  turnStartedAt?: number;
 }
 
 const records = new Map<string, SubagentRecord>();
@@ -555,6 +562,27 @@ function branchMessages(manager: SessionManager): unknown[] {
   return messages;
 }
 
+/**
+ * 席位工卡上的 model 写法是 "provider/modelId"（与模型下拉、/api/models 同一套）。
+ *
+ * 解析不出来就当没配：工卡写错一个型号，不该让整次派活失败 —— 席位上工比"严格校验"
+ * 更重要，派活方显式传的 input.model 永远排在它前面。
+ */
+function seatModelFrom(
+  runtime: { getModel: (provider: string, modelId: string) => Model<string> | undefined },
+  spec?: string,
+): Model<string> | undefined {
+  const raw = spec?.trim();
+  if (!raw) return undefined;
+  const cut = raw.indexOf("/");
+  if (cut <= 0 || cut === raw.length - 1) return undefined;
+  try {
+    return runtime.getModel(raw.slice(0, cut), raw.slice(cut + 1));
+  } catch {
+    return undefined;
+  }
+}
+
 export interface SpawnSubagentInput {
   name: string;
   task: string;
@@ -718,7 +746,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 名字在团队席位表里就按"席位模式"授权 —— 固定四个核心工具 + 父 Agent 点名的，
    * 剩下的由席位自己的任务书决定要不要再提。
    */
-  const seat = findSeat(name);
+  const seat = seatFor(name, input.cwd);
   /**
    * 技能 / MCP：席位预设 + 父级继承（见 seat-capabilities.ts）。
    *
@@ -729,6 +757,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    */
   const capabilities = resolveCapabilities({
     name,
+    ...(seat ? { seat } : {}),
     ...(input.parentCapabilities ? { parent: input.parentCapabilities } : {}),
     ...(input.grantedCapabilities ? { granted: input.grantedCapabilities } : {}),
   });
@@ -956,13 +985,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
     }
+    /** 席位工卡的默认模型：派活方显式给的优先，工卡只当缺省值。 */
+    const seatModel = input.model ?? seatModelFrom(runtime, seat?.model);
     const { session } = await createHostAgentSession({
       cwd: workCwd,
       agentDir,
       modelRuntime: runtime,
       sessionManager,
       resourceLoader,
-      ...(input.model ? { model: input.model } : {}),
+      ...(seatModel ? { model: seatModel } : {}),
       ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
       tools: grants.tools,
     });
@@ -998,6 +1029,16 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (event.type === "message_end") {
         contextPager.afterTurn();
         imageHistory.pass();
+      }
+      /**
+       * 本轮第一次开口的时刻（思考耗时的起点）。
+       *
+       * 与 session-activity 同一口径：取"这轮开始说话"，不取上一次工具结束 ——
+       * 后者会把等工具的墙钟时间算进思考时长里。message_end 用它算 ms，然后清掉。
+       */
+      if (event.type === "message_update" && record.turnStartedAt === undefined
+          && (streamingTailOf(event.message) || thinkingTextOf(event.message))) {
+        record.turnStartedAt = Date.now();
       }
       if (event.type === "message_update") {
         // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
@@ -1076,9 +1117,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           return;
         }
 
-        const contextTokens = usage
-          ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
-          : record.contextTokens;
+        /* 口径见 agent-guards.billedContextTokens：cacheRead 不算进熔断（它已缓存、单价 1/10）。 */
+        const contextTokens = billedContextTokens(usage) ?? record.contextTokens;
         record.contextTokens = contextTokens ?? null;
         // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
         // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
@@ -1098,6 +1138,23 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
               code: "context_compact",
               params: { moved: moved.refs.length, chars: moved.bytes },
               text: `外置 ${moved.refs.length} 段大输出后继续`,
+            });
+            return;
+          }
+          /*
+           * 压不动 ≠ 该杀。`compactNow()` 返回空有两种原因：一是真的没东西可外置，
+           * 二是外置了但阈值仍然超。前者只是"上下文长"，继续跑完全可能正常收口；
+           * 只有连续两轮都压不出东西、且用量**还在涨**，才把它当成死循环停掉。
+           * 以前第一次压不动就 abort，等于把「长」当成「坏」。
+           */
+          record.contextFlatTurns = (record.contextFlatTurns ?? 0) + 1;
+          const stillRising = breach.tokens > (record.contextPrevTokens ?? 0);
+          record.contextPrevTokens = breach.tokens;
+          if (record.contextFlatTurns < 2 || !stillRising) {
+            reportProgress({
+              code: "context_over_budget",
+              params: { used: breach.tokens, limit: breach.limit },
+              text: `上下文 ${breach.tokens} 超 ${breach.limit}，无可外置内容，继续跑（第 ${record.contextFlatTurns} 次）`,
             });
             return;
           }
@@ -1138,11 +1195,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         /* 思考与用量：面板要画「思考过程 · N 段 · tokens · 费用」，这里落定后随事件带回。
            以前只把 text 与 usage 累加在内部，流水里永远看不到推理。 */
         const thinking = thinkingTextOf(event.message);
+        /* 思考耗时（ms）：同一列流水里工具行都带时长，思考行不带就"断一截"。 */
+        const thoughtMs = record.turnStartedAt !== undefined ? Date.now() - record.turnStartedAt : 0;
+        record.turnStartedAt = undefined;
         const thought: SubagentThoughtView | undefined = thinking
           ? {
               at: Date.now(),
               turn: nextTurn,
               thinking,
+              ...(thoughtMs > 0 && thoughtMs < 30 * 60_000 ? { ms: thoughtMs } : {}),
               ...(usageOf(event.message) ? { usage: usageOf(event.message)! } : {}),
             }
           : undefined;
