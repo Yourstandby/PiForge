@@ -328,7 +328,17 @@ export function capsFromInstalled(
     if (id.length === 0 || seen.has(item.kind + ":" + id)) continue;
     seen.add(item.kind + ":" + id);
     const known = CAP_LABELS.find((decl) => decl.id === id && decl.kind === item.kind);
-    out.push(known ?? { id, kind: item.kind, label: item.label ?? id, scope: item.kind === "mcp" ? "MCP" : "skill", calls: 0 });
+    /**
+     * scope 里写清种类：同一个真 id 既可能是 MCP server 也可能是 skill，两个条目同名时
+     * 人分不清（截图里就是两条一模一样的 fast-anything：一条 MCP、一条 skill）。
+     * 不往 label 里加前缀 —— 卡片与抽屉的按钮宽度按名字算，加前缀会把名字挤没。
+     */
+    const kindScope = item.kind === "mcp" ? "MCP" : "skill";
+    out.push(
+      known
+        ? { ...known, scope: kindScope + " · " + known.scope }
+        : { id, kind: item.kind, label: item.label ?? id, scope: kindScope, calls: 0 },
+    );
   }
   return out;
 }

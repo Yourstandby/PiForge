@@ -42,7 +42,13 @@ async function realSkills(cwd?: string): Promise<{ name: string; description?: s
     agentDir: getAgentDir(),
   } as never);
   await (loader as unknown as { reload: () => Promise<void> }).reload();
-  const skills = (loader as unknown as { getSkills?: () => { name?: string; description?: string }[] }).getSkills?.() ?? [];
+  /**
+   * getSkills() 返回的是 { skills, diagnostics }，不是数组 ——
+   * 以前直接把返回值当数组用，于是技能永远读成空：面板里只看得见 MCP，
+   * 人以为“技能没有可选”。类型是 any 的 as 断言把这个错兜住了，测不出来。
+   */
+  const loaded = (loader as unknown as { getSkills?: () => { skills?: { name?: string; description?: string }[] } }).getSkills?.();
+  const skills = loaded?.skills ?? [];
   return skills
     .map((skill) => ({ name: String(skill.name ?? "").trim(), description: skill.description }))
     .filter((skill) => skill.name.length > 0);

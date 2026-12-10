@@ -71,3 +71,19 @@ test("池子按 kind:id 去重：接上 filesystem 只去掉 MCP 那条，不动
   const pool = capPoolFor([{ agentId: "a", kind: "mcp", id: "filesystem", label: "x", granted: true }], installed);
   assert.deepEqual(pool.map((decl) => decl.kind), ["skill"]);
 });
+
+test("真机自检：技能读得到（getSkills 返回 {skills,diagnostics}，不是数组）", async () => {
+  const caps = await listInstalledCaps({ cwd: process.cwd() });
+  /* 这条不 mock：上一版把 getSkills() 的返回值当数组用，技能永远为空，
+     面板里只看得见 MCP —— 而单测全过，因为没人真跑过真实 loader。 */
+  assert.ok(caps.some((cap) => cap.kind === "skill"), "技能列表不该为空（本机 .agents/skills 有货）");
+});
+
+test("同名 MCP 与 skill 用 scope 区分，label 不加前缀（按钮宽度按名字算）", () => {
+  const decls = capsFromInstalled([
+    { id: "fast-anything", kind: "mcp" },
+    { id: "fast-anything", kind: "skill" },
+  ]);
+  assert.deepEqual(decls.map((decl) => decl.label), ["fast-anything", "fast-anything"]);
+  assert.deepEqual(decls.map((decl) => decl.scope), ["MCP", "skill"]);
+});

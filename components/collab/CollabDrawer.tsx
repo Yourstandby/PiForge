@@ -642,7 +642,15 @@ export function CollabDrawer({
             <div className="cap-pool">
               {/* 标题带上剩余项数：池子有 8 项，只写「还可以接入」看不出还剩几个没试。 */}
               <p className="cap-group-label">还可以接入 · {pool.length}</p>
-              {pool.length === 0 && <p className="cap-empty">这个项目没有可接入的能力了</p>}
+              {/* 空清单要说清两种原因：真装了什么、或者根本没读到。以前只印一句
+                  「没有可接入的能力了」，人分不清是该去装，还是面板读错了。 */}
+              {pool.length === 0 && (
+                <p className="cap-empty">
+                  {caps.length === 0
+                    ? "这台机器上没有检测到已安装的 MCP / skill：先在 MCP 设置页或 skill 页装好，再回来刷新。"
+                    : "已安装的都接上了，没有剩余可接入项。"}
+                </p>
+              )}
               <div className="cap-chips">
                 {pool.map((decl) => (
                   <button
@@ -654,6 +662,7 @@ export function CollabDrawer({
                     }
                   >
                     + {decl.id}
+                    {/* 同名 MCP 与 skill 会有两个按钮：种类标签必须显眼，否则看着像重复项。 */}
                     <span className="cap-chip-kind">{decl.kind === "mcp" ? "MCP" : "技能"}</span>
                   </button>
                 ))}
