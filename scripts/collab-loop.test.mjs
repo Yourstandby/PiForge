@@ -4,7 +4,8 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_INTEGRATION_VERIFY, decideNext, dispatchEntries, integrationCommands, runPool } from "./collab-loop.mjs";
+import path from "node:path";
+import { DEFAULT_INTEGRATION_VERIFY, attributeConflicts, decideNext, dispatchEntries, integrationCommands, runPool, sliceWorktreeDir } from "./collab-loop.mjs";
 import { parseContract } from "./task-contract.mjs";
 
 const slice = (over = {}) => ({ id: "w1", hasWorktree: true, dirty: false, commits: 1, gateRan: true, gateOk: true, failures: 0, ...over });
@@ -90,4 +91,31 @@ test("runPool 的 limit 小于 1 或大于项数时被夹紧，不死锁", async
   assert.deepEqual(slow, [1, 2, 3]);
   const wide = await runPool([1, 2], 99, async (n) => n * 2);
   assert.deepEqual(wide, [2, 4]);
+});
+
+test("切片工作树目录带 taskId：两个任务各有一个 w1 也不撞车", () => {
+  const a = sliceWorktreeDir("/work/PiForge", "task-a", "w1");
+  const b = sliceWorktreeDir("/work/PiForge", "task-b", "w1");
+  assert.notEqual(a, b, "只用 slice.id 会让两个任务抢同一个目录");
+  assert.equal(a, path.resolve("/work/PiForge-task-a-w1"));
+  assert.equal(sliceWorktreeDir("/work/PiForge", "t1", "w1"), path.resolve("/work/PiForge-t1-w1"));
+});
+
+test("合流冲突归因：文件映射回声明者，没声明过的单独标出来", () => {
+  const contract = parseContract(JSON.stringify({
+    taskId: "t9",
+    slices: [
+      { id: "w1", paths: ["lib/render"] },
+      { id: "w2", paths: ["components/preview/"] },
+    ],
+  }), "test");
+  const rows = attributeConflicts(contract, [{ id: "w2", files: ["lib/render/table.ts", "app/page.tsx"] }]);
+  assert.deepEqual(rows[0], { id: "w2", file: "lib/render/table.ts", owner: "w1" });
+  assert.equal(rows[1].owner, "", "没人声明过的文件 = 漏声明，不能算到冲突方头上");
+});
+
+test("合流冲突后必须先重切契约：needs-replan 优先于熔断和分发", () => {
+  const verdict = decideNext({ replanNeeded: true, replanIds: ["w2"], slices: [], failureRatio: 0.5 });
+  assert.equal(verdict.action, "needs-replan");
+  assert.deepEqual(verdict.ids, ["w2"]);
 });

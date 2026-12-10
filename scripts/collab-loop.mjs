@@ -27,14 +27,14 @@
  *
  * 状态写在主仓 .pi/tasks/<taskId>/state.json（.pi/* 已被 gitignore，不进任何工作树）。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CONTRACT_DIR, checkContract, parseContract, resolveContractPath } from "./task-contract.mjs";
 import { branchExists, currentBranch, git, isClean, mergeIntoIntegration, sliceBranch } from "./task-merge.mjs";
-import { repoRootOf, worktreeDir } from "./session-worktree.mjs";
+import { cleanupVerdict, forceRemoveDir, repoRootOf } from "./session-worktree.mjs";
 
 /** 失败率熔断沿用契约里的口径：区分不了「不够努力」和「契约写错了」，只看比例。 */
 export const DEFAULT_FAILURE_RATIO = 0.5;
@@ -61,15 +61,47 @@ export function loadState(repoRoot, contract) {
 export function saveState(repoRoot, state) {
   const file = statePath(repoRoot, state.taskId);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(state, null, 2) + "\n");
+  // 原子写：先写 .tmp 再 rename。中途被打断时宁可保留上一份，也不要留半截 JSON ——
+  // loadState 解析失败会静默落到空 state，那会被读成「所有树都没建」，然后重复派活。
+  const tmp = file + ".tmp";
+  writeFileSync(tmp, JSON.stringify({ schema: 1, ...state }, null, 2) + "\n");
+  renameSync(tmp, file);
   return file;
+}
+
+/**
+ * 切片工作树目录：必须带 taskId。
+ *
+ * 只用 slice.id 会撞车：两个任务各有一个 w1，就会指向同一个 ../PiForge-w1，
+ * 第二个 git worktree add 直接失败，更糟的是 state 会指向别人的树（闸门验错东西）。
+ */
+export function sliceWorktreeDir(repoRoot, taskId, sliceId) {
+  const root = path.resolve(repoRoot);
+  return path.join(path.dirname(root), path.basename(root) + "-" + taskId + "-" + sliceId);
+}
+
+/**
+ * 冲突归因：把合并冲突的文件映射回「哪个切片声明过它」。
+ *
+ * 冲突 = 声明与实际改动不符 = 切分错误，所以输出是给「重切契约」用的，
+ * 不是给人手工解冲突用的。没有切片声明过的文件单独标出来 —— 那是漏声明。
+ */
+export function attributeConflicts(contract, conflicts) {
+  const rows = [];
+  for (const item of conflicts ?? []) {
+    for (const file of item.files ?? []) {
+      const hit = contract.slices.find((slice) => slice.paths.some((p) => file === p || file.startsWith(p + "/")));
+      rows.push({ id: item.id, file, owner: hit ? hit.id : "" });
+    }
+  }
+  return rows;
 }
 
 /** 派活清单：每个切片一条，worker 拿到就能直接开工，不需要读主仓。 */
 export function dispatchEntries(repoRoot, contract) {
   return contract.slices.map((slice) => ({
     id: slice.id,
-    dir: worktreeDir(repoRoot, slice.id),
+    dir: sliceWorktreeDir(repoRoot, contract.taskId, slice.id),
     branch: sliceBranch(contract, slice),
     buildTag: slice.id,
     scope: slice.paths.join(","),
@@ -98,6 +130,10 @@ export function integrationCommands(contract, override) {
  * 否则「有切片没建树」会被「全部 gate 通过」误判成可以合并（空集合永远满足 all）。
  */
 export function decideNext(input) {
+  /* 契约已被证明切错了（合流冲突）时，先改契约：在这里重派只会重复撞同一面墙。 */
+  if (input.replanNeeded) {
+    return { action: "needs-replan", ids: input.replanIds ?? [], reason: "合流冲突 = 路径所有权切错了：按冲突归因重切契约，不要手工解冲突" };
+  }
   const slices = input.slices ?? [];
   const ratio = Number.isFinite(input.failureRatio) ? input.failureRatio : DEFAULT_FAILURE_RATIO;
   if (!slices.length) return { action: "stalled", ids: [], reason: "契约里没有切片：先补契约，不是先派活" };
@@ -178,7 +214,10 @@ function plan(repoRoot, contract, options) {
   state.createdAt = state.createdAt || Date.now();
   const entries = dispatchEntries(repoRoot, contract);
   for (const entry of entries) {
-    if (!existsSync(entry.dir) && !options.dry) {
+    /* 幂等：树已经在就当复用。plan 跑第二次不该报错 —— 重跑是常态（补切片、换 base）。 */
+    if (existsSync(entry.dir)) {
+      console.log("↺ " + entry.id + " 复用已有工作树：" + entry.dir);
+    } else if (!options.dry) {
       const added = git(repoRoot, ["worktree", "add", "-b", entry.branch, entry.dir, options.base || "HEAD"]);
       if (!added.ok) { console.error("✗ " + entry.id + " 建树失败：" + (added.stderr || added.stdout)); continue; }
       if (process.platform === "win32") {
@@ -210,7 +249,19 @@ function status(repoRoot, contract) {
     const bits = [row.hasWorktree ? "树在" : "无树", row.dirty ? "未提交" : "干净", row.commits + " 提交", row.gateRan ? (row.gateOk ? "闸门过" : "闸门红") : "未验"];
     console.log("  " + row.id.padEnd(12) + bits.join(" · "));
   }
-  const next = decideNext({ slices: probed, mergedAt: state.mergedAt, integratedAt: state.integratedAt, failureRatio: contract.stop?.failureRatio });
+  if (state.replanNeeded) {
+    const rows = state.replanNeeded.conflicts ?? [];
+    console.log("  ! 上次合流冲突，契约要重切（" + rows.length + " 个文件）：");
+    for (const row of rows.slice(0, 8)) console.log("      " + row.file + "  ← 切片 " + row.id + (row.owner ? "" : "（没有切片声明过它：漏声明）"));
+  }
+  const next = decideNext({
+    slices: probed,
+    mergedAt: state.mergedAt,
+    integratedAt: state.integratedAt,
+    failureRatio: contract.stop?.failureRatio,
+    replanNeeded: Boolean(state.replanNeeded),
+    replanIds: (state.replanNeeded?.conflicts ?? []).map((row) => row.id),
+  });
   console.log("");
   console.log("下一步：" + next.action + "  " + (next.ids.length ? "[" + next.ids.join(", ") + "]  " : "") + next.reason);
   if (next.action === "verify-integration") console.log("  命令：node scripts/collab-loop.mjs verify <contract.json>");
@@ -271,8 +322,17 @@ function merge(repoRoot, contract, options) {
   const state = loadState(repoRoot, contract);
   const result = mergeIntoIntegration({ repoRoot, contract, dryRun: options.dry });
   console.log(JSON.stringify(result, null, 2));
+  if (!options.dry && result.status === "needs-replan") {
+    const rows = attributeConflicts(contract, result.conflicted);
+    state.replanNeeded = { at: Date.now(), conflicts: rows };
+    console.log("冲突归因（按它改契约重切，不要手工解冲突）：");
+    for (const row of rows) console.log("  " + row.file + "  ← 切片 " + row.id + (row.owner ? "" : "（没有切片声明过它）"));
+    saveState(repoRoot, state);
+    return 1;
+  }
   if (result.ok && !options.dry) {
     state.mergedAt = Date.now();
+    delete state.replanNeeded;
     saveState(repoRoot, state);
   }
   return result.ok ? 0 : 1;
@@ -332,11 +392,16 @@ function cleanup(repoRoot, contract, options) {
       continue;
     }
     const removed = git(repoRoot, ["worktree", "remove", "--force", entry.dir]);
-    if (!removed.ok) { console.log("✗ " + entry.id + "  移除失败：" + (removed.stderr || removed.stdout)); failed += 1; continue; }
+    /* 不认 git 的退出码，认磁盘：junction 会让它「成功」地把目录留在原地。 */
+    const stillExists = existsSync(entry.dir) ? !forceRemoveDir(entry.dir) : false;
+    const verdict = cleanupVerdict({ removed: removed.ok, stillExists });
+    if (!verdict.ok) { console.log("✗ " + entry.id + "  " + verdict.reason); failed += 1; continue; }
     if (branchExists(repoRoot, entry.branch)) git(repoRoot, ["branch", "-D", entry.branch]);
     delete state.slices[entry.id];
     console.log("✓ " + entry.id + "  已回收（" + entry.dir + " + 分支 " + entry.branch + "）");
   }
+  delete state.replanNeeded;
+  git(repoRoot, ["worktree", "prune"]);
   saveState(repoRoot, state);
   return failed ? 1 : 0;
 }

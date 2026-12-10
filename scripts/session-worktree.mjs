@@ -18,7 +18,7 @@
  * 分支默认 work/<seat>。seat 会同时作为 PIFORGE_BUILD_TAG，产物目录因此互不覆盖。
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,42 @@ export function decideRemove({ dirty, force, branchMerged, seat }) {
   return { ok: true, reason: dirty ? "已按 --force 丢弃未提交改动" : "干净" };
 }
 
+/**
+ * 拆掉 node_modules 链接而不碰目标。
+ *
+ * Windows 的 junction 在 Node 里是 symbolic link，但 fs.rmSync(recursive) 会把它当目录
+ * 递归进去 —— 那删的是主仓的 node_modules。这里必须用 rmdirSync 删链接本身。
+ */
+export function detachNodeModules(dir) {
+  const link = path.join(dir, "node_modules");
+  if (!existsSync(link)) return false;
+  try {
+    if (!lstatSync(link).isSymbolicLink()) return false;
+    if (process.platform === "win32") rmdirSync(link);
+    else unlinkSync(link);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 强制收掉残留目录（先摘链接），返回「是否真的没了」。绝不谎报成功。 */
+export function forceRemoveDir(dir) {
+  detachNodeModules(dir);
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 });
+  } catch {
+    /* 落空就交给下面的返回值判断 */
+  }
+  return !existsSync(dir);
+}
+
+/** 回收判据：git 说删了不算，磁盘上真没了才算。 */
+export function cleanupVerdict({ removed, stillExists }) {
+  if (!stillExists) return { ok: true, reason: removed ? "已移除" : "目录已消失（git 元数据由 prune 收尾）" };
+  return { ok: false, reason: "git 报成功但目录还在：多半是 node_modules junction 拦住了删除" };
+}
+
 function linkNodeModules(dir, repoRoot) {
   const modules = path.join(repoRoot, "node_modules");
   const link = path.join(dir, "node_modules");
@@ -164,7 +200,12 @@ function remove(repoRoot, seat, options) {
   const verdict = decideRemove({ dirty, force: Boolean(options.force), branchMerged: merged, seat });
   if (!verdict.ok) throw new Error(verdict.reason);
   const removed = git(repoRoot, ["worktree", "remove", "--force", dir]);
-  if (!removed.ok) throw new Error("git worktree remove 失败：" + (removed.stderr || removed.stdout));
+  if (!removed.ok && !existsSync(dir)) {
+    throw new Error("git worktree remove 失败：" + (removed.stderr || removed.stdout));
+  }
+  /* 残留就强收：junction 会让 git 删不掉整棵目录，而「报成功」比失败更坏。 */
+  if (!forceRemoveDir(dir)) throw new Error("目录删不掉（可能是 node_modules 链接被占用）：" + dir);
+  git(repoRoot, ["worktree", "prune"]);
   if (git(repoRoot, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch]).ok) {
     git(repoRoot, ["branch", merged ? "-d" : "-D", branch]);
   }

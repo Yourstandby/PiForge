@@ -100,6 +100,26 @@ node scripts/collab-loop.mjs merge  <contract> [--dry]   # 按拓扑序合进 in
 - **闸门只验提交**：脏树一律先等提交。验草稿等于验一个即将被 amend 掉的东西。
 - **冲突不解**：`task-merge` 冲突 = 路径所有权切错了，abort 后改契约，别在合流阶段手工解。
 - **状态不入库**：`.pi/tasks/*/state.json` 已进 `.gitignore`；它记录哪棵树验过，是机器事实。
+
+## 7. 故障与恢复
+
+loop 是长跑：状态文件会丢、树会撞、合流会冲突。每一类都给了「脚本自己怎么处理」和「人怎么接手」。
+
+| 症状 | 真实原因 | 处理 |
+| --- | --- | --- |
+| `plan` 报「目录已存在」 | 上一轮残留，或 `state.json` 丢了 | 幂等：已有树直接复用并补记 state，不重复建。要重建先 `cleanup` |
+| 两个任务抢同一个工作树 | 目录只用了 `slice.id` | 已修：目录带 `taskId`（`<repo>-<taskId>-<slice>`），不撞 |
+| `state.json` 解析失败 / 被删 | 写入中途被打断 | 已修：原子写（`.tmp` + rename）。真丢了也没事：`status` 按磁盘现场探测，`plan` 会补记 |
+| `merge` 冲突 | 路径所有权切错了，不是技术问题 | `status` 转 `needs-replan`，并打印「冲突文件 ← 哪个切片声明过它」。**按归因改契约重切，不要手工解冲突** |
+| `verify` 说主仓不干净 | 有别人的在途改动 | 集成验证必须从干净状态开始，否则验的是别人的草稿（假绿）。等对方提交或换 worktree |
+| 集成验证失败 | 跨切片接口错位 | 已留在 `integration/<taskId>` 分支上，现场留给人看；改完在集成分支上补提交，再跑一次 `verify` |
+| `gate --parallel 4` 直接 OOM | 并发 `tsc` 吃堆（`PIFORGE_HEAP_MB` 默认 6144） | 默认并行度就是 1；要快按 CPU 核数减半给，别按「越多越快」给 |
+| `cleanup` 拒绝回收 | 树里还有未提交改动 | 这是保护：回收不是丢弃。确认不要了再加 `--force` |
+
+退出码约定（给 CI / 编排用）：
+
+- `0` 成功；`1` 失败（闸门红、主仓脏、契约不成立、冲突、`cleanup` 有树没回收）
+- `status` 在 `stalled` 时返回 `1`，其余阶段返回 `0` —— 它回答的是「下一步」，不是「成了没」
 `node scripts/verify-build-isolation.mjs --build` 会真跑两次并发构建来验证。
 
 ## 6. review 侧
