@@ -127,3 +127,43 @@ export function previewOf(text: string, limit: number = PREVIEW_CHARS): string {
   const fences = (preview.match(/^```/gm) ?? []).length;
   return fences % 2 === 1 ? preview + "\n```" : preview;
 }
+
+/**
+ * 结论豁免：折叠预览永远先保住结论句。
+ *
+ * 为什么会缺结论：回答按「结论在前」写，但预览按段落顺序攒 420 字，前面一段
+ * 派活清单/背景就把预算吃光，结论留在折叠线以下 —— 人看到的是「怎么没结论」。
+ *
+ * 判据刻意窄：只认段首自报「结论」或「一句话」的块。不猜正文里的因此/所以：
+ * 猜错了就变成预览说了一句正文没说过的话。
+ */
+const CONCLUSION_HEAD = /^(?:\*\*)?(?:结论|一句话)(?:\*\*)?\s*[：:]/;
+
+/** 这一块是不是自报的结论段。 */
+export function conclusionBlockOf(block: string): string | null {
+  const head = (block.trimStart().split("\n")[0] ?? "").trim();
+  return CONCLUSION_HEAD.test(head) ? block.trim() : null;
+}
+
+/** 从全文里找第一块自报结论的段落（找不到返回 null）。 */
+export function conclusionOf(text: string): string | null {
+  for (const block of text.split(/\n{2,}/)) {
+    const hit = conclusionBlockOf(block);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * 带结论豁免的预览：结论段排第一，其余按原规则攒预算。
+ * 顺序只换不改：切点规则与围栏收尾全部沿用 previewOf。
+ */
+export function previewWithConclusion(text: string, limit: number = PREVIEW_CHARS): string {
+  const conclusion = conclusionOf(text);
+  if (!conclusion) return previewOf(text, limit);
+  const room = limit - Math.min(conclusion.length + 2, limit);
+  const rest = text.replace(conclusion, "").trim();
+  if (!rest) return conclusion;
+  const tail = room > 0 ? previewOf(rest, room) : "";
+  return tail ? conclusion + "\n\n" + tail : conclusion;
+}

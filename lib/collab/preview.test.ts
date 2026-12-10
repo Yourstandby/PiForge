@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { previewOf } from "./preview.ts";
+import { conclusionOf, previewOf, previewWithConclusion } from "./preview.ts";
 
 /** 折叠预览最要紧的一条：切点必须落在段落之间，不能漏出半行 Markdown。 */
 test("previewOf 不把标题行切成 #4 这样的残片", () => {
@@ -41,4 +41,35 @@ test("previewOf 代码围栏被切断时自动补收尾", () => {
   const preview = previewOf(text, 200);
   const fences = (preview.match(/^```/gm) ?? []).length;
   assert.equal(fences % 2, 0, "围栏必须成对：" + JSON.stringify(preview.slice(-40)));
+});
+
+test("结论豁免：前面一大段把预算吃光，结论仍然出现在预览里", () => {
+  const text = [
+    "改动范围：新增 agent-host/delegate-wire.ts，并允许在工具执行适配层加接线。",
+    "",
+    "任务：把已存在的 A 主闸接进真实的工具执行路径，默认关闭、打开时能拒绝跨目录写入。",
+    "",
+    "**结论**：闸门已接进 tool_call，测试 23/23，默认关。",
+    "",
+    "## 改了什么",
+    "",
+    "- 新增 delegate-wire.ts",
+  ].join("\n");
+  const plain = previewOf(text, 120);
+  assert.ok(!plain.includes("结论"), "原规则会把结论折进去（这就是那个 bug）");
+  const withConclusion = previewWithConclusion(text, 180);
+  assert.ok(withConclusion.startsWith("**结论**"), "结论必须排第一：" + JSON.stringify(withConclusion.slice(0, 40)));
+  assert.ok(withConclusion.includes("tool_call"), "结论句完整保留");
+});
+
+test("结论豁免：没有结论段时与原规则逐字相同", () => {
+  const text = ["第一段说明。", "", "第二段说明。"].join("\n");
+  assert.equal(previewWithConclusion(text, 250), previewOf(text, 250));
+});
+
+test("结论豁免：只认段首自报，不猜正文里的因此/所以", () => {
+  assert.equal(conclusionOf("因此这一轮什么都不用做。"), null);
+  assert.equal(conclusionOf("所以：不行"), null);
+  assert.equal(conclusionOf("**结论**：可以"), "**结论**：可以");
+  assert.equal(conclusionOf("结论: 可以"), "结论: 可以");
 });

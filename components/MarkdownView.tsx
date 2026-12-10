@@ -6,7 +6,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { PREVIEW_CHARS, previewOf } from "@/lib/collab/preview";
+import { PREVIEW_CHARS, previewWithConclusion } from "@/lib/collab/preview";
 import { emphasizeProse } from "@/lib/collab/prose-emphasis";
 import { normalizeProse } from "@/lib/collab/prose";
 import { useI18n } from "./I18nProvider";
@@ -80,7 +80,8 @@ export function MarkdownView({
      标记只改 markdown 形态，轻重全部由 CSS 决定。 */
   const normalized = useMemo(() => emphasizeProse(normalizeProse(text)), [text]);
   const collapsible = normalized.length > collapseAt;
-  const body = collapsible && !open ? previewOf(normalized, PREVIEW_CHARS) : normalized;
+  /* 结论豁免：折叠时结论句排第一，否则前面一段派活清单就把预算吃光（人看到的是一篇没有结论的回答）。 */
+  const body = collapsible && !open ? previewWithConclusion(normalized, PREVIEW_CHARS) : normalized;
   const clipped = collapsible && !open;
   return (
     /* data-clipped 只给样式用：折叠时正文底部要一条渐隐，不然截断处像被刀切过。 */
