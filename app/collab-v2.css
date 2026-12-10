@@ -1286,3 +1286,52 @@
 }
 .pf-collab.pf-collab .note .markdown-body blockquote[data-tone="meta"] p,
 .pf-collab.pf-collab .msg-text .markdown-body blockquote[data-tone="meta"] p { margin: 0 0 4px; }
+
+/* ═══ 板尾：键位表折叠 + 交接计数 chip ═════════════════════════════════════════
+ *
+ * 原版是 9px 等宽字的一行 kbd 平铺：336px 右栏下必然折行，height:30px 又把它裁断，
+ * 于是最底部留下「批 / 准 / 拒 / 绝」这样的半截字，看起来像渲染坏了。改法：
+ *   - 键位收进 .foot-help（<details>，向上弹出，不挤占板面）；
+ *   - 一行只剩「快捷键」入口 + 右侧交接计数，永远放得下；
+ *   - 字号回到 11px（本面板元信息的下限，见 collab-patches.css 的说明）。
+ */
+.pf-collab.pf-collab .board-foot {
+  height: 28px; padding: 0 10px; gap: 8px;
+  background: var(--paper-2, var(--sunken-2));
+  font: 400 11px/1.4 Inter, system-ui, sans-serif; color: var(--ink-mut);
+}
+.pf-collab.pf-collab .foot-help { position: relative; display: inline-flex; }
+.pf-collab.pf-collab .foot-help-go {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 20px; padding: 0 8px 0 5px; border-radius: 999px;
+  border: 1px solid transparent; cursor: pointer;
+  font: inherit; color: var(--ink-sub); list-style: none;
+}
+.pf-collab.pf-collab .foot-help-go::-webkit-details-marker { display: none; }
+.pf-collab.pf-collab .foot-help-go:hover { background: var(--sunken); }
+.pf-collab.pf-collab .foot-help[open] > .foot-help-go {
+  background: var(--sunken); border-color: var(--border); color: var(--ink-2);
+}
+.pf-collab.pf-collab .foot-help-go:focus-visible {
+  outline: 2px solid var(--accent-focus, var(--accent)); outline-offset: 1px;
+}
+.pf-collab.pf-collab .foot-help-list {
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30;
+  display: grid; gap: 5px; margin: 0; padding: 8px 10px; list-style: none;
+  width: max-content; max-width: 260px;
+  background: #fff; border: 1px solid var(--border-2); border-radius: 8px;
+  box-shadow: var(--shadow-card); color: var(--ink-2);
+}
+.pf-collab.pf-collab .foot-help-list li { display: flex; align-items: center; gap: 8px; }
+.pf-collab.pf-collab .foot-help-keys { display: inline-flex; gap: 3px; flex: none; }
+.pf-collab.pf-collab .foot-help-act { white-space: nowrap; }
+.pf-collab.pf-collab .board-foot kbd {
+  min-width: 16px; padding: 2px 4px; text-align: center;
+  font: 500 10px/1 ui-monospace, "JetBrains Mono", monospace;
+  color: var(--ink-2); background: var(--sunken); border: 1px solid var(--border); border-radius: 4px;
+}
+.pf-collab.pf-collab .foot-meta {
+  margin-left: auto; padding: 1px 8px; border-radius: 999px;
+  background: var(--sunken); color: var(--ink-mut);
+  font-variant-numeric: tabular-nums;
+}

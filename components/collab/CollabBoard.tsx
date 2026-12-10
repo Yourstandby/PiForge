@@ -1222,11 +1222,60 @@ export function CollabBoard({
         </div>
       </div>
 
+      {/*
+        * 板尾改版：键位表折进一个「快捷键」入口，右侧只留交接计数。
+        *
+        * 上一版把五组 kbd 平铺成一行 9px 等宽字：336px 右栏里必然折行，30px 的固定
+        * 高度又把它裁断，于是面板最底部留下「批 / 准 / 拒 / 绝」这样的半截字 ——
+        * 一屏里最像"渲染坏了"的地方，恰好是最不重要的信息。键位是查得到就行的参考，
+        * 不是常驻噪声；交接数才是这一轮的事实，单独成 chip 靠右。
+        */}
       <footer className="board-foot">
-        <span className="foot-keys">
-          <kbd>↑</kbd>
-          <kbd>↓</kbd> 节点 · <kbd>⏎</kbd> 打开 · <kbd>N</kbd> 招募 · <kbd>A</kbd>/<kbd>R</kbd> 批准拒绝 · <kbd>esc</kbd> 关闭
-        </span>
+        <details className="foot-help">
+          <summary className="foot-help-go">
+            <kbd aria-hidden="true">?</kbd>
+            <span>{t("collab.footer.help")}</span>
+          </summary>
+          <ul className="foot-help-list">
+            <li>
+              <span className="foot-help-keys">
+                <kbd>↑</kbd>
+                <kbd>↓</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyNodes")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>⏎</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyOpen")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>N</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyRecruit")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>A</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyApprove")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>R</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyReject")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>esc</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyClose")}</span>
+            </li>
+          </ul>
+        </details>
         {/* 这里原本还有一格「N 条轨 · N 次交接」：tracks 与 handoffs 传的是同一个数（都是
             view.handoffs.length），同一句话里的两半永远相等，纯属重复的底栏装饰。 */}
         <span className="foot-meta">{t("collab.footer.tracks", { tracks: view.handoffs.length })}</span>
