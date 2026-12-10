@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../I18nProvider";
 import type { CollabHealth } from "@/hooks/useCollabHealth";
+import { PLAN_RELATIVE } from "@/lib/collab/health-sources";
 import { formatAge } from "@/lib/collab/format-age";
 
 /**
@@ -23,6 +24,20 @@ function heartbeatText(health: CollabHealth | null): string {
   if (!health.guardEnabled) return "监督心跳：已关闭（PIFORGE_TURNEND_GUARD=0）";
   if (health.heartbeatAgeMs === null) return "监督心跳：没有心跳文件（loop 没跑过）";
   return "监督心跳：" + formatAge(health.heartbeatAgeMs);
+}
+
+/**
+ * loop 计划那一行。
+ *
+ * 「没有计划」是**能力未启用**，不是故障 —— 它原来挂在顶栏药丸里，于是每个新工作区都在报
+ * 「缺源」。现在它归这里：能力面回答的正是「这个项目现在能做什么」。
+ * 三态分开说，因为坏掉的计划会在 loop 里当场失败，而面板当时看起来一切正常。
+ */
+function planText(health: CollabHealth | null): string {
+  if (!health) return "loop 计划：未知（本机 Host 没回应）";
+  if (health.issues.includes(PLAN_RELATIVE)) return "loop 计划：读不出来（自动跑整个项目会被拒）";
+  if (health.idle.includes(PLAN_RELATIVE)) return "loop 计划：没有（自动跑整个项目用不了，手动派活不受影响）";
+  return "loop 计划：就绪";
 }
 
 interface McpRow {
@@ -232,6 +247,7 @@ export function CapabilityPanel({
             收尾守卫（带活停手时自动续一轮）
           </label>
           <p className="mt-0.5 text-[11px] leading-4 text-ink-muted">{heartbeatText(health)}</p>
+          <p className="mt-0.5 text-[11px] leading-4 text-ink-muted">{planText(health)}</p>
           {guardError && (
             <p role="alert" className="mt-0.5 text-[11px] leading-4 text-danger">
               {guardError}

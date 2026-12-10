@@ -21,7 +21,8 @@ function health(over: Partial<Parameters<typeof buildSessionHealth>[0]> = {}) {
     now: NOW,
     lock: { pid: 100, at: NOW - 1000 },
     holderAlive: true,
-    absent: [],
+    issues: [],
+    idle: [],
     heartbeatAt: NOW - 12_000,
     guardEnabled: true,
     crew: {},
@@ -76,12 +77,55 @@ test("状态行文件缺失 = 没有状态行，不是「都在闲」", () => {
   assert.deepEqual(readCrewStates(cwd, NOW), {});
 });
 
-test("collectSessionHealth 把缺的源列出来（缺计划 / 缺心跳）", () => {
+/* 这一条是那次误报的回归：project.json 与心跳文件都是运行期产物，新工作区必然没有，
+   把它们记成「缺源」等于每次开新项目都亮一盏永远关不掉的灯。 */
+test("全新工作区不报异常：没开过 loop 只是能力没启用（idle）", () => {
   const cwd = mkdtempSync(join(tmpdir(), "pi-health-"));
   const collected = collectSessionHealth({ cwd, pid: 100, now: NOW, env: {} });
-  assert.deepEqual(collected.absent, [".pi/project.json", ".pi/supervision/last-beat"]);
+  assert.deepEqual(collected.issues, []);
+  assert.deepEqual(collected.idle, [".pi/project.json", ".pi/supervision/last-beat"]);
   assert.equal(collected.readOnly, false);
   assert.equal(collected.heartbeatAgeMs, null);
+});
+
+function workspace(files: Record<string, string>): string {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-health-"));
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(join(cwd, ...rel.split("/").slice(0, -1)), { recursive: true });
+    writeFileSync(join(cwd, ...rel.split("/")), body, "utf8");
+  }
+  return cwd;
+}
+
+test("写了一半的 project.json 才算异常：它会让自动跑整个项目当场失败", () => {
+  const cwd = workspace({ ".pi/project.json": '{ "tasks": [' });
+  const collected = collectSessionHealth({ cwd, pid: 100, now: NOW, env: {} });
+  assert.deepEqual(collected.issues, [".pi/project.json"]);
+  assert.deepEqual(collected.idle, [".pi/supervision/last-beat"]);
+});
+
+test("有计划但心跳过期 = 监督停了", () => {
+  const cwd = workspace({
+    ".pi/project.json": "{}",
+    ".pi/supervision/last-beat": String(NOW - 30 * 60_000),
+  });
+  const collected = collectSessionHealth({ cwd, pid: 100, now: NOW, env: {} });
+  assert.deepEqual(collected.issues, [".pi/supervision/last-beat"]);
+});
+
+test("心跳文件读不出时间 = 异常，不是「没跑过」", () => {
+  const cwd = workspace({ ".pi/supervision/last-beat": "not-a-timestamp" });
+  const collected = collectSessionHealth({ cwd, pid: 100, now: NOW, env: {} });
+  assert.deepEqual(collected.issues, [".pi/supervision/last-beat"]);
+});
+
+test("守卫关掉时心跳过期不算异常：那时本来就不该有心跳", () => {
+  const cwd = workspace({
+    ".pi/project.json": "{}",
+    ".pi/supervision/last-beat": String(NOW - 30 * 60_000),
+  });
+  const collected = collectSessionHealth({ cwd, pid: 100, now: NOW, env: { PIFORGE_TURNEND_GUARD: "0" } });
+  assert.deepEqual(collected.issues, []);
 });
 
 test("collectSessionHealth 读到别人的锁就是只读", () => {

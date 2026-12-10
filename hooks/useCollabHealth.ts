@@ -34,7 +34,10 @@ export interface CollabHealth {
   readOnly: boolean;
   holder: { pid: number; at: number } | null;
   holderAlive: boolean;
-  absent: string[];
+  /** 真异常（该在却没有 / 读不出来 / 已过期）：药丸与说明卡只看这个。 */
+  issues: string[];
+  /** 还没启用的能力（没开过 loop / 还没派过活）：只进能力面板，不亮药丸。 */
+  idle: string[];
   heartbeatAt: number | null;
   heartbeatAgeMs: number | null;
   guardEnabled: boolean;
@@ -123,9 +126,19 @@ export function useCollabHealth(
     };
     void load();
     const timer = setInterval(() => void load(), POLL_MS);
+    /* 回到窗口就重拉一次：20 秒的轮询挡不住「刚派完活、切回来看到的还是旧状态」。
+       loop 与派活都不在本 hook 的事件源里，靠这一个钩子把差距压到 0。 */
+    const onFocus = () => void load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [cwd, tick, sessionId]);
 

@@ -39,9 +39,20 @@ test("说明卡说清挡住了什么：只写「只读」等于没说", () => {
   assert.match(component, /读代码、跑命令/, "同时要说清此刻仍能做什么");
 });
 
-test("缺源用人话说影响，路径只放 title", () => {
-  assert.match(component, /没有 loop 计划/, ".pi/project.json 不该以原始路径出现在正文里");
+test("人话住在真源表里，路径只放 title", () => {
+  const sources = read("../../lib/collab/health-sources.ts");
+  assert.match(sources, /没有 loop 计划/, "文案归 health-sources，不归组件");
+  assert.ok(!/没有 loop 计划/.test(component), "组件里再写一份文案，两处迟早说不同的话");
   assert.match(component, /title=\{path\}/, "完整路径降级到 tooltip");
+});
+
+test("只有真异常才亮药丸：没启用的能力不该占顶栏", () => {
+  assert.match(component, /if \(!health\.readOnly && issues\.length === 0\) return null/);
+  assert.ok(!/health\.idle/.test(component), "idle 只进能力面板，药丸的可见性不该看它");
+});
+
+test("浮层关掉要把焦点还给药丸", () => {
+  assert.match(component, /pillRef\.current\?\.focus\(\)/);
 });
 
 test("浮层能收：点外面与 Esc 都要关", () => {
@@ -49,10 +60,16 @@ test("浮层能收：点外面与 Esc 都要关", () => {
   assert.match(component, /Escape/);
 });
 
-test("样式只用 v2 里真实存在的令牌", () => {
+test("样式只用真实存在的令牌", () => {
   const block = css.slice(css.indexOf("/* ============================ 7. 工作区健康哨"));
   const used = new Set([...block.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]));
-  const declared = new Set([...css.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((m) => m[1]));
+  /* 令牌不全住在 v2 里：--sunken-2 / --paper-2 是 patches 那层定义的（它也参与同一次渲染）。
+     只扫一份会把它当成"没定义"，这条测试于是长期红着 —— 红着的护栏等于没有护栏。 */
+  const patches = read("../../app/collab-patches.css");
+  /* 不能锚行首：patches 那一层把十几个令牌写在同一条规则里（空格分隔，不是每行一个）。 */
+  const declared = new Set(
+    [...(css + patches).matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
+  );
   for (const token of used) {
     assert.ok(declared.has(token), "令牌 " + token + " 在 v2 里没定义，颜色会悄悄退化");
   }

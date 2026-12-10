@@ -14,13 +14,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseStatusLog, reconcileCrewState, type CrewCurrentState } from "./crew-status.ts";
 import { formatAge } from "./format-age.ts";
+import { BEACON_RELATIVE, PLAN_RELATIVE, SESSION_LOCK_RELATIVE } from "./health-sources.ts";
 
-/** 锁文件：相对工作区根。内容一行 pid 加创建时刻。 */
-export const SESSION_LOCK_RELATIVE = join(".pi", "session.lock");
-/** 监督心跳：loop 每个 tick touch 一次。 */
-export const BEACON_RELATIVE = join(".pi", "supervision", "last-beat");
-/** 工作区自己的活计划。缺失意味着「这个仓库还没被 PiForge 接管过」。 */
-export const PLAN_RELATIVE = join(".pi", "project.json");
+/* 路径原样来自 health-sources：采集器、说明卡、能力面板必须认同一份字符串，
+   否则「表里有、采集器不产出」这种死分支会一直存在（.pi/session.lock 就是这样）。 */
+export { BEACON_RELATIVE, PLAN_RELATIVE, SESSION_LOCK_RELATIVE };
+
 /** worker 状态行日志：聚合一份。 */
 export const CREW_LOG_RELATIVE = join(".pi", "crew.status");
 /** worker 状态行日志：每个 worker 一份（文件名 = worker id）。 */
@@ -39,8 +38,15 @@ export interface SessionHealth {
   holder: LockHolder | null;
   /** 持有者还活着吗。崩溃留下的锁不算只读（可以接管）。 */
   holderAlive: boolean;
-  /** 缺失的源，形如 .pi/project.json。横幅第二行原样列出。 */
-  absent: string[];
+  /**
+   * 该在却没有 / 存在但读不出来 / 已经过期 —— 这些才亮顶栏药丸，形如 .pi/supervision/last-beat。
+   *
+   * 判据是「异常」，不是「文件不存在」：缺失的一律先问 health-sources 的 missingLevel，
+   * 只有 issue 档才进来。旧字段名 absent 把这两件事混成一个，于是新工作区永远亮着「缺源」。
+   */
+  issues: string[];
+  /** 还没启用的能力（没开过 loop / 还没派过活）。只进能力面板，永不亮药丸。 */
+  idle: string[];
   heartbeatAt: number | null;
   heartbeatAgeMs: number | null;
   /** 收尾守卫总开关（PIFORGE_TURNEND_GUARD=0 关）。 */
@@ -56,7 +62,8 @@ export interface SessionHealthInput {
   now: number;
   lock: LockHolder | null;
   holderAlive: boolean;
-  absent: string[];
+  issues: string[];
+  idle: string[];
   heartbeatAt: number | null;
   guardEnabled: boolean;
   crew: Record<string, CrewCurrentState>;
@@ -80,7 +87,8 @@ export function buildSessionHealth(input: SessionHealthInput): SessionHealth {
     readOnly,
     holder: lock,
     holderAlive: input.holderAlive,
-    absent: input.absent,
+    issues: input.issues,
+    idle: input.idle,
     heartbeatAt: input.heartbeatAt,
     heartbeatAgeMs: input.heartbeatAt === null ? null : Math.max(0, input.now - input.heartbeatAt),
     guardEnabled: input.guardEnabled,
@@ -192,6 +200,27 @@ export function readCrewStates(cwd: string, now: number): Record<string, CrewCur
   return states;
 }
 
+/**
+ * loop 计划的三态。
+ *
+ * 不能只看 existsSync：一个写了一半的 project.json 会让「自动跑整个项目」在 loop 里当场失败，
+ * 而面板那时还显示一切正常 —— 这正是要报出来的一种真异常。
+ */
+export type PlanState = "ok" | "missing" | "broken";
+
+/** 心跳停多久算「监督已经没了」。loop 每 12 秒 touch 一次，10 分钟足够跨过一整轮派活。 */
+export const BEACON_STALE_MS = 10 * 60_000;
+
+export function readPlanState(cwd: string): PlanState {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(cwd, PLAN_RELATIVE), "utf8"));
+    return parsed && typeof parsed === "object" ? "ok" : "broken";
+  } catch (error) {
+    /* ENOENT = 还没开过 loop，是常态；解析失败 / 读不动才是 broken。 */
+    return (error as { code?: string })?.code === "ENOENT" ? "missing" : "broken";
+  }
+}
+
 /** Host 侧的取数入口：一次读全，装配交给纯函数。 */
 export function collectSessionHealth(input: {
   cwd: string;
@@ -202,19 +231,36 @@ export function collectSessionHealth(input: {
   env?: Record<string, string | undefined>;
 }): SessionHealth {
   const now = input.now ?? Date.now();
+  const env = input.env ?? process.env;
   const lock = readLock(input.cwd);
-  const absent: string[] = [];
-  if (!existsSync(join(input.cwd, PLAN_RELATIVE))) absent.push(".pi/project.json");
-  if (!existsSync(join(input.cwd, BEACON_RELATIVE))) absent.push(".pi/supervision/last-beat");
+
+  /* 两个数组分的是「严重度」，不是「文件名」：idle 是还没启用的能力，issues 是真异常。 */
+  const issues: string[] = [];
+  const idle: string[] = [];
+
+  const plan = readPlanState(input.cwd);
+  if (plan === "missing") idle.push(PLAN_RELATIVE);
+  else if (plan === "broken") issues.push(PLAN_RELATIVE);
+
+  /* 心跳三态：没有文件 = 还没派过活（常态）；读不出时间 = 文件坏了；有但过期 = 监督停了。
+     过期只在「有计划 + 守卫开着」时才算异常：关掉守卫本来就不该有心跳。 */
+  const guardEnabled = guardEnabledOf(env);
+  const heartbeatAt = readBeaconAt(input.cwd);
+  const beatPresent = existsSync(join(input.cwd, BEACON_RELATIVE));
+  if (!beatPresent) idle.push(BEACON_RELATIVE);
+  else if (heartbeatAt === null) issues.push(BEACON_RELATIVE);
+  else if (guardEnabled && plan === "ok" && now - heartbeatAt > BEACON_STALE_MS) issues.push(BEACON_RELATIVE);
+
   return buildSessionHealth({
     pid: input.pid,
     sessionId: input.sessionId ?? null,
     now,
     lock,
     holderAlive: lock ? pidAlive(lock.pid) : false,
-    absent,
-    heartbeatAt: readBeaconAt(input.cwd),
-    guardEnabled: guardEnabledOf(input.env ?? process.env),
+    issues,
+    idle,
+    heartbeatAt,
+    guardEnabled,
     crew: readCrewStates(input.cwd, now),
   });
 }

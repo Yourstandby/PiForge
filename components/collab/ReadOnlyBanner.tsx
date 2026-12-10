@@ -8,15 +8,22 @@
  * 可只读是**常态**：另一个 PiForge 实例开着、或开了两个会话，就会这样。
  * 现在它和「1/1」「工作台」「头像堆叠」同一行，是一个可点开的状态，不是一条警报。
  *
+ * 判据在 2026-12 修过一次，这次修的是更根本的一层：
+ *   1. 药丸只在**真异常**（readOnly 或 issues 非空）时出现。以前「文件不存在」也算缺源，
+ *      而 project.json / 心跳文件都是运行期产物 —— 新工作区 100% 命中，药丸永远亮着，
+ *      恒真的告警等于没有告警，人学会的第一件事就是无视它。
+ *   2. 「还没启用」归 idle，只进能力面板（回答「这个项目能做什么」那里），不占顶栏。
+ *   3. 文案不再写在本文件里：路径与人话的唯一真源是 lib/collab/health-sources。
+ *
  * 颜色跟着严重度走，不跟着「有没有问题」走：
  *   - 锁被别的活进程拿着 → 琥珀（你能做的事变了，但页面没坏）；
- *   - 只是缺 loop 计划 / 心跳文件 → 灰（这两个功能本来就没开，不该喊人）。
- * 说明卡里分三行：是什么 / 你怎么看 / 你能做什么。派生层不读系统时间，now 由外层给。
+ *   - 只是有源坏了 / 过期 → 灰（该报，但不喊人）。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { CollabHealth } from "@/hooks/useCollabHealth";
+import { healthTextOf, isMissingAlarming } from "@/lib/collab/health-sources";
 import { formatAge } from "@/lib/collab/format-age";
 
 /** 置灰按钮的 title：一句话说清原因，和药丸用的是同一个判据。 */
@@ -27,22 +34,16 @@ export function readOnlyReason(health: CollabHealth | null, now: number = 0): st
   return "本会话只读：工作区锁在 pid " + pid + age + " 手里。派活与合并会被 Host 拒绝。";
 }
 
-/** 缺源的人话：技术路径放 tooltip，正文只说「这会影响什么」。 */
-const ABSENT_TEXT: Record<string, string> = {
-  ".pi/project.json": "没有 loop 计划：自动跑整个项目那套用不了，手动派活不受影响。",
-  ".pi/supervision/last-beat": "没有监督心跳：收尾守卫还没跑过（首次派活后才会出现）。",
-  ".pi/session.lock": "没有会话锁文件：说明还没有 Host 接管过这个会话。",
-};
-
-function absentLabel(path: string): string {
-  return ABSENT_TEXT[path] ?? path + " 缺失。";
-}
-
 /** 严重度：红色在这一栏是留给真错误的。 */
 type Tone = "warn" | "muted";
 
 function toneOf(health: CollabHealth): Tone {
   return health.readOnly ? "warn" : "muted";
+}
+
+/** 一条 issue 的人话：缺失档与坏掉档的措辞不同，别用一句「有问题」糊过去。 */
+function issueText(path: string): string {
+  return healthTextOf(path, isMissingAlarming(path) ? "missing" : "broken");
 }
 
 export function ReadOnlyBanner({
@@ -58,15 +59,24 @@ export function ReadOnlyBanner({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  const pillRef = useRef<HTMLButtonElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
-  /* 点外面 / Esc 关掉：说明卡是浮层，不能靠「再点一次药丸」才能收。 */
+  /** 关掉时把焦点还给药丸：卡片是 aria-haspopup 打开的同级浮层，不还就得重 Tab 整条顶栏。 */
+  const close = useCallback(() => {
+    setOpen(false);
+    pillRef.current?.focus();
+  }, []);
+
+  /* 打开即聚焦卡片 + 点外面 / Esc 关掉：说明卡是浮层，不能靠「再点一次药丸」才能收。 */
   useEffect(() => {
     if (!open) return;
+    cardRef.current?.focus();
     const onDown = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") close();
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -74,7 +84,7 @@ export function ReadOnlyBanner({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, close]);
 
   const takeOver = useCallback(async () => {
     if (!onTakeOver || busy) return;
@@ -87,27 +97,29 @@ export function ReadOnlyBanner({
   }, [onTakeOver, busy]);
 
   if (!health) return null;
-  const absent = health.absent ?? [];
-  if (!health.readOnly && absent.length === 0) return null;
+  const issues = health.issues ?? [];
+  /* idle（没开过 loop / 还没派过活）不算状态：它不该让顶栏多出一枚永远可点的入口。 */
+  if (!health.readOnly && issues.length === 0) return null;
 
   const tone = toneOf(health);
   const holder = health.holder;
   const holderText = holder
     ? "工作区锁在 pid " + holder.pid + "（" + formatAge(now - holder.at) + "）手里"
     : "工作区锁在别的进程手里";
-  const label = health.readOnly ? "只读" : "缺源";
-  const summary = health.readOnly ? "工作区被占用" : absent.length + " 个源未就绪";
+  const label = health.readOnly ? "只读" : "异常";
+  const summary = health.readOnly ? "工作区被占用" : issues.length + " 个源异常";
 
   return (
     <span className="health-sentry" ref={rootRef}>
       <button
+        ref={pillRef}
         type="button"
         className="health-pill"
         data-tone={tone}
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={() => setOpen((value) => !value)}
-        title={health.readOnly ? holderText + "：派活与合并会被 Host 拒绝" : absent.map(absentLabel).join("\n")}
+        onClick={() => (open ? close() : setOpen(true))}
+        title={health.readOnly ? holderText + "：派活与合并会被 Host 拒绝" : issues.map(issueText).join("\n")}
       >
         <i aria-hidden="true" />
         <span className="health-pill-label">{label}</span>
@@ -117,10 +129,19 @@ export function ReadOnlyBanner({
       </button>
 
       {open ? (
-        <div className="health-card" data-tone={tone} role="dialog" aria-label="工作区状态">
+        <div
+          className="health-card"
+          data-tone={tone}
+          role="dialog"
+          aria-label="工作区状态"
+          ref={cardRef}
+          tabIndex={-1}
+        >
           <header className="health-card-head">
             <span className="health-card-dot" aria-hidden="true" />
-            <span className="health-card-title">{summary}</span>
+            <span className="health-card-title" aria-live="polite">
+              {summary}
+            </span>
             <span className="health-card-sub">{health.readOnly ? "只读" : "提示"}</span>
           </header>
 
@@ -134,11 +155,11 @@ export function ReadOnlyBanner({
             </p>
           ) : null}
 
-          {absent.length > 0 ? (
+          {issues.length > 0 ? (
             <ul className="health-card-list">
-              {absent.map((path) => (
+              {issues.map((path) => (
                 <li key={path} title={path}>
-                  {absentLabel(path)}
+                  {issueText(path)}
                 </li>
               ))}
             </ul>
@@ -151,7 +172,9 @@ export function ReadOnlyBanner({
               </button>
             ) : null}
             <span className="health-card-hint">
-              {health.readOnly ? "关掉另一个实例，或等它退出" : "需要时再开 loop / 派活"}
+              {health.readOnly
+                ? "关掉另一个实例，或等它退出"
+                : "这些不影响手动派活；自动跑整个项目要等它们恢复"}
             </span>
           </footer>
         </div>
