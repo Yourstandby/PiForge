@@ -52,6 +52,28 @@ test("旧记录：单行 / 未知席位 / 代码块内不回收", () => {
   assert.deepEqual(recoverAssignFromText(fenced), []);
 });
 
+test("assign:seat:<id> 与 assign:<id> 等价：前缀不该决定派活成不成立", () => {
+  /*
+   * 真实事故：面板的派活正文教人写 assign:<coder|ui|qa|ops>，而宿主提示词与历史
+   * 黑板大量写 assign:seat:coder —— 旧正则只认后者之外的那一种，于是这类记录
+   * 谁也匹配不上，界面上看得见「已派给 UI」，实际一个席位都没拉起。
+   */
+  assert.deepEqual(
+    parseSeatAssignment(entry({ text: "查一遍视觉问题", refs: ["assign:seat:ui"] })),
+    { seatId: "ui", text: "查一遍视觉问题" },
+  );
+  assert.deepEqual(
+    parseSeatAssignment(entry({ text: "查一遍视觉问题", refs: ["assign:seat:UI"] })),
+    { seatId: "ui", text: "查一遍视觉问题" },
+  );
+  assert.deepEqual(
+    parseSeatAssignment(entry({ text: "查一遍视觉问题", refs: ["assign:ui"] })),
+    { seatId: "ui", text: "查一遍视觉问题" },
+  );
+  /* 未知席位仍然不派活，前缀不能把不认识的名字放进来。 */
+  assert.equal(parseSeatAssignment(entry({ text: "x", refs: ["assign:seat:designer"] })), null);
+});
+
 test("席位名称大小写不敏感", () => {
   assert.deepEqual(parseSeatAssignment(entry({ text: "发布灰度", refs: ["assign:OPS"] })), {
     seatId: "ops",

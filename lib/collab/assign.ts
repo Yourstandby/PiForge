@@ -82,7 +82,16 @@ export function recoverAssignFromText(text: string): BoardAssignment[] {
 
 export function parseSeatAssignment(entry: BoardEntry): SeatAssignment | null {
   for (const ref of entry.refs ?? []) {
-    const match = /^assign:([a-z]+)$/i.exec(ref.trim());
+    /**
+     * `assign:coder` 与 `assign:seat:coder` 都要认。
+     *
+     * 面板的派活正文里写着「board post 的 refs 写 assign:<coder|ui|qa|ops>」，而
+     * 宿主的提示词、模型自己写的记录、以及历史黑板里大量使用 `assign:seat:coder`
+     * —— 旧正则 `^assign:([a-z]+)$` 只匹配冒号后一段，于是带 seat: 前缀的那条
+     * 谁都匹配不上：面板上看得见「已派给 UI」，实际没有拉起任何席位，人只能看到
+     * 「发了指令但没动静」。两种写法只差一个前缀，没必要让人记哪一个才对。
+     */
+    const match = /^assign:(?:seat:)?([a-z][a-z0-9_-]*)$/i.exec(ref.trim());
     if (!match) continue;
     const seat = findSeat(match[1]!);
     if (seat) return { seatId: seat.id, text: entry.text };
