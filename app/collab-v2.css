@@ -701,7 +701,7 @@
   grid-template-columns: 1fr 1fr; gap: 2px 14px;
   margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
 }
-.pf-collab.pf-collab .gate-cond { padding: 2px 0; gap: 6px; }
+.pf-collab.pf-collab .gate-cond { padding: 2px 0; gap: 5px; }
 /* 通过的条件默认收起（CollabBoard 的 showPassed）：这一行是开关，形状与条件行同构，
    但它是「其余几条都过了」的摘要，不是一条可点的条件，所以用弱色。 */
 .pf-collab.pf-collab .gate-fold {
@@ -929,7 +929,7 @@
 /* 只报不卡：复核 / 审计 / 停滞由 Host 收口，标出来免得人以为七条都要自己动手。 */
 .pf-collab.pf-collab .gate-cond-tag {
   flex: none; padding: 0 4px; border-radius: 3px;
-  font: 400 11px/1.5 Inter, system-ui, sans-serif;
+  font: 400 10px/1.4 Inter, system-ui, sans-serif;
   color: var(--ink-sub); background: var(--sunken);
 }
 /* .board 成了查询容器后，上面那条 @container (max-width:900px) 会把右栏当窄面板
@@ -1534,3 +1534,226 @@
 .pf-collab.pf-collab .seat-fold-go > i { width: 6px; height: 6px; border-radius: 999px; background: var(--st-idle); flex: none; }
 .pf-collab.pf-collab .seat-fold-act { margin-left: auto; color: var(--ink-faint); }
 .pf-collab.pf-collab .seat-fold-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+
+/* ============ Gate 卡重排（336px 右栏）：从「一团」改回可读的层级 ============
+ *
+ * 人报的五个症状都指向同一件事 —— 这块卡没有主次：条件行里标签与「还差什么」
+ * 两个 flex 都是 min-width:0，互相挤成「全部子 Agent…」「等那个席位重跑…」，
+ * 中间还夹着右值 0；卡脚把条件名又念一遍、还和按钮抢同一行；折叠行与失败行
+ * 长得一模一样（分不清哪行可点）；主按钮和卡头小药丸一样大。
+ *
+ * 这一段的规矩：
+ *   结论先行 —— 卡头一行读完「准入检查 · 1 条阻塞」，卡脚只说极短的「还差 N 项」；
+ *   单行可读 —— 失败条件两行：①圆点 + 标签 + 右值（右侧成列、右值永不被挤）
+ *               ②灰色「还差什么」，左缩进与标签对齐；
+ *   有辨识度 —— 失败行左侧 2px 状态条 + tinted 底（color-mix + var，不写死色值）；
+ *   动作唯一 —— 卡脚一行：左对齐的极短状态 + 一颗 --accent 实心 primary 按钮。
+ *
+ * 颜色一律走既有令牌（--accent / --accent-soft / --st-block / --ink* / --sunken /
+ * --border / --r-* / --fs-*），新增规则里不出现十六进制。
+ */
+
+/* ---- 卡头：结论一行读完 ---- */
+.pf-collab.pf-collab .gate-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pf-collab.pf-collab .gate-title {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--fs-ui); font-weight: 600; color: var(--ink); letter-spacing: -0.005em;
+}
+.pf-collab.pf-collab .gate-chip {
+  margin-left: auto; flex: none;
+  height: 18px; padding: 0 7px; border-radius: 999px;
+  font: 500 10px/18px "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-sub); background: var(--sunken);
+}
+.pf-collab.pf-collab .gate-chip[data-state="blocked"] {
+  color: var(--warn-ink, var(--ink-2));
+  background: color-mix(in srgb, var(--st-block) 9%, var(--surface));
+}
+.pf-collab.pf-collab .gate-chip[data-state="open"],
+.pf-collab.pf-collab .gate-chip[data-state="ready"] {
+  color: var(--ok-ink, var(--ink-2));
+  background: color-mix(in srgb, var(--st-done) 10%, var(--surface));
+}
+
+/* ---- 条件区：单列 + 行间距 ---- */
+.pf-collab.pf-collab .gate-conds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---- 折叠行：更轻的一行（无底色、无状态条、整行可点） ---- */
+.pf-collab.pf-collab .gate-fold {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; min-height: 20px;
+  padding: 1px 2px; margin: 0;
+  border: 0; border-radius: var(--r-sm);
+  background: none;
+  text-align: left; cursor: pointer;
+  font: 400 var(--fs-meta)/1.5 Inter, system-ui, sans-serif; color: var(--ink-mut);
+  transition: background .12s ease, color .12s ease;
+}
+.pf-collab.pf-collab .gate-fold:hover { background: var(--sunken); color: var(--ink-2); }
+.pf-collab.pf-collab .gate-fold:hover .gate-fold-label { text-decoration: none; }
+.pf-collab.pf-collab .gate-fold:focus-visible {
+  outline: 2px solid var(--accent-focus, var(--accent));
+  outline-offset: 1px; border-radius: var(--r-sm);
+}
+.pf-collab.pf-collab .gate-fold-label {
+  min-width: 0; flex: 1 1 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 「展开 / 收起」收成箭头：aria-expanded 已经把状态说给读屏器，视觉上只要一个方向。 */
+.pf-collab.pf-collab .gate-fold-go {
+  margin-left: auto; flex: none;
+  font: 400 10px/1 "JetBrains Mono", monospace; color: var(--ink-faint);
+}
+.pf-collab.pf-collab .gate-fold .gate-cond-dot { background: var(--st-done); }
+
+/* ---- 失败行：两行结构 + 左侧 2px 状态条 ---- */
+.pf-collab.pf-collab .gate-cond {
+  display: flex; flex-direction: column; align-items: stretch;
+  gap: 1px;
+  width: 100%; min-width: 0;
+  /* 左内边距 0，缩进全部由状态条与 grid 列给：两行共用同一根「标签列」起点。 */
+  padding: 4px 6px 5px 7px;
+  border: 0; border-left: 2px solid var(--border-2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: transparent;
+  text-align: left; cursor: default;
+  font: inherit; color: inherit;
+}
+.pf-collab.pf-collab .gate-cond[data-state="fail"] {
+  border-left-color: color-mix(in srgb, var(--st-block) 55%, var(--border-2));
+  background: color-mix(in srgb, var(--st-block) 5%, var(--surface));
+}
+/* 指得到具体的人才能点：可点的行才有悬停反馈，且用品牌色说「这行能带走你」。 */
+.pf-collab.pf-collab .gate-cond:not(:disabled) { cursor: pointer; }
+.pf-collab.pf-collab .gate-cond:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border-left-color: var(--accent);
+}
+.pf-collab.pf-collab .gate-cond:focus-visible {
+  outline: 2px solid var(--accent-focus, var(--accent));
+  outline-offset: 0;
+}
+.pf-collab.pf-collab .gate-cond:disabled { opacity: 1; }
+.pf-collab.pf-collab .gate-cond[data-state="ok"] { border-left-color: transparent; }
+
+/* 第一行：圆点(6) + 标签 + 右值。两行共用这条 grid —— 第二行从标签列起，天然对齐。 */
+.pf-collab.pf-collab .gate-cond-main {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 6px;
+  min-width: 0;
+}
+.pf-collab.pf-collab .gate-cond-dot {
+  width: 6px; height: 6px; border-radius: 999px; flex: none;
+  background: var(--ink-faint);
+  align-self: center;
+}
+.pf-collab.pf-collab .gate-cond[data-state="fail"] .gate-cond-dot {
+  background: var(--st-block);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-block) 16%, transparent);
+}
+.pf-collab.pf-collab .gate-cond[data-state="ok"] .gate-cond-dot { background: var(--st-done); }
+.pf-collab.pf-collab .gate-cond-label {
+  min-width: 0;
+  font-size: var(--fs-meta); line-height: 1.5; font-weight: 500; color: var(--ink-2);
+  /* 单列下空间够：句子完整出现，不省略。 */
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.pf-collab.pf-collab .gate-cond[data-state="fail"] .gate-cond-label { color: var(--ink); }
+/* 右值：靠右成竖列、等宽数字，永不被标签或标签页挤掉。 */
+.pf-collab.pf-collab .gate-cond-val {
+  margin-left: 0; justify-self: end;
+  white-space: nowrap; text-align: right;
+  font: 500 var(--fs-meta)/1.5 "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .gate-cond[data-state="fail"] .gate-cond-val {
+  color: color-mix(in srgb, var(--st-block) 72%, var(--ink));
+}
+/* 「只报不卡」从第一行挪到第二行（跟着「还差什么」一起读），不再和右值抢宽度。 */
+.pf-collab.pf-collab .gate-cond-tag {
+  flex: none; align-self: baseline;
+  padding: 0 4px; border-radius: 3px;
+  font: 400 10px/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-sub); background: var(--sunken);
+  white-space: nowrap;
+}
+
+/* 第二行：灰色「还差什么」。左缩进 12px = 圆点 6px + 列间距 6px，与标签左缘对齐。 */
+.pf-collab.pf-collab .gate-cond-next {
+  display: block;
+  min-width: 0;
+  margin-left: 12px;
+  padding-right: 2px;
+  font: 400 var(--fs-meta)/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-sub);
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.pf-collab.pf-collab .gate-cond[data-state="fail"] .gate-cond-next { color: var(--ink-sub); }
+
+/* ---- 卡脚：极短状态（左对齐）+ 一颗 primary 按钮（不贴边） ---- */
+.pf-collab.pf-collab .gate-foot {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.pf-collab.pf-collab .gate-note {
+  min-width: 0; flex: 1 1 auto;
+  font: 400 var(--fs-meta)/1.5 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pf-collab.pf-collab .gate-note[data-state="blocked"] { color: var(--ink-2); }
+.pf-collab.pf-collab .gate-act { margin-left: auto; display: flex; flex: none; }
+
+/* 主按钮：--accent 实心、26px 高、最宽 140px，不吸到卡边。 */
+.pf-collab.pf-collab .gate-go,
+.pf-collab.pf-collab .gate-go:not(.gate-go-primary) {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 26px; min-height: 26px; max-width: 140px;
+  padding: 0 10px;
+  border: 1px solid var(--border-2); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--ink-2);
+  font: 500 var(--fs-meta)/1 Inter, system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.pf-collab.pf-collab .gate-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pf-collab.pf-collab .gate-go:focus-visible {
+  outline: 2px solid var(--accent-focus, var(--accent)); outline-offset: 1px;
+}
+.pf-collab.pf-collab .gate-go:disabled {
+  color: var(--ink-mut); background: var(--sunken); border-color: var(--border); cursor: not-allowed;
+}
+.pf-collab.pf-collab .gate[data-state="blocked"] .gate-go-primary:not(:disabled),
+.pf-collab.pf-collab .gate[data-state="open"] .gate-go-primary:not(:disabled),
+.pf-collab.pf-collab .gate[data-state="ready"] .gate-go-primary:not(:disabled),
+.pf-collab.pf-collab .gate-go[data-tone="start"]:not(:disabled) {
+  border-color: var(--accent); background: var(--accent); color: var(--surface);
+  font-weight: 600;
+}
+.pf-collab.pf-collab .gate[data-state="blocked"] .gate-go-primary:not(:disabled):hover,
+.pf-collab.pf-collab .gate[data-state="open"] .gate-go-primary:not(:disabled):hover,
+.pf-collab.pf-collab .gate[data-state="ready"] .gate-go-primary:not(:disabled):hover,
+.pf-collab.pf-collab .gate-go[data-tone="start"]:not(:disabled):hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 84%, var(--ink));
+  color: var(--surface);
+}
+/* 卡片内边距略收，给两行条件腾出行距（336px 下这一栏每 px 都算数）。 */
+.pf-collab.pf-collab .gate { padding: 9px 10px 10px; }
+
+/* 宽容器（≥520px）才回到两列 —— 阈值与原先一致，窄栏恒为单列。 */
+@container (min-width: 520px) {
+  .pf-collab.pf-collab .gate-conds { gap: 6px 12px; }
+}

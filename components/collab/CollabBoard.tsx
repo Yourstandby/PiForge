@@ -669,7 +669,9 @@ function GateCard({
                 {t("collab.gate.passedFold", { count: passedConds.length })}
               </span>
               <span className="gate-fold-go" aria-hidden="true">
-                {showPassed ? t("collab.gate.foldCollapse") : t("collab.gate.foldExpand")}
+                {/* 「展开 / 收起」两个词在 336px 右栏里占掉半行，而 aria-expanded 已经
+                    把状态说给读屏器了 —— 视觉上收成一个箭头即可。 */}
+                {showPassed ? "▾" : "▸"}
               </span>
             </button>
           ) : null}
@@ -711,18 +713,22 @@ function GateCard({
                   if (stuck[0]) onPick?.(stuck[0]);
                 }}
               >
-                <i className="gate-cond-dot" aria-hidden="true" />
-                <span className="gate-cond-label">{label}</span>
-                {missing ? <span className="gate-cond-next">{missing}</span> : null}
-                {!condition.pass && !blocking.includes(condition.id) ? (
-                  <span className="gate-cond-tag" title="不算阻塞，计入只报不卡">
-                    只报不卡
+                {/* 两行结构：第一行「圆点 + 标签 + 右值」，第二行是灰色的「还差什么」。
+                    之前三个 flex 挤在同一行、两个 min-width:0 互相省略，读不成句子。 */}
+                <span className="gate-cond-main">
+                  <i className="gate-cond-dot" aria-hidden="true" />
+                  <span className="gate-cond-label">{label}</span>
+                  {!condition.pass && !blocking.includes(condition.id) ? (
+                    <span className="gate-cond-tag" title="不算阻塞，计入只报不卡">
+                      只报不卡
+                    </span>
+                  ) : null}
+                  <span className="gate-cond-val">
+                    <span aria-hidden={total === 0 ? "true" : undefined}>{valueText}</span>
+                    {total === 0 ? <span className="sr-only">本轮没有可统计的项</span> : null}
                   </span>
-                ) : null}
-                <span className="gate-cond-val">
-                  <span aria-hidden={total === 0 ? "true" : undefined}>{valueText}</span>
-                  {total === 0 ? <span className="sr-only">本轮没有可统计的项</span> : null}
                 </span>
+                {missing ? <span className="gate-cond-next">{missing}</span> : null}
               </button>
             );
           })}
