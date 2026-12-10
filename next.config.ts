@@ -62,6 +62,14 @@ export default function config(phase: string): NextConfig {
      * 钉在 projectRoot 后两条路径行为一致；`build-dirs.test.mjs` 有断言防回退。
      */
     turbopack: { root: projectRoot },
+    /**
+     * 同一个 root 也要交给 webpack / tracing：standalone 构建里 Next 会用
+     * `outputFileTracingRoot` 推断"项目根"，不钉时它同样会往上探到父目录，
+     * 于是 Tailwind 的 `@import "tailwindcss"` 从父目录解析失败
+     * （`Can't resolve 'tailwindcss' in 'D:\Pi'`）。两条路径各钉一次才闭环，
+     * 覆盖 Turbopack 与 `next build --webpack` 两种构建。
+     */
+    outputFileTracingRoot: projectRoot,
     serverExternalPackages: ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-mcp"],
     allowedDevOrigins: ["127.0.0.1", "localhost", "192.168.*.*"],
     outputFileTracingIncludes: {
