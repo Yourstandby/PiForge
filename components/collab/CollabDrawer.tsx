@@ -640,7 +640,8 @@ export function CollabDrawer({
           </div>
           {canEditCaps && onAttach && (
             <div className="cap-pool">
-              <p className="cap-group-label">还可以接入</p>
+              {/* 标题带上剩余项数：池子有 8 项，只写「还可以接入」看不出还剩几个没试。 */}
+              <p className="cap-group-label">还可以接入 · {pool.length}</p>
               {pool.length === 0 && <p className="cap-empty">这个项目没有可接入的能力了</p>}
               <div className="cap-chips">
                 {pool.map((decl) => (

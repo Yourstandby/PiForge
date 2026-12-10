@@ -338,9 +338,14 @@ export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
   });
 }
 
-/** 池子里还没被这个 Agent 接入的项（最多 3 个，设计稿的 cap-pool）。 */
+/**
+ * 池子里还没被这个 Agent 接入的项（设计稿的 cap-pool）。
+ *
+ * 不再截 3 个：卡片上「还可以接入」原本只露 3 个，其余能力（github / postgres / sentry）
+ * 要先把已有的撤掉才轮得到 —— 看起来像"这个项目只能这三项"，实际池子有 8 个。
+ * 这是抽屉里的清单，不是首页 KPI，铺开比藏起来有用。顺序仍按 CAP_POOL 声明。 */
 export function capPoolFor(caps: readonly CollabCap[]): CollabCapDecl[] {
-  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id)).slice(0, 3);
+  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id));
 }
 
 export interface CollabStats {
