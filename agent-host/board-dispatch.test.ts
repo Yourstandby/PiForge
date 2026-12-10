@@ -134,9 +134,10 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
   };
   const fromHuman = entry({ seq: 21, text: "登录改完了", refs: ["impl"], author: { id: "human", name: "我", role: "user" } });
   /**
-   * 没开开关：一动不动。
+   * 显式关掉：一动不动。
    *
-   * 这里必须连自动导流一起关（PIFORGE_AUTO_DELEGATE=0）：那条兜底会把"人说了话但没点名"
+   * 自动流转现在默认开（人的工作流是 A 干完交给 B），所以这里必须显式写 0。
+   * 同时连自动导流一起关（PIFORGE_AUTO_DELEGATE=0）：那条兜底会把"人说了话但没点名"
    * 的请求按文件索引分给 Coder/UI —— 它是独立功能，不在这一条的断言范围内。
    * 导流自己的行为由 board-dispatch-derive.test.ts 覆盖。
    */
@@ -146,7 +147,7 @@ test("自动流转：人写的 impl 交接叫醒 QA，席位自己的产出不�
       entry: fromHuman,
       cwd: "/repo",
       spawn,
-      env: { PIFORGE_AUTO_DELEGATE: "0" },
+      env: { PIFORGE_AUTO_DELEGATE: "0", PIFORGE_SEAT_AUTOROUTE: "0" },
     }),
     [],
   );

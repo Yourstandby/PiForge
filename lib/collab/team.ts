@@ -26,26 +26,30 @@ export const TEAM_SEATS: readonly TeamSeat[] = [
     id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec",
     illusId: "deepseek", hue: "#4D6BFE",
     /**
-     * 技能/MCP 一律留空：这些名字原来是手写的（ts-refactor / github / sentry…），
-     * 面板照它渲染“可以接入”，但机器上多半没装 —— 模型那边既没有那个 skill 也没有
-     * 那个 MCP server。现在由人从真清单（/api/collab/installed-caps）里挑。
+     * 席位是**员工的配置**，不是「建议能力」：人是照着一张工卡配的（各席位固定哪几样），
+     * 派活时由 seatBriefing 真写进任务书。
+     *
+     * 曾经这里是空的 —— 理由是「机器上多半没装，写了等于骗人」。但空数组同样骗人：
+     * 面板照样渲染「可以接入」，任务书里却写着 skill 无 / MCP 无，席位上工只会说
+     * 「我没有那个工具」。真实的可用性由 /api/collab/installed-caps 报，缺的那几样在
+     * 面板上标成不可用即可 —— 配置归配置，装没装是另一件事，不能混成一个空数组。
      */
-    skills: [], mcp: [],
+    skills: ["ts-refactor", "git-flow"], mcp: ["filesystem"],
   },
   {
     id: "ui", name: "UI", role: "界面 · 视觉", task: "等待分配任务", inbound: "brief",
     illusId: "gemini", hue: "#4285F4",
-    skills: [], mcp: [],
+    skills: ["playwright", "ts-refactor"], mcp: ["filesystem"],
   },
   {
     id: "qa", name: "QA", role: "回归 · 闸门", task: "等待分配任务", inbound: "impl",
     illusId: "glm", hue: "#0F62FE",
-    skills: [], mcp: [],
+    skills: ["playwright"], mcp: ["github", "sentry"],
   },
   {
     id: "ops", name: "Ops", role: "发布 · 运维", task: "等待分配任务", inbound: "gate",
     illusId: "grok", hue: "#111827",
-    skills: [], mcp: [],
+    skills: ["git-flow"], mcp: ["github", "postgres"],
   },
 ];
 

@@ -58,8 +58,20 @@ export interface SeatFlowInput {
   env?: Record<string, string | undefined>;
 }
 
+/**
+ * 自动流转默认**开**（人确认过的工作流：A 干完自动交给 B）。
+ *
+ * 曾经默认关，理由是「自动派活真烧 token、真改文件，不能替用户做决定」。这条顾虑
+ * 仍然成立，但它挡的不是默认值而是**无法收口**：现在每一跳都受三道上限约束
+ * （只认派活方作者、同一条链最多 MAX_FLOW_HOPS 跳、同时出现两个交接标签一律不猜），
+ * 而且每一跳都写进黑板可查。默认关的代价是——四个席位永远等人点名，所谓
+ * 「默认工作流」实际从没跑起来过。
+ *
+ * 想关掉仍然可以：PIFORGE_SEAT_AUTOROUTE=0 / false / off。
+ */
 export function seatAutorouteEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.PIFORGE_SEAT_AUTOROUTE === "1" || env.PIFORGE_SEAT_AUTOROUTE === "true";
+  const raw = (env.PIFORGE_SEAT_AUTOROUTE ?? "").trim().toLowerCase();
+  return !(raw === "0" || raw === "false" || raw === "off");
 }
 
 /**
