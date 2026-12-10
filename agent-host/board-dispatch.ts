@@ -754,6 +754,37 @@ export async function dispatchSeatAgents(input: BoardDispatchInput): Promise<str
     }
   }
 
+  /**
+   * 把这次派活的改动范围钉在黑板
+   *
+   * 为什么必须写进去：QA 的验收口径是「git show 拿到的文件 vs 声明范围」，而声明
+   * 原本只活在派活那条记录的正文里（人写的「改动范围：」一行）—— 推导演出来的
+   * 范围（derive 档）根本没有正文可读，QA 于是永远查不到边界，只能凭感觉。
+   *
+   * 这条记录带 `scope:<文件列表>`，是**机器写的事实**，与正文散文分开：
+   *  - auditCommittedDelivery 的 declared 直接读它；
+   *  - 它不参与派活判定（planSeatDispatch 只认 assign / @席位），不会凭空多派一单。
+   * 每个入口只写一次（靠 refs 里的 seq 判重：同一条派活重复投递不重复写）。
+   */
+  if (scope.files.length > 0) {
+    try {
+      const board = getCollabBoard(getAgentDir(), input.sessionId);
+      const marker = "scope:" + input.entry.seq;
+      const already = board.read({ limit: 40 }).entries.some((row) => (row.refs ?? []).includes(marker));
+      if (!already) {
+        board.post({
+          author: { id: "agent:" + input.sessionId, name: "主 Agent", role: "parent" },
+          kind: "note",
+          text: "改动范围：" + scope.files.join(" "),
+          summary: "改动范围 " + scope.files.length + " 个文件",
+          refs: [marker, ...scope.files.map((file) => "file:" + file)],
+        });
+      }
+    } catch {
+      /* 范围写不进黑板不该挡住派活本身：这时 QA 退回只判证据，不判越界。 */
+    }
+  }
+
   const started: string[] = [];
   for (const target of targets) {
     const key = input.entry.seq + ":" + target.seat;
