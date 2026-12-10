@@ -8,7 +8,8 @@
  * 唯一能保证两件事的地方：
  *   1. 打包锁 —— 两个 electron-builder 同时往 `release/` 写会把 `app.asar` 写坏
  *      （长度全对、内容错位、双击没反应），见 scripts/lib/pack-lock.mjs；
- *   2. 先清掉上次的 unpacked 目录，半成品 asar 不会被下一次 `--dir` 复用。
+ *   2. 先清掉上次的 unpacked 目录，半成品 asar 不会被下一次 `--dir` 复用；
+ *      目录被正在运行的 PiForge 占用时改名绕开，不让打包死在一个 EPERM 上。
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -20,7 +21,21 @@ import { acquirePackLock, cleanUnpackedOutputs } from "./lib/pack-lock.mjs";
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(projectRoot, "node_modules", "electron-builder", "out", "cli", "cli.js");
 const patch = join(projectRoot, "scripts", "patch-nsis-job-object.cjs");
-const releaseDir = join(projectRoot, "release");
+/**
+ * 输出目录可由 `PIFORGE_PACK_OUTPUT` 覆盖（相对项目根）。
+ *
+ * 存在的唯一理由：`release/win-unpacked` 被**正在运行的旧版 PiForge.exe** 映射着时
+ * Windows 不允许删除，cleanUnpackedOutputs 会改名绕开，但改名同样 EBUSY（exe 与 dll
+ * 在被映射的目录里连重命名都做不了）。此时人既想验证新包、又不想关掉正开着的应用，
+ * 就换一个目录出包 —— 这比「先关应用」轻，也比「直接改 release/」安全（不碰旧包）。
+ *
+ * 只换输出目录，不动打包锁的语义：锁跟着输出目录走，两个不同目录并行打包互不阻塞
+ * （它们写的是两棵不相交的树）。
+ */
+const releaseDir = resolve(projectRoot, process.env.PIFORGE_PACK_OUTPUT ?? "release");
+const outputOverride = process.env.PIFORGE_PACK_OUTPUT
+  ? ["--config.directories.output=" + releaseDir]
+  : [];
 if (!existsSync(cli)) {
   console.error(`electron-builder CLI not found: ${cli}`);
   process.exit(1);
@@ -46,7 +61,15 @@ for (const signal of ["exit", "SIGINT", "SIGTERM"]) process.once(signal, release
 
 try {
   cleanUnpackedOutputs(releaseDir, { log: console.log });
-  const result = spawnSync(process.execPath, [cli, "--publish", "never", ...process.argv.slice(2)], {
+} catch (error) {
+  // 目录被占用（多半是上一次打包出来的 PiForge.exe 还开着）：给出可操作提示，不甩栈。
+  console.error(error instanceof Error ? error.message : String(error));
+  releaseLock();
+  process.exit(1);
+}
+
+try {
+  const result = spawnSync(process.execPath, [cli, "--publish", "never", ...outputOverride, ...process.argv.slice(2)], {
     cwd: projectRoot,
     stdio: "inherit",
     env: { ...childEnv, NODE_OPTIONS: nodeOptions },
