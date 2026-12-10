@@ -216,7 +216,14 @@
 .pf-collab.pf-collab .msg + .msg { margin-top: 0; }
 .pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 3px; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-head { visibility: hidden; }
-.pf-collab.pf-collab .msg[data-target="true"] {
+/* 「这条被选中 / 刚从看板跳过来」不画左侧竖线。
+ *
+ * 人的要求：agent 消息前头不要有线。两处都在这个位置上画过线 ——
+ * data-target（看板里选中某席位，他所有消息都亮）与 data-triage-focus（点看板行跳过来那 1.6s，
+ * 见 collab-patches.css 的 inset 2px）。竖线在这界面里已经专指「还在说话的引导线」，
+ * 同一位置再来一条就分不清是「在跑」还是「选中了」。改法：只留浅底，两条选择器一次压掉。 */
+.pf-collab.pf-collab .msg[data-target="true"],
+.pf-collab.pf-collab .msg[data-triage-focus="true"] {
   background: var(--accent-soft);
   box-shadow: -10px 0 0 var(--accent-soft), 10px 0 0 var(--accent-soft);
 }
@@ -776,3 +783,131 @@
   .pf-collab.pf-collab .composer-box,
   .pf-collab.pf-collab .seg button { transition: none; }
 }
+
+/* ============================ 7. 工作区健康哨（顶栏药丸 + 说明卡） ============================
+ *
+ * 原来是一条全宽红横幅压在顶栏下方：它占掉一行、把对话起点往下推，而且红色在这一栏
+ * 是留给**真正的错误**（派发失败 / 通道断开）的 —— 只读只是「另一个实例开着」，是常态。
+ * 现在收成顶栏里一枚 22px 药丸，和 run-count / 工作台 / 头像堆叠同一行；点开是一张
+ * 说明卡，写清「是什么 / 挡住了哪两个动作 / 你能做什么」。
+ *
+ * 颜色跟严重度走：warn=琥珀（能做的事变了），muted=灰（缺源只是提示）。
+ */
+.pf-collab.pf-collab .health-sentry { position: relative; display: inline-flex; flex: none; }
+
+.pf-collab.pf-collab .health-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 7px;
+  font-size: var(--fs-meta); font-weight: 500; line-height: 1;
+  color: var(--ink-2);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.pf-collab.pf-collab .health-pill:hover { background: var(--surface); border-color: var(--border-2); }
+.pf-collab.pf-collab .health-pill:focus-visible { outline: none; box-shadow: var(--accent-ring); }
+.pf-collab.pf-collab .health-pill i {
+  width: 6px; height: 6px; border-radius: 999px; background: var(--st-idle); flex: none;
+}
+.pf-collab.pf-collab .health-pill[data-tone="warn"] {
+  color: #92400e; background: #fffbeb; border-color: #f3d9a4;
+}
+.pf-collab.pf-collab .health-pill[data-tone="warn"] i {
+  background: #d97706; box-shadow: 0 0 0 3px rgb(217 119 6 / 0.14);
+}
+.pf-collab.pf-collab .health-pill[data-tone="muted"] { color: var(--ink-mut); }
+.pf-collab.pf-collab .health-pill-caret { font-size: 9px; opacity: 0.6; }
+
+/* 说明卡：锚在药丸右缘，向右下展开（药丸在顶栏最右，向左展开会被窗口边切）。 */
+.pf-collab.pf-collab .health-card {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+  width: 320px; max-width: min(320px, 78vw);
+  padding: 12px 13px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lift);
+  text-align: left;
+  animation: pf-health-in 140ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+@keyframes pf-health-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .health-card { animation: none; }
+}
+/* 小三角：把卡片和药丸连起来，浮层才不像凭空漂出来。 */
+.pf-collab.pf-collab .health-card::before {
+  content: ""; position: absolute; top: -5px; right: 14px;
+  width: 8px; height: 8px; transform: rotate(45deg);
+  background: var(--surface);
+  border-left: 1px solid var(--border); border-top: 1px solid var(--border);
+  border-top-left-radius: 2px;
+}
+
+.pf-collab.pf-collab .health-card-head {
+  display: flex; align-items: center; gap: 7px; margin-bottom: 7px;
+}
+.pf-collab.pf-collab .health-card-dot {
+  width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--st-idle);
+}
+.pf-collab.pf-collab .health-card[data-tone="warn"] .health-card-dot {
+  background: #d97706; box-shadow: 0 0 0 3px rgb(217 119 6 / 0.14);
+}
+.pf-collab.pf-collab .health-card-title { font-size: var(--fs-ui); font-weight: 600; color: var(--ink); }
+.pf-collab.pf-collab .health-card-sub {
+  margin-left: auto;
+  font-size: var(--fs-meta); color: var(--ink-sub);
+  padding: 1px 6px; border-radius: 999px; background: var(--sunken);
+}
+
+.pf-collab.pf-collab .health-card-line {
+  margin: 0 0 8px;
+  font-size: var(--fs-ui); line-height: 1.65; color: var(--ink-2);
+}
+.pf-collab.pf-collab .health-card-dim { color: var(--ink-mut); }
+
+.pf-collab.pf-collab .health-card-list {
+  margin: 0 0 8px; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.pf-collab.pf-collab .health-card-list li {
+  position: relative; padding-left: 12px;
+  font-size: var(--fs-meta); line-height: 1.6; color: var(--ink-mut);
+}
+.pf-collab.pf-collab .health-card-list li::before {
+  content: ""; position: absolute; left: 3px; top: 8px;
+  width: 4px; height: 4px; border-radius: 999px; background: var(--border-2);
+}
+
+.pf-collab.pf-collab .health-card-foot {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border);
+}
+.pf-collab.pf-collab .health-card-act {
+  height: 24px; padding: 0 10px; flex: none;
+  font-size: var(--fs-meta); font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid #d9dcfb; border-radius: var(--r-sm);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.pf-collab.pf-collab .health-card-act:hover { background: #e6e9fe; border-color: #c7cbf5; }
+.pf-collab.pf-collab .health-card-act:disabled { opacity: 0.6; cursor: default; }
+.pf-collab.pf-collab .health-card-hint {
+  font-size: var(--fs-meta); color: var(--ink-sub); line-height: 1.5;
+}
+
+/* 深色：琥珀换成暗底可读的一组，别让浅色字面量亮成一块补丁。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .health-pill[data-tone="warn"] {
+  color: #f0c98a; background: #2e2617; border-color: #4a3a1e;
+}
+/* 卡片底色用 --canvas（v2 里有定义）；--paper 只在 patches 的深色段里出现，
+   引用它等于把这块底板交给别层去定义。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .health-card { background: var(--canvas); }
+:root[data-theme="dark"] .pf-collab.pf-collab .health-card::before {
+  background: var(--canvas); border-color: var(--border);
+}
+

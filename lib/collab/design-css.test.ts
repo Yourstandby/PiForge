@@ -238,3 +238,14 @@ test("说话中不画引导线：working 态清掉边框与偏移", () => {
   /* 只清边框会把正文右移 11px：附带的内边距与负外边距必须一起归零。 */
   assert.ok(rule.includes("padding-left: 0") && rule.includes("margin-left: 0"), "引导线附带的内边距/偏移要一起清掉");
 });
+
+/** 消息前头不画 accent 竖线（人的要求）：选中与跳转高亮只留浅底。 */
+test("消息前头不留竖线：选中 / 跳转只用浅底", () => {
+  const v2 = read("app/collab-v2.css");
+  const sel = '.pf-collab.pf-collab .msg[data-triage-focus="true"] {';
+  const at = v2.indexOf(sel);
+  assert.ok(at > 0, "缺少 triage-focus 覆盖：补丁层那条 inset 2px 竖线会重新露出来");
+  const rule = v2.slice(at, v2.indexOf("}", at));
+  assert.ok(!rule.includes("inset"), "不能再有 inset 竖条");
+  assert.ok(rule.includes("box-shadow: -10px 0 0 var(--accent-soft)"), "高亮改成两侧浅底");
+});
