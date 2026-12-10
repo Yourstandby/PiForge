@@ -652,10 +652,28 @@ function SurfaceLive({
      * （卡 quiet 就回答那条提问、卡 reviewed 就叫别的席位复核、其余照原样催一次），
      * 组件这边只挑文案。分流搬出去是因为它错过一次：三种情况发过同一句催办。
      */
-    const draft = gateFixDraft(view);
+    /**
+     * 没通过校验的席位要一起传：只发一句「请补齐」时，人不知道是谁、差什么，
+     * 于是同一句催办被反复发进板子。reason 由 Host 写在 verification 里（见
+     * agent-host/subagent-verification.ts）。
+     */
+    const draft = gateFixDraft({
+      ...view,
+      unverifiedSeats: view.agents
+        .filter((agent) => agent.unverified)
+        .map((agent) => ({ name: agent.name, reason: agent.verificationReason?.trim() || "缺校验证据" })),
+    });
     if (draft.kind === "answer-question") {
       /* 拿不到提问原文时不拼那个空格，免得发出一条只有前缀的空话。 */
       send(t("collab.gate.fixPrefix") + (draft.detail ? " " + draft.detail : ""), "note");
+      return;
+    }
+    if (draft.kind === "ask-verify") {
+      /* 点名席位与原因：这是唯一能让 verify 变绿的动作 —— 让那个席位自己重跑一次。 */
+      send(
+        t("collab.gate.verifyAsk") + " " + draft.detail + "（" + t("collab.gate.verify") + "）",
+        "note",
+      );
       return;
     }
     if (draft.kind === "ask-review") {

@@ -464,6 +464,19 @@ function GateCard({
   const failed = gate.conditions.filter((condition) => !condition.pass).length;
   const blockedBy = gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · ");
   /**
+   * 每个未通过条件「还差什么」的一句话。
+   *
+   * 条件值只有计数（0/4、0），而人能做的动作是有方向的：verify 要那个席位补证据或重跑
+   * 失败的那条命令、deliver 要一条带 commit/verify 的汇报、idle 是等它跑完、quiet 是回
+   * 那条提问。写在行里，人不必先猜哪个条件是「能自己做」的。
+   */
+  const conditionHints: Partial<Record<GateConditionId, string>> = {
+    verify: t("collab.gate.verifyNext"),
+    deliver: t("collab.gate.deliverNext"),
+    idle: t("collab.gate.idleNext"),
+    quiet: t("collab.gate.quietNext"),
+  };
+  /**
    * 放行那一句必须由数据决定，不能写死。
    *
    * 上一版无条件印「已放行 10% 灰度 · Ops 接管」：Gate 刚打开、黑板上一份交付物都
@@ -499,6 +512,14 @@ function GateCard({
           {gate.conditions.map((condition) => {
             /* 没通过、且能指到具体的人 → 这一行可点，点了跳到第一个卡住的人。 */
             const stuck = condition.pass ? [] : (targets[condition.id] ?? []);
+            /**
+             * 「0/4」这种只有数字的行，人不知道下一步做什么。
+             *
+             * verify 尤其如此：条件名写的是「全部子 Agent 通过校验」，而它失败时唯一
+             * 可行动作是「让那个席位补证据 / 重跑失败的那条命令」—— 谁、哪条命令，
+             * 只有点在这一行上跳过去才看得到。把「还差什么」直接印在行里。
+             */
+            const missing = condition.pass ? "" : (conditionHints[condition.id] ?? "");
             const label = t(CONDITION_KEY[condition.id]);
             return (
               <button
@@ -514,6 +535,7 @@ function GateCard({
               >
                 <i className="gate-cond-dot" aria-hidden="true" />
                 <span className="gate-cond-label">{label}</span>
+                {missing ? <span className="gate-cond-next">{missing}</span> : null}
                 <span className="gate-cond-val">{condition.value}</span>
               </button>
             );

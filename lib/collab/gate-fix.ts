@@ -17,6 +17,13 @@ export interface GateFixView {
     blockedBy: readonly GateConditionId[];
   };
   triage: readonly CollabTriageSignal[];
+  /**
+   * 还差证据的席位（name + 原因）。可选：老调用方不传时退回「nudge」。
+   *
+   * 由调用方从 view.agents 里筛 unverified 得来 —— 这里不引 model 的整条派生链，
+   * 只收一个已经算好的列表，规则本身能被单测锁住。
+   */
+  unverifiedSeats?: readonly { name: string; reason: string }[];
 }
 
 /**
@@ -24,12 +31,14 @@ export interface GateFixView {
  * - ask-review：卡在 reviewed —— 叫另一个席位去看，而不是催作者再跑一遍
  * - nudge：其余（deliver 等）—— 原样催一次，key 用来防连点重复派发
  * - wait：只有 idle 在卡 —— 这一条**没有可发的动作**，见 gateFixDraft 里的注释
+ * - ask-verify：卡在 verify —— 点名是哪个席位没通过、差什么证据，让那个席位自己补
  */
 export type GateFixDraft =
   | { kind: "answer-question"; detail: string }
   | { kind: "ask-review"; value: string }
   | { kind: "nudge"; ids: GateConditionId[]; key: string }
-  | { kind: "wait"; ids: GateConditionId[]; key: string };
+  | { kind: "wait"; ids: GateConditionId[]; key: string }
+  | { kind: "ask-verify"; detail: string };
 
 export function gateFixDraft(view: GateFixView): GateFixDraft {
   const first = view.gate.blockedBy[0];
@@ -37,6 +46,20 @@ export function gateFixDraft(view: GateFixView): GateFixDraft {
     const open = view.triage.find((signal) => signal.code === "open-question");
     /* detail 可选：拿不到原文时交空串，别让组件拼出字面量 "undefined"。 */
     if (open) return { kind: "answer-question", detail: open.detail ?? "" };
+  }
+  /**
+   * 卡在 verify：这些人**能自己修**，前提是知道是谁、差什么。
+   *
+   * 以前只会发一句「请补齐」，人不回头看右栏就不知道是哪个席位报了失败、哪条命令；
+   * 于是同一句话被反复发进板子（黑板 #13 的来路）。这里把「席位 + 原因」摆出来，
+   * 让那个席位自己重跑一次校验 —— 这是唯一能真正让这条条件变绿的动作。
+   */
+  if (first === "verify" && (view.unverifiedSeats?.length ?? 0) > 0) {
+    const seats = view.unverifiedSeats!;
+    return {
+      kind: "ask-verify",
+      detail: seats.slice(0, 3).map((seat) => seat.name + "：" + seat.reason).join(" · "),
+    };
   }
   if (first === "reviewed") {
     const pending = view.gate.conditions.find((condition) => condition.id === "reviewed");

@@ -14,6 +14,7 @@ function makeView(
   opts: {
     conditions?: GateFixView["gate"]["conditions"];
     triage?: GateFixView["triage"];
+    unverifiedSeats?: GateFixView["unverifiedSeats"];
   } = {},
 ): GateFixView {
   return {
@@ -22,6 +23,7 @@ function makeView(
       blockedBy,
     },
     triage: opts.triage ?? [],
+    ...(opts.unverifiedSeats ? { unverifiedSeats: opts.unverifiedSeats } : {}),
   };
 }
 
@@ -84,6 +86,35 @@ test("idle 和其它条件一起卡：照常催其它条件（只挡掉「只有
     kind: "nudge",
     ids: ["deliver", "idle"],
     key: "deliver|idle",
+  });
+});
+
+
+test("卡在 verify：点名是哪个席位、差什么，而不是再发一句「请补齐」", () => {
+  /*
+   * 真实来路（黑板 #13）：gate 卡在「全部子 Agent 通过校验」，人点「解除阻塞」只得到
+   * 「gate 还阻塞在这些条件上，请补齐：… 全部子 Agent 通过校验」—— 没说谁、没说差什么，
+   * 人只能去右栏一个个点开，于是同一句话反复发进板子。
+   */
+  const draft = gateFixDraft(
+    makeView(["verify"], {
+      unverifiedSeats: [
+        { name: "Coder", reason: "完成报告包含 2 条测试/构建失败证据" },
+        { name: "QA", reason: "只引用了测试文件或命令，但没有执行结果" },
+      ],
+    }),
+  );
+  assert.deepEqual(draft, {
+    kind: "ask-verify",
+    detail: "Coder：完成报告包含 2 条测试/构建失败证据 · QA：只引用了测试文件或命令，但没有执行结果",
+  });
+});
+
+test("卡在 verify 但拿不到席位原因：退回催办，不编造谁没通过", () => {
+  assert.deepEqual(gateFixDraft(makeView(["verify"])), {
+    kind: "nudge",
+    ids: ["verify"],
+    key: "verify",
   });
 });
 

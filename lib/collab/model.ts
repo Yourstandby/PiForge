@@ -78,6 +78,13 @@ export interface CollabAgent {
    * 它的 unverified 不该算进 gate —— 见 gate 段落的注释。
    */
   verificationRequired?: boolean;
+  /**
+   * 为什么判成未通过（Host 的 reason 原文）。
+   *
+   * 只有 unverified 才有值，且只在 gate 催办里用到：只印「某席位未通过校验」时，
+   * 人还得点进那个席位才知道差什么证据 —— 而现在 gate 那一行本身就该说出下一步。
+   */
+  verificationReason?: string;
   error?: string;
   toolTotal: number;
   toolDone: number;
@@ -1178,6 +1185,7 @@ export function buildView(input: CollabViewInput): CollabView {
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.resident ? { resident: true } : {}),
       ...(view.reclaimed ? { reclaimed: true } : {}),
       ...(view.error ? { error: view.error } : {}),
@@ -1215,6 +1223,7 @@ export function buildView(input: CollabViewInput): CollabView {
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
