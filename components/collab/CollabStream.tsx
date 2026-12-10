@@ -213,6 +213,8 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   }
   const kind = item.boardKind ?? "note";
   const shape = boardItemShape(item);
+  /* 人说的话都穿同一件壳（见 lib/collab/model.ts 的 boardItemShape）：note 已经不会再走到这里，
+     留着它等于两套渲染路径。 */
   if (shape === "note") {
     return (
       <>

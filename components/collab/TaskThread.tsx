@@ -1345,7 +1345,7 @@ export function TaskThread({
                     <span className="msg-role">{t("collab.status.working")}</span>
                   </header>
                   <div className="msg-text is-open">
-                    <p className="msg-para">{item.text}</p>
+                    <MarkdownView text={item.text} collapseAt={Infinity} />
                     <span aria-hidden="true" className="stream-caret">
                       ▍
                     </span>
@@ -1593,7 +1593,7 @@ export function TaskThread({
                 <span className="msg-role">{streamingAction ?? t("collab.status.working")}</span>
               </header>
               <div className="msg-text is-open">
-                <p className="msg-para">{streaming}</p>
+                <MarkdownView text={streaming} collapseAt={Infinity} />
                 <span aria-hidden="true" className="stream-caret">
                   ▍
                 </span>
