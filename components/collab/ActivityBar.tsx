@@ -7,6 +7,7 @@ import { stageOf } from "@/lib/collab/stage";
 import type { TranslationKey } from "@/lib/i18n";
 import type { PlanStrip } from "@/lib/collab/plan-strip";
 import { PLAN_DOTS_MAX } from "@/lib/collab/plan-strip";
+import { formatDuration } from "@/lib/collab/format-duration";
 import { useI18n } from "../I18nProvider";
 
 /** 阶段徽标文案：颜色与措辞都由阶段决定，组件不再各自判断。 */
@@ -38,17 +39,6 @@ const STALL_MS = 90_000;
 
 /** 一行最多摊开几位；再多折成「另有 N 个」。 */
 const MAX_ROWS = 4;
-
-/** 时长给人读的写法：42s / 3m12s / 1h04m。 */
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return total + "s";
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  if (minutes < 60) return minutes + "m" + String(seconds).padStart(2, "0") + "s";
-  const hours = Math.floor(minutes / 60);
-  return hours + "h" + String(minutes % 60).padStart(2, "0") + "m";
-}
 
 export type ActivityAgent = {
   id: string;
@@ -247,7 +237,7 @@ function ProgressBar({
       {progress.phase !== "settled" && (
         /* 时长只给一处：阶段条右侧。它回答「等了多久」，不代表进度百分比。 */
         <span className="activity-elapsed" aria-hidden="true" title={t("collab.progress.waitedHint")}>
-          {formatElapsed(progress.waitedMs)}
+          {formatDuration(progress.waitedMs)}
         </span>
       )}
     </div>
@@ -366,7 +356,7 @@ export function ActivityBar({
         <span className="activity-task">{pendingHandoff.note}</span>
         {queued > 0 && <span className="activity-queued">{t("collab.activity.queued", { count: String(queued) })}</span>}
         <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.handoffHint")}>
-          {formatElapsed(pendingHandoff.waitedMs)}
+          {formatDuration(pendingHandoff.waitedMs)}
         </span>
       </div>
     );
@@ -403,12 +393,12 @@ export function ActivityBar({
               {/* 红标带的是「多久没动静」——只说 stalled 不给秒数，人没法判断该再等等还是该停。 */}
               {stalled && (
                 <span className="activity-flag">
-                  {t("collab.activity.stalled")} · {formatElapsed(agent.quietMs)}
+                  {t("collab.activity.stalled")} · {formatDuration(agent.quietMs)}
                 </span>
               )}
               {/* 每位一个时长：整条只给「最长的一个」时，多席位下那个数字到底是谁的没人知道。 */}
               <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.elapsedHint")}>
-                {formatElapsed(agent.elapsedMs)}
+                {formatDuration(agent.elapsedMs)}
               </span>
               {onStop && (
                 <button
@@ -437,4 +427,4 @@ export function ActivityBar({
   );
 }
 
-export { formatElapsed, STALL_MS };
+export { formatDuration, STALL_MS };

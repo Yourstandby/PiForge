@@ -17,6 +17,7 @@
  *    其余条目由调用方原位渲染。
  */
 import type { BoardRole } from "@contract/domains/board";
+import { formatDuration } from "./format-duration.ts";
 import type { CollabStreamItem } from "./model.ts";
 
 /** 相邻两条过程条目间隔超过它就断成新段（毫秒）。 */
@@ -102,8 +103,8 @@ export function groupAgentTurns(
 export function turnHeadline(turn: AgentTurn): string {
   const parts = ["工具 ×" + turn.toolCount];
   if (turn.failed > 0) parts.push(turn.failed + " 失败");
-  const seconds = turn.durationMs === undefined ? 0 : turn.durationMs / 1000;
-  if (seconds >= 0.1) parts.push(seconds.toFixed(1) + " s");
+  /* 判据不变：不足 0.1s 的抖动不报，免得一行数字比正文还吵。写法归口 formatDuration（自带单位）。 */
+  if (turn.durationMs !== undefined && turn.durationMs >= 100) parts.push(formatDuration(turn.durationMs));
   return parts.join(" · ");
 }
 

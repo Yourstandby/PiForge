@@ -140,6 +140,6 @@ test("turnHeadline 与 turnExpandedByDefault", () => {
   const headline = turnHeadline(mixed[0]);
   assert.ok(headline.startsWith("工具 ×4"), headline);
   assert.ok(headline.includes("2 失败"), headline);
-  assert.ok(headline.includes("1.4 s"), headline);
+  assert.ok(headline.includes("1.4s"), headline);
   assert.equal(turnExpandedByDefault(mixed[0]), true);
 });
