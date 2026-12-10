@@ -1121,12 +1121,39 @@
 
 /* ── 工具行：失败与进行中要看得出来 ──────────────────────────────────────────
    原来成功/失败/进行中都是同一个灰字，一次 bash 失败和一次 bash 成功扫读没有区别。
-   只在左侧留一条 2px 语义竖线 + 对应的字形颜色，行高与字号不动（不制造跳动）。 */
-.pf-collab.pf-collab .tool[data-tone="fail"] { border-left: 2px solid var(--danger-ink); padding-left: 6px; }
+
+   第五轮改成「去掉容器，只留字色」：
+   · 左侧那条 2px 红竖线在 336px 窄栏里就是一个括号形状，人先看见框、才看见
+     「失败」两个字 —— 现在竖线归零，失败只由 .tool-name 的红字承担；
+   · 折叠失败行（.msg-tools-fail）还有 5% 红底 + 内阴影，等于再套一层警告框，一并去掉；
+   · 「N 条」原来是带底色的胶囊（design 给了 padding + 圆角 + 底色），现在拆成纯文本，
+     一句「1 失败 · 152.7s · 点开查看」靠一个极淡的 · 分组。 */
+.pf-collab.pf-collab .tool[data-tone="fail"] {
+  border-left: 0; padding-left: 0;
+  background: none; box-shadow: none;
+}
 .pf-collab.pf-collab .tool[data-tone="fail"] .tool-name { color: var(--danger-ink); }
 .pf-collab.pf-collab .tool[data-tone="fail"] .tool-glyph { color: var(--danger-ink); }
 .pf-collab.pf-collab .tool[data-tone="ok"] .tool-glyph { color: var(--ok-ink); }
 .pf-collab.pf-collab .tool[data-tone="running"] .tool-glyph { color: var(--accent); }
+/* 折叠失败行：只留字色，红底与内阴影归零。 */
+.pf-collab.pf-collab .tool.msg-tools-fail { background: none; box-shadow: none; }
+.pf-collab.pf-collab .tool.msg-tools-fail .tool-name { color: var(--danger-ink); }
+/* 「N 条」胶囊 → 纯文本（基类在 design 里带 padding + 圆角 + 底色，这里全归零）。 */
+.pf-collab.pf-collab .tool .tool-res {
+  margin-left: 0;
+  padding: 0; border: 0; border-radius: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .tool .tool-res[data-ok="false"] { color: var(--danger-ink); }
+/* 一行里的分组只用一个极淡的 ·（装饰，读屏读到空串）。 */
+.pf-collab.pf-collab .tool .tool-name ~ .tool-args::before,
+.pf-collab.pf-collab .tool .tool-name ~ .tool-res::before {
+  content: "· " / "";
+  color: var(--border-2);
+}
 /* 收起来的工具组在跑时，那个小三角也要动：不然"十分钟没出结果"和"跑完了"长得一样。 */
 .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: collab-pulse 1.4s ease-in-out infinite; }
 @keyframes collab-pulse {
@@ -1856,41 +1883,66 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 卡右侧的指标：同一行、同一档字色；只有「当前进度 / 总监位」提到 --ink。
+   原来每一项各自同色同重、彼此等距，读起来像一块仪表盘 —— 眼睛没有落点。
+   分层改由 8px 间距 + 字色承担，数字一律 tabular-nums（跳秒时列宽不抖）。
+   把 .pf-collab 写三遍是为了压住 collab-v2.css（它后加载，同一组选择器同权重）。 */
+.pf-collab.pf-collab.pf-collab .node-meta {
+  gap: 8px;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab.pf-collab .node-pct {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  /* 10.5px 也要过 4.5:1：--ink-mut 在 --surface 上 4.97:1。 */
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab.pf-collab .node-pct[data-wide="true"] {
+  /* 唯一允许用主墨色强调的一项：它代表这一段真的在推进。 */
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* 名字后的说明文字（默认席位 / 舰队 / 召回次数）：不再是灰底角标，
    降为名字旁的一行小字 —— 三种同权重角标等于没有优先级。 */
 
-/* 只留真正需要人动手的那一个角标（待批准由 PendingNode 自己带）。 */
-.pf-collab.pf-collab .node-chip {
+/* 只留真正需要人动手的那一个角标（待批准由 PendingNode 自己带）。
+
+   角标不再是胶囊：一层底色 + 一圈描边，就在 12.5px 的名字旁凭空多出两个盒子，
+   一行里同时出现名字墨色 / 绿底 / 红底三种颜色 —— 三色并列等于没有重点。
+   现在只剩「字色 + 字重」两层，边框和底色归零。
+
+   为什么把 .pf-collab 写三遍：patches 先于 collab-v2.css 加载，v2 的 .node-chip 仍写着
+   17px 高、6px 内边距、--sunken 底、1px 描边。同权重下后加载的 v2 会把这组改动整片
+   盖回去，所以这里靠特异性（0,4,0 > 0,3,0）压住它，而不是用 !important —— 这也是
+   本文件里已有 15 处的写法。不带祖先，是因为回收池的 .arow 里也有同一枚角标。
+
+   10px 小字按「正文 ≥4.5:1」核过一遍：本版令牌里 --ink-sub 在 --surface 上只有
+   3.10:1、在 --bg 上 2.84:1，--ink-faint 4.44:1，都不到 4.5；--ink-mut 是
+   4.97:1 / 4.56:1，所以角标落在 --ink-mut，而不是原计划的 --ink-sub。 */
+.pf-collab.pf-collab.pf-collab .node-chip {
   font: 500 10px/1.3 Inter, system-ui, sans-serif;
+  height: auto; min-height: 0; padding: 0;
+  border: 0; border-radius: 0;
+  background: none;
+  color: var(--ink-mut);
+  white-space: nowrap;
 }
 
-/* 席位身份角标：常驻跑完还在，临时跑完即终态。位置与文案分不出这两类，
-   颜色是最省地方的一层区分（设计稿没有这两个选择器，属于纯新增）。 */
-.pf-collab.pf-collab .node-chip[data-tone="resident"] { color: #1F6B3A; background: #E8F5EC; }
-.pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
-/* 配额已满：与「等人手」的琥珀分开 —— 一个是在排队，一个是排不进去。 */
-.pf-collab.pf-collab .node-chip[data-tone="deny"] { color: #B42318; background: #FDECEA; }
-/*
- * 状态角标不能只靠底色区分（WCAG 1.4.1「不要只用颜色传达信息」）：
- * 常驻 / 临时 / 已召回 / 等人手 / 配额已满 五档目前是浅绿 / 浅灰 / 浅灰 / 琥珀 / 浅红
- * 的胶囊，灰度打印或红绿色弱下前两档几乎同色，而它们决定的动作完全相反
- * （常驻一直占位、临时跑完就退场）。给每档一个前置字形：字形与文字一起读，
- * 不占额外横向空间，也不依赖颜色。
- *
- * 用 CSS content 而不是改 TSX：这几档角标在三个组件里各拼一次，改结构要动三处，
- * 而字形是纯装饰 —— 角标本身就是文本，读屏已经能读到中文。
- *
- * 读屏兼容：CSS ::before 的 content 在 Chromium 中**会**被读出来（"◉ 常驻"），
- * 单靠 content 等于往无障碍树里塞了一个无名符号。所以配套用
- * `content: "◉ " / ""` 的 alternative text 语法（Chromium 支持）：斜杠后面是空串，
- * 屏幕阅读器读到的是空，视觉上仍是字形。不支持该语法的浏览器会退回整串
- * （读到 "◉ / "），比丢失信息好；要完全干净就得上 aria-hidden 的真实 DOM。
- */
-.pf-collab.pf-collab .node-chip[data-tone="resident"]::before { content: "◉ " / ""; }
-.pf-collab.pf-collab .node-chip[data-tone="temp"]::before { content: "○ " / ""; }
-.pf-collab.pf-collab .node-chip[data-tone="recall"]::before { content: "↺ " / ""; }
-.pf-collab.pf-collab .node-chip[data-tone="ask"]::before { content: "◔ " / ""; }
-.pf-collab.pf-collab .node-chip[data-tone="deny"]::before { content: "⛔ " / ""; }
+/* 席位身份角标：常驻跑完还在，临时跑完即终态。这两类在一行里的区别由字重承担
+   （常驻 600 / 临时 400）—— 文案本来就写着「常驻」「临时」，颜色不再是唯一线索。 */
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="resident"] { color: var(--ink-mut); font-weight: 600; }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="temp"] { color: var(--ink-mut); font-weight: 400; }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="recall"] { color: var(--ink-mut); }
+/* 等人手 = 在排队（琥珀），配额已满 = 排不进去（红）：两者动作相反，仍用字色分开。 */
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="ask"] { color: var(--warn-ink); }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="deny"] { color: var(--danger-ink); }
+
+/* 前置字形（◉ ○ ↺ ◔ ⛔）全部删掉：
+   规则里原来的理由是「不能只靠底色区分（WCAG 1.4.1）」，但每档角标本身就是中文
+   （常驻 / 临时 / 已召回 / 等人手 / 配额已满），颜色只是第二层冗余；真正的替代线索
+   现在是字重，而不是一个额外塞进无障碍树的符号 —— 删掉字形反而少一处噪音。 */
 
 /* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
 .pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }
@@ -1998,10 +2050,16 @@
 /* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
 .pf-collab.pf-collab .node-ask { display: flex; }
 
-/* 最近几条工具：一行小芯片，成/败靠底色，不让它抢走名字与状态。 */
+/* 最近几条工具：一行纯文本，成/败只差一个字色，不再各挂一枚小胶囊。 */
 .pf-collab.pf-collab .node-tools { display: flex; flex-wrap: wrap; }
-.pf-collab.pf-collab .node-tool[data-tone="fail"] { color: #B42318; background: #FDECEA; }
-.pf-collab.pf-collab .node-tool[data-tone="ok"] { color: #1F6B3A; background: #E8F5EC; }
+.pf-collab.pf-collab.pf-collab .node-tools { gap: 8px; }
+.pf-collab.pf-collab.pf-collab .node-tool {
+  padding: 0; border: 0; border-radius: 0;
+  background: none;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab.pf-collab .node-tool[data-tone="fail"] { color: var(--danger-ink); background: none; }
+.pf-collab.pf-collab.pf-collab .node-tool[data-tone="ok"] { color: var(--ink-mut); background: none; }
 
 /* ③ 板头：主信息与副信息分两行，各自只有一句话。 */
 .pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; }
@@ -2024,6 +2082,112 @@
 .pf-collab.pf-collab .gate-title { font: 600 12px/1.3 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .gate-cond-label { font: 400 11px/1.4 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .gate-note { font: 400 11px/1.5 Inter, system-ui, sans-serif; }
+
+/* ═══ 准入卡：一张卡只留一个「警告」，容器与装饰色退成排版 ═════════════════
+ *
+ * 原来的问题不是颜色不好看，而是同一件事被说了三遍、包了三层：
+ *   卡头一个浅胶囊（[2 条阻塞]）+ 卡脚一个橙色虚框（把「阻塞于…」整段圈起来）
+ *   + 卡脚再套一枚红字描边按钮 —— 一张 336px 的卡里同时坐着两个「警告」。
+ *
+ * 收法：容器全部归零（去底色、去描边、去阴影），只留字色 / 字重 / 一条 1px 分隔线；
+ * 「警告」只在两处出现：卡头那个红字数字，和失败条件行本身。
+ *
+ * 为什么每组选择器都多带一级祖先（.gate / .gate-head / .gate-foot / .gate-cond）：
+ * patches 先于 collab-v2.css 加载，v2 里同名规则会在同权重下把改动整片盖回去。
+ * 这里靠特异性（多余那一级）取胜，不用 !important —— 留着 !important 会把下一轮
+ * 维护者的路堵死。 */
+
+/* ① 卡：外层只留 1px --border。原来 v2 是橙色虚线框 + 米黄底，看起来像两重警告。 */
+.pf-collab.pf-collab .gate-slot .gate {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: none;
+}
+.pf-collab.pf-collab .gate-slot .gate[data-state="blocked"],
+.pf-collab.pf-collab .gate-slot .gate[data-state="open"],
+.pf-collab.pf-collab .gate-slot .gate[data-state="ready"] {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+/* ② 卡头结论：胶囊 → 一句话。底色与圆角归零，前面只补一个 · 做分隔。 */
+.pf-collab.pf-collab .gate .gate-chip {
+  display: inline-flex; align-items: center;
+  margin-left: auto; flex: none;
+  height: auto; min-height: 0; padding: 0;
+  border: 0; border-radius: 0;
+  background: none;
+  font: 400 10.5px/1.3 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .gate .gate-chip::before {
+  content: "· " / "";
+  color: var(--border-2);
+}
+.pf-collab.pf-collab .gate .gate-chip[data-state="blocked"] { color: var(--danger-ink); background: none; }
+.pf-collab.pf-collab .gate .gate-chip[data-state="open"],
+.pf-collab.pf-collab .gate .gate-chip[data-state="ready"] { color: var(--ok-ink); background: none; }
+
+/* ③ 卡脚：去掉叠在一行上的橙色虚框，只留一条 1px 分隔线。 */
+.pf-collab.pf-collab .gate .gate-foot {
+  border: 0;
+  border-top: 1px solid var(--border);
+  outline: 0;
+  background: none;
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+/* ④ 卡脚文案视觉降权：10.5px、--ink-mut（#fff 上 4.97:1）、最多两行。
+      文案本身不动（里面是「阻塞于 X · Y：N 条未达」），只是不让它比卡头还长。 */
+.pf-collab.pf-collab .gate .gate-foot .gate-note[data-state] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 10.5px/1.45 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ⑤ 卡里唯一的动作：主按钮形态（实心 --accent + 白字 + 26px 高 + ≤96px）。
+      原来是红字描边按钮，和另一处「警告」抢焦点；填充色把它变回「可点的那一颗」。 */
+.pf-collab.pf-collab .gate .gate-foot .gate-act .gate-go:not(:disabled) {
+  height: 26px; min-height: 26px;
+  max-width: 96px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+  font-weight: 600;
+}
+.pf-collab.pf-collab .gate .gate-foot .gate-act .gate-go:not(:disabled):hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 84%, var(--ink));
+  color: var(--surface);
+}
+
+/* ⑥ 条件行：标签占满剩余宽度（允许两行），右值单独一竖列（≥2.5em 右对齐）。
+      原来标签被省略成「全部子 Agent 通…」、右值和说明挤在同一格，两样都读不成句。 */
+.pf-collab.pf-collab .gate .gate-cond .gate-cond-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pf-collab.pf-collab .gate .gate-cond .gate-cond-val {
+  flex: none;
+  min-width: 2.5em;
+  margin-left: auto;
+  justify-self: end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 
 /* 泳道终点：一句话，不要两半相等的数。 */
 .pf-collab.pf-collab .bus-end {
