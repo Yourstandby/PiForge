@@ -35,6 +35,23 @@ export interface SessionUsageRound {
   costUsd: number;
   /** 这一轮里发起的工具调用数（重试重复调出去的照数）。 */
   toolCalls: number;
+  /**
+   * 这一轮里命中缓存的输入 token（按折扣价计价的那部分）。
+   * 老日志（这个字段出现之前算出的 rounds）没有它，前端据 undefined 退回只印总数。
+   */
+  cacheTokens?: number;
+  /** 这一轮里全价的部分：input + cacheWrite + output。 */
+  realTokens?: number;
+}
+
+/** 一条 usage 的账：总数 + 缓存/实际的拆分（拆分只为展示，tokens 仍是权威总数）。 */
+export interface Amount {
+  tokens: number;
+  costUsd: number;
+  /** 命中缓存的输入 token（折扣价）。 */
+  cacheTokens: number;
+  /** 全价的那些：input + cacheWrite + output。 */
+  realTokens: number;
 }
 
 /** 只留最近这么多轮：面板要的是可见的历史，不是整份审计。 */
@@ -68,7 +85,7 @@ const cache = new Map<string, Cache>();
  * 一条 usage → 总数。四项都算钱，不能只取 input；
  * 缺 totalTokens 时自己加（老记录可能没有这个字段）。
  */
-export function tokensOf(usage: unknown): { tokens: number; costUsd: number } | null {
+export function tokensOf(usage: unknown): Amount | null {
   if (!usage || typeof usage !== "object") return null;
   const row = usage as {
     input?: number;
@@ -84,11 +101,14 @@ export function tokensOf(usage: unknown): { tokens: number; costUsd: number } | 
   const cost = typeof row.cost === "number" ? row.cost : row.cost?.total;
   const costUsd = num(cost);
   if (tokens === 0 && costUsd === 0) return null;
-  return { tokens, costUsd };
+  /* 拆账：缓存 = 命中缓存的输入（折扣价）；实际 = 全价那几项。两者相加不改变 tokens 口径。 */
+  const cacheTokens = num(row.cacheRead);
+  const realTokens = num(row.input) + num(row.cacheWrite) + num(row.output);
+  return { tokens, costUsd, cacheTokens, realTokens };
 }
 
 /** 从一行日志里挖出 usage（兼容两种形状：{type:"message",message:{...}} 与裸 assistant 记录）。 */
-export function usageOfRecord(record: unknown): { tokens: number; costUsd: number } | null {
+export function usageOfRecord(record: unknown): Amount | null {
   const typed = record as { type?: string; message?: { role?: string; usage?: unknown }; usage?: unknown };
   if (typed?.type !== "message" && typed?.type !== "assistant") return null;
   const message = typed.message ?? (typed as { message?: unknown }).message;
@@ -161,7 +181,14 @@ export function computeUsage(sessionId: string, lines: readonly string[]): Sessi
     tokens += amount.tokens;
     costUsd += amount.costUsd;
     turns += 1;
-    rounds.push({ at: atOfRecord(record), tokens: amount.tokens, costUsd: amount.costUsd, toolCalls: calls });
+    rounds.push({
+      at: atOfRecord(record),
+      tokens: amount.tokens,
+      costUsd: amount.costUsd,
+      toolCalls: calls,
+      cacheTokens: amount.cacheTokens,
+      realTokens: amount.realTokens,
+    });
   }
   return {
     sessionId,

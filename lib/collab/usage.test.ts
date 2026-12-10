@@ -153,6 +153,28 @@ test("时间窗里没有轮次就返回 null：不造一个全 0 的「≈ 0」"
   assert.equal(meterFromRounds([], 0), null);
 });
 
+test("缓存/实际拆分：逐轮累加，总数不被拆分改变", () => {
+  const rounds = [
+    { at: 100, tokens: 120, costUsd: 0.001, toolCalls: 1, cacheTokens: 100, realTokens: 20 },
+    { at: 200, tokens: 120, costUsd: 0.001, toolCalls: 1, cacheTokens: 100, realTokens: 20 },
+  ];
+  const meter = meterFromRounds(rounds, 0, 300)!;
+  assert.equal(meter.cacheTokens, 200);
+  assert.equal(meter.realTokens, 40);
+  /* 总数还是原来那个：拆分只给展示用，不参与 tokens 累加。 */
+  assert.equal(meter.tokens, 240);
+  /* 拆出来的两段加起来不超总数（这里正好相等：每轮 cache+real = tokens）。 */
+  assert.equal((meter.cacheTokens as number) + (meter.realTokens as number), meter.tokens);
+});
+
+test("缓存/实际拆分：老日志没有这两个字段就不拆（保持 undefined，界面退回只印总数）", () => {
+  const rounds = [{ at: 100, tokens: 40, costUsd: 0.002, toolCalls: 1 }];
+  const meter = meterFromRounds(rounds, 0, 300)!;
+  assert.equal(meter.cacheTokens, undefined);
+  assert.equal(meter.realTokens, undefined);
+  assert.equal(meter.tokens, 40);
+});
+
 test("按轮聚合：工具次数与用量分开计，思考行不算工具调用", () => {
   const stream: CollabStreamItem[] = [
     toolItem("a", 1, 10),

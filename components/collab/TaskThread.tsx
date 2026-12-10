@@ -1395,6 +1395,16 @@ export function TaskThread({
             : null;
           /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
           const meterForThisSegment = segmentMeter;
+          /*
+           * 能否把 tokens 拆成「缓存 / 实际」：两段都得是真数字。
+           * 缺了就整体退回只印总数 —— 只印一半会让人以为剩下那一半不存在。
+           */
+          const hasSplit =
+            !!meterForThisSegment &&
+            typeof meterForThisSegment.cacheTokens === "number" &&
+            Number.isFinite(meterForThisSegment.cacheTokens) &&
+            typeof meterForThisSegment.realTokens === "number" &&
+            Number.isFinite(meterForThisSegment.realTokens);
           /* 这一笔是「本轮」还是「本段」：两者数字口径不同，必须在同一行里标出来。 */
           const meterScope: "turn" | "segment" = turnMeter ? "turn" : "segment";
           const segmentTurnCount = segmentTurns[segmentIndex] ?? 0;
@@ -1457,7 +1467,29 @@ export function TaskThread({
                                 ? t("collab.meter.segment", { count: String(segmentTurnCount) })
                                 : t("collab.meter.segmentPlain")}
                           </span>
-                          <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          {/*
+                           * token 那一格：能拆就拆成「缓存 / 实际」，拆不了（老日志、只有 tokens 的
+                           * 思考行）就还是只印总数 —— 不许出现空段，也不许印 undefined。
+                           * 成本始终只印一个总值，位置不变（拆分只为看清是全价还是折扣）。
+                           */}
+                          {hasSplit ? (
+                            <>
+                              <span
+                                className="mm-part meter-tok"
+                                title="缓存 = 命中缓存的输入（折扣价）；实际 = 全价输入 + 输出"
+                              >
+                                {`缓存 ${formatTokenCount(meterForThisSegment.cacheTokens as number)}`}
+                              </span>
+                              <span
+                                className="mm-part meter-tok"
+                                title="缓存 = 命中缓存的输入（折扣价）；实际 = 全价输入 + 输出"
+                              >
+                                {`实际 ${formatTokenCount(meterForThisSegment.realTokens as number)}`}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          )}
                           <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
                         </>
                       )}
