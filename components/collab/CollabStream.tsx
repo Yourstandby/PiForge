@@ -354,7 +354,19 @@ export function CollabStream({
             {t("collab.emptyStreamHint")}
           </p>
         ) : (
-          groups.map((group, index) => (
+          groups.map((group, index) => {
+            /*
+             * 左栏只画「需要人看一眼」的行。
+             *
+             * 人圈住的两处噪音：① 工具摘要行（折叠成一行 codemode +2 条 14 条 15.9s）；
+             * ② 思考过程卡 —— 展开后又是同一段结论，正文刚说过一遍。
+             * 失败的工具行照画：那是唯一需要人动手的信息；完整流水仍在右栏席位抽屉里。
+             */
+            const quiet = group.items.filter(
+              (item) => !item.thought && (item.kind !== "tool" || item.tone === "fail"),
+            );
+            if (groupActivity(quiet).length === 0) return null;
+            return (
             <article
               key={group.key}
               className="msg"
@@ -409,7 +421,7 @@ export function CollabStream({
                     groupTools 的切分不变，左右两栏仍是同一套规则。
                   */}
                   {/* 连续工具调用收成一行摘要，点开才展开（与右栏同一套切分规则）。 */}
-                  {groupActivity(group.items).map((block) =>
+                  {groupActivity(quiet).map((block) =>
                     block.type === "item" ? (
                       <ItemLine key={block.item.id} item={block.item} cwd={cwd} />
                     ) : block.group.items.length === 1 ? (
@@ -425,7 +437,8 @@ export function CollabStream({
                 </div>
               </div>
             </article>
-          ))
+            );
+          })
         )}
       </div>
     </section>
