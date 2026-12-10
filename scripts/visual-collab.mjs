@@ -107,7 +107,7 @@ const BODY = `<div class="pf-collab">
             <div class="avz"></div>
             <div class="msg-body">
               <header class="msg-head"><span class="msg-name-static">你</span><span class="msg-time">11:39</span></header>
-              <div class="msg-blocks"><p class="msg-text">我要的是视觉上明显的变化，你可以完全重构，而不是陷在我的设计基础上。</p></div>
+              <div class="msg-blocks"><p class="msg-text">【UI 席位 · 复核 + 两个待放行】交付已进 HEAD（commit 9e5c3bc「ui(collab): 流水条目拉出三级层级、工具行分语义色、贴图淡入」，3 文件：app/collab-patches.css +66、CollabStream.tsx ±4、ToolGroup.tsx +7/-3），本轮重跑核验全绿：node --test lib/collab/design-css.test.ts = pass 8 / fail 0；node scripts/audit-collab-css.mjs = </p></div>
             </div>
           </article>
           <article class="msg" data-agent="Director" data-group="lead" data-status="working">
@@ -116,7 +116,7 @@ const BODY = `<div class="pf-collab">
               <header class="msg-head"><span class="msg-name">Director</span><span class="msg-role">主</span><span class="msg-time">11:39</span></header>
               <div class="msg-blocks">
                 <h3>结论：页面看起来像一块浅色底上的信息板</h3>
-                <p class="msg-text">彩色只点缀在几处：问题在于三种信息（谁在干活、聊天流、结论）使用了相同的字号、相同的卡片、相同的边框和圆角。</p>
+                <p class="msg-text">UI 席位交付完成并已核验（commit 9e5c3bc，已进 HEAD，工作树无本席位未提交改动）：1) 流水条目三级层级：.msg-name 提到 --ink 并给 min-height 22px 可点高度、.msg-role 降到 --ink-faint、.msg-text 落 --ink-2，整条 hover 换底色 transition .16s，prefers-reduced-motion 下 msg/msg-name/两张缩略图全 transition:none;animation:none；2) 工具行语义色：CollabStream 的 ItemLine(.tool) 补 data-tone，fail 给左侧 2px solid var(--danger-ink) 竖线+红字，ok/running 只染 .tool-glyph；ToolGroup 折叠时若还有 running 项加 .msg-tools-fold.is-running，三角 1.4s 呼吸，reduced-motion 关闭；3) 贴图：缩略图 .18s 淡入只走 opacity（keyframes collab-thumb-in），暗色单</p>
                 <p class="msg-text">重构方案是把右栏改为以状态为第一层级的垂直泳道，每个席位对应一行状态。</p>
               </div>
             </div>
