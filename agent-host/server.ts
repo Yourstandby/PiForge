@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
-import { superagentCard, superagentOverview, superagentSetPaused } from "./superagent/service.ts";
+import { ensureSuperagentStarted, superagentCard, superagentOverview, superagentSetPaused } from "./superagent/service.ts";
 import {
   HANDSHAKE_TIMEOUT_MS,
   HEARTBEAT_INTERVAL_MS,
@@ -2190,6 +2190,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
       case "superagent.overview": {
         // 只读：把域状态折成卡片模型。没启用就回 { enabled: false }，UI 直接不渲染。
+        // 第一次访问时补一次启动：Host 常常先起来、后才有会话，那会儿派活还没条件。
+        if (!superagentOverview()) void ensureSuperagentStarted(log).catch(() => {});
         const overview = superagentOverview();
         result(state, frame.id, overview ? superagentCard(overview, params) : { enabled: false });
         return;

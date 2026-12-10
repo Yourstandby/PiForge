@@ -32,7 +32,7 @@ test("没开 PIFORGE_SUPERAGENT 就什么都不读", () => {
   });
 });
 
-test("缺提供者：记一行日志、不启动、不抛", async () => {
+test("没显式注册：自动接线后启动；没开环境变量时连日志都没有", async () => {
   const dir = mkdtempSync(join(tmpdir(), "superagent-service-"));
   const lines: string[] = [];
   const runtime = await startSuperagentFromEnv((line) => lines.push(line), dir);
@@ -42,11 +42,15 @@ test("缺提供者：记一行日志、不启动、不抛", async () => {
   const previous = process.env.PIFORGE_SUPERAGENT;
   process.env.PIFORGE_SUPERAGENT = "1";
   process.env.PIFORGE_SUPERAGENT_REPO = "acme/app";
+  process.env.PIFORGE_SUPERAGENT_STATE_DIR = dir;
   try {
+    // 现在会自动接线（spawnSubagent + 活会话）：在测试进程里能装上，所以这里应当启动而不是跳过。
     const second = await startSuperagentFromEnv((line) => lines.push(line), dir);
-    assert.equal(second, undefined);
-    assert.match(lines.at(0) ?? "", /还没注册/);
+    assert.ok(second, "自动接线成功后应当启动");
+    assert.match(lines.at(0) ?? "", /已启动/);
+    await stopSuperagent();
   } finally {
+    delete process.env.PIFORGE_SUPERAGENT_STATE_DIR;
     if (previous === undefined) { delete process.env.PIFORGE_SUPERAGENT; delete process.env.PIFORGE_SUPERAGENT_REPO; }
     else { process.env.PIFORGE_SUPERAGENT = previous; }
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

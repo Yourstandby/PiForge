@@ -14,6 +14,8 @@ import type { SuperagentRuntime } from "./runtime.ts";
 import type { AcceptMode } from "./policy.ts";
 import type { GitHubClient } from "./sources/github/poll.ts";
 import { createSuperagentHost, type SuperagentHostConfig } from "./host.ts";
+import { createSubagentSpawn } from "./adapters/subagent-spawn.ts";
+import { createTextComplete } from "./adapters/subagent-complete.ts";
 
 /** Host 必须提供的两个能力：一次文本补全、一次派活。 */
 export interface SuperagentProviders {
@@ -30,6 +32,57 @@ let pendingLog: ((message: string) => void) | undefined;
 let pendingStateDir: string | undefined;
 /** 正在启动中的那次；并发调用共用它，绝不并行开第二个库。 */
 let starting: Promise<SuperagentRuntime | undefined> | undefined;
+
+/**
+ * 自动接线：Host 没显式注册时，用现成的子 Agent 与活会话自己装一个。
+ *
+ * 为什么能这么干：
+ *   - 派活就是 `spawnSubagent`，`parentSessionId` 从 RPC 会话注册表里取（优先第一个活会话）；
+ *   - 研判的"一次文本补全"也用同一次短会话，不必另接模型通道。
+ * 显式注册优先：一旦有人调了 registerSuperagentProviders，这里就再不插手。
+ */
+async function autoWire(): Promise<boolean> {
+  if (providers) return true;
+  try {
+    const [{ spawnSubagent }, { listRpcSessions }] = await Promise.all([
+      import("../subagents.ts"),
+      import("../rpc-manager.ts"),
+    ]);
+    const sessionId = () => listRpcSessions()[0]?.sessionId;
+    providers = {
+      spawnSubagent: createSubagentSpawn({
+        sessionId,
+        spawnSubagent: (input) => spawnSubagent(input as Parameters<typeof spawnSubagent>[0]),
+      }),
+      complete: createTextComplete({
+        run: async ({ prompt }) => {
+          const parentSessionId = sessionId();
+          if (!parentSessionId) throw new Error("没有可用会话，研判无法进行");
+          const result = await spawnSubagent({
+            name: "superagent-assess",
+            task: prompt,
+            cwd: process.cwd(),
+            parentSessionId,
+          } as Parameters<typeof spawnSubagent>[0]);
+          return result.text;
+        },
+      }),
+    };
+    return true;
+  } catch (error) {
+    pendingLog?.(`[superagent] 自动接线失败: ${String(error)}`);
+    return false;
+  }
+}
+
+/** 先试用自动接线，再决定是否启动。RPC 入口也会调它：有会话了才真正跑起来。 */
+export async function ensureSuperagentStarted(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
+  if (running) return running;
+  if (!superagentConfigFromEnv(process.env, defaultStateDir)) return undefined;
+  await autoWire();
+  if (!providers) return undefined;
+  return startSuperagentFromEnv(log, defaultStateDir);
+}
 
 /** Host 启动完后注册一次；重复注册以最后一次为准（热重载/换模型时用）。 */
 export function registerSuperagentProviders(next: SuperagentProviders): void {
@@ -118,11 +171,15 @@ async function startOnce(log: (message: string) => void, defaultStateDir?: strin
   const config = superagentConfigFromEnv(process.env, defaultStateDir);
   if (!config) return undefined;
   if (!providers) {
-    log("[superagent] 已启用但 Host 还没注册 complete/spawnSubagent，跳过启动");
-    return undefined;
+    const wired = await autoWire();
+    if (!wired || !providers) {
+      log("[superagent] 已启用但拿不到 complete/spawnSubagent，跳过启动");
+      return undefined;
+    }
   }
+  const resolved = providers;
   try {
-    const runtime = await startSuperagent({ ...config, log }, providers);
+    const runtime = await startSuperagent({ ...config, log }, resolved);
     log(`[superagent] 已启动 repo=${config.repo} mode=${config.acceptMode} state=${config.stateDir}`);
     return runtime;
   } catch (error) {

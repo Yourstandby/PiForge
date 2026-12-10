@@ -44,7 +44,26 @@ const runtime = new SuperagentRuntime({
 await runtime.start();   // 恢复中断的 Assignment + 起 pass（每 2s）
 ```
 
-## Host 侧接线（真跑只差这一段）
+## 零接线模式（默认）
+
+只设环境变量就够，Host 自己接线：
+
+```bash
+PIFORGE_SUPERAGENT=1 \
+PIFORGE_SUPERAGENT_REPO=acme/app \
+PIFORGE_SUPERAGENT_TOKEN=ghp_xxx \
+PIFORGE_SUPERAGENT_AGENT_LOGINS=pi-forge-bot \
+PIFORGE_SUPERAGENT_ALLOWED=alice,bob \
+PIFORGE_SUPERAGENT_RULES=bug \
+PIFORGE_SUPERAGENT_MODE=observe \
+PIFORGE_SUPERAGENT_STATE_DIR=~/.piforge/superagent
+```
+
+它怎么接的：派活 = `spawnSubagent`，`parentSessionId` 取「第一个活会话」；研判 = 同一个短会话拿文本。
+第一次打开协作页（卡片发起 RPC）时会补一次启动——因为 Host 先起来、会话后才到。
+要自己接管就调 `registerSuperagentProviders`，显式注册永远优先。
+
+## 手动接线（需要更多控制时）
 
 ```ts
 import { registerSuperagentProviders, createSubagentSpawn, createTextComplete } from "./agent-host/superagent/index.ts";
@@ -64,6 +83,16 @@ registerSuperagentProviders({
 要点：`sessionId` 是惰性的（会话随客户端连接来，没有就用不了父会话），
 没有父会话时 `createSubagentSpawn` 会**明确失败**而不是拿假 id 去派活。
 注册可以晚于 `startSuperagentFromEnv`：后到会补一次启动。
+
+## 真跑清单（第一周只看不接）
+
+1. 配好上面 8 个环境变量，`MODE=observe`；
+2. 打开协作页 → 板头下方出现「驻场」卡片；
+3. 在仓库里发一条 `@pi-forge-bot 帮我修 X`；10 秒内卡片「它会接什么」应出现一条候选；
+4. 连续一周，每天看一眼：候选是否合理、有没有该接没接的；
+5. 一致率 ≥85% 再切 `MODE=auto`，并在同一张卡上点「暂停」可以随时停。
+
+出问题看这三处：卡片「卡住」段 → `runtime.health()` → `superagent.sqlite` 的 `effect` 表。
 
 ## 上线节奏（别跳）
 
