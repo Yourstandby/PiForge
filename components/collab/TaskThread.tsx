@@ -60,6 +60,7 @@ import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
 import { meterByTurn, meterForItems, meterFromRounds, type SegmentMeter, type UsageRound } from "@/lib/collab/usage";
 import { agentsFeed } from "@/lib/collab/live-store";
 import { formatTokenCount } from "@/lib/token-format";
+import { estimateImageTokens } from "@/lib/image-attachment";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
@@ -142,6 +143,17 @@ function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
  * 各有一条自己的渲染分支，附件若只挂在某一个分支里，其余分支就整组吞掉图片
  * （左栏流水踩过同一个坑，右栏这里也漏了）。形状分支只管正文，附件条挂在所有分支外面。
  */
+/**
+ * 「显示这么大，实际传进去多少 token」：缩略图是原图裁切，进 prompt 的是
+ * 压缩后那份。尺寸在落盘时随附件记下（BoardAttachment.width/height），
+ * 这里算 Anthropic 口径的视觉 token（≈ 像素/750）给人一个量级。
+ * 老附件没有尺寸就不显示 —— 不猜。
+ */
+function attachTokenLabel(file: BoardAttachment): string | null {
+  if (file.kind !== "image" || !file.width || !file.height) return null;
+  return formatTokenCount(estimateImageTokens(file.width, file.height)) + " · " + file.width + "×" + file.height;
+}
+
 function RecordAttachments({
   item,
   cwd,
@@ -173,11 +185,13 @@ function RecordAttachments({
                 images.findIndex((row) => row.path === file.path),
               )
             }
-            title={file.name}
+            title={attachTokenLabel(file) ? file.name + " · " + attachTokenLabel(file) : file.name}
             aria-label={t("collab.composer.previewAttachment")}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={href} alt={file.name} loading="lazy" />
+            {/* 缩略图只是原图的裁切，真正进 prompt 的尺寸与 token 落在这里。 */}
+            {attachTokenLabel(file) ? <span className="attachment-meter">{attachTokenLabel(file)}</span> : null}
           </button>
         ) : (
           <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">

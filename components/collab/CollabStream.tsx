@@ -27,6 +27,8 @@ import {
   type StreamGroup,
 } from "@/lib/collab/model";
 import { attachmentHref, mimeForName } from "@/lib/collab/attachment";
+import { estimateImageTokens } from "@/lib/image-attachment";
+import { formatTokenCount } from "@/lib/token-format";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
 import { AgentAvatar } from "./AgentAvatar";
@@ -76,6 +78,19 @@ function noteTone(tone: CollabStreamItem["tone"]): "ok" | "blocked" | undefined 
  * 以前这里是 `<a target="_blank">`：点一下整页跳去 /api/files，回来对话位置全丢，
  * 也没法放大细看。现在只在查看器里操作，人不会被带离对话。
  */
+/**
+ * 缩略图上看不见的那部分：发给模型的像素尺寸与实际 token。
+ *
+ * 人问的「显示这么大、实际传进来多少 token」在界面里没有答案：缩略图是
+ * 按原图裁的，真正进 prompt 的是压到 ≤1568px/≤1.15MP 的那份。这两个数
+ * 在落盘时就随附件记下了（BoardAttachment.width/height），这里只做展示。
+ * 没有尺寸的老附件（升级前贴的）不猜，宁可不显示也不报假数字。
+ */
+function attachTokenLabel(item: BoardAttachment): string | null {
+  if (item.kind !== "image" || !item.width || !item.height) return null;
+  return formatTokenCount(estimateImageTokens(item.width, item.height)) + " tokens · " + item.width + "×" + item.height;
+}
+
 function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?: string | null }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (items.length === 0) return null;
@@ -98,6 +113,10 @@ function AttachmentRow({ items, cwd }: { items: readonly BoardAttachment[]; cwd?
               {/* 直接走 /api/files 预览流：不额外做上传，附件已经落盘。 */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={href(item.path)} alt={item.name} loading="lazy" />
+              {(() => {
+                const label = attachTokenLabel(item);
+                return label ? <span className="attachment-meter">{label}</span> : null;
+              })()}
             </button>
           ) : (
             <a className="attachment-file" href={href(item.path)} target="_blank" rel="noreferrer" title={item.path}>

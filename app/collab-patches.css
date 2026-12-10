@@ -911,6 +911,21 @@
   border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
 }
 .pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 缩略图右下角那条：「实际进 prompt」的尺寸与 token。
+   之前这里只有一个看起来很大的图，人无法判断它到底值多少上下文 —— 数字必须
+   贴在图上，而不是藏在 tooltip 里（人不会去 hover 每一个附件）。
+   12px/11px 是能读的下限：再小一排数字就成了噪点。 */
+.pf-collab.pf-collab .record-attach-thumb,
+.pf-collab.pf-collab .attachment-thumb { position: relative; }
+.pf-collab.pf-collab .attachment-meter {
+  position: absolute; right: 3px; bottom: 3px; left: 3px;
+  padding: 1px 3px; border-radius: 4px;
+  font-size: 10px; line-height: 1.35; font-variant-numeric: tabular-nums;
+  text-align: center; letter-spacing: .01em;
+  color: #f8fafc; background: rgba(16, 24, 40, .72);
+  pointer-events: none; text-shadow: 0 1px 0 rgba(0, 0, 0, .35);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 /* 暗色：缩略图底是 --sunken(#22262d)，本来就比页面底亮一档，亮色的 hover 只加
    边框在深底上几乎看不出来。这里单独给一档更亮的 hover 底色，别沿用 .msg 的
    --sunken-2（那比 --sunken 更暗，会把缩略图按下去而不是点亮）。 */

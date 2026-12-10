@@ -78,6 +78,15 @@ export interface BoardAttachment {
   name: string;
   /** 字节数；未知时缺省。 */
   size?: number;
+  /**
+   * **实际传给模型**的那份图片的像素尺寸（已按视觉模型长边/像素预算缩过）。
+   *
+   * 为什么不是显示原图尺寸：缩略图看着很大，进 prompt 的其实是被压到
+   * ≤1568px 长边、≤1.15MP 的那份。人问「这一张到底多少 token」，能答的只有
+   * 这两个数（视觉 token ≈ w×h/750）；存原图尺寸会让面板报出 4~10 倍的假数字。
+   */
+  width?: number;
+  height?: number;
 }
 
 export const BOARD_MAX_ATTACHMENTS = 8;
