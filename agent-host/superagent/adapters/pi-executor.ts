@@ -19,6 +19,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Effects } from "../effects.ts";
 import type {
   AssessmentOutcome,
   Assignment,
@@ -47,6 +48,13 @@ export interface PiForgeExecutorOptions {
   concurrency?: number;
   now?: () => string;
   log?: (message: string) => void;
+  /**
+   * 持久化队列。给了它，`start` 就只入队（kind=launch），由 effect handler 在提交之后真正启动；
+   * 进程崩在两者之间，重启后这一行还在，派工不会丢。不给就是纯内存队列（单元测试用）。
+   */
+  effects?: Effects;
+  /** 读最新的 Ticket：effect 回调手里只有 id，重启后必须从库里拿真相，不能靠内存里的旧对象。 */
+  readTicket?: (id: string) => Ticket | undefined;
 }
 
 interface Job {
@@ -91,6 +99,7 @@ export class PiForgeExecutor implements Executor {
   private readonly waiting = new Map<string, { id: string; text: string }[]>();
   private readonly cancelled = new Set<string>();
   private running = 0;
+  private connected = false;
 
   constructor(engine: () => Engine, options: PiForgeExecutorOptions) {
     this.engine = engine;
@@ -112,7 +121,36 @@ export class PiForgeExecutor implements Executor {
   }
 
   start(ticket: Ticket, assignment: Assignment): void {
+    if (this.options.effects) {
+      this.options.effects.enqueue("launch", assignment.id, { ticketId: ticket.id, assignmentId: assignment.id });
+      return;
+    }
     this.enqueue({ ticket, assignmentId: assignment.id });
+  }
+
+  /**
+   * 启动一个待跑的 Assignment。payload 里只有 id，Ticket 现场重读：
+   * 重启后内存里什么都没有，库才是真相。已结束的 Ticket、不是最新的 Assignment、
+   * 或者已经不是 pending 的，都直接放过（effect 行正常清掉，不重试）。
+   */
+  launch(ticketId: string, assignmentId: string): Promise<void> {
+    const ticket = this.options.readTicket?.(ticketId);
+    if (!ticket || ticket.ended) return Promise.resolve();
+    const latest = ticket.assignments.at(-1);
+    if (!latest || latest.id !== assignmentId || latest.state !== "pending") return Promise.resolve();
+    if (this.inflight.has(ticketId)) return Promise.resolve();
+    return this.execute({ ticket, assignmentId });
+  }
+
+  /** 把 launch 接到持久队列上（幂等，重复调用无副作用）。runner 每个 pass 调一次 `effects.drain()`。 */
+  connect(): void {
+    const effects = this.options.effects;
+    if (!effects || this.connected) return;
+    this.connected = true;
+    effects.handle("launch", async (payload) => {
+      const { ticketId, assignmentId } = payload as { ticketId: string; assignmentId: string };
+      await this.launch(ticketId, assignmentId);
+    }, { retry: [5_000, 300_000] });
   }
 
   /**
@@ -131,6 +169,7 @@ export class PiForgeExecutor implements Executor {
   }
 
   stop(ticket: Ticket, assignment: Assignment, reason: string): void {
+    this.options.effects?.cancel("launch", assignment.id);
     this.cancelled.add(ticket.id);
     this.waiting.delete(ticket.id);
     this.options.log?.(`stop worker-${ticket.id}: ${reason}`);
@@ -154,13 +193,19 @@ export class PiForgeExecutor implements Executor {
         if (this.queue.length === 1) return;
         continue;
       }
-      this.running += 1;
-      this.inflight.set(job.ticket.id, job);
-      void this.turn(job).finally(() => {
-        this.running -= 1;
-        this.inflight.delete(job.ticket.id);
-        void this.drain();
-      });
+      void this.execute(job).then(() => { void this.drain(); });
+    }
+  }
+
+  /** 一个 job 的执行壳：占槽、占住 ticket、跑完释放。内存路径与持久路径共用它。 */
+  private async execute(job: Job): Promise<void> {
+    this.running += 1;
+    this.inflight.set(job.ticket.id, job);
+    try {
+      await this.turn(job);
+    } finally {
+      this.running -= 1;
+      this.inflight.delete(job.ticket.id);
     }
   }
 
