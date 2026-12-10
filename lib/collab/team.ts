@@ -79,6 +79,18 @@ export function seatBriefing(seat: TeamSeat, task: string): string {
     "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
     /* 席位是执行者，不是下一层派活人：不写这句会被模型顺着"director 该派活"的提示再套娃一级。 */
     "本席位的活自己做，不要再往下派。",
+    /*
+     * 交付口径（人对 QA 验收方式拍板的那一条）：认证据，不认口头结论。
+     * 以前任务书只说"把结果 post 回 board"，于是席位上工交回来的是一段散文，
+     * 人看不出这条改动有没有跑过、动了哪些文件 —— 而 gate 的 verify 与 QA 的活
+     * 全都建立在 refs 上（见 lib/collab/evidence.ts）。
+     */
+    "交付必须带证据：post 时 refs 写 \"commit:<sha>\"；跑过校验再写 \"verify:<退出码>:<命令>\"（只有 0 算通过）。没有这两样的结论，人只能凭感觉信。",
+    ...(seat.id === "qa"
+      ? [
+          "验收口径：先跑 `git show --name-only --format= <sha>` 取这条提交真正改过的文件，再对照派活正文里「改动范围：」那一行。多出来的文件就是越界 —— post 一条 question 点名它们，不要自己动手改。",
+        ]
+      : []),
     /**
      * 缺人手怎么办：**写成事实，然后继续干**。
      *
