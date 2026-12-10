@@ -231,6 +231,11 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log(`shutting down (${reason})`);
     try {
+      await (await import("./superagent/service.ts")).stopSuperagent();
+    } catch (error) {
+      logError("error while stopping superagent", error);
+    }
+    try {
       await server.close();
     } catch (error) {
       logError("error while closing server", error);
@@ -271,6 +276,19 @@ async function main(): Promise<void> {
     logError("failed to start", error);
     process.exit(1);
   }
+
+  /**
+   * 可选后台服务：`PIFORGE_SUPERAGENT=1` 才启动。没开时这一整段是 no-op，
+   * 行为与没有这个模块完全一致（连 import 都在里面懒加载）。
+   */
+  void (async () => {
+    try {
+      const { startSuperagentFromEnv } = await import("./superagent/service.ts");
+      await startSuperagentFromEnv(log);
+    } catch (error) {
+      logError("superagent 启动失败", error);
+    }
+  })();
 }
 
 void main();

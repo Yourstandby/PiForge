@@ -1,0 +1,123 @@
+/**
+ * service：把 superagent 变成 Host 里的一个可选后台服务。
+ *
+ * 两条纪律：
+ *   1. **默认关闭**：没有 `PIFORGE_SUPERAGENT=1` 就什么都不做，行为与没装这个模块完全一致；
+ *   2. **缺提供者就只记一行不启动**：Host 还没注册 `complete` / `spawnSubagent` 时不假装跑一半，
+ *      否则会出现"拉到了事件、研判永远 unavailable"这种最难查的半死状态。
+ */
+import { join } from "node:path";
+import type { Overview } from "./views.ts";
+import type { SuperagentRuntime } from "./runtime.ts";
+import type { AcceptMode } from "./policy.ts";
+import type { GitHubClient } from "./sources/github/poll.ts";
+import { createSuperagentHost, type SuperagentHostConfig } from "./host.ts";
+
+/** Host 必须提供的两个能力：一次文本补全、一次派活。 */
+export interface SuperagentProviders {
+  complete: (prompt: string) => Promise<string>;
+  spawnSubagent: (input: { name: string; task: string; cwd: string }) => Promise<{ ok: boolean; text: string; error?: string }>;
+  stopSubagent?: (name: string) => boolean;
+  prepareDir?: SuperagentHostConfig["prepareDir"];
+}
+
+let providers: SuperagentProviders | undefined;
+let running: SuperagentRuntime | undefined;
+
+/** Host 启动完后注册一次；重复注册以最后一次为准（热重载/换模型时用）。 */
+export function registerSuperagentProviders(next: SuperagentProviders): void {
+  providers = next;
+}
+
+export interface EnvConfig {
+  stateDir: string;
+  repo: string;
+  token?: string;
+  agentLogins: string[];
+  allowed: string[];
+  bots: string[];
+  enabledRules: string[];
+  acceptMode: AcceptMode;
+  intervalMs?: number;
+  retentionDays?: number;
+}
+
+const csv = (value: string | undefined): string[] =>
+  (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+
+/**
+ * 从环境变量读配置；`PIFORGE_SUPERAGENT=1` 才认为启用。
+ * 返回 undefined 表示"没开"，调用方什么都不做。
+ */
+export function superagentConfigFromEnv(env: NodeJS.ProcessEnv = process.env, defaultStateDir?: string): EnvConfig | undefined {
+  if (env.PIFORGE_SUPERAGENT !== "1") return undefined;
+  const repo = (env.PIFORGE_SUPERAGENT_REPO ?? "").trim();
+  if (!repo) return undefined;
+  const mode = (env.PIFORGE_SUPERAGENT_MODE ?? "observe").trim();
+  const acceptMode: AcceptMode = mode === "auto" ? "auto" : mode === "off" ? "off" : "observe";
+  return {
+    stateDir: (env.PIFORGE_SUPERAGENT_STATE_DIR ?? (defaultStateDir ? join(defaultStateDir, "superagent") : join(process.cwd(), ".pi", "superagent"))).trim(),
+    repo,
+    ...(env.PIFORGE_SUPERAGENT_TOKEN ? { token: env.PIFORGE_SUPERAGENT_TOKEN } : {}),
+    agentLogins: csv(env.PIFORGE_SUPERAGENT_AGENT_LOGINS),
+    allowed: csv(env.PIFORGE_SUPERAGENT_ALLOWED),
+    bots: csv(env.PIFORGE_SUPERAGENT_BOTS),
+    enabledRules: csv(env.PIFORGE_SUPERAGENT_RULES),
+    acceptMode,
+    ...(env.PIFORGE_SUPERAGENT_INTERVAL_MS ? { intervalMs: Number(env.PIFORGE_SUPERAGENT_INTERVAL_MS) } : {}),
+    ...(env.PIFORGE_SUPERAGENT_RETENTION_DAYS ? { retentionDays: Number(env.PIFORGE_SUPERAGENT_RETENTION_DAYS) } : {}),
+  };
+}
+
+/** 用给定配置 + 提供者启动；测试直接走这一层（可注入假 client）。 */
+export async function startSuperagent(
+  config: EnvConfig & { client?: GitHubClient; log?: (message: string) => void },
+  given: SuperagentProviders,
+): Promise<SuperagentRuntime> {
+  const host = createSuperagentHost({
+    ...config,
+    complete: given.complete,
+    spawnSubagent: given.spawnSubagent,
+    ...(given.stopSubagent ? { stopSubagent: given.stopSubagent } : {}),
+    ...(given.prepareDir ? { prepareDir: given.prepareDir } : {}),
+    ...(config.client ? { client: config.client } : {}),
+  });
+  await host.runtime.start();
+  running = host.runtime;
+  return host.runtime;
+}
+
+/** Host 启动时调：没开/缺提供者就返回 undefined，不抛。 */
+export async function startSuperagentFromEnv(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
+  const config = superagentConfigFromEnv(process.env, defaultStateDir);
+  if (!config) return undefined;
+  if (!providers) {
+    log("[superagent] 已启用但 Host 还没注册 complete/spawnSubagent，跳过启动");
+    return undefined;
+  }
+  try {
+    const runtime = await startSuperagent({ ...config, log }, providers);
+    log(`[superagent] 已启动 repo=${config.repo} mode=${config.acceptMode} state=${config.stateDir}`);
+    return runtime;
+  } catch (error) {
+    log(`[superagent] 启动失败: ${String(error)}`);
+    return undefined;
+  }
+}
+
+/** Host 关停时调；没启动过就 no-op。 */
+export async function stopSuperagent(): Promise<void> {
+  const runtime = running;
+  running = undefined;
+  if (!runtime) return;
+  try {
+    await runtime.stop();
+  } catch {
+    // 关停阶段吞掉：库已经关了再抛也没有意义。
+  }
+}
+
+/** 面板/健康检查读这一个。 */
+export function superagentOverview(): Overview | undefined {
+  return running?.overview();
+}
