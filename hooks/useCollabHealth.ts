@@ -56,7 +56,17 @@ function crewFingerprint(crew: CollabHealth["crew"]): string {
     .sort()
     .map((id) => {
       const state = crew[id]!;
-      return [id, state.state, state.sinceLine, state.expired ? 1 : 0, state.text].join("|");
+      /* 指纹必须覆盖徽标与悬停文案用到的**每一个**字段：漏掉 key 的话，
+         「等你拍板」的 key 变了但指纹相同，界面就一直显示旧 key。 */
+      return [
+        id,
+        state.state,
+        state.sinceLine,
+        state.key ?? "",
+        state.settled ? 1 : 0,
+        state.expired ? 1 : 0,
+        state.text,
+      ].join("|");
     })
     .join("\n");
 }
