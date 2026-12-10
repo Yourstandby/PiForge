@@ -705,6 +705,28 @@
   .pf-collab.pf-collab .msg-text { max-width: none; }
 }
 
+/* 招募条：一条横排，永不折行。面板是可变宽的（与编辑器并排 / 抽屉半开时只有 320–420px），
+   「招募策略」标签 + 占用 0/8 + 三档 + 招募按钮 在那一档宽度下会溢出，而 .board-body
+   是 overflow-x:hidden —— 于是按钮被右边缘切掉半截（截图里的「招募」）。规则：
+   三段内容（策略标签 / 占用 / 档位 / 主按钮）固定不换行，标签在窄栏让位给按钮。
+   .rb-note 是阻塞原因，必须能看见，所以它单独允许换到第二行。 */
+.pf-collab.pf-collab .recruit-bar { flex-wrap: nowrap; min-width: 0; row-gap: 4px; }
+.pf-collab.pf-collab .recruit-bar > .rb-occ,
+.pf-collab.pf-collab .recruit-bar > .seg,
+.pf-collab.pf-collab .recruit-bar > .rb-go { flex: none; }
+.pf-collab.pf-collab .recruit-bar > .rb-occ { font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .recruit-bar > .rb-go { margin-left: auto; white-space: nowrap; }
+.pf-collab.pf-collab .recruit-bar > .rb-note {
+  order: 9; flex: 1 0 100%; min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 容器查询挂在板子自己身上：右栏宽度不等于视口宽度，媒体查询在这里永远答错。 */
+.pf-collab.pf-collab .board { container-type: inline-size; }
+@container (max-width: 460px) {
+  .pf-collab.pf-collab .recruit-bar > .rb-sig { display: none; }
+  .pf-collab.pf-collab .recruit-bar > .rb-go { padding: 0 6px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .msg,
   .pf-collab.pf-collab .node,
