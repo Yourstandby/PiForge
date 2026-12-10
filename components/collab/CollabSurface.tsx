@@ -90,6 +90,9 @@ import { useSessionMeters } from "@/hooks/useSessionMeters";
 import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
+/* seatTargetOf 在 seat-spawn.ts：那里面已经有 pendingSeatSpawns / 失败幂等账本，
+   派活这件事只有一处判据，不在组件里另写一套正则。 */
+import { seatTargetOf } from "@/lib/collab/seat-spawn";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
@@ -794,6 +797,23 @@ function SurfaceLive({
    */
   const spawnRecruit = async (target: { name: string; task: string }) => {
     if (!cwd) throw new Error("no cwd");
+    /**
+     * 点了名的预设席位 → 直接派给那个常驻席位，而不是新开一张 agent-N。
+     *
+     * 为什么收在这里：面板块里"派活"的收口就是这里 —— 招募条的待批准卡（ask 档）与
+     * 自动派生（auto 档）最终都调 spawnRecruit。放在这一层，两条分支走的是同一份判定，
+     * 不需要在卡片上再挂一个 state，也不必让 RecruitBar 认得席位表。
+     *
+     * 写成一行 assign:<seat> 就交给既有的 pendingSeatSpawns（下面那个 effect）拉起：
+     * 席位是常驻的，人写「@Coder 修一下」的意图就是"交给 Coder"，不该先批准再等它拉起；
+     * 一次临时派生还会占掉一个招募名额。没点名的（agent-1 那句通用任务）照旧原样派生。
+     */
+    const targetSeat = seatTargetOf(target.task);
+    if (targetSeat) {
+      /* 正文换成抹掉 mention 之后的那句活：任务书里不必再带一遍 `@Coder`。 */
+      record(targetSeat.task, "task", ["assign:" + targetSeat.seatId]);
+      return;
+    }
     const response = await fetch("/api/herdr", {
       method: "POST",
       headers: { "content-type": "application/json" },

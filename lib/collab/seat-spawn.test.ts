@@ -9,6 +9,7 @@ import {
   pendingSeatSpawns,
   seatFailText,
   seatMissText,
+  seatTargetOf,
 } from "./seat-spawn.ts";
 
 function entry(over: Partial<BoardEntry> = {}): BoardEntry {
@@ -149,4 +150,31 @@ test("同一个坏 id 写了三条 → 只写一条 miss；更晚的新记录才
   assert.deepEqual(pendingSeatMisses(board), []);
   const later = [...board, entry({ seq: 12, text: "第三版", refs: ["assign:seat:spare-1"] })];
   assert.deepEqual(pendingSeatMisses(later), [{ seatRef: "spare-1", seq: 12 }]);
+});
+
+/**
+ * 人点名预设席位 → 直接派给那个常驻席位（写 assign:<seat>），不新建待批准卡。
+ *
+ * 判据必须保守：认错一位就是把活派给了别人的席位（烧 token、改错文件），
+ * 所以「认不出」一律返回 null，退回原来那张临时席位卡。
+ */
+test("正文开头 @Coder → 派给常驻席位 coder，正文去掉 point 名后原样留下", () => {
+  assert.deepEqual(seatTargetOf("@Coder 修一下 a.ts"), { seatId: "coder", task: "修一下 a.ts" });
+});
+
+test("没点名任何席位 → null（照旧走新建卡的原流程）", () => {
+  assert.equal(seatTargetOf("帮我看看这个"), null);
+});
+
+test("点了不认识的名字 → null：认不出就退回原流程，不能乱派", () => {
+  assert.equal(seatTargetOf("@NotASeat 看一下"), null);
+});
+
+test("句中的 @ 也认，但只认整词：@ui的 / @coder@example.com / 纯点名 一律不派", () => {
+  assert.deepEqual(seatTargetOf("这个 404 还没好，@UI 你看下"), { seatId: "ui", task: "这个 404 还没好，你看下" });
+  assert.equal(seatTargetOf("@ui的 改一下"), null);
+  assert.equal(seatTargetOf("发给 @coder@example.com 问问"), null);
+  assert.equal(seatTargetOf("@QA"), null, "只有点名没有正文：不知道要干什么，退回原流程");
+  assert.equal(seatTargetOf("   "), null);
+  assert.equal(seatTargetOf(""), null);
 });

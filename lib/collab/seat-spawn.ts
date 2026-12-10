@@ -160,3 +160,93 @@ export function pendingSeatMisses(board: readonly BoardEntry[]): SeatMiss[] {
   }
   return [...latest.values()].filter((miss) => !missReported(board, miss));
 }
+
+/**
+ * 派活正文里点了名的预设席位。
+ *
+ * 为什么需要它：面板派活原来只有一条路 —— 新建一张待批准的临时席位卡（agent-1）。
+ * 而板上那四个预设席位（Coder/UI/QA/Ops）是常驻的，人写「@Coder 修一下」时意图
+ * 明明就是"交给 Coder"，却要先批准再等它拉起。这里把"正文里点了哪一位"这件事
+ * 收成一个纯函数，派活入口据此改走 assign: 路径（交给既有的 pendingSeatSpawns）。
+ *
+ * 判据刻意保守：只看开头的 @名 或正文里能被 findSeat 认出的席位列名，
+ * 认错一次就会把活派给错误的常驻席位（烧 token、改错文件），宁可退回原流程。
+ */
+/** mention 与正文之间的分隔符：空白 + 中英文标点。判「整词」与抹 mention 共用一份。 */
+const separator = new Set([...(" \t，。；、,;:！!？?")]);
+
+export function seatTargetOf(text: string): { seatId: string; task: string } | null {
+  const body = (text ?? "").trim();
+  if (!body) return null;
+  const flat = body.replace(/\s+/g, " ");
+
+  /**
+   * 开头点名：这才是「这条活交给谁」的写法，剩下的正文原样交给任务书。
+   *
+   * 必须**整词**（后面紧跟空白、标点或行尾）：`@ui的 改一下` 里的 `@ui的` 是一个词，
+   * 人不是在点名 UI。`[a-z0-9_-]` 挡不住中日韩字，「@ui的」会被读成「@ui」，于是
+   * 一句普通的话被派给常驻席位 —— 判整词只能看下一个字符是不是分隔符。
+   */
+  const lead = /^@([a-z][a-z0-9_-]*)/i.exec(flat);
+  const leadSeat = lead ? findSeat(lead[1]!) : undefined;
+  /* 读不到下一个字符（= 正文就一句 `@Coder`）也算整词：走下面 task 为空的 null 分支。 */
+  const leadEnds = lead ? flat.charAt(lead[0].length) : "";
+  if (lead && leadSeat && (!leadEnds || separator.has(leadEnds))) {
+    const task = flat.slice(lead[0].length).trim();
+    /* 只剩一句点名（「@Coder」）等于没说要干什么：返回 null 退回原流程，
+       别拉起一个常驻席位让它自己找活。 */
+    return task ? { seatId: leadSeat.id, task } : null;
+  }
+
+  /**
+   * 句中也算（`这个 404 还没好，@UI 你看下`），但只认**整词**的 mention：
+   * 前面是行首 / 空白 / 中文标点，后面紧跟空白、标点或行尾。
+   *
+   *   @ui的 改一下          → 不认（`@ui的` 是一个词，人不是在点名 UI）
+   *   发给 @coder@… 看一眼   → 不认
+   *   @qa-1 跑一下           → 不认
+   *   A 改完 @QA             → 不认：句末那一位更像"回头叫人看一眼"，正文去掉 mention
+   *                            只剩半句，派过去只会换回一句「要我看什么」
+   *
+   * 多个席位一起点名只认第一个 —— 要真并行请用结构化 assign。认错一次就会把活派给
+   * 错误的常驻席位，所以这里宁可漏认，漏认的后果只是退回原流程（多一张待批准卡）。
+   */
+  /*
+   * 用 exec 往右一格一格试，而不是一条带前瞻的正则一把抓：前瞻版在 `@ui的 改一下`
+   * 这种「@名 + 粘着一个字」的正文上会把 `@ui` 当成整词（它后面的 `的` 也是非 ASCII
+   * 字母，`[a-z0-9_-]` 挡不住），于是把一个普通词认成点名 —— 这就是乱派的来源。
+   * 判整词的方式改成：吃掉 mention 之后，后面必须紧跟空白、标点或行尾。
+   */
+  const inline = /[\s，。；、,;:！!？?]@([a-z][a-z0-9_-]*)/gi;
+  for (let hit = inline.exec(flat); hit !== null; hit = inline.exec(flat)) {
+    const name = hit[1]!;
+    const next = flat.charAt(hit.index + hit[0].length);
+    /* 整词：后面紧跟着的必须是分隔符（或行尾），否则 `@ui的` 会被读成点名 UI。 */
+    if (next && !separator.has(next)) continue;
+    const seat = findSeat(name);
+    if (!seat) continue;
+    /* 抹掉之后没剩下活（正文就只有一句点名）：不派。 */
+    const target = dropMention(flat, hit[0], seat.id);
+    return target;
+  }
+  return null;
+}
+
+/**
+ * 抹掉正文里那一处 mention，返回剩下的活。
+ *
+ * 为什么单独拆出来：求位置时不能把「分隔符」算进要删的区间 —— 那是上一句的标点，
+ * 一起删掉会把两句话粘在一起（`还好，@UI 你看下` → `还好你看下`）。先按 row 的
+ * 结尾长度反推出名字的起点，再只删名字本身。
+ */
+function dropMention(flat: string, row: string, seatId: string): { seatId: string; task: string } | null {
+  const at = flat.indexOf(row);
+  if (at < 0) return null;
+  /* 「@ + 名字」这半段的长度：分隔符不算在内（它就是前面那个标点）。 */
+  const start = at + row.length - (/(?:@[A-Za-z0-9_-]+)$/.exec(row)?.[0].length ?? row.length);
+  const task = (flat.slice(0, start) + flat.slice(at + row.length))
+    /* 标点后面不留空档：抹掉 mention 会留下一个空格，读起来是「还好， 你看下」。 */
+    .replace(/([，。；、,;:！!？?])\s+/g, "$1")
+    .trim();
+  return task ? { seatId, task } : null;
+}

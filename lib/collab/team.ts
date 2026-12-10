@@ -59,7 +59,8 @@ export const TEAM_SEATS: readonly TeamSeat[] = [
     illusId: "deepseek", hue: "#4D6BFE",
     /**
      * 席位是**员工的配置**，不是「建议能力」：人是照着一张工卡配的（各席位固定哪几样），
-     * 派活时由 seatBriefing 真写进任务书。
+     * Host 按这张工卡发授权（agent-host/seat-registry.ts），任务书里只留一行指针
+     * （见 seatBriefing：逐条抄明细是同一份配置的又一次渲染，白烧 token 还会写旧）。
      *
      * 曾经这里是空的 —— 理由是「机器上多半没装，写了等于骗人」。但空数组同样骗人：
      * 面板照样渲染「可以接入」，任务书里却写着 skill 无 / MCP 无，席位上工只会说
@@ -106,12 +107,23 @@ export function seatCapIds(seatId: string): readonly string[] {
 export function seatBriefing(seat: TeamSeat, task: string): string {
   return [
     "你是协作面板的「" + seat.name + "」席位（" + seat.role + "）。",
-    "固定能力：skill " + (seat.skills.join(", ") || "无") + "；MCP " + (seat.mcp.join(", ") || "无") + "。",
     /*
-     * 技能正文只给路径，不塞正文：正文动辄几十行，每次派活都灌一遍等于白烧上下文，
+     * 只留一行指针，不再逐条列 skill / MCP 明细。
+     *
+     * 为什么能省：席位的固定能力来自工卡（本文件的 TEAM_SEATS + 项目覆盖
+     * seat-config.json），而真正决定"这个席位能用什么工具"的是 Host 的授权面
+     * （agent-host/tool-grants.ts + seat-registry.ts：授权是按同一张工卡发的）。
+     * 任务书再抄一遍，抄的不过是同一份配置的第三次渲染 —— 每次派活（含多席位并行）
+     * 都要为这几十个字付一遍 token，而且工卡一改，任务书里那份就成了骗人的旧话
+     * ：「写着能用 github，实际没授权」比不写更糟。席位想知道自己带了什么，
+     * 看授权面就行，那里是唯一事实。
+     *
+     * 技能正文仍然只给路径：正文动辄几十行，每次派活都灌一遍等于白烧上下文，
      * 而且盘上的版本才是唯一事实（人随时会改 SKILL.md）。席位基线工具里带着 read
      * （见 agent-host/tool-grants.ts 的 SEAT_BASELINE_TOOLS），按需去读即可。
+     * 没有固定技能的席位（skills 为空）连这一行都不写，省得它去 read 一个不存在的目录。
      */
+    "能力清单见授权面（按工卡发放，不需要在任务书里重复）。",
     ...(seat.skills.length > 0
       ? [
           "技能正文：" + seat.skills.map((id) => ".pi/skills/" + id + "/SKILL.md").join("、") +
