@@ -1224,6 +1224,10 @@ function SurfaceLive({
             <i aria-hidden="true" data-live={runningNow.working > 0 ? "true" : "false"} />
             {runningNow.working}/{runningNow.total}
           </span>
+          {/* 工作区健康从「压在顶栏下的一条红横幅」收成这一枚药丸：
+              只读/缺源是常态（另一个实例开着就会这样），不该占掉一行、也不该用红色
+              去和真正的错误抢注意力。点开是一张说明卡，写清是什么、被挡的是哪两个动作。 */}
+          <ReadOnlyBanner health={health} now={now} />
           <span className="demo-badge">{t("collab.workspace")}</span>
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
@@ -1235,15 +1239,12 @@ function SurfaceLive({
           </span>
         </header>
 
-        {/* 只读横幅紧贴顶栏：它解释的是「下面那些按钮为什么点不动」，必须在按钮之前读到。 */}
-        <ReadOnlyBanner health={health} now={now} />
-
         <div className="split">
           <TaskThread
             cwd={cwd}
             /* 只读时把「派活」置灰并给出原因：后端本来就拒，缺的是这句解释。 */
             readOnly={Boolean(health?.readOnly)}
-            readOnlyReason={readOnlyReason(health)}
+            readOnlyReason={readOnlyReason(health, now)}
             closedDecisionKeys={closedDecisionKeys}
             sessionId={sessionId}
             memoryKey={memoryKey}
@@ -1335,7 +1336,7 @@ function SurfaceLive({
             gateReleased={view.gateReleased}
             crew={crewOf(health)}
             readOnly={Boolean(health?.readOnly)}
-            readOnlyReason={readOnlyReason(health)}
+            readOnlyReason={readOnlyReason(health, now)}
             onControlSeat={controlSeat}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
