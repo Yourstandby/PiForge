@@ -540,7 +540,6 @@ export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text"
      与 claim / task 同一套判定；长段或带换行才退回正文，免得整段挤进一行块。 */
   if (kind === "note") {
     return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
-    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
   }
   /* claim / task 多是短句，一行 chip + 文本最省地方；一旦写成长段（换行或超长），
      塞进那条灰行就等于把 markdown 全按纯文本显示 —— 退回正文渲染。 */
@@ -988,6 +987,28 @@ export function groupStream(
   return groups;
 }
 
+
+/**
+ * 截断只能切「过程」，不能切「结论」。
+ *
+ * 旧写法 `stream.slice(-limit)` 纯按条数保留末尾：一轮跑完会长出几十条工具行与思考卡，
+ * 条数一旦越过 limit，被切掉的恰好是最早那几条 —— 包括这条任务是怎么派出去的（recruit 行）。
+ * 表现为「明明已经跑完了，协作里却看不到那条消息」，而 Host 的数据是齐的。
+ *
+ * 现在：切掉的那一段里如果有派活 / 黑板记录，把它们钉在保留区最前面（最多 20 条），
+ * 名额不够就再多挤掉一些过程行 —— 结论永远优先于过程。
+ *
+ * 为什么要单独抽成函数：之前这段内联在 buildView 里，写错一层括号就会出现「函数体被截在
+ * 表达式中间」这种语法错，编译器报的行号还会指到别处；抽出来以后逻辑一眼能读，也测得到。
+ */
+export function keepTail<T extends { kind: string }>(items: readonly T[], limit: number): T[] {
+  if (items.length <= limit) return [...items];
+  const tail = items.slice(-limit);
+  const cut = items.slice(0, items.length - limit);
+  const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
+  return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
+}
+
 export interface CollabViewInput {
   sessionId: string;
   sessionTitle?: string;
@@ -1427,6 +1448,33 @@ export function buildView(input: CollabViewInput): CollabView {
     stream.push(boardItem(entry, parentId));
   }
   mergeReceipts(stream);
+  /*
+   * 同一个回答不许在流里出现两遍。
+   *
+   * 一轮说完，Host 先 message_end 留 settledText、再开下一轮工具：那几秒里「上一轮的终稿」
+   * 与新一帧的「还在说」同时成立，两条都进流水 —— 人看到的是同一段话上面一条半截、
+   * 下面一条完整，中间还夹着个光标（截图里 Director 那两块）。
+   * 判据是正文互含：流式那段要么是终稿的前缀（还在写），要么终稿已经完整包含它；
+   * 反过来也一样。只压「还在说」那一侧 —— 终稿是落定的真相，不能为了去重把它删掉。
+   */
+  /* 判断做成循环，跑在推送之后：流式那条要等这一帧 push 完才存在（原先插在
+     mergeReceipts 后面，等于对着还没生成的条目做，一条都删不掉 —— 有测试才发现）。 */
+  const settledText = new Map<string, string>();
+  const settledAuthors = new Set<string>();
+  for (const entry of input.board) if (entry.text.trim()) settledAuthors.add(entry.author.id);
+  const dropStaleStream = () => {
+    for (const item of stream) {
+      if (!item.streaming) continue;
+      const full = settledText.get(item.authorId);
+      const part = item.text.trim();
+      if (!full || !part) continue;
+      if (full.startsWith(part) || part.startsWith(full)) (item as { stale?: boolean }).stale = true;
+    }
+    /* 标记在推送之后统一扫一遍：push 都在下面，边扫边删会跳过相邻两条。 */
+    for (let i = stream.length - 1; i >= 0; i -= 1) {
+      if ((stream[i] as { stale?: boolean }).stale) stream.splice(i, 1);
+    }
+  };
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
   /* 进行中的正文：主 Agent 的末尾一段也进流水（左栏最后一条带光标）。 */
   if (input.parentActivity?.streaming) {
@@ -1478,7 +1526,11 @@ export function buildView(input: CollabViewInput): CollabView {
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
     for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
+  for (const item of stream) {
+    if (item.id.startsWith("settled:")) settledText.set(item.authorId, item.text.trim());
+  }
   stream.sort(BY_TIME);
+  dropStaleStream();
   const limit = input.streamLimit ?? 240;
   /**
    * 截断只能切"过程"，不能切"结论"。
@@ -1494,12 +1546,7 @@ export function buildView(input: CollabViewInput): CollabView {
   const visible =
     stream.length <= limit
       ? stream
-      : (() => {
-          const tail = stream.slice(-limit);
-          const cut = stream.slice(0, stream.length - limit);
-          const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
-          return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
-        })();
+      : keepTail(stream, limit);
 
   const archived = children.filter((child) => child.state === "archived");
   /**
