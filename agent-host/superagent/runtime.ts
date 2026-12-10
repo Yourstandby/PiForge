@@ -1,0 +1,111 @@
+/**
+ * SuperagentRuntime：组合根（对应上游 app/runtime.ts），这里不放任何域规则。
+ *
+ * 启动顺序是有讲究的，换一下就会出"派了两次"或"复活已结束的工单"：
+ *   1. 开库（进程级只有一个写者，靠文件锁在上层保证）；
+ *   2. 建 executor/effects/engine，把 launch 接到队列上；
+ *   3. **恢复中断的 Assignment**：库里 running 的，先让域决定"重启还是补投递"；
+ *   4. 起 pass，最后才 drain 一次——此时新产生的 launch 行才被执行。
+ *
+ * 关闭：停 pass → 关库。队列里没跑的行留着，下次启动接着跑（这是 durable 的意义）。
+ */
+import { join } from "node:path";
+import { Engine, latestAssignment, type Assessor, type DomainEvent, type Outbox, type Policy, type SourceScope } from "../../packages/superagent-core/src/core/index.ts";
+import { Effects } from "./effects.ts";
+import { Passes } from "./passes.ts";
+import { PiForgeExecutor, type PiForgeExecutorOptions } from "./adapters/pi-executor.ts";
+import { SuperagentStore } from "./store.ts";
+
+export interface SuperagentRuntimeOptions {
+  /** 状态目录；库是 `<stateDir>/superagent.sqlite`。 */
+  stateDir: string;
+  /** 执行根目录，默认 `<stateDir>/work`。 */
+  root?: string;
+  policy: () => Policy;
+  scope: SourceScope;
+  assessor: Assessor;
+  outbox: Outbox;
+  spawn: PiForgeExecutorOptions["spawn"];
+  stopWorker?: PiForgeExecutorOptions["stop"];
+  concurrency?: number;
+  intervalMs?: number;
+  clock?: () => string;
+  emit?: (event: DomainEvent) => void;
+  log?: (message: string) => void;
+}
+
+export class SuperagentRuntime {
+  readonly store: SuperagentStore;
+  readonly effects: Effects;
+  readonly executor: PiForgeExecutor;
+  readonly engine: Engine;
+  readonly passes: Passes;
+  private readonly options: SuperagentRuntimeOptions;
+  private started = false;
+
+  constructor(options: SuperagentRuntimeOptions) {
+    this.options = options;
+    this.store = new SuperagentStore(join(options.stateDir, "superagent.sqlite"));
+    this.effects = new Effects(this.store);
+    this.executor = new PiForgeExecutor(() => this.engine, {
+      root: options.root ?? join(options.stateDir, "work"),
+      spawn: options.spawn,
+      stop: options.stopWorker,
+      concurrency: options.concurrency,
+      effects: this.effects,
+      readTicket: (id) => this.store.tickets.get(id),
+      log: options.log,
+    });
+    this.engine = new Engine({
+      repo: this.store,
+      policy: options.policy,
+      scope: options.scope,
+      assessor: options.assessor,
+      executor: this.executor,
+      outbox: options.outbox,
+      prepareTicket: (ticket, outcome) => this.executor.prepare(ticket, outcome),
+      ...(options.clock ? { now: options.clock } : {}),
+      ...(options.emit ? { emit: options.emit } : {}),
+    });
+    // handler 注册没有副作用，构造时就接上：这样哪怕有人忘了 start，tick 也能派工。
+    this.executor.connect();
+    this.passes = new Passes(this.engine, this.effects, {
+      intervalMs: options.intervalMs,
+      onError: (error) => options.log?.(`pass 失败: ${String(error)}`),
+    });
+  }
+
+  /** 恢复 + 起 pass + 跑一轮。重复调用无副作用。 */
+  async start(): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    this.executor.connect();
+    this.resumeInterrupted();
+    this.passes.start();
+    await this.effects.drain();
+  }
+
+  /** 停 pass 并关库；队列里没跑完的行保留，下次启动继续。 */
+  async stop(): Promise<void> {
+    this.passes.stop();
+    this.started = false;
+    this.store.close();
+  }
+
+  /**
+   * 库里还标着 running 的 Assignment，说明上个进程死在半路。
+   * 交给域判断：报告已是 waiting/ready/blocked/failed 的就补投递，否则带恢复说明重启
+   * （见 core/assignments.ts 的 `interrupted`）。这里只负责把事实报到域里，不做决定。
+   */
+  private resumeInterrupted(): void {
+    for (const ticket of this.store.tickets.open()) {
+      const assignment = latestAssignment(ticket);
+      if (assignment?.state !== "running") continue;
+      try {
+        this.engine.assignmentInterrupted(ticket.id, assignment.id);
+      } catch (error) {
+        this.options.log?.(`恢复 ${ticket.id} 失败: ${String(error)}`);
+      }
+    }
+  }
+}

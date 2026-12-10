@@ -52,6 +52,8 @@ export class Effects {
   private readonly now: () => number;
   private readonly handlers = new Map<string, Handler>();
   private seq = 0;
+  /** drain 重入保护：两个 pass 撞在一起时，同一行不会被跑两次。 */
+  private draining = false;
 
   constructor(store: SuperagentStore, options: { now?: () => number } = {}) {
     this.store = store;
@@ -105,6 +107,16 @@ export class Effects {
    * 测试里直接 await 它，就不用跟定时器打交道。
    */
   async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      await this.passes();
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async passes(): Promise<void> {
     for (let pass = 0; pass < MAX_PASSES; pass += 1) {
       const tasks: Promise<boolean>[] = [];
       for (const [kind, handler] of this.handlers) {
