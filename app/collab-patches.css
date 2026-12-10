@@ -2267,3 +2267,21 @@
   font-size: 11px; color: var(--accent); text-decoration: underline dotted; cursor: pointer;
 }
 .pf-collab.pf-collab .dispatch-rewrite:disabled { opacity: .5; cursor: default; }
+
+/* 右端对齐的浮层，以及两个既有 auto margin 的收口：
+   .seg 与 .btn-send 各自带 margin-left:auto，加上策略组的 margin-right:auto，
+   三处平分空白 —— 结果是提示文字被夹在两块空档中间。空白只留一个主人。 */
+.pf-collab.pf-collab .composer-row > .seg,
+.pf-collab.pf-collab .composer-row > .btn-send { margin-left: 0; }
+/* 值不许折行：窄面板里宁可省略号，也不要把 "canonical / human" 断成两行把工具行顶高。 */
+.pf-collab.pf-collab .dispatch-policy-value {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 矮面板里 7 个选项 + 两组标题可能比可视高度还高：给浮层自己的滚动，别让它顶出面板。 */
+.pf-collab.pf-collab .dispatch-flyout { max-height: min(60vh, 380px); overflow-y: auto; }
+/* 面板窄到 560px 以下时，先让出「派活」前缀与「任务书检查通过」这类可省的词，
+   值本身（canonical / human）不能省。 */
+@container (max-width: 560px) {
+  .pf-collab.pf-collab .dispatch-policy-key,
+  .pf-collab.pf-collab .dispatch-audit-idle { display: none; }
+}

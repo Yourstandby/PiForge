@@ -69,6 +69,21 @@ test("展开是浮层：绝对定位、不参与流布局、按面板宽度自�
   assert.ok(/container-type: inline-size/.test(block), "没声明容器，cqw 会退化成视口");
   assert.ok(block.includes(".dispatch-flyout-end"), "右端入口的浮层要向右对齐，避免溢出面板");
   assert.ok(/prefers-reduced-motion/.test(block), "动效必须能在减少动态时关掉");
+  /* 矮面板里 7 个选项会顶出可视区：浮层要自己能滚，而不是把面板顶穿 */
+  assert.ok(/.dispatch-flyout {[^}]*max-height/.test(block), "浮层缺 max-height，矮面板会被裁掉");
+});
+
+test("空白只有一个主人、窄面板先省词不省值", () => {
+  /* .composer-row 里 .seg 与 .btn-send 自带 margin-left:auto，加上策略组的
+     margin-right:auto 就是三处平分空白 —— 提示文字会被夹在两块空档中间。 */
+  assert.ok(block.includes('.composer-row > .seg,'), '既有的 auto margin 没有收口');
+  assert.ok(
+    block.includes('.composer-row > .btn-send { margin-left: 0; }'),
+    '写板按钮的 auto margin 没有收口，空白仍被三方平分',
+  );
+  assert.ok(/white-space: nowrap/.test(block), "值必须不折行，否则窄面板会把工具行顶高");
+  assert.ok(block.includes('@container (max-width: 560px)'), "窄面板要按容器查询省词");
+  assert.ok(block.includes(".dispatch-policy-key"), "省掉的是「派活」前缀，不是值");
 });
 
 test("一个维度一行：两组各自竖排，语义写在名字旁边", () => {
@@ -76,6 +91,14 @@ test("一个维度一行：两组各自竖排，语义写在名字旁边", () =>
   assert.ok(bar.includes('className="dispatch-option-hint"'), "每个选项要带一句语义，不能只留 title");
   assert.ok(bar.includes('aria-label="交付形态"') || bar.includes(">交付形态<"), "交付形态要有组标签");
   assert.ok(bar.includes(">合并权限<"), "合并权限要有组标签");
+});
+
+test("浮层不会自己弹开，Esc 在 chip 上也有效", () => {
+  /* 面板因内容归零而卸载时必须把状态一起清零，否则重新打字时它会自己弹出来 */
+  assert.ok(bar.includes('open === "audit" && warnings.length === 0'), "状态没有跟着内容归零");
+  /* Esc 挂在整组容器上：焦点被 Shift+Tab 移回 chip 时，面板自身的 onKeyDown 收不到 */
+  assert.ok(/<span className="dispatch" ref={rootRef} onKeyDown=/.test(bar), "Esc 只挂在面板上，chip 焦点下失效");
+  assert.ok(!bar.includes("aria-disabled"), "aria-disabled 与「仍可展开查看」自相矛盾");
 });
 
 test("两个浮层互斥，且都有 aria-expanded / aria-controls", () => {
@@ -88,7 +111,6 @@ test("两个浮层互斥，且都有 aria-expanded / aria-controls", () => {
 
 test("只读/发送中：chip 可看、选项不可改", () => {
   assert.ok(!/disabled=\{locked\}\s*\n\s*aria-expanded/.test(bar), "chip 不该被禁用（禁用后连语义都查不到）");
-  assert.ok(bar.includes("aria-disabled={locked || undefined}"));
   /* 用带尖括号的形式定位：policyTitle 里也出现了「交付形态 × 合并权限」这句话，
      拿纯文字找会把切片锚到 title 上，于是永远数不到禁用标记。 */
   const modeAt = bar.indexOf(">交付形态<");

@@ -105,6 +105,15 @@ export function DispatchConfirmBar({
     else panelRef.current?.focus();
   }, [open]);
 
+  /**
+   * 面板可能因为「内容没了」而消失（例如把草稿删空 → 审计提示归零）。
+   * 这时必须把状态一起清零：否则 `open` 还停在 "audit"，等用户重新打字产生提示，
+   * 面板会自己弹出来；而且焦点此刻在已卸载的面板里，会掉到 body。
+   */
+  useEffect(() => {
+    if (open === "audit" && warnings.length === 0) setOpen(null);
+  }, [open, warnings.length]);
+
   /* 点外面收起来：工具栏里的浮层挡住输入框时，人多半是想继续打字。 */
   useEffect(() => {
     if (!open) return;
@@ -135,7 +144,9 @@ export function DispatchConfirmBar({
       : "交付形态 × 合并权限（两个都选才生效，成对发给 Host）";
 
   return (
-    <span className="dispatch" ref={rootRef}>
+    /* Esc 挂在整组的容器上：焦点可能已经被 Shift+Tab 移回 chip，那时面板自己的
+       onKeyDown 收不到事件 —— 挂在祖先上，两种焦点位置都能关。 */
+    <span className="dispatch" ref={rootRef} onKeyDown={onPanelKeyDown}>
       <button
         ref={policyButtonRef}
         type="button"
@@ -143,7 +154,6 @@ export function DispatchConfirmBar({
         data-state={chip.half ? "half" : chip.badge ? "default" : "declared"}
         aria-expanded={policyOpen}
         aria-controls={POLICY_PANEL_ID}
-        aria-disabled={locked || undefined}
         title={policyTitle}
         onClick={() => setOpen((current) => (current === "policy" ? null : "policy"))}
       >
