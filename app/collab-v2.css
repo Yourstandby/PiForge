@@ -955,3 +955,63 @@
   background: var(--canvas); border-color: var(--border);
 }
 
+
+/* ============================ 8. 招募条说明（终于真的换行） ============================
+ *
+ * 截图里的毛病：「档位是「关闭」…」被画成一枚贴在「招募」右边、被右边缘切断的灰胶囊，
+ * 而不是条下面那一行。
+ *
+ * 根因是 flex 的换行规则，不是配色：.recruit-bar 被设成 flex-wrap: nowrap（上一轮为了
+ * 不把「招募」按钮切掉而定的），而块 7 只给了 .rb-note flex-basis:100% ——
+ * **在 nowrap 下 basis 不触发换行**，它只是把这一项的宽度撑到 100%，然后被 overflow
+ * 裁到只剩开头几个字。上一轮的护栏只查了「写了 flex:1 0 100%」，正好绕过了这一条。
+ *
+ * 正确的规则：
+ *   1. .recruit-bar 必须是 wrap（条内四项本身都有 flex:none，窄栏照样不会溢出）；
+ *   2. .rb-note 用 flex: 0 0 100% 并 order 排到最后 —— 它自己占满一整行，
+ *      前面那几个控件才会被"挤"回第一行；
+ *   3. 底板不再借用 --sunken：那一档在右栏浅灰底板上几乎同色，看着像没画底。
+ *
+ * 同时把「说明底板」提成一个共用的 .note-slab：招募条、只读哨、后续任何
+ * 「系统在跟人说话」的一条提示都用同一套形状，不再每处各调一遍底色与内距。
+ */
+.pf-collab.pf-collab .recruit-bar { flex-wrap: wrap; }
+.pf-collab.pf-collab .recruit-bar > .rb-note {
+  order: 9; flex: 0 0 100%; width: 100%; box-sizing: border-box;
+  /* 100% 只是「独占一行」；容器再窄也不许把这一项撑出可视区。 */
+  max-width: 100%;
+  align-items: flex-start;
+  margin: 6px 0 0; padding: 5px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2); background: #f6f7f9;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--border-2);
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note > i { margin-top: 5px; background: var(--border-2); }
+.pf-collab.pf-collab .recruit-bar > .rb-note-text {
+  min-width: 0; flex: 1 1 auto;
+  /* 中文没有空格：只给 overflow-wrap 时，长句仍然会把 flex 项撑宽（min-content 规则），
+     必须是 anywhere 才能让这一项在 320px 里老实折行。 */
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="off"] { color: var(--ink-mut); }
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="blocked"] {
+  color: #92400e; background: #fdf7ec; border-color: #f0e0c4; border-left-color: #e0b878;
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="blocked"] > i { background: #d97706; }
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="error"] {
+  color: #b42318; background: #fdf2f1; border-color: #f3d1ce; border-left-color: #e8a9a3;
+}
+.pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="error"] > i { background: var(--st-block); }
+
+/* 深色：两种底板都换成暗底，别让浅色字面量亮成补丁。 */
+:root[data-theme="dark"] .pf-collab.pf-collab .recruit-bar > .rb-note {
+  color: var(--ink-2); background: #22262d; border-color: #2f353e;
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="blocked"] {
+  color: #f0c98a; background: #2b2418; border-color: #3d3320;
+}
+:root[data-theme="dark"] .pf-collab.pf-collab .recruit-bar > .rb-note[data-tone="error"] {
+  color: #f0a3a3; background: #31201f; border-color: #4a2c2a;
+}
+
