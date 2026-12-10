@@ -564,6 +564,33 @@ export class AgentSessionWrapper {
           }
         }
       }
+      /**
+       * 收尾守卫：带活停手就把活续上。
+       *
+       * 放在这里而不是看门狗里：看门狗的铁律是「只观测、绝不注入 prompt」，
+       * 而这一条确实要发一轮 —— 所以它必须走 dispatch 的 follow-up 通道。
+       * 判据与预算都在 turnend-guard 里（心跳由 loop 每 tick 打），这里只负责接通道。
+       */
+      if (event.type === "agent_end") {
+        /* 测试桩可能没有 sessionManager：守卫是补漏，取不到 cwd 就用进程 cwd，绝不抛。 */
+        const guardCwd = this.inner?.sessionManager?.getHeader?.()?.cwd ?? process.cwd();
+        const guardSessionId = this.sessionId;
+        void (async () => {
+          try {
+            const { maybeGuardTurnEnd } = await import("./turnend-guard.ts");
+            await maybeGuardTurnEnd({
+              cwd: guardCwd,
+              sessionKey: guardSessionId,
+              followUp: async (message: string) => {
+                const { sendFollowUp } = await import("../lib/collab/dispatch.ts");
+                await sendFollowUp(guardSessionId, message);
+              },
+            });
+          } catch {
+            /* 守卫是补漏：它自己失败不许影响收尾。 */
+          }
+        })();
+      }
       // Best-effort LTM observe when an agent loop settles.
       if (event.type === "agent_end") {
         try {

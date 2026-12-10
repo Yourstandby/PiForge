@@ -401,6 +401,25 @@ export async function dispatchBoardEntry(
 }
 
 /**
+ * 发一条 follow-up（**不经过黑板**）。
+ *
+ * 收尾守卫用它把「带活停手」续上一轮。为什么不复用 dispatchBoardEntry：那条路径要一条
+ * BoardEntry，会占一个 seq、还会被渲染成板上的一条记录 —— 而这不是「谁说了什么」，
+ * 是系统自己的一次补漏。走同一条 postCommand 通道，但不当板上的事。
+ */
+export async function sendFollowUp(
+  sessionId: string,
+  message: string,
+  timeoutMs = FOLLOW_UP_TIMEOUT_MS,
+): Promise<void> {
+  await postCommand(
+    sessionId,
+    { type: "follow_up", message, clientMessageId: "guard-" + Date.now() },
+    timeoutMs,
+  );
+}
+
+/**
  * 读一次会话状态（get_state）。
  *
  * 计费条要的三样东西只在 Host 的 state 里：sessionStats（token 分项与缓存命中）、

@@ -13,6 +13,8 @@
  */
 import type { BoardEntry } from "../contract/domains/board.ts";
 
+import { supervisionWakeLedger } from "./wake-classify.ts";
+
 /** 同一会话 10 分钟内最多自动唤醒几次。 */
 const MAX_RESUMES = 6;
 /** 计数窗口。 */
@@ -73,6 +75,20 @@ export async function maybeAutoResume(
 ): Promise<"prompted" | "queued" | "skipped"> {
   const now = input.now ?? Date.now();
   if (!autoResumeEnabled()) return "skipped";
+  /**
+   * 同一份交付只唤醒一次：重复的「我交付了」不是新信息。
+   * 指纹用「谁交付的 + 板上第几条」—— 同一写方重放同一条记录会被吸收，
+   * 换了人、或换了记录，就照常叫醒。
+   */
+  const wake = supervisionWakeLedger.classify(
+    {
+      kind: "signal",
+      fingerprint: "delivery:" + input.deliveredBy + ":" + input.entry.seq,
+      goalRelevant: true,
+    },
+    now,
+  );
+  if (wake.action === "absorb") return "skipped";
   if (!canAutoResume(input.sessionId, now)) return "skipped";
   try {
     /* 动态 import：这条链路要经 lib/collab/dispatch（HTTP 回环），模块加载期不该拖进来。 */

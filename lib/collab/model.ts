@@ -18,6 +18,7 @@ import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 import { openPeopleRequests } from "./people-request.ts";
 import { detectStall } from "./stall.ts";
+import { countOpenDecisions } from "./decision-key.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -1522,12 +1523,12 @@ export function buildView(input: CollabViewInput): CollabView {
     thoughts: input.parentActivity?.thoughts ?? [],
   });
 
-  /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
-  let openQuestions = 0;
-  for (const entry of input.board) {
-    if (entry.kind === "question") openQuestions += 1;
-    else if (entry.kind === "answer" && openQuestions > 0) openQuestions -= 1;
-  }
+  /**
+   * 未决提问：按 seq 逐条算「哪一条还开着」，不再用净额。
+   * 净额算不出是哪一条，也认不出「带 key 的提问已经被点名关掉」，
+   * 于是面板会一直催一个早就答过的问题（判据在 lib/collab/decision-key.ts）。
+   */
+  const openQuestions = countOpenDecisions(input.board);
 
   /**
    * 空集不算阻塞：没有子 Agent 时「全部子 Agent 通过校验」是 vacuously true。

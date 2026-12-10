@@ -63,7 +63,8 @@ test("全流程：派活 -> verify 绿 -> 签发 done -> complete，且结果落
     if (!disk?.ok) return;
     assert.equal(disk.plan.nodes.every((node) => node.status === "verified"), true);
     assert.equal(disk.plan.usage["a"]?.tokens, 10);
-    assert.deepEqual(readdirSync(join(cwd, ".pi")), ["knowledge.jsonl", "project.json", "tasks"]);
+    /* supervision/ 是 loop 每 tick 打的监督心跳（turnend-guard 判「监督是否还活着」用）。 */
+    assert.deepEqual(readdirSync(join(cwd, ".pi")), ["knowledge.jsonl", "project.json", "supervision", "tasks"]);
   });
 });
 

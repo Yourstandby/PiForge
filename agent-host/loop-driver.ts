@@ -32,6 +32,7 @@ import {
   type RetryMode,
 } from "./project-plan.ts";
 import { decideTick, summarizePlan, type PlanSummary, type TickDecision } from "./loop-tick.ts";
+import { touchSupervisionBeacon } from "./turnend-guard.ts";
 import {
   EMPTY_CAPABILITIES,
   detectCapabilityGaps,
@@ -352,6 +353,12 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const emit = (event: LoopEvent) => {
     events.push(event);
     deps.onEvent?.(event);
+    /*
+     * 监督心跳：每 tick 打一次。收尾守卫（turnend-guard）靠它区分
+     * 「loop 还活着、只是慢」和「loop 死了、活还挂着」—— 没有心跳它就得把停下的活续上，
+     * 心跳新鲜时它一律不打扰。
+     */
+    touchSupervisionBeacon(planRoot);
   };
   const save = (plan: ProjectPlan): ProjectPlan => saveProjectPlan(planRoot, plan, now());
 
@@ -378,6 +385,8 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   }
 
   let plan = loaded.plan;
+  /* 第一拍立刻打：run 刚起来就崩也不会留下「从未有心跳」的假死状态。 */
+  touchSupervisionBeacon(planRoot);
 
   // 每个任务最近几次失败的原文。只在内存里：崩溃后重派会丢掉旧输出，
   // 但 attempt 计数和指纹都在计划文件里有，闸门本身不受影响。

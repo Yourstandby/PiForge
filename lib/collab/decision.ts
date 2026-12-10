@@ -10,6 +10,7 @@
  * 由渲染层给「继续 / 等一下」这类通用出口，绝不假装读懂了。
  */
 import type { BoardEntry } from "@contract/domains/board";
+import { decisionKeyRef, parseDecisionKey } from "./decision-key.ts";
 
 export interface DecisionChoice {
   id: string;
@@ -132,7 +133,18 @@ export function openQuestion(board: readonly BoardEntry[]): BoardEntry | null {
       pending = APPROVAL_QUESTION.test(entry.text) ? null : entry;
       continue;
     }
-    if (pending && (entry.kind === "answer" || entry.author.role === "user")) pending = null;
+    if (pending && (entry.kind === "answer" || entry.author.role === "user")) {
+      /*
+       * 带 key 的提问只认点名关闭（refs 的 resolve:<key> 或正文里的 [key=<key>]）：
+       * 顺手关掉一个带 key 的决策等于假通过。人自己说话例外 —— 人就是权威。
+       */
+      const target = parseDecisionKey(pending.text);
+      const refs = (entry.refs ?? []).map(String);
+      const named = target
+        ? refs.includes(decisionKeyRef(target)) || parseDecisionKey(entry.text) === target
+        : false;
+      if (!target || named || entry.author.role === "user") pending = null;
+    }
   }
   return pending;
 }
