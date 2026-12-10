@@ -202,15 +202,29 @@ export function SuperagentChip({ card, onExpand }: { card: SuperagentCard; onExp
  */
 const ENABLE_VARS: ReadonlyArray<{ key: string; value: string; hint?: string; fill?: boolean }> = [
   { key: "PIFORGE_SUPERAGENT", value: "1", hint: "总开关" },
-  { key: "PIFORGE_SUPERAGENT_REPO", value: "owner/repo", hint: "监听的仓", fill: true },
-  { key: "PIFORGE_SUPERAGENT_TOKEN", value: "ghp_xxx", hint: "有 repo 读权限即可", fill: true },
-  { key: "PIFORGE_SUPERAGENT_AGENT_LOGINS", value: "@你的bot", hint: "替它认领的账号", fill: true },
-  { key: "PIFORGE_SUPERAGENT_ALLOWED", value: "你的账号", hint: "允许派活的人", fill: true },
-  { key: "PIFORGE_SUPERAGENT_MODE", value: "observe", hint: "先只看，不动手" },
+  { key: "PIFORGE_SUPERAGENT_REPO", value: "owner/repo", hint: "监听的仓（issue）", fill: true },
+  { key: "PIFORGE_SUPERAGENT_TOKEN", value: "ghp_xxx", hint: "该仓的 issue 读写", fill: true },
+  { key: "PIFORGE_SUPERAGENT_AGENT_LOGINS", value: "你的bot", hint: "不带 @，逗号分隔", fill: true },
+  { key: "PIFORGE_SUPERAGENT_ALLOWED", value: "你的账号", hint: "谁能派活，逗号分隔", fill: true },
+  { key: "PIFORGE_SUPERAGENT_MODE", value: "observe", hint: "observe 只看 / auto 真派" },
 ];
 
 /** 统计还有几个占位符没填：直接当标题旁的计数做提示，不额外解释。 */
 const ENABLE_TODO = ENABLE_VARS.filter((row) => row.fill).length;
+
+/**
+ * 配好之后**它自己是怎么工作的**：一段三步的就地说明。
+ *
+ * 光列环境变量回答不了「这个驻场功能要怎么用」—— 变量只说明怎么打开开关，
+ * 打开以后人该做什么（在 issue 里 @ 一下）、它做什么（研判 → 候选 → 派工 → 回写）、
+ * 第一周怎么验收（observe 只看、一致率 ≥85% 再切 auto）都在这张卡上，
+ * 用户不必去翻 agent-host/superagent/README.md。
+ */
+const ENABLE_FLOW: ReadonlyArray<{ step: string; body: string }> = [
+  { step: "1", body: "在仓库里发一条 issue 或评论：" },
+  { step: "2", body: "它 10 秒内研判 → 卡上「它会接什么」出现候选；observe 模式只记 would_accept，不派工。" },
+  { step: "3", body: "看顺了把 MODE 换成 auto，它就把活派给工作台里的席位，做完回写到 issue。" },
+];
 
 export function SuperagentDisabledChip({
   open,
@@ -284,11 +298,37 @@ export function SuperagentDisabledHelp({ id }: { id: string }) {
         ))}
       </dl>
 
+      {/* 「怎么用」与「怎么开」分两段：开关只是前提，人真正要的是打开之后那三步。 */}
+      <ol className="mt-3 flex flex-col gap-1 border-t border-[var(--border)] pt-2.5">
+        {ENABLE_FLOW.map((row) => (
+          <li key={row.step} className="flex gap-2">
+            <span
+              aria-hidden
+              className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-mono text-[10px] leading-none text-[var(--accent)]"
+            >
+              {row.step}
+            </span>
+            <span className="text-[var(--ink-2)]">
+              {row.body}
+              {row.step === "1" ? (
+                <>
+                  {" "}
+                  <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink)]">
+                    @{"{你的bot}"} 帮我修 X
+                  </code>
+                </>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+
       <p className="mt-2 text-[var(--ink-mut)]">
         只想先看版式：再加一行{" "}
         <code className="rounded-[3px] bg-[var(--sunken)] px-1 font-mono text-[var(--ink-2)]">
           PIFORGE_SUPERAGENT_DEMO=1
         </code>
+        。随时点开卡上的「暂停」能立刻停派工。
       </p>
     </div>
   );

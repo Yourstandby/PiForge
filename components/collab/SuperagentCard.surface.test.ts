@@ -55,6 +55,11 @@ test("空态与未启用态都在：未启用有 chip + 启用说明，不画错
   // 未启用必须有一枚 chip + 可照抄的启用说明，否则用户只看到"这里什么都没有"。
   assert.match(component, /export function SuperagentDisabledChip/);
   assert.match(component, /PIFORGE_SUPERAGENT_REPO/);
+  /* 开关 ≠ 用法：卡上既要能照抄地开，也要说清开了以后人做什么（@ bot → 研判候选 → 看顺了切 auto）。
+     只列环境变量的话，用户读完仍然问「这功能怎么用」。 */
+  assert.match(component, /const ENABLE_FLOW/, "启用说明要带使用流程");
+  assert.match(component, /would_accept/, "要说清 observe 模式只记不派");
+  assert.match(component, /MODE 换成 auto/, "要说清验收后怎么切自动");
   assert.match(surface, /SuperagentDisabledChip/);
 });
 
