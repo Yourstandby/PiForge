@@ -44,6 +44,29 @@ export interface CollabHealth {
 
 const POLL_MS = 20_000;
 
+/**
+ * crew 的内容指纹。
+ *
+ * 为什么需要它：每 20 秒拉一次就会 `setHealth(新对象)`，而右栏把 `crew[id]` 直接交给
+ * `NodeCard` 的 memo —— 引用一变，整板卡片全重渲。状态行是低频数据，绝大多数轮次内容
+ * 一个字都没变，那种情况下引用也不该变。
+ */
+function crewFingerprint(crew: CollabHealth["crew"]): string {
+  return Object.keys(crew)
+    .sort()
+    .map((id) => {
+      const state = crew[id]!;
+      return [id, state.state, state.sinceLine, state.expired ? 1 : 0, state.text].join("|");
+    })
+    .join("\n");
+}
+
+/** 内容没变就复用旧的 crew 对象；变了才换（换引用是给 memo 的信号，不是副产品）。 */
+function withStableCrew(previous: CollabHealth, next: CollabHealth): CollabHealth {
+  if (previous.crew === next.crew) return next;
+  return crewFingerprint(previous.crew) === crewFingerprint(next.crew) ? { ...next, crew: previous.crew } : next;
+}
+
 export function useCollabHealth(cwd: string | null): {
   health: CollabHealth | null;
   error: string | null;
@@ -69,7 +92,7 @@ export function useCollabHealth(cwd: string | null): {
         const data = (await response.json().catch(() => ({}))) as CollabHealth & { error?: string };
         if (cancelled) return;
         if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
-        setHealth(data);
+        setHealth((previous) => (previous ? withStableCrew(previous, data) : data));
         setError(null);
       } catch (cause) {
         if (cancelled) return;

@@ -51,7 +51,7 @@ import {
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
 import { decisionKeyRef, resolveDecisions } from "@/lib/collab/decision-key";
 import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
-import { useCollabHealth } from "@/hooks/useCollabHealth";
+import { useCollabHealth, type CollabHealth, type CrewStateView } from "@/hooks/useCollabHealth";
 import { ReadOnlyBanner, readOnlyReason } from "./ReadOnlyBanner";
 
 /**
@@ -61,6 +61,13 @@ import { ReadOnlyBanner, readOnlyReason } from "./ReadOnlyBanner";
  * 不需要它（人回话本来就会关掉最近一条）；而带 key 的提问如果没人点名，就会一直挂着，
  * 面板上「N 个待回答」永远不减少。
  */
+/** 空 crew 用同一个冻结常量：`?? {}` 每次渲染都是新对象，会把 NodeCard 的 memo 打穿。 */
+const EMPTY_CREW: Record<string, CrewStateView> = Object.freeze({});
+
+function crewOf(health: CollabHealth | null): Record<string, CrewStateView> {
+  return health?.crew ?? EMPTY_CREW;
+}
+
 function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): string[] {
   const { open } = resolveDecisions(board);
   for (let at = open.length - 1; at >= 0; at -= 1) {
@@ -1318,7 +1325,7 @@ function SurfaceLive({
             gateWaitNote={gateWait}
             onGateRelease={gateRelease}
             gateReleased={view.gateReleased}
-            crew={health?.crew ?? {}}
+            crew={crewOf(health)}
             readOnly={Boolean(health?.readOnly)}
             readOnlyReason={readOnlyReason(health)}
             onControlSeat={controlSeat}
