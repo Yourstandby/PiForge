@@ -8,6 +8,8 @@
  */
 import { join } from "node:path";
 import type { Overview } from "./views.ts";
+import { cardOf } from "./card.ts";
+import type { SuperagentCard } from "../../contract/domains/superagent.ts";
 import type { SuperagentRuntime } from "./runtime.ts";
 import type { AcceptMode } from "./policy.ts";
 import type { GitHubClient } from "./sources/github/poll.ts";
@@ -152,4 +154,12 @@ export async function stopSuperagent(): Promise<void> {
 /** 面板/健康检查读这一个。 */
 export function superagentOverview(): Overview | undefined {
   return running?.overview();
+}
+
+/** 卡片模型（RPC `superagent.overview` 直接回它）。 */
+export function superagentCard(
+  overview: Overview,
+  options: { mode?: "off" | "observe" | "auto"; paused?: boolean } = {},
+): SuperagentCard {
+  return cardOf(overview, options);
 }

@@ -435,6 +435,12 @@ export interface AgentHostMethods {
     result: { started: boolean };
   };
 
+  // ---- 驻场 Agent 卡片（只读；Host 未启用时回 { enabled: false }）----
+  "superagent.overview": {
+    params: { mode?: "off" | "observe" | "auto"; paused?: boolean };
+    result: import("./domains/superagent.ts").SuperagentCardResult;
+  };
+
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
     /**
@@ -989,6 +995,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "memory.forget",
   "memory.stats",
   "models.refresh",
+  "superagent.overview",
   "watchdog.status",
   "watchdog.configure",
   "watchdog.task",

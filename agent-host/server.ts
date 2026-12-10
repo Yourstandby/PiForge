@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
+import { superagentCard, superagentOverview } from "./superagent/service.ts";
 import {
   HANDSHAKE_TIMEOUT_MS,
   HEARTBEAT_INTERVAL_MS,
@@ -2185,6 +2186,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         )
           .then((page) => result(state, frame.id, page))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      case "superagent.overview": {
+        // 只读：把域状态折成卡片模型。没启用就回 { enabled: false }，UI 直接不渲染。
+        const overview = superagentOverview();
+        result(state, frame.id, overview ? superagentCard(overview, params) : { enabled: false });
         return;
       }
       case "watchdog.status": {

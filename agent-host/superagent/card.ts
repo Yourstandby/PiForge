@@ -10,38 +10,13 @@
  * 空态也是内容：observe 模式下"还没有候选"本身就是要给人看的信息，不能整段消失。
  */
 import type { Overview, TicketRow } from "./views.ts";
+import type { CardRow, CardSection, CardTone, SuperagentCard } from "../../contract/domains/superagent.ts";
 
-export type CardTone = "ok" | "busy" | "attention" | "off";
+// 类型定义在 contract（跨进程契约），这里只负责生产。
+export type { CardRow, CardSection, CardTone, SuperagentCard };
 
-export interface CardRow {
-  id: string;
-  title: string;
-  /** 右侧的小字：走的是状态，不是描述。 */
-  meta?: string;
-  /** 等人时才有的那一个问题（原文，不截断到看不懂）。 */
-  question?: string;
-  /** 点击去哪儿。 */
-  action?: { kind: "ticket" | "thread" | "decision" | "effect"; ref: string };
-}
-
-export interface CardSection {
-  kind: "attention" | "working" | "idle" | "wouldAccept" | "dropped" | "problems";
-  title: string;
-  /** 这一段为空时要显示的话；不给就是"空了整段隐藏"。 */
-  empty?: string;
-  rows: CardRow[];
-  /** 超上限时剩下的条数。 */
-  more?: number;
-  /** 只有 problem 段用到：是不是让整张卡变色。 */
-  alarming?: boolean;
-}
-
-export interface CardModel {
-  status: { tone: CardTone; label: string; detail?: string };
-  sections: CardSection[];
-  counts: { open: number; ended: number; decisions: number };
-  actions: { id: "pause" | "resume" | "openState"; label: string }[];
-}
+/** 卡片模型：与 contract 的 `SuperagentCard` 同形（名字保留是为了 Host 侧读起来顺）。 */
+export type CardModel = SuperagentCard;
 
 export interface CardOptions {
   /** 卡片一次最多列几条（默认 5）。 */

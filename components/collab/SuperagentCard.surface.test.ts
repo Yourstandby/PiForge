@@ -1,0 +1,79 @@
+/**
+ * 结构护栏：驻场卡片只许画，不许算。
+ *
+ * 钉的是纪律，不是像素：
+ *   1. 顺序/文案/上限/tone 全来自 Host 的 card.ts —— 组件里出现 sort/slice/文案常量就是越权；
+ *   2. 只用 collab 既有令牌（写过 var(--line) 这种不存在的，CSS 不报错、颜色会悄悄退化）；
+ *   3. 空态与未启用态必须存在，且不渲染红条（"没启用"不是错误）；
+ *   4. 路由只读：GET 转发 superagent.overview，不写库、不发外部请求。
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
+const component = read("components/collab/SuperagentCard.tsx");
+const route = read("app/api/superagent/route.ts");
+const contract = read("contract/domains/superagent.ts");
+
+/** collab 里真实存在的令牌（见 app/collab-v2.css）。 */
+const TOKENS = new Set([
+  "--accent", "--accent-soft", "--accent-ring",
+  "--ink", "--ink-sub", "--ink-mut", "--ink-faint",
+  "--surface", "--sunken", "--border", "--bg", "--canvas",
+  "--st-work", "--st-idle", "--st-block", "--st-done",
+  "--r-sm", "--r-md", "--r-lg",
+  "--shadow-card", "--shadow-drawer", "--shadow-lift",
+  "--fs-ui", "--fs-body", "--fs-meta", "--fs-display",
+]);
+
+test("组件只引用真实存在的令牌", () => {
+  const used = [...component.matchAll(/var\((--[a-z-]+)\)/g)].map((match) => match[1]!);
+  assert.ok(used.length > 0, "组件应当用令牌而不是硬编码颜色");
+  for (const token of used) assert.ok(TOKENS.has(token), "用了不存在的令牌 " + token);
+  assert.doesNotMatch(component, /#[0-9a-fA-F]{3,6}\b/, "不许硬编码颜色");
+});
+
+test("组件不算：没有排序、截断、上限", () => {
+  assert.doesNotMatch(component, /\.sort\(/, "顺序由 Host 定");
+  assert.doesNotMatch(component, /\.slice\(/, "上限由 Host 定");
+  assert.doesNotMatch(component, /limit/, "上限只能来自 Host");
+});
+
+test("空态与未启用态都在，且未启用不渲染任何东西", () => {
+  assert.match(component, /section\.empty/, "段空态要画");
+  assert.match(component, /没有需要你的事/, "收起态要有一行话");
+  assert.match(component, /"enabled" in props\.card/, "未启用直接 return null");
+  assert.doesNotMatch(component, /role="alert"/, "未启用不是错误态");
+});
+
+test("只渲染 props：不 fetch、不 import Host", () => {
+  assert.doesNotMatch(component, /fetch\(/);
+  assert.doesNotMatch(component, /from "[^"]*agent-host/, "注释里可以提，import 不行");
+  assert.match(component, /contract\/domains\/superagent\.ts/, "类型只能来自 contract");
+});
+
+test("无障碍：region + label + 段用 labelledby + 可见焦点", () => {
+  assert.match(component, /role="region"/);
+  assert.match(component, /aria-label="驻场"/);
+  assert.match(component, /aria-labelledby=/);
+  assert.match(component, /focus-visible:outline/);
+});
+
+test("路由只读：只导出 GET，且只转发 superagent.overview", () => {
+  assert.match(route, /export async function GET/);
+  assert.doesNotMatch(route, /export async function POST/);
+  assert.match(route, /"superagent\.overview"/);
+  assert.doesNotMatch(route, /fetch\(/, "外部请求只能由 Host 发");
+  assert.match(route, /no-store/, "只读快照必须禁用缓存");
+});
+
+test("契约与 Host 同形：字段名只在 contract 定义一次", () => {
+  for (const field of ["CardTone", "CardRow", "CardSection", "SuperagentCard", "SuperagentCardResult"]) {
+    const pattern = new RegExp("export (type|interface) " + field);
+    assert.match(contract, pattern, "契约缺少 " + field);
+  }
+  const cardSource = read("agent-host/superagent/card.ts");
+  assert.match(cardSource, /contract\/domains\/superagent\.ts/, "Host 侧类型必须来自 contract，不许本地另起一份");
+});
