@@ -18,9 +18,11 @@ export async function GET(req: Request) {
     const params = new URL(req.url).searchParams;
     const mode = params.get("mode");
     const paused = params.get("paused");
+    const sessionId = params.get("sessionId");
     const card = await getAgentHostClient().call("superagent.overview", {
       ...(mode === "off" || mode === "observe" || mode === "auto" ? { mode } : {}),
       ...(paused === "1" || paused === "true" ? { paused: true } : {}),
+      ...(sessionId ? { sessionId } : {}),
     });
     return NextResponse.json(card, {
       headers: { "x-request-id": requestId, "cache-control": "no-store" },
@@ -46,7 +48,11 @@ export async function POST(req: Request) {
         { status: 400, headers: { "x-request-id": requestId, "cache-control": "no-store" } },
       );
     }
-    const state = await getAgentHostClient().call("superagent.pause", { paused: body.paused });
+    const sessionId = (body as { sessionId?: unknown }).sessionId;
+    const state = await getAgentHostClient().call("superagent.pause", {
+      paused: body.paused,
+      ...(typeof sessionId === "string" && sessionId ? { sessionId } : {}),
+    });
     return NextResponse.json(state, {
       headers: { "x-request-id": requestId, "cache-control": "no-store" },
     });

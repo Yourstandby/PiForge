@@ -368,7 +368,7 @@ function SurfaceLive({
     let stopped = false;
     const load = () => {
       // 上 auto 之前一直是 observe：卡片会显示"它会接什么"，包括"还没看到值得接的单"。
-      fetchSuperagentCard({ mode: "observe" })
+      fetchSuperagentCard({ mode: "observe", sessionId })
         .then((card) => { if (!stopped) setSuperagentCard(card); })
         .catch(() => { if (!stopped) setSuperagentCard(undefined); });
     };
@@ -1301,8 +1301,8 @@ function SurfaceLive({
             onAction={(id) => {
               if (id === "openState") return;
               const paused = id === "pause";
-              void setSuperagentPaused(paused)
-                .then(() => fetchSuperagentCard({ mode: "observe" }))
+              void setSuperagentPaused(paused, sessionId)
+                .then(() => fetchSuperagentCard({ mode: "observe", sessionId }))
                 .then(setSuperagentCard)
                 .catch(() => setSuperagentCard(undefined));
             }}

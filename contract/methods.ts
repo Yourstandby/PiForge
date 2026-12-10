@@ -437,7 +437,11 @@ export interface AgentHostMethods {
 
   // ---- 驻场 Agent 卡片（只读；Host 未启用时回 { enabled: false }）----
   "superagent.overview": {
-    params: { mode?: "off" | "observe" | "auto"; paused?: boolean };
+    /**
+     * `sessionId` 是**这张卡片挂在哪个会话上**：派活与研判都拿它当父会话。
+     * 不传就退到「根会话 → 第一个活会话」——多会话并行时会挑错，所以 UI 应当传。
+     */
+    params: { mode?: "off" | "observe" | "auto"; paused?: boolean; sessionId?: string };
     result: import("./domains/superagent.ts").SuperagentCardResult;
   };
   /**
@@ -445,7 +449,7 @@ export interface AgentHostMethods {
    * 未启用时回 `{ enabled: false }`（不是错误）。
    */
   "superagent.pause": {
-    params: { paused: boolean };
+    params: { paused: boolean; sessionId?: string };
     result: { enabled: false } | { enabled: true; paused: boolean };
   };
 

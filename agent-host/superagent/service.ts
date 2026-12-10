@@ -26,6 +26,28 @@ export interface SuperagentProviders {
 }
 
 let providers: SuperagentProviders | undefined;
+/** RPC 传来的「这张卡片挂在哪个会话上」：优先用它当父会话。 */
+let preferredSessionId: string | undefined;
+
+/**
+ * 选父会话：先看 RPC 指定的那个（且必须还活着），再退到「根会话」，最后才第一个活会话。
+ *
+ * 为什么要"根会话"这一档：多会话并行时，第一个活会话可能是个子会话；
+ * 拿它当父级，派出去的东西会挂在别人的树下面。根会话（没有父级的那个）才是工作台的主线。
+ */
+export function pickSessionId(
+  preferred: string | undefined,
+  live: readonly { sessionId: string; parentSessionId?: string | null }[],
+): string | undefined {
+  if (preferred && live.some((session) => session.sessionId === preferred)) return preferred;
+  const root = live.find((session) => !session.parentSessionId);
+  return root?.sessionId ?? live[0]?.sessionId;
+}
+
+/** RPC 每次访问都报一次自己挂在哪个会话上（幂等）。 */
+export function setPreferredSession(sessionId: string | undefined): void {
+  if (sessionId) preferredSessionId = sessionId;
+}
 let running: SuperagentRuntime | undefined;
 /** 上次启动尝试的日志器；注册晚于启动时用它补一次启动。 */
 let pendingLog: ((message: string) => void) | undefined;
@@ -48,7 +70,7 @@ async function autoWire(): Promise<boolean> {
       import("../subagents.ts"),
       import("../rpc-manager.ts"),
     ]);
-    const sessionId = () => listRpcSessions()[0]?.sessionId;
+    const sessionId = () => pickSessionId(preferredSessionId, listRpcSessions());
     providers = {
       spawnSubagent: createSubagentSpawn({
         sessionId,
