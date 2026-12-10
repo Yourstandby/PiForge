@@ -137,7 +137,15 @@ export function createDesktopBoardFactory(): ExtensionFactory {
              * 预检不 spawn、文件索引有缓存，便宜到可以 await。
              */
             const pre = await preflightDispatch(dispatchInput).catch(() => null);
-            void dispatchSeatAgents(dispatchInput).catch(() => undefined);
+            void dispatchSeatAgents(dispatchInput).catch((error: unknown) => {
+              /* 不要静默：模型写板是派活最常用的入口，吞掉之后它只看到「写板成功」，
+                 转手自己把席位的活干完 —— 面板上却是一张永远不动的卡。 */
+              console.warn(
+                "[board] dispatchSeatAgents failed",
+                sessionId,
+                error instanceof Error ? error.message : String(error),
+              );
+            });
             const hint = pre ? dispatchHint(pre) : null;
             if (hint) text = text + "\n\n" + hint;
             /**

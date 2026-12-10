@@ -28,6 +28,7 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { collectSessionHealth, type SessionHealth } from "../lib/collab/session-health.ts";
+import { MERGE_AUTHORITIES, TASK_DELIVERY_MODES } from "../lib/collab/task-brief.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { readLoopStatus } from "./loop-status.ts";
 import type { HostHealth } from "../contract/methods.ts";
@@ -2329,6 +2330,21 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         const mergeAuthority = readString(params, "mergeAuthority");
         if (Boolean(deliveryMode) !== Boolean(mergeAuthority)) {
           fail(state, frame.id, "E_INVALID_PARAMS", "deliveryMode 与 mergeAuthority 必须成对给");
+          return;
+        }
+        /**
+         * 值域也要在这里拦。
+         *
+         * 拼错的 `"direct_pr"` 能通过上面的"成对"校验，然后在 board-dispatch 里被判成
+         * 不合法 —— 那一步只会落一条中性 note，界面上仍然是「发送成功，只是棋子没动」。
+         * 能在入口一次说清的事，不要留到下游靠人读板子发现。
+         */
+        if (deliveryMode && !(TASK_DELIVERY_MODES as readonly string[]).includes(deliveryMode)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deliveryMode 必须是 " + TASK_DELIVERY_MODES.join(" / "));
+          return;
+        }
+        if (mergeAuthority && !(MERGE_AUTHORITIES as readonly string[]).includes(mergeAuthority)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "mergeAuthority 必须是 " + MERGE_AUTHORITIES.join(" / "));
           return;
         }
         try {
