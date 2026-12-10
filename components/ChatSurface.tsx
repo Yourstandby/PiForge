@@ -888,6 +888,8 @@ function ChatSession({
         flags: { sessionSplitHint },
         // 未运行的会话没有 contextUsage（Host 侧还没有 wrapper）→ 用 transcript 估算。
         contextTokens: chat.contextUsage?.tokens ?? (estimateContextTokens(messages) || null),
+        // 会话过长按窗口占比（45%）判断，不按绝对 token：1M 窗口下 200k 只是两成。
+        contextWindow: chat.contextUsage?.contextWindow ?? chat.contextBudget?.ceiling ?? null,
         hasMessages: messages.length > 0,
         // 只有真正闲置过的会话才算“恢复”：新会话的 modified 就是刚刚，不会触发。
         lastActivityAt: resumeBaseline.lastActivityAt,
@@ -896,7 +898,16 @@ function ChatSession({
         dismissed: dismissedGuards,
       }),
     // messages 用于估算上下文（未运行会话没有 contextUsage）；依赖整数组才能跟上内容变化。
-    [chat.contextUsage?.tokens, chat.prefixAudit, messages, dismissedGuards, sessionSplitHint, resumeBaseline],
+    [
+      chat.contextUsage?.tokens,
+      chat.contextUsage?.contextWindow,
+      chat.contextBudget?.ceiling,
+      chat.prefixAudit,
+      messages,
+      dismissedGuards,
+      sessionSplitHint,
+      resumeBaseline,
+    ],
   );
 
   /**

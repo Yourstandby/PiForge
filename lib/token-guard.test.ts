@@ -8,6 +8,7 @@ import {
   isPrefixInvalidated,
   resolveSessionSplitHint,
   resolveTokenGuards,
+  sessionTooLongThreshold,
   takeResumeBaseline,
 } from "./token-guard.ts";
 
@@ -135,6 +136,27 @@ test("会话过长提示：≥200k 时出现，且与恢复提示可共存", () 
     ),
     ["resume-cost"],
   );
+});
+
+test("会话过长按窗口占比触发：1M 窗口下 45%（450k）才提示，22% 不再打扰", () => {
+  // 回归：绝对 200k 阈值 = 1M 窗口的 20%，用户看到 22.7% 就挂着提示，学会无视它。
+  assert.equal(sessionTooLongThreshold(1_000_000), 450_000);
+  assert.deepEqual(
+    resolveTokenGuards({ contextTokens: 227_000, hasMessages: true, contextWindow: 1_000_000 }),
+    [],
+  );
+  assert.equal(
+    resolveTokenGuards({ contextTokens: 450_000, hasMessages: true, contextWindow: 1_000_000 }).filter(
+      (hint) => hint.kind === "session-too-long",
+    ).length,
+    1,
+  );
+  // 窗口未知（只有 transcript 估算）时仍走绝对兜底，保持原行为
+  assert.equal(sessionTooLongThreshold(null), SPLIT_TOKENS_THRESHOLD);
+  assert.equal(sessionTooLongThreshold(undefined), SPLIT_TOKENS_THRESHOLD);
+  assert.equal(sessionTooLongThreshold(0), SPLIT_TOKENS_THRESHOLD);
+  // 小窗口模型按比例也跟着变小：200k 窗口 → 90k
+  assert.equal(sessionTooLongThreshold(200_000), 90_000);
 });
 
 test("用户关掉过的提示类型不再出现（本会话内）", () => {

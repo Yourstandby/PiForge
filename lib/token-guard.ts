@@ -50,8 +50,29 @@ export const RESUME_TOKENS_THRESHOLD = 20_000;
  * 重发探路”，反而制造真实开销；所以宁可只在一分钟内真正值得说的那一次出现。
  */
 export const RESUME_IDLE_MS = 10 * 60_000;
-/** 会话拆分建议的上下文阈值（≈ 本机 cacheRead 中位的 1.4 倍）。 */
+/**
+ * 会话拆分建议的上下文阈值 —— 按**窗口占比**算，而不是绝对 token 数。
+ *
+ * 原来的绝对阈值 200k 在 1M 窗口的模型上等于 20%：刚聊到两成、每轮重读量还完全
+ * 可以接受的时候就把「每轮都要重读」挂在输入框上方，用户只会学会无视它。
+ * 改成 45%：环走黄（60%）之前先说一次，说的是「再往下就要贵了」，而不是「你已经贵了」。
+ */
+export const SESSION_TOO_LONG_RATIO = 0.45;
+/**
+ * 窗口未知时的绝对兜底阈值（≈ 本机 cacheRead 中位的 1.4 倍）。
+ *
+ * 只在拿不到 `contextUsage.contextWindow`（例如未运行会话、只有 transcript 估算）
+ * 时使用；有窗口就按 {@link SESSION_TOO_LONG_RATIO} 换算。
+ */
 export const SPLIT_TOKENS_THRESHOLD = 200_000;
+
+/** 会话过长提示的实际触发点：有窗口按比例，没窗口退回绝对阈值。 */
+export function sessionTooLongThreshold(contextWindow?: number | null): number {
+  if (typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0) {
+    return Math.round(contextWindow * SESSION_TOO_LONG_RATIO);
+  }
+  return SPLIT_TOKENS_THRESHOLD;
+}
 
 export type TokenGuardKind = "prefix-invalidated" | "resume-cost" | "session-too-long";
 
@@ -159,6 +180,11 @@ export interface TokenGuardFlags {
 export interface TokenGuardInput {
   /** 当前上下文 token 数（`agent.state.contextUsage.tokens`），用于估算重发成本。 */
   contextTokens?: number | null;
+  /**
+   * 当前模型的上下文窗口（`contextUsage.contextWindow`）。给定时
+   * `session-too-long` 按 {@link SESSION_TOO_LONG_RATIO} 比例触发。
+   */
+  contextWindow?: number | null;
   /** 是否已经有过对话（全新会话不提示恢复成本）。 */
   hasMessages?: boolean;
   /** `agent.state.prefixAudit` */
@@ -265,7 +291,7 @@ export function resolveTokenGuards(input: TokenGuardInput): TokenGuardHint[] {
     });
   }
 
-  if (!dismissed.has("session-too-long") && contextTokens >= SPLIT_TOKENS_THRESHOLD) {
+  if (!dismissed.has("session-too-long") && contextTokens >= sessionTooLongThreshold(input.contextWindow)) {
     // L-B 实验臂：同一条提示 + 动作入口；关闭时与引入前完全一致（无 action 字段）。
     hints.push(
       input.flags?.sessionSplitHint === true
