@@ -26,12 +26,17 @@ let running: SuperagentRuntime | undefined;
 /** 上次启动尝试的日志器；注册晚于启动时用它补一次启动。 */
 let pendingLog: ((message: string) => void) | undefined;
 let pendingStateDir: string | undefined;
+/** 正在启动中的那次；并发调用共用它，绝不并行开第二个库。 */
+let starting: Promise<SuperagentRuntime | undefined> | undefined;
 
 /** Host 启动完后注册一次；重复注册以最后一次为准（热重载/换模型时用）。 */
 export function registerSuperagentProviders(next: SuperagentProviders): void {
   providers = next;
   // Host 常常先起服务、后才有会话可用：注册晚到时补一次启动，不让它永远停在"缺提供者"。
-  if (pendingLog && !running) void startSuperagentFromEnv(pendingLog, pendingStateDir).catch(() => {});
+  // 用 setImmediate 而不是直接调：调用方往往紧接着自己显式启动一次，同步抢跑会拿到一次空启动的旧 promise。
+  const log = pendingLog;
+  const stateDir = pendingStateDir;
+  if (log) setImmediate(() => { if (!running) void startSuperagentFromEnv(log, stateDir).catch(() => {}); });
 }
 
 export interface EnvConfig {
@@ -97,7 +102,15 @@ export async function startSuperagent(
 }
 
 /** Host 启动时调：没开/缺提供者就返回 undefined，不抛。 */
-export async function startSuperagentFromEnv(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
+export function startSuperagentFromEnv(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
+  // 两个写者同时开同一个库 = 灾难。已经在跑就复用，正在起就等它（注册晚到会走到这条路）。
+  if (running) return Promise.resolve(running);
+  if (starting) return starting;
+  starting = startOnce(log, defaultStateDir).finally(() => { starting = undefined; });
+  return starting;
+}
+
+async function startOnce(log: (message: string) => void, defaultStateDir?: string): Promise<SuperagentRuntime | undefined> {
   pendingLog = log;
   pendingStateDir = defaultStateDir;
   const config = superagentConfigFromEnv(process.env, defaultStateDir);
@@ -118,6 +131,14 @@ export async function startSuperagentFromEnv(log: (message: string) => void, def
 
 /** Host 关停时调；没启动过就 no-op。 */
 export async function stopSuperagent(): Promise<void> {
+  // 启动还没落定就关：先等它开完再关，否则库会留在打开状态（Windows 上就是 EPERM）。
+  if (starting) {
+    try {
+      await starting;
+    } catch {
+      // 启动失败就没什么可关的
+    }
+  }
   const runtime = running;
   running = undefined;
   if (!runtime) return;

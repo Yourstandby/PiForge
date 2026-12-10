@@ -49,7 +49,7 @@ test("缺提供者：记一行日志、不启动、不抛", async () => {
   } finally {
     if (previous === undefined) { delete process.env.PIFORGE_SUPERAGENT; delete process.env.PIFORGE_SUPERAGENT_REPO; }
     else { process.env.PIFORGE_SUPERAGENT = previous; }
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -78,23 +78,24 @@ test("开了就跑：拉取 → 研判 → 工单，overview 能读到", async (
   assert.deepEqual(superagentOverview()?.counts, { open: 0, ended: 1, decisions: 1 }, "overview 读的是当前运行中的那份");
   await stopSuperagent();
   assert.equal(superagentOverview(), undefined, "停了之后不该还能读到");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test("registerSuperagentProviders 之后，环境变量启动会真的跑起来", async () => {
   const dir = mkdtempSync(join(tmpdir(), "superagent-env-"));
   const lines: string[] = [];
-  process.env.PIFORGE_SUPERAGENT = "1";
-  process.env.PIFORGE_SUPERAGENT_REPO = "acme/app";
-  process.env.PIFORGE_SUPERAGENT_STATE_DIR = dir;
-  process.env.PIFORGE_SUPERAGENT_MODE = "observe";
+  // 先注册提供者、再开环境变量：否则注册时的"补启动"会跟下面的显式启动抢同一个库。
   registerSuperagentProviders({
     complete: async () => '{"kind":"ignore","reason":"不需要"}',
     spawnSubagent: async () => ({ ok: true, text: "" }),
   });
+  process.env.PIFORGE_SUPERAGENT = "1";
+  process.env.PIFORGE_SUPERAGENT_REPO = "acme/app";
+  process.env.PIFORGE_SUPERAGENT_STATE_DIR = dir;
+  process.env.PIFORGE_SUPERAGENT_MODE = "observe";
   try {
     const runtime = await startSuperagentFromEnv((line) => lines.push(line), dir);
-    assert.ok(runtime, "应当启动");
+    assert.ok(runtime, `应当启动，日志：${lines.join(" | ")}`);
     assert.match(lines.at(0) ?? "", /已启动 repo=acme\/app mode=observe/);
     await stopSuperagent();
   } finally {
@@ -102,6 +103,6 @@ test("registerSuperagentProviders 之后，环境变量启动会真的跑起来"
     delete process.env.PIFORGE_SUPERAGENT_REPO;
     delete process.env.PIFORGE_SUPERAGENT_STATE_DIR;
     delete process.env.PIFORGE_SUPERAGENT_MODE;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
