@@ -15,6 +15,12 @@ import { Effects } from "./effects.ts";
 import { Passes } from "./passes.ts";
 import { PiForgeExecutor, type PiForgeExecutorOptions } from "./adapters/pi-executor.ts";
 import { SuperagentStore } from "./store.ts";
+import type { Trigger } from "../../packages/superagent-core/src/core/index.ts";
+
+/** Source 只需要这一个方法：拉一轮，给 Trigger。读位置记在 Source 自己里。 */
+export interface SourceLike {
+  poll(): Promise<{ triggers: Trigger[] }>;
+}
 
 export interface SuperagentRuntimeOptions {
   /** 状态目录；库是 `<stateDir>/superagent.sqlite`。 */
@@ -26,6 +32,8 @@ export interface SuperagentRuntimeOptions {
   assessor: Assessor;
   outbox: Outbox;
   spawn: PiForgeExecutorOptions["spawn"];
+  /** Source 列表：每轮 pass 先拉一遍，把 Trigger 送进域（只读，回写走 Outbox）。 */
+  sources?: SourceLike[];
   stopWorker?: PiForgeExecutorOptions["stop"];
   concurrency?: number;
   intervalMs?: number;
@@ -70,6 +78,7 @@ export class SuperagentRuntime {
     // handler 注册没有副作用，构造时就接上：这样哪怕有人忘了 start，tick 也能派工。
     this.executor.connect();
     this.passes = new Passes(this.engine, this.effects, {
+      onTick: options.sources?.length ? () => this.pollSources(options.sources!) : undefined,
       intervalMs: options.intervalMs,
       onError: (error) => options.log?.(`pass 失败: ${String(error)}`),
     });
@@ -90,6 +99,18 @@ export class SuperagentRuntime {
     this.passes.stop();
     this.started = false;
     this.store.close();
+  }
+
+  /** 一轮把每个 Source 拉一遍；单条坏数据由 Source 自己计 skipped，不打断其他 Source。 */
+  private async pollSources(sources: SourceLike[]): Promise<void> {
+    for (const source of sources) {
+      try {
+        const { triggers } = await source.poll();
+        for (const trigger of triggers) this.engine.receive(trigger);
+      } catch (error) {
+        this.options.log?.(`Source 拉取失败: ${String(error)}`);
+      }
+    }
   }
 
   /**

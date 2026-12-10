@@ -116,6 +116,34 @@ test("死在半路的 Assignment：新进程带恢复说明重启，工单不复
   cleanup();
 });
 
+test("Source 每轮被拉一次：Trigger 进域 → 产生候选（只读闭环）", async () => {
+  const { dir, cleanup } = tempDir();
+  const assessed: string[] = [];
+  const candidates: string[] = [];
+  const app = new SuperagentRuntime({
+    stateDir: dir,
+    policy: () => ({
+      version: "policy-1", paused: false, evalTimeoutMs: 60_000,
+      gate: () => ({ admissible: true, strength: "explicit", basis: BASIS }),
+      revalidate: () => true, admitsInferred: () => true,
+    }),
+    scope: { scope: () => ({ listened: true, observed: false }) },
+    assessor: { request: (candidate) => { assessed.push(candidate.evalId); candidates.push(candidate.triggers.map((t) => t.id).join(",")); } },
+    outbox: { send: () => {}, status: () => undefined, withdraw: () => {} },
+    spawn: async () => ({ ok: true, text: "不应被调用" }),
+    sources: [{ poll: async () => ({ triggers: [trigger] }) }],
+    intervalMs: 60_000,
+    clock: () => NOW,
+  });
+  await app.passes.tick();
+  assert.equal(app.store.triggers.get("t1")?.id, "t1", "Trigger 落库");
+  assert.equal(assessed.length, 1, "候选交给 assessor");
+  assert.equal(candidates[0], "t1");
+  assert.deepEqual(app.store.threads.active().map((thread) => thread.key), ["github:issue:1"], "Thread 处于 active（Eval 在跑或排队）");
+  await app.stop();
+  cleanup();
+});
+
 test("关了就关干净：stop 之后 pass 不再 tick", async () => {
   const { dir, cleanup } = tempDir();
   const calls: string[] = [];

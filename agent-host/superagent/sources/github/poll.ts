@@ -16,6 +16,15 @@ export interface Cursors {
   set(key: string, value: string): void;
 }
 
+/** 只用到 fetch 的这一小块：URL + headers 进，状态码 + JSON 出。测试注入假的即可。 */
+export interface FetchLike {
+  (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<{
+    status: number;
+    headers?: { get(name: string): string | null };
+    json(): Promise<unknown>;
+  }>;
+}
+
 export interface GitHubClient {
   /** 拉一批事件，返回新的读位置；items 可以乱序、可以重复（去重在这里做）。 */
   list(cursor: string | undefined): Promise<{ items: GitHubEvent[]; cursor: string; skipped?: number }>;

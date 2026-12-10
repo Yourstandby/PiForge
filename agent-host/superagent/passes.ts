@@ -18,6 +18,8 @@ export interface PassesOptions {
   onError?: (error: unknown) => void;
   /** 是否自己开定时器；测试里传 false，手动调 `tick()`。 */
   autoStart?: boolean;
+  /** 每轮 drain 之前先做的事：拉 Source、把 Trigger 送进域。失败要自己吞掉并记健康项。 */
+  onTick?: () => Promise<void>;
 }
 
 export class Passes {
@@ -52,6 +54,13 @@ export class Passes {
   /** 一次 pass。测试直接 await 它，就不用跟定时器打交道。 */
   async tick(): Promise<void> {
     if (this.closed) throw new Error("passes 已停止");
+    if (this.options.onTick) {
+      try {
+        await this.options.onTick();
+      } catch (error) {
+        this.fail(error);
+      }
+    }
     await this.effects.drain();
     try {
       this.engine.evaluateDue();
