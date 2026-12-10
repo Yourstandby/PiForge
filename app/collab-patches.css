@@ -226,7 +226,12 @@
   to { visibility: hidden; }
 }
 /* 代码块优先保住缩进，只在实在放不下时才折。 */
-.pf-collab.pf-collab .code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 代码块归 patches 这边，只有一套规则：保住缩进、不折行、横着滚。
+   之前 design 层写 (`white-space:pre` + `overflow-x:auto`)、这里写 `pre-wrap` + `anywhere`，
+   两条互斥，谁赢取决于选择器顺序 —— 结果是路径被随时折断（`AgentMention.tsx` 折成三行），
+   横滚条永远不出现。另外 `overflow-wrap`/`word-break` 都是**继承属性**，光删这一条不够：
+   :175 给正文挂的 `anywhere` 会继续被 `pre` 里的 `.src` 继承，所以这里必须显式清零。 */
+.pf-collab.pf-collab .code-body { white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
 .pf-collab.pf-collab .msg-text + .msg-text { margin-top: 9px; }
 /* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
 .pf-collab.pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }

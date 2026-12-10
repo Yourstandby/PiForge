@@ -117,6 +117,28 @@ export function reconcileCrewState(events: readonly CrewStatusEvent[], now: numb
 }
 
 /**
+ * 从「所有 worker 的状态行」里挑出这一位的那条。
+ *
+ * 优先 id 精确匹配；其次按名字 slug —— 状态行文件是人手写的，常写名字而不是 uuid。
+ * 都匹配不上就返回 **null**，绝不回落到聚合日志 `*`：那会让同一条状态同时挂在每一张
+ * 席位卡上，而"所有人都是 blocked"这种假象比没有状态更坏。聚合日志留给顶栏的全局一句。
+ */
+export function crewStateFor(
+  states: Record<string, CrewCurrentState>,
+  agent: { id: string; name?: string | null },
+): CrewCurrentState | null {
+  const exact = states[agent.id];
+  if (exact) return exact;
+  const slug = String(agent.name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (slug && states[slug]) return states[slug];
+  return null;
+}
+
+/**
  * 状态行该落成哪种黑板记录。
  *
  * 这是「状态行是唤醒事件」在 PiForge 里的最小落地：needs-decision 带 key 才写成 question

@@ -31,6 +31,7 @@ import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
 import { AgentAvatar } from "./AgentAvatar";
 import { CrewStateBadge } from "./CrewStateBadge";
+import { crewStateFor } from "@/lib/collab/crew-status";
 import type { CrewStateView } from "@/hooks/useCollabHealth";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
@@ -584,8 +585,10 @@ function GateCard({
              * 「0/1」保留原样 —— 那是「1 条里 0 条过」，语义是准的。
              */
             const total = Number(condition.value.split("/")[1]);
+            /* 分母为 0 时印破折号，但解释不能塞进 title：title 在触屏和键盘上都不可达，
+               而这一格恰恰是判断「这轮 Gate 到底算过没有」的位置。破折号对读屏器只是一声
+               "em dash"，所以给它 aria-hidden，另配一句 sr-only 的完整话。 */
             const valueText = total === 0 ? "—" : condition.value;
-            const valueTitle = total === 0 ? "本轮没有可统计的项" : undefined;
             return (
               <button
                 type="button"
@@ -601,8 +604,9 @@ function GateCard({
                 <i className="gate-cond-dot" aria-hidden="true" />
                 <span className="gate-cond-label">{label}</span>
                 {missing ? <span className="gate-cond-next">{missing}</span> : null}
-                <span className="gate-cond-val" title={valueTitle}>
-                  {valueText}
+                <span className="gate-cond-val">
+                  <span aria-hidden={total === 0 ? "true" : undefined}>{valueText}</span>
+                  {total === 0 ? <span className="sr-only">本轮没有可统计的项</span> : null}
                 </span>
               </button>
             );
@@ -964,7 +968,7 @@ export function CollabBoard({
         <NodeCard
           agent={agent}
           tasks={tasks}
-          crew={crew[agent.id] ?? crew["*"] ?? null}
+          crew={crewStateFor(crew, agent)}
           readOnly={readOnly}
           readOnlyReason={readOnlyReason}
           {...(onControlSeat ? { onControl: onControlSeat } : {})}
@@ -1054,7 +1058,7 @@ export function CollabBoard({
             <NodeCard
               agent={parent}
               tasks={tasks}
-              crew={crew[parent.id] ?? crew["*"] ?? null}
+              crew={crewStateFor(crew, parent)}
               readOnly={readOnly}
               readOnlyReason={readOnlyReason}
               {...(onControlSeat ? { onControl: onControlSeat } : {})}

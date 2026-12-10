@@ -187,8 +187,11 @@ function RecordAttachThumb({
       type="button"
       className={broken ? "record-attach-thumb is-broken" : "record-attach-thumb"}
       onClick={onOpen}
-      title={meter ? name + " · " + meter : name}
-      aria-label={broken ? label + " · " + name : label}
+      /* 可达名与视觉一致：读屏器听到的必须能分清"哪一张、多大、多少个 token"，
+         否则一串「预览附件」谁也认不出是哪张。破图态角标不渲染，meter 就不进名字 ——
+         悬停说有 token、眼睛看不到，是最容易让人怀疑自己看错的那种不一致。 */
+      title={[name, broken ? null : meter].filter(Boolean).join(" · ")}
+      aria-label={[label, name, broken ? null : meter].filter(Boolean).join(" · ")}
     >
       {broken ? (
         <>
