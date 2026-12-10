@@ -372,7 +372,11 @@ function SurfaceLive({
       // 上 auto 之前一直是 observe：卡片会显示"它会接什么"，包括"还没看到值得接的单"。
       fetchSuperagentCard({ mode: "observe", sessionId })
         .then((card) => { if (!stopped) setSuperagentCard(card); })
-        .catch(() => { if (!stopped) setSuperagentCard(undefined); });
+        .catch((error: unknown) => {
+          // 不静默：404 说明跑的是旧构建（没有 /api/superagent 这条路由）。
+          if (process.env.NODE_ENV !== "production") console.debug("[superagent] 卡片拉取失败:", error);
+          if (!stopped) setSuperagentCard(undefined);
+        });
     };
     load();
     // 与 watchdog.status 同节奏：10 秒一次，别跟 collab 主循环绑。

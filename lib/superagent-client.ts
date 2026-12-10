@@ -19,7 +19,13 @@ export async function fetchSuperagentCard(
   const query = params.toString();
   const response = await fetch(query ? `${ENDPOINT}?${query}` : ENDPOINT, { signal: options.signal, cache: "no-store" });
   if (!response.ok) throw new Error(`GET ${ENDPOINT} → ${response.status}`);
-  return (await response.json()) as SuperagentCardResult;
+  const card = (await response.json()) as SuperagentCardResult;
+  // 排查用：卡片不出现只有两种原因——路由没进构建（404 已在上面抛）、或 Host 说没启用。
+  // 这条日志只在开发期打，生产不刷屏。
+  if (process.env.NODE_ENV !== "production" && "enabled" in card) {
+    console.debug("[superagent] 未启用（Host 回 enabled:false）：检查 PIFORGE_SUPERAGENT / REPO / 是否用新构建启动");
+  }
+  return card;
 }
 
 /** 暂停/恢复。Host 未启用时返回 { enabled: false }，调用方把它当"没这个功能"，不要重试。 */
