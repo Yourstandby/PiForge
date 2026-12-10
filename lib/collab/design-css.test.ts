@@ -179,3 +179,29 @@ test("设计稿的核心结构类在实现里都有落点", () => {
   const missing = must.filter((c) => !src.includes(c));
   assert.deepEqual(missing, [], "这些设计稿结构类没挂上：\n" + missing.join("\n"));
 });
+
+/**
+ * 灰引线保留：泳道连接线与闸门入口那段 1px 竖线是有意画的，不许在「清理」里删掉。
+ *
+ * 这几条线只是 --rail 上的 1px / 3px 装饰，看着像「时间轴轨道」，于是被当成冗余删过一次
+ * （见 collab-patches.css 里 .msg::before 那条撤回注释）。人这次明确要求保留：
+ * 以后不要再拿「没有信息量」当理由清掉它们。
+ */
+test("灰引线保留：泳道连接线与闸门入口竖线不许被清理", () => {
+  const v2 = read("app/collab-v2.css");
+  const layers: Array<[string, string]> = [["design", designCss], ["patches", patchCss], ["v2", v2]];
+  const stub = (css: string, sel: string) => {
+    const at = css.indexOf(sel);
+    return at < 0 ? "" : css.slice(at, at + 260);
+  };
+  for (const [name, css] of layers) {
+    assert.ok(css.includes("--rail:"), name + " 层丢了 --rail 令牌，引线会画不出来");
+    assert.ok(!css.includes("--rail: transparent"), name + " 把 --rail 改成了透明");
+    assert.ok(!stub(css, ".gate-slot::before").includes("content: none"), name + " 把引线的 content 清成 none");
+  }
+  const gateStub = stub(designCss, ".pf-collab .gate-slot::before");
+  assert.ok(gateStub.includes("width: 1px"), "闸门入口那段竖线被删了");
+  assert.ok(gateStub.includes("background: var(--rail)"), "闸门入口竖线不再走 --rail");
+  const slotStub = stub(designCss, ".pf-collab .slot::before");
+  assert.ok(slotStub.includes("var(--rail)"), "泳道连接线不再走 --rail");
+});
