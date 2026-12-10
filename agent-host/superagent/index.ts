@@ -13,6 +13,7 @@ export { SuperagentRuntime, type SourceLike, type SuperagentRuntimeOptions } fro
 export { createSuperagentHost, type SuperagentHost, type SuperagentHostConfig } from "./host.ts";
 export { EffectOutbox, type OutboxReceipt, type SendResult } from "./outbox.ts";
 export { overview, wouldAcceptOf, type Overview, type TicketRow, type AcceptedWouldRow } from "./views.ts";
+export { cardOf, type CardModel, type CardSection, type CardRow, type CardTone, type CardOptions } from "./card.ts";
 export { SuperagentStore, SCHEMA_VERSION } from "./store.ts";
 export { Effects, Later } from "./effects.ts";
 export { Passes } from "./passes.ts";
