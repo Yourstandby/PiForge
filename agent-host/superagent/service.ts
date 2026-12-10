@@ -241,6 +241,35 @@ export function superagentSetPaused(paused: boolean): { enabled: false } | { ena
   return { enabled: true, paused: running.setPaused(paused) };
 }
 
+/**
+ * 演示卡片：`PIFORGE_SUPERAGENT_DEMO=1` 时回一份假数据，用来验收版式/四态。
+ *
+ * 为什么需要它：真跑要先配 repo + token，而"卡片长什么样、会不会跳版"这件事
+ * 不该等到有 token 才能看。假数据只走这一个开关，生产路径上没有任何假分支。
+ */
+export function demoOverview(): Overview {
+  const at = new Date().toISOString();
+  return {
+    person: [{ id: "t-demo-1", title: "登录偶发 500（等人回答）", updatedAt: at, action: "answer", question: "改成哪种文案：'登录失效' 还是 '请重新登录'？" }],
+    working: [{ id: "t-demo-2", title: "补一个 flaky test 的复现", updatedAt: at }],
+    idle: [{ id: "t-demo-3", title: "把 CI 的缓存键改对", updatedAt: at }],
+    wouldAccept: [{ decisionId: "d-demo", threadKey: "github:acme/app#12", at, title: "顺手修掉登录页的 500", scope: "src/auth/", rules: ["bug"], policyVersion: "p1" }],
+    droppedMessages: [{ id: "m-demo", ticketId: "t-demo-3", reason: "channelGone", text: "这条结果本来要发到已删除的 issue" }],
+    struggling: [{ kind: "reply", key: "m-demo-2", attempts: 3, error: "GitHub 502" }],
+    counts: { open: 3, ended: 5, decisions: 12 },
+  };
+}
+
+/** 卡片模型：真运行 → 真数据；演示开关 → 假数据；否则 `{ enabled: false }`（UI 不渲染）。 */
+export function superagentCardFor(
+  options: { mode?: "off" | "observe" | "auto"; paused?: boolean } = {},
+): SuperagentCard | { enabled: false } {
+  const overview = superagentOverview();
+  if (overview) return cardOf(overview, options);
+  if (process.env.PIFORGE_SUPERAGENT_DEMO === "1") return cardOf(demoOverview(), { mode: options.mode ?? "observe", ...options });
+  return { enabled: false };
+}
+
 /** 卡片模型（RPC `superagent.overview` 直接回它）。 */
 export function superagentCard(
   overview: Overview,

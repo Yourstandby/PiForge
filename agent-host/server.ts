@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
-import { ensureSuperagentStarted, setPreferredSession, superagentCard, superagentOverview, superagentSetPaused } from "./superagent/service.ts";
+import { ensureSuperagentStarted, setPreferredSession, superagentCard, superagentCardFor, superagentOverview, superagentSetPaused } from "./superagent/service.ts";
 import {
   HANDSHAKE_TIMEOUT_MS,
   HEARTBEAT_INTERVAL_MS,
@@ -2194,7 +2194,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         setPreferredSession(readString(params, "sessionId") ?? undefined);
         if (!superagentOverview()) void ensureSuperagentStarted(log).catch(() => {});
         const overview = superagentOverview();
-        result(state, frame.id, overview ? superagentCard(overview, params) : { enabled: false });
+        result(state, frame.id, overview ? superagentCard(overview, params) : superagentCardFor(params));
         return;
       }
       case "superagent.pause": {
