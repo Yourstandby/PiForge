@@ -32,8 +32,11 @@ export const CONVERGE_INSTRUCTION =
   "把未完成项和风险列出来，然后用一段简洁报告收尾。细节可以留给后续任务。";
 
 /**
- * worker 的预算：派活方显式给了就用，没给按 normal 档（窗口 25%）。
- * 决策统一走 resolveSubagentBudget，别在这里另造一套分档。
+ * worker 的预算：派活方显式给了就用，没给就沿用 agent-guards 的统一默认档
+ * （CONTEXT_BREAKER_TOKENS，PIFORGE_SUBAGENT_CONTEXT_TOKENS 可覆盖）。
+ *
+ * 这里曾经写死「窗口的 25%」，另一处又按固定 token 数走 —— 两套分档各自演进，
+ * 默认值一改就只剩一处是对的。决策统一走 resolveSubagentBudget，别在这里另造一套。
  */
 export function resolveWorkerBudget(explicitTokens?: number): number {
   return resolveSubagentBudget(
