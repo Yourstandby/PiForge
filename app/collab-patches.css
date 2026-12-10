@@ -1101,6 +1101,23 @@
   animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
+/* 派活没落地（refs: dispatch:miss / dispatch:failed）：暖色底 + 前置字形两重区分。
+   底色沿用范围拦截那张卡（同一个「要你看一眼」的语气），字形是给色弱和黑白打印留的第二信号。 */
+.pf-collab.pf-collab .note[data-dispatch="miss"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.pf-collab.pf-collab .note[data-dispatch="miss"]::before {
+  content: "⚠ " / "";
+  flex: none;
+}
+/* flex 子项默认 min-width:auto，长单词/路径会把行撑破 —— 正文侧必须允许收缩。 */
+.pf-collab.pf-collab .note[data-dispatch="miss"] > .markdown-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* 1a) 派活到达：新节点从左（主 Agent 那一侧）擦入 + 一次性描边光。
       这是全流程最该有反馈的一帧 —— 之前新席位是凭空出现的，看不出「刚刚派了活」。
       只在入场 1.5s 内播（data-fresh），落定后不会重播。 */

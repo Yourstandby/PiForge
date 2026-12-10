@@ -348,13 +348,16 @@ function isReviewOnly(entry: BoardEntry): boolean {
   return /^\s*(?:\/?review\b|审|复核|看看)/i.test(entry.text) && (entry.assign ?? []).length === 0;
 }
 
-interface SpecMove {
+export interface SpecMove {
   seat: string;
   specs: string[];
 }
 
-/** 范围从哪读：结构化 assign 优先，其次正文的「改动范围：」行。 */
-function collectSpecs(entry: BoardEntry): SpecMove[] {
+/**
+ * 范围从哪读：结构化 assign 优先，其次正文的「改动范围：」行。
+ * 导出给 board-dispatch 判「这条到底写没写范围」——写没写决定是硬拒还是走推导。
+ */
+export function collectSpecs(entry: BoardEntry): SpecMove[] {
   const line = SCOPE_LINE.exec(entry.text);
   /* 正文自带的共享范围：黑板是 append-only 的，历史记录里大量派活只有一段散文，
      只认 assign[].files 会让那些记录永远派不出去。声明在哪都能算，但必须有。 */

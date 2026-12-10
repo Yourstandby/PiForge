@@ -392,6 +392,12 @@ test("visibleRefs 过滤内部锚点，保留真实引用", () => {
   /* 内部锚点不再是芯片：`blocked-missing-s**` 那种截断的内部词读不出任何东西。 */
   assert.deepEqual(visibleRefs(["blocked-missing-scope", "reason:no-files", "scope-nudge"]), []);
   assert.deepEqual(visibleRefs(["assign:seat:coder", "task:t1", "batch:7"]), []);
+  /*
+   * 面板自己写的派活结果（`dispatch:miss` / `dispatch:failed`）是状态事实，不是引用：
+   * 正文那句话已经把事情说清楚了，再挂一个 `dispatch-miss` 芯片只会让人读不懂。
+   * 用 `前缀:值` 而不是裸名，就是为了自动落进上面这条锚点规则，不必再维护一份白名单。
+   */
+  assert.deepEqual(visibleRefs(["dispatch:miss", "dispatch:failed"]), []);
   /* Windows 路径也是「字母 + 冒号」，别把真文件一起滤掉。 */
   assert.deepEqual(visibleRefs(["C:/repo/lib/a.ts"]), ["C:/repo/lib/a.ts"]);
   assert.deepEqual(visibleRefs(undefined), []);

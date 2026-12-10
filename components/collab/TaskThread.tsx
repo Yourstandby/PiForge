@@ -423,6 +423,29 @@ function Block({
     );
   }
 
+  /**
+   * 派活没落地：上游写了 ref，下游却没把席位拉起来（认不出席位 / spawn 失败）。
+   *
+   * 这条记录以前和一句普通 note 完全同形：人 @ 了 UI，UI 没起来，板上只有一行
+   * 灰字，扫过去就当是寒暄 —— 于是「派了活但没人接」这件事在人眼里等于没发生。
+   * 它和范围拦截一样属于「要人知道、多半还得人动手」的语气，所以共用暖色 note，
+   * 并额外带前置字形：别只靠底色区分（WCAG 1.4.1）。
+   */
+  const dispatchMiss = (item.refs ?? []).find((ref) => {
+    const trimmed = ref.trim();
+    return trimmed === "dispatch:miss" || trimmed === "dispatch:failed";
+  });
+  if (dispatchMiss) {
+    return (
+      <>
+        <div className="note" data-tone="blocked" data-dispatch="miss">
+          <MarkdownView text={item.text} />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
   /* 派活回执：内容已经并进那条派活，这里只留一行状态（原文可展开）。 */
   if (item.mergedInto !== undefined) {
     return (
@@ -593,7 +616,8 @@ export function TaskThread({
   /**
    * 提交一条记录。
    *
-   * `mentions` 是被 `@` 选中的人和 id：写板时变成 refs（`assign:<id>`），
+   * `mentions` 是被 `@` 选中的人和 id：写板时经 mentionRefs 变成 refs ——
+   * 认得出席位写 `assign:<seatId>`（派活），认不出写 `to:<id>`（只是给人看），
    * 让"这条是给谁的"成为事实而不是从正文里解析出来的猜测。
    */
   onPost: (

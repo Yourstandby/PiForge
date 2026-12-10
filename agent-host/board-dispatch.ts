@@ -21,6 +21,7 @@ import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import {
+  collectSpecs,
   deriveScopeMoves,
   resolveChangeScope,
   scopeNeedsHuman,
@@ -584,8 +585,16 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
       return { ok: false, kind: "index", targets, note: "读不到文件索引：" + reason };
     }
   }
-  /** 推导出来的人没写范围：让 Host 自己去挑文件（derive），判不出就会走到下面的硬拒。 */
-  const derived = explicit.length === 0 && auto.length === 0 && targets.length > 0;
+  /**
+   * 推导档：判据不是「没人点名」，而是「这条记录没有任何文件范围线索」——
+   * assign[].files 与正文的「改动范围：」行都没有时，才由 derive 自己去索引里挑。
+   *
+   * 上一版写成「explicit===0 && auto===0」，于是人在面板里 @ 了席位（显式点名）却没有
+   * 文件范围——人从面板派活永远带不了 assign[].files——就既不推导也不推导不出任何文件，
+   * 100% 被 resolveChangeScope 判成 scope 拒掉并发一条橙色催办。
+   */
+  const derived =
+    targets.length > 0 && !collectSpecs(input.entry).some((move) => move.specs.length > 0);
   /** 人回答「要我改哪个文件？」时选定的文件：范围以它为准，不必再让 derive 自己挑。 */
   const picked = derived ? resolveScopePick(input, index) : null;
   /**
@@ -668,6 +677,29 @@ export async function preflightDispatch(input: BoardDispatchInput): Promise<Disp
     files: [],
     note: verdict.note + " " + hint + "重发一条带 assign[].files（或正文「改动范围：」一行）的记录。",
   };
+}
+
+/**
+ * 预检结果 → 贴进工具结果里的那句话。
+ *
+ * 两个方向都必须说清，否则模型会退化回「嘴上派活、手上自己干」：
+ *  - 通过了：告诉它「已经交出去了」。不说，它就把这次 post 当成只是留了个备注，
+ *    转手自己改文件 —— 席位的活被主 Agent 抢着干完，人还以为派活通道是通的。
+ *  - 被拦了：告诉它为什么没派（见 preflightDispatch 的 note），别以为写板成功就是派了活。
+ *
+ * 普通 note 一律不给提示：每条记录都挂一行告警等于没有告警。
+ */
+export function dispatchHint(pre: DispatchPreflight): string | null {
+  if (!pre.intent) return null;
+  if (pre.willDispatch) {
+    if (pre.seats.length === 0) return null;
+    return (
+      "→ 已交给席位：" +
+      pre.seats.join("、") +
+      "。这条由子 Agent 执行，你不要自己上手做同一件事，等它把结果写回黑板。"
+    );
+  }
+  return pre.note ? "⚠ 未派活：" + pre.note : null;
 }
 
 /**

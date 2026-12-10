@@ -194,3 +194,48 @@ test("明确点名优先于自动流转", () => {
   assert.equal(planSeatDispatch(row).length, 1);
   assert.equal(planSeatDispatch(row)[0]!.seat, "coder");
 });
+
+/**
+ * 人从面板 @ 席位派活：那条记录只带 `assign:<seat>` ref，**永远带不了 assign[].files**
+ * （面板输入框没有文件选择）。所以「有没有显式点名」不能当作「有没有写范围」的替身：
+ * 一旦如此，人 @ 席位的活 100% 被 resolveChangeScope 判成 scope 拒掉，主 Agent 只好自己干。
+ * 判据换成「有没有拿到任何范围线索」：正文里写了真实路径就交给 Host 推导。
+ */
+test("点名派活但只写了 assign ref：正文里的真实路径仍能被 Host 推导成范围", async () => {
+  resetBoardDispatchForTest();
+  const started = await dispatchSeatAgents({
+    sessionId: "named-with-path",
+    entry: entry({
+      seq: 71,
+      text: "@UI 登录页按钮错位了，改一下 components/Login.tsx",
+      refs: ["assign:ui"],
+    }),
+    cwd: "/repo",
+    index: SCOPE_INDEX,
+    spawn: async () => ({}),
+    queue: null,
+  });
+  assert.deepEqual(started, ["UI"]);
+});
+
+test("点名派活且正文没有任何路径线索：不 spawn，照旧回问人要范围", async () => {
+  resetBoardDispatchForTest();
+  const spawned: string[] = [];
+  const started = await dispatchSeatAgents({
+    sessionId: "named-no-path",
+    entry: entry({
+      seq: 72,
+      text: "@UI 登录页那个问题处理一下",
+      refs: ["assign:ui"],
+    }),
+    cwd: "/repo",
+    index: SCOPE_INDEX,
+    spawn: async (input) => {
+      spawned.push(input.name);
+      return {};
+    },
+    queue: null,
+  });
+  assert.deepEqual(started, [], "没有范围线索时该由 resolveChangeScope 硬拒");
+  assert.deepEqual(spawned, [], "回问人的那一步不该拉起子 Agent");
+});

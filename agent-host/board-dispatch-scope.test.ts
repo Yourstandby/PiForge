@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { BoardEntry } from "../contract/domains/board.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import {
+  dispatchHint,
   dispatchSeatAgents,
   isScopeNudge,
   planSeatDispatch,
@@ -129,6 +130,13 @@ test("预检把「没派出去」说给调用方听，而不是静默", async ()
   });
   assert.equal(passed.willDispatch, true);
   assert.deepEqual(passed.files, ["lib/a.ts"]);
+  /**
+   * 派成功的时候也得留一句话。不说，模型就把这次 post 当成"只是留了个备注"，
+   * 转手自己把席位的活干完 —— 席位没被拉起来也看不出来，因为活确实做完了。
+   */
+  assert.match(dispatchHint(passed) ?? "", /已交给席位：Coder/);
+  assert.match(dispatchHint(passed) ?? "", /不要自己上手/);
+  assert.equal(dispatchHint(refused), ("⚠ 未派活：") + refused.note);
 
   /*
    * 普通 note 不是派活：不该被标成「未派活」，否则每条记录都挂一条告警。
@@ -144,6 +152,7 @@ test("预检把「没派出去」说给调用方听，而不是静默", async ()
   });
   assert.equal(plain.intent, false);
   assert.equal(plain.note, null);
+  assert.equal(dispatchHint(plain), null, "普通 note 不挂告警：每条都挂等于没告警");
   assert.deepEqual(boardEntries("s-pre-no"), [], "预检不许写板");
 });
 
