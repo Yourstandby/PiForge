@@ -10,45 +10,42 @@
  *
  * 审计折叠区的存在理由：verdict.warnings 本来就只躺在 Host 日志里，没人会去看。
  * 警告不阻断派活（设计如此），但「按四段模板重写」得伸手就能够到。
+ *
+ * 版式（2026-03 重做）：折叠态只留一行 22px 的辅助信息（无底色、无边框、11px）：
+ *   派活策略  canonical / human  默认          任务书 3 条提示 ▾
+ * 点策略值才在原地下方展开两组 .seg；不再是两个原生 select 混在 Tailwind 里。
+ * 未声明 = 虚线描边 + 「默认」徽标；已声明 = 实心底；半声明 = 「未成对」+ 琥珀提示。
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   MERGE_AUTHORITIES,
   TASK_DELIVERY_MODES,
   auditSliceBrief,
   buildTaskBrief,
   deliveryPolicyOrDefault,
-  type MergeAuthority,
-  type TaskDeliveryMode,
 } from "@/lib/collab/task-brief";
 
-export interface DispatchPolicyDraft {
-  mode: TaskDeliveryMode | "";
-  mergeAuthority: MergeAuthority | "";
-}
 
-export const EMPTY_POLICY: DispatchPolicyDraft = { mode: "", mergeAuthority: "" };
+/**
+ * 纯逻辑在 lib/collab/dispatch-policy.ts（可被 node:test 直接 import）。
+ * 这里再导出一次：TaskThread 与既有调用方仍从本组件拿这几个名字。
+ */
+import {
+  AUDIT_NOTE,
+  AUDIT_PREVIEW,
+  EMPTY_POLICY,
+  HALF_NOTE,
+  MERGE_LABEL,
+  MODE_LABEL,
+  policyChip,
+  policyPayload,
+  type DispatchPolicyDraft,
+  type PolicyChip,
+} from "@/lib/collab/dispatch-policy";
 
-const MODE_LABEL: Record<TaskDeliveryMode, string> = {
-  canonical: "跑全量验收再开 PR",
-  "direct-pr": "直接开 PR",
-  "local-only": "只落分支，不开 PR",
-};
-
-const MERGE_LABEL: Record<MergeAuthority, string> = {
-  human: "每次合并都要人点头",
-  agent: "绿灯即可自行合并",
-};
-
-/** 只在这两个都选齐时才把策略带出去；半声明当作没声明。 */
-export function policyPayload(draft: DispatchPolicyDraft): {
-  deliveryMode?: TaskDeliveryMode;
-  mergeAuthority?: MergeAuthority;
-} {
-  if (!draft.mode || !draft.mergeAuthority) return {};
-  return { deliveryMode: draft.mode, mergeAuthority: draft.mergeAuthority };
-}
+export { EMPTY_POLICY, HALF_NOTE, AUDIT_NOTE, AUDIT_PREVIEW, MERGE_LABEL, MODE_LABEL, policyChip, policyPayload };
+export type { DispatchPolicyDraft, PolicyChip };
 
 export function DispatchConfirmBar({
   draft,
@@ -67,94 +64,156 @@ export function DispatchConfirmBar({
   readOnly?: boolean;
   disabled?: boolean;
 }) {
+  const [policyOpen, setPolicyOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
-  const resolved = deliveryPolicyOrDefault({ mode: draft.mode, mergeAuthority: draft.mergeAuthority });
-  const half = Boolean(draft.mode) !== Boolean(draft.mergeAuthority);
-  const warnings = useMemo(() => (brief.trim().length === 0 ? [] : auditSliceBrief(brief)), [brief]);
+  const policyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const modeGroupRef = useRef<HTMLDivElement | null>(null);
 
-  const selectClass =
-    "h-6 rounded-[6px] border border-[#E1E6EE] bg-white px-1 text-[11px] leading-none text-[#374151] " +
-    "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#8A90E8] disabled:opacity-50";
+  const warnings = useMemo(() => (brief.trim().length === 0 ? [] : auditSliceBrief(brief)), [brief]);
+  const chip = policyChip(draft);
+  const locked = readOnly || disabled;
+
+  /**
+   * 重写用默认值兜底：未声明 / 半声明都按 canonical + human 生成。
+   * 不能直接对半声明调 deliveryPolicyOrDefault —— 它按契约会抛（缺 merge authority），
+   * 而这里的半声明是**要显示出来**的一个状态，不是异常。
+   */
+  const effective = useMemo(
+    () =>
+      draft.mode && draft.mergeAuthority
+        ? deliveryPolicyOrDefault(draft).policy
+        : deliveryPolicyOrDefault({ mode: "", mergeAuthority: "" }).policy,
+    [draft],
+  );
+
+  // 打开就把焦点送进当前选中的那枚按钮（没有就第一枚，即「不声明」）。
+  useEffect(() => {
+    if (!policyOpen) return;
+    const group = modeGroupRef.current;
+    if (!group) return;
+    const selected = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    (selected ?? group.querySelector("button"))?.focus();
+  }, [policyOpen]);
+
+  const closePolicy = () => {
+    setPolicyOpen(false);
+    policyButtonRef.current?.focus();
+  };
+
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closePolicy();
+  };
+
+  const policyTitle = readOnly
+    ? "只读：这次派活已经发出，策略不能再改"
+    : disabled
+      ? "发送中：等这次派活完成再改策略"
+      : "点开选择交付形态与合并权限（两个都选才生效）";
 
   return (
-    <div className="mb-1.5 rounded-[8px] border border-[#EDEFF3] bg-[#FAFBFC] px-2 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-[10px] uppercase tracking-[0.06em] text-[#6B7280]">派活策略</span>
-        <label className="flex items-center gap-1 text-[11px] text-[#4B5563]">
-          交付形态
-          <select
-            className={selectClass}
-            value={draft.mode}
-            disabled={readOnly || disabled}
-            onChange={(event) => onChange({ ...draft, mode: event.target.value as TaskDeliveryMode | "" })}
-          >
-            <option value="">按默认（canonical）</option>
-            {TASK_DELIVERY_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode} · {MODE_LABEL[mode]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1 text-[11px] text-[#4B5563]">
-          合并权限
-          <select
-            className={selectClass}
-            value={draft.mergeAuthority}
-            disabled={readOnly || disabled}
-            onChange={(event) =>
-              onChange({ ...draft, mergeAuthority: event.target.value as MergeAuthority | "" })
-            }
-          >
-            <option value="">按默认（human）</option>
-            {MERGE_AUTHORITIES.map((authority) => (
-              <option key={authority} value={authority}>
-                {authority} · {MERGE_LABEL[authority]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {/* 未显式声明必须写出来：静默默认是本条要解决的唯一问题。 */}
-        {half ? (
-          <span role="alert" className="text-[11px] text-[#B42318]">
-            半声明：两个要成对给，现在两个都不发（按默认走）
-          </span>
-        ) : resolved.explicit ? (
-          <span className="font-mono text-[10px] text-[#047857]">已声明 · 会钉进任务文本</span>
-        ) : (
-          <span className="text-[11px] text-[#6B7280]">未显式声明，按默认（canonical + human）</span>
-        )}
+    <div className="dispatch-bar">
+      <div className="dispatch-meta">
+        <span className="dispatch-label">派活策略</span>
+        <button
+          ref={policyButtonRef}
+          type="button"
+          className="dispatch-policy"
+          data-state={chip.half ? "half" : chip.badge ? "default" : "declared"}
+          aria-expanded={policyOpen}
+          disabled={locked}
+          title={policyTitle}
+          onClick={() => setPolicyOpen((open) => !open)}
+        >
+          <span className="dispatch-policy-value">{chip.text}</span>
+          {chip.badge ? <span className="dispatch-badge">{chip.badge}</span> : null}
+        </button>
+        {chip.half ? <span className="dispatch-half">{HALF_NOTE}</span> : null}
         {warnings.length > 0 ? (
           <button
             type="button"
+            className="dispatch-audit"
             aria-expanded={auditOpen}
-            onClick={() => setAuditOpen((value) => !value)}
-            className="ml-auto rounded-[6px] border border-[#E1E6EE] px-1.5 py-0.5 text-[11px] leading-4 text-[#4B5563] hover:bg-[#F2F3F6]"
+            onClick={() => setAuditOpen((open) => !open)}
           >
-            任务书检查：{warnings.length} 条提示 {auditOpen ? "▴" : "▾"}
+            任务书 {warnings.length} 条提示
+            <span aria-hidden="true" className="dispatch-caret">
+              {auditOpen ? "▴" : "▾"}
+            </span>
           </button>
         ) : brief.trim().length > 0 ? (
-          <span className="ml-auto text-[11px] text-[#047857]">任务书检查：无提示</span>
+          <span className="dispatch-audit-idle">任务书检查通过</span>
         ) : null}
       </div>
+
+      {policyOpen ? (
+        <div className="dispatch-fold" onKeyDown={onPanelKeyDown}>
+          <div className="dispatch-group" role="group" aria-label="交付形态">
+            <span className="dispatch-group-label">交付形态</span>
+            <div className="seg" ref={modeGroupRef}>
+              <button type="button" aria-pressed={draft.mode === ""} onClick={() => onChange({ ...draft, mode: "" })}>
+                不声明
+              </button>
+              {TASK_DELIVERY_MODES.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={MODE_LABEL[mode]}
+                  aria-pressed={draft.mode === mode}
+                  onClick={() => onChange({ ...draft, mode })}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="dispatch-group" role="group" aria-label="合并权限">
+            <span className="dispatch-group-label">合并权限</span>
+            <div className="seg">
+              <button
+                type="button"
+                aria-pressed={draft.mergeAuthority === ""}
+                onClick={() => onChange({ ...draft, mergeAuthority: "" })}
+              >
+                不声明
+              </button>
+              {MERGE_AUTHORITIES.map((authority) => (
+                <button
+                  key={authority}
+                  type="button"
+                  title={MERGE_LABEL[authority]}
+                  aria-pressed={draft.mergeAuthority === authority}
+                  onClick={() => onChange({ ...draft, mergeAuthority: authority })}
+                >
+                  {authority}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {auditOpen && warnings.length > 0 ? (
-        <div className="mt-1 border-t border-[#EDEFF3] pt-1">
-          <ul className="space-y-0.5 text-[11px] leading-[1.5] text-[#4B5563]">
-            {warnings.map((warning) => (
-              <li key={warning} className="flex gap-1">
-                <span aria-hidden="true" className="text-[#B45309]">
+        <div className="dispatch-audit-panel">
+          <ul className="dispatch-audit-list">
+            {warnings.slice(0, AUDIT_PREVIEW).map((warning, index) => (
+              <li key={index + ":" + warning}>
+                <span aria-hidden="true" className="dispatch-bullet">
                   ·
                 </span>
                 <span>{warning}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-[10px] leading-[1.5] text-[#6B7280]">
-            提示不阻断派活。但缺段的任务书会让 worker 自己补规格 —— 那是范围扩大的入口。
-          </p>
+          {warnings.length > AUDIT_PREVIEW ? (
+            <p className="dispatch-more">还有 {warnings.length - AUDIT_PREVIEW} 条</p>
+          ) : null}
+          <p className="dispatch-note">{AUDIT_NOTE}</p>
           <button
             type="button"
-            disabled={readOnly || disabled}
+            className="dispatch-rewrite"
+            disabled={locked}
             title="把当前草稿放进意图段，规格留空待你补；安全边界与验收按已选策略生成"
             onClick={() =>
               onRewrite(
@@ -162,12 +221,11 @@ export function DispatchConfirmBar({
                   taskId: "切片",
                   intent: brief,
                   spec: "（补：这次要建什么、明确不做什么）",
-                  mode: resolved.policy.mode,
-                  mergeAuthority: resolved.policy.mergeAuthority,
+                  mode: effective.mode,
+                  mergeAuthority: effective.mergeAuthority,
                 }),
               )
             }
-            className="mt-1 rounded-[6px] border border-[#C7CBF5] bg-[#F7F8FE] px-2 py-0.5 text-[11px] leading-4 text-[#4F46E5] hover:bg-[#EEF0FE] disabled:opacity-50"
           >
             按四段模板重写
           </button>
