@@ -14,6 +14,7 @@ import type { BoardEntry } from "@contract/domains/board";
 import type { SessionStats } from "@/hooks/agent-session/session-stats";
 import type { ContextBudget } from "@/lib/pi-types";
 import { TEAM_SEATS, findSeat, type TeamSeat } from "./team.ts";
+import { assertDataPlaneText } from "./control-plane.ts";
 import {
   DISPATCH_HINT_ACT,
   DISPATCH_HINT_ASK,
@@ -412,6 +413,8 @@ export async function sendFollowUp(
   message: string,
   timeoutMs = FOLLOW_UP_TIMEOUT_MS,
 ): Promise<void> {
+  /* 自动通道的闸：控制意图不许当文本发（判据在 lib/collab/control-plane.ts）。 */
+  assertDataPlaneText(message, "follow-up 通道");
   await postCommand(
     sessionId,
     { type: "follow_up", message, clientMessageId: "guard-" + Date.now() },
