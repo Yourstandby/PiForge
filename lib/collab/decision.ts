@@ -14,9 +14,21 @@ import type { BoardEntry } from "@contract/domains/board";
 export interface DecisionChoice {
   id: string;
   label: string;
+  /**
+   * 「文件名单」类提问（Host 反问「要我改哪个文件？」）：第 N 个候选对应的真实路径。
+   *
+   * 有这个字段，选项就不靠 label 反解：label 是给人看的（可能被截断、被 tidy 洗过），
+   * 路径必须原样，否则人点一下之后 Host 拿到的是残缺路径。
+   */
+  file?: string;
 }
 
 /** 一条提问最多给几个按钮：再多就不叫「选一个」了。 */
+/** Host 反问文件范围时挂在提问上的 ref 前缀：`candidate:<path>`。 */
+export const CANDIDATE_REF_PREFIX = "candidate:";
+/** 「你自己找」那一条：不给路径，让 Host 按索引自己挑。 */
+export const CHOICE_SELF_PICK = "你自己找";
+
 export const MAX_CHOICES = 4;
 /** 选项文案上限：超过这个长度是一句话，不是一个选项。 */
 const MAX_LABEL = 90;
@@ -55,6 +67,35 @@ function pack(labels: readonly string[]): DecisionChoice[] {
   }
   /* 只有一个候选不叫选择：宁可交给通用出口，也不要画一个必中的按钮。 */
   return out.length >= 2 ? out : [];
+}
+
+/**
+ * 文件名单：提问正文里逐行列出、第 N 条对应 refs 里第 N 个 candidate:<path>。
+ *
+ * 为什么不从 label 回推路径：label 经过 tidy 会丢反引号、截到 90 字，长路径会被切掉。
+ * 顺序才是契约 —— askForScope 按同一个顺序写正文和 refs，这里按同一个顺序读回来。
+ */
+export function choicesFromRefs(refs: readonly string[] | undefined): DecisionChoice[] {
+  const files = (refs ?? [])
+    .map((ref) => ref.trim())
+    .filter((ref) => ref.startsWith(CANDIDATE_REF_PREFIX))
+    .map((ref) => ref.slice(CANDIDATE_REF_PREFIX.length).trim())
+    .filter((file) => file.length > 0);
+  const listed = files.slice(0, MAX_CHOICES).map((file, at) => ({ id: "c" + at, label: file, file }));
+  /* 只有一个文件不必"选"；但「你自己找」这个出口永远要有，否则人只能重打一遍。 */
+  return [...listed, { id: "c" + listed.length, label: CHOICE_SELF_PICK }];
+}
+
+/**
+ * 一次提问该给人几个按钮：refs 里有文件名单就用它，否则从正文抠。
+ *
+ * 两条来源不能混：正文抠出来的选项可能包含文件之外的答案（"要不要重写"），
+ * 而文件名单是 Host 自己写的，label 与路径一一对应，点了必须能落地。
+ */
+export function choicesForQuestion(entry: BoardEntry): DecisionChoice[] {
+  const fromRefs = choicesFromRefs(entry.refs);
+  if (fromRefs.length > 1) return fromRefs;
+  return choicesFromText(entry.text);
 }
 
 /** 从提问正文里抠候选答案。抠不出两个以上就返回空数组。 */

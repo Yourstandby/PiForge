@@ -7,6 +7,7 @@ import type { BoardEntry } from "../contract/domains/board.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resetBoardDispatchForTest, dispatchSeatAgents } from "./board-dispatch.ts";
 import { deriveScopeMoves, scopeNeedsHuman } from "./change-scope.ts";
+import { CHOICE_SELF_PICK, choicesFromRefs } from "../lib/collab/decision.ts";
 
 /**
  * 「人只说了要什么、没说改哪里」时 Host 该怎么接。
@@ -142,3 +143,91 @@ test("席位自己的产出不再触发导流：那是套娃", async () => {
   });
   assert.deepEqual(spawned, []);
 });
+
+test("人回答了「要我改哪个文件？」：按编号派活到那个文件，且不再反问一次", async () => {
+  resetBoardDispatchForTest();
+  const sessionId = "d-pick";
+  /* 先制造一次反问：设计题 → 推不动 → 挂 scope-pick 提问。 */
+  await dispatchSeatAgents({
+    sessionId,
+    entry: entry({ seq: 31, text: "这一层要不要重写成事件驱动？" }),
+    cwd: "/repo",
+    index: INDEX,
+    queue: null,
+    spawn: async () => ({}),
+  });
+  const ask = boardEntries(sessionId).find((row) => (row.refs ?? []).includes("scope-pick"));
+  assert.ok(ask, "反问必须先落板，否则人的回答无处可对");
+  /* 选项与 refs 同序：第 N 个 candidate 就是第 N 条编号。 */
+  const files = (ask!.refs ?? [])
+    .filter((ref) => ref.startsWith("candidate:"))
+    .map((ref) => ref.slice("candidate:".length));
+  assert.ok(files.length >= 1);
+
+  const spawned: string[] = [];
+  const tasks: string[] = [];
+  const started = await dispatchSeatAgents({
+    sessionId,
+    entry: entry({ seq: 32, text: "1", author: { id: "user:local", name: "You", role: "user" } }),
+    cwd: "/repo",
+    index: INDEX,
+    queue: null,
+    spawn: async (input) => {
+      spawned.push(input.name);
+      tasks.push(input.task);
+      return {};
+    },
+  });
+  assert.deepEqual(started, spawned);
+  assert.ok(started.length >= 1, "选了文件就必须派，否则按钮等于没接线");
+  assert.match(tasks[0]!, new RegExp(files[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "任务书里必须带上选定的文件");
+  /* 不能再挂第二条反问：人已经回答了。 */
+  const asks = boardEntries(sessionId).filter((row) => (row.refs ?? []).includes("scope-pick"));
+  assert.equal(asks.length, 1, "同一件事只能问一次");
+});
+
+test("人回「你自己找」：不指定文件，按索引推导派活", async () => {
+  resetBoardDispatchForTest();
+  const sessionId = "d-self";
+  await dispatchSeatAgents({
+    sessionId,
+    entry: entry({ seq: 41, text: "要不要把这个模块重写？" }),
+    cwd: "/repo",
+    index: INDEX,
+    queue: null,
+    spawn: async () => ({}),
+  });
+  const spawned: string[] = [];
+  const started = await dispatchSeatAgents({
+    sessionId,
+    entry: entry({ seq: 42, text: "你自己找", author: { id: "user:local", name: "You", role: "user" } }),
+    cwd: "/repo",
+    index: INDEX,
+    queue: null,
+    spawn: spawnInto(spawned),
+  });
+  assert.deepEqual(started, spawned);
+  assert.ok(started.length >= 1, "给了许可就该自己挑，别再问第二遍");
+});
+
+test("板上没有反问时，人写个编号不会被劫持成派活", async () => {
+  resetBoardDispatchForTest();
+  const spawned: string[] = [];
+  await dispatchSeatAgents({
+    sessionId: "d-nopick",
+    entry: entry({ seq: 51, text: "2", author: { id: "user:local", name: "You", role: "user" } }),
+    cwd: "/repo",
+    index: INDEX,
+    queue: null,
+    env: { PIFORGE_AUTO_DELEGATE: "0" },
+    spawn: spawnInto(spawned),
+  });
+  assert.deepEqual(spawned, []);
+});
+
+test("文件名单选项由 refs 还原，路径原样不经过 label 清洗", () => {
+  const choices = choicesFromRefs(["candidate:lib/a.ts", "candidate:agent-host/big-name.ts"]);
+  assert.deepEqual(choices.map((choice) => choice.file ?? null), ["lib/a.ts", "agent-host/big-name.ts", null]);
+  assert.equal(choices.at(-1)!.label, CHOICE_SELF_PICK);
+});
+

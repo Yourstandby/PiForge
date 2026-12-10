@@ -16,6 +16,7 @@ import {
   type BoardEntry,
 } from "../contract/domains/board.ts";
 import { parseSeatAssignment } from "../lib/collab/assign.ts";
+import { CANDIDATE_REF_PREFIX, CHOICE_SELF_PICK, choicesFromRefs } from "../lib/collab/decision.ts";
 import { findSeat, seatBriefing } from "../lib/collab/team.ts";
 import { MAX_FLOW_HOPS, nextSeat, seatHandoffTask } from "../lib/collab/seat-flow.ts";
 import { getCollabBoard } from "./collab-board.ts";
@@ -34,6 +35,16 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import { deliveryRefFor, listSubagents, spawnSubagent, type SpawnSubagentInput } from "./subagents.ts";
 
 const spawned = new Map<string, Set<string>>();
+
+/**
+ * Host 反问「要我改哪个文件？」时挂在那条提问上的 ref。
+ *
+ * 两条作用：面板据此认出这是可点的文件题（见 lib/collab/decision.ts 的 choicesForQuestion），
+ * 以及人回答之后 applyScopePick 靠它找回题目。
+ */
+const SCOPE_PICK_REF = "scope-pick";
+/** 「你自己找」的文案：与 decision.ts 的 CHOICE_SELF_PICK 同一句，面板的按钮就照它画。 */
+const SCOPE_SELF_PICK = CHOICE_SELF_PICK;
 /**
  * 自动流转的跳数：父会话 id → 已走跳数。
  *
@@ -195,6 +206,53 @@ function autoDelegateEnabled(env: Record<string, string | undefined> = process.e
   return off !== "0" && off !== "false";
 }
 
+/**
+ * 人回答了「要我改哪个文件？」之后，把那个选择翻回一条能派出去的任务。
+ *
+ * 这一步不做的话，反问就等于把活变成人肉抄路径：人点了按钮，Host 只看到板上多了
+ * 一句「2. lib/foo.ts」，既不会派活也不回话。返回 null 表示"这条不是对我那句反问的回答"，
+ * 调用方照常走原来的路（人真的换了个话题也不该被劫持）。
+ *
+ * 认法（三条都要）：
+ *   1. 作者是人；
+ *   2. 板上还挂着一条带 scope-pick 的提问（没挂就成了翻旧账）；
+ *   3. 正文是编号（1..N）或直接写的路径 / 「你自己找」。
+ */
+export function resolveScopePick(
+  input: BoardDispatchInput,
+  index: readonly string[],
+): { task: string; files: string[] } | null {
+  if (!autoDelegateEnabled(input.env ?? process.env)) return null;
+  if ((input.entry.author?.role ?? "").trim().toLowerCase() !== "user") return null;
+
+  const board = getCollabBoard(getAgentDir(), input.sessionId);
+  const ask = board
+    .read({ limit: 50 })
+    .entries.filter((row) => row.seq < input.entry.seq && (row.refs ?? []).includes(SCOPE_PICK_REF))
+    .pop();
+  if (!ask) return null;
+
+  /* 选项与 refs 同序（见 askForScope）：choicesFromRefs 的最后一项就是「你自己找」。 */
+  const choices = choicesFromRefs(ask.refs);
+  const files = choices.flatMap((choice) => (choice.file ? [choice.file] : []));
+  const text = input.entry.text.trim();
+
+  const pick = /^(?:#|第)?\s*(\d{1,2})\s*(?:个|条)?[\.、)）]?\s*$/.exec(text);
+  if (pick) {
+    const at = Number(pick[1]) - 1;
+    if (files[at]) return { task: input.entry.text, files: [files[at]!] };
+    /* N 恰好是「你自己找」那一项：不指定文件，交给推导。 */
+    if (at === files.length) return { task: input.entry.text, files: [] };
+    return null;
+  }
+  if (/(自己找|你看着办|你决定|任意|随便)/.test(text)) return { task: input.entry.text, files: [] };
+
+  /* 人直接把路径打了出来：路径必须真的在索引里，否则宁可不认（写错了就白改一个文件）。 */
+  const typed = files.filter((file) => text.includes(file));
+  if (typed.length > 0) return { task: input.entry.text, files: typed.slice(0, 1) };
+  return null;
+}
+
 function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]): DispatchTarget[] | null {
   if (!autoDelegateEnabled(input.env ?? process.env)) return null;
   /* 只认人 / 主 Agent 写的记录：席位自己的产出再触发推导就是套娃。 */
@@ -211,6 +269,27 @@ function planDerivedDispatch(input: BoardDispatchInput, index: readonly string[]
    */
   const moves = deriveScopeMoves({ index, seats: writeCapableSeats() });
   if (!moves || moves.length === 0) return null;
+
+  /**
+   * 人刚回答完「要我改哪个文件？」：那条回答本身就是派活指令。
+   *
+   * 必须排在最前面 —— 回答的正文（"2. lib/a.ts"）在推导看来只是一句没有范围的话，
+   * 会再走一遍推导、再反问一次，人就会觉得按钮根本没用。
+   */
+  const picked = resolveScopePick(input, index);
+  if (picked) {
+    const seatId = writeCapableSeats()[0] ?? "coder";
+    const seat = findSeat(seatId);
+    const name = seat?.name ?? seatId;
+    const scopeFiles = picked.files.length > 0 ? picked.files : moves.map((move) => move.files[0] ?? "");
+    const task = [
+      input.entry.text.trim(),
+      "",
+      "改动范围（从上一条反问里选的）：" + scopeFiles.join("、"),
+      "按这个范围改；如果确实该改别的文件，先 board post 一条说明再动手。",
+    ].join("\n");
+    return [{ seat: seatId, name, task: seat ? seatBriefing(seat, task) : task }];
+  }
 
   const candidates = suggestCandidates(input.entry, index);
   if (scopeNeedsHuman({ text: input.entry.text, candidates })) {
@@ -248,12 +327,18 @@ function askForScope(input: BoardDispatchInput, candidates: readonly string[], l
     .filter((file) => file.length > 0)
     .slice(0, 3)
     .map((file) => file.replace(/^\.\//, ""));
+  /**
+   * 「你自己找」永远排在第 N+1 位：它不是文件，是一条许可（见 SCOPE_PICK_REF）。
+   *
+   * 选项必须与 refs 里 candidate:<path> 的顺序严格对应 —— applyScopePick 就是按
+   * 这个顺序把人的选择翻回路径的，错一位就会改到别的文件上。
+   */
+  const numbered = options.map((file, i) => i + 1 + ". " + file);
+  numbered.push(options.length + 1 + ". " + SCOPE_SELF_PICK);
   const text = [
     "这条没写改动范围，我不敢替你猜（问一次比白干一整轮便宜）。",
-    options.length > 0
-      ? "要我改哪个？\n" + options.map((file, i) => i + 1 + ". " + file).join("\n") + "\n或者直接写「改动范围：路径」。"
-      : "告诉我改哪个文件（写「改动范围：路径」），或者直接说「你自己找」。",
-    "（回一句「你自己找」我就不问了，按代码索引自己挑。）",
+    "要我改哪个？\n" + numbered.join("\n"),
+    "回一句编号即可；也可以直接写「改动范围：路径」。",
   ].join("\n");
   try {
     getCollabBoard(getAgentDir(), input.sessionId).post({
@@ -261,7 +346,7 @@ function askForScope(input: BoardDispatchInput, candidates: readonly string[], l
       kind: "question",
       text,
       summary: "要改哪个文件？",
-      ...(options.length > 0 ? { refs: options.map((file) => "candidate:" + file) } : {}),
+      refs: [...options.map((file) => CANDIDATE_REF_PREFIX + file), SCOPE_PICK_REF],
     });
   } catch {
     /* 问不出去不该挡住这一轮：调用方会退回旧行为（不派活）。 */
@@ -450,6 +535,15 @@ export async function planDispatch(input: BoardDispatchInput): Promise<DispatchV
   }
   /** 推导出来的人没写范围：让 Host 自己去挑文件（derive），判不出就会走到下面的硬拒。 */
   const derived = explicit.length === 0 && auto.length === 0 && targets.length > 0;
+  /** 人回答「要我改哪个文件？」时选定的文件：范围以它为准，不必再让 derive 自己挑。 */
+  const picked = derived ? resolveScopePick(input, index) : null;
+  if (picked && picked.files.length > 0) {
+    /** 选定的文件要能展开（写错路径就白改），展开失败照常走下面的硬拒。 */
+    const scope = resolveChangeScope({ entry: { ...input.entry, text: input.entry.text + "\n改动范围：" + picked.files.join(" ") }, index });
+    return scope.ok
+      ? { ok: true, cwd, targets, scope, auto }
+      : { ok: false, kind: "scope", targets, note: "范围没写清：" + scope.detail, rejection: scope };
+  }
   const scope = resolveChangeScope(
     derived
       ? { entry: input.entry, index, derive: true, deriveSeats: targets.map((target) => target.seat) }
