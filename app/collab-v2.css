@@ -1239,15 +1239,21 @@
 .pf-collab.pf-collab .msg-text .markdown-body > :last-child { margin-bottom: 0; }
 
 /* ② 列表：这段回复里面积最大的部件。marker 取 accent 与 --ink-mut 的混色——比纯灰更容易
-   定位行首，又不至于变成一排彩色圆点。 */
+   定位行首，又不至于变成一排彩色圆点。
+
+   段距 9px 而不是 10px：上一个段落的**下边距 9px 与列表的**上边距 6px 并不折叠（气泡里的
+   `.note` 是 flex 项，块级外边距在 flex 项之间不 collapse），卡片底还有内边距 —— 列表底下
+   原本按 10px 收尾，同一个气泡里就比其它流式段落多出一档空白，看着像被撑开了。列表上下
+   现在与正文段距同档（6/9），`li + li` 也收到 2px：两行列表靠 marker 对齐就够，不需要
+   再加一道行距。 */
 .pf-collab.pf-collab .note .markdown-body ul,
 .pf-collab.pf-collab .note .markdown-body ol,
 .pf-collab.pf-collab .msg-text .markdown-body ul,
-.pf-collab.pf-collab .msg-text .markdown-body ol { margin: 6px 0 10px; padding-left: 20px; }
+.pf-collab.pf-collab .msg-text .markdown-body ol { margin: 6px 0 9px; padding-left: 20px; }
 .pf-collab.pf-collab .note .markdown-body li,
 .pf-collab.pf-collab .msg-text .markdown-body li { margin: 0; }
 .pf-collab.pf-collab .note .markdown-body li + li,
-.pf-collab.pf-collab .msg-text .markdown-body li + li { margin-top: 4px; }
+.pf-collab.pf-collab .msg-text .markdown-body li + li { margin-top: 2px; }
 .pf-collab.pf-collab .note .markdown-body li::marker,
 .pf-collab.pf-collab .msg-text .markdown-body li::marker {
   color: color-mix(in oklab, var(--accent) 55%, var(--ink-mut));

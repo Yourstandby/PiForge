@@ -18,11 +18,43 @@ function tidyInline(text: string): string {
 }
 
 /**
+ * 切点不能落在一个 UTF-16 字符的中间。
+ *
+ * `slice(0, n)` 是按码元切的：n 恰好落在 emoji / 生僻字的代理对中间时，尾位上就是一个
+ * 孤立的高位代理（`\ud83d`），浏览器拿它渲染不出来 —— 界面上表现为预览末尾凭空多出
+ * 一截空白。这与“行高 / 外边距”长得一模一样，但原因不在 CSS。
+ * 这里退一个码元（只在确实是高位代理且后面紧跟着低位代理时），保证按字符切。
+ */
+function safeCut(text: string, at: number): string {
+  if (at <= 0 || at >= text.length) return at <= 0 ? "" : text;
+  const last = text.charCodeAt(at - 1);
+  const next = text.charCodeAt(at);
+  const isHighSurrogate = last >= 0xd800 && last <= 0xdbff;
+  const isLowSurrogate = next >= 0xdc00 && next <= 0xdfff;
+  return text.slice(0, isHighSurrogate && isLowSurrogate ? at - 1 : at);
+}
+
+/**
+ * 引导句后面直接贴着行首序号（`判据只有三行，够用：1. 甲`）：先把它拆成两段。
+ *
+ * 不拆的话整块只有“一段”，上面那些“按段落切”的保护全部失效，退回 clipAtSentence：
+ * 退到最后一个句末标点就把列表全丢掉，退不到就硬切在句子中间 —— 预览末尾于是
+ * 半句话 + 一截列表混在一起。拆开之后切点自然落在句号后。
+ */
+const PREVIEW_LEAD = /^([^\n]*?[：:。])\s*(?=\d{1,2}[.)、]\s+\S)/;
+
+function splitLead(block: string): string {
+  const match = PREVIEW_LEAD.exec(block);
+  if (!match) return block;
+  return match[1]!.trim() + "\n\n" + block.slice(match[0].length);
+}
+
+/**
  * 一整段没有换行可切（中文长段落就是这样）：退到句末标点，别切在句子中间。
  * 找不到句末就退回字符上限 —— 那时也只能硬切。
  */
 function clipAtSentence(text: string, budget: number): string {
-  const slice = text.slice(0, budget);
+  const slice = safeCut(text, budget);
   const cut = Math.max(
     slice.lastIndexOf("。"),
     slice.lastIndexOf("！"),
@@ -31,7 +63,13 @@ function clipAtSentence(text: string, budget: number): string {
     slice.lastIndexOf(". "),
     slice.lastIndexOf("\n"),
   );
-  return tidyInline(cut > budget * 0.4 ? slice.slice(0, cut + 1) : slice);
+  return safeCutWithEnd(tidyInline(cut > budget * 0.4 ? slice.slice(0, cut + 1) : slice));
+}
+
+/** 尾巴上只剩半个代理对（成对标记被剪掉之后才会出现）：连那个孤立码元一起去掉。 */
+function safeCutWithEnd(text: string): string {
+  const last = text.charCodeAt(text.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
 }
 
 /** 从这一块里按行挤出不超过 budget 的内容；一行都放不下时返回 null。 */
@@ -56,7 +94,7 @@ function headLines(block: string, budget: number): string | null {
  * 按整段切，切点永远落在段落之间，语法天然完整。
  */
 export function previewOf(text: string, limit: number = PREVIEW_CHARS): string {
-  const blocks = text.split(/\n{2,}/);
+  const blocks = text.split(/\n{2,}/).flatMap((block) => splitLead(block).split(/\n{2,}/));
   const kept: string[] = [];
   let used = 0;
 
