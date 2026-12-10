@@ -194,7 +194,16 @@
   color: var(--ink); background: var(--surface);
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.08);
 }
-.pf-collab.pf-collab .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab.pf-collab .seg button[aria-pressed="true"]:focus-visible {
+  box-shadow: var(--shadow-card), var(--accent-ring);
+}
+.pf-collab.pf-collab .seg button:focus-visible {
+  /* 焦点框用"内嵌的软色"而不是 2px 实色外框：分段控件的选中态已经是一张白色小卡片，
+     外面再套一圈深描边会读成脏边。--accent-ring 是同一主色 14% 透明度的 3px 环。 */
+  outline: 2px solid transparent; outline-offset: 0;
+  box-shadow: var(--accent-ring), 0 0 0 1px var(--border-2) inset;
+  border-radius: 6px;
+}
 .pf-collab.pf-collab .seg-xs button { height: 20px; padding: 0 7px; font-size: 10.5px; }
 
 .pf-collab.pf-collab .focus-chip {
