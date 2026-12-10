@@ -13,7 +13,7 @@
 import type { BoardEntry } from "@contract/domains/board";
 import type { SessionStats } from "@/hooks/agent-session/session-stats";
 import type { ContextBudget } from "@/lib/pi-types";
-import { TEAM_SEATS } from "./team.ts";
+import { TEAM_SEATS, findSeat, type TeamSeat } from "./team.ts";
 import {
   DISPATCH_HINT_ACT,
   DISPATCH_HINT_ASK,
@@ -55,6 +55,17 @@ function isQuickAsk(entry: BoardEntry): boolean {
   if (entry.kind === "question") return true;
   if (entry.kind !== "note") return false;
   return entry.text.trim().length <= 80;
+}
+
+/** 这条记录点名了哪个席位（refs 的 assign:<seat> 或正文 @Coder/@UI/@QA/@Ops）。 */
+export function mentionedSeat(entry: BoardEntry): TeamSeat | null {
+  for (const ref of entry.refs ?? []) {
+    const m = /^assign:(?:seat:)?([a-z][a-z0-9_-]*)$/i.exec(ref.trim());
+    const seat = m ? findSeat(m[1]!) : undefined;
+    if (seat) return seat;
+  }
+  const inline = /(?:^|[\s，。；、,;:！!？?])@([a-z]+)(?![a-z0-9_-])/i.exec(entry.text.trim());
+  return inline ? findSeat(inline[1]!) ?? null : null;
 }
 
 /**
@@ -124,6 +135,21 @@ export function buildDispatchMessage(
         "）：" +
         paths
       : "";
+  /**
+   * 点名了席位的消息必须走派活模板：这条优先于下面的长/短判据（含 question）。
+   * 反面：短消息模板会明说「直接回答」并授权自己动手，人点名的席位永远不会被拉起。
+   */
+  const named = mentionedSeat(entry);
+  if (named) {
+    return [
+      "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
+      "【派活】人已经点名把这条交给「" + named.name + "」席位（" + named.role + "）。你是指挥，不要自己接手改代码。",
+      '动作：用 board 工具 post 一条任务，assign:[{seat:"' + named.id + '", task:"<从上面正文提炼一句>", files:["<这条要动的文件>"]}]；refs 写 assign:' + named.id + "。",
+      "正文首行必须是「改动范围：<文件列表>」—— 没有这一行 Host 会拦下并将不派出去。人没写文件时，你根据正文与附件路径自己给出范围。",
+      "派不出去就 post 一条 kind=question 说明卡在哪（缺范围/缺权限/缺凭据），不要自己动手改代码。",
+      named.id ? "派完在这条黑板上回一句「已派给 " + named.name + "」。" : "",
+    ].filter(Boolean).join("\n");
+  }
   if (isQuickAsk(entry)) {
     /* 短消息只压缩篇幅，是否动手由 resolveIntent 判：显式意图优先，词表只兜底。 */
     const askOnly = resolveIntent(entry, intent) === "ask";

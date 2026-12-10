@@ -211,3 +211,28 @@ test("预热：200 = warm，409 = needs-trust", async () => {
     gated.restore();
   }
 });
+
+test("@席位：短 note 也走派活模板，不退化成「人问了一句」", () => {
+  const msg = buildDispatchMessage(
+    {
+      ...entry,
+      seq: 11,
+      kind: "note",
+      text: "@UI 你ui相关的技能对现在协作的ui提出问题",
+      refs: ["assign:ui"],
+    },
+    0,
+    "act",
+  );
+  assert.ok(msg.includes("派活"), msg);
+  assert.ok(!msg.includes("人问了一句"), msg);
+});
+
+test("没点名的短 note 仍然按轻量问答回答（守住旧行为）", () => {
+  const msg = buildDispatchMessage(
+    { ...entry, seq: 12, kind: "note", text: "动效起来了吗", refs: [] },
+    0,
+    "ask",
+  );
+  assert.ok(msg.includes("人问了一句"), msg);
+});
