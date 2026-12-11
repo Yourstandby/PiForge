@@ -31,11 +31,13 @@ import type {
 import { useI18n } from "@/components/I18nProvider";
 import { WatchdogDot } from "./StatusDot";
 import {
+  doingLine,
   formatIdleSeconds,
   livenessSeconds,
   panelLight,
   stallMsOf,
   toolSummary,
+  type DoingTone,
   type WatchdogText,
 } from "@/lib/watchdog-view";
 
@@ -57,6 +59,20 @@ import {
  */
 
 type LogKind = "info" | "ok" | "error";
+
+/** 「现在在干嘛」那行的色调：蓝=正常跑，琥珀=接近阈值，红=已经卡住。 */
+function doingToneClass(tone: DoingTone): string {
+  switch (tone) {
+    case "danger":
+      return "bg-[#FDF1F1] text-danger";
+    case "warn":
+      return "bg-[#FDF7EC] text-[#8a5a12]";
+    case "idle":
+      return "text-ink-muted";
+    default:
+      return "bg-[#F1F7FF] text-accent-strong";
+  }
+}
 
 interface PanelLogEntry {
   id: number;
@@ -191,6 +207,13 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
   );
 
   const light = useMemo(() => panelLight(sessionId, task, t), [sessionId, task, t]);
+  /**
+   * 一句话结论：「现在在干嘛 + 多久了」。
+   *
+   * 上面那一堆行（并发 / 最后活动 / 连续无进展）是给排查用的；真正要一眼看出
+   * 「要不要管」，只需要这一句。它跟着本地时钟每秒重算，不碰 store、不碰模型。
+   */
+  const doing = doingLine(task, now, stallMs, t);
 
   // 不再要求 `stalled`：任务还在跑也要能人工介入，否则得先等 25s 判卡顿。
   const disabled = pending !== null || awaitingRecovery || !task;
@@ -202,6 +225,18 @@ export function WatchdogPanel({ sessionId }: { sessionId: string | null }) {
         <span className="text-[12.5px] font-medium text-ink">{t("watchdog.title")}</span>
         <span className="ml-auto text-[10px] text-ink-faint">{t("watchdog.headerHint")}</span>
       </header>
+
+      {/* ---- 一句话：现在在干嘛 + 已经多久（等模型 / 跑工具 / 等你确认）---- */}
+      {doing && (
+        <div
+          className={`flex items-center gap-1.5 border-b border-[#EDF1F7] px-3 py-1.5 text-[11.5px] ${doingToneClass(doing.tone)}`}
+        >
+          <Timer size={12} strokeWidth={2} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate" title={doing.text}>
+            {doing.text}
+          </span>
+        </div>
+      )}
 
       {/* ---- 结论条：不点按钮就能拿到「该不该介入」 ----
           旧 Host 不回 verdict 时整条不渲染（版本偏斜时不炸面板）。 */}

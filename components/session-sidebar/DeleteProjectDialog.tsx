@@ -78,7 +78,7 @@ export function DeleteProjectDialog({ project, onCancel, onConfirm }: {
         </p>
 
         <div className="mt-3 flex flex-col gap-2">
-          <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-black/[0.06] p-2 hover:bg-gray-50">
+          <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-black/[0.06] p-2 hover:bg-[var(--bg-hover)]">
             <input type="radio" name="delete-project-mode" className="mt-0.5" checked={mode === "archive"} disabled={busy}
               onChange={() => setMode("archive")} />
             <span>
@@ -86,25 +86,25 @@ export function DeleteProjectDialog({ project, onCancel, onConfirm }: {
               <span className="block text-[11px] text-ink-faint">{t("sidebar.deleteProject.archiveHint")}</span>
             </span>
           </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-black/[0.06] p-2 hover:bg-gray-50">
+          <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-black/[0.06] p-2 hover:bg-[var(--bg-hover)]">
             <input type="radio" name="delete-project-mode" className="mt-0.5" checked={mode === "purge"} disabled={busy}
               onChange={() => setMode("purge")} />
             <span>
-              <span className="block text-[#c2554e]">{t("sidebar.deleteProject.purge")}</span>
+              <span className="block text-[var(--danger)]">{t("sidebar.deleteProject.purge")}</span>
               <span className="block text-[11px] text-ink-faint">{t("sidebar.deleteProject.purgeHint")}</span>
             </span>
           </label>
         </div>
 
-        {error && <p role="status" className="mt-2 text-[11px] text-[#c2554e]">{error}</p>}
+        {error && <p role="status" className="mt-2 text-[11px] text-[var(--danger)]">{error}</p>}
 
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="rounded-lg bg-gray-100 px-3 py-1.5 text-ink-soft hover:bg-gray-200 disabled:opacity-50" disabled={busy} onClick={onCancel}>
+          <button type="button" className="dialog-ghost-button" disabled={busy} onClick={onCancel}>
             {t("common.cancel")}
           </button>
           <button
             type="button"
-            className="rounded-lg bg-[#c2554e] px-3 py-1.5 text-white hover:bg-[#a8453f] disabled:opacity-50"
+            className="dialog-danger-button"
             disabled={busy || count === null}
             onClick={() => void submit()}
           >

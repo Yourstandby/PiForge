@@ -73,9 +73,58 @@ export function matchPendingUserEcho(
     if (index !== -1) return { id: queue[index].id, index };
   }
   const text = normalizeUserTextForMatch(input.text ?? "");
-  if (!text) return { id: null, index: -1 };
+  if (!text) {
+    /**
+     * 纯图片发送没有文本可比（pi 的坐标说明也会被 normalize 抹成空串）。以前这里直接
+     * 返回「认领失败」，于是那条发送永远等不到回执、永远挂在「投递中…」。退化成
+     * FIFO：只认领「同样没有文本」的第一条，本来就没法按内容区分，先发先认。
+     */
+    const index = queue.findIndex(
+      (entry) => normalizeUserTextForMatch(entry.message) === ""
+    );
+    return index === -1 ? { id: null, index: -1 } : { id: queue[index].id, index };
+  }
   const index = queue.findIndex(
     (entry) => normalizeUserTextForMatch(entry.message) === text
   );
   return index === -1 ? { id: null, index: -1 } : { id: queue[index].id, index };
+}
+
+/**
+ * 「这条发送到底进没进会话」的判据。
+ *
+ * 回显（`message_end` + role:user）是唯一的落地证据。没有回显的发送必须让用户看见，
+ * 否则气泡永远停在「投递中…」—— pi 的 `steer()` 只是把消息推给它自己的 steering
+ * 队列，要等**这一轮走到 turn 边界**才落盘；abort 会把整队丢掉，卡死的那一轮则永远
+ * 走不到边界。两档阈值：
+ *   - 宿主已经空闲：prompt 的回显本该是毫秒级的事，超一点就能判死；
+ *   - 这一轮还在跑：steer 要等 turn 边界，长任务可能等几分钟，给足再判。
+ */
+export const ECHO_GONE_IDLE_MS = 20_000;
+export const ECHO_GONE_RUNNING_MS = 5 * 60_000;
+
+export interface EchoUndeliveredInput {
+  now: number;
+  /** 宿主这一轮是否还在跑（还在跑 = steer 可能只是排队等 turn 边界）。 */
+  running: boolean;
+  idleMs?: number;
+  runningMs?: number;
+}
+
+export function isEchoUndelivered(
+  item: PendingUserEcho,
+  input: EchoUndeliveredInput
+): boolean {
+  const limit = input.running
+    ? input.runningMs ?? ECHO_GONE_RUNNING_MS
+    : input.idleMs ?? ECHO_GONE_IDLE_MS;
+  return input.now - item.sentAt >= limit;
+}
+
+/** 队列里已经等到超时、却始终没有回显的发送（宿主与界面共用同一套判据）。 */
+export function undeliveredEchoes<T extends PendingUserEcho>(
+  queue: readonly T[],
+  input: EchoUndeliveredInput
+): T[] {
+  return queue.filter((item) => isEchoUndelivered(item, input));
 }

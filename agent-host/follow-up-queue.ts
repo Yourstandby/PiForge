@@ -9,6 +9,13 @@ export type QueuedFollowUp = {
   message: string;
   images?: FollowUpImage[];
   createdAt: number;
+  /**
+   * 界面上那条消息的 clientMessageId。
+   *
+   * 排队的消息还没进会话，所以不能马上登记「等回显」；等这一轮收尾真正派发时才把
+   * 它交给 expectUserEcho —— 回显回来才能认领同一句发送，不会多出一条气泡。
+   */
+  clientMessageId?: string;
 };
 
 export type FollowUpQueueItem = {
@@ -16,6 +23,14 @@ export type FollowUpQueueItem = {
   message: string;
   attachmentCount: number;
   createdAt: number;
+  /**
+   * 界面上那条发送的 clientMessageId（有就带上）。
+   *
+   * 前端靠它做两件事：把排队中的那条乐观气泡精确撤掉（同一句话不会再同时出现在
+   * 转录和队列里），以及在「宿主只回了 queued、没带快照」的冷启动窗口里，
+   * 等下一次快照按 id 认领 —— 气泡先留着，消息不能凭空消失。
+   */
+  clientMessageId?: string;
 };
 
 export type FollowUpQueueSnapshot = {
@@ -30,11 +45,12 @@ export class FollowUpQueue {
   snapshot(): FollowUpQueueSnapshot {
     return {
       revision: this.revision,
-      items: this.items.map(({ id, message, images, createdAt }) => ({
+      items: this.items.map(({ id, message, images, createdAt, clientMessageId }) => ({
         id,
         message,
         attachmentCount: images?.length ?? 0,
         createdAt,
+        ...(clientMessageId ? { clientMessageId } : {}),
       })),
     };
   }

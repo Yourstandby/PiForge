@@ -36,7 +36,7 @@ export class SidebarErrorBoundary extends Component<
         <button
           type="button"
           onClick={this.reset}
-          className="mt-1 rounded-md border border-border px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          className="sidebar-retry-button"
         >
           重试
         </button>

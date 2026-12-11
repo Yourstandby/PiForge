@@ -209,7 +209,7 @@ export function ModelsConfig({ onClose }: { onClose: () => void }) {
       className="ui-dialog-backdrop"
       style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.42)", display: "flex", alignItems: "center", justifyContent: "center" }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="t-modal is-open ui-dialog-surface" style={{ width: "100%", maxWidth: 860, height: "78vh", background: "var(--material-popover)", border: "1px solid var(--border)", borderRadius: 14, display: "flex", flexDirection: "column", boxShadow: "var(--shadow-popover)", overflow: "hidden" }}>
+      <div className="t-modal is-open settings-shell settings-shell--tall">
 
         {/* Header */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>

@@ -96,13 +96,13 @@ function ProviderModelPicker({
       </span>
       <div className="grid grid-cols-2 gap-2">
         <label htmlFor={`${id}-provider`} className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-ink-faint">Provider</span>
+          <span className="settings-field-label">Provider</span>
           <select
             id={`${id}-provider`}
             value={provider}
             onChange={(event) => changeProvider(event.target.value)}
             disabled={options.length === 0}
-            className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50 disabled:bg-[#F5F7FA] disabled:text-ink-faint"
+            className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50 disabled:bg-[var(--bg-subtle)] disabled:text-ink-faint"
           >
             <option value="">{t("settings.aux.unconfigured")}</option>
             {groups.map((group) => (
@@ -116,13 +116,13 @@ function ProviderModelPicker({
           </select>
         </label>
         <label htmlFor={`${id}-model`} className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-ink-faint">Model</span>
+          <span className="settings-field-label">Model</span>
           <select
             id={`${id}-model`}
             value={modelId}
             onChange={(event) => changeModel(event.target.value)}
             disabled={!active || active.models.length === 0}
-            className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50 disabled:bg-[#F5F7FA] disabled:text-ink-faint"
+            className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50 disabled:bg-[var(--bg-subtle)] disabled:text-ink-faint"
           >
             {(!active || active.models.length === 0) && (
               <option value={modelId}>{modelId || "—"}</option>
@@ -212,8 +212,8 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
       panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
       ariaLabelledBy="aux-models-title"
     >
-      <div className="flex items-center justify-between border-b border-divider px-4 py-3">
-        <h3 id="aux-models-title" className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+      <div className="settings-shell-header">
+        <h3 id="aux-models-title" className="settings-shell-title">
           <Shapes size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
           {t("settings.aux.title")}
         </h3>
@@ -221,7 +221,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
           type="button"
           onClick={onClose}
           aria-label={t("common.close")}
-          className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
+          className="settings-shell-close"
         >
           ✕
         </button>
@@ -268,17 +268,17 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
 
         {error && <ErrorNotice className="block text-[12px] text-danger" message={error} />}
         {saved && (
-          <p role="status" className="text-[12px] text-[#3E8A63]">
+          <p role="status" className="text-[12px] text-[var(--success)]">
             {t("settings.saved")}
           </p>
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
+      <div className="settings-shell-footer">
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          className="settings-button settings-button--ghost"
         >
           {t("common.close")}
         </button>
@@ -286,7 +286,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
           type="button"
           onClick={() => void save()}
           disabled={loading || saving}
-          className="flex items-center gap-1.5 rounded-md bg-accent px-4 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="settings-button settings-button--primary"
         >
           {saving && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
           {t("settings.save")}

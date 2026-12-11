@@ -93,6 +93,7 @@ import {
   addPendingUserEcho,
   matchPendingUserEcho,
   prunePendingUserEchoes,
+  undeliveredEchoes,
   userContentText,
   type PendingUserEcho,
 } from "../lib/pending-user-echo.ts";
@@ -350,6 +351,47 @@ export class AgentSessionWrapper {
     if (hit.index === -1 || !hit.id) return event;
     this.pendingUserEchoes.splice(hit.index, 1);
     return { ...event, message: { ...message, clientMessageId: hit.id } };
+  }
+
+  /**
+   * 一条发送始终没等到回显 = 这句话没进会话。
+   *
+   * pi 的 `steer()` 只是把消息推进它自己的 steering 队列，真正的 user 条目要等
+   * **这一轮走到 turn 边界**才落盘回显。abort 会把整队丢掉，卡死的那一轮永远走不到
+   * 边界 —— 两种情形下界面都只看得到「投递中…」无限转圈，用户只能反复重发。
+   * 宿主是唯一知道「等太久了」的一方，所以由它把结论说出来。
+   */
+  private reportUndelivered(clientMessageId: string, reason: string): void {
+    this.emitEvent({ type: "delivery_state", clientMessageId, state: "lost", reason });
+  }
+
+  /** 已经确定没进会话的发送：一次性全告知（abort / 僵尸流强杀时用）。 */
+  private declareUndeliveredEchoes(reason: string): void {
+    if (!this.pendingUserEchoes.length) return;
+    const lost = this.pendingUserEchoes;
+    this.pendingUserEchoes = [];
+    for (const entry of lost) this.reportUndelivered(entry.id, reason);
+  }
+
+  /**
+   * 1s 一拍的兜底：等太久的发送按「忙 / 闲」两档阈值判成未送达。
+   * 判据与界面共用（lib/pending-user-echo.ts），两边不会各说各话。
+   */
+  private sweepUndeliveredEchoes(streaming: boolean): void {
+    if (!this.pendingUserEchoes.length) return;
+    const running = streaming || Boolean(this.pendingAgentEnd);
+    const lost = undeliveredEchoes(this.pendingUserEchoes, { now: Date.now(), running });
+    if (!lost.length) return;
+    const lostIds = new Set(lost.map((entry) => entry.id));
+    this.pendingUserEchoes = this.pendingUserEchoes.filter((entry) => !lostIds.has(entry.id));
+    for (const entry of lost) {
+      this.reportUndelivered(
+        entry.id,
+        running
+          ? "这一轮一直没接住这条消息（可能已经卡住），可以重发。"
+          : "这一轮已经结束，但这条消息没进会话。",
+      );
+    }
   }
 
   attachUiBridge(bridge: ExtensionUiBridge): void {
@@ -686,6 +728,8 @@ export class AgentSessionWrapper {
       } catch {
         streaming = false;
       }
+      /* 每次心跳都顺手结账「等了太久还没回显」的发送：空闲时也要跑，别只在 streaming 里跑。 */
+      this.sweepUndeliveredEchoes(streaming);
       if (!streaming) return;
       /* 让位给 settleWatchdog，但不是无限期 —— settled 丢了时这里也得能救（同 settleLostMs）。 */
       if (this.pendingAgentEnd && Date.now() - this.pendingAgentEndAt < AgentSessionWrapper.settleLostMs) return;
@@ -781,6 +825,37 @@ export class AgentSessionWrapper {
     this.queuedDispatchTimer = null;
   }
 
+  /**
+   * 宿主判忙时把这句话排进 follow-up 队列。
+   *
+   * 这是「发送通路只有一条」的另一半：前端一律发 `prompt`，忙不忙由宿主判断，
+   * 忙就排到队尾，并把队列快照原样带回响应里 —— 界面据此撤掉那条乐观气泡，
+   * 改由队列条显示，天然不会出现「同一句话两条」。
+   */
+  private enqueueWhileBusy(
+    command: Record<string, unknown>,
+  ): { queued: true; followUpQueue: FollowUpQueueSnapshot } {
+    const images = command.images as
+      | Array<{ type: "image"; data: string; mimeType: string }>
+      | undefined;
+    const clientMessageId =
+      typeof command.clientMessageId === "string" ? command.clientMessageId : undefined;
+    this.followUpQueue.enqueue({
+      id: randomUUID(),
+      message: command.message as string,
+      images: images?.length ? images : undefined,
+      createdAt: Date.now(),
+      ...(clientMessageId ? { clientMessageId } : {}),
+    });
+    // 用户既然又发了一条，就说明这一轮之后还要继续：abort 留下的
+    // 「settled 时别派发」标记必须清掉，否则这条永远等不到派发。
+    this.suppressQueuedDispatchOnSettled = false;
+    this.queuedDispatchRetries = 0;
+    this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
+    this.emitFollowUpQueue();
+    return { queued: true, followUpQueue: this.followUpQueue.snapshot() };
+  }
+
   private dispatchNextFollowUp(completedEvent: AgentEvent | null): FollowUpQueueSnapshot {
     // 真的派发了：兜底重排的定时器必须收掉，否则它稍后再跑一遍会重复开轮。
     this.clearQueuedDispatchRetry();
@@ -793,6 +868,11 @@ export class AgentSessionWrapper {
 
     const snapshot = this.emitFollowUpQueue(claimed.snapshot);
     const { item } = claimed;
+    // 队列里的发送也带着界面的 clientMessageId：派发的这一刻才登记「等回显」，
+    // 回显回来才能认领同一句发送（早登记会跟「还没派发」混淆）。
+    if (item.clientMessageId) {
+      this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+    }
     this.runStartedAt = Date.now();
     try {
       const run = () => this.inner.prompt(item.message, item.images?.length ? { images: item.images } : undefined);
@@ -842,6 +922,8 @@ export class AgentSessionWrapper {
     } catch (error) {
       console.error("[agent-host] abort on stuck stream failed:", error);
     }
+    // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
+    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。");
     this.openLateEventWindow();
     if (await this.waitForStreamingStop(AgentSessionWrapper.stuckAbortWaitMs)) {
       console.warn("[agent-host] stuck stream recovered", this.sessionId);
@@ -1243,7 +1325,13 @@ export class AgentSessionWrapper {
         // instead of relying on pi's internal isStreaming handling.
         // 只挡「真在跑的一轮」。资源重载不再拒收：上面那次 reloadResources() 会等
         // 已经在跑的那次结束再发，用户在这个窗口里按发送不该丢消息。
-        if (!(await this.recoverStuckStream())) throw new Error("Session is streaming");
+        //
+        // 忙的时候不再拒收：前端不再猜「宿主忙不忙」，这句话交给宿主排进队列。
+        // 以前这里直接 throw，前端于是自己另走一条 follow_up 通路 —— 同一句话
+        // 一会儿是转录气泡、一会儿是队列条，两条通路还可能各排一份。
+        if (!(await this.recoverStuckStream())) {
+          return this.enqueueWhileBusy(command);
+        }
         if (this.resourcesChanged) await this.reloadResources();
         try {
           await this._binding;
@@ -1302,6 +1390,8 @@ export class AgentSessionWrapper {
         this.suppressQueuedDispatchOnSettled = true;
         try {
           await this.inner.abort();
+          // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
+          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。");
           this.openLateEventWindow();
           return null;
         } catch (error) {
@@ -1474,6 +1564,9 @@ export class AgentSessionWrapper {
           message: command.message as string,
           images: followImages?.length ? followImages : undefined,
           createdAt: Date.now(),
+          ...(typeof command.clientMessageId === "string"
+            ? { clientMessageId: command.clientMessageId }
+            : {}),
         });
         // 用户既然又排了一条，就说明这一轮之后还要继续：abort 留下的
         // 「settled 时别派发」标记必须清掉，否则这条永远等不到派发。
@@ -1539,6 +1632,9 @@ export class AgentSessionWrapper {
         }
         if (streaming) {
           try {
+            if (item.clientMessageId) {
+              this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+            }
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
             this.queuedDispatchRetries = 0;
             return this.followUpQueue.snapshot();

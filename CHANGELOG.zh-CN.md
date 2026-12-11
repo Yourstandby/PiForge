@@ -19,6 +19,7 @@
 - **文件树第一次展开 2365 ms → 11 ms**（几千项目录 632 ms → 17 ms）：`/api/files` 首请求不再经 `allowed-roots.ts` 实例化整个 Pi SDK（新增 `agent-dir.ts` / `session-cwds.ts` 改读 session header，冷启动 1285 ms → 14 ms），roots 缓存 TTL 5 秒 → 30 秒且 `realpath` 并行，`list` 用一次 `readdir(withFileTypes)` 取代逐条目 `stat`。配套 host 预热、5 秒目录缓存、idle 预取一级子目录与展开骨架。
 - **Agent 一轮结束后文件树自己刷新**，刚写出的文件不必再手动重新加载。
 - **Agent 流不会再永久静默**：写帧失败时之前只摘订阅、静默返回，而水位已推进过那条消息；客户端又因 `hostSubscriptionId` 非空永不重建订阅。现在投递失败会抛错，`session-events` 只在 `deliver` 成功后才推进水位，`agent.keepAlive` 回传 `streamSeq` / `lastDeliveredSeq` / `running`，客户端每 10 秒体检一次并在 host 流跑在前面时带显式 `fromSeq` 重建（15 秒冷却去抖）。`lib/agent-subscription-health.ts` 以 5 个用例覆盖该判定。
+- **冷启动窗口不再把消息吞掉**：`{queued:true}` 的本意是「已投递给正在启动的会话」，前端却当成「排进 follow-up 队列」——气泡撤掉、队列条又不来，界面上一条消息都不剩。现在这层回执统一改叫 `dispatched`（HTTP 202 与 host 的 `queueDuringStart` 都改），前端**只在真的拿到队列快照时**才撤气泡；队列快照的 item 补上 `clientMessageId`，快照一回来就按 id 认领并撤掉那条乐观气泡。
 - **队列里的「立即发送」恢复响应**：`draggable` 的行让行内小图标按钮上 1–2 px 抖动就触发 `dragstart`，浏览器随即取消 `click`；现在按 pointerdown 落点武装（按钮/输入框不武装）。`handleExpediteFollowUp` 改为抛错而不是静默返回，`expedite_follow_up` 在宿主回滚时把消息提到队首而不是丢下不管。
 - **分支面板能收起了**：捕获阶段 `pointerdown` 点外面、`Esc`、选中或蒸馏分支都会收起；两个标题按钮补 `aria-expanded`；`components/branch-navigator.surface.test.ts` 钉死四条退出路径。
 - **仓库侧新增（不进安装包）**：`pi-extensions/bg-task`（纯 Pi 扩展形态的后台任务 —— 只读 4 路并行，写文件任务进独立 worktree 串行合并，完成只回流一行约 18 token）与 `collab-fabric`（共享内存 36 字节指针的 A→B→A 闭环 + UDP 名称发现，纯 std Rust）。

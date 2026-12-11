@@ -777,19 +777,7 @@ export function SkillsConfig({
       }}
     >
       <div
-        className="t-modal is-open ui-dialog-surface"
-        style={{
-          width: "100%",
-          maxWidth: 860,
-          height: "78vh",
-          background: "var(--material-popover)",
-          border: "1px solid var(--border)",
-          borderRadius: "var(--radius-overlay)",
-          display: "flex",
-          flexDirection: "column",
-          boxShadow: "var(--shadow-popover)",
-          overflow: "hidden",
-        }}
+        className="t-modal is-open settings-shell settings-shell--tall"
       >
         {/* Header */}
         <div
@@ -804,7 +792,7 @@ export function SkillsConfig({
         >
           <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
             <span
-              style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}
+              style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}
             >
               {t("skills.title")}
             </span>
@@ -829,7 +817,7 @@ export function SkillsConfig({
               border: "none",
               color: "var(--text-muted)",
               cursor: "pointer",
-              fontSize: 20,
+              fontSize: 15,
               lineHeight: 1,
               padding: "2px 6px",
             }}
@@ -867,12 +855,12 @@ export function SkillsConfig({
                       style={{
                         flex: 1,
                         padding: "3px 6px",
-                        fontSize: 10.5,
+                        fontSize: 11.5,
                         borderRadius: 4,
                         cursor: "pointer",
-                        border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
-                        background: active ? "var(--bg-selected)" : "none",
-                        color: active ? "var(--accent)" : "var(--text-dim)",
+                        border: "1px solid transparent",
+                        background: active ? "var(--bg-hover)" : "transparent",
+                        color: active ? "var(--text)" : "var(--text-muted)",
                       }}
                     >
                       {label}
@@ -961,7 +949,7 @@ export function SkillsConfig({
                         <div
                           style={{
                             padding: "2px 8px 6px",
-                            fontSize: 10.5,
+                            fontSize: 11.5,
                             color: "var(--text-dim)",
                           }}
                         >
@@ -1067,7 +1055,7 @@ export function SkillsConfig({
                                     </span>
                                     <span
                                       style={{
-                                        fontSize: 10.5,
+                                        fontSize: 11.5,
                                         lineHeight: "15px",
                                         color: "var(--text-dim)",
                                         overflow: "hidden",

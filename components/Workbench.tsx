@@ -1317,82 +1317,113 @@ ${fenced}`
                 {projectError}
               </p>
             )}
-            {/* 底部工具行：无托盘背景，与侧栏其它图标同一风格 */}
-            <div className="flex items-center justify-evenly gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openPanelTab("plugins");
-                }}
-                title={t("workbench.plugins")}
-                aria-label={t("workbench.plugins")}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900"
-              >
-                <Puzzle size={16} strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openPanelTab("agents");
-                }}
-                title="Agents"
-                aria-label="Agents"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-900"
-              >
-                <Bot size={16} strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setMenuOpen((open) => !open)}
-                title={t("workbench.settings")}
-                aria-label={t("workbench.settings")}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
-              >
-                <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setHelpOpen(true)}
-                title={t("workbench.helpTitle")}
-                aria-label={t("workbench.help")}
-                aria-haspopup="dialog"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
-              >
-                <CircleHelp size={16} strokeWidth={1.75} aria-hidden="true" />
-              </button>
+            {/* 底部工具行：左（面板）右（元）两组，中间一条分隔。
+                四个图标等分时读不出结构，也分不清哪些是面板、哪些是设置。 */}
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openPanelTab("plugins");
+                  }}
+                  title={t("workbench.plugins")}
+                  aria-label={t("workbench.plugins")}
+                  className="sidebar-footer-action"
+                >
+                  <Puzzle size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openPanelTab("agents");
+                  }}
+                  title={t("workbench.agents")}
+                  aria-label={t("workbench.agents")}
+                  className="sidebar-footer-action"
+                >
+                  {/* 保留机器人头像：和「Agent 协作」这个叫法一起看语义是对的，
+                      换成两个小人反而像「成员列表」。 */}
+                  <Bot size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="sidebar-footer-divider" aria-hidden="true" />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((open) => !open)}
+                  title={t("workbench.settings")}
+                  aria-label={t("workbench.settings")}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  className="sidebar-footer-action"
+                >
+                  <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  title={t("workbench.helpTitle")}
+                  aria-label={t("workbench.help")}
+                  aria-haspopup="dialog"
+                  className="sidebar-footer-action"
+                >
+                  <CircleHelp size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
             </div>
             {menuOpen && (
-              <div className="material-popover absolute bottom-full left-2 right-2 z-[60] mb-1 rounded-xl p-1.5">
+              <div className="material-popover absolute bottom-full left-2 right-2 z-[60] mb-1 max-h-[min(72vh,600px)] overflow-y-auto rounded-xl p-1.5">
+                {/* 三组 + 组名：11 项平铺时读不出结构。条目只放名字，
+                    说明退到 title —— 「概念 + 冒号 + 三个并列项」的句式是 AI 味的最大来源。 */}
                 {[
-                  { label: "General", hint: t("settings.menu.generalHint"), action: () => setSettingsModal("general") },
-                  { label: "Models", hint: t("settings.menu.modelsHint"), action: () => setSettingsModal("models") },
-                  { label: "Auto", hint: t("settings.menu.autoHint"), action: () => setSettingsModal("auto") },
-                  { label: "Aux", hint: t("settings.menu.auxHint"), action: () => setSettingsModal("aux") },
-                  { label: "Scene", hint: t("settings.menu.sceneHint"), action: () => setSettingsModal("scene") },
-                  { label: "Provider", hint: t("settings.menu.providerHint"), action: () => setSettingsModal("providers") },
-                  { label: "Plugins", hint: t("settings.menu.pluginsHint"), action: () => setSettingsModal("plugins") },
-                  { label: "Dev", hint: t("settings.menu.devHint"), action: () => setSettingsModal("dev") },
-                  { label: "Extensions", hint: t("settings.menu.extensionsHint"), action: () => setSettingsModal("extensions") },
-                  { label: "Skills", hint: t("settings.menu.skillsHint"), action: () => setSettingsModal("skills") },
-                  { label: "Help", hint: t("settings.menu.helpHint"), action: () => setHelpOpen(true) },
-                ].map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    title={item.hint}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      item.action();
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] text-ink-muted transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink"
-                  >
-                    <span className="shrink-0">{item.label}</span>
-                    <span className="min-w-0 truncate text-[10.5px] text-ink-faint">{item.hint}</span>
-                  </button>
+                  {
+                    title: t("settings.menu.groupModels"),
+                    items: [
+                      { label: t("settings.menu.modelsLabel"), hint: t("settings.menu.modelsHint"), run: () => setSettingsModal("models") },
+                      { label: t("settings.menu.autoLabel"), hint: t("settings.menu.autoHint"), run: () => setSettingsModal("auto") },
+                      { label: t("settings.menu.auxLabel"), hint: t("settings.menu.auxHint"), run: () => setSettingsModal("aux") },
+                      { label: t("settings.menu.sceneLabel"), hint: t("settings.menu.sceneHint"), run: () => setSettingsModal("scene") },
+                      { label: t("settings.menu.providerLabel"), hint: t("settings.menu.providerHint"), run: () => setSettingsModal("providers") },
+                    ],
+                  },
+                  {
+                    title: t("settings.menu.groupExtensions"),
+                    items: [
+                      { label: t("settings.menu.pluginsLabel"), hint: t("settings.menu.pluginsHint"), run: () => setSettingsModal("plugins") },
+                      { label: t("settings.menu.extensionsLabel"), hint: t("settings.menu.extensionsHint"), run: () => setSettingsModal("extensions") },
+                      { label: t("settings.menu.mcpLabel"), hint: t("settings.menu.mcpHint"), run: () => setSettingsModal("mcp") },
+                      { label: t("settings.menu.skillsLabel"), hint: t("settings.menu.skillsHint"), run: () => setSettingsModal("skills") },
+                    ],
+                  },
+                  {
+                    title: t("settings.menu.groupApp"),
+                    items: [
+                      { label: t("settings.menu.generalLabel"), hint: t("settings.menu.generalHint"), run: () => setSettingsModal("general") },
+                      { label: t("settings.menu.devLabel"), hint: t("settings.menu.devHint"), run: () => setSettingsModal("dev") },
+                      { label: t("settings.menu.helpLabel"), hint: t("settings.menu.helpHint"), run: () => setHelpOpen(true) },
+                    ],
+                  },
+                ].map((group, groupIndex) => (
+                  <div key={group.title}>
+                    {groupIndex > 0 && <div className="settings-menu-sep" aria-hidden="true" />}
+                    <div className="settings-menu-group-title">{group.title}</div>
+                    {group.items.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        title={item.hint}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          item.run();
+                        }}
+                        className="settings-menu-item"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
                 ))}
               </div>
             )}

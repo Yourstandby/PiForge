@@ -198,8 +198,8 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
       panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-2xl flex-col overflow-hidden rounded-[14px]"
       ariaLabelledBy="dev-env-title"
     >
-      <div className="flex items-center justify-between border-b border-divider px-4 py-3">
-        <h3 id="dev-env-title" className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+      <div className="settings-shell-header">
+        <h3 id="dev-env-title" className="settings-shell-title">
           <Terminal size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
           {t("settings.dev.title")}
         </h3>
@@ -207,7 +207,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
           type="button"
           onClick={onClose}
           aria-label={t("common.close")}
-          className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
+          className="settings-shell-close"
         >
           ✕
         </button>
@@ -226,7 +226,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
             role="tab"
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] transition-colors ${
               tab === item.id
-                ? "bg-[#E8EFFB] font-medium text-accent"
+                ? "bg-[var(--bg-selected)] font-medium text-accent"
                 : "text-ink-muted hover:bg-[#F2F3F6] hover:text-ink"
             }`}
           >
@@ -247,7 +247,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={() => void loadEnvironment(true)}
                 disabled={loading || refreshing}
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11.5px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11.5px] text-ink-muted transition-colors hover:bg-[var(--bg-hover)] hover:text-ink disabled:opacity-50"
               >
                 <RefreshCw size={11} strokeWidth={2} className={refreshing ? "animate-spin" : undefined} />
                 {t("settings.dev.recheck")}
@@ -345,7 +345,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
               {t("settings.dev.permissionsNote")}
             </div>
             {permissionsSaved && (
-              <p role="status" className="text-[12px] text-[#3E8A63]">
+              <p role="status" className="text-[12px] text-[var(--success)]">
                 {t("settings.dev.saved")}
               </p>
             )}
@@ -360,7 +360,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          className="settings-button settings-button--ghost"
         >
           {t("common.close")}
         </button>

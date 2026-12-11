@@ -1342,11 +1342,37 @@ test("startRpcSession restores historical agentMode from session entries when no
 // copy a half-written .jsonl and then destroy() aborts the running loop), and
 // mid-stream compacts (which read an in-flux branch).
 
-test("send prompt is rejected while streaming (P2-1)", async () => {
-  const inner = makeStubInner({ isStreaming: true });
+/**
+ * 发送通路只有一条：忙也走 prompt。
+ *
+ * 以前忙就 throw，前端于是自己另走一条 follow_up 通路 —— 两边状态一旦对不上，
+ * 同一句话就会一会儿是转录气泡、一会儿是队列条。现在宿主自己排队，并把快照带回响应。
+ */
+test("send prompt while streaming is queued instead of rejected (single send path)", async () => {
+  const prompts: string[] = [];
+  const inner = makeStubInner({
+    isStreaming: true,
+    prompt: async (message) => {
+      prompts.push(String(message));
+    },
+  });
   const w = new AgentSessionWrapper(inner);
   w.start();
-  await assert.rejects(w.send({ type: "prompt", message: "hi" }), /Session is streaming/);
+  const result = (await w.send({
+    type: "prompt",
+    message: "hi",
+    clientMessageId: "cmid-1",
+  })) as {
+    queued?: boolean;
+    followUpQueue?: { items: Array<{ message: string }> };
+  };
+  assert.equal(result.queued, true);
+  assert.deepEqual(
+    result.followUpQueue?.items.map((item) => item.message),
+    ["hi"],
+  );
+  // 还在跑：绝不能另开一轮。
+  assert.deepEqual(prompts, []);
 });
 
 test("send fork is rejected while streaming (P2-1)", async () => {
@@ -1623,7 +1649,9 @@ test("a live stream (recent events) is still rejected, never aborted", async () 
   const w = new AgentSessionWrapper(inner as never);
   w.start();
   try {
-    await assert.rejects(w.send({ type: "prompt", message: "hi" }), /Session is streaming/);
+    // 判据没变（刚发出去的一轮不算僵尸），变的只是处理方式：拒收 → 排队。
+    const result = (await w.send({ type: "prompt", message: "hi" })) as { queued?: boolean };
+    assert.equal(result.queued, true, "活着的这一轮只能被排队，不能另开一轮");
     assert.equal(aborted, 0, "刚发出去的一轮不能被误杀");
   } finally {
     await w.destroy();
@@ -1674,7 +1702,8 @@ test("a pending agent_end blocks recovery: that turn is settling, not stuck", as
   w.start();
   try {
     receive({ type: "agent_end", messages: [] });
-    await assert.rejects(w.send({ type: "prompt", message: "hi" }), /Session is streaming/);
+    const result = (await w.send({ type: "prompt", message: "hi" })) as { queued?: boolean };
+    assert.equal(result.queued, true, "正在收尾的一轮：这句话排队等 settled 后派发");
     assert.equal(aborted, 0);
   } finally {
     AgentSessionWrapper.stuckSilenceMs = originalSilence;

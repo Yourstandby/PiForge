@@ -1817,7 +1817,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
            */
           const deferrable = command.type === "prompt" || command.type === "follow_up";
           if (deferrable && queueDuringStart(sessionId, command)) {
-            result(state, frame.id, { queued: true });
+            /* 与 HTTP 冷路径同一个措辞：这是「已投递给正在启动的会话」，
+               不是「排进 follow-up 队列」—— 后者前端会撤掉气泡等队列条。 */
+            result(state, frame.id, { dispatched: true, cold: true });
             return;
           }
           fail(state, frame.id, "SESSION_NOT_FOUND", "Session not running");

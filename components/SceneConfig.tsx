@@ -196,13 +196,13 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
       panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-xl flex-col overflow-hidden rounded-[14px]"
       ariaLabelledBy="scene-config-title"
     >
-      <div className="flex items-center justify-between border-b border-divider px-4 py-3">
+      <div className="settings-shell-header">
         <h3
           id="scene-config-title"
-          className="flex items-center gap-1.5 text-[14px] font-semibold text-ink"
+          className="settings-shell-title"
         >
           {active === "private" ? (
-            <ShieldCheck size={14} strokeWidth={1.8} className="text-[#3E8A63]" aria-hidden="true" />
+            <ShieldCheck size={14} strokeWidth={1.8} className="text-[var(--success)]" aria-hidden="true" />
           ) : (
             <ShieldAlert size={14} strokeWidth={1.8} className="text-ink-muted" aria-hidden="true" />
           )}
@@ -212,7 +212,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           type="button"
           onClick={onClose}
           aria-label={t("common.close")}
-          className="rounded px-2 py-1 text-[16px] leading-none text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
+          className="settings-shell-close"
         >
           ✕
         </button>
@@ -231,7 +231,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[#E8EFFB] px-2 py-0.5 text-[11px] font-medium text-[#2563EB]">
+              <span className="rounded-full bg-[var(--bg-selected)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 {t("settings.scene.current", {
                   scene:
                     active === "private"
@@ -279,7 +279,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={useDraft}
                 disabled={!data?.draft}
-                className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
+                className="flex items-center gap-1.5 settings-button settings-button--ghost disabled:opacity-50"
               >
                 <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" />
                 {t("settings.scene.autofill")}
@@ -326,12 +326,12 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
+      <div className="settings-shell-footer">
         <button
           type="button"
           onClick={() => void applyScene("normal")}
           disabled={loading || busy !== null}
-          className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-50"
+          className="flex items-center gap-1.5 settings-button settings-button--ghost disabled:opacity-50"
         >
           {busy === "normal" && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
           {t("settings.scene.toNormal")}

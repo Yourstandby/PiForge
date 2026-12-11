@@ -8,6 +8,7 @@ import type { TranslationKey, TranslationValues } from "./i18n/dictionaries.ts";
 const zh = (key: TranslationKey, values?: TranslationValues) => translate("zh-CN", key, values);
 import {
   describeStall,
+  doingLine,
   formatIdleSeconds,
   latestNoticeForSession,
   livenessSeconds,
@@ -183,6 +184,54 @@ test("panel light turns from red back to green once the intervention resets the 
   assert.equal(panelLight("s", null, zh).tone, "idle");
   assert.equal(panelLight("s", task({ status: "failed" }), zh).tone, "failed");
   assert.equal(panelLight("s", task({ status: "completed" }), zh).tone, "idle");
+});
+
+test("一句话说清「在干嘛 + 多久了」：等模型 / 跑工具 / 卡住 / 收尾", () => {
+  // task() 默认 lastActivityAt = 10_000；now = 70_000 → 已经 60 秒没有有效进展。
+  const now = 70_000;
+  assert.equal(doingLine(null, now, 120_000, zh), null);
+
+  const waiting = doingLine(task({ awaiting: "model" }), now, 120_000, zh);
+  assert.match(waiting?.text ?? "", /正在等模型返回/);
+  assert.match(waiting?.text ?? "", /1 分/, "把「等了多久」直接写进这一句");
+  assert.equal(waiting?.tone, "running");
+  // 60% 阈值先变琥珀、过阈值变红：不等红灯亮起就能察觉。
+  assert.equal(doingLine(task({ awaiting: "model" }), now, 90_000, zh)?.tone, "warn");
+  assert.equal(doingLine(task({ awaiting: "model" }), now, 50_000, zh)?.tone, "danger");
+
+  const runningTool = doingLine(
+    task({
+      awaiting: "tool",
+      pendingTool: "bash",
+      tools: [
+        {
+          toolCallId: "t1",
+          name: "bash",
+          startedAt: 40_000,
+          runningSeconds: 30,
+          idleSeconds: 30,
+          hasOutput: true,
+          overThreshold: false,
+        },
+      ],
+    }),
+    now,
+    120_000,
+    zh,
+  );
+  assert.match(runningTool?.text ?? "", /正在跑 bash/);
+  assert.equal(runningTool?.tone, "running");
+
+  const stalledLine = doingLine(task({ status: "stalled" }), now, 120_000, zh);
+  assert.equal(stalledLine?.tone, "danger");
+  assert.match(stalledLine?.text ?? "", /没动静/);
+  assert.match(stalledLine?.text ?? "", /阈值 120 秒/, "卡住时把给了多久的阈值一并说出来");
+  assert.match(stalledLine?.text ?? "", /read/, "带上最后成功动作，免得只看到一句「没动静」");
+
+  assert.match(
+    doingLine(task({ status: "completed" }), now, 120_000, zh)?.text ?? "",
+    /这一轮已结束/,
+  );
 });
 
 test("tool summary aggregates concurrent tools and heartbeat uses liveness", () => {

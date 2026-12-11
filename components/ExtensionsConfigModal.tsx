@@ -231,7 +231,7 @@ export function ExtensionsConfigModal({
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface w-full max-w-4xl h-[82vh] max-h-[750px] rounded-[14px] flex flex-col overflow-hidden"
+      panelClassName="t-modal is-open settings-shell settings-shell--tall"
       ariaLabelledBy="extensions-config-modal-title"
     >
         {/* Header */}
