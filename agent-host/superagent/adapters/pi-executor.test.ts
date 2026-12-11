@@ -6,6 +6,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   Engine,
   MemoryRepositories,
@@ -65,8 +68,10 @@ function harness(options: { spawn?: (input: { name: string; task: string; cwd: s
   // 闭包里要在构造后再赋值：先声明、后指向（构造时 executor/assessor 已经捕获了 getter）
   // eslint-disable-next-line prefer-const
   let engine: Engine;
+  /* root 必须是可写目录：硬编码 "/work" 在 macOS runner 上建不出来（/ 不可写），
+     executor 会停在「目录准备失败」，assignmentStarted 与 spawn 永远不发生。 */
   const executor = new PiForgeExecutor(() => engine, {
-    root: "/work",
+    root: mkdtempSync(join(tmpdir(), "piforge-executor-")),
     spawn: async (input) => { calls.push(input); return spawn(input); },
     stop: (name) => { stopped.push(name); return true; },
   });
