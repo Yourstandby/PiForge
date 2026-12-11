@@ -1,5 +1,6 @@
 "use client";
 
+import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   CustomProviderInput,
@@ -150,23 +151,23 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
   }, [draft.id, load, t]);
 
   return (
-    <div className="ui-dialog-backdrop" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.42)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="ui-dialog-surface" style={{ width: "min(920px, 94vw)", maxHeight: "84vh", overflow: "auto", background: "var(--material-popover, var(--bg-elevated))", border: "1px solid var(--border, var(--border))", borderRadius: 14, boxShadow: "0 18px 60px rgba(15,23,42,0.18)" }}>
-        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 18px", borderBottom: "1px solid var(--border, var(--border))" }}>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700 }}>{t("settings.provider.title")}</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted, var(--text-muted))", marginTop: 3 }}>
-              {t("settings.provider.subtitle")}
-            </div>
+    <div className="ui-dialog-backdrop" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "var(--scrim)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="settings-shell settings-shell--scroll">
+                <header className="settings-shell-header">
+          <div className="min-w-0">
+            <div className="settings-shell-title">{t("settings.provider.title")}</div>
+            <div className="settings-row-hint">{t("settings.provider.subtitle")}</div>
           </div>
-          <button onClick={onClose} aria-label={t("common.close")} style={{ border: 0, background: "none", fontSize: 22, cursor: "pointer", color: "var(--text-muted, var(--text-muted))" }}>×</button>
+          <button type="button" onClick={onClose} aria-label={t("common.close")} title={t("common.close")} className="settings-shell-close">
+            <X size={15} strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </header>
 
         <div style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: 0 }}>
           <aside style={{ borderRight: "1px solid var(--border, var(--border))", padding: 14, minHeight: 360 }}>
             <button
               onClick={() => { setEditing(true); setDraft(EMPTY_DRAFT); setError(null); setNotice(null); }}
-              style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #bfdbfe", background: "var(--bg-selected)", color: "#1d4ed8", fontWeight: 600, cursor: "pointer" }}
+              style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--accent-soft)", background: "var(--bg-selected)", color: "var(--accent)", fontWeight: 600, cursor: "pointer" }}
             >
               {t("settings.provider.new")}
             </button>
@@ -179,7 +180,7 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
                   onClick={() => { setEditing(true); setDraft(draftFor(provider)); setError(null); setNotice(null); }}
                   style={{
                     textAlign: "left", padding: "9px 10px", borderRadius: 8, cursor: "pointer",
-                    border: draft.id === provider.id && editing ? "1px solid #93c5fd" : "1px solid transparent",
+                    border: draft.id === provider.id && editing ? "1px solid var(--accent-soft)" : "1px solid transparent",
                     background: draft.id === provider.id && editing ? "var(--bg-selected)" : "transparent",
                   }}
                 >
@@ -197,7 +198,7 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
               ))}
             </div>
             {transport && (
-              <div style={{ marginTop: 18, paddingTop: 12, borderTop: "1px solid #eef2f7", fontSize: 10, color: "var(--text-muted)", lineHeight: 1.6 }}>
+              <div style={{ marginTop: 18, paddingTop: 12, borderTop: "1px solid var(--divider)", fontSize: 10, color: "var(--text-muted)", lineHeight: 1.6 }}>
                 <div style={{ fontWeight: 700, color: "var(--text)" }}>{t("settings.provider.bus")}</div>
                 <div>{transport.wsUrl ?? t("settings.provider.notStarted")}</div>
                 <div>{t("settings.provider.clients", { count: transport.wsClients })}</div>
@@ -243,13 +244,13 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
                 {error && (
                   <ErrorNotice
                     message={error}
-                    style={{ display: "block", color: "#b91c1c", fontSize: 12 }}
+                    style={{ display: "block", color: "var(--danger)", fontSize: 12 }}
                   />
                 )}
-                {notice && <div style={{ color: "#047857", fontSize: 12 }}>{notice}</div>}
+                {notice && <div style={{ color: "var(--success)", fontSize: 12 }}>{notice}</div>}
                 <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                   {providers.some((provider) => provider.id === draft.id) && (
-                    <button onClick={() => { const found = providers.find((provider) => provider.id === draft.id); if (found) void remove(found); }} style={{ ...buttonStyle, color: "#b91c1c", borderColor: "#fecaca" }}>{t("common.delete")}</button>
+                    <button onClick={() => { const found = providers.find((provider) => provider.id === draft.id); if (found) void remove(found); }} style={{ ...buttonStyle, color: "var(--danger)", borderColor: "var(--danger)" }}>{t("common.delete")}</button>
                   )}
                   <button onClick={() => { setEditing(false); setDraft(EMPTY_DRAFT); setError(null); }} style={buttonStyle}>{t("common.cancel")}</button>
                   <button onClick={() => void save()} disabled={saving || !draft.id.trim() || !draft.baseUrl.trim()} style={{ ...buttonStyle, background: "var(--accent)", color: "var(--accent-contrast, #fff)", borderColor: "var(--accent)", opacity: saving ? 0.7 : 1 }}>
@@ -263,10 +264,10 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
             {!editing && error && (
               <ErrorNotice
                 message={error}
-                style={{ display: "block", color: "#b91c1c", fontSize: 12, marginTop: 12 }}
+                style={{ display: "block", color: "var(--danger)", fontSize: 12, marginTop: 12 }}
               />
             )}
-            {!editing && notice && <div style={{ color: "#047857", fontSize: 12, marginTop: 12 }}>{notice}</div>}
+            {!editing && notice && <div style={{ color: "var(--success)", fontSize: 12, marginTop: 12 }}>{notice}</div>}
           </section>
         </div>
       </div>

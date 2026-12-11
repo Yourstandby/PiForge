@@ -838,6 +838,11 @@ span.linenumber {
 .settings-shell--narrow {
   width: min(640px, 94vw);
 }
+/* 还没拆成 header / body / footer 的旧页面：整块滚动，保持原有滚动行为。 */
+.settings-shell--scroll {
+  display: block;
+  overflow-y: auto;
+}
 .settings-shell-header {
   display: flex;
   flex-shrink: 0;
