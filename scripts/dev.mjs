@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { spawnNodeHost } from "./lib/host-spawn.mjs";
 import { devServerHeapMb, ensureHeapFloor, nodeChildEnv } from "./lib/node-env.mjs";
 import { scrubInheritedHostEnvInPlace } from "./lib/host-env-scrub.mjs";
+import { describeBlocker, resolveDevPort } from "./lib/dev-port.mjs";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ const nextBin = path.join(repoRoot, "node_modules", "next", "dist", "bin", "next
 const floor = ensureHeapFloor();
 if (floor.restarted) process.exit(floor.status ?? 1);
 
-const port = process.env.PORT?.trim() || "30141";
+const requestedPort = process.env.PORT?.trim() || "30141";
 const HOST_READY_TIMEOUT_MS = 10_000;
 
 function createEndpoint() {
@@ -43,6 +44,33 @@ function createEndpoint() {
 const scrubbedHostEnv = scrubInheritedHostEnvInPlace();
 if (scrubbedHostEnv.length > 0) {
   console.log(`[dev] 已剥掉继承的宿主变量：${scrubbedHostEnv.join(", ")}（要保留设 PIFORGE_DEV_KEEP_HOST_ENV=1）`);
+}
+
+// 端口先落地：端口抢不到时连 Host 都别起（否则白建一遍 dist、白起一个还要回滚的进程）。
+const devPort = await resolveDevPort({
+  port: Number(requestedPort),
+  repoRoot,
+  allowKill: process.env.PIFORGE_DEV_PORT_KILL === "1",
+}).catch((error) => {
+  console.error(`[dev] 端口不可用：${error instanceof Error ? error.message : String(error)}`);
+  console.error("[dev] 换一个端口：PORT=30150 npm run dev");
+  process.exit(1);
+});
+const port = String(devPort.port);
+if (devPort.action !== "free") {
+  if (devPort.blockers.length === 0) {
+    console.warn(`[dev] 端口 ${devPort.requestedPort} 已被占用（查不到占用者），改用 ${port}`);
+  } else {
+    for (const blocker of devPort.blockers) {
+      console.warn(`[dev] 端口 ${devPort.requestedPort} 被占用：${describeBlocker(blocker)}`);
+    }
+    console.warn(
+      devPort.action === "reclaimed"
+        ? `[dev] 已结束本仓库残留的 dev server，继续用 ${port}`
+        : `[dev] 改用端口 ${port}（先关掉旧实例即可保住 ${devPort.requestedPort}；` +
+            "PIFORGE_DEV_PORT_KILL=1 可自动清掉本仓库残留的 dev server）",
+    );
+  }
 }
 
 const endpoint = process.env.PIFORGE_AGENT_ENDPOINT?.trim() || createEndpoint();
@@ -159,6 +187,9 @@ function startNext(hostReady) {
   });
   child.once("exit", (code, signal) => {
     console.log(`[dev] Next.js exited (code=${code}, signal=${signal ?? "none"})`);
+    if (code) {
+      console.warn(`[dev] 若上面是 EADDRINUSE，说明 ${port} 在探测之后又被抢占：PORT=30150 npm run dev`);
+    }
     stopChildren(code ?? 0);
   });
   child.once("error", (error) => {
