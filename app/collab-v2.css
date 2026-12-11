@@ -451,10 +451,25 @@
   font: 400 11.5px/20px Inter, system-ui, sans-serif; letter-spacing: 0; text-transform: none;
   color: var(--ink-2); background: var(--sunken); border: 1px solid var(--border);
 }
+/* 记录的类型标签：不再是一颗「小药丸」（浅底 + 边框 + 等宽大写），改成一行小字。
+ *
+ * 原来是深灰底 + 边框的方框，紧跟在 .record 自己的左侧竖线后面 —— 一条记录上两道框，
+ * 读者先看到的是两颗框而不是内容；等宽大写对中文也只剩噪声。现在只用字色与竖线分层，
+ * 与 .msg-badge、.assign-seat 一样：靠字号、字色、间距分主次，不靠底块。
+ * 底下 data-kind=release/recall 的彩底一并摘掉：状态已经写在正文里了。 */
 .pf-collab.pf-collab .record-kind {
-  font: 10px/1.5 "JetBrains Mono", monospace; text-transform: uppercase;
-  color: var(--ink-faint); letter-spacing: 0.03em;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif; text-transform: none;
+  color: var(--ink-faint); letter-spacing: 0; background: none; border: 0; padding: 0;
 }
+.pf-collab.pf-collab .record-kind[data-kind="release"],
+.pf-collab.pf-collab .record-kind[data-kind="recall"] { color: var(--ink-faint); background: none; border: 0; }
+
+/* 记录正文：等宽字体只留给路径与命令。中文用 mono 排会字距不匀，长句读起来像日志。
+ * 长的记录已改走 MarkdownView（.msg-text 外壳），这条管的是仍留在行内的一两行短记录。 */
+.pf-collab.pf-collab .record-text { font-family: inherit; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
+
+/* 长记录的正文块：左缩进与记录行的竖线对齐，否则正文比标签更靠左，看着像两段。 */
+.pf-collab.pf-collab .record + .msg-text { margin: 2px 0 0 10px; }
 
 /* 清单（plan）：勾选态的层级用字号 + 颜色表达，不用整行换底色。 */
 .pf-collab.pf-collab .check-row { padding: 3px 0; gap: 8px; }
@@ -1304,15 +1319,17 @@
   background: linear-gradient(transparent 58%, color-mix(in oklab, var(--accent) 18%, transparent) 58%);
 }
 
-/* 行内代码做成 chip：截图里 `agent-host/rpc-manager.ts` 与普通文字完全同色，等于没标。 */
+/* 行内代码：要的是「这段是路径/命令」，不是「这是颗控件」。
+ *
+ * 原来是灰底 + 描边 + 5px 圆角的 chip，一段派活正文里五个文件路径就是五颗药丸，
+ * 而它们恰恰是最不需要抢注意力的部分（人扫的是句子，不是路径）。现在只靠等宽 +
+ * 更深的字色区分，不占底色、不描边 —— 台阶留给真正可点的东西（按钮、chip 行）。 */
 .pf-collab.pf-collab .note .markdown-body code,
 .pf-collab.pf-collab .msg-text .markdown-body code {
   font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 0.88em;
-  padding: 1px 5px; border-radius: 5px;
-  color: color-mix(in oklab, var(--accent) 78%, var(--ink));
-  background: color-mix(in oklab, var(--accent) 7%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 16%, transparent);
+  font-size: 0.9em;
+  padding: 0; border-radius: 0;
+  color: var(--ink); background: none; border: 0;
 }
 /* 代码块里的 code 必须卸掉 chip：否则每个括号、每个换行都描一圈边，整块代码碎成一片。 */
 .pf-collab.pf-collab .note .markdown-body pre code,

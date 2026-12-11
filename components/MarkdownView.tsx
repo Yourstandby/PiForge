@@ -95,12 +95,13 @@ export function MarkdownView({
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#E1E6EE] bg-[#FBFBFD] px-2 py-[3px] text-[10.5px] font-medium text-[#4B5563] hover:border-[#C7CBF5] hover:bg-[#F4F5FE] hover:text-[#4F46E5] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4F46E5]"
+          /* 一颗文字按钮，不是药丸：原先这里是 rounded-full + 紫色底 + 紫色 hover
+             （#4F46E5，全站唯一一抹紫），一眼就是模板里抠出来的控件。折开展开在
+             正文里本来就该是「一句话 + 下划线」，不该和内容抢注意力。 */
+          className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#6B7280] underline decoration-[#D5D9E0] underline-offset-[3px] hover:text-[#111827] hover:decoration-[#9AA3B0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#40566E]"
         >
+          <span>{open ? t("collab.collapse") : t("collab.expandRest", { n: normalized.length - PREVIEW_CHARS })}</span>
           <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-          {open
-            ? t("collab.collapse")
-            : t("collab.expandRest", { n: normalized.length - PREVIEW_CHARS })}
         </button>
       )}
     </div>

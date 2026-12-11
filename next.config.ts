@@ -63,6 +63,19 @@ export default function config(phase: string): NextConfig {
      */
     turbopack: { root: projectRoot },
     /**
+     * dev 的 Turbopack 持久化文件系统缓存（Next 16 默认开）一旦和源码树失配，
+     * HMR 会硬崩：`Cell CellId { ... EcmascriptMergedChunkVersion } no longer exists
+     * in task ... <EcmascriptBuildNodeChunkListContent as VersionedContent>::update`，
+     * 同时吐 `FATAL: An unexpected Turbopack error occurred` 与 %TEMP%\next-panic-*.log。
+     * 多会话共用同一个 checkout（git checkout / 批量改写绕过 watcher 的写入顺序）最容易
+     * 把它喂坏，而且 `.next/dev` 会一路涨到 GB 级（本机实测 1.2G）。
+     * 所以 dev 侧默认关掉；要试持久缓存用 `PIFORGE_DEV_FS_CACHE=1`。
+     * 只影响「dev 重启后首次编译」，运行期 HMR 与 prod 构建缓存都不受影响。
+     */
+    experimental: {
+      turbopackFileSystemCacheForDev: process.env.PIFORGE_DEV_FS_CACHE === "1",
+    },
+    /**
      * 同一个 root 也要交给 webpack / tracing：standalone 构建里 Next 会用
      * `outputFileTracingRoot` 推断"项目根"，不钉时它同样会往上探到父目录，
      * 于是 Tailwind 的 `@import "tailwindcss"` 从父目录解析失败

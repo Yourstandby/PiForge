@@ -32,6 +32,7 @@ import { estimateImageTokens } from "@/lib/image-attachment";
 import { formatTokenCount } from "@/lib/token-format";
 import { useI18n } from "../I18nProvider";
 import { ImageLightbox } from "../chat-input/ImageLightbox";
+import { MarkdownView } from "../MarkdownView";
 import { AgentAvatar } from "./AgentAvatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { EvidenceBadges } from "./EvidenceBadges";
@@ -62,6 +63,9 @@ const KIND_KEY: Record<BoardKind, TranslationKey> = {
 /* 徽标已抽到 ./EvidenceBadges（右栏交付卡也用它，两处不能各画一套）。 */
 
 const TONE_MARK = { ok: "✓", fail: "✕", running: "◐", info: "·" } as const;
+
+/** 记录正文超过这个字数就不再当"一行流水"画，改走 MarkdownView（中文约两行）。 */
+const RECORD_INLINE_MAX = 80;
 
 /**
  * note 是带底色的语气块，不是正文行（设计稿 .note[data-tone]）。
@@ -226,21 +230,28 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
   if (shape === "note") {
     return (
       <>
-        <p className="note" data-tone={noteTone(item.tone)}>
-          {item.text}
-        </p>
+        {/* 正文与右栏、主对话走同一套 MarkdownView：以前这里把原文塞进 <p>，
+            派活正文里的「1. 2. 3.」「改动范围：a、b、c」和反引号路径全变成一堵字墙，
+            同一段话在主对话里读得下去、在协作页里读不下去。 */}
+        <div className="note" data-tone={noteTone(item.tone)}>
+          <MarkdownView text={item.text} />
+        </div>
         <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
       </>
     );
   }
   if (shape === "record") {
+    /* 一行装得下的记录才留在行内（「改动范围：x.ts」那种）；派活正文常有几百字，
+       硬塞进 .record 的 flex 行里会被挤成一长条，所以长的另起一块 MarkdownView。 */
+    const long = item.text.length > RECORD_INLINE_MAX;
     return (
       <>
         <div className="record">
           <span className="record-kind">{t(KIND_KEY[kind])}</span>
-          <span className="record-text">{item.text}</span>
+          {long ? null : <span className="record-text">{item.text}</span>}
           <EvidenceBadges evidence={item.evidence} />
         </div>
+        {long && <MarkdownView text={item.text} className="msg-text" />}
         {/* 短记录（claim / task / grant）以前只有一行灰字，贴的图会被吞掉：
             人贴图问"这个怎么改"就是一条 claim，右栏看得见、左栏全丢。
             附件条不挑形状，短记录也要挂在记录行下面。 */}
@@ -248,10 +259,10 @@ function ItemLine({ item, cwd }: { item: CollabStreamItem; cwd?: string | null }
       </>
     );
   }
-  // answer / question：设计稿里正文就是干净的一行 .msg-text，没有内联徽章。
+  // answer / question：正文块（.msg-text 现在只是外壳，排版交给 MarkdownView）。
   return (
     <>
-      <p className="msg-text">{item.text}</p>
+      <MarkdownView text={item.text} className="msg-text" />
       <AttachmentRow items={item.attachments ?? []} cwd={cwd} />
       <EvidenceBadges evidence={item.evidence} />
       {visibleRefs(item.refs).length > 0 && (
