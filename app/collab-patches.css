@@ -58,6 +58,9 @@
  *   - .pf-collab .node { gap: 1px 9px }  // 设计稿: 2px 9px
  *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
  *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
+ *   - .pf-collab .gate-slot { position: static }  // 设计稿: relative（准入行跟着卡片走：sticky 会盖住它下面的节点）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { background: transparent }  // 设计稿: var(--warn-bg)（停滞只靠文字与图标说，不再铺黄底）
+ *   - .pf-collab .tool.msg-tools-fail .tool-name { color: var(--danger-ink) }  // 设计稿: #8A2A22（用语义 token 代替硬编码色值，同色系）
  *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
  *
  *   流水条目的可达性（2026-02）：设计稿把「谁说的」和「说了什么」画成同一级灰，
