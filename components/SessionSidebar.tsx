@@ -402,7 +402,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 invalidateSessions();
                 void loadSessions(true, true);
               }}
-              className="mt-1 rounded-md border border-border px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+              className="sidebar-retry-button"
             >
               {t("chat.retry")}
             </button>

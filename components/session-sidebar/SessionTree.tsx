@@ -210,17 +210,17 @@ function SessionItem({
             zIndex: 999,
           }}
         >
-          <p className="text-xs leading-relaxed text-gray-600">
+          <p className="text-xs leading-relaxed text-ink-muted">
             {t("sidebar.deleteConfirm")}
           </p>
-          <p className="mt-1 truncate text-xs text-gray-400" title={title}>
+          <p className="mt-1 truncate text-xs text-ink-faint" title={title}>
             {title}
           </p>
           <div className="mt-3 flex items-center justify-center gap-2">
             <button
               type="button"
               onClick={() => closeDeleteConfirm(true)}
-              className="rounded-md bg-gray-100 px-3 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-200"
+              className="dialog-ghost-button"
             >
               {t("common.cancel")}
             </button>
@@ -228,7 +228,7 @@ function SessionItem({
               type="button"
               onClick={() => void deleteSession()}
               disabled={deleting}
-              className="rounded-md bg-red-50 px-3 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+              className="dialog-danger-button"
             >
               {t("common.delete")}
             </button>

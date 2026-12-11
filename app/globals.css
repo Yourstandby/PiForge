@@ -815,6 +815,74 @@ span.linenumber {
   background: var(--border);
 }
 
+/* 失败重试：列表失败 / 错误边界共用同一个外观，不再各写一份 tailwind。 */
+.sidebar-retry-button {
+  margin-top: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.sidebar-retry-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.sidebar-retry-button:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+
+/* 对话框按钮：ghost（取消）与 danger（删除）两个基准，尺寸和颜色不再每处自拼。 */
+.dialog-ghost-button {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.dialog-ghost-button:hover:not(:disabled) {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.dialog-ghost-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dialog-danger-button {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: filter 150ms;
+}
+.dialog-danger-button:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+.dialog-danger-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dialog-ghost-button:focus-visible,
+.dialog-danger-button:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+
 .sidebar-icon-button {
   display: inline-flex;
   align-items: center;

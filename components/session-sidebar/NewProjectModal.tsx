@@ -130,7 +130,7 @@ export function NewProjectModal({
         className="flex w-[400px] max-w-[92vw] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_24px_80px_-24px_rgb(17_17_17_/_0.28)]"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#EBEDF1] px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--divider)] px-4 py-2.5">
           <span id="new-project-title" className="text-[12.5px] font-semibold text-ink">
             {mode === "choice" ? "新建项目" : "创建新文件夹"}
           </span>
@@ -139,7 +139,7 @@ export function NewProjectModal({
             onClick={onClose}
             aria-label="关闭"
             title="关闭"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-[#ECECEF] hover:text-ink"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-[var(--bg-hover)] hover:text-ink"
           >
             <X size={14} strokeWidth={1.9} />
           </button>
@@ -151,7 +151,7 @@ export function NewProjectModal({
               type="button"
               onClick={() => void pickExisting()}
               disabled={busy !== null}
-              className="flex items-start gap-3 rounded-xl border border-[#E7E9EE] px-3 py-2.5 text-left transition-colors hover:border-[#C9DCFB] hover:bg-[#F5F9FF] disabled:opacity-60"
+              className="flex items-start gap-3 rounded-xl border border-[var(--border)] px-3 py-2.5 text-left transition-colors hover:border-[var(--accent-soft)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
               <FolderOpen size={16} strokeWidth={1.8} className="mt-0.5 shrink-0 text-accent-strong" aria-hidden="true" />
               <span className="min-w-0">
@@ -168,7 +168,7 @@ export function NewProjectModal({
                 setMode("create");
               }}
               disabled={busy !== null}
-              className="flex items-start gap-3 rounded-xl border border-[#E7E9EE] px-3 py-2.5 text-left transition-colors hover:border-[#C9DCFB] hover:bg-[#F5F9FF] disabled:opacity-60"
+              className="flex items-start gap-3 rounded-xl border border-[var(--border)] px-3 py-2.5 text-left transition-colors hover:border-[var(--accent-soft)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
               <FolderPlus size={16} strokeWidth={1.8} className="mt-0.5 shrink-0 text-accent-strong" aria-hidden="true" />
               <span className="min-w-0">
@@ -177,7 +177,7 @@ export function NewProjectModal({
               </span>
             </button>
 
-            {error && <p className="px-1 text-[11px] text-[#C2554E]">{error}</p>}
+            {error && <p className="px-1 text-[11px] text-[var(--danger)]">{error}</p>}
           </div>
         ) : (
           <div className="flex flex-col gap-3 p-3">
@@ -191,7 +191,7 @@ export function NewProjectModal({
                   if (event.key === "Enter") void createFolder();
                 }}
                 placeholder="my-new-project"
-                className="h-8 rounded-md border border-[#E1E6F0] px-2 text-[12.5px] text-ink outline-none focus:border-accent"
+                className="h-8 rounded-md border border-[var(--border)] px-2 text-[12.5px] text-ink outline-none focus:border-accent"
               />
             </label>
 
@@ -202,14 +202,14 @@ export function NewProjectModal({
                   readOnly
                   value={parentDir}
                   placeholder="点击右侧按钮选择父级目录"
-                  className="h-8 min-w-0 flex-1 truncate rounded-md border border-[#E1E6F0] px-2 text-[12px] text-ink-muted outline-none"
+                  className="h-8 min-w-0 flex-1 truncate rounded-md border border-[var(--border)] px-2 text-[12px] text-ink-muted outline-none"
                   title={parentDir || undefined}
                 />
                 <button
                   type="button"
                   onClick={() => void browseParent()}
                   disabled={busy !== null}
-                  className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#E1E6F0] px-2.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink disabled:opacity-60"
+                  className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] px-2.5 text-[12px] text-ink-muted transition-colors hover:bg-[var(--bg-hover)] hover:text-ink disabled:opacity-60"
                 >
                   {busy === "browse" ? (
                     <Loader2 size={12} className="animate-spin" aria-hidden="true" />
@@ -221,7 +221,7 @@ export function NewProjectModal({
               </div>
             </div>
 
-            {error && <p className="text-[11px] text-[#C2554E]">{error}</p>}
+            {error && <p className="text-[11px] text-[var(--danger)]">{error}</p>}
 
             <div className="mt-1 flex items-center justify-end gap-2">
               <button
@@ -230,7 +230,7 @@ export function NewProjectModal({
                   setError(null);
                   setMode("choice");
                 }}
-                className="rounded-md px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+                className="rounded-md px-3 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[var(--bg-hover)] hover:text-ink"
               >
                 返回
               </button>
