@@ -31,6 +31,16 @@ test("removing a queued follow-up drops exactly that item and rejects stale revi
   assert.throws(() => queue.remove("missing", queue.snapshot().revision), /not found/i);
 });
 
+test("快照带上 clientMessageId：前端才能把排队中的乐观气泡精确撤掉", () => {
+  const queue = new FollowUpQueue();
+  queue.enqueue({ id: "a", message: "A", createdAt: 1, clientMessageId: "cm-1" });
+  queue.enqueue({ id: "b", message: "B", createdAt: 2 });
+
+  const [first, second] = queue.snapshot().items;
+  assert.equal(first?.clientMessageId, "cm-1");
+  assert.ok(second && !("clientMessageId" in second), "没有 id 的项不该冒出 undefined 字段");
+});
+
 test("a stale reorder cannot overwrite a newer queue and queued images survive dispatch", () => {
   const queue = new FollowUpQueue();
   queue.enqueue({

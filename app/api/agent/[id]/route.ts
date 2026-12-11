@@ -68,8 +68,11 @@ export async function POST(
     if (body.type === "prompt" || body.type === "follow_up") {
       const dispatchedAt = Date.now();
       void deliverCold(client, id, { filePath, cwd, command: body, timeoutMs });
+      /* 字段名刻意不叫 queued：那是「排进 follow-up 队列」的意思，前端会据此撤
+         掉气泡等队列条。冷路径只是「已投递给正在启动的会话」，两者混用会让
+         消息在界面上消失（气泡撤了、队列条却不来）。 */
       return NextResponse.json(
-        { success: true, queued: true, cold: true, dispatchedAt },
+        { success: true, dispatched: true, cold: true, dispatchedAt },
         { status: 202, headers: { "x-request-id": getRequestId(req) } },
       );
     }

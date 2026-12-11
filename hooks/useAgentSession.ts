@@ -297,7 +297,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (snapshot.revision < followUpQueueRef.current.revision) return;
     followUpQueueRef.current = snapshot;
     setFollowUpQueue(snapshot);
-  }, []);
+    /**
+     * 快照里出现了「我这条发送」：它已经排进队列，转录里那条乐观气泡该让位了。
+     *
+     * 冷启动窗口宿主只回 `{queued:true}`、没有快照，气泡那次必须留着（撤掉就是
+     * 界面上一条消息都不剩），由这里按 clientMessageId 精确认领。
+     */
+    const queuedIds = snapshot.items
+      .map((item) => item.clientMessageId)
+      .filter((id): id is string => Boolean(id));
+    if (queuedIds.length === 0) return;
+    pendingPromptsRef.current = pendingPromptsRef.current.filter(
+      (item) => !queuedIds.includes(item.id),
+    );
+    setMessages((prev) =>
+      prev.filter((item) => {
+        if (item.role !== "user") return true;
+        const id = (item as UserMessage).clientMessageId;
+        return !id || !queuedIds.includes(id);
+      }),
+    );
+  }, [setMessages]);
 
   const handlePendingSteerQueued = useCallback(
     (item: { id: string; message: string }) => {

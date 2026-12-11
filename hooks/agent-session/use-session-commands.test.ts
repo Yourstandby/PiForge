@@ -25,6 +25,30 @@ test("handleSend acquires a synchronous dispatch gate before starting a request"
   assert.match(block, /finishPromptDispatch\(promptDispatchStateRef\.current\)/);
 });
 
+// 「宿主只回了 queued、没带队列快照」= 冷启动窗口的投递回执。那时撤掉气泡
+// 就是让这条消息在界面上凭空消失（气泡没了、队列条也不来）。撤气泡只准发生在
+// 拿到快照的分支里。
+test("queued without a queue snapshot keeps the bubble (message must not vanish)", () => {
+  const start = source.indexOf("if (result?.queued)");
+  assert.ok(start >= 0, "expected the queued branch");
+  const block = source.slice(start, source.indexOf("} catch (e) {", start));
+  const guardIdx = block.indexOf("if (result.followUpQueue) {");
+  const filterIdx = block.indexOf("setMessages(");
+  assert.ok(guardIdx >= 0, "bubble removal must be gated by a real snapshot");
+  assert.ok(filterIdx > guardIdx, "setMessages must sit inside the snapshot branch");
+  assert.ok(block.includes("onFollowUpQueueSnapshot(result.followUpQueue)"));
+});
+
+// 反面：快照真的回来了，前端要按 clientMessageId 认领并撤掉那条气泡。
+test("队列快照带回自己的 clientMessageId 时，乐观气泡按 id 撤掉", () => {
+  const hookSource = readFileSync(new URL("../useAgentSession.ts", import.meta.url), "utf8");
+  const start = hookSource.indexOf("const acceptFollowUpQueue");
+  const block = hookSource.slice(start, hookSource.indexOf("const handlePendingSteerQueued"));
+  assert.match(block, /item.clientMessageId/);
+  assert.ok(block.includes("queuedIds.includes(id)"), "气泡撤除必须按 id 精确匹配");
+  assert.match(block, /pendingPromptsRef.current = pendingPromptsRef.current.filter/);
+});
+
 // P2: handleAgentModeChange optimistically flips agentMode; a failed server
 // call must roll the UI mode back so it never diverges from the server.
 test("handleAgentModeChange rolls the optimistic mode back on failure", () => {
