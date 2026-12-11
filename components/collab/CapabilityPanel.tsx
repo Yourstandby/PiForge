@@ -171,7 +171,7 @@ export function CapabilityPanel({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-        <h4 className="mb-1 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-muted">MCP</h4>
+        <h4 className="mb-1 text-[11px] font-medium text-ink-muted">MCP</h4>
         {rows.length === 0 ? (
           <p className="text-[11px] leading-5 text-ink-muted">{t("collab.caps.empty")}</p>
         ) : (

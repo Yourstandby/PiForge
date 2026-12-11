@@ -1354,9 +1354,9 @@
     from var(--pf-orbit),
     transparent 0deg,
     var(--accent, #40566E) 40deg,
-    #06B6D4 90deg,
-    #22C55E 150deg,
-    #F59E0B 210deg,
+    color-mix(in srgb, var(--accent, #40566E) 35%, transparent) 90deg,
+    var(--accent, #40566E) 150deg,
+    color-mix(in srgb, var(--accent, #40566E) 35%, transparent) 210deg,
     var(--accent, #40566E) 270deg,
     transparent 320deg
   );
@@ -1371,7 +1371,7 @@
 /* 忙时退让：只剩一圈固定的品牌色，不再转。 */
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(var(--accent, #40566E), #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .55;
 }
 /* 选中态优先：选中环已经说明"在看这一张"，再叠一圈流光会打架。 */
@@ -1380,13 +1380,13 @@
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .node[data-status="working"]::after {
     animation: none;
-    background: linear-gradient(var(--accent, #40566E), #06B6D4);
+    background: var(--accent, #40566E);
     opacity: .55;
   }
 }
 .pf-collab.pf-collab .app[data-motion="off"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(var(--accent, #40566E), #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .55;
 }
 
@@ -1689,7 +1689,8 @@
    这里只用它「一束光沿边游走」的形状思路，不引依赖、不用它的组件：
      · 一束 90° 的窄光 + 一束 34° 的宽光，角速度不同（3.6s / 5.2s）——
        快慢差让两束光的相对位置一直在变，静止帧里也有方向感；
-     · 色只用品牌两色（靛 → 青），不再七色轮转：多席位同时跑时不会花；
+     · 色只用主色一个色相（同色、靠透明度分两层），不再七色轮转、也不再走
+       「靛 → 青」—— 那对撞色是最典型的 AI 产品配色，两张卡并排就像模板；
      · 角速度、色带全部走 @property，只动合成器可插值的角度，不回主线程。
    三种状态的差异靠**运动方式**，不靠颜色：working 游走、thinking 呼吸、
    blocked 停住并在左侧起一条橙色脉冲。 */
@@ -1714,12 +1715,12 @@
   background: conic-gradient(
     from var(--pf-beam-a),
     transparent 0deg,
-    rgba(79, 70, 229, .95) 26deg,
-    rgba(6, 182, 212, .55) 78deg,
+    color-mix(in srgb, var(--accent, #40566E) 95%, transparent) 26deg,
+    color-mix(in srgb, var(--accent, #40566E) 40%, transparent) 78deg,
     transparent 92deg,
     transparent 190deg,
-    rgba(6, 182, 212, .8) 206deg,
-    rgba(79, 70, 229, .45) 232deg,
+    color-mix(in srgb, var(--accent, #40566E) 75%, transparent) 206deg,
+    color-mix(in srgb, var(--accent, #40566E) 28%, transparent) 232deg,
     transparent 240deg
   );
   animation:
@@ -1728,7 +1729,8 @@
   opacity: .95;
 }
 
-/* thinking：不游走，改呼吸。同一束渐变，靠 opacity 起伏表达「在想、但没在动」。
+/* thinking：不游走，改呼吸。一圈主色淡描边，靠 opacity 起伏表达「在想、但没在动」。
+   这里也一并不再用斜向渐变：一层半透明色就够，渐变在这 1px 的环上只会显脏。
    用 opacity 而不是 filter：后者会强制重新栅格化，8 张卡一起就是掉帧。 */
 .pf-collab.pf-collab .node[data-status="thinking"]::after {
   content: "";
@@ -1737,7 +1739,7 @@
   border-radius: inherit;
   padding: 1px;
   pointer-events: none;
-  background: linear-gradient(120deg, rgba(79,70,229,.55), rgba(6,182,212,.45));
+  background: color-mix(in srgb, var(--accent, #40566E) 60%, transparent);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -1769,7 +1771,7 @@
    整块板子同时游走反而看不出谁在动，这条是上一版踩出来的结论。 */
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(var(--accent, #40566E), #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .5;
 }
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="thinking"]::after {

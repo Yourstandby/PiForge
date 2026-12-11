@@ -116,7 +116,7 @@ export function SuperagentCardView({ card, onOpen, onAction, onMore, onCollapse,
               <div className="flex items-center gap-2">
                 <h4
                   id={`superagent-${section.kind}`}
-                  className="text-[length:var(--fs-meta)] uppercase tracking-wide text-[var(--ink-mut)]"
+                  className="text-[length:var(--fs-meta)] font-medium text-[var(--ink-mut)]"
                 >
                   {section.title}
                 </h4>
