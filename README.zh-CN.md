@@ -5,7 +5,7 @@
 # PiForge
 
 **给 Pi Coding Agent 配一张安静的三栏工作台**
-*Local-first desktop workbench for the Pi coding agent — multi-session, multi-agent, cache-aware.*
+*Local-first desktop workbench for the Pi coding agent — multi-session, multi-agent, collaborative, cache-aware.*
 
 [English](./README.md) · **简体中文**
 
@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
 
-v0.13.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.14.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -29,7 +29,7 @@ PiForge 把这一整套搬进一个原生窗口：
 
 - **左栏**：按工作目录归组的项目与历史会话
 - **中间**：多标签对话、实时流式、运行中队列
-- **右栏**：文件树与查看器、内置浏览器、终端、Git、Agent 舰队、编排、插件
+- **右栏**：文件树与查看器、内置浏览器、终端、Git、Agent 舰队、编排、协作黑板、插件
 
 主 Agent 负责改代码，子 Agent 只读调研与审计，各自独立上下文。推理、文件读写、会话记录全部留在本机。
 
@@ -77,9 +77,7 @@ PiForge 把这一整套搬进一个原生窗口：
 - **常驻舰队**：`herdr_*` 工具管理多个长期 Agent，各自会话、各自状态。
 - **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。worker **默认没有 shell**，要跑命令必须由 spawn 方显式传 `allowBash`（worktree 只是工作目录，不是沙箱）；`orchestrator_merge_back` / host 的 `orchestrator.merge` 通道把隔离成果合回主干（`--no-ff`、冲突自动回滚、只允许已结束的 worker）。
 - **协作面板**：同一个会话里切到「协作」，右侧任务流按 Director / Coder / UI / QA / Ops 展开谁在做什么，
-  Gate 用事实判定能否交付（全部子 Agent 有校验证据、黑板上有交付物、没有未决提问、没有仍在跑的 Agent）。
-  中间栏在协作模式下只承担结论 —— 每轮只展开首段，其余折叠，工具失败、仍在流式输出时不折。
-  左栏流水把同一 Agent 的一段连续调用收成一组（首条工具名 + 条数 / 失败数 / 耗时），点开才看完整来回。
+  Gate 用事实判定能否交付。机制、默认值与黑板协议见下面的 [协作](#协作) 一章。
 - **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。静默断掉的流（无待收尾 `agent_end` 且 90 秒无进展）会被 abort 并重发，不再堵死后续每条消息；被放弃那一轮的增量事件在 3 秒内丢弃，不会拼进新气泡。
 
 ### 扩展生态
@@ -91,18 +89,67 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ---
 
-## 最新版本 v0.13.0
+## 协作
 
-主题：**工作台自己变轻、也变难发坏了 —— 安装体积少 143 MB，文件树第一次展开从 2365 ms 降到 11 ms，打包后的 `app.asar` 逐文件验过，坏包再也不会在 CI 里全绿。**
+终端给你一个 Agent、一条对话。PiForge 让一个会话可以是一支小队 —— 更重要的是，让这支小队的事实彼此对得上。
 
-- **安装体积 600 MB → 457 MB（−24%）**：Electron locales 55 → 2、只被 README 引用的 16 MB `pi.gif` 不再进静态产物、`standalone/node_modules` 去掉 `.d.ts` / sourcemap / changelog / `@types`、`compression: maximum`。
-- **文件树第一次展开 2365 ms → 11 ms**（几千项目录 632 ms → 17 ms）：`/api/files` 首请求不再实例化整个 Pi SDK，roots 缓存 5 秒 → 30 秒且 `realpath` 并行，`list` 用一次 `readdir(withFileTypes)` 取代逐条目 `stat`；Agent 一轮结束后文件树还会自己刷新。
-- **ANSI 渲染快 1.9 倍**：单次线性扫描取代正则加 `split/map/join`，4 MB 日志 250–272 ms → 118–136 ms，并与旧实现做过对拍。
-- **坏 `app.asar` 再也发不出去**：`smoke-packaged-layout` 逐条目校验（SHA256、路径白名单、真 PNG/ICO/ICNS 魔数），`build/icon.png` 退出 Windows / macOS 归档，所有打包入口对 `release/` 上互斥锁。
-- **Agent 流不会再永久静默**，队列里的**「立即发送」**恢复响应，**分支面板**点外面 / `Esc` / 选中即收。
-- **rpi 第二底座移除** —— 进程内 `pi` SDK 重新是唯一底座。
+| 概念 | 是什么 |
+|---|---|
+| **席位** | Director / Coder / UI / QA / Ops。每个席位有一张工卡（`seat-config.json`：名字、System Prompt、工具白名单）、自己的会话与状态徽章。席位可以是常驻舰队 Agent，也可以是临时子 Agent |
+| **黑板** | append-only 的板（`note / claim / question / answer / artifact / task / grant`），人、主 Agent、每个子 Agent 都往上写。协作记录在板上，不在对话里 |
+| **派活** | 板上出现 `assign` 就起一个真 Agent。判定在宿主侧，所以面板关掉也照跑；按 `(seq, 席位)` 幂等 |
+| **闸门** | 准入、产物、命令、派活、人审五类闸门。它们用事实回答「能不能交付」，不看措辞 |
+| **Loop** | `loop_run` 在 `integration/<id>` 分支上规划、派活、验收、合流，只为五个理由停下 |
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.13.0.md](./docs/releases/v0.13.0.md)
+### 事实来源是一块板，不是聊天
+
+- **一个 `seq`，一个权威**：编号由宿主统一发放。子 Agent 与舰队 Agent 写本地板，宿主进程外的 Agent 走远端通道 —— 两个进程不会各数一套编号把游标弄坏。
+- **作用域折到发起方**：子 Agent 的写入落在派它的那个会话上，同时保留自己的作者身份。没有这一层，四个 worker 各有一块自己的板，谁也没看见谁。
+- **claim 是租约**：占住一段文件，`-` 释放，过期可被接手。授权（`cap:<agentId>:<skill|mcp>:<id>`）在派活时变成真正交出去的能力表 —— 面板与运行时读同一份记录，「已授予」和「能用」不会分叉。
+
+### 小活用队列，不新开 Agent
+
+`serial-change`（改一行也算）进每席位的串行队列，不必每次付一次 Agent 冷启动。超预算的活被标记 `stalled` 并上报，队列**不会自己开下一单** —— 同一个 checkout 上两个 writer 把文件搅在一起，是回滚不掉的。
+
+### 闸门用事实判定，默认是「什么都别做」
+
+| 闸门 | 它问什么 | 默认 |
+|---|---|---|
+| 准入 | 每个子 Agent 有校验证据、板上有交付物、没有未决提问、没有还在跑的东西 | 协作模式内开 |
+| 产物 | 契约要求的文件真的在 —— `verify` 绿了从来没证明文件写出来了 | 开 |
+| 命令 | 验证命令真过了 | 开 |
+| 派活 | 这一轮跨了两个顶层目录却没派活。就算绕过，板上也会留一条 solo 留痕 | **关**（`solo:<理由>` 写在 refs 里放行） |
+| 人审 | 需要有人点头 | 落盘持久化 |
+
+人审门是**可恢复的状态**，不是暂停键：重启、换个会话、人十分钟后才回来，看到的是同一个待批。
+
+### Loop 无人值守，但要停就停得住
+
+`loop_run` 不碰你的分支 —— 它合到 `integration/<projectId>`。默认 `dryRun`（只调度、只出 trace，什么都不写），只为 `complete`、`awaiting-approval`、`stalled`、`budget-exhausted`、`integration-verify-failed` 停下。`replan --apply` 不动就是预览。
+
+### 工作台只给结论
+
+- 中间栏每轮只展开**首段**，其余折叠；仍在流式输出、或含工具失败的轮次，永不折叠。
+- 左栏把同一 Agent 连续的调用收成一个**回合段**（180 秒窗：首条工具、条数、失败数、耗时），失败默认展开。
+- 计划进度接到输入框上沿（「第 3 步 / 共 7 步 · 正在做什么」），准入检查只列卡住的那几行，协作面所有颜色都来自 token。
+
+**怎么开始**：把会话切到「协作」→ 直接说目标（「把鉴权检查挪进 middleware」）→ 调度员把它派给某个席位，或者你自己在板上写 `assign`。你不写，什么都不会起。
+
+---
+
+## 最新版本 v0.14.0
+
+主题：**一个会话可以是一支队伍 —— 席位、一块黑板，以及用事实判定的闸门。** 全部可选：不进协作模式的会话，行为与上一版完全一致。
+
+- **席位**：Director / Coder / UI / QA / Ops，每席一张可配置工卡、自己的会话与状态徽章；`serial-change` 进每席位串行队列消化，卡住的活标记 `stalled` 而不是被顶掉。
+- **黑板是唯一事实来源**：append-only 的 `note / claim / question / answer / artifact / task / grant`，`seq` 只有宿主一个权威，子 Agent 的写入折到发起会话，claim 是租约，授权就是派活时真正交出去的能力表。
+- **派活确定且幂等**：`assign` 变成真 Agent，判定在宿主侧（面板关掉也照跑），按 `(seq, 席位)` 幂等。
+- **五类闸门**：准入、产物、命令、派活（默认关，`solo:<理由>` 放行）与人审（落盘持久化，不是内存里的暂停键）。
+- **无人值守 loop**：默认 `dryRun`，合到 `integration/<id>`，只为五个理由停下。
+- **只给结论**：每轮折到首段（失败与流式中的轮次不折），左栏回合段，计划进度接在输入框上沿。
+- **发送通路合并成一条**、「未送达」取代永远转圈、冷启动回执改叫 `dispatched`、设置统一一套外壳、裸色值收进 token。
+
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.14.0.md](./docs/releases/v0.14.0.md)
 
 ---
 

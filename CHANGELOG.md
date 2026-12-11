@@ -4,6 +4,27 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## v0.14.0 — Collaboration: seats, a blackboard, and gates
+
+Theme: **a session can be a crew, and the crew stays aligned through a board rather than through conversation.** Every default is "do nothing unless asked": collab mode must be switched on, the loop stays in `dryRun`, the delegate gate stays off.
+
+### What changed
+
+- **Seats**: Director / Coder / UI / QA / Ops, each with a card (`seat-config.json`: name, system prompt, tool allow-list), its own session and state badge. A seat is either a persistent fleet agent or a temporary sub-agent. `serial-change` jobs are consumed by a **per-seat serial queue**; an over-budget job is marked `stalled` and reported, and the queue does not open the next one by itself — two writers on one checkout mix files in a way that cannot be rolled back.
+- **One blackboard as the only ground truth**: append-only `note / claim / question / answer / artifact / task / grant`. `seq` has exactly one authority, the host (in-process writers use the local board, out-of-process agents go through `board-transport`); sub-agent writes fold to the spawning session through `board-scope` while keeping their own author identity; `claim` is a lease (`-` releases, an expired lease can be taken over); `cap:<agentId>:<skill|mcp>:<id>` grants become the capability table handed to the agent at dispatch time, so "granted in the panel" and "actually allowed" cannot diverge.
+- **Dispatch is deterministic and idempotent**: an `assign` on the board starts a real agent, decided on the host side so it works with the panel closed. Resolution order is structured `assign` → `assign:<seat>` ref → `@seat` prefix; the idempotency key is `(board seq, seat)`, so reconnects, replays and remounts never start the same seat twice. An unattended keeper can also start seats from board entries, with a ledger on disk instead of replaying.
+- **Five gates, decided from facts**: admission (every sub-agent carries verification evidence, the board holds a deliverable, no open question, no agent still running), artifact (a green `verify` never proves a file was written), command (the verify command actually passed), delegate (this turn crossed two top-level directories without dispatching anyone — reject, and leave a solo-audit entry even when bypassed; `solo:<reason>` is the escape hatch), human approval (**a persisted state** that survives restarts, other sessions and ten-minute gaps).
+- **Unattended loop**: `loop_run` plans, dispatches, verifies and merges on `integration/<projectId>`, never on your branch; `dryRun` by default; it stops only for `complete` / `awaiting-approval` / `stalled` / `budget-exhausted` / `integration-verify-failed`; `replan --apply` is a preview until applied.
+- **The collab workspace shows conclusions**: the middle pane unfolds each turn's first paragraph and folds the rest, but a turn that is still streaming or that contains a tool failure is **never folded**; the left stream collapses one agent's consecutive calls and thinking into a 180-second turn segment (first tool / count / failures / elapsed) with failures expanded; plan progress rides on the composer; admission checks list only the stuck rows; every collab colour is a token.
+- **One send path**: the client no longer uses `agentRunning` derived from SSE as the judge — the host decides whether to queue, so the same sentence can no longer appear once as a bubble and once as a queue row.
+- **"Not delivered" instead of "sending…" forever**: when a message never reaches the session the host says so and the bubble offers a retry; cold-start replies are renamed from `queued` to `dispatched` and queue snapshots carry `clientMessageId`, so the first message after a restart can no longer vanish from the UI.
+- **UI clean-up**: one shell and one control set for settings (Skills / Plugins / Providers / MCP), leftover raw hex values in the sidebar, tab bar and settings moved into tokens, the watchdog panel states what it is doing in one line, and the file preview toolbar gains "reveal in folder / copy path".
+- **`npm run dev` survives a busy port**: it names the process holding the port and shifts instead of dying with a bare `EADDRINUSE`; several "green locally, red in CI" guards and hard-coded paths were fixed.
+
+### Did any default change
+
+No. Nothing decides for you: collab mode is off by default, `loop_run` defaults to `dryRun`, the delegate gate is off, and the serial queue only marks and reports. Session / branch / checkpoint formats are unchanged — no migration.
+
 ## v0.13.0 — Lighter install, faster file tree, and a broken package cannot ship
 
 ### What changed
