@@ -86,6 +86,19 @@ export type AgentEvent =
       revision: number;
       items: Array<{ id: string; message: string; attachmentCount: number; createdAt: number }>;
     }
+  | {
+      /**
+       * 「这条发送没进会话」的回执。
+       *
+       * 宿主等不到 pi 的 user 回显（abort 会把 steering 队列整队丢掉，卡死的那一轮
+       * 也没有 turn 边界可等）时主动说出来，界面才能把气泡从「投递中…」改成
+       * 「未送达」并给出重试，而不是让用户一直等一个不会来的回复。
+       */
+      type: "delivery_state";
+      clientMessageId: string;
+      state: "lost";
+      reason?: string;
+    }
   | ExtensionUiRequestEvent
   | ExtensionUiNotifyEvent;
 

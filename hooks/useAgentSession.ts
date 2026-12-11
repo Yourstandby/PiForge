@@ -67,6 +67,7 @@ import { applyTrustDecision } from "@/lib/trust-fetch";
 import { planCanonicalUserMessage } from "./agent-session/user-message-reconciliation";
 import {
   addPendingUserEcho,
+  isEchoUndelivered,
   matchPendingUserEcho,
   prunePendingUserEchoes,
   userContentText,
@@ -359,6 +360,75 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [setMessages],
   );
 
+  /** onPromptError 的稳定引用：气泡超时降级要让浮层带重试，但父组件每次都给新函数。 */
+  const notifyPromptErrorRef = useRef(opts.onPromptError);
+  notifyPromptErrorRef.current = opts.onPromptError;
+
+  /**
+   * 「这条消息没进会话」。
+   *
+   * 触发面有三个：宿主明确回执没落地（abort 丢掉 steering 队列 / 卡死的那一轮没有
+   * turn 边界）、宿主心跳判定等太久、界面自己两档超时兜底。三者归一到这里：
+   * 气泡从「投递中…」改成「未送达」，并把带重试的浮层唤起来 —— 否则界面永远停在
+   * 等一个不会来的回复上，用户只能反复重发同一句话。
+   *
+   * 对账凭据（pendingSteers / pendingPrompts）**保留**：迟到的回显仍要能按 id 认领
+   * 这条气泡，把「未送达」原地擦掉（replaceAt 会丢掉 deliveryState）。TTL 负责清掉
+   * 真正作废的凭据。
+   */
+  const handleDeliveryLost = useCallback(
+    (id: string, reason?: string) => {
+      const bubble = messagesRef.current.find(
+        (message) =>
+          message.role === "user" && (message as UserMessage).clientMessageId === id,
+      );
+      if (!bubble) return;
+      /* 已经是「未送达」就别再弹一次浮层：心跳每 3s 都会走到这里。 */
+      if ((bubble as UserMessage).deliveryState === "failed") return;
+      const entry =
+        pendingSteersRef.current.find((item) => item.id === id) ??
+        pendingPromptsRef.current.find((item) => item.id === id);
+      const text = entry?.message ?? userContentText((bubble as UserMessage).content);
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.role === "user" && (message as UserMessage).clientMessageId === id
+            ? markDeliveryFailed(message as UserMessage)
+            : message,
+        ),
+      );
+      notifyPromptErrorRef.current?.(
+        reason ?? "这条消息没进会话（上一轮卡住或已中止），可以重发。",
+        { clientMessageId: id, text },
+      );
+    },
+    [setMessages],
+  );
+
+  /**
+   * 前端兜底：宿主既不回执也不报错时（丢 agent_settled / steer 排进已经死掉的那一轮），
+   * 气泡会永远挂着「投递中…」。判据与宿主共用 lib/pending-user-echo.ts：
+   * 空闲 20s、这一轮还在跑则 5min。误判能自愈 —— 迟到的回显会按 id 认领并擦掉标记。
+   */
+  const pendingDeliveryCount = useMemo(
+    () =>
+      messages.filter(
+        (message) =>
+          message.role === "user" && (message as UserMessage).deliveryState === "pending",
+      ).length,
+    [messages],
+  );
+  useEffect(() => {
+    if (!pendingDeliveryCount) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      for (const item of [...pendingSteersRef.current, ...pendingPromptsRef.current]) {
+        if (!isEchoUndelivered(item, { now, running: agentRunning })) continue;
+        handleDeliveryLost(item.id);
+      }
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [agentRunning, handleDeliveryLost, pendingDeliveryCount]);
+
   const reconcileSteeringQueue = useCallback(
     (steering: readonly string[]) => {
       const remaining = new Map<string, number>();
@@ -620,6 +690,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         acceptFollowUpQueue({ revision: event.revision, items: event.items });
       } else if (event.type === "queue_update") {
         reconcileSteeringQueue(event.steering);
+      } else if (event.type === "delivery_state") {
+        /* 宿主说「这条没进会话」：立刻标未送达，别等前端的超时兜底。 */
+        handleDeliveryLost(event.clientMessageId, event.reason);
       } else if (event.type === "session_info_changed") {
         onSessionRenamed?.(event.name);
       }
@@ -833,6 +906,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     },
     [
       acceptFollowUpQueue,
+      handleDeliveryLost,
       loadSession,
       onAgentEnd,
       onAgentEndEvent,

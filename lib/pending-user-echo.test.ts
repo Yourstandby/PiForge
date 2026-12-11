@@ -2,11 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ECHO_GONE_IDLE_MS,
+  ECHO_GONE_RUNNING_MS,
   PENDING_USER_ECHO_TTL_MS,
   addPendingUserEcho,
+  isEchoUndelivered,
   matchPendingUserEcho,
   prunePendingUserEchoes,
+  undeliveredEchoes,
   userContentText,
+  type PendingUserEcho,
 } from "./pending-user-echo.ts";
 
 const IMAGE_NOTE =
@@ -70,8 +75,71 @@ test("an unrelated message never claims a pending echo", () => {
     id: null,
     index: -1,
   });
+  // 队列里没有「无文本」的发送 → 空文本回显谁都不认领。
   assert.deepEqual(matchPendingUserEcho(queue, { text: "" }), {
     id: null,
     index: -1,
   });
+});
+
+test("a text-less send (images only) is claimed by FIFO instead of hanging forever", () => {
+  const queue = addPendingUserEcho([], { id: "img", message: "" }, 1_000);
+  // 纯图片气泡没有文本可比：认领不了就永远等不到回执，界面一直停在「投递中…」。
+  assert.deepEqual(matchPendingUserEcho(queue, { text: "" }), { id: "img", index: 0 });
+  assert.deepEqual(matchPendingUserEcho(queue, { text: IMAGE_NOTE }), {
+    id: "img",
+    index: 0,
+  });
+});
+
+function echo(id: string, sentAt: number, message = "有结果了吗"): PendingUserEcho {
+  return { id, message, sentAt };
+}
+
+test("空闲时 20s 没回显就判未送达（prompt 的回显本该是毫秒级）", () => {
+  const now = 1_000_000;
+  assert.equal(
+    isEchoUndelivered(echo("a", now - ECHO_GONE_IDLE_MS + 1), { now, running: false }),
+    false
+  );
+  assert.equal(
+    isEchoUndelivered(echo("a", now - ECHO_GONE_IDLE_MS), { now, running: false }),
+    true
+  );
+});
+
+test("这一轮还在跑时不抢判：steer 要等 turn 边界，长任务能等 5 分钟", () => {
+  const now = 1_000_000;
+  // 空闲会让它判死，跑着就不该 —— 这正是「steer 排队等边界」的合法等待窗口。
+  assert.equal(
+    isEchoUndelivered(echo("a", now - ECHO_GONE_IDLE_MS * 3), { now, running: true }),
+    false
+  );
+  assert.equal(
+    isEchoUndelivered(echo("a", now - ECHO_GONE_RUNNING_MS), { now, running: true }),
+    true
+  );
+});
+
+test("undeliveredEchoes 只挑超时的，不误伤还在飞的发送", () => {
+  const now = 1_000_000;
+  const queue = [echo("stale", now - 60_000), echo("fresh", now - 1_000)];
+  assert.deepEqual(
+    undeliveredEchoes(queue, { now, running: false }).map((entry) => entry.id),
+    ["stale"]
+  );
+  // 还在跑：同一批里一条都不该被判死（steer 可能在 pi 的队列里等 turn 边界）。
+  assert.deepEqual(undeliveredEchoes(queue, { now, running: true }), []);
+});
+
+test("阈值可注入：宿主 / 界面共用一套判据，测试能把窗口压到毫秒", () => {
+  const now = 1_000_000;
+  assert.equal(
+    isEchoUndelivered(echo("a", now - 50), { now, running: false, idleMs: 10 }),
+    true
+  );
+  assert.equal(
+    isEchoUndelivered(echo("a", now - 50), { now, running: true, runningMs: 100 }),
+    false
+  );
 });

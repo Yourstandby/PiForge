@@ -93,6 +93,7 @@ import {
   addPendingUserEcho,
   matchPendingUserEcho,
   prunePendingUserEchoes,
+  undeliveredEchoes,
   userContentText,
   type PendingUserEcho,
 } from "../lib/pending-user-echo.ts";
@@ -350,6 +351,47 @@ export class AgentSessionWrapper {
     if (hit.index === -1 || !hit.id) return event;
     this.pendingUserEchoes.splice(hit.index, 1);
     return { ...event, message: { ...message, clientMessageId: hit.id } };
+  }
+
+  /**
+   * 一条发送始终没等到回显 = 这句话没进会话。
+   *
+   * pi 的 `steer()` 只是把消息推进它自己的 steering 队列，真正的 user 条目要等
+   * **这一轮走到 turn 边界**才落盘回显。abort 会把整队丢掉，卡死的那一轮永远走不到
+   * 边界 —— 两种情形下界面都只看得到「投递中…」无限转圈，用户只能反复重发。
+   * 宿主是唯一知道「等太久了」的一方，所以由它把结论说出来。
+   */
+  private reportUndelivered(clientMessageId: string, reason: string): void {
+    this.emitEvent({ type: "delivery_state", clientMessageId, state: "lost", reason });
+  }
+
+  /** 已经确定没进会话的发送：一次性全告知（abort / 僵尸流强杀时用）。 */
+  private declareUndeliveredEchoes(reason: string): void {
+    if (!this.pendingUserEchoes.length) return;
+    const lost = this.pendingUserEchoes;
+    this.pendingUserEchoes = [];
+    for (const entry of lost) this.reportUndelivered(entry.id, reason);
+  }
+
+  /**
+   * 1s 一拍的兜底：等太久的发送按「忙 / 闲」两档阈值判成未送达。
+   * 判据与界面共用（lib/pending-user-echo.ts），两边不会各说各话。
+   */
+  private sweepUndeliveredEchoes(streaming: boolean): void {
+    if (!this.pendingUserEchoes.length) return;
+    const running = streaming || Boolean(this.pendingAgentEnd);
+    const lost = undeliveredEchoes(this.pendingUserEchoes, { now: Date.now(), running });
+    if (!lost.length) return;
+    const lostIds = new Set(lost.map((entry) => entry.id));
+    this.pendingUserEchoes = this.pendingUserEchoes.filter((entry) => !lostIds.has(entry.id));
+    for (const entry of lost) {
+      this.reportUndelivered(
+        entry.id,
+        running
+          ? "这一轮一直没接住这条消息（可能已经卡住），可以重发。"
+          : "这一轮已经结束，但这条消息没进会话。",
+      );
+    }
   }
 
   attachUiBridge(bridge: ExtensionUiBridge): void {
@@ -686,6 +728,8 @@ export class AgentSessionWrapper {
       } catch {
         streaming = false;
       }
+      /* 每次心跳都顺手结账「等了太久还没回显」的发送：空闲时也要跑，别只在 streaming 里跑。 */
+      this.sweepUndeliveredEchoes(streaming);
       if (!streaming) return;
       /* 让位给 settleWatchdog，但不是无限期 —— settled 丢了时这里也得能救（同 settleLostMs）。 */
       if (this.pendingAgentEnd && Date.now() - this.pendingAgentEndAt < AgentSessionWrapper.settleLostMs) return;
@@ -842,6 +886,8 @@ export class AgentSessionWrapper {
     } catch (error) {
       console.error("[agent-host] abort on stuck stream failed:", error);
     }
+    // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
+    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。");
     this.openLateEventWindow();
     if (await this.waitForStreamingStop(AgentSessionWrapper.stuckAbortWaitMs)) {
       console.warn("[agent-host] stuck stream recovered", this.sessionId);
@@ -1302,6 +1348,8 @@ export class AgentSessionWrapper {
         this.suppressQueuedDispatchOnSettled = true;
         try {
           await this.inner.abort();
+          // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
+          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。");
           this.openLateEventWindow();
           return null;
         } catch (error) {
