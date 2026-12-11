@@ -86,6 +86,15 @@ GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
   统一经 `scripts/build-installer.mjs`；
 - 别在 electron-builder 跑完前中断，也别并发往 `release/` 写。
 
+### 清不掉的 `release/win-unpacked`（EPERM / EBUSY）
+
+上一次 `pack` 出来的 `release/win-unpacked/PiForge.exe` 还开着时，Windows 不准 unlink
+正被映射的 exe/dll，`rmSync` 抛 `EPERM`；exe 被映射时**连目录改名都拒 `EBUSY`**，所以
+没法绕开，只能先结束进程。`cleanUnpackedOutputs` 现在：短重试（杀软/Explorer 短占用）
+→ 改名 `.stale-<ts>`（普通占用场景，构建照跑）→ 仍失败才报错并列出占用 pid 与
+`taskkill` 命令。不想手敲就 `PIFORGE_PACK_KILL_BLOCKERS=1 npm run pack`（会自动结束
+这些进程再清）。残留的 `*.stale-*` 目录下次打包会顺手清掉。
+
 ## 已放弃：rpi（Rust 核心）底座
 
 这一节原来记录 rpi ↔ pi 的会话互通（v4 头、`resumePath` 兼容层、镜像回写、
