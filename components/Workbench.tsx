@@ -5,7 +5,7 @@ import type { SessionInfo } from "@/lib/types";
 import { fetchSessions, invalidateSessions } from "@/lib/sessions-cache";
 import { sessionScope } from "@/lib/session-scope";
 import { parseCwdParam } from "@/lib/project-window";
-import { CircleHelp, Puzzle, Settings, Users } from "lucide-react";
+import { Bot, CircleHelp, Puzzle, Settings } from "lucide-react";
 import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
@@ -1343,8 +1343,9 @@ ${fenced}`
                   aria-label={t("workbench.agents")}
                   className="sidebar-footer-action"
                 >
-                  {/* Bot 头像读不出「协作席位」，换成人形：语义跟得上标题。 */}
-                  <Users size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {/* 保留机器人头像：和「Agent 协作」这个叫法一起看语义是对的，
+                      换成两个小人反而像「成员列表」。 */}
+                  <Bot size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
               <div className="sidebar-footer-divider" aria-hidden="true" />
