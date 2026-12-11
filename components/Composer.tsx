@@ -638,7 +638,8 @@ export function Composer({
   const submit = async (mode: "send" | "steer" | "follow-up" = "send") => {
     if (!canSend || sending) return;
     /* 先确认有人接这条消息：落盘是有副作用的，先写盘再发现无处可发就留下孤儿文件。 */
-    if (busy ? (mode === "follow-up" ? !onFollowUp : !onSteer) : !onSubmit) return;
+    /* 走哪条通路由 mode 决定，不再由 busy 决定：忙是宿主的状态，它会自己排队。 */
+    if (mode === "follow-up" ? !onFollowUp : mode === "steer" ? !onSteer : !onSubmit) return;
     const typed = value.trim();
     // A bare `/imagine` is an invitation to type a prompt, not a message.
     if (/^\/imagine$/i.test(typed)) {
@@ -659,14 +660,12 @@ export function Composer({
     if (typed) rememberPrompt(typed);
     const attachmentText = await commitFileAttachments();
     const text = attachmentText ? (typed ? `${typed}\n\n${attachmentText}` : attachmentText) : typed;
-    if (busy) {
-      if (mode === "follow-up") {
-        if (!onFollowUp) return;
-        onFollowUp(text, attached);
-      } else {
-        if (!onSteer) return;
-        onSteer(text, attached);
-      }
+    if (mode === "follow-up") {
+      if (!onFollowUp) return;
+      onFollowUp(text, attached);
+    } else if (mode === "steer") {
+      if (!onSteer) return;
+      onSteer(text, attached);
     } else {
       if (!onSubmit) return;
       onSubmit(text, attached);
@@ -1232,8 +1231,15 @@ export function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              // 默认排队不打断：busy 时 Enter = 加入队列，Ctrl/Cmd+Enter = 打断并发送。
-              submit(busy ? (e.ctrlKey || e.metaKey ? "steer" : "follow-up") : "send");
+              /**
+               * Enter 永远是「发送」这条路：忙不忙交给宿主判断，它会排进队列并带回快照。
+               * 以前 busy 时 Enter 改走 follow_up、Ctrl+Enter 走 steer，于是同一句话有两条
+               * 通路 —— 前端一旦误判忙闲，就会一会儿气泡、一会儿队列条。
+               * Ctrl/Cmd+Enter 仍保留「插进正在跑的这一轮」的语义。
+               */
+              submit(
+                e.altKey ? "follow-up" : e.ctrlKey || e.metaKey ? "steer" : "send",
+              );
             }
           }}
           onPaste={(e) => {

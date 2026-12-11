@@ -242,27 +242,15 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     async (message: string, images?: AttachedImage[]) => {
       const msgTrimmed = message.trim();
       if (!msgTrimmed && !images?.length) return;
-      if (agentRunning) {
-        // 以前这里直接 return：上一轮的 agent_end 丢了、或前端 agentRunning 比宿主
-        // 滞后时，用户按发送一个字都不发、界面也不报错 —— 就是「发出去了但没有
-        // 下一步动作」。现在一律进排队：宿主真的空闲会立刻开新一轮，忙就等这一轮
-        // 收尾，消息在队列里可见、可编辑、可立即发送，绝不丢。
-        const enqueue = followUpHandlerRef.current;
-        if (!enqueue) {
-          onPromptError?.("上一轮还没结束，稍后再发一次。", { text: message, images });
-          return;
-        }
-        try {
-          await enqueue(message, images);
-        } catch (e) {
-          console.error("Failed to queue while running:", e);
-          onPromptError?.(e instanceof Error ? e.message : String(e), {
-            text: message,
-            images,
-          });
-        }
-        return;
-      }
+      /**
+       * 发送通路只有一条：这里永远发 `prompt`，忙不忙由宿主判断。
+       *
+       * 以前客户端拿 `agentRunning`（一个从 SSE 推出来的推测值）自己分流：判忙就改走
+       * `follow_up` 队列、判闲才发 prompt。两边一旦对不上（丢 agent_end、前端滞后一两秒、
+       * 宿主卡在僵尸流里），同一句话就会一会儿变成转录气泡、一会儿变成队列条，还可能在
+       * 宿主那边撞上 "Session is streaming" 的静默拒收 —— 界面上就是「发了没反应」。
+       * 现在宿主判忙会把这条排进队列，并把快照带回响应，气泡随之让位给队列条。
+       */
 
       if (!images?.length && msgTrimmed.startsWith("/")) {
         const parts = msgTrimmed.slice(1).split(/\s+/);
@@ -372,9 +360,18 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
         deliveryState: "pending",
       };
       setMessages((prev) => [...prev, userMsg]);
-      setAgentRunning(true);
-      setAgentPhase({ kind: "waiting_model" });
-      dispatch({ type: "start" });
+      /**
+       * 只有「前端判闲」才动运行态与流式态。
+       *
+       * 判闲而宿主在跑：这句会被排进队列，宿主那边本来就在跑，状态不用改；
+       * 判忙时更不该改 —— `start` 会把 streamingMessage 清成 null，正在吐的那段
+       * 文字会当场闪没，phase 也会被错标成「等待模型」。
+       */
+      if (!agentRunning) {
+        setAgentRunning(true);
+        setAgentPhase({ kind: "waiting_model" });
+        dispatch({ type: "start" });
+      }
       pendingScrollToUserRef.current = true;
 
       const piImages = images?.map((img) => ({
@@ -460,7 +457,10 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           connectEvents(commandTarget.sessionId);
           // 旧会话在宿主里没有活进程 → 这次 prompt 会走冷路径，先撞 trust 闸门。
           // 必须把 409 交给信任卡片，否则用户只看到一句 "HTTP 409"。
-          await sendAgentCommand(
+          const result = await sendAgentCommand<{
+            queued?: boolean;
+            followUpQueue?: FollowUpQueueSnapshot;
+          }>(
             commandTarget.sessionId,
             {
               type: "prompt",
@@ -470,6 +470,24 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
             },
             promptTrust,
           );
+          if (result?.queued) {
+            /**
+             * 宿主判忙，替我们把这句话排进了队列：气泡必须撤掉，交给队列条显示。
+             * 留着气泡就是同一句话同时出现在转录和队列里（界面上那两条同文案的
+             * 「有结果了吗」）。回执凭据一并撤掉 —— 它还没进会话，真正派发时
+             * 宿主会重新登记 clientMessageId。
+             */
+            setMessages((prev) =>
+              prev.filter(
+                (item) =>
+                  item.role !== "user" ||
+                  (item as UserMessage).clientMessageId !== clientMessageId,
+              ),
+            );
+            onPendingPromptFailed(clientMessageId);
+            if (result.followUpQueue) onFollowUpQueueSnapshot(result.followUpQueue);
+            return;
+          }
         }
       } catch (e) {
         console.error("Failed to send message:", e);
@@ -514,6 +532,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       promptTrust,
       onPendingPromptQueued,
       onPendingPromptFailed,
+      onFollowUpQueueSnapshot,
       onPromptError,
     ]
   );

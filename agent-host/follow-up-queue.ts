@@ -9,6 +9,13 @@ export type QueuedFollowUp = {
   message: string;
   images?: FollowUpImage[];
   createdAt: number;
+  /**
+   * 界面上那条消息的 clientMessageId。
+   *
+   * 排队的消息还没进会话，所以不能马上登记「等回显」；等这一轮收尾真正派发时才把
+   * 它交给 expectUserEcho —— 回显回来才能认领同一句发送，不会多出一条气泡。
+   */
+  clientMessageId?: string;
 };
 
 export type FollowUpQueueItem = {
