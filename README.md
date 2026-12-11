@@ -5,7 +5,7 @@
 # PiForge
 
 **A quiet three-column workbench for the Pi coding agent**
-*Local-first desktop workbench for the Pi coding agent — multi-session, multi-agent, cache-aware.*
+*Local-first desktop workbench for the Pi coding agent — multi-session, multi-agent, collaborative, cache-aware.*
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
 
-v0.13.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.14.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -28,7 +28,7 @@ PiForge moves the whole loop into a native window:
 
 - **Left column**: projects grouped by working directory, plus their session history
 - **Center**: multi-tab conversations, live streaming, queued follow-ups
-- **Right column**: file tree and viewer, built-in browser, terminal, Git, agent fleet, orchestrator, plugins
+- **Right column**: file tree and viewer, built-in browser, terminal, Git, agent fleet, orchestrator, collab board, plugins
 
 The main agent writes code; sub-agents only read and research, each with an isolated context. Inference, file access and session logs all stay on your machine.
 
@@ -70,7 +70,7 @@ The main agent writes code; sub-agents only read and research, each with an isol
 - **Sub-agents**: `spawn_agent` creates read-only researchers with their own context; results are tagged with whether test/build evidence exists, so unverified output is never presented as verified.
 - **Persistent fleet**: `herdr_*` tools manage long-lived agents, each with its own session and state.
 - **Orchestration**: parallel workers run in isolated Git worktrees and report back with their changed files. A worker gets **no shell unless the spawner passes `allowBash`** (a worktree is a working directory, not a sandbox), and `orchestrator_merge_back` / the host `orchestrator.merge` channel brings finished work home: `--no-ff`, automatic `merge --abort` on conflict, finished workers only.
-- **Collab workspace**: flip a session to "collab" and the right pane becomes a task flow — Director / Coder / UI / QA / Ops, each showing what it is actually doing — while the gate decides deliverability from facts (every sub-agent carries verification evidence, the board holds a deliverable, no open question, no agent still running). In collab mode the middle pane carries **conclusions only**: each turn shows its first paragraph and folds the rest, never folding tool failures or a turn that is still streaming. The left stream collapses one agent's consecutive calls into a single row (first tool, count, failures, elapsed) that expands to the full back-and-forth.
+- **Collab workspace**: flip a session to "collab" and the right pane becomes a task flow — Director / Coder / UI / QA / Ops, each showing what it is actually doing — while the gate decides deliverability from facts. Mechanics, defaults and the board protocol are in [Collaboration](#collaboration) below.
 - **Observability**: badges for running tools, tool-call statistics, and stream health hints (reconnect and handshake failures are reported separately). A stream that dies silently (no pending `agent_end`, 90 s without progress) is aborted and the message retried instead of blocking every later prompt; incremental events from an abandoned round are dropped for 3 s so they cannot splice into the new bubble.
 
 ### Extension ecosystem
@@ -82,18 +82,84 @@ The main agent writes code; sub-agents only read and research, each with an isol
 
 ---
 
-## Latest release v0.13.0
+## Collaboration
 
-Theme: **the workbench itself gets lighter and harder to ship broken — 143 MB off the install, the file tree's first expand from 2365 ms to 11 ms, and the packaged `app.asar` verified file by file so a corrupt build can no longer look green in CI.**
+A terminal gives you one agent and one conversation. PiForge lets a session be a small crew — and,
+more importantly, a place where the crew's facts agree with each other.
 
-- **Install size 600 MB → 457 MB (−24%)**: Electron locales 55 → 2, the README-only 16 MB `pi.gif` dropped from the static export, `.d.ts` / sourcemaps / changelogs / `@types` pruned from `standalone/node_modules`, `compression: maximum`.
-- **File tree first expand 2365 ms → 11 ms** (a several-thousand-entry directory 632 ms → 17 ms): `/api/files` stops instantiating the whole Pi SDK on first hit, roots caching goes 5 s → 30 s with parallel `realpath`, and `list` uses one `readdir(withFileTypes)` instead of a `stat` per entry. The tree also refreshes itself when an agent turn ends.
-- **ANSI rendering 1.9× faster**: one linear scan instead of regex + `split/map/join` per call, 4 MB log 250–272 ms → 118–136 ms, differential-tested against the old implementation.
-- **A corrupt `app.asar` cannot ship again**: `smoke-packaged-layout` now verifies the archive entry by entry (SHA256, path allow-list, real PNG/ICO/ICNS magic), `build/icon.png` leaves the Windows/macOS archive, and every packaging entry point takes a lock on `release/`.
-- **Agent streams can no longer go permanently silent**, queued **"send now"** responds again, and the **branch panel** closes on outside click, `Esc` or a selection.
-- **The rpi second runtime is gone** — `pi` (the in-process SDK) is the only base again.
+| Concept | What it is |
+|---|---|
+| **Seats** | Director / Coder / UI / QA / Ops. Each seat has a card (`seat-config.json`: name, system prompt, tool allow-list), its own session and a state badge. A seat is a persistent fleet agent or a temporary sub-agent |
+| **Blackboard** | An append-only board (`note / claim / question / answer / artifact / task / grant`) that people, the main agent and every sub-agent write to. It is the collaboration record — not the transcript |
+| **Dispatch** | An `assign` on the board starts a real agent. Decided on the host side, so it works with the panel closed; idempotent per `(seq, seat)` |
+| **Gates** | Admission, artifact, command, delegate and human-approval gates. They answer "is this deliverable" from facts, not from prose |
+| **Loop** | `loop_run` plans, dispatches, verifies and merges on an `integration/<id>` branch, and stops for exactly five reasons |
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.13.0.md](./docs/releases/v0.13.0.md)
+### Ground truth is a board, not a chat
+
+- **One `seq`, one authority**: the host numbers entries. Sub-agents and fleet agents write locally;
+  agents outside the host process go through the remote channel, so two writers cannot allocate the
+  same number and break the cursor.
+- **Scope folds to the spawner**: a sub-agent's writes land on the session that spawned it while keeping
+  its own author identity. Without this, four workers each own a board and nobody sees anybody.
+- **Claims are leases**: a claim holds a file range, `-` releases it, an expired lease can be taken
+  over. Grants (`cap:<agentId>:<skill|mcp>:<id>`) become the capability table handed out at dispatch
+  time — the panel and the runtime read the same records, so "granted" and "allowed" cannot diverge.
+
+### Small work is queued, not spawned
+
+`serial-change` jobs (changing one line is one of them) go into a per-seat serial queue instead of
+paying an agent cold start every time. When a job exceeds its budget it is marked `stalled` and
+reported; the queue **does not open the next job on its own** — two writers on one checkout mix files
+together in a way you cannot roll back.
+
+### Gates decide from facts — and the default is "do nothing"
+
+| Gate | Question | Default |
+|---|---|---|
+| Admission | Every sub-agent carries verification evidence, the board holds a deliverable, no open question, nothing still running | on in collab |
+| Artifact | The contract's files exist — a green `verify` never proves a file was written | on |
+| Command | The verify command actually passed | on |
+| Delegate | This turn crossed two top-level directories without dispatching anyone. Bypassed, it still leaves a solo-audit entry on the board | **off** (`solo:<reason>` in refs is the way out) |
+| Human approval | Someone has to say yes | persisted to disk |
+
+The approval gate is a **recoverable state**, not a pause button: a restart, another session or a
+person returning ten minutes later all find the same pending approval.
+
+### The loop runs unattended, and stops on purpose
+
+`loop_run` never touches your branch — it merges into `integration/<projectId>`. It defaults to
+`dryRun` (schedule and trace, write nothing) and stops only for `complete`, `awaiting-approval`,
+`stalled`, `budget-exhausted` or `integration-verify-failed`. `replan --apply` is a preview until
+applied.
+
+### The workspace shows conclusions
+
+- The middle pane unfolds each turn's **first paragraph** and folds the rest — a turn that is still
+  streaming or that contains a tool failure is never folded.
+- The left stream collapses one agent's consecutive calls into a **turn segment** (180 s window: first
+  tool, count, failures, elapsed); failures are expanded by default.
+- Plan progress rides on the composer ("step 3 / 7 — what it is doing"), admission checks list only the
+  stuck rows, and every collab colour comes from a token.
+
+**Try it**: switch a session to collab → state a goal ("move the auth check into middleware") → the
+dispatcher assigns it to a seat, or write `assign` on the board yourself. Nothing spawns until you do.
+
+---
+
+## Latest release v0.14.0
+
+Theme: **a session can be a crew — seats, one blackboard, and gates that decide from facts.** Everything is opt-in: a session that never enters collab behaves exactly as it did before.
+
+- **Seats**: Director / Coder / UI / QA / Ops, each with a configurable card, its own session and a state badge; `serial-change` jobs are consumed by a per-seat serial queue, and a stuck job is marked `stalled` instead of being replaced.
+- **Blackboard as the only ground truth**: append-only `note / claim / question / answer / artifact / task / grant`, one `seq` authority in the host, sub-agent writes folded to the spawning session, claims as leases, grants as the capability table actually handed out.
+- **Deterministic dispatch**: an `assign` becomes a real agent, decided host-side (works with the panel closed), idempotent per `(seq, seat)`.
+- **Five gates**: admission, artifact, command, delegate (off by default, `solo:<reason>` to pass) and a human-approval gate that is persisted rather than an in-memory pause.
+- **Unattended loop**: `dryRun` by default, merges into `integration/<id>`, stops for exactly five reasons.
+- **Conclusions, not chatter**: turns folded to their first paragraph (failures and live turns never folded), turn segments in the left stream, plan progress on the composer.
+- **One send path**, "not delivered" instead of a forever-spinning "sending…", cold-start replies renamed `dispatched`, one settings shell, raw hex values turned into tokens.
+
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.14.0.md](./docs/releases/v0.14.0.md)
 
 ---
 
