@@ -425,7 +425,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             >
               <SidebarIcon name="chevron" size={10} className="sidebar-project-chevron" style={{ transform: preferences.projectAsideOpen ? "rotate(90deg)" : undefined }} />
               <span>{t("sidebar.otherProjects")}</span>
-              <span className="sidebar-project-count">{projectPartition.aside.length}</span>
+              {/* 带单位：项目行右侧的数字是会话数，这里若也是裸数字，两处会被读成同一个量度。 */}
+              <span className="sidebar-project-count">{t("sidebar.projectCountItems", { count: projectPartition.aside.length })}</span>
             </button>
             {preferences.projectAsideOpen && projectPartition.aside.map((project) => (
               <div key={project.key} className="sidebar-project-aside-item">{renderProject(project, null, false)}</div>

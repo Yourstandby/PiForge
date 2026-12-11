@@ -391,28 +391,30 @@ span.linenumber {
 }
 
 /* Brand row is gone; the new-session button takes the whole width. */
+/* 侧栏按钮不是 CTA：无底色、无描边、无阴影，13px/500。
+   每天点几十次的入口，靠位置（列表顶部）和 hover 反馈就够了，
+   不需要和内容抢视觉权重。 */
 .sidebar-new-session-button {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   width: 100%;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  height: 32px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgb(17 17 17 / 0.03);
   transition:
-    border-color 150ms,
+    background 150ms,
     color 150ms;
 }
 .sidebar-new-session-button:hover:not(:disabled) {
-  border-color: var(--accent-soft);
-  color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text);
 }
 .sidebar-new-session-button:disabled {
   opacity: 0.5;
@@ -423,7 +425,7 @@ span.linenumber {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: 32px;
   padding: 0 8px;
   border: none;
   border-radius: 8px;
@@ -449,6 +451,10 @@ span.linenumber {
 }
 .sidebar-search input::-webkit-search-cancel-button {
   -webkit-appearance: none;
+}
+/* 键盘聚焦时补一圈描边：搜索框原本只有灰底，聚焦后毫无反馈。 */
+.sidebar-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
 }
 
 .sidebar-project-list {
@@ -523,10 +529,31 @@ span.linenumber {
   opacity: 0.65;
   transition: transform 150ms;
 }
-.sidebar-project-folder {
+/* 拖拽把手是装饰，不是信息：默认不可见，行 hover / 键盘聚焦 / 拖动中才亮。
+   同一行里常显的视觉元素越少，项目名越容易被扫到。 */
+.sidebar-project-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  color: var(--accent);
-  opacity: 0.75;
+  width: 14px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 150ms;
+}
+.sidebar-project-row:hover .sidebar-project-drag-handle,
+.sidebar-project-drag-handle:focus-visible,
+.sidebar-sortable-project[data-dragging] .sidebar-project-drag-handle {
+  opacity: 1;
+}
+.sidebar-project-drag-handle:active {
+  cursor: grabbing;
 }
 /* 「其他项目」收纳盒：与日期分组同款小标题，可点击展开。 */
 .sidebar-aside-toggle {
@@ -645,7 +672,9 @@ span.linenumber {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 13px;
-  font-weight: 700;
+  /* 项目名是分组标题，不是正文：600 足够压住 400 的会话标题，
+     700 会把它顶成整屏最响的文字。 */
+  font-weight: 600;
   color: var(--text);
 }
 .sidebar-project-row[data-active] .sidebar-project-name {
@@ -662,9 +691,128 @@ span.linenumber {
 }
 .sidebar-project-count {
   flex-shrink: 0;
+  margin-left: 4px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
+}
+
+/* 标题行右侧的小按钮：与列表里的图标同一套尺寸和灰度，不再用裸 tailwind 灰阶。 */
+.sidebar-heading-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms,
+    opacity 150ms;
+}
+.sidebar-heading-action:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+/* 刷新是低频动作：默认收起，标题行 hover 或键盘聚焦才出现。 */
+.sidebar-heading-action--quiet {
+  opacity: 0;
+}
+.sidebar-section-heading:hover .sidebar-heading-action--quiet,
+.sidebar-heading-action--quiet:focus-visible {
+  opacity: 1;
+}
+/* 键盘可达性：所有侧栏可点元素统一焦点环。 */
+.sidebar-heading-action:focus-visible,
+.sidebar-icon-button:focus-visible,
+.sidebar-new-session-button:focus-visible,
+.sidebar-project-toggle:focus-visible,
+.sidebar-date-group-toggle:focus-visible,
+.sidebar-aside-toggle:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+
+/* 底部工具行分两组（面板 / 元），中间一条 1px 分隔：
+   四个图标等分时读不出结构，也分不清哪些是设置哪些是面板。 */
+.sidebar-footer-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+}
+/* 底部图标按钮：与标题行共用一套灰阶和 hover，不再一处 gray-500、一处 text-ink-muted。 */
+.sidebar-footer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.sidebar-footer-action:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.sidebar-footer-action:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+
+/* 设置菜单：三组，组名 10px 轻字重，靠留白分区而不是靠字号堆叠。
+   条目只放名字，说明退到 title，避免「概念 + 冒号 + 三个并列项」的句式。 */
+.settings-menu-group-title {
+  padding: 6px 8px 2px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  user-select: none;
+}
+.settings-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.settings-menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-menu-item:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: -1px;
+}
+.settings-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
 }
 
 .sidebar-icon-button {

@@ -45,11 +45,11 @@ export function SidebarHeader({ selectedCwd, onNewSession, onAddProject, onOpenP
         <button
           type="button"
           onClick={onCollapse}
-          aria-label="折叠左侧边栏"
-          title="折叠左侧边栏（Ctrl+B）"
-          className="flex h-8 w-8 shrink-0 items-center justify-center text-gray-500 transition-colors duration-150 hover:text-gray-800"
+          aria-label={t("sidebar.collapse")}
+          title={t("sidebar.collapseHint")}
+          className="sidebar-heading-action"
         >
-          <PanelLeftClose size={16} strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
+          <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
       <div className="sidebar-search">
@@ -63,7 +63,9 @@ export function SidebarHeader({ selectedCwd, onNewSession, onAddProject, onOpenP
         {searchQuery && <button className="sidebar-icon-button" aria-label={t("sidebar.clearSearch")} onClick={() => { onSearchQueryChange(""); searchRef.current?.focus(); }}><SidebarIcon name="close" size={12} /></button>}
       </div>
       {/* 「项目」标题行：左边标题，右边常显的工具按钮（+ 永远可见，不受 hover 影响） */}
-      <div className="sidebar-section-heading flex items-center justify-between w-full">
+      {/* 标题行只留两个常显控件（排序 + 新建项目）：刷新是低频动作，hover 才出现。
+         「新建项目」去掉文字，名字进 title —— 标题行不是按钮条。 */}
+      <div className="sidebar-section-heading">
         <span>{t("sidebar.projects")}</span>
         <div className="flex items-center gap-1">
           <ProjectSortMenu value={sortMode} onChange={onSortModeChange} />
@@ -72,11 +74,10 @@ export function SidebarHeader({ selectedCwd, onNewSession, onAddProject, onOpenP
             onClick={() => void loadSessions()}
             title={t("sidebar.refreshSessions")}
             aria-label={t("sidebar.refreshSessions")}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-gray-500 hover:bg-gray-200 hover:text-gray-700 cursor-pointer"
+            className="sidebar-heading-action sidebar-heading-action--quiet"
           >
             <SidebarIcon name={sessionRefreshDone ? "check" : "refresh"} size={13} />
           </button>
-          {/* 新建项目：带文字的按钮，点击先弹面板（选择现有 / 创建新文件夹） */}
           <button
             type="button"
             onClick={(event) => {
@@ -87,11 +88,11 @@ export function SidebarHeader({ selectedCwd, onNewSession, onAddProject, onOpenP
               setNewProjectOpen(true);
             }}
             title={onOpenProjectWindow ? `${t("sidebar.addProject")}（Shift+点击：在新窗口打开）` : t("sidebar.addProject")}
+            aria-label={t("sidebar.addProject")}
             aria-haspopup="dialog"
-            className="flex h-5 shrink-0 items-center justify-center gap-0.5 rounded px-1.5 text-[11px] font-medium text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700 cursor-pointer z-50"
+            className="sidebar-heading-action z-50"
           >
-            <Plus size={12} strokeWidth={2} aria-hidden="true" />
-            新建项目
+            <Plus size={13} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
       </div>

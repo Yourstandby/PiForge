@@ -113,9 +113,9 @@ export function ProjectGroup({ project, expanded, active, duplicateName, onToggl
             }}
           >
             <SidebarIcon name="chevron" size={10} className="sidebar-project-chevron" style={{ transform: expanded ? "rotate(90deg)" : undefined }} />
-            <SidebarIcon name={expanded ? "folder-open" : "folder"} size={17} className="sidebar-project-folder" />
-            {/* 与顶部标签完全一致的微胶囊 */}
-            <ProjectTintDot cwd={project.cwd} className="mr-1" />
+            {/* 文件夹图标删掉：chevron 已表达展开状态，色点已表达是哪个项目，
+               再加一个图标只是同一行的第三个装饰。目录路径仍在 title 里。 */}
+            <ProjectTintDot cwd={project.cwd} className="mr-1.5" />
             <span className="sidebar-project-name">{project.name || t("sidebar.otherSessions")}</span>
             {duplicateName && <span className="sidebar-project-path">{project.parentPath}</span>}
           </button>
