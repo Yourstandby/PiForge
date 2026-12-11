@@ -10,4 +10,23 @@ if grep -qE '_(authToken|auth|password)[[:space:]]*=' .npmrc; then
   exit 1
 fi
 
+# 本机端点保护（DLP）会在写盘后把大文件原地加密成 `%TSD-Header-###%`。加密过的
+# 文件一旦 add 进仓库，clone 的人看到的就是二进制乱码 —— v0.14.0 之前已经发生过一次：
+# collab-fabric/README.txt 与 docs/assets 下的 4 张图在历史里从第一个版本起就是密文。
+# 这里按暂存区里的实际 blob 判，改名/换路径都绕不过去。
+encrypted=""
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  [ -f "$f" ] || continue
+  blob_head=$(git cat-file -p ":$f" 2>/dev/null | head -c 11 || true)
+  if [ "$blob_head" = "%TSD-Header" ]; then
+    encrypted="$encrypted
+  $f"
+  fi
+done
+if [ -n "$encrypted" ]; then
+  echo "pre-commit: 暂存区里有被端点保护加密的文件，拒绝提交：$encrypted" >&2
+  echo "  先重新生成/重新保存这些文件（或把工作目录加入 DLP 排除列表），再提交。" >&2
+  exit 1
+fi
+
 node scripts/verify.mjs --precommit --no-record
