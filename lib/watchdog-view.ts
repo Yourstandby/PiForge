@@ -156,6 +156,69 @@ export function formatIdleSeconds(seconds: number, t: WatchdogText): string {
   return t("watchdog.idle.hours", { hours, minutes: minutes % 60 });
 }
 
+export type DoingTone = "running" | "warn" | "danger" | "idle";
+
+/**
+ * 一句话回答用户唯一真想知道的事：**它现在在干嘛、已经多久了**。
+ *
+ * 面板上有一堆数字（并发、最后活动、连续无进展…），但真正要不要管，取决于
+ * 「在等谁 + 等了多久」。这里只用快照 + 本地时钟推导，不产生任何模型调用：
+ *   - 等模型出字   → 「正在等模型返回 · 已等 42 秒」
+ *   - 工具在跑     → 「正在跑 bash · 已跑 1 分 08 秒」
+ *   - 等人确认     → 「在等你确认 · 已等 12 秒」
+ *   - 判成卡住     → 「没动静 2 分 10 秒（阈值 2 分）· 最后成功动作 codemode」
+ */
+export function doingLine(
+  task: WatchdogTaskView | null | undefined,
+  now: number,
+  stallMs: number,
+  t: WatchdogText,
+): { text: string; tone: DoingTone } | null {
+  if (!task) return null;
+  const stalled = (ms: number) => ms >= stallMs;
+  const elapsed = formatIdleSeconds(
+    Math.max(0, Math.round((now - task.lastActivityAt) / 1000)),
+    t,
+  );
+  const last = task.lastSuccessAction ?? t("watchdog.none");
+  if (task.status === "completed") {
+    return { text: t("watchdog.doing.done", { last }), tone: "idle" };
+  }
+  if (task.status === "failed") {
+    return { text: t("watchdog.doing.failed", { elapsed, last }), tone: "danger" };
+  }
+  if (task.status === "stalled") {
+    return {
+      text: t("watchdog.doing.stalled", {
+        elapsed,
+        stall: Math.round(stallMs / 1000),
+        last,
+      }),
+      tone: "danger",
+    };
+  }
+  const tool = task.pendingTool ?? task.tools[0]?.name ?? null;
+  if (tool) {
+    const toolIdleSeconds =
+      task.tools.find((item) => item.name === tool)?.idleSeconds ??
+      task.tools[0]?.idleSeconds ??
+      task.toolIdleSeconds;
+    return {
+      text: t("watchdog.doing.tool", { tool, elapsed: formatIdleSeconds(toolIdleSeconds, t) }),
+      tone: stalled(toolIdleSeconds * 1000) ? "warn" : "running",
+    };
+  }
+  if (task.awaiting === "user") {
+    return { text: t("watchdog.doing.user", { elapsed }), tone: "warn" };
+  }
+  const idleMs = Math.max(0, now - task.lastActivityAt);
+  // 过 60% 阈值就提前变色：让人在「真卡住」之前就注意到，而不是等红灯。
+  return {
+    text: t("watchdog.doing.model", { elapsed, stall: Math.round(stallMs / 1000) }),
+    tone: idleMs >= stallMs ? "danger" : idleMs >= stallMs * 0.6 ? "warn" : "running",
+  };
+}
+
 /** 左侧会话列表的状态灯：只有活跃任务才给灯，避免满屏圆点。 */
 export function sessionStatusDot(
   task: WatchdogTaskView | null,

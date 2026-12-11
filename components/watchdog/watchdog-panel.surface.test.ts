@@ -165,6 +165,20 @@ test("host-side intervention reuses existing queues only", () => {
   assert.match(queue, /prepend\(item: QueuedFollowUp\)/);
 });
 
+test("面板顶部用一句话说明「在干嘛 + 多久了」，不必读那堆数字", () => {
+  const panel = read("components/watchdog/WatchdogPanel.tsx");
+  assert.match(panel, /doingLine\(task, now, stallMs, t\)/, "结论行由 doingLine 推导");
+  assert.match(panel, /doingToneClass\(doing\.tone\)/, "等模型/跑工具/卡住要能一眼分色");
+  // 这句话必须跟着本地时钟走，否则秒数会停住（每秒重算是面板的既有约束）。
+  assert.match(panel, /const now = useTicker\(active\)/);
+
+  const view = read("lib/watchdog-view.ts");
+  assert.match(view, /export function doingLine\(/);
+  assert.match(view, /watchdog\.doing\.model/, "等模型时要说清「在等谁」");
+  assert.match(view, /watchdog\.doing\.tool/, "跑工具时要说清是哪个工具");
+  assert.match(view, /watchdog\.doing\.stalled/, "卡住时要把阈值一起说出来");
+});
+
 test("concurrent tools are aggregated in the panel and tracked per tool-call in the host", () => {
   const panel = read("components/watchdog/WatchdogPanel.tsx");
   assert.match(panel, /const tools = task\?\.tools \?\? \[\]/, "面板必须逐个列出并发工具");
