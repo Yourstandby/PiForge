@@ -23,11 +23,18 @@ function line(usage: Record<string, unknown> | null, role = "assistant"): string
 }
 
 test("四项 token 全算，缺 totalTokens 时自己加，只取 cost.total", () => {
+  // 拆账：realTokens = 全价项（input + cacheWrite + output），cacheTokens = 命中缓存那部分。
+  // 熔断只看 realTokens，面板两个数都展示；相加仍等于 tokens。
   assert.deepEqual(
     tokensOf({ input: 100, output: 20, cacheRead: 30, cacheWrite: 5, cost: { total: 0.01 } }),
-    { tokens: 155, costUsd: 0.01 },
+    { tokens: 155, costUsd: 0.01, cacheTokens: 30, realTokens: 125 },
   );
-  assert.deepEqual(tokensOf({ input: 1, output: 1, totalTokens: 7843, cost: 0.002 }), { tokens: 7843, costUsd: 0.002 });
+  assert.deepEqual(tokensOf({ input: 1, output: 1, totalTokens: 7843, cost: 0.002 }), {
+    tokens: 7843,
+    costUsd: 0.002,
+    cacheTokens: 0,
+    realTokens: 2,
+  });
   assert.equal(tokensOf(null), null);
   assert.equal(tokensOf({}), null);
 });

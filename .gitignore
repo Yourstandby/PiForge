@@ -124,3 +124,6 @@ tmp/
 /ctx/
 # 会话中断留下的落盘残缺文件（例如 components/markdown/index.tsx.part），不是源码
 *.part
+# 本地临时稿（diff 快照、试验性 CSS/提交信息），不进仓库
+/.mine.diff
+/.tmp-*/

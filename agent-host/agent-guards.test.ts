@@ -37,7 +37,7 @@ test("the money valves use the documented thresholds", () => {
   // 轮数上限必须高于空转阈值（5），否则 progress-guard 永远轮不到生效。
   assert.ok(DEFAULT_SUBAGENT_MAX_TURNS > 5, "轮数上限必须高于 progress-guard 阈值");
   assert.equal(MAX_DISCUSSION_TURNS, DEFAULT_SUBAGENT_MAX_TURNS, "旧名必须跟着新默认值走");
-  assert.equal(CONTEXT_BREAKER_TOKENS, 24_000);
+  assert.equal(CONTEXT_BREAKER_TOKENS, 64_000);
   assert.ok(MAX_PARENT_REPORT_CHARS <= 2_000, "回给主 Agent 的摘要必须短");
 });
 

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { listInstalledCaps } from "./installed-caps.ts";
 import { CAP_LABELS, capsFromInstalled, capPoolFor, dedupeCaps, defaultCaps, SEAT_CAP_DECL } from "./model.ts";
 
@@ -72,11 +76,29 @@ test("池子按 kind:id 去重：接上 filesystem 只去掉 MCP 那条，不动
   assert.deepEqual(pool.map((decl) => decl.kind), ["skill"]);
 });
 
-test("真机自检：技能读得到（getSkills 返回 {skills,diagnostics}，不是数组）", async () => {
-  const caps = await listInstalledCaps({ cwd: process.cwd() });
+test("真机自检：技能读得到（getSkills 返回 {skills,diagnostics}，不是数组）", async (t) => {
   /* 这条不 mock：上一版把 getSkills() 的返回值当数组用，技能永远为空，
-     面板里只看得见 MCP —— 而单测全过，因为没人真跑过真实 loader。 */
-  assert.ok(caps.some((cap) => cap.kind === "skill"), "技能列表不该为空（本机 .agents/skills 有货）");
+     面板里只看得见 MCP —— 而单测全过，因为没人真跑过真实 loader。
+
+     但不能假设「本机装了技能」：CI runner 的 agentDir 是干净的，
+     以前那句 `caps.some(kind === "skill")` 在 GitHub Actions 上必红。
+     改成在临时目录造一个项目技能（<cwd>/.pi/skills/<name>/SKILL.md），
+     由真实 loader 去发现 —— 既钉住返回值形状，又不依赖谁的本机配置。 */
+  const cwd = await mkdtemp(join(tmpdir(), "piforge-caps-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const skillDir = join(cwd, CONFIG_DIR_NAME, "skills", "piforge-probe-skill");
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
+    join(skillDir, "SKILL.md"),
+    ["---", "name: piforge-probe-skill", "description: 探针技能：只为验证真实 loader 的返回形状", "---", "", "# probe", ""].join("\n"),
+    "utf-8",
+  );
+
+  const caps = await listInstalledCaps({ cwd });
+  assert.ok(
+    caps.some((cap) => cap.kind === "skill" && cap.id === "piforge-probe-skill"),
+    "临时项目技能该被真实 loader 读到",
+  );
 });
 
 test("同名 MCP 与 skill 用 scope 区分，label 不加前缀（按钮宽度按名字算）", () => {
