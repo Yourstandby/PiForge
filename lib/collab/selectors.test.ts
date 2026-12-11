@@ -108,7 +108,8 @@ test("组件只是消费者：派生不再长在 CollabBoard 里", () => {
   assert.ok(board.includes('className="node-tools"'), "卡片要画这一行");
   /* 待办落点：未决提问的作者节点下面直接给答案按钮（左栏有 DecisionPrompt，右栏原来没有）。 */
   assert.ok(board.includes("ask && ask.agentId === agent.id"), "答案要挂在提问作者那张卡上");
-  assert.ok(board.includes("onClick={() => onDecide?.(choice)}"), "点了要能真的放行");
+  /* 答案按钮抽成了 AskChoices（最多 4 条），语义不变：点下去必须真的回调 onDecide。 */
+  assert.ok(board.includes("onPick={(choice) => onDecide?.(choice)}"), "点了要能真的放行");
   assert.ok(board.includes('className="node-ask"'), "要有可样式化的容器");
   /* 持续连线：一次性光点之后，链路形状仍留在板上。 */
   assert.ok(board.includes('data-link={nextOf(agent.id) ? "true" : "false"}'), "有交接去向的人要常亮");
