@@ -96,7 +96,7 @@ export function CodemodeConfig() {
                 disabled={!loaded || loading || saving || !enabled}
                 onClick={() => void save({ codemodeMode: value })}
                 className={`min-h-9 rounded-control border px-3 text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ${active
-                  ? "border-[#BFD3F7] bg-[#E8EFFB] text-[#2563EB]"
+                  ? "border-[#BFD3F7] bg-[var(--bg-selected)] text-[var(--accent)]"
                   : "border-border bg-bg-elevated text-text-muted hover:bg-bg-hover"}`}
               >
                 {t(value === "on" ? "codemode.mode.on" : "codemode.mode.only")}
@@ -121,7 +121,7 @@ export function CodemodeConfig() {
                 disabled={!loaded || loading || saving}
                 onClick={() => void save({ codemodeMaxWorkers: value })}
                 className={`min-h-9 rounded-control border px-3 text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ${active
-                  ? "border-[#BFD3F7] bg-[#E8EFFB] text-[#2563EB]"
+                  ? "border-[#BFD3F7] bg-[var(--bg-selected)] text-[var(--accent)]"
                   : "border-border bg-bg-elevated text-text-muted hover:bg-bg-hover"}`}
               >
                 {value === null ? t("codemode.pool.env") : String(value)}

@@ -9,7 +9,7 @@ import {
   onDemandWarning,
 } from "@/lib/on-demand-settings-view";
 import type { OnDemandSource } from "@/lib/domain-tools";
-import { Settings2 } from "lucide-react";
+import { Settings2, X } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
 import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
@@ -160,8 +160,11 @@ export interface SettingsSnapshot {
   enableSkillCommands: boolean;
 }
 
+/* 下面四个部件与 app/globals.css 的 .settings-* 一一对应。
+   以前每个配置页各自拼一套，同一件事有四五种写法；现在只有这一份。 */
+
 function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <div className="text-[12px] font-semibold text-ink">{children}</div>;
+  return <div className="settings-section-title">{children}</div>;
 }
 
 function Row({
@@ -174,12 +177,10 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-1.5">
+    <div className="settings-row">
       <div className="min-w-0">
-        <div className="text-[12.5px] text-ink">{label}</div>
-        {hint && (
-          <div className="mt-0.5 text-[11px] text-ink-faint">{hint}</div>
-        )}
+        <div className="settings-row-label">{label}</div>
+        {hint && <div className="settings-row-hint">{hint}</div>}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -198,18 +199,15 @@ function Segmented<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap justify-end gap-1.5">
+    <div className="settings-segmented" role="group">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           disabled={disabled}
+          aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
-          className={`rounded-lg border px-2.5 py-1 text-[12px] transition-colors disabled:opacity-60 ${
-            value === option.value
-              ? "border-accent bg-[#E8EFFB] text-[#2563EB]"
-              : "border-divider text-ink-muted hover:bg-[#F5F5F7] hover:text-ink"
-          }`}
+          className="settings-segment"
         >
           {option.label}
         </button>
@@ -231,16 +229,8 @@ function Toggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`relative h-[22px] w-[40px] shrink-0 rounded-full transition-colors ${
-        checked ? "bg-[#2563EB]" : "bg-[#D7DBE3]"
-      }`}
-    >
-      <span
-        className={`absolute top-[3px] h-4 w-4 rounded-full bg-white shadow-sm transition-all ${
-          checked ? "left-[21px]" : "left-[3px]"
-        }`}
-      />
-    </button>
+      className="settings-toggle"
+    />
   );
 }
 
@@ -628,20 +618,12 @@ export function GeneralSettingsModal({
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-[14px]"
+      panelClassName="t-modal is-open settings-shell settings-shell--narrow"
       ariaLabelledBy="general-settings-title"
     >
-      <div className="flex items-center justify-between border-b border-divider px-4 py-3">
-        <h3
-          id="general-settings-title"
-          className="flex items-center gap-1.5 text-[14px] font-semibold text-ink"
-        >
-          <Settings2
-            size={14}
-            strokeWidth={1.8}
-            className="text-accent"
-            aria-hidden="true"
-          />
+      <div className="settings-shell-header">
+        <h3 id="general-settings-title" className="settings-shell-title">
+          <Settings2 size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("settings.general.title")}
         </h3>
         <div className="flex items-center gap-2">
@@ -651,14 +633,16 @@ export function GeneralSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            className="settings-shell-close"
           >
-            {t("common.close")}
+            <X size={15} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+      <div className="settings-shell-body">
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("language.label")}</SectionTitle>
           <Segmented

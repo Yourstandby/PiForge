@@ -1393,6 +1393,7 @@ ${fenced}`
                     items: [
                       { label: t("settings.menu.pluginsLabel"), hint: t("settings.menu.pluginsHint"), run: () => setSettingsModal("plugins") },
                       { label: t("settings.menu.extensionsLabel"), hint: t("settings.menu.extensionsHint"), run: () => setSettingsModal("extensions") },
+                      { label: t("settings.menu.mcpLabel"), hint: t("settings.menu.mcpHint"), run: () => setSettingsModal("mcp") },
                       { label: t("settings.menu.skillsLabel"), hint: t("settings.menu.skillsHint"), run: () => setSettingsModal("skills") },
                     ],
                   },
