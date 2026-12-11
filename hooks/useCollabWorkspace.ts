@@ -15,6 +15,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { BoardAttachment, BoardEntry, BoardKind } from "@contract/domains/board";
 import { boardImagesForModel } from "@/lib/collab/attachment";
 import { buildView } from "@/lib/collab/model";
+import { planFromActivity } from "@/lib/collab/plan-activity";
+import type { PlanProgress } from "@/lib/plan-progress";
+import { TEAM_SEATS, type TeamSeat } from "@/lib/collab/team";
 import { readBoardCache, writeBoardCache } from "@/lib/collab/board-cache";
 import { ACTIVITY_STALE_MS, activityRunningOf, needsClock } from "@/lib/collab/clock";
 import {
@@ -28,9 +31,12 @@ import {
 import {
   dispatchBoardEntry,
   probeFollowUpDepth,
+  resolveIntent,
   warmSession,
   type DispatchMode,
 } from "@/lib/collab/dispatch";
+import type { DispatchIntent } from "@/lib/collab/dispatch-hints";
+import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
 import {
   sessionTitleSnapshot,
   sessionTitlesVersion,
@@ -56,11 +62,55 @@ export interface DispatchState {
   /** follow_up 排队时排在第几位（0/缺省 = 读不到，只说"已排队"）。 */
   queued?: number;
   message?: string;
+  /**
+   * 这一轮被判成「动手」还是「只答」，以及依据。
+   *
+   * 以前判错是完全静默的：人只知道 agent 没干活，看不到是谁判的、按哪条判的。
+   * 有了它，面板能把「判成只答」显出来，也能一眼认出「词表又漏了一个词」。
+   */
+  intent?: DispatchIntent;
+  intentSource?: "explicit" | "heuristic";
+}
+
+/**
+ * 空位席位的 S/M 徽标照工卡显示。
+ *
+ * agent.capIds 一直是个没人写的字段（CollabSurface 优先读它、读不到才回退源码常量），
+ * 于是人改过 seat-config 以后，面板还印着出厂能力 —— 最像 bug 的那种"改了没反应"。
+ *
+ * 只填空位卡：真实子 Agent 的 caps 来自黑板事实（grant 记录），不能被工卡盖掉。
+ */
+function withSeatCaps(
+  view: ReturnType<typeof buildView>,
+  seats: readonly TeamSeat[],
+): ReturnType<typeof buildView> {
+  const byName = new Map(seats.map((seat) => [seat.name.toLowerCase(), seat]));
+  let touched = false;
+  const agents = view.agents.map((agent) => {
+    if (!agent.placeholder) return agent;
+    const seat = byName.get(agent.name.toLowerCase());
+    if (!seat) return agent;
+    const capIds = [...seat.skills, ...seat.mcp];
+    if (capIds.length === 0) return agent;
+    touched = true;
+    return { ...agent, capIds };
+  });
+  if (!touched) return view;
+  /* byId 是同一批对象的索引：只换 agents 会让两条读路径看到不同能力。 */
+  const byId: typeof view.byId = { ...view.byId };
+  for (const agent of agents) byId[agent.id] = agent;
+  return { ...view, agents, byId };
 }
 
 export interface CollabWorkspaceData {
   view: ReturnType<typeof buildView>;
   board: BoardEntry[];
+  /**
+   * 合并过项目工卡的席位表（出厂默认 ← seat-config.json）。
+   *
+   * 面板派活要用它拼任务书：正文说它带什么能力，就必须和真正派出去的授权同源。
+   */
+  seats: TeamSeat[];
   now: number;
   error: string | null;
   /**
@@ -74,7 +124,19 @@ export interface CollabWorkspaceData {
     kind: BoardKind,
     refs?: string[],
     /** `cwd` 供派发时把图片附件读成 ImageContent（见 dispatchBoardEntry）。 */
-    options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
+    options?: {
+      dispatch?: boolean;
+      attachments?: readonly BoardAttachment[] | undefined;
+      cwd?: string | null;
+      /** 显式意图：回车提交 = act；只想要一句话结论时传 ask。缺省由 resolveIntent 判。 */
+      intent?: DispatchIntent;
+      /**
+       * 交付策略：两个**必须成对**给。只给一个时后端会拒（半声明比不声明更危险），
+       * 所以调用方自己先挡（见 DispatchConfirmBar.policyPayload），这里只负责原样透传。
+       */
+      deliveryMode?: TaskDeliveryMode;
+      mergeAuthority?: MergeAuthority;
+    },
   ) => Promise<{ entry: BoardEntry | undefined }>;
   /** 唤醒进度：写板即返回，派发在后台跑，状态从这里读。 */
   dispatchState: DispatchState;
@@ -85,15 +147,43 @@ export interface CollabWorkspaceData {
    * null = 没在输出 / 已收工：左栏据此画「进行中气泡」，落板即撤。
    */
   parentStreaming: string | null;
+  /**
+   * 这一轮的计划（plan 工具折叠出来的「第 3/6 步 · 当前步」）。
+   * null = 这一轮没写计划（或老 Host 不推参数）。
+   */
+  plan: PlanProgress | null;
   /** 显式预热：人的真实意图到了才调（输入框聚焦 / 写板前）。 */
   warm: () => void;
 }
 
-export function useCollabWorkspace(sessionId: string, paused = false): CollabWorkspaceData {
+export function useCollabWorkspace(sessionId: string, paused = false, cwd?: string): CollabWorkspaceData {
   const subagents =
     useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null) ?? EMPTY_SUBAGENTS;
   const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
   const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
+  /**
+   * 席位工卡：先给出厂默认，拉到项目覆盖再替换。
+   *
+   * 失败不报错也不阻塞面板 —— 读不到工卡只意味着"按默认能力显示"，
+   * 而默认能力本来就是真的（源码里的 TEAM_SEATS）。
+   */
+  const [seats, setSeats] = useState<TeamSeat[]>(() => [...TEAM_SEATS]);
+  useEffect(() => {
+    if (!cwd) return;
+    let cancelled = false;
+    void fetch("/api/collab/seat-config?cwd=" + encodeURIComponent(cwd), { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<{ seats?: TeamSeat[] }>) : null))
+      .then((payload) => {
+        if (cancelled || !payload?.seats || payload.seats.length === 0) return;
+        setSeats(payload.seats);
+      })
+      .catch(() => {
+        /* 工卡读不到就按默认走，不写 error —— 它不是派活失败。 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [dispatchState, setDispatchState] = useState<DispatchState>({ state: "idle" });
@@ -334,11 +424,39 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
     return pushedRunning === false ? null : text;
   }, [parentActivity, pushedRunning]);
 
+  /**
+   * 气泡撤掉之后接管的那一段（Host 在 message_end 留下的终稿）。
+   *
+   * 只在「黑板没有同一段话」时给：写进黑板的那条记录才是正式条目，同一个回答
+   * 在这儿再画一遍就是"同一条话说两遍"。
+   *
+   * 判据用正文开头 24 字做匹配 —— 落板文本可能被压成 summary，但正文段通常
+   * 原样带过去；匹配不上时宁可多显示一段，也好过把人的回答凭空删掉。
+   */
+  const parentSettled = useMemo(() => {
+    const settled = parentActivity?.settledText;
+    if (!settled) return null;
+    if (parentStreaming) return null;
+    /* 用第一行开头做指纹：落板文本通常是同一段的拷贝，前缀能对上就算接上了。 */
+    const head = (settled.text.trim().split("\n")[0] ?? "").trim().slice(0, 24);
+    if (head && board.some((entry) => entry.text.includes(head))) return null;
+    return settled;
+  }, [parentActivity, parentStreaming, board]);
+
   /** 显式预热：只在人准备说话时调；同一会话的 ensure 在 dispatch.ts 里并发去重。 */
   const warm = useCallback(() => {
     if (paused) return;
     void warmSession(sessionId).catch(() => undefined);
   }, [sessionId, paused]);
+
+  /**
+   * 这一轮的计划（3/6 · 当前步）。
+   *
+   * 协作页没有会话消息流，拿不到 plan 的调用参数；Host 现在把 plan 的参数随 activity
+   * 推下来，这里用**和聊天页同一个** applyPlanCall 折叠 —— 两个视图的口径不许分叉，
+   * 否则同一份计划在「单 Agent」和「协作」里能显示成不同的步数。
+   */
+  const plan = useMemo(() => planFromActivity(parentActivity?.toolCalls), [parentActivity]);
 
   /**
    * 只有真有运行中的 Agent 才需要秒表；空闲时一个定时器都不留。
@@ -392,7 +510,14 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
        * `cwd` 只用于派发时把附件读成 ImageContent：`/api/files` 只认绝对路径，
        * 少了它图片附件就取不到，模型只能看到一行路径。
        */
-      options?: { dispatch?: boolean; attachments?: readonly BoardAttachment[]; cwd?: string | null },
+      options?: {
+        dispatch?: boolean;
+        attachments?: readonly BoardAttachment[] | undefined;
+        cwd?: string | null;
+        intent?: DispatchIntent;
+        deliveryMode?: TaskDeliveryMode;
+        mergeAuthority?: MergeAuthority;
+      },
     ) => {
       /**
        * 同一条内容 10 秒内重复提交 → 认成同一条。
@@ -419,6 +544,10 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
           ...(options?.attachments && options.attachments.length > 0
             ? { attachments: options.attachments }
             : {}),
+          /* 成对才发：半声明会被 Host 拒，而一次被拒的派活人看不出原因。 */
+          ...(options?.deliveryMode && options?.mergeAuthority
+            ? { deliveryMode: options.deliveryMode, mergeAuthority: options.mergeAuthority }
+            : {}),
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -437,15 +566,21 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
       }
       /* 写板之后才唤醒：后台派发，写板立即返回，UI 不会停在「发送中」。 */
       if (options?.dispatch && entry) {
-        setDispatchState({ state: "sending" });
+        /**
+         * 先定意图再派：判成 ask 就是冻结手脚，判成 act 才允许改代码/派活。
+         * 显式（人按了回车）优先，缺省才让词表兜底 —— 依据也一起记进状态，判错时看得见。
+         */
+        const intent = resolveIntent(entry, options.intent);
+        const intentSource = options.intent ? ("explicit" as const) : ("heuristic" as const);
+        setDispatchState({ state: "sending", intent, intentSource });
         /* 附件先读成 ImageContent：/api/files 只认绝对路径，所以必须带 cwd。 */
         void boardImagesForModel(options?.cwd ?? null, entry.attachments)
           .catch(() => [])
-          .then((images) => dispatchBoardEntry(sessionId, entry, undefined, images))
+          .then((images) => dispatchBoardEntry(sessionId, entry, undefined, images, intent))
           .then(async (mode) => {
             /* 主 Agent 正在跑 → 这条只能排队：把"第几位"读出来，别让人以为丢了。 */
             const queued = mode === "follow_up" ? await probeFollowUpDepth(sessionId) : 0;
-            setDispatchState({ state: "sent", mode, ...(queued > 0 ? { queued } : {}) });
+            setDispatchState({ state: "sent", mode, intent, intentSource, ...(queued > 0 ? { queued } : {}) });
             dispatchedAtRef.current = Date.now();
             setAgentRunning(true);
           })
@@ -471,18 +606,21 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
 
   const view = useMemo(
     () =>
-      buildView({
-        sessionId,
-        ...(sessionTitle ? { sessionTitle } : {}),
-        subagents,
-        fleet,
-        board,
-        team: true,
-        parentWorking: agentRunning,
-        parentActivity,
-        /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
-        now,
-      }),
+      withSeatCaps(
+        buildView({
+          sessionId,
+          ...(sessionTitle ? { sessionTitle } : {}),
+          subagents,
+          fleet,
+          board,
+          team: true,
+          parentWorking: agentRunning,
+          parentActivity: parentSettled ? { ...parentActivity, settledText: parentSettled } : parentActivity,
+          /* 派生层不读系统时间：把"现在"传进去，同一份数据 + 同一个 now 必然得出同一个视图。 */
+          now,
+        }),
+        seats,
+      ),
     /**
      * now 刻意**不在**依赖里。
      *
@@ -492,8 +630,8 @@ export function useCollabWorkspace(sessionId: string, paused = false): CollabWor
      * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
      */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats],
   );
 
-  return { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm };
+  return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm };
 }

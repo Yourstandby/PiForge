@@ -210,6 +210,19 @@
   padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px;
   background: #FCFCFD;
 }
+/* 折叠行是「一行摘要」，不是一张卡：去掉边框与底色，压到 18px 行高。
+   一屏十几条工具各占一张卡时，正文被挤得看不见 —— 折叠的价值在于「可以扫过去」。 */
+.pf-collab .tool.msg-tools-fold {
+  border-color: transparent; background: transparent; padding: 2px 6px; min-height: 18px;
+}
+.pf-collab .tool.msg-tools-fold:hover { background: #F6F7F9; }
+/* 失败那一格：不抢眼但躲不掉 —— 左侧一条红边，其余与普通折叠行一致。
+   它默认折着（旧的「有失败就整组摊开」会把 29 张卡全铺开），人能一眼看见条数。 */
+.pf-collab .tool.msg-tools-fail {
+  border-left: 2px solid #E7B4AE; padding-left: 8px; background: #FEF8F7;
+}
+.pf-collab .tool.msg-tools-fail:hover { background: #FCEFED; }
+.pf-collab .tool.msg-tools-fail .tool-name { color: #8A2A22; }
 .pf-collab .tool-glyph { color: var(--accent); font-size: 9px; }
 .pf-collab .tool-name { font: 10px/1 "JetBrains Mono", monospace; color: var(--ink); }
 .pf-collab .tool-args { font: 9.5px/1 "JetBrains Mono", monospace; color: var(--ink-sub); }
@@ -610,7 +623,8 @@
 .pf-collab .node-pct-none { color: #A6AEBB; }
 .pf-collab .meter { display: block; width: 42px; height: 3px; border-radius: 2px; background: #EDEFF3; overflow: hidden; }
 .pf-collab .meter-wide { width: 96px; }
-.pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transition: width .32s ease; }
+/* 宽度用 scaleX 推进，不是 width：写 width 每秒触发一次 layout，重排会连累整张板。 */
+.pf-collab .meter-fill { display: block; height: 100%; border-radius: 2px; transform: scaleX(0); transform-origin: left center; transition: transform .32s ease; will-change: transform; }
 .pf-collab .node-status { font: 8.5px/1 "JetBrains Mono", monospace; white-space: nowrap; letter-spacing: -.01em; }
 .pf-collab .hop {
   grid-area: hop; margin-top: 2px;

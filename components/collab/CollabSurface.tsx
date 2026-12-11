@@ -11,19 +11,22 @@
  * 交互（归队 / 释放名额 / 召回 / 清单勾选 / 能力接入 / 头像与动效）在这里做成会话内
  * 状态，并在黑板上留一条记录 —— 按钮现在就可用，且每条动作都能被追溯。
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
 import { displayName } from "@/lib/collab/seats.ts";
 import { gateFixDraft } from "@/lib/collab/gate-fix";
 import {
-  CAP_POOL,
+  CAP_LABELS,
   capPoolFor,
+  capsFromInstalled,
+  dedupeCaps,
   defaultCaps,
   type CollabAgent,
   type CollabAvatar,
   type CollabCap,
+  type CollabCapDecl,
   type CollabTask,
   GATE_RELEASED_REF,
   liveCounts,
@@ -36,11 +39,50 @@ import {
   subscribeAvatarOverrides,
   type MotionMode,
 } from "@/lib/collab/avatar-store";
-import { parseSeatAssignment } from "@/lib/collab/assign";
+import { mentionRefs } from "@/lib/collab/assign";
+import {
+  DISPATCH_FAILED_REF,
+  DISPATCH_MISS_REF,
+  pendingSeatMisses,
+  pendingSeatSpawns,
+  seatFailText,
+  seatMissText,
+} from "@/lib/collab/seat-spawn";
 import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
+import { decisionKeyRef, resolveDecisions } from "@/lib/collab/decision-key";
+import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
+import { useCollabHealth, type CollabHealth, type CrewStateView } from "@/hooks/useCollabHealth";
+import { planStrip } from "@/lib/collab/plan-strip";
+import { ReadOnlyBanner, readOnlyReason } from "./ReadOnlyBanner";
+
+/**
+ * 回答提问时自动带上的 `resolve:<key>`。
+ *
+ * 取**最近一条还开着、且带 key** 的决策 —— 那就是人正在答的那个。没有 key 的提问
+ * 不需要它（人回话本来就会关掉最近一条）；而带 key 的提问如果没人点名，就会一直挂着，
+ * 面板上「N 个待回答」永远不减少。
+ */
+/** 空 crew 用同一个冻结常量：`?? {}` 每次渲染都是新对象，会把 NodeCard 的 memo 打穿。 */
+const EMPTY_CREW: Record<string, CrewStateView> = Object.freeze({});
+
+function crewOf(health: CollabHealth | null): Record<string, CrewStateView> {
+  return health?.crew ?? EMPTY_CREW;
+}
+
+function decisionAnswerRefs(board: Parameters<typeof resolveDecisions>[0]): string[] {
+  const { open } = resolveDecisions(board);
+  for (let at = open.length - 1; at >= 0; at -= 1) {
+    const key = open[at]?.key;
+    if (key) return [decisionKeyRef(key)];
+  }
+  return [];
+}
 import { pickActiveAgents } from "./ActivityBar";
 import { latestToolByAgent } from "@/lib/collab/selectors";
 import { LaneSwitch } from "./LaneSwitch";
+import { SuperagentChip, SuperagentCardHost, SuperagentDisabledHelp } from "./SuperagentCard";
+import { fetchSuperagentCard, setSuperagentPaused } from "@/lib/superagent-client";
+import type { SuperagentCardResult } from "@contract/domains/superagent";
 import { laneModeOf } from "@/lib/collab/lane";
 import { deriveProgress, type ProgressPhase } from "@/lib/collab/progress";
 import { aggregateUsage } from "@/lib/collab/usage";
@@ -51,12 +93,15 @@ import { useSessionMeters } from "@/hooks/useSessionMeters";
 import { useUpstreamUsage } from "@/hooks/useUpstreamUsage";
 import { CollabUsageStrip } from "./CollabUsageStrip";
 import { findSeat, seatBriefing, seatCapIds } from "@/lib/collab/team";
+/* seatTargetOf 在 seat-spawn.ts：那里面已经有 pendingSeatSpawns / 失败幂等账本，
+   派活这件事只有一处判据，不在组件里另写一套正则。 */
+import { seatTargetOf } from "@/lib/collab/seat-spawn";
 import { useI18n } from "../I18nProvider";
 import { CapabilityPanel } from "./CapabilityPanel";
 import { CollabBoard } from "./CollabBoard";
 import { CollabDrawer } from "./CollabDrawer";
 import { AgentAvatar } from "./AgentAvatar";
-import { choicesFromText, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
+import { choicesForQuestion, openQuestion, type DecisionChoice } from "@/lib/collab/decision";
 import { RecruitBar, type PendingRecruit } from "./RecruitBar";
 import { TaskThread, type FilterId } from "./TaskThread";
 
@@ -204,7 +249,31 @@ function SurfaceLive({
     return () => cancelAnimationFrame(frame);
   }, []);
   const [live, setLive] = useState(true);
-  const { view, board, now, error, post, dispatchState, agentRunning, parentStreaming, warm } = useCollabWorkspace(sessionId, !live);
+  /* cwd 给了才去拉项目工卡（seat-config）：读不到就按出厂默认，不算错误。 */
+  const { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm } =
+    useCollabWorkspace(sessionId, !live, cwd ?? undefined);
+
+  /**
+   * 工作区健康（锁 / 心跳 / worker 状态行）。
+   *
+   * 20 秒拉一次，与推送通道无关：锁是低频事实，心跳本来每 12 秒才动。它决定的是
+   * 「派活和合并能不能点」—— 后端早就会拒，但拒绝只表现为一次静默失败。
+   */
+  /**
+   * sessionId 必须一起传：锁的判据是 (pid, sessionId)，只比 pid 的话同一个 Host 里的
+   * 第二个会话会被判成「锁是我自己的」—— 正是那条「两个会话同时派 = 不可回滚混写」
+   * 想拦、而实际上一直放行的情形。
+   */
+  const { health, setGuard } = useCollabHealth(cwd ?? null, sessionId);
+  /**
+   * 已被点名关闭的决策 key → 关它的 seq。
+   *
+   * 用后端的 resolveDecisions，不在这里另写一套扫法：`resolve:<key>` 的语义
+   * （谁关的、人回话算不算关、模型答非所问算不算）都收在那一个函数里，面板只负责显示。
+   */
+  const closedDecisionKeys = Object.fromEntries(
+    resolveDecisions(board).resolvedKeys.map((row) => [row.key, row.seq]),
+  );
   /**
    * 底栏那一行的计量：与单 Agent 的 UsageStrip 同源（lib/collab/session-meters）。
    * 上游额度按会话当前 provider 查 —— provider 来自一次 get_state，拿不到就不查。
@@ -289,10 +358,91 @@ function SurfaceLive({
   const [remembered, remember] = useCollabUi(memoryKey);
   const [pending, setPending] = useState<PendingRecruit[]>([]);
   /* 选中态收进 hook：左栏/右栏/抽屉只操作「选中谁」，不必彼此知道。 */
+  /**
+   * 驻场卡片：只读快照 + 一个暂停开关。
+   * 数据（顺序/文案/上限/tone）由 Host 的 cardOf() 产出，这里只取和转交；
+   * 未启用时接口回 { enabled: false }，卡片自己 return null —— 不留占位、不画红条。
+   */
+  const [superagentCard, setSuperagentCard] = useState<SuperagentCardResult | undefined>(undefined);
+  /** 默认收纳：健康时它只该在视线边缘，铺开是人的主动选择（选中状态只活在这个组件里）。 */
+  const [superagentOpen, setSuperagentOpen] = useState(false);
+  /* chip 与浮层在同一个锚点里：两处要同一个 id，所以在这里生成一次下发。
+     useId 而不是写死 —— 同一页可能有两块协作面（预览 + 真实会话）。 */
+  const superagentPanelId = useId();
+  /* 浮层的锚点：点外面要判断"在不在浮层里"，就得有一个包含 chip + 浮层的节点。 */
+  const superagentAnchorRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    const load = () => {
+      // 上 auto 之前一直是 observe：卡片会显示"它会接什么"，包括"还没看到值得接的单"。
+      fetchSuperagentCard({ mode: "observe", sessionId })
+        .then((card) => { if (!stopped) setSuperagentCard(card); })
+        .catch((error: unknown) => {
+          // 不静默：404 说明跑的是旧构建（没有 /api/superagent 这条路由）。
+          if (process.env.NODE_ENV !== "production") console.debug("[superagent] 卡片拉取失败:", error);
+          if (!stopped) setSuperagentCard(undefined);
+        });
+    };
+    load();
+    // 与 watchdog.status 同节奏：10 秒一次，别跟 collab 主循环绑。
+    const timer = setInterval(load, 10_000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [sessionId]);
+  /* 浮层脱流、不占版面，但焦点必须跟进去 —— 否则 Tab 还留在顶栏，Esc 也没有明确的归还点。
+     三条关闭路径：再点 chip、Esc、点浮层外面（pointerdown 而不是 click，否则打开那一下会立刻关）。 */
+  useEffect(() => {
+    if (!superagentOpen) return;
+    const anchor = superagentAnchorRef.current;
+    if (!anchor) return;
+    const panel = anchor.querySelector<HTMLElement>(".sa-pop");
+    const focusable = panel?.querySelector<HTMLElement>(
+      "button, [href], input, select, textarea, [tabindex='0']",
+    );
+    (focusable ?? panel)?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      if (anchor.contains(event.target as Node)) return;
+      setSuperagentOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSuperagentOpen(false);
+      anchor.querySelector<HTMLElement>("button")?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [superagentOpen]);
   const selection = useCollabSelection(remembered.selectedId);
   const selectedId = selection.selectedId;
   const setSelectedId = selection.setSelectedId;
   const [capsOpen, setCapsOpen] = useState(false);
+  /**
+   * 这台机器上真的装了哪些 MCP / skill —— 抽屉里「还可以接入」只从这里挑。
+   *
+   * 以前池子是一张手写常量（ts-refactor / github / sentry…），点下去只是黑板上多一条
+   * grant 记录，模型那边根本没有那个能力。现在装了什么才列什么：没装就一个都没有，
+   * 先在 MCP 设置页 / skill 页装好，回来刷新这个面板就能看见。
+   */
+  const [installedCaps, setInstalledCaps] = useState<CollabCapDecl[]>([]);
+  useEffect(() => {
+    const cwd = typeof window === "undefined" ? "" : window.location.search;
+    void (async () => {
+      try {
+        const res = await fetch("/api/collab/installed-caps" + cwd, { cache: "no-store" });
+        const data = (await res.json().catch(() => ({}))) as {
+          caps?: { id: string; kind: "mcp" | "skill"; label?: string }[];
+        };
+        setInstalledCaps(capsFromInstalled(data.caps ?? []));
+      } catch {
+        /* 读不到就当没装：宁可少显示，也不编一个装不了的东西让人去点。 */
+        setInstalledCaps([]);
+      }
+    })();
+    /* 只在挂载时读一次：装在别处改了配置，回来重挂面板即可（与 MCP 设置页同一节奏）。 */
+  }, []);
   const [filter, setFilter] = useState<FilterId>(remembered.filter);
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
@@ -331,6 +481,10 @@ function SurfaceLive({
   );
   /** 派发之后、板上出现第一条回复之前的"拆解中"占位。 */
   const [decomposeAnchor, setDecomposeAnchor] = useState<number | null>(remembered.decomposeAnchor);
+  /** 本机记下的派发时刻：黑板窗口里翻不到锚点那条记录时用它兜底（见下面的 submittedAt）。 */
+  const dispatchedAt = useRef<number | null>(null);
+  /** 主 Agent 在流里的作者 id：判「这一轮说没说过话」用。 */
+  const parentId = `session:${sessionId}`;
   /** 派发后 75s 板上仍无新记录 → 疑似卡住，给一个"停掉这一轮"的出口。 */
   const [stuck, setStuck] = useState(false);
   /** 上一帧的进度阶段：阶段条只许往前走（见 lib/collab/progress.ts 的 ORDER）。 */
@@ -383,19 +537,33 @@ function SurfaceLive({
   const agents: CollabAgent[] = view.agents.map((agent) =>
     archivedIds[agent.id] ? { ...agent, state: "archived" as const } : agent,
   );
-  const byId: Record<string, CollabAgent> = {};
   /** 在跑的席位：交给输入框上方的状态条。占位席位和终态的不进去。 */
   const parentTool = latestToolByAgent(view.stream)["session:" + sessionId] ?? null;
+  /**
+   * 计划步骤条（「第 3/6 步 · 正在接入进度条」）。
+   *
+   * 人问「为什么老卡住」时界面上只有最终回复和工具计数；模型每轮要十几次往返，中间那几分钟
+   * 没有任何可核对的进度。计划本来就有（plan 工具每步状态），只是没摆到输入框上沿。
+   * stalled 要求「没人跑 且 静默 ≥3 分钟」——正在认真干活不该被标成卡住。
+   */
+  const planStripData = planStrip(plan, {
+    agentRunning,
+    quietMs: parentTool ? Math.max(0, now - parentTool.at) : 0,
+  });
   const activeAgents = pickActiveAgents(view.agents, now, {
     latest: latestToolByAgent(view.stream),
     streaming: Boolean(parentStreaming),
   });
-  const avatarsById: Record<string, CollabAvatar> = {};
-  for (const agent of agents) {
-    byId[agent.id] = agent;
-    avatarsById[agent.id] = agent.avatar;
-  }
-  const boardView = { ...view, agents, byId };
+  /** byId / avatarsById / boardView 每帧新建，等于把 memo 关掉。 */
+  const { byId, avatarsById, boardView } = useMemo(() => {
+    const byId: Record<string, CollabAgent> = {};
+    const avatarsById: Record<string, CollabAvatar> = {};
+    for (const agent of agents) {
+      byId[agent.id] = agent;
+      avatarsById[agent.id] = agent.avatar;
+    }
+    return { byId, avatarsById, boardView: { ...view, agents, byId } };
+  }, [view, agents]);
 
   const tasks: CollabTask[] = view.tasks.map((task) => {
     const local = taskDone[task.id];
@@ -405,16 +573,20 @@ function SurfaceLive({
   });
   const capsOf = (agent: CollabAgent): CollabCap[] => {
     const recorded = view.caps[agent.id];
-    if (recorded && recorded.length > 0) return [...recorded, ...(extraCaps[agent.id] ?? [])];
+    /**
+     * 板上记录 + 乐观态合并后必须去重：授权一次两边都写（黑板 grant 与组件的
+     * extraCaps），照着拼会得到两条一模一样的「ui-ux-pro-max」，计数也变成 2/2。
+     */
+    if (recorded && recorded.length > 0) return dedupeCaps([...recorded, ...(extraCaps[agent.id] ?? [])]);
     /* 默认席位（以及接管了席位的同名真实 Agent）带固定能力声明。 */
     const ids = agent.capIds && agent.capIds.length > 0 ? agent.capIds : findSeat(agent.name) ? seatCapIds(agent.name) : null;
     if (ids) {
       return ids.flatMap((id) => {
-        const decl = CAP_POOL.find((item) => item.id === id);
+        const decl = CAP_LABELS.find((item) => item.id === id);
         return decl ? [{ agentId: agent.id, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
       });
     }
-    return [...defaultCaps(agent.seat, agent.id), ...(extraCaps[agent.id] ?? [])];
+    return dedupeCaps([...defaultCaps(agent.seat, agent.id), ...(extraCaps[agent.id] ?? [])]);
   };
   const capsByAgent: Record<string, CollabCap[]> = {};
   for (const agent of agents) capsByAgent[agent.id] = capsOf(agent);
@@ -502,19 +674,46 @@ function SurfaceLive({
    * 冷启动那 1–2 分钟 agentRunning 本来就是 false，拿它判「收工」正是上一版
    * 把整段进度在派发瞬间清空的原因。
    */
-  const submittedAt = decomposeAnchor !== null ? (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? now) : now;
+  const submittedAt =
+    decomposeAnchor !== null
+      ? /* 锚点那条记录可能不在黑板窗口里（翻页/重连），这时用派发时本机记下的时刻兜底。
+           绝不许回落到 now：now 每秒都在涨，「派发之后」这个判据就永远不成立。 */
+        (board.find((entry) => entry.seq === decomposeAnchor)?.at ?? dispatchedAt.current ?? now)
+      : now;
   const movedAfterAnchor =
     decomposeAnchor !== null &&
     (board.some((entry) => entry.seq > decomposeAnchor) ||
       view.stream.some(
         (item) => (item.kind === "tool" || item.thought !== undefined) && item.at > submittedAt,
       ));
+  /**
+   * 派发之后主 Agent 到底有没有说过话。
+   *
+   * 只认「谁 + 什么时候」：板上锚点之后有记录，或流里出现主 Agent 派发之后的任意一条
+   * （工具、思考、正文都算）。以前只认工具条目，于是「答完就收工、一个字都不额外落板」的轮次
+   * 拿不到任何收口信号，提示条/占位/阶段条只能一直挂着。
+   */
+  const parentActedAfterAnchor =
+    decomposeAnchor !== null &&
+    (board.some((entry) => entry.seq > decomposeAnchor) ||
+      view.stream.some(
+        (item) => item.authorId === parentId && item.at > submittedAt && item.streaming !== true,
+      ));
+  /**
+   * 这一轮收口了吗 —— 提示条 / 拆解占位 / 阶段条 / 75s 看门狗共用这一个判据。
+   *
+   * 关键是**不再依赖 wasRunning**：wasRunning 只在面板亲眼看见 agentRunning 变 true 时才立起来，
+   * 面板后挂、冷启动、或那一轮短到没被轮询撞上，它就一直是 false，锚点于是永远清不掉，
+   * 人看到的就是「对话早完了，左下角还在念『已派发 · 主 Agent 开始处理』」。
+   * 现在改成：主 Agent 派发之后有过动作，且此刻不在跑 —— 就是收工。
+   */
+  const roundSettled = decomposeAnchor !== null && !agentRunning && parentActedAfterAnchor;
   const progress = deriveProgress(
     {
       dispatch: dispatchState.state,
       anchor: decomposeAnchor,
       agentRunning,
-      everRan: wasRunning.current,
+      everRan: wasRunning.current || roundSettled,
       taskCount: view.tasks.length,
       taskDone: view.tasks.filter((task) => task.done).length,
       activeSeats: activeAgents.length,
@@ -534,6 +733,15 @@ function SurfaceLive({
     setProgressPhase(progress.phase);
   }, [progress.phase]);
 
+  /**
+   * 派发提示条：只在这件事**还需要人知道**的时候出现。
+   *
+   * 原来只要 state==="sent" 就常驻印「已派发 · 主 Agent 开始处理」，于是一轮跑完、
+   * 人都已经看到回答了，左下角还在念同一句 —— 看上去像「还在派、还没开始」，
+   * 也就是「对话完毕了但提示还在」。事实是它早就处理完了。
+   *
+   * 现在按生命周期收口：锚点被清（板上出现了这一轮的结果 / 主 Agent 收工）就不再显示。
+   */
   const notice =
     stuck
       ? "派发后 75s 板上没有新记录，这一轮可能卡住了"
@@ -542,11 +750,13 @@ function SurfaceLive({
         ? "已写入黑板，正在唤醒主 Agent…"
         : "会话未运行，正在冷启动（首次约 1–2 分钟）…"
       : dispatchState.state === "sent"
-        ? dispatchState.mode === "follow_up"
-          ? "主 Agent 正在跑 · 这条已排队" +
-            (dispatchState.queued ? "（第 " + dispatchState.queued + " 条）" : "") +
-            "，本轮结束自动开跑"
-          : "已派发 · 主 Agent 开始处理"
+        ? decomposeAnchor === null
+          ? null
+          : dispatchState.mode === "follow_up"
+            ? "主 Agent 正在跑 · 这条已排队" +
+              (dispatchState.queued ? "（第 " + dispatchState.queued + " 条）" : "") +
+              "，本轮结束自动开跑"
+            : "已派发 · 主 Agent 开始处理"
         : dispatchState.state === "error"
           ? humanizeDispatchError(dispatchState.message ?? "派发失败").text
           : null;
@@ -561,16 +771,43 @@ function SurfaceLive({
    * 用 question 会自锁：gate 的 quiet 条件数「未决提问」，这条指令本身就是一条
    * question，于是按一次 gate 就多一条未决，永远打不开。
    */
+  /**
+   * 「解除阻塞」按不下去时给一句说明。
+   *
+   * 只有 idle 落到这里：那一条没有可发的动作（发指令只会让 idle 更红，见 gate-fix.ts），
+   * 所以不写板、不唤醒，只在卡片上把原因说出来。
+   */
+  const [gateWait, setGateWait] = useState<string | null>(null);
+
   const gateFix = () => {
+    setGateWait(null);
     /*
      * 发哪种指令由 gate 上**第一个**未通过条件决定，规则本体在 lib/collab/gate-fix.ts
      * （卡 quiet 就回答那条提问、卡 reviewed 就叫别的席位复核、其余照原样催一次），
      * 组件这边只挑文案。分流搬出去是因为它错过一次：三种情况发过同一句催办。
      */
-    const draft = gateFixDraft(view);
+    /**
+     * 没通过校验的席位要一起传：只发一句「请补齐」时，人不知道是谁、差什么，
+     * 于是同一句催办被反复发进板子。reason 由 Host 写在 verification 里（见
+     * agent-host/subagent-verification.ts）。
+     */
+    const draft = gateFixDraft({
+      ...view,
+      unverifiedSeats: view.agents
+        .filter((agent) => agent.unverified)
+        .map((agent) => ({ name: agent.name, reason: agent.verificationReason?.trim() || "缺校验证据" })),
+    });
     if (draft.kind === "answer-question") {
       /* 拿不到提问原文时不拼那个空格，免得发出一条只有前缀的空话。 */
       send(t("collab.gate.fixPrefix") + (draft.detail ? " " + draft.detail : ""), "note");
+      return;
+    }
+    if (draft.kind === "ask-verify") {
+      /* 点名席位与原因：这是唯一能让 verify 变绿的动作 —— 让那个席位自己重跑一次。 */
+      send(
+        t("collab.gate.verifyAsk") + " " + draft.detail + "（" + t("collab.gate.verify") + "）",
+        "note",
+      );
       return;
     }
     if (draft.kind === "ask-review") {
@@ -583,6 +820,10 @@ function SurfaceLive({
     }
     /* 同一组阻塞项只派发一次：连点「解除阻塞」不该把同一条指令刷进黑板、
        也不该反复唤醒 Agent（上一版就是这么刷出 #5/#6/#7 的）。 */
+    if (draft.kind === "wait") {
+      setGateWait(t("collab.gate.waitIdle"));
+      return;
+    }
     if (lastGateFix === draft.key) return;
     setLastGateFix(draft.key);
     const items = draft.ids.map((id) => t("collab.gate." + id as never)).join(" · ");
@@ -616,6 +857,23 @@ function SurfaceLive({
    */
   const spawnRecruit = async (target: { name: string; task: string }) => {
     if (!cwd) throw new Error("no cwd");
+    /**
+     * 点了名的预设席位 → 直接派给那个常驻席位，而不是新开一张 agent-N。
+     *
+     * 为什么收在这里：面板块里"派活"的收口就是这里 —— 招募条的待批准卡（ask 档）与
+     * 自动派生（auto 档）最终都调 spawnRecruit。放在这一层，两条分支走的是同一份判定，
+     * 不需要在卡片上再挂一个 state，也不必让 RecruitBar 认得席位表。
+     *
+     * 写成一行 assign:<seat> 就交给既有的 pendingSeatSpawns（下面那个 effect）拉起：
+     * 席位是常驻的，人写「@Coder 修一下」的意图就是"交给 Coder"，不该先批准再等它拉起；
+     * 一次临时派生还会占掉一个招募名额。没点名的（agent-1 那句通用任务）照旧原样派生。
+     */
+    const targetSeat = seatTargetOf(target.task);
+    if (targetSeat) {
+      /* 正文换成抹掉 mention 之后的那句活：任务书里不必再带一遍 `@Coder`。 */
+      record(targetSeat.task, "task", ["assign:" + targetSeat.seatId]);
+      return;
+    }
     const response = await fetch("/api/herdr", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -629,20 +887,26 @@ function SurfaceLive({
   /**
    * `mentions` = 人在输入框里用 `@` 选中的人（带 id）。
    *
-   * 它们以 `assign:<id>` 写进 refs：这样"这条是给谁的"是板上的一条事实，
-   * 而不是下游从正文里正则解析 `@名字` 猜出来的——名字会重名、会改名，
-   * 猜错时人看不出任何异常。正文里仍保留 `@名字` 供人阅读。
+   * 它们以 ref 写进黑板：这样"这条是给谁的"是板上的一条事实，而不是下游从正文里
+   * 正则解析 `@名字` 猜出来的——名字会重名、会改名，猜错时人看不出任何异常。
+   * 正文里仍保留 `@名字` 供人阅读。
+   *
+   * id 的语义在 mentionRefs 里收口：人选中是 **agent**（id 可能是 uuid、名字才是
+   * "UI"），而下游解析器只认 **席位**。以前两条路径都直接写 `assign:<id>`，于是
+   * `assign:<uuid>` 谁都匹配不上，派活静默落空。
    */
   const send = (
     text: string,
     kind: BoardKind,
     attachments?: readonly BoardAttachment[],
     mentions?: readonly { id: string; name: string }[],
+    /** 派活策略：成对给才发（半声明会被 Host 拒，且人看不出原因）。 */
+    policy?: { deliveryMode?: TaskDeliveryMode; mergeAuthority?: MergeAuthority },
   ) => {
-    const refs =
-      mentions && mentions.length > 0
-        ? Array.from(new Set(mentions.map((row) => `assign:${row.id}`)))
-        : undefined;
+    /* 人回答一条带 key 的提问 = 点名关闭它。模型写的 answer 不走这条路，所以它不会被
+       顺手关掉一个带 key 的决策（那等于假通过），只有人的回答算权威。 */
+    const baseRefs = (mentions ? mentionRefs(mentions) : null) ?? [];
+    const refs = [...baseRefs, ...(kind === "answer" ? decisionAnswerRefs(board) : [])];
     setPosting(true);
     setPostError(null);
     void (async () => {
@@ -653,9 +917,35 @@ function SurfaceLive({
         loweredThinking.current = true;
       }
       /* cwd 传下去：派发时要把图片附件读成图片内容，模型才看得见图。 */
-      return post(text, kind, refs, { dispatch: true, attachments, cwd });
+      /*
+       * 人按下发送 = 放行动手。
+       *
+       * 以前不传 intent，派发侧只能靠词表猜 —— 「完成剩余待办」「修复」「优化」全都不在词表里，
+       * 于是每一轮都被判成「只答一句」，面板里连着几轮只有散文、一个席位都没动。
+       * 发送本身就是最强的 act 信号：人写完按了回车，不是来问一句的。
+       */
+      return post(text, kind, refs.length > 0 ? refs : undefined, {
+        dispatch: true,
+        attachments,
+        cwd,
+        intent: "act",
+        ...(policy ?? {}),
+      });
     })()
-      .then((result) => setDecomposeAnchor(result.entry?.seq ?? null))
+      /**
+       * 拿不到 seq 就**别动**锚点，绝不要写 null。
+       *
+       * post 可能返回一条去重命中的旧记录（连点时），也可能没带 entry：把它写成 null
+       * 等于把刚点下的这一次派发当成「从没派过」—— 状态条、拆解占位、75s 看门狗全在同一帧里
+       * 消失，人看到的就是「发出去以后什么都没有」。只在真的拿到 seq 时才换锚点。
+       */
+      .then((result) => {
+        const seq = result.entry?.seq;
+        if (typeof seq === "number") {
+          dispatchedAt.current = Date.now();
+          setDecomposeAnchor(seq);
+        }
+      })
       .catch((cause: unknown) => {
         setPostError(cause instanceof Error ? cause.message : String(cause));
       })
@@ -689,7 +979,11 @@ function SurfaceLive({
     ? {
         question: askEntry.text,
         choices: ((): DecisionChoice[] => {
-          const parsed = choicesFromText(askEntry.text);
+          /**
+           * 文件类反问（Host 问「要我改哪个文件？」）的选项来自提问上的 candidate: refs，
+           * 不是从正文抠：label 会被截到 90 字、反引号被洗掉，长路径就点不对了。
+           */
+          const parsed = choicesForQuestion(askEntry);
           if (parsed.length > 0) return parsed;
           return [
             { id: "go", label: t("collab.decision.goAhead") },
@@ -698,9 +992,14 @@ function SurfaceLive({
         })(),
       }
     : null;
-  /** 选了就走答复路径：写回黑板 + 唤醒主 Agent，和人在输入框里打一句是同一件事。 */
+  /**
+   * 选了就走答复路径：写回黑板 + 唤醒主 Agent，和人在输入框里打一句是同一件事。
+   *
+   * 文件类选项发**原样路径**，不发按钮上的 label：Host 那边（resolveScopePick）按路径认人，
+   * 而 label 只保证好看（截断、去反引号），路径必须一字不差，否则改到别的文件上。
+   */
   const decideQuestion = (choice: DecisionChoice) => {
-    send(choice.label, "answer");
+    send(choice.file ?? choice.label, "answer");
   };
 
   /** 机器记录：只写黑板，不唤醒 Agent。 */
@@ -708,6 +1007,45 @@ function SurfaceLive({
     void post(text, kind, refs).catch((cause: unknown) => {
       setPostError(cause instanceof Error ? cause.message : String(cause));
     });
+  };
+
+  /**
+   * 控制面：打断 / 重开。
+   *
+   * 重开**不是**发一条文本让 worker「重启自己」—— Host 对这类数据面文本返回 ok:false，
+   * 会话里只会多一句没人执行的话。这里走会话重建：先停掉旧会话，按同一个名字新开一个，
+   * 新会话的第一句话是「先读黑板最新派活」—— 上下文由黑板恢复，不靠旧会话的记忆。
+   */
+  const controlSeat = async (agentId: string, action: "interrupt" | "restart") => {
+    try {
+    const reason = readOnlyReason(health);
+    if (reason) throw new Error(reason);
+    const name = view.byId[agentId]?.name ?? agentId;
+    if (action === "interrupt") {
+      const ok = await abortSession(agentId).catch(() => false);
+      if (!ok) throw new Error("打断失败：这个会话没在跑，或 Host 不认这个 id");
+      record("打断 " + name, "note");
+      return;
+    }
+    await abortSession(agentId).catch(() => false);
+    if (!cwd) throw new Error("重开需要工作区路径（cwd 还没就绪）");
+    const response = await fetch("/api/herdr", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "spawn",
+        name,
+        task: "接续上一轮：「" + name + "」的会话被重开，先读黑板最新派活与 worker 状态行再继续。",
+        cwd,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok || data.error) throw new Error(data.error ?? "HTTP " + response.status);
+    record("重开 " + name, "note");
+    } catch (cause) {
+      /* 控制失败必须留痕：点了不吭声，人只会再点一次，而每一次重开都是一个新进程。 */
+      record("控制失败：" + (cause instanceof Error ? cause.message : String(cause)), "note");
+    }
   };
 
   /**
@@ -815,7 +1153,6 @@ function SurfaceLive({
    * 主 Agent 已经在跑工具也算拆解结束 —— 以前只看黑板，它一轮长回答写完才落板，
    * 占位就挂在那里假装还在读板。
    */
-  const parentId = `session:${sessionId}`;
   useEffect(() => {
     if (decomposeAnchor === null) return;
     if (dispatchState.state === "error") {
@@ -855,21 +1192,59 @@ function SurfaceLive({
     }
   }, [board, decomposeAnchor, dispatchState.state, view.stream, parentId, agentRunning]);
 
-  const spawnedAssignments = useRef<Set<number>>(new Set());
+  /**
+   * 席位拉起：判据全部交给 lib/collab/seat-spawn.ts（那一层从黑板派生幂等账）。
+   *
+   * 这里只剩两件事 —— 同一席位的一次派活在**本挂载内**不重复拉起（spawnInFlight），
+   * 失败时把话写成人能读的一句。以前整套判据都在 useRef 里：组件一重挂载（切会话、
+   * 两栏各挂一份、刷新视图）ref 就清空，板上每一条历史 assign 会被重新拉起一遍，
+   * 舰队占满 8 个槽位时就是同一句「Fleet is full」连刷四五条。
+   */
+  const spawnInFlight = useRef<Set<string>>(new Set());
+  /** 写 miss 记录也是异步的：板子还没刷新时重跑 effect 会重复写，所以同样在内存里挡一手。 */
+  const missInFlight = useRef<Set<string>>(new Set());
+  /**
+   * 点名了、却认不出席位：这条必须留在板上。
+   *
+   * 以前这里就是一句 `continue` —— 人 @ 了一个 id（refs 写成 `assign:<uuid>`），
+   * 下游谁都认不出，既不 spawn 也不报错，板上干净得像派成功了；主 Agent 只看得到
+   * 「没人接」，转手自己上手干完。落不到地的派活和失败一样需要人看见。
+   */
   useEffect(() => {
-    for (const entry of board) {
-      if (spawnedAssignments.current.has(entry.seq)) continue;
-      const assignment = parseSeatAssignment(entry);
-      if (!assignment) continue;
-      spawnedAssignments.current.add(entry.seq);
-      const seat = findSeat(assignment.seatId);
+    for (const miss of pendingSeatMisses(board)) {
+      const key = miss.seatRef + "#" + miss.seq;
+      if (missInFlight.current.has(key)) continue;
+      missInFlight.current.add(key);
+      record(seatMissText(miss.seatRef, miss.seq), "note", [DISPATCH_MISS_REF]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数（同下）
+  }, [board, seats]);
+  useEffect(() => {
+    for (const spawn of pendingSeatSpawns(board)) {
+      /* pendingSeatSpawns 只吐 findSeat 认得出来的席位，这里认不出属于实现漂移，不再派。 */
+      /* 工卡优先：任务书里印的能力必须和 Host 真正授权的同源（见 agent-host/seat-registry.ts）。 */
+      const seat = seats.find((item) => item.id === spawn.seatId) ?? findSeat(spawn.seatId);
       if (!seat) continue;
+      const key = spawn.seatId + "#" + spawn.seq;
+      if (spawnInFlight.current.has(key)) continue;
       const taken = agents.some(
         (agent) => !agent.placeholder && agent.name.toLowerCase() === seat.name.toLowerCase(),
       );
+      /* 同名 Agent 已在场 = 正常接替，不是失败：这条交给它接着做，板上不必留噪声。 */
       if (taken) continue;
-      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, assignment.text) }).catch(() => undefined);
+      spawnInFlight.current.add(key);
+      void spawnRecruit({ name: seat.name, task: seatBriefing(seat, spawn.text) }).catch(
+        (cause: unknown) => {
+          /**
+           * 失败必须留痕（不写就变成「发出去以后什么都没发生」），但一次派活只写一条：
+           * 幂等键是「席位 + 派活 seq」，重挂载不会再写第二条，刷屏就没了。
+           */
+          const raw = cause instanceof Error ? cause.message : String(cause);
+          record(seatFailText(seat.name, humanizeDispatchError(raw).text), "note", [DISPATCH_FAILED_REF]);
+        },
+      );
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- record 每次渲染都是新函数，列进来会让 effect 每帧重跑；重复派活已由 spawnInFlight + 板上的失败记录挡住
   }, [board, agents, spawnRecruit]);
 
   return (
@@ -942,7 +1317,54 @@ function SurfaceLive({
             <i aria-hidden="true" data-live={runningNow.working > 0 ? "true" : "false"} />
             {runningNow.working}/{runningNow.total}
           </span>
+          {/* 工作区健康从「压在顶栏下的一条红横幅」收成这一枚药丸：
+              只读/缺源是常态（另一个实例开着就会这样），不该占掉一行、也不该用红色
+              去和真正的错误抢注意力。点开是一张说明卡，写清是什么、被挡的是哪两个动作。 */}
+          <ReadOnlyBanner health={health} now={now} />
           <span className="demo-badge">{t("collab.workspace")}</span>
+          {/* 驻场：一枚 22px 药丸，和同排的席位计数/只读药丸/工作台徽标同一度量 —— 它属于这条栏。
+              点开的内容落在 chip 右缘下方的浮层里（.sa-pop，绝对定位、脱流）：它不进 .app 的网格，
+              所以展开时主舞台的 1fr 一分不变（早先它独占一行 auto，一开就挤压画面）。 */}
+          {superagentCard ? (
+            <span className="sa-anchor" ref={superagentAnchorRef}>
+              <SuperagentChip
+                card={superagentCard}
+                open={superagentOpen}
+                controls={superagentPanelId}
+                onToggle={() => setSuperagentOpen((open) => !open)}
+              />
+              {superagentOpen ? (
+                <div
+                  className="sa-pop"
+                  id={superagentPanelId}
+                  role="dialog"
+                  aria-label="驻场"
+                  tabIndex={-1}
+                >
+                  {superagentCard && "enabled" in superagentCard ? (
+                    <SuperagentDisabledHelp />
+                  ) : (
+                    <SuperagentCardHost
+                      onCollapse={() => setSuperagentOpen(false)}
+                      card={superagentCard}
+                      onAction={(id) => {
+                        if (id === "openState") return;
+                        const paused = id === "pause";
+                        void setSuperagentPaused(paused, sessionId)
+                          .then(() => fetchSuperagentCard({ mode: "observe", sessionId }))
+                          .then(setSuperagentCard)
+                          .catch(() => setSuperagentCard(undefined));
+                      }}
+                      onOpen={(row) => {
+                        // 行的目标由 Host 给（ticket / thread / decision / effect）：这里只做选择，不猜语义。
+                        if (row.action) setSelectedId(row.action.ref);
+                      }}
+                    />
+                  )}
+                </div>
+              ) : null}
+            </span>
+          ) : null}
           <span className="stack" aria-label={t("collab.onStage")}>
             {stack.map((agent) => (
               <span key={agent.id} className="stack-av" data-status={agent.status}>
@@ -956,11 +1378,16 @@ function SurfaceLive({
         <div className="split">
           <TaskThread
             cwd={cwd}
+            /* 只读时把「派活」置灰并给出原因：后端本来就拒，缺的是这句解释。 */
+            readOnly={Boolean(health?.readOnly)}
+            readOnlyReason={readOnlyReason(health, now)}
+            closedDecisionKeys={closedDecisionKeys}
             sessionId={sessionId}
             memoryKey={memoryKey}
             groups={view.groups}
             streaming={parentStreaming}
             streamingAction={parentTool?.text ?? null}
+            plan={planStripData}
             triage={view.triage}
             filter={filter}
             onFilterChange={setFilter}
@@ -998,7 +1425,14 @@ function SurfaceLive({
             }}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
-            noticeTone={dispatchState.state === "error" || stuck ? "error" : "info"}
+            /* 派发中 = 琥珀呼吸点；失败/卡住 = 红点。别让「在跑」和「挂了」长一样。 */
+            noticeTone={
+              dispatchState.state === "error" || stuck
+                ? "error"
+                : dispatchState.state === "sending" || (dispatchState.state === "sent" && decomposeAnchor !== null)
+                  ? "busy"
+                  : "info"
+            }
             noticeRaw={noticeRaw}
             {...(dispatchState.state === "error" && onExit
               ? { noticeAction: { label: "去单 Agent 唤醒", onClick: onExit } }
@@ -1034,8 +1468,13 @@ function SurfaceLive({
             selectedId={selectedId}
             onSelect={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             onGateFix={gateFix}
+            gateWaitNote={gateWait}
             onGateRelease={gateRelease}
             gateReleased={view.gateReleased}
+            crew={crewOf(health)}
+            readOnly={Boolean(health?.readOnly)}
+            readOnlyReason={readOnlyReason(health, now)}
+            onControlSeat={controlSeat}
             pending={pending}
             /* 批准/拒绝不再直接删行：卡片留在原地变绿/变灰，人一眼看到「刚才那批批了」。
                只保留最近 8 条，避免越攒越多。 */
@@ -1063,7 +1502,7 @@ function SurfaceLive({
                     tasks={tasks}
                     evidenceByTask={view.evidenceByTask}
                     caps={capsByAgent[selected.id] ?? []}
-                    pool={capPoolFor(capsByAgent[selected.id] ?? [])}
+                    pool={capPoolFor(capsByAgent[selected.id] ?? [], installedCaps)}
                     recalls={recalls[selected.id] ?? 0}
                     released={Boolean(releasedIds[selected.id])}
                     motionMode={motionMode}
@@ -1115,6 +1554,8 @@ function SurfaceLive({
         {capsOpen && (
           <CapabilityPanel
             cwd={cwd}
+            health={health}
+            onToggleGuard={setGuard}
             onClose={() => setCapsOpen(false)}
             /* 模式放在这里：面板回答「这个项目能做什么」，工具集正是同一类问题。 */
             footerSlot={

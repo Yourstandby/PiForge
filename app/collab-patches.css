@@ -29,6 +29,7 @@
  *   - font: 400 10.5px/1.45 Inter, system-ui, sans-serif  // 设计稿: 8px/1.3 "JetBrains Mono", monospace（能力副标题）
  *   - font: 500 10px/1.3 Inter, system-ui, sans-serif     // 设计稿: 8.5px/1 "JetBrains Mono", monospace（节点芯片）
  *   - font: 500 10px/1 Inter, system-ui, sans-serif       // 设计稿: 8.5px/1 "JetBrains Mono", monospace（边标签/边状态）
+ *   - font: 400 11px/1 Inter, system-ui, sans-serif       // 设计稿: 8.5px/1 / 9.5px/1 "JetBrains Mono", monospace（图例项与「实时/已暂停」开关：跟着 11px 底线走）
  *   - font: 500 10.5px/1.4 Inter, system-ui, sans-serif   // 设计稿: 8px/1 / 8.5px/1 "JetBrains Mono", monospace（能力分组标签/抽屉标签）
  *   - font: 500 11px/1.4 Inter, system-ui, sans-serif     // 设计稿: 9.5px/1.25 "JetBrains Mono", monospace（能力 id）
  *   - font: 500 11px/1 ui-monospace, "JetBrains Mono", monospace  // 设计稿: 9.5px/1（百分比仍是数字，留给等宽）
@@ -57,6 +58,9 @@
  *   - .pf-collab .node { gap: 1px 9px }  // 设计稿: 2px 9px
  *   - .pf-collab .node { padding: calc(var(--d) * 5px) calc(var(--d) * 8px) }  // 设计稿: calc(var(--d) * 7px) calc(var(--d) * 9px)
  *   - .pf-collab .gate-slot { position: sticky }  // 设计稿: relative
+ *   - .pf-collab .gate-slot { position: static }  // 设计稿: relative（准入行跟着卡片走：sticky 会盖住它下面的节点）
+ *   - .pf-collab .activity-bar[data-stalled="true"] { background: transparent }  // 设计稿: var(--warn-bg)（停滞只靠文字与图标说，不再铺黄底）
+ *   - .pf-collab .tool.msg-tools-fail .tool-name { color: var(--danger-ink) }  // 设计稿: #8A2A22（用语义 token 代替硬编码色值，同色系）
  *   - .pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface) }  // 设计稿: inset 0 0 0 2px #fff
  *
  *   流水条目的可达性（2026-02）：设计稿把「谁说的」和「说了什么」画成同一级灰，
@@ -121,12 +125,24 @@
 .pf-collab.pf-collab, .pf-collab.pf-collab body { background: var(--bg); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 /* 令牌挂在本体上，不挂在 .app 上：抽屉与放大视图是另一棵树，
    只有 .pf-collab.pf-collab 这一层在两条链路里都一定存在。 */
-.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #4F46E5); --accent-soft: #EEF0FE; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; --ink-faint: #9AA3B0; --ink-mono: #8A93A2; --ink-dim: #A6AEBB; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #DDE1FB; --accent-focus: #C3C8F7; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
+.pf-collab.pf-collab { --bg: #F9FAFB; --surface: #FFFFFF; --sunken: #F4F5F7; --canvas: #FBFBFD; --ink: #0F1729; --ink-2: #3F4757; --ink-mut: #5A6272; --ink-sub: #6B7280; --border: #E8EAEE; --border-2: #DFE3E9; --rail: #C5CDD9; --accent: var(--ocd-tweak-accent-color, #40566E); --accent-soft: #EDF0F3; --shadow-card: 0 1px 2px rgba(16,24,40,.06); --shadow-sel: 0 1px 2px rgba(16,24,40,.06), 0 6px 20px -12px rgba(16,24,40,.28); --shadow-drawer: -16px 0 34px -22px rgba(16,24,40,.34); --d: 1; --rail-o: .85; --tap-o: .58; --paper: #FCFCFD; --paper-2: #FAFAFB; --sunken-2: #F7F8FA; /*
+ * 三级辅助灰原来各写一个值（#9AA3B0 / #8A93A2 / #A6AEBB），在浅底上的对比度分别是
+ * 2.6:1 / 3.0:1 / 2.3:1 —— 全部低于 WCAG AA 的 4.5:1，而它们被用在占位符、时间戳、
+ * 拆解清单状态符这些「必须读」的地方。灰度差 1–2% 人眼本来就分不出，三种值实际只
+ * 造成了「改色要 grep 全文件」这一个后果。
+ *
+ * 收成两级并压到可读区间：
+ *   --ink-faint  #6B7280 → 白底 4.83:1（通过 AA，用于占位符 / 次要标签）
+ *   --ink-mono   #6B7280 → 同上（路径、id 这类等宽值，与 faint 同级）
+ *   --ink-dim    #5A6272 → 6.9:1（用于必须看清的状态符号与计数）
+ * 暗色分支（下方 :root[data-theme="dark"]）本来就更暗，不动。
+ */
+--ink-faint: #6B7280; --ink-mono: #6B7280; --ink-dim: #5A6272; --rule-2: #C6CDD9; --line-soft: #E9ECF2; --accent-line: #D8DEE4; --accent-focus: #9FB0C0; --ok-ink: #15803D; --ok-ink-deep: #14663A; --ok-bg: #E9F6EE; --ok-line: #D8ECDF; --warn-ink: #8A4008; --warn-bg: #FDF1E3; --warn-border: #F3DFC6; --warn-line: #F0DCC2; --amber-ink: #B45309; --danger-ink: #B42318; --danger-ink-deep: #8A2A22; --danger-bg: #FDECEA; --info-ink: #1B44A8; --info-bg: #EAF0FE; }
 .pf-collab.pf-collab .app { flex: 1 1 auto; min-height: 0; }
 /* 协作工作台是 portal 到 body 的独立窗口，吃不到 .pf-collab.pf-collab body 那层的字体定义。 */
 /* 一条记录 = 作者列（头像）+ 内容列。分组靠头像列留白，不画卡片边框：
    同一位 Agent 连着说三句时，边框只会画出三条等重的横线，读不出「这是一段」。 */
-.pf-collab.pf-collab .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 8px 12px; margin: 0 -8px; position: relative; }
+.pf-collab.pf-collab .msg { gap: 10px; margin: 0 -8px; position: relative; }
 /* 不画时间轴竖线：用户明确不要。设计稿里没有这条线，补丁曾按「轨道线」补过一版
    （.msg::before，1px var(--rail)），已删。分组只靠头像列的留白与作者行。
    视觉回归里 msgRail 断言 content 必须是 none —— 加回来就会红。 */
@@ -135,12 +151,11 @@
    拖窗口只有留白在变、文字不换行）。 */ 
 .pf-collab.pf-collab .msg-body { grid-column: 2; }
 /* 连续发言的第 2..n 条：头像与作者行都省掉，只留正文接在轴线后面。 */
-.pf-collab.pf-collab .msg[data-group="cont"] { padding-top: 0; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-head { display: none; }
 .pf-collab.pf-collab .msg[data-group="cont"] .msg-blocks { margin-top: 0; }
 /* 时间戳是辅助信息：静止态只留一点影子（4.5:1 灰），鼠标进到这条记录才显形。
    9px 的 var(--ink-mono) 在白底上只有 3.4:1，属于既看不清又不该抢眼的双重损失。 */
-.pf-collab.pf-collab .msg-time { font: 10px/1 "JetBrains Mono", monospace; opacity: .4; transition: opacity .15s ease; }
+.pf-collab.pf-collab .msg-time { opacity: .4; transition: opacity .15s ease; }
 .pf-collab.pf-collab .msg:hover .msg-time, .pf-collab.pf-collab .msg:focus-within .msg-time { opacity: 1; }
 /* 派活卡片：一条记录里谁做什么。席位用等宽小标，文件集靠右且不换行挤到正文上。 */
 .pf-collab.pf-collab .assign { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -184,17 +199,19 @@
 }
 .pf-collab.pf-collab .activity-stage[data-stage="thinking"] { color: #6D28D9; background: #F5F3FF; border-color: #DDD6FE; }
 .pf-collab.pf-collab .activity-stage[data-stage="tools"] { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
-.pf-collab.pf-collab .activity-stage[data-stage="writing"] { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
-.pf-collab.pf-collab .activity-stage[data-stage="stalled"] { color: #B42318; background: #FEF3F2; border-color: #FECDCA; }
-
-/* 动效预算：只有「工具」有节奏地呼吸（工具是离散事件，节奏说明在推进）；
-   「输出」用闪烁标点感；思考/卡住一律静态 —— 静态的思考更让人安心。 */
-.pf-collab.pf-collab .activity-stage[data-stage="tools"] i { animation: pf-stage-beat 1.2s ease-in-out infinite; }
-.pf-collab.pf-collab .activity-stage[data-stage="writing"] i { animation: pf-stream-caret 1s steps(2, start) infinite; }
+/* 三档阶段点：正在想的那一档的圆点轻轻呼吸，其余保持静止。
+   pf-stage-beat 原来只有定义、没有任何 animation 引用它 —— 于是「阶段点」永远
+   是实心不动的一颗，人看不出现在卡在哪个阶段。引用与帧定义必须成对出现：
+   只留其中一半，浏览器要么丢弃动画（帧没了），要么白占 CSSOM（引用没了）。 */
 @keyframes pf-stage-beat {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.78); }
 }
+.pf-collab.pf-collab .activity-stage[data-stage="thinking"] i,
+.pf-collab.pf-collab .activity-stage[data-stage="tools"] i {
+  animation: pf-stage-beat 1.6s ease-in-out infinite;
+}
+.pf-collab.pf-collab .activity-stage[data-stage="waiting"] { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .activity-stage i { animation: none !important; }
 }
@@ -211,28 +228,69 @@
   to { visibility: hidden; }
 }
 /* 代码块优先保住缩进，只在实在放不下时才折。 */
-.pf-collab.pf-collab .code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 代码块归 patches 这边，只有一套规则：保住缩进、不折行、横着滚。
+   之前 design 层写 (`white-space:pre` + `overflow-x:auto`)、这里写 `pre-wrap` + `anywhere`，
+   两条互斥，谁赢取决于选择器顺序 —— 结果是路径被随时折断（`AgentMention.tsx` 折成三行），
+   横滚条永远不出现。另外 `overflow-wrap`/`word-break` 都是**继承属性**，光删这一条不够：
+   :175 给正文挂的 `anywhere` 会继续被 `pre` 里的 `.src` 继承，所以这里必须显式清零。 */
 .pf-collab.pf-collab .msg-text + .msg-text { margin-top: 9px; }
 /* 首段稍深：一段回答的结论通常在第一段，这里是唯一该比正文更实的地方。 */
 .pf-collab.pf-collab .msg-blocks > .msg-text:first-child { color: var(--ink); }
 /* 附件脚注：一排 chip，标签与值分开；点不动但能 hover 出全路径。 */
 .pf-collab.pf-collab .record-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: #4B5563; background: var(--sunken); border: 1px solid #EBEDF1; border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-collab.pf-collab .record-ref { font: 9.5px/1.4 "JetBrains Mono", monospace; color: var(--ink-sub); background: var(--sunken); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-collab.pf-collab .record-ref[data-more="true"] { color: var(--ink-sub); background: transparent; }
 /* 范围被拦下：全流程里唯一需要人动手的节点，所以给它边框和一个主按钮，
    而不是一段灰字 + 两个读不懂的芯片（原先它和一条普通记录同形，人直接扫过去）。 */
-.pf-collab.pf-collab .scope-nudge { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn-bg); border-radius: 8px; background: #FFFDF7; }
+/* 这张卡原先叠了四层强调：琥珀底 + 琥珀描边 + 8px 圆角 + 2px 琥珀竖条，再加一个
+   琥珀色 600 字重的标题，最后还有一颗琥珀底主按钮 —— 一块警示里四种同色信号，反过来
+   什么都强调不了，只剩"AI 弹窗"的观感。留下唯一一处语义色：2px 左侧竖条（位置在左边沿，
+   扫读时第一个撞见的就是它）。底、描边、圆角全部撤掉，卡片退成引用块。 */
+.pf-collab.pf-collab .scope-nudge {
+  margin-top: 10px; display: flex; flex-direction: column; gap: 6px; padding: 0 0 0 12px;
+  border: 0; border-left: 2px solid var(--warn-border);
+  border-radius: 0; background: none;
+}
 .pf-collab.pf-collab .scope-nudge[data-done="true"] { opacity: .72; }
-.pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.pf-collab.pf-collab .scope-nudge-title { font-size: 12px; font-weight: 600; color: var(--warn-ink); }
-.pf-collab.pf-collab .scope-nudge-reason { font-size: 11px; color: var(--ink-sub); }
-.pf-collab.pf-collab .scope-nudge-files { display: flex; flex-wrap: wrap; gap: 4px; }
-.pf-collab.pf-collab .scope-nudge-files .record-ref { max-width: 34ch; color: #2F3B52; background: #fff; }
+/* 卡头：标题与理由之间原先只有一个空格，读起来像一句话。理由改成右侧弱标签，
+   前置「·」当分隔（::before，不动 DOM 文案），margin-left:auto 把它推到右边。 */
+.pf-collab.pf-collab .scope-nudge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; row-gap: 2px; }
+/* 标题不再上色：位置（左沿竖条）已经说明这是警示，字再染一遍只是多一种视觉重量。
+   字重 500 与正文的 400 拉开一档就够，600 + 彩色是模板里的警告卡。 */
+.pf-collab.pf-collab .scope-nudge-title { flex: none; font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--ink); }
+.pf-collab.pf-collab .scope-nudge-reason { margin-left: auto; font-size: 11px; line-height: 1.4; color: var(--ink-sub); white-space: nowrap; }
+.pf-collab.pf-collab .scope-nudge-reason::before { content: "\00b7"; margin-right: 5px; color: var(--ink-sub); }
+/* 文件名：不再是一排药丸（灰底 + 描边 + 圆角），改成一行等宽路径，逗号分隔。
+   五个文件就是五颗灰底块的观感比"五个文件名"重得多，而正文里同样的路径已经出现过一遍。
+   min-width:0 + 可换行是为了不再顶出右边界被硬切（原先 max-width:34ch 比卡内宽还大）。 */
+.pf-collab.pf-collab .scope-nudge-files {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0;
+  font: 10.5px/1.6 "JetBrains Mono", monospace; color: var(--ink-sub);
+}
+.pf-collab.pf-collab .scope-nudge-files .record-ref {
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink-sub);
+}
+.pf-collab.pf-collab .scope-nudge-files .record-ref + .record-ref::before {
+  content: "·"; margin-right: 6px; color: var(--ink-faint);
+}
 .pf-collab.pf-collab .scope-nudge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pf-collab.pf-collab .scope-nudge-go { border-color: var(--warn-bg); background: #fff; color: var(--warn-ink); }
-.pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: #FBF4E4; border-color: #E4C98D; }
-.pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .6; cursor: default; }
-.pf-collab.pf-collab .scope-nudge-hint { font-size: 11px; color: var(--ink-sub); }
+/* 主按钮：整张卡唯一一处实心 —— 用 --accent，不用琥珀。动作的醒目度归按钮，
+   警示的语义归左边沿竖条，两者各管一件事；原先按钮也是琥珀底琥珀字，于是整个卡片
+   没有主次，两个按钮一样重。 */
+.pf-collab.pf-collab .scope-nudge-go {
+  height: 26px; padding: 0 10px; border-radius: var(--r-sm);
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+}
+.pf-collab.pf-collab .scope-nudge-go:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, #000); border-color: color-mix(in srgb, var(--accent) 86%, #000); }
+.pf-collab.pf-collab .scope-nudge-go:disabled { opacity: .55; cursor: default; }
+/* 提示句：它是纯文本，不是按钮。原先它与 .msg-badge 按钮同排、同尺寸量级，看着像
+   一个点不动的按钮。这里显式抹掉底色/边框，字号压到 11px，并强制独占一行
+   （order 推到按钮下方 + flex-basis 100%），不动 DOM。 */
+.pf-collab.pf-collab .scope-nudge-hint {
+  order: 9; flex: 1 0 100%; background: none; border: 0; border-radius: 0; padding: 0;
+  font-size: 11px; line-height: 1.5; color: var(--ink-sub);
+}
 /* 派活回执：一行状态。它是「同一件事又说了一遍」的那一遍，视觉上必须最轻——
    否则折叠了正文却把行做得和正文一样重，等于白折。 */
 .pf-collab.pf-collab .receipt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 6px; }
@@ -241,9 +299,52 @@
 .pf-collab.pf-collab .receipt-more { padding: 0 5px; font-size: 11px; line-height: 1.5; border-color: transparent; color: var(--ink-mono); }
 .pf-collab.pf-collab .receipt-more:hover { border-color: #d0d0d0; }
 .pf-collab.pf-collab .receipt-body { flex: 1 0 100%; margin-top: 4px; padding-left: 14px; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
-/* 次按钮：只把草稿填进输入框，不发。视觉上必须比主按钮轻，否则人会连点两个。 */
-.pf-collab.pf-collab .scope-nudge-edit { border-color: #d0d0d0; background: transparent; color: var(--ink-sub); }
-.pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: #fff; border-color: #999; color: #333; }
+/* 回合段：同一 Agent 在 180s 窗内的一串过程行（lib/collab/agent-turns.ts）。
+   段头一行说「干了几件、多久」，点开才是明细。既然段头已经把「过程」收成一行，
+   块本身必须比正文轻一档（--sunken 底 + 1px --border），否则一行套一个框，
+   框比内容还重，扫读时反而比不段更吵。上下 4px：段与段、段与结论之间留一点缝。 */
+.pf-collab.pf-collab .agent-turn {
+  margin: 4px 0; padding: 2px 4px; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--sunken);
+}
+/* 段头是 button 本身：自带按钮壳子的底色/边框要抹掉，不然框里套框。
+   宽度铺满整个段，点击热区跟着段走，不是只点得到那串字。 */
+.pf-collab.pf-collab .agent-turn-head {
+  display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0;
+  padding: 1px 2px; border: 0; background: none; text-align: left; cursor: pointer;
+  font-size: 12px; line-height: 1.5; color: var(--ink-sub);
+  /* 数字（×3 / 1.4）宽度不一致时，几段行齐下来会左右抖。 */
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .agent-turn-head:hover { color: var(--ink-2); }
+/* 键盘可达：role 是原生 button，浏览器已能 Tab 到，但默认焦点环常被 reset 掉，这里显式补回。 */
+.pf-collab.pf-collab .agent-turn-head:focus-visible {
+  outline: 2px solid var(--st-work); outline-offset: 1px; border-radius: var(--r-sm);
+}
+/* 段头左侧那一点：成功时是中性色，失败时换成拦下的红（与 data-fail 同步）。 */
+.pf-collab.pf-collab .agent-turn-dot {
+  flex: 0 0 auto; width: 5px; height: 5px; border-radius: 999px;
+  background: var(--rail);
+}
+.pf-collab.pf-collab .agent-turn-dot[data-fail="true"] { background: var(--st-block); }
+.pf-collab.pf-collab .agent-turn-glyph { margin-left: auto; flex: 0 0 auto; color: var(--ink-sub); font-size: 10px; }
+/* 有失败的段：左 2px 竖条 + 头部字色提到 --ink。失败段默认就是展开的
+   （turnExpandedByDefault），竖条只是让它在一屏折叠行里也能一眼认出来。 */
+.pf-collab.pf-collab .agent-turn[data-fail="true"] {
+  border-left: 2px solid var(--st-block);
+}
+.pf-collab.pf-collab .agent-turn[data-fail="true"] .agent-turn-head { color: var(--ink); }
+/* 段体：左内缩 14px 与头像列右侧的正文列对齐（与 .receipt-body 同一个值）。 */
+.pf-collab.pf-collab .agent-turn-body { margin-top: 2px; padding-left: 14px; min-width: 0; }
+/* 次按钮：只把草稿填进输入框，不发。退成一行文字 + 下划线 —— 两颗同尺寸描边按钮并排，
+   人得读完文案才知道哪颗有副作用；一颗实心一颗文字，形状上就说清了。 */
+.pf-collab.pf-collab .scope-nudge-edit {
+  height: auto; padding: 0; border: 0; border-radius: 0; background: none;
+  font-size: 11.5px; line-height: 1.6; color: var(--ink-sub);
+  text-decoration: underline; text-decoration-color: var(--rule-2); text-underline-offset: 3px;
+}
+.pf-collab.pf-collab .scope-nudge-edit:hover:not(:disabled) { background: none; color: var(--ink); text-decoration-color: var(--ink-sub); }
 /* 折叠处的渐隐：硬切一刀会让人以为内容就断在这。 */
 .pf-collab.pf-collab [data-clipped="true"] .markdown-body { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 /* 过滤器上的计数徽标：与终端块的 .term-exit 同一套字与底色，不引入新色。 */
@@ -258,13 +359,12 @@
 .pf-collab.pf-collab .note .markdown-body ul, .pf-collab.pf-collab .note .markdown-body ol, .pf-collab.pf-collab .msg-text .markdown-body ul, .pf-collab.pf-collab .msg-text .markdown-body ol { margin: 5px 0; padding-left: 18px; }
 .pf-collab.pf-collab .note .markdown-body > :first-child, .pf-collab.pf-collab .msg-text .markdown-body > :first-child { margin-top: 0; }
 /* recruit decision card */
-.pf-collab.pf-collab .rcruit { border: 1px solid var(--accent-line); }
 .pf-collab.pf-collab .board-body { overflow-x: hidden; }
 /* 边标签平时让位给卡片；只有卡住的那条支线自己冒出来，标橙 —— 一眼看见谁被挡住。 */
 .pf-collab.pf-collab .kids .slot[data-state="blocked"] .tap-label { display: block; opacity: 1; color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border); }
 .pf-collab.pf-collab .slot[data-state="blocked"] .tick { border-color: #E5A96B; }
 /* node card */
-.pf-collab.pf-collab .node { max-width: 100%; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; overflow: hidden; gap: 1px 9px; padding: calc(var(--d) * 5px) calc(var(--d) * 8px); }
+.pf-collab.pf-collab .node { max-width: 100%; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; overflow: hidden; }
 .pf-collab.pf-collab .node-av { min-width: 0; max-width: 100%; }
 .pf-collab.pf-collab .node-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-collab.pf-collab .node-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -284,29 +384,23 @@
    Gate 贴住面板底部：它永远是「现在能不能收工」的判定，不该随列表长度跑到看不见的
    地方去，也不该在内容少的时候飘在中间、底下空出一片。 */
 /*
- * Gate 贴住面板底部，但**不能压住节点卡里的立绘**。
+ * 不再吸底：sticky + bottom:0 会把「泳道终点」压到最后一个节点上面 ——
+ * 截图里 QA 卡片被盖掉下半截、左边导轨断了一截，就是它。Gate 是列表里的
+ * 一员（还有个 order:1 兜底），排在最后一个节点之后即可，不需要浮层。
  *
- * 原来给的是 position: sticky + z-index: 1 且没有背景色：立绘（.node-av 是
- * position: relative，同样在 z-index: auto 层）与 Gate 抢同一层，滚动时立绘会
- * 透出来盖在 Gate 上，看起来像「Gate 被头像刺穿」。
- *
- * 两处修正：
- *   1. z-index 提到 2（仍在抽屉的 5/6 之下），让 Gate 稳定在节点卡之上；
- *   2. 自己带不透明底色 —— sticky 元素没有背景，滚动经过的内容会从它底下透出来，
- *      这跟层级无关，是 sticky 的固有行为。
+ * 顺带撤掉的三条都是为 sticky 服务的：z-index:2 是抢层，background: var(--canvas)
+ * 是给吸底浮层遮挡滚动内容，padding 是渐隐留白。回到文档流后它们只会把 Gate
+ * 画成一个带底色的小方块，与 design 稿的 .gate-slot（position: relative）不符。
  */
 .pf-collab.pf-collab .gate-slot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  background: var(--canvas);
-  /* 上下各留一点渐隐，滚动经过的内容不会硬切在卡片边缘。 */
-  padding: 6px 0 2px;
-  margin-top: 14px;
+  position: static;
+  z-index: auto;
+  background: transparent;
+  padding: 0;
+  margin-top: 18px;
 }
 /* A solid fill reads as "checked", which contradicts the 0/4 count. Active is a
    ring: same size, no fill, so done and in-progress never look alike. */
-.pf-collab.pf-collab .dir-glyph[data-state="now"] { box-shadow: inset 0 0 0 2px var(--surface); }
 .dr-task { display: flex; align-items: center; gap: 7px; padding: 3px 0; border-bottom: 1px solid var(--border); }
 /* ---------- perf：面板重挂载的离屏开销 ----------
    * 设计稿原文之外唯一新增的一条：长消息流里离屏的 .msg 跳过布局与绘制。
@@ -518,7 +612,20 @@
   white-space: normal; word-break: break-word;
 }
 .pf-collab.pf-collab .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-collab.pf-collab .attach-remove { border: 0; background: none; cursor: pointer; color: var(--ink-sub); font-size: 11px; line-height: 1; }
+/*
+ * 触控与键盘目标的尺寸底线：可点元素至少 24×24（WCAG 2.2 AA「Target Size (Minimum)」），
+ * 触屏 / 高 DPI 下要 32 以上才点得中。这里原来是一个 11px 的 ✕ 字，实际可点区
+ * 只有 11×11 —— 贴了 2 张图后想删掉其中一张，十次有三次点到旁边的图。
+ * 用 min-width/height + inline-flex 居中，而不是 padding：padding 会把 ✕ 推到
+ * 芯片边缘外，视觉上「删除」离图片更远、更难对应。
+ */
+.pf-collab.pf-collab .attach-remove {
+  border: 0; background: none; cursor: pointer; color: var(--ink-sub);
+  font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; min-height: 24px; padding: 0; border-radius: 4px;
+}
+.pf-collab.pf-collab .attach-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pf-collab.pf-collab .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-collab.pf-collab .attachments img { max-width: 180px; max-height: 120px; border-radius: 4px; border: 1px solid var(--line); display: block; }
 /* 缩略图是按钮不是链接：点开走 ImageLightbox，别再整页跳到 /api/files。 */
@@ -537,8 +644,6 @@
    文字永远按同一个宽度断行（「文字不随画面改变而换行」就是这个）。现在正文宽度
    跟着栏走，窗口/面板一变立刻重排。 */
 .pf-collab.pf-collab .msg-text {
-  font-size: 13px;
-  line-height: 1.6;
   letter-spacing: .01em;
   overflow-wrap: anywhere;
   word-break: normal;
@@ -572,7 +677,6 @@
 /* 列表与标题：留白大于行距，层级才看得出。 */
 .pf-collab.pf-collab .msg-text ul,
 .pf-collab.pf-collab .msg-text ol { margin: 8px 0; padding-left: 20px; }
-.pf-collab.pf-collab .msg-text li + li { margin-top: 4px; }
 
 /* ── 附件缩略图 / 大图预览 ─────────────────────────────────────────────────────
    原来只给一行「▣ 文件名」，人贴完图看不见图、也分不清贴的是哪张。
@@ -623,18 +727,17 @@
    的密度调的，中文在那个尺寸下笔画糊成一团。纯 ASCII 的数据（计数、时长、路径、
    快捷键）保持 9–10px —— 它们的字面窄，放大反而变吵。
    ③ 顶栏的 .run-state 已换成语义不重复的 .run-count（在跑 / 总席位）。 */
-
-.pf-collab.pf-collab .split { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); }
 @media (max-width: 1180px) {
   .pf-collab.pf-collab .split { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); }
 }
 
 /* 顶栏席位计数：跟着 .demo-badge 那簇贴在右边。
-   margin-left:auto 原来挂在被删掉的 .run-state 身上（design.css 第 56 行），那是顶栏
-   唯一的 auto —— 少了它整簇（计数 / 面板徽标 / 头像堆叠）会紧贴在按钮后面悬在栏中间，
-   右边空出半条。所以这条 auto 必须跟着语义一起搬到新元素上。 */
+   把整簇（计数 / 面板徽标 / 头像堆叠）推到栏尾的 auto 挂在 .demo-badge 上
+   （app/collab-v2.css 的「顶栏右簇」块），**不要**再挂在这里。
+   原来这条挂在 .run-count 上，而 .run-count 在 DOM 里排在「能力」按钮之前，于是
+   auto 把空白劈成两半：左侧簇悬在栏中间，右边空出约 300px。同一排里只留一个 auto。 */
 .pf-collab.pf-collab .run-count {
-  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 5px;
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-mut);
   letter-spacing: .02em; white-space: nowrap;
 }
@@ -642,14 +745,6 @@
 .pf-collab.pf-collab .run-count i[data-live="true"] { background: var(--ok-ink); box-shadow: 0 0 0 3px rgba(21,128,61,.12); }
 
 /* ② 字号底线 —— 只抬「中文标签」，数据类一律不在此列。 */
-.pf-collab.pf-collab .board-meta,
-.pf-collab.pf-collab .stream-meta,
-.pf-collab.pf-collab .composer-hint,
-.pf-collab.pf-collab .crumb,
-.pf-collab.pf-collab .legend-item,
-.pf-collab.pf-collab .rc-chip,
-.pf-collab.pf-collab .rc-id,
-.pf-collab.pf-collab .demo-badge { font-size: 11px; line-height: 1.35; }
 .pf-collab.pf-collab .tool-name,
 .pf-collab.pf-collab .tool-args,
 .pf-collab.pf-collab .code-file,
@@ -667,15 +762,18 @@
    协作页一直是全白。这一层把同一组变量按 Frost Night 的色相重挂一遍。
 
    值取自 app/globals.css 的夜晚令牌：底色 #14161a 起、表面逐级抬到 #272c34，
-   主色换成更亮的 #6ea0ff（深底上的 #4F46E5 看不清），语义色保持色相只提亮。 */
+   主色按**同一色相**（约 210°、低饱和）提亮到 #93A9C4 —— 浅色层的石蓝灰 #40566E
+   在深底上看不清，但也不要回到原来那颗发光的 #6ea0ff：它一上屏就把整页拽回
+   「能紫 / 宝石蓝」的 AI 生成调子。accent-soft / accent-line 跟进同色相（#232C36 / #33404D），
+   语义色保持色相只提亮。 */
 :root[data-theme="dark"] .pf-collab.pf-collab {
   --bg: #14161a; --surface: #191c21; --sunken: #22262d; --canvas: #171a20;
   --ink: #d7dbe2; --ink-2: #c2c8d2; --ink-mut: #98a1ad; --ink-sub: #98a1ad;
   --border: #2b3038; --border-2: #333941; --rail: #3a414b;
-  --accent: var(--ocd-tweak-accent-color, #6ea0ff); --accent-soft: #1e2f4d;
+  --accent: var(--ocd-tweak-accent-color, #93A9C4); --accent-soft: #232C36;
   --paper: #1b1f25; --paper-2: #191c21; --sunken-2: #20242b;
   --ink-faint: #6d7683; --ink-mono: #6d7683; --ink-dim: #5a626d;
-  --rule-2: #3a414b; --line-soft: #262a31; --accent-line: #2c3f63; --accent-focus: #3a5480;
+  --rule-2: #3a414b; --line-soft: #262a31; --accent-line: #33404D; --accent-focus: #5A7086;
   --ok-ink: #5ec27d; --ok-ink-deep: #7dd39a; --ok-bg: #1c3328; --ok-line: #2c4b3a;
   --warn-ink: #d9b072; --warn-bg: #332b1c; --warn-border: #4a3d26; --warn-line: #3d3222;
   --amber-ink: #d9a86a;
@@ -697,7 +795,7 @@
 :root[data-theme="dark"] .pf-collab.pf-collab .recruit-bar,
 :root[data-theme="dark"] .pf-collab.pf-collab .drawer,
 :root[data-theme="dark"] .pf-collab.pf-collab .rcruit,
-:root[data-theme="dark"] .pf-collab.pf-collab .seg button[aria-pressed="true"] { background: var(--surface); border-color: var(--border); }
+:root[data-theme="dark"] .pf-collab.pf-collab .seg button[aria-pressed="true"] { border-color: var(--border); }
 :root[data-theme="dark"] .pf-collab.pf-collab .board { background: var(--canvas); }
 :root[data-theme="dark"] .pf-collab.pf-collab .code,
 :root[data-theme="dark"] .pf-collab.pf-collab .term { background: var(--paper); border-color: var(--border); }
@@ -740,7 +838,23 @@
 .pf-collab.pf-collab .triage-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pf-collab.pf-collab .triage-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn-ink); }
 .pf-collab.pf-collab .triage-row[data-kind="question"] .triage-dot { background: var(--accent); }
+/* data-tone 覆盖 data-kind 的红点：派发中是琥珀，不是红的（红=出事，会误导人去按停止）。 */
 .pf-collab.pf-collab .triage-row[data-kind="notice"] .triage-dot { background: var(--danger-ink); }
+/* 派发中的那一行：点做呼吸，行本身不闪。
+   信息量只有「还活着」，整行闪会抢读，也与 activity-bar 的心跳打架。
+   只用 opacity/transform，不动布局属性；reduced-motion 与 data-motion=off 一律停。 */
+.pf-collab.pf-collab .triage-row[data-kind="notice"][data-tone="busy"] .triage-dot {
+  background: var(--warn-ink);
+  animation: pf-notice-breathe 1.4s ease-in-out infinite;
+}
+@keyframes pf-notice-breathe {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.pf-collab.pf-collab .app[data-motion="off"] .triage-row[data-tone="busy"] .triage-dot { animation: none; opacity: .8; }
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .triage-row[data-tone="busy"] .triage-dot { animation: none; opacity: .8; }
+}
 .pf-collab.pf-collab .triage-label { font-size: 11px; line-height: 1.4; color: var(--ink); white-space: nowrap; }
 .pf-collab.pf-collab .triage-count {
   font: 10px/1 "JetBrains Mono", monospace; color: var(--ink-2);
@@ -783,105 +897,146 @@
   font-size: 11px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
 }
 
-/* ── 在跑提示条（ActivityBar）美化 ────────────────────────────────────────────
-   原来是「一排等宽字挤在灰条里」：谁在跑看不出来（只有虚线下划线），
-   时长和正文同色、眼睛找不到，多个席位时任务文本互相挤压。
-   改法都落在不改变信息量的地方：
-   · 每个人的名字前加一个状态点，跑=绿、卡=橙；名字从虚线下划线改成实心底色药丸，
-     点击区域更大，也跟右栏节点卡片的语言一致；
-   · 任务文本降一级色、限一行、加 hover 全量 title，不再占用主线注意力；
-   · 时长与大数字用等宽 tabular-nums 靠右，卡住时整条变色并给左侧 2px 警示条；
-   · 停止按钮独立成描边按钮，hover 才上色 —— 常驻但不抢眼。 */
-.pf-collab.pf-collab .activity-bar {
-  gap: 9px; padding: 7px 12px;
-  background: linear-gradient(180deg, #F8F9FC 0%, #F4F6FA 100%);
-  border-top: 1px solid var(--border);
-  font-size: 11px; line-height: 1.5; color: var(--ink-2);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+/* ── 在跑提示条（ActivityBar）：一句话，不是一排小部件 ──────────────────────
+   上一版把四个词各装进一个盒子（名字药丸 / 阶段药丸 / 时长灰底 / 停止描边按钮），
+   再把绿色、蓝色、灰色、深色四种语义色同时压进八个字里 —— 读起来像仪表盘。
+   这一版只留「一句状态」：
+   ● 1 个在跑   clock-unify · 工具 bash · 38s                    停止
+   · 整条去掉灰底，只留顶部 1px 分隔线；高度收到 32px，字面统一 11px 一条基线；
+   · 名字只留状态点 + 文字（hover 下划线），不再有底色与描边；
+   · 「工具 bash」是词级标签，纯文本 --ink-2，用「·」分隔，不再用 accent 蓝勾边；
+   · 时长纯文本 + tabular-nums，数字对齐；卡住只换字色，不加框；
+   · 停止降为文字按钮（--ink-sub），hover 才上 danger 与下划线，靠 margin-left:auto 推右。
+   信息量不变：谁、什么阶段、在干什么、多久、能不能停，五件事都还在。 */
+/* 整条：透明底 + 顶部一条线。提权三级是必须的 —— collab-v2.css 在本文件之后加载，
+   同权重（.pf-collab.pf-collab）会被它的 --sunken 灰底覆盖回去。 */
+.pf-collab.pf-collab.pf-collab .activity-bar {
+  align-items: center; gap: 8px;
+  min-height: 32px; max-height: 36px; padding: 4px 10px;
+  background: transparent; border-top: 1px solid var(--line-soft);
+  box-shadow: none; font-size: 11px; line-height: 1.5; color: var(--ink-2);
 }
-/* 卡住不再整条铺橙底：那是"警告面板"的语气，而这里只是"这一轮慢了点"。
-   改成中性底 + 左侧一条窄的警示竖线 + 橙色只在文字与状态点上出现。 */
+/* 卡住：不再铺中性底（那还是「一块面板」），只留左侧 2px 警示竖线 + 橙色字。 */
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] {
-  background: var(--sunken-2);
+  background: transparent;
   border-left: 2px solid var(--warn-ink);
   color: var(--ink-2);
 }
-.pf-collab.pf-collab .activity-dot {
-  width: 7px; height: 7px; flex: none;
-  box-shadow: 0 0 0 3px rgba(21,128,61,.14);
+.pf-collab.pf-collab .activity-dot { flex: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok-ink) 14%, transparent);
 }
 .pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-dot {
-  box-shadow: 0 0 0 3px rgba(217,176,114,.22);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn-ink) 18%, transparent);
 }
-.pf-collab.pf-collab .activity-count {
-  font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap;
+/* 人数：整条的主句。与正文同色阶（--ink-2），靠 600 字重而不是颜色抬起来。
+   i18n 给的是一整串「N 个在跑」，没法只给数字加粗；留 600 保持它是一句主句。 */
+.pf-collab.pf-collab.pf-collab .activity-count {
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .pf-collab.pf-collab .activity-list { gap: 12px; }
-.pf-collab.pf-collab .activity-agent { gap: 5px; }
+/* 席位之间只留这一条竖线：药丸没了，它旁边不会再有第二条。
+   gap 收到了 5px（design 4 / v2 6）：三个词现在是一句话，既不能挤成一团，也不能像三个控件。 */
+.pf-collab.pf-collab.pf-collab .activity-agent { gap: 5px; }
 .pf-collab.pf-collab .activity-agent + .activity-agent {
   padding-left: 12px; border-left: 1px solid var(--line-soft);
 }
-.pf-collab.pf-collab .activity-name {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-size: 11px; font-weight: 600; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 5px; padding: 1px 6px; text-decoration: none;
-  transition: background-color .12s ease, border-color .12s ease;
+/* 名字：状态点 + 文字。没有底色、没有描边、没有内边距 ——
+   点击区域靠 gap 与行高撑，视觉上就是一个词。 */
+.pf-collab.pf-collab.pf-collab .activity-name {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  background: transparent; border: 0; border-radius: 0; padding: 0;
+  font-size: 11px; font-weight: 600; line-height: inherit;
+  color: var(--ink); text-decoration: none; cursor: pointer;
+  transition: color .12s ease;
 }
 .pf-collab.pf-collab .activity-name::before {
   content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ok-ink); flex: none;
 }
 .pf-collab.pf-collab .activity-agent[data-stalled="true"] .activity-name::before { background: var(--warn-ink); }
-.pf-collab.pf-collab .activity-name:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+/* 悬停只给一条淡淡的实线下划线（accent-line 是线色不是填充色，不构成第二层底）。 */
+.pf-collab.pf-collab.pf-collab .activity-name:hover {
+  background: transparent; color: var(--ink);
+  text-decoration: underline; text-decoration-color: var(--accent-line);
+  text-decoration-thickness: 1px; text-underline-offset: 2px;
+}
 .pf-collab.pf-collab .activity-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pf-collab.pf-collab .activity-task {
-  color: var(--ink-mut); font-size: 11px;
-  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* 阶段徽标（「工具」「在等」）在这一行里降为词级标签：没有边框、没有底色、没有蓝，
+   前面一个「·」跟名字接成一句话。内部的阶段点已由这枚标签文字本身表达，去掉，
+   否则「clock-unify ● · ● 工具」会在一行里出现两颗点。着色只在卡住时用（.activity-flag）。
+   选择器三级 = 与设计稿里 .activity-stage[data-stage="..."] 同权重后再靠文件顺序胜出。 */
+.pf-collab.pf-collab.pf-collab .activity-stage {
+  gap: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; font-weight: 400; line-height: inherit; letter-spacing: 0;
+  color: var(--ink-2);
 }
-.pf-collab.pf-collab .activity-flag {
-  font-size: 10px; padding: 1px 5px; border-radius: 4px;
-  color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-border);
+.pf-collab.pf-collab.pf-collab .activity-stage::before {
+  content: "·"; margin-right: 6px; color: var(--ink-faint);
 }
-.pf-collab.pf-collab .activity-elapsed {
+.pf-collab.pf-collab.pf-collab .activity-stage i { display: none; }
+/* 工具名 / 任务文本：与阶段标签同一档（11px / --ink-2），它们合起来读作「工具 bash」。 */
+.pf-collab.pf-collab.pf-collab .activity-task {
+  font-size: 11px; line-height: inherit; color: var(--ink-2);
+}
+/* 卡住的秒数：只在此时出现，纯文字 + 橙色，不再自带一个描边小框。 */
+.pf-collab.pf-collab.pf-collab .activity-flag {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; line-height: inherit; color: var(--warn-ink);
+}
+/* 进度卡（.activity-progress，另一块）里的时长维持上一版：那里是卡片内部的一行元信息，
+   不是这条状态句的尾巴 —— 这一条只是为了不让本段把别的组件带下水。 */
+.pf-collab.pf-collab .activity-progress .activity-elapsed {
   font-size: 10.5px; color: var(--ink-mut);
   padding: 1px 6px; border-radius: 5px; background: var(--sunken);
   font-variant-numeric: tabular-nums;
 }
-.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
-  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+/* 时长：纯文本 + tabular-nums，靠一个小小的「·」与前文分开，不再占一块灰底。
+   限定在 .activity-bar 里：.activity-elapsed 这个类在进度卡里还有一个实例。 */
+.pf-collab.pf-collab.pf-collab .activity-bar .activity-elapsed {
+  margin-left: 6px; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11px; line-height: inherit; color: var(--ink-mut);
+  font-variant-numeric: tabular-nums;
 }
-/* 停止：常驻但低对比，hover 才升起来。
-   ActivityBar 把停止从「整条一个 .seg-xs」改成「每位一个 .activity-stop」之后，
-   这里必须跟着换选择器：还是 .seg-xs button 的话按钮会落回浏览器默认外观
-   （灰底 3D 边框），一行里最刺眼的反而是最不该吸引注意的那个。 */
+.pf-collab.pf-collab.pf-collab .activity-bar .activity-elapsed::before {
+  content: "·"; margin-right: 6px; color: var(--ink-faint);
+}
+/* 卡住时时长是唯一的橙色文字（不加框、不加底），一眼就落在数字上。 */
+.pf-collab.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-elapsed {
+  color: var(--warn-ink); background: transparent;
+}
+/* 停止：文字按钮。常驻但不描边 —— 一行里最不该抢眼的那个就用最轻的形态，
+   hover 才上 danger 色与下划线；margin-left:auto 把它推到行尾，与信息分开。 */
 .pf-collab.pf-collab .activity-stop {
-  flex: none; font: inherit; font-size: 11px; line-height: 1.5;
-  padding: 1px 7px; border-radius: 5px; cursor: pointer;
-  color: var(--ink-2); background: var(--surface); border: 1px solid var(--border);
-  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+  flex: none; margin-left: auto; font: inherit; font-size: 11px; line-height: 1.5;
+  padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer;
+  color: var(--ink-sub); text-decoration: none;
+  transition: color .12s ease;
 }
 .pf-collab.pf-collab .activity-stop:hover:not(:disabled) {
-  color: var(--danger-ink); border-color: var(--danger-bg); background: var(--danger-bg);
+  color: var(--danger-ink); background: transparent;
+  text-decoration: underline; text-decoration-color: var(--danger-ink);
+  text-decoration-thickness: 1px; text-underline-offset: 2px;
 }
 .pf-collab.pf-collab .activity-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 停止中：保持宽度不变（文案换成「停止中…」），但要明显不可再点。 */
 .pf-collab.pf-collab .activity-stop:disabled { cursor: default; opacity: .55; }
 
-/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。 */
-.pf-collab.pf-collab .activity-more {
-  flex: none; font-size: 10.5px; color: var(--ink-mut); white-space: nowrap;
-  padding: 1px 6px; border-radius: 5px; background: var(--sunken);
+/* 「另有 N 个」：折叠不是隐藏，所以它得和时长同档、明确是计数而不是一个能点的席位。
+   与时长同样去掉灰底：这一行里任何底色都会重新变成「小部件」。 */
+.pf-collab.pf-collab.pf-collab .activity-more {
+  flex: none; font-size: 11px; color: var(--ink-mut); white-space: nowrap;
+  padding: 0; border: 0; border-radius: 0; background: transparent;
   font-variant-numeric: tabular-nums;
 }
-.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
-  color: var(--warn-ink); background: var(--surface); border: 1px solid var(--warn-border);
+.pf-collab.pf-collab.pf-collab .activity-bar[data-stalled="true"] .activity-more {
+  color: var(--warn-ink); background: transparent;
 }
-/* 暗色：渐变底与白内阴影在深底上会发脏，换成纯色 + 深内阴影。 */
+/* 暗色：这条现在没有底色，也就没有「深底上发脏」的问题，只需把顶部分隔线与
+   人数的色阶压回同一套令牌（第 794 行那条写死的深色底必须在这里被压掉）。 */
 :root[data-theme="dark"] .pf-collab.pf-collab .activity-bar {
-  background: #1c2027; box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+  background: transparent; box-shadow: none; border-top-color: var(--line-soft);
 }
-:root[data-theme="dark"] .pf-collab.pf-collab .activity-name { background: #22262d; border-color: #2b3038; }
-:root[data-theme="dark"] .pf-collab.pf-collab .activity-elapsed { background: #22262d; }
+:root[data-theme="dark"] .pf-collab.pf-collab .activity-count { color: var(--ink-2); }
 
 /* ── 记录里的附件缩略图 ──────────────────────────────────────────────────────
    贴进对话的图必须以缩略图出现在正文上方：只留一行文件名，回头翻记录根本
@@ -901,6 +1056,43 @@
   border-color: var(--accent); box-shadow: 0 2px 8px -4px rgba(16,24,40,.35);
 }
 .pf-collab.pf-collab .record-attach-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 缩略图右下角那条：「实际进 prompt」的尺寸与 token。
+   之前这里只有一个看起来很大的图，人无法判断它到底值多少上下文 —— 数字必须
+   贴在图上，而不是藏在 tooltip 里（人不会去 hover 每一个附件）。
+   12px/11px 是能读的下限：再小一排数字就成了噪点。 */
+.pf-collab.pf-collab .record-attach-thumb,
+.pf-collab.pf-collab .attachment-thumb { position: relative; }
+.pf-collab.pf-collab .attachment-meter {
+  position: absolute; right: 3px; bottom: 3px; left: 3px;
+  padding: 1px 3px; border-radius: 4px;
+  font-size: 10px; line-height: 1.35; font-variant-numeric: tabular-nums;
+  text-align: center; letter-spacing: .01em;
+  color: #f8fafc; background: rgba(16, 24, 40, .72);
+  pointer-events: none; text-shadow: 0 1px 0 rgba(0, 0, 0, .35);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/*
+ * 角标不能压在图上：88×64 缩略图里贴一条 10px 的「1,533 tokens · 1547×743」，
+ * 会盖住图的下 1/4，并且被 text-overflow 截成「1,533 tokens · 1547×7…」——
+ * 数字没读完，图也看不全。
+ *
+ * 解法是把缩略图换成一个「图 + 数字」的纵向容器：图片区固定 64px 高（与原来一致，
+ * 流的节奏不变），角标排在图片**下面**那一行（16px），按钮高度从 64 变成 80。
+ * 只加高、不改宽 —— 两个附件并排时的横向节奏保持原样。
+ */
+.pf-collab.pf-collab .record-attach-thumb:has(.attachment-meter),
+.pf-collab.pf-collab .attachment-thumb:has(.attachment-meter) {
+  height: auto; grid-template-rows: 64px auto; align-content: start;
+}
+.pf-collab.pf-collab .record-attach-thumb:has(.attachment-meter) img,
+.pf-collab.pf-collab .attachment-thumb:has(.attachment-meter) img { height: 64px; }
+.pf-collab.pf-collab .attachment-meter {
+  position: static; right: auto; bottom: auto; left: auto;
+  margin: 1px 2px 2px; padding: 0;
+  font-size: 9px; line-height: 1.5;
+  color: var(--ink-faint, #9CA3AF); background: none;
+  text-shadow: none;
+}
 /* 暗色：缩略图底是 --sunken(#22262d)，本来就比页面底亮一档，亮色的 hover 只加
    边框在深底上几乎看不出来。这里单独给一档更亮的 hover 底色，别沿用 .msg 的
    --sunken-2（那比 --sunken 更暗，会把缩略图按下去而不是点亮）。 */
@@ -921,16 +1113,12 @@
 /* 名字：从继承正文灰提到主墨色，并给足 22px 的可点高度（原样内联只有 11px 高）。 */
 .pf-collab.pf-collab .msg-name {
   display: inline-flex; align-items: center; min-height: 22px;
-  color: var(--ink);
   transition: color .12s ease;
 }
 /* 角色：再降一级，三级层级（名字 / 正文 / 角色）才拉得开。 */
-.pf-collab.pf-collab .msg-role { color: var(--ink-faint); }
 /* 正文：比名字淡、比元信息实 —— 中间那一级。 */
-.pf-collab.pf-collab .msg-text { color: var(--ink-2); }
 /* 悬停整条：底色点出"当前在读哪一条"，颜色过渡 160ms，鼠标扫过不闪。
    圆角沿用设计稿的 8px，不在这里重设（重设就是一次没人要的偏离）。 */
-.pf-collab.pf-collab .msg { transition: background-color .16s ease; }
 .pf-collab.pf-collab .msg:hover { background: var(--paper-2); }
 .pf-collab.pf-collab .msg:hover .msg-name { color: var(--ink); }
 /* 名字是按钮：指针压在名字上时得给强调色。这条与上面那条同为 5 类权重（.msg 只是
@@ -946,12 +1134,39 @@
 
 /* ── 工具行：失败与进行中要看得出来 ──────────────────────────────────────────
    原来成功/失败/进行中都是同一个灰字，一次 bash 失败和一次 bash 成功扫读没有区别。
-   只在左侧留一条 2px 语义竖线 + 对应的字形颜色，行高与字号不动（不制造跳动）。 */
-.pf-collab.pf-collab .tool[data-tone="fail"] { border-left: 2px solid var(--danger-ink); padding-left: 6px; }
+
+   第五轮改成「去掉容器，只留字色」：
+   · 左侧那条 2px 红竖线在 336px 窄栏里就是一个括号形状，人先看见框、才看见
+     「失败」两个字 —— 现在竖线归零，失败只由 .tool-name 的红字承担；
+   · 折叠失败行（.msg-tools-fail）还有 5% 红底 + 内阴影，等于再套一层警告框，一并去掉；
+   · 「N 条」原来是带底色的胶囊（design 给了 padding + 圆角 + 底色），现在拆成纯文本，
+     一句「1 失败 · 152.7s · 点开查看」靠一个极淡的 · 分组。 */
+.pf-collab.pf-collab .tool[data-tone="fail"] {
+  border-left: 0; padding-left: 0;
+  background: none; box-shadow: none;
+}
 .pf-collab.pf-collab .tool[data-tone="fail"] .tool-name { color: var(--danger-ink); }
 .pf-collab.pf-collab .tool[data-tone="fail"] .tool-glyph { color: var(--danger-ink); }
 .pf-collab.pf-collab .tool[data-tone="ok"] .tool-glyph { color: var(--ok-ink); }
 .pf-collab.pf-collab .tool[data-tone="running"] .tool-glyph { color: var(--accent); }
+/* 折叠失败行：只留字色，红底与内阴影归零。 */
+.pf-collab.pf-collab .tool.msg-tools-fail { background: none; box-shadow: none; }
+.pf-collab.pf-collab .tool.msg-tools-fail .tool-name { color: var(--danger-ink); }
+/* 「N 条」胶囊 → 纯文本（基类在 design 里带 padding + 圆角 + 底色，这里全归零）。 */
+.pf-collab.pf-collab .tool .tool-res {
+  margin-left: 0;
+  padding: 0; border: 0; border-radius: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .tool .tool-res[data-ok="false"] { color: var(--danger-ink); }
+/* 一行里的分组只用一个极淡的 ·（装饰，读屏读到空串）。 */
+.pf-collab.pf-collab .tool .tool-name ~ .tool-args::before,
+.pf-collab.pf-collab .tool .tool-name ~ .tool-res::before {
+  content: "· " / "";
+  color: var(--border-2);
+}
 /* 收起来的工具组在跑时，那个小三角也要动：不然"十分钟没出结果"和"跑完了"长得一样。 */
 .pf-collab.pf-collab .msg-tools-fold.is-running .msg-tools-glyph { animation: collab-pulse 1.4s ease-in-out infinite; }
 @keyframes collab-pulse {
@@ -1017,24 +1232,65 @@
   animation: pf-record-in 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
+/* 派活没落地（refs: dispatch:miss / dispatch:failed）：暖色底 + 前置字形两重区分。
+   底色沿用范围拦截那张卡（同一个「要你看一眼」的语气），字形是给色弱和黑白打印留的第二信号。 */
+.pf-collab.pf-collab .note[data-dispatch="miss"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.pf-collab.pf-collab .note[data-dispatch="miss"]::before {
+  content: "⚠ " / "";
+  flex: none;
+}
+/* flex 子项默认 min-width:auto，长单词/路径会把行撑破 —— 正文侧必须允许收缩。 */
+.pf-collab.pf-collab .note[data-dispatch="miss"] > .markdown-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 1a) 派活到达：新节点从左（主 Agent 那一侧）擦入 + 一次性描边光。
+      这是全流程最该有反馈的一帧 —— 之前新席位是凭空出现的，看不出「刚刚派了活」。
+      只在入场 1.5s 内播（data-fresh），落定后不会重播。 */
+@keyframes pf-recruit-arrive {
+  from { opacity: .35; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-recruit-sweep {
+  from { box-shadow: inset 2px 0 0 0 rgb(64 86 110 / .55), 0 0 0 0 rgb(64 86 110 / .16); }
+  to { box-shadow: inset 2px 0 0 0 rgb(64 86 110 / 0), 0 0 0 6px rgb(64 86 110 / 0); }
+}
+.pf-collab.pf-collab .node[data-fresh="true"] {
+  animation: pf-recruit-arrive 220ms cubic-bezier(0.22, 0.61, 0.36, 1), pf-recruit-sweep 700ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .node[data-fresh="true"] { animation: none; }
+}
+
+/* 1b) 落定：进行中气泡收起、正式条目入位的瞬间，正文闪一下浅蓝再淡出。
+      这一下是「这件事完成了」的落点 —— 只做内容替换会读成内容丢了。 */
+@keyframes pf-settle-flash {
+  0% { background: rgb(64 86 110 / 0.10); }
+  100% { background: transparent; }
+}
+.pf-collab.pf-collab .msg[data-fresh="true"] .msg-text {
+  animation: pf-settle-flash 420ms ease-out;
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .msg[data-fresh="true"] .msg-text { animation: none; }
+}
+
 /* 2) 交证徽标：从「未验」变「已验」时闪一下绿。
       颜色变化本身太静，人容易漏看；给一个一次性的高亮，不循环。 */
-@keyframes pf-evidence-pop {
-  0% {
-    transform: scale(0.94);
-    box-shadow: 0 0 0 0 rgb(6 118 71 / 0.45);
-  }
-  60% {
-    transform: scale(1.03);
-    box-shadow: 0 0 0 5px rgb(6 118 71 / 0);
-  }
-  100% {
-    transform: none;
-    box-shadow: 0 0 0 0 rgb(6 118 71 / 0);
-  }
-}
+
 /* ok / fail 的动画已迁到文件末尾「第三幕」：共用 pf-evidence-pop 会让失败也弹一下、
-   放大、发绿光，读起来像成功。这里只保留 keyframes 供旧调用点（若有）兜底。 */
+   放大、发绿光，读起来像成功。
+   上一行原来写着「只保留 keyframes 供旧调用点兜底」—— 事实是旧调用点已经全部搬走，
+   这组帧再没有任何 animation 引用，只剩 CSSOM 里多出来的一条记录。帧定义留着不跑，
+   比删掉更糟：视觉回归的「动画条数」度量会把死帧算进去，条数一变动就红在一个
+   数不出来源的数字上（55286aa 已经为同类死帧吃过一次）。真要加回来时重写一遍
+   只需 8 行，比留一份不知道谁在用的定义可靠。 */
 
 /* 3) 在跑的 agent 头像外圈呼吸：**已移除**。
    原来给 .msg-av-frame::after / .stack-av::after 画一圈 2px 的呼吸光环，
@@ -1091,6 +1347,15 @@
 @keyframes pf-node-orbit {
   to { --pf-orbit: 360deg; }
 }
+/*
+ * 呼吸灯改事件脉冲的预算：只有「最近 3 秒动过」的节点（data-animate）转轨道，
+ * 其余 working 节点只留一圈静态描边。原来所有在跑节点一起转，等于没有重点 ——
+ * 而且那圈动画只说明进程活着，不说明在干什么（阶段徽标补上了这件事）。
+ */
+.pf-collab.pf-collab .node[data-status="working"]:not([data-animate="true"])::after {
+  animation: none;
+}
+
 .pf-collab.pf-collab .node[data-status="working"]::after {
   content: "";
   position: absolute;
@@ -1101,11 +1366,11 @@
   background: conic-gradient(
     from var(--pf-orbit),
     transparent 0deg,
-    #4F46E5 40deg,
-    #06B6D4 90deg,
-    #22C55E 150deg,
-    #F59E0B 210deg,
-    #4F46E5 270deg,
+    var(--accent, #40566E) 40deg,
+    color-mix(in srgb, var(--accent, #40566E) 35%, transparent) 90deg,
+    var(--accent, #40566E) 150deg,
+    color-mix(in srgb, var(--accent, #40566E) 35%, transparent) 210deg,
+    var(--accent, #40566E) 270deg,
     transparent 320deg
   );
   /* 两段遮罩做异或：只留最外 1px 的环，卡片内部完全不吃这层渐变。 */
@@ -1119,7 +1384,7 @@
 /* 忙时退让：只剩一圈固定的品牌色，不再转。 */
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(#4F46E5, #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .55;
 }
 /* 选中态优先：选中环已经说明"在看这一张"，再叠一圈流光会打架。 */
@@ -1128,13 +1393,13 @@
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .node[data-status="working"]::after {
     animation: none;
-    background: linear-gradient(#4F46E5, #06B6D4);
+    background: var(--accent, #40566E);
     opacity: .55;
   }
 }
 .pf-collab.pf-collab .app[data-motion="off"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(#4F46E5, #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .55;
 }
 
@@ -1143,19 +1408,12 @@
       三条约束：
         · 只动 transform/opacity，一次性 —— 不挂常驻合成层，也不循环；
         · 颜色按方向分：down 用 ok 绿、up 用 info 蓝，与 gate 的语义色同一套；
-        · prefers-reduced-motion / data-motion="off" 时不跑位移动画，只让 tick 亮一下。 */
-@keyframes pf-flow-down {
-  0% { transform: translateX(-32px) scale(0.6); opacity: 0; }
-  18% { opacity: 1; }
-  82% { opacity: 1; }
-  100% { transform: translateX(-6px) scale(1); opacity: 0; }
-}
-@keyframes pf-flow-up {
-  0% { transform: translateX(-6px) scale(0.6); opacity: 0; }
-  18% { opacity: 1; }
-  82% { opacity: 1; }
-  100% { transform: translateX(-32px) scale(1); opacity: 0; }
-}
+        · prefers-reduced-motion / data-motion="off" 时不跑位移动画，只让 tick 亮一下。
+
+   v1 的 pf-flow-down / pf-flow-up 已删除：v2（下面的 pf-flow-down-v2 /
+   pf-flow-up-v2）用同权选择器把同一条 animation 又声明了一遍，后写的赢，
+   v1 的两组帧因此永远不会被播放 —— 留在 CSSOM 里只是把「动画条数」撑大，
+   视觉回归的 keyframes 度量拿它当基线，一有正常改动就先红在数字上。 */
 /* 点画在 tick 上（连接线终点那个小圆）：它是唯一同时属于"这条线"和"这个节点"的元素。 */
 .pf-collab.pf-collab .tick::after {
   content: "";
@@ -1444,7 +1702,8 @@
    这里只用它「一束光沿边游走」的形状思路，不引依赖、不用它的组件：
      · 一束 90° 的窄光 + 一束 34° 的宽光，角速度不同（3.6s / 5.2s）——
        快慢差让两束光的相对位置一直在变，静止帧里也有方向感；
-     · 色只用品牌两色（靛 → 青），不再七色轮转：多席位同时跑时不会花；
+     · 色只用主色一个色相（同色、靠透明度分两层），不再七色轮转、也不再走
+       「靛 → 青」—— 那对撞色是最典型的 AI 产品配色，两张卡并排就像模板；
      · 角速度、色带全部走 @property，只动合成器可插值的角度，不回主线程。
    三种状态的差异靠**运动方式**，不靠颜色：working 游走、thinking 呼吸、
    blocked 停住并在左侧起一条橙色脉冲。 */
@@ -1469,12 +1728,12 @@
   background: conic-gradient(
     from var(--pf-beam-a),
     transparent 0deg,
-    rgba(79, 70, 229, .95) 26deg,
-    rgba(6, 182, 212, .55) 78deg,
+    color-mix(in srgb, var(--accent, #40566E) 95%, transparent) 26deg,
+    color-mix(in srgb, var(--accent, #40566E) 40%, transparent) 78deg,
     transparent 92deg,
     transparent 190deg,
-    rgba(6, 182, 212, .8) 206deg,
-    rgba(79, 70, 229, .45) 232deg,
+    color-mix(in srgb, var(--accent, #40566E) 75%, transparent) 206deg,
+    color-mix(in srgb, var(--accent, #40566E) 28%, transparent) 232deg,
     transparent 240deg
   );
   animation:
@@ -1483,7 +1742,8 @@
   opacity: .95;
 }
 
-/* thinking：不游走，改呼吸。同一束渐变，靠 opacity 起伏表达「在想、但没在动」。
+/* thinking：不游走，改呼吸。一圈主色淡描边，靠 opacity 起伏表达「在想、但没在动」。
+   这里也一并不再用斜向渐变：一层半透明色就够，渐变在这 1px 的环上只会显脏。
    用 opacity 而不是 filter：后者会强制重新栅格化，8 张卡一起就是掉帧。 */
 .pf-collab.pf-collab .node[data-status="thinking"]::after {
   content: "";
@@ -1492,7 +1752,7 @@
   border-radius: inherit;
   padding: 1px;
   pointer-events: none;
-  background: linear-gradient(120deg, rgba(79,70,229,.55), rgba(6,182,212,.45));
+  background: color-mix(in srgb, var(--accent, #40566E) 60%, transparent);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -1513,7 +1773,6 @@
   bottom: 8px;
   width: 2px;
   border-radius: 1px;
-  background: var(--warn-ink, #B45309);
   animation: pf-beam-warn 1.6s var(--ease-standard) infinite;
 }
 @keyframes pf-beam-warn {
@@ -1525,7 +1784,7 @@
    整块板子同时游走反而看不出谁在动，这条是上一版踩出来的结论。 */
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="working"]::after {
   animation: none;
-  background: linear-gradient(#4F46E5, #06B6D4);
+  background: var(--accent, #40566E);
   opacity: .5;
 }
 .pf-collab.pf-collab .bus[data-busy="many"] .node[data-status="thinking"]::after {
@@ -1622,21 +1881,13 @@
 .pf-collab.pf-collab .recruit-bar {
   text-transform: none;
 }
-.pf-collab.pf-collab .code-lang,
-.pf-collab.pf-collab .term-exit,
-.pf-collab.pf-collab .crumb-sep,
-.pf-collab.pf-collab .node-role,
-.pf-collab.pf-collab .node-status {
-  text-transform: none;
-  letter-spacing: 0;
-}
 
 /* ② 字体分工：席位名/角色/状态/交接用 Inter，数字与命令留等宽。 */
 .pf-collab.pf-collab .node-name { font: 600 12px/1.35 Inter, system-ui, sans-serif; letter-spacing: -.005em; }
-.pf-collab.pf-collab .node-role { font: 400 11px/1.4 Inter, system-ui, sans-serif; color: var(--ink-sub); }
+/* 副行（角色/关系）也是系统说的话：显式 Inter，别落到等宽上。 */
+.pf-collab.pf-collab .node-role { font: 400 11px/1.4 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .node-log {
   font: 400 11px/1.45 Inter, system-ui, sans-serif;
-  color: var(--ink-mut);
 }
 .pf-collab.pf-collab .node-status {
   /* 状态词退成辅助：真正说明状态的是左边那个点，文字只是让人确认。 */
@@ -1644,28 +1895,73 @@
   color: var(--ink-mut) !important;
 }
 .pf-collab.pf-collab .hop { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; }
-.pf-collab.pf-collab .hop-time { font: 400 10px/1 ui-monospace, "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.pf-collab.pf-collab .hop-time { font-variant-numeric: tabular-nums; }
 .pf-collab.pf-collab .node-pct {
-  font: 500 11px/1 ui-monospace, "JetBrains Mono", monospace;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
+}
+
+/* 卡右侧的指标：同一行、同一档字色；只有「当前进度 / 总监位」提到 --ink。
+   原来每一项各自同色同重、彼此等距，读起来像一块仪表盘 —— 眼睛没有落点。
+   分层改由 8px 间距 + 字色承担，数字一律 tabular-nums（跳秒时列宽不抖）。
+   把 .pf-collab 写三遍是为了压住 collab-v2.css（它后加载，同一组选择器同权重）。 */
+.pf-collab.pf-collab.pf-collab .node-meta {
+  gap: 8px;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab.pf-collab .node-pct {
+  /* 数字与 id 才用等宽：跳秒时列宽不抖，系统文字仍是 Inter。 */
+  font-family: ui-monospace, "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  /* 10.5px 也要过 4.5:1：--ink-mut 在 --surface 上 4.97:1。 */
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab.pf-collab .node-pct[data-wide="true"] {
+  /* 唯一允许用主墨色强调的一项：它代表这一段真的在推进。 */
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* 名字后的说明文字（默认席位 / 舰队 / 召回次数）：不再是灰底角标，
    降为名字旁的一行小字 —— 三种同权重角标等于没有优先级。 */
 
-/* 只留真正需要人动手的那一个角标（待批准由 PendingNode 自己带）。 */
-.pf-collab.pf-collab .node-chip {
+/* 只留真正需要人动手的那一个角标（待批准由 PendingNode 自己带）。
+
+   角标不再是胶囊：一层底色 + 一圈描边，就在 12.5px 的名字旁凭空多出两个盒子，
+   一行里同时出现名字墨色 / 绿底 / 红底三种颜色 —— 三色并列等于没有重点。
+   现在只剩「字色 + 字重」两层，边框和底色归零。
+
+   为什么把 .pf-collab 写三遍：patches 先于 collab-v2.css 加载，v2 的 .node-chip 仍写着
+   17px 高、6px 内边距、--sunken 底、1px 描边。同权重下后加载的 v2 会把这组改动整片
+   盖回去，所以这里靠特异性（0,4,0 > 0,3,0）压住它，而不是用 !important —— 这也是
+   本文件里已有 15 处的写法。不带祖先，是因为回收池的 .arow 里也有同一枚角标。
+
+   10px 小字按「正文 ≥4.5:1」核过一遍：本版令牌里 --ink-sub 在 --surface 上只有
+   3.10:1、在 --bg 上 2.84:1，--ink-faint 4.44:1，都不到 4.5；--ink-mut 是
+   4.97:1 / 4.56:1，所以角标落在 --ink-mut，而不是原计划的 --ink-sub。 */
+.pf-collab.pf-collab.pf-collab .node-chip {
   font: 500 10px/1.3 Inter, system-ui, sans-serif;
-  border-radius: 4px;
+  height: auto; min-height: 0; padding: 0;
+  border: 0; border-radius: 0;
+  background: none;
+  color: var(--ink-mut);
+  white-space: nowrap;
 }
 
-/* 席位身份角标：常驻跑完还在，临时跑完即终态。位置与文案分不出这两类，
-   颜色是最省地方的一层区分（设计稿没有这两个选择器，属于纯新增）。 */
-.pf-collab.pf-collab .node-chip[data-tone="resident"] { color: #1F6B3A; background: #E8F5EC; }
-.pf-collab.pf-collab .node-chip[data-tone="temp"] { color: #475569; background: #EDF1F6; }
-/* 配额已满：与「等人手」的琥珀分开 —— 一个是在排队，一个是排不进去。 */
-.pf-collab.pf-collab .node-chip[data-tone="deny"] { color: #B42318; background: #FDECEA; }
+/* 席位身份角标：常驻跑完还在，临时跑完即终态。这两类在一行里的区别由字重承担
+   （常驻 600 / 临时 400）—— 文案本来就写着「常驻」「临时」，颜色不再是唯一线索。 */
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="resident"] { color: var(--ink-mut); font-weight: 600; }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="temp"] { color: var(--ink-mut); font-weight: 400; }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="recall"] { color: var(--ink-mut); }
+/* 等人手 = 在排队（琥珀），配额已满 = 排不进去（红）：两者动作相反，仍用字色分开。 */
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="ask"] { color: var(--warn-ink); }
+.pf-collab.pf-collab.pf-collab .node-chip[data-tone="deny"] { color: var(--danger-ink); }
+
+/* 前置字形（◉ ○ ↺ ◔ ⛔）全部删掉：
+   规则里原来的理由是「不能只靠底色区分（WCAG 1.4.1）」，但每档角标本身就是中文
+   （常驻 / 临时 / 已召回 / 等人手 / 配额已满），颜色只是第二层冗余；真正的替代线索
+   现在是字重，而不是一个额外塞进无障碍树的符号 —— 删掉字形反而少一处噪音。 */
 
 /* 空位席位不是 Agent：点它只会弹一个永远空的抽屉，光标先说明这一点。 */
 .pf-collab.pf-collab .node[data-empty="true"] { cursor: default; }
@@ -1675,34 +1971,58 @@
 /* 准入条件现在是按钮（没通过且能指到具体的人时可点）：清掉按钮默认外观，
    保留设计稿的 flex 布局与字号。 */
 .pf-collab.pf-collab .gate-cond {
-  background: none; border: 0; padding: 0; margin: 0;
+  background: none; border: 0; margin: 0;
   font: inherit; color: inherit; text-align: left;
 }
 .pf-collab.pf-collab .gate-cond:not(:disabled) { cursor: pointer; }
+.pf-collab.pf-collab .gate-cond:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-collab.pf-collab .decomp-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-collab.pf-collab .node-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .pf-collab.pf-collab .gate-cond:not(:disabled):hover .gate-cond-label { text-decoration: underline; }
 
 /* 有交接去向的人：那条导轨线常亮，链路方向不再只靠一次性光点。 */
-.pf-collab.pf-collab .slot[data-link="true"]::before { background: var(--accent, #4F46E5); opacity: .55; }
-.pf-collab.pf-collab .slot[data-link="true"]::after { border-left-color: var(--accent, #4F46E5); opacity: .55; }
+.pf-collab.pf-collab .slot[data-link="true"]::before { background: var(--accent, #40566E); opacity: .55; }
+.pf-collab.pf-collab .slot[data-link="true"]::after { border-left-color: var(--accent, #40566E); opacity: .55; }
 
-/* 方向：一小段亮线沿导轨持续走过去。只动 transform / opacity，不碰布局。 */
+/* 上面这几条 animation 引用的帧在下一轮清理里被误删过（只删了声明、留下了
+   引用，浏览器会整条动画丢弃 —— 「立绘不动」就是这一类）。所以帧定义与引用
+   必须待在同一处，改这里时先搜 collab-link-flow 是否只有这一处定义。
+   方向：一小段亮线沿导轨持续走过去。只动 transform / opacity，不碰布局。 */
 .pf-collab.pf-collab .link-flow {
   position: absolute; left: -32px; top: calc(50% - 1px);
   width: 6px; height: 2px; border-radius: 1px;
-  background: var(--accent, #4F46E5);
+  background: var(--accent, #40566E);
   animation: collab-link-flow 1.6s linear infinite;
 }
-@keyframes collab-link-flow {
-  from { transform: translateX(0); opacity: .15; }
-  50% { opacity: .95; }
-  to { transform: translateX(30px); opacity: .15; }
-}
+
 /* 退让：人关掉动效或系统要求减少动态时，只留一段静止的方向标记。 */
 .pf-collab.pf-collab .app[data-motion="off"] .link-flow {
   animation: none; opacity: .6; transform: translateX(12px);
 }
 @media (prefers-reduced-motion: reduce) {
   .pf-collab.pf-collab .link-flow { animation: none; opacity: .6; transform: translateX(12px); }
+  /* 进度条同样退让：scaleX 的 .32s 过渡在减少动态时也是多余的动作。 */
+  .pf-collab.pf-collab .meter-fill { transition: none; }
+}
+
+/* 帧定义回到引用旁边（见上一段注释）。 */
+@keyframes collab-link-flow {
+  from { transform: translateX(0); opacity: 0; }
+  20%  { opacity: 1; }
+  to   { transform: translateX(26px); opacity: 0; }
+}
+@keyframes collab-ask-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .45; }
+}
+@keyframes collab-ask-flow {
+  from { transform: translateX(26px); opacity: 0; }
+  30%  { opacity: 1; }
+  to   { transform: translateX(0); opacity: 0; }
+}
+@keyframes collab-chip-in {
+  from { opacity: 0; transform: translateY(1px); }
+  to   { opacity: 1; transform: none; }
 }
 
 /* 在等人手 ≠ 卡死：状态点转琥珀（内联样式给的是 blocked 红，需要 !important），
@@ -1715,10 +2035,7 @@
 .pf-collab.pf-collab .node[data-awaiting="true"][data-animate="true"] .node-dot {
   animation: collab-ask-pulse 2.4s ease-in-out infinite;
 }
-@keyframes collab-ask-pulse {
-  0%, 100% { opacity: .45; }
-  50% { opacity: 1; }
-}
+
 
 /* 申请上报：反向一小段琥珀回流，单次播完即止（事件，不是状态）。 */
 .pf-collab.pf-collab .slot[data-request="true"] .ask-flow {
@@ -1729,18 +2046,11 @@
 .pf-collab.pf-collab .slot[data-request="true"][data-animate="true"] .ask-flow {
   animation: collab-ask-flow 1.2s ease-out 1;
 }
-@keyframes collab-ask-flow {
-  0% { transform: translateX(30px); opacity: 0; }
-  30% { opacity: .9; }
-  100% { transform: translateX(0); opacity: 0; }
-}
+
 
 /* 角标出现：120ms 淡入 + 1px 上浮，不弹跳。 */
 .pf-collab.pf-collab .node-chip { animation: collab-chip-in .12s ease-out; }
-@keyframes collab-chip-in {
-  from { opacity: 0; transform: translateY(1px); }
-  to { opacity: 1; transform: none; }
-}
+
 
 /* 退让：关动效或系统要求减少动态时，把「动」换成「色 + 静态标记」。 */
 .pf-collab.pf-collab .app[data-motion="off"] .node[data-awaiting="true"] .node-dot,
@@ -1757,37 +2067,146 @@
 }
 
 /* 未决提问的答案直接摆在卡下面：右栏也能放行，不必切回左栏。 */
-.pf-collab.pf-collab .node-ask { display: flex; gap: 6px; margin: 4px 0 0 54px; }
+.pf-collab.pf-collab .node-ask { display: flex; }
 
-/* 最近几条工具：一行小芯片，成/败靠底色，不让它抢走名字与状态。 */
-.pf-collab.pf-collab .node-tools { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
-.pf-collab.pf-collab .node-tool {
-  font: 500 9.5px/1.2 "JetBrains Mono", monospace;
-  color: var(--ink-2); background: #F1F4F8; border-radius: 3px; padding: 1px 4px;
+/* 最近几条工具：一行纯文本，成/败只差一个字色，不再各挂一枚小胶囊。 */
+.pf-collab.pf-collab .node-tools { display: flex; flex-wrap: wrap; }
+.pf-collab.pf-collab.pf-collab .node-tools { gap: 8px; }
+.pf-collab.pf-collab.pf-collab .node-tool {
+  padding: 0; border: 0; border-radius: 0;
+  background: none;
+  color: var(--ink-mut);
 }
-.pf-collab.pf-collab .node-tool[data-tone="fail"] { color: #B42318; background: #FDECEA; }
-.pf-collab.pf-collab .node-tool[data-tone="ok"] { color: #1F6B3A; background: #E8F5EC; }
+.pf-collab.pf-collab.pf-collab .node-tool[data-tone="fail"] { color: var(--danger-ink); background: none; }
+.pf-collab.pf-collab.pf-collab .node-tool[data-tone="ok"] { color: var(--ink-mut); background: none; }
 
 /* ③ 板头：主信息与副信息分两行，各自只有一句话。 */
-.pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
+.pf-collab.pf-collab .board-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .board-meta {
   font: 400 11px/1.5 Inter, system-ui, sans-serif;
-  color: var(--ink-2);
   margin: 2px 0 0;
 }
 .pf-collab.pf-collab .board-sub {
-  font: 400 10.5px/1.5 Inter, system-ui, sans-serif;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif;
   color: var(--ink-mut);
   margin: 1px 0 0;
 }
-.pf-collab.pf-collab .legend-item { font: 400 10px/1 Inter, system-ui, sans-serif; letter-spacing: 0; }
-.pf-collab.pf-collab .sim { font: 400 10px/1 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .legend-item { font: 400 11px/1 Inter, system-ui, sans-serif; letter-spacing: 0; }
+.pf-collab.pf-collab .sim { font: 400 11px/1 Inter, system-ui, sans-serif; }
 
 /* ④ 准入检查（原 Gate · 灰度准入）：标题去实现词，条件行用自然语序。 */
-.pf-collab.pf-collab .gate-title { font: 600 11.5px/1.3 Inter, system-ui, sans-serif; }
-.pf-collab.pf-collab .gate-cond-label { font: 400 10.5px/1.4 Inter, system-ui, sans-serif; }
-.pf-collab.pf-collab .gate-cond-val { font: 500 10px/1 ui-monospace, "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
-.pf-collab.pf-collab .gate-note { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; }
+/* 元信息字号下限 11px：10 / 10.5px 在 125% 缩放的 1x 屏上不足 8 个设备像素
+   （x-height ≈ 5px），是「小字糊成一团」而不是「克制」。整块面板统一到 11px，
+   层级改由颜色与字重承担，不再靠 0.5px 的字号差。 */
+.pf-collab.pf-collab .gate-title { font: 600 12px/1.3 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .gate-cond-label { font: 400 11px/1.4 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .gate-note { font: 400 11px/1.5 Inter, system-ui, sans-serif; }
+
+/* ═══ 准入卡：一张卡只留一个「警告」，容器与装饰色退成排版 ═════════════════
+ *
+ * 原来的问题不是颜色不好看，而是同一件事被说了三遍、包了三层：
+ *   卡头一个浅胶囊（[2 条阻塞]）+ 卡脚一个橙色虚框（把「阻塞于…」整段圈起来）
+ *   + 卡脚再套一枚红字描边按钮 —— 一张 336px 的卡里同时坐着两个「警告」。
+ *
+ * 收法：容器全部归零（去底色、去描边、去阴影），只留字色 / 字重 / 一条 1px 分隔线；
+ * 「警告」只在两处出现：卡头那个红字数字，和失败条件行本身。
+ *
+ * 为什么每组选择器都多带一级祖先（.gate / .gate-head / .gate-foot / .gate-cond）：
+ * patches 先于 collab-v2.css 加载，v2 里同名规则会在同权重下把改动整片盖回去。
+ * 这里靠特异性（多余那一级）取胜，不用 !important —— 留着 !important 会把下一轮
+ * 维护者的路堵死。 */
+
+/* ① 卡：外层只留 1px --border。原来 v2 是橙色虚线框 + 米黄底，看起来像两重警告。 */
+.pf-collab.pf-collab .gate-slot .gate {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: none;
+}
+.pf-collab.pf-collab .gate-slot .gate[data-state="blocked"],
+.pf-collab.pf-collab .gate-slot .gate[data-state="open"],
+.pf-collab.pf-collab .gate-slot .gate[data-state="ready"] {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+/* ② 卡头结论：胶囊 → 一句话。底色与圆角归零，前面只补一个 · 做分隔。 */
+.pf-collab.pf-collab .gate .gate-chip {
+  display: inline-flex; align-items: center;
+  margin-left: auto; flex: none;
+  height: auto; min-height: 0; padding: 0;
+  border: 0; border-radius: 0;
+  background: none;
+  font: 400 10.5px/1.3 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-mut);
+}
+.pf-collab.pf-collab .gate .gate-chip::before {
+  content: "· " / "";
+  color: var(--border-2);
+}
+.pf-collab.pf-collab .gate .gate-chip[data-state="blocked"] { color: var(--danger-ink); background: none; }
+.pf-collab.pf-collab .gate .gate-chip[data-state="open"],
+.pf-collab.pf-collab .gate .gate-chip[data-state="ready"] { color: var(--ok-ink); background: none; }
+
+/* ③ 卡脚：去掉叠在一行上的橙色虚框，只留一条 1px 分隔线。 */
+.pf-collab.pf-collab .gate .gate-foot {
+  border: 0;
+  border-top: 1px solid var(--border);
+  outline: 0;
+  background: none;
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+/* ④ 卡脚文案视觉降权：10.5px、--ink-mut（#fff 上 4.97:1）、最多两行。
+      文案本身不动（里面是「阻塞于 X · Y：N 条未达」），只是不让它比卡头还长。 */
+.pf-collab.pf-collab .gate .gate-foot .gate-note[data-state] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 10.5px/1.45 Inter, system-ui, sans-serif;
+  color: var(--ink-mut);
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ⑤ 卡里唯一的动作：主按钮形态（实心 --accent + 白字 + 26px 高 + ≤96px）。
+      原来是红字描边按钮，和另一处「警告」抢焦点；填充色把它变回「可点的那一颗」。 */
+.pf-collab.pf-collab .gate .gate-foot .gate-act .gate-go:not(:disabled) {
+  height: 26px; min-height: 26px;
+  max-width: 96px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+  font-weight: 600;
+}
+.pf-collab.pf-collab .gate .gate-foot .gate-act .gate-go:not(:disabled):hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 84%, var(--ink));
+  color: var(--surface);
+}
+
+/* ⑥ 条件行：标签占满剩余宽度（允许两行），右值单独一竖列（≥2.5em 右对齐）。
+      原来标签被省略成「全部子 Agent 通…」、右值和说明挤在同一格，两样都读不成句。 */
+.pf-collab.pf-collab .gate .gate-cond .gate-cond-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pf-collab.pf-collab .gate .gate-cond .gate-cond-val {
+  flex: none;
+  min-width: 2.5em;
+  margin-left: auto;
+  justify-self: end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 
 /* 泳道终点：一句话，不要两半相等的数。 */
 .pf-collab.pf-collab .bus-end {
@@ -1807,17 +2226,16 @@
  *
  * 层级沿用 Task Flow 的三档：12/600（名字）· 11/400（值）· 10.5/400（标签）。
  */
-.pf-collab.pf-collab .dr-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
-.pf-collab.pf-collab .dr-sub { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; color: var(--ink-mut); }
+.pf-collab.pf-collab .dr-title { font: 600 12.5px/1.3 Inter, system-ui, sans-serif; }
+.pf-collab.pf-collab .dr-sub { font: 400 10.5px/1.5 Inter, system-ui, sans-serif; }
 
 /* 键值对：标签在左、值在右。标签是「系统的话」→ Inter；只有数字与 id 用等宽。 */
 .pf-collab.pf-collab .dr-k {
-  font: 400 10.5px/1.5 Inter, system-ui, sans-serif;
-  color: var(--ink-mut);
+  /* 标签是「系统说的话」：字体显式写成 Inter，别指望从父容器继承（一旦外层换字体就漂）。 */
+  font-family: Inter, system-ui, sans-serif;
   letter-spacing: 0;
-  text-transform: none;
 }
-.pf-collab.pf-collab .dr-v { font: 400 11.5px/1.5 Inter, system-ui, sans-serif; color: var(--ink-2); }
+.pf-collab.pf-collab .dr-v { font: 400 11.5px/1.5 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .dr-v.mono {
   font: 500 11px/1.5 ui-monospace, "JetBrains Mono", monospace;
   font-variant-numeric: tabular-nums;
@@ -1896,9 +2314,6 @@
  * 补丁层显式声明三行：顶栏、主体、用量条（auto = 由内容定高，即 26px）。
  * 移动端那条 media query 也一并覆盖（那里 .app 是两行 + overflow:auto）。
  */
-.pf-collab.pf-collab .app {
-  grid-template-rows: 46px minmax(0, 1fr) auto;
-}
 @media (max-width: 820px) {
   .pf-collab.pf-collab .app {
     grid-template-rows: 46px minmax(0, 1fr) auto;
@@ -1962,3 +2377,213 @@
   .pf-collab.pf-collab .msg-meter { animation: none; }
 }
 .pf-collab.pf-collab .app[data-motion="off"] .msg-meter { animation: none; }
+
+/* 能力池分组：一屏 30 项平铺扫不完 —— 按 MCP / 技能分堆，每组一行搜索框，
+   折叠时只露前几个。配色沿用 .cap-chip 的虚线 chip，不另造一套。 */
+.pf-collab.pf-collab .cap-pool-groups { display: flex; flex-direction: column; gap: 7px; }
+.pf-collab.pf-collab .cap-group { display: flex; flex-direction: column; gap: 4px; }
+.pf-collab.pf-collab .cap-group-head { display: flex; align-items: center; gap: 5px; }
+/*
+ * 这一组是唯一没有跟着 11px 中文底线走的：分组标题 8.5px、计数 7.5px、搜索框 9px，
+ * 而全站中文标签的底线是 11px（见上方「字号底线」那段）。8.5px 的中文在 100% 缩放下
+ * 已经糊成一团，「MCP / 技能」这两个组名反而比组里的条目更难认 —— 标题比正文弱到
+ * 读不出来不是层级，是缺陷。
+ *
+ * 同时补三件缺的：
+ *   · 选择器只写了 .pf-collab（单类），设计稿里 3 类选择器能压过它，组名随时可能被
+ *     打回 8px 等宽；补丁层统一写双类提权。
+ *   · 搜索框 18px 高 + 9px 字，是这一屏里唯一的输入控件，点起来像装饰；给到 24px。
+ *   · 暗色下 #fff 底与 #A6AEBB/#B6BCC8 字都是硬编码，深色主题里会亮成一块膏药。
+ */
+.pf-collab.pf-collab .cap-group-title {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font: 600 11px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; color: var(--ink-2);
+  background: none; border: 0; padding: 0; cursor: pointer;
+}
+.pf-collab.pf-collab .cap-group-title:hover { color: var(--accent); }
+.pf-collab.pf-collab .cap-group-n {
+  font: 500 10px/1.35 ui-monospace, "JetBrains Mono", monospace; color: var(--ink-mut);
+  background: var(--sunken); border-radius: 4px; padding: 1px 4px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-collab.pf-collab .cap-search {
+  flex: 1; min-width: 0; height: 24px;
+  font: 400 11px/1.4 Inter, system-ui, sans-serif; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: 6px; padding: 0 7px;
+  outline: none;
+}
+.pf-collab.pf-collab .cap-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pf-collab.pf-collab .cap-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pf-collab.pf-collab .cap-search::placeholder { color: var(--ink-faint); }
+.pf-collab.pf-collab .cap-more {
+  align-self: flex-start;
+  font: 400 11px/1.5 Inter, system-ui, sans-serif; color: var(--accent);
+  background: none; border: 0; padding: 2px 0; cursor: pointer;
+}
+.pf-collab.pf-collab .cap-more:hover { text-decoration: underline; }
+
+
+/* 拆解清单美化：原来四行灰字 + 一串灰计数，扫不出还剩多少、谁接了。
+   现在：进度条给出完成比例；每行前加状态符号（✓/●/○），认领人带小头像圆点，
+   行间加细点线——不用框线也能一眼对齐「任务名 | 谁」。 */
+.pf-collab.pf-collab .decomp { border-radius: 8px; background: #FBFCFE; }
+.pf-collab.pf-collab .decomp-head:hover { background: #F5F7FC; }
+.pf-collab.pf-collab .decomp-glyph { width: 9px; text-align: center; color: var(--ink-mut); }
+.pf-collab.pf-collab .decomp-title { font-weight: 600; color: var(--ink-2); }
+.pf-collab.pf-collab .decomp-bar {
+  flex: 0 1 58px; height: 3px; border-radius: 2px; overflow: hidden;
+  background: #E7EAF3; margin-left: auto;
+}
+.pf-collab.pf-collab .decomp-bar > i {
+  display: block; height: 100%; width: 100%;
+  background: #12B76A; transform-origin: left center;
+  transform: scaleX(var(--decomp-done, 0));
+  transition: transform .28s ease;
+}
+.pf-collab.pf-collab .decomp-count { margin-left: 0; color: var(--ink-mut); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.pf-collab.pf-collab .decomp-row { padding: 3px 0; border-top: 1px dotted #E3E7F0; }
+.pf-collab.pf-collab .decomp-row:first-child { border-top: 0; }
+.pf-collab.pf-collab .decomp-mark {
+  /* 8px 的字形符号（✓ / ◐ / ○）在 retina 下也是一个灰点；它承担的是「这一行做完没有」
+     的唯一非颜色信号，得先能看清形状。10px + 提到 --ink-faint 才不会在浅底上消失。
+     9px 宽放 10px 字形会挤，一并放到 12px 宽（不与后面的 .decomp-label 抢位，
+     因为行内已经 flex 排布）。 */
+  flex: 0 0 auto; width: 12px; text-align: center; font-size: 10px; line-height: 1.3;
+  color: var(--ink-faint, #9CA3AF);
+}
+.pf-collab.pf-collab .decomp-row[data-state="claimed"] .decomp-mark { color: var(--accent); }
+.pf-collab.pf-collab .decomp-row[data-state="done"] .decomp-mark { color: #12B76A; }
+.pf-collab.pf-collab .decomp-label:hover { color: var(--accent); }
+.pf-collab.pf-collab .decomp-label:disabled { cursor: default; }
+.pf-collab.pf-collab .decomp-owner {
+  /* 认领人是中文名字（Coder / UI / QA / Ops 之外还有真实人名），9.5px 低于 11px 底线。
+     100% 缩放下它比任务名小一号还有道理，小到 9.5px 就只剩色块了。 */
+  display: inline-flex; align-items: center; gap: 4px;
+  flex: 0 0 auto; color: var(--ink-mut); font: 400 11px/1.4 Inter, system-ui, sans-serif;
+}
+.pf-collab.pf-collab .decomp-av {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-size: 7.5px; font-weight: 600;
+}
+.pf-collab.pf-collab .decomp-row[data-state="open"] .decomp-owner {
+  color: #B45309; background: #FFFBEB; border: 1px solid #FDE68A;
+  border-radius: 5px; padding: 0 4px;
+}
+
+/* ---- 输入框工具行：派活策略 + 任务书检查 ----
+   纪律见 DispatchConfirmBar 顶部注释：只占一排、展开是浮层（不推高输入框）、
+   一个维度一行、三态靠形状与文字而不只靠颜色。
+   容器查询：浮层宽度按 **面板** 宽度算（cqw），不是视口 —— 面板可能只开半屏。 */
+.pf-collab.pf-collab .composer-box { container-type: inline-size; }
+
+.pf-collab.pf-collab .dispatch {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 6px;
+  /* margin-right:auto 把「写黑板」和提示文字顶到右端：这一排的空白有明确归属，
+     不再是"控件排完剩下的"，也就不会出现左端一长串、右端一大块空档。 */
+  margin-right: auto; min-width: 0;
+}
+
+.pf-collab.pf-collab .dispatch-policy {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 6px;
+  border: 1px solid transparent; border-radius: 5px;
+  background: transparent; color: var(--ink); font-size: 11px; cursor: pointer;
+  transition: border-color .16s ease, background-color .16s ease;
+}
+/* 未声明：虚线 = 「还没定过」；已声明：实心底 = 「定过了」；半声明：琥珀（值位置还会写「未成对」） */
+.pf-collab.pf-collab .dispatch-policy[data-state="default"] { border-style: dashed; border-color: var(--line-soft); color: var(--ink-sub); }
+.pf-collab.pf-collab .dispatch-policy[data-state="declared"] { border-color: var(--line-soft); background: var(--sunken); }
+.pf-collab.pf-collab .dispatch-policy[data-state="half"] { border-color: var(--warn-border); color: var(--warn-ink); }
+.pf-collab.pf-collab .dispatch-policy:hover:not(:disabled) { border-color: var(--accent); }
+.pf-collab.pf-collab .dispatch-policy-key { color: var(--ink-mut); }
+.pf-collab.pf-collab .dispatch-policy-value { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; }
+/* 徽标是唯一允许 10px 的位置：它是一枚标记，不承载句子 */
+.pf-collab.pf-collab .dispatch-badge {
+  font-size: 10px; line-height: 14px; padding: 0 3px; border-radius: 3px;
+  border: 1px dashed var(--line-soft); color: var(--ink-mut);
+}
+
+.pf-collab.pf-collab .dispatch-audit {
+  height: 24px; padding: 0 6px;
+  border: 1px solid transparent; border-radius: 5px; background: transparent;
+  font-size: 11px; color: var(--ink-sub); cursor: pointer;
+}
+.pf-collab.pf-collab .dispatch-audit:hover { border-color: var(--line-soft); }
+.pf-collab.pf-collab .dispatch-caret { margin-left: 3px; font-size: 10px; }
+.pf-collab.pf-collab .dispatch-audit-idle { font-size: 11px; color: var(--ink-mut); }
+
+.pf-collab.pf-collab .dispatch-policy:focus-visible,
+.pf-collab.pf-collab .dispatch-audit:focus-visible,
+.pf-collab.pf-collab .dispatch-option:focus-visible,
+.pf-collab.pf-collab .dispatch-rewrite:focus-visible,
+.pf-collab.pf-collab .dispatch-flyout:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+
+/* 浮层：向上弹出、绝对定位、不参与流布局。宽度跟面板走（cqw），窄面板不留横向溢出。 */
+.pf-collab.pf-collab .dispatch-flyout {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20;
+  width: min(320px, calc(100cqw - 32px));
+  padding: 8px 9px 9px;
+  border: 1px solid var(--line-soft); border-radius: 8px;
+  background: var(--paper); box-shadow: var(--shadow-card);
+  animation: pf-dispatch-in 160ms var(--ease-standard);
+}
+/* 右端的入口（任务书检查）向右对齐，避免浮层从面板边缘溢出去 */
+.pf-collab.pf-collab .dispatch-flyout-end { left: auto; right: 0; }
+@keyframes pf-dispatch-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-collab.pf-collab .dispatch-flyout { animation: none; }
+}
+
+.pf-collab.pf-collab .dispatch-group-label { margin: 0 0 4px; font-size: 11px; color: var(--ink-mut); }
+.pf-collab.pf-collab .dispatch-group-label-second { margin-top: 8px; }
+.pf-collab.pf-collab .dispatch-options { display: flex; flex-direction: column; gap: 2px; }
+/* 一个维度一行：名字 + 语义并排，canonical 是什么不再只藏在 title 里 */
+.pf-collab.pf-collab .dispatch-option {
+  display: flex; align-items: baseline; gap: 8px;
+  width: 100%; min-height: 28px; padding: 3px 6px;
+  border: 1px solid transparent; border-radius: 5px;
+  background: none; text-align: left; font-size: 11px; color: var(--ink-2); cursor: pointer;
+}
+.pf-collab.pf-collab .dispatch-option:hover:not(:disabled) { background: var(--sunken); }
+.pf-collab.pf-collab .dispatch-option[aria-pressed="true"] { border-color: var(--accent); background: var(--sunken); }
+.pf-collab.pf-collab .dispatch-option:disabled { opacity: .5; cursor: default; }
+.pf-collab.pf-collab .dispatch-option-name { flex: none; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: var(--ink); }
+.pf-collab.pf-collab .dispatch-option-hint { font-size: 11px; color: var(--ink-mut); }
+
+.pf-collab.pf-collab .dispatch-half { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: var(--warn-ink); }
+
+.pf-collab.pf-collab .dispatch-audit-list { margin: 0; padding: 0; list-style: none; font-size: 11px; line-height: 1.5; color: var(--ink-sub); }
+.pf-collab.pf-collab .dispatch-audit-list li { display: flex; gap: 4px; }
+.pf-collab.pf-collab .dispatch-bullet { color: var(--warn-ink); }
+.pf-collab.pf-collab .dispatch-more { margin: 2px 0 0; font-size: 11px; color: var(--ink-mut); }
+.pf-collab.pf-collab .dispatch-note { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--ink-mut); }
+.pf-collab.pf-collab .dispatch-rewrite {
+  margin-top: 6px; padding: 0; border: 0; background: none;
+  font-size: 11px; color: var(--accent); text-decoration: underline dotted; cursor: pointer;
+}
+.pf-collab.pf-collab .dispatch-rewrite:disabled { opacity: .5; cursor: default; }
+
+/* 右端对齐的浮层，以及两个既有 auto margin 的收口：
+   .seg 与 .btn-send 各自带 margin-left:auto，加上策略组的 margin-right:auto，
+   三处平分空白 —— 结果是提示文字被夹在两块空档中间。空白只留一个主人。 */
+.pf-collab.pf-collab .composer-row > .seg,
+.pf-collab.pf-collab .composer-row > .btn-send { margin-left: 0; }
+/* 值不许折行：窄面板里宁可省略号，也不要把 "canonical / human" 断成两行把工具行顶高。 */
+.pf-collab.pf-collab .dispatch-policy-value {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 矮面板里 7 个选项 + 两组标题可能比可视高度还高：给浮层自己的滚动，别让它顶出面板。 */
+.pf-collab.pf-collab .dispatch-flyout { max-height: min(60vh, 380px); overflow-y: auto; }
+/* 面板窄到 560px 以下时，先让出「派活」前缀与「任务书检查通过」这类可省的词，
+   值本身（canonical / human）不能省。 */
+@container (max-width: 560px) {
+  .pf-collab.pf-collab .dispatch-policy-key,
+  .pf-collab.pf-collab .dispatch-audit-idle { display: none; }
+}

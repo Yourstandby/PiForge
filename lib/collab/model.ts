@@ -12,12 +12,13 @@ import type { HerdrAgentView } from "@contract/domains/herdr";
 import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
-import { describeEvidence, unverifiedArtifacts, verifyTone } from "./evidence.ts";
+import { describeEvidence, isDelivery, unverifiedArtifacts, verifyTone } from "./evidence.ts";
 import { foldLeases } from "./lease.ts";
 import { isReviewed, reviewFindings } from "./review.ts";
 import { TEAM_SEATS } from "./team.ts";
 import { openPeopleRequests } from "./people-request.ts";
 import { detectStall } from "./stall.ts";
+import { countOpenDecisions } from "./decision-key.ts";
 
 export type CollabSeat = "parent" | "subagent" | "fleet";
 /** 实时状态：与生命周期正交，归档的节点也可能带着 blocked 状态回去。 */
@@ -78,6 +79,13 @@ export interface CollabAgent {
    * 它的 unverified 不该算进 gate —— 见 gate 段落的注释。
    */
   verificationRequired?: boolean;
+  /**
+   * 为什么判成未通过（Host 的 reason 原文）。
+   *
+   * 只有 unverified 才有值，且只在 gate 催办里用到：只印「某席位未通过校验」时，
+   * 人还得点进那个席位才知道差什么证据 —— 而现在 gate 那一行本身就该说出下一步。
+   */
+  verificationReason?: string;
   error?: string;
   toolTotal: number;
   toolDone: number;
@@ -128,6 +136,8 @@ export interface CollabStreamItem {
   boardKind?: BoardKind;
   /** 正文：黑板是原文，工具是一行命令摘要。 */
   text: string;
+  /** 这一条是「进行中」的半截正文：渲染层加光标，落定后由正式条目接管。 */
+  streaming?: boolean;
   /** 一句话汇报（黑板写过就用它，否则渲染层从 text 截）。 */
   summary?: string;
   /** 全文：抽屉里展开看（黑板 detail，工具结果摘录）。 */
@@ -135,7 +145,12 @@ export interface CollabStreamItem {
   /** 工具结果摘录：左栏把它画成终端块。 */
   output?: string;
   /** 思考卡：一段推理正文 + 该轮用量（缺省 = 这条不是思考行）。 */
-  thought?: { thinking: string; tokens?: number; cost?: number; turn?: number };
+  /**
+   * 思考项：turn / tokens / cost 之外补 ms（这段思考自己的耗时）。
+   *
+   * 少了它，同一列流水里工具行都带时长、思考行不带，读下来像"时间在这里断了"。
+   */
+  thought?: { thinking: string; tokens?: number; cost?: number; turn?: number; ms?: number };
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
   /**
@@ -197,6 +212,13 @@ export interface CollabGate {
   conditions: CollabGateCondition[];
   /** 未通过的条件 id，按条件顺序；gate 卡直接照它写「阻塞于」。 */
   blockedBy: GateConditionId[];
+  /** 黑板上已发出的指令条数（claim / assign / @席位 / task）。0 = 这一轮还没开工。 */
+  dispatches?: number;
+  /**
+   * 已通过的条件条数。默认折叠时靠它写「其余 N 条已通过」，省得点开才知道绿了几条。
+   * 可选：老调用方不传时组件自己数。
+   */
+  passed?: number;
 }
 
 export type AgentKind = "parent" | "seat" | "resident" | "temp" | "fleet";
@@ -299,22 +321,53 @@ export interface CollabCapDecl {
   requiresGate?: boolean;
 }
 
-export const CAP_POOL: readonly CollabCapDecl[] = [
-  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 42 },
-  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 18 },
-  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 7 },
+export const CAP_LABELS: readonly CollabCapDecl[] = [
+  { id: "ts-refactor", kind: "skill", label: "TypeScript 重构", scope: "repo", calls: 0 },
+  { id: "playwright", kind: "skill", label: "浏览器验收", scope: "e2e", calls: 0 },
+  { id: "git-flow", kind: "skill", label: "分支与提交", scope: "repo", calls: 0 },
   { id: "sql-tune", kind: "skill", label: "查询调优", scope: "db", calls: 0 },
-  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 12 },
-  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 31 },
-  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0, requiresGate: true },
-  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 5 },
+  { id: "github", kind: "mcp", label: "GitHub MCP", scope: "issues / PR", calls: 0 },
+  { id: "filesystem", kind: "mcp", label: "本地文件 MCP", scope: "workspace", calls: 0 },
+  { id: "sentry", kind: "mcp", label: "Sentry MCP", scope: "errors", calls: 0 },
+  { id: "postgres", kind: "mcp", label: "Postgres MCP", scope: "read-only", calls: 0 },
 ];
+
+/**
+ * 把真清单（这台机器上装了什么）翻译成面板用的声明。
+ *
+ * 去重按 kind:id：同名 skill 与 MCP server 是两样东西，不能互相顶掉。
+ * 真清单里没有的一律不出现 —— 所谓“可选”必须等于“装得上”。
+ */
+export function capsFromInstalled(
+  installed: readonly { id: string; kind: "mcp" | "skill"; label?: string }[],
+): CollabCapDecl[] {
+  const seen = new Set<string>();
+  const out: CollabCapDecl[] = [];
+  for (const item of installed) {
+    const id = String(item.id ?? "").trim();
+    if (id.length === 0 || seen.has(item.kind + ":" + id)) continue;
+    seen.add(item.kind + ":" + id);
+    const known = CAP_LABELS.find((decl) => decl.id === id && decl.kind === item.kind);
+    /**
+     * scope 里写清种类：同一个真 id 既可能是 MCP server 也可能是 skill，两个条目同名时
+     * 人分不清（截图里就是两条一模一样的 fast-anything：一条 MCP、一条 skill）。
+     * 不往 label 里加前缀 —— 卡片与抽屉的按钮宽度按名字算，加前缀会把名字挤没。
+     */
+    const kindScope = item.kind === "mcp" ? "MCP" : "skill";
+    out.push(
+      known
+        ? { ...known, scope: kindScope + " · " + known.scope }
+        : { id, kind: item.kind, label: item.label ?? id, scope: kindScope, calls: 0 },
+    );
+  }
+  return out;
+}
 
 /** 每个席位默认声明哪些能力：新招的 Agent 一入场就有可编辑的能力面。 */
 export const SEAT_CAP_DECL: Record<CollabSeat, readonly string[]> = {
-  parent: ["ts-refactor", "playwright", "github"],
-  subagent: ["ts-refactor", "filesystem"],
-  fleet: ["github", "sentry"],
+  parent: [],
+  subagent: [],
+  fleet: [],
 };
 
 export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
@@ -323,7 +376,7 @@ export type CapState = "on" | "revoked" | "gated" | "pending" | "suspended";
 export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate): CapState {
   if (!cap.granted) return "revoked";
   if (agent.state === "archived") return "suspended";
-  const decl = CAP_POOL.find((item) => item.id === cap.id);
+  const decl = CAP_LABELS.find((item) => item.id === cap.id && item.kind === cap.kind);
   if (decl?.requiresGate && gate.state !== "open") return "gated";
   return "on";
 }
@@ -331,14 +384,45 @@ export function capStateOf(agent: CollabAgent, cap: CollabCap, gate: CollabGate)
 /** 席位声明落到具体 Agent：没有授权记录时用它兜底，卡片/抽屉不会空着。 */
 export function defaultCaps(seat: CollabSeat, agentId: string): CollabCap[] {
   return SEAT_CAP_DECL[seat].flatMap((id) => {
-    const decl = CAP_POOL.find((item) => item.id === id);
+    const decl = CAP_LABELS.find((item) => item.id === id);
     return decl ? [{ agentId, kind: decl.kind, id: decl.id, label: decl.label, granted: true }] : [];
   });
 }
 
-/** 池子里还没被这个 Agent 接入的项（最多 3 个，设计稿的 cap-pool）。 */
-export function capPoolFor(caps: readonly CollabCap[]): CollabCapDecl[] {
-  return CAP_POOL.filter((decl) => !caps.some((cap) => cap.id === decl.id)).slice(0, 3);
+/**
+ * 池子里还没被这个 Agent 接入的项（设计稿的 cap-pool）。
+ *
+ * 不再截 3 个：卡片上「还可以接入」原本只露 3 个，其余能力（github / postgres / sentry）
+ * 要先把已有的撤掉才轮得到 —— 看起来像"这个项目只能这三项"，实际池子有 8 个。
+ * 这是抽屉里的清单，不是首页 KPI，铺开比藏起来有用。顺序仍按 CAP_POOL 声明。 */
+/**
+ * 池子里剩下的项：只从真清单里挑（installed），并去掉这个 Agent 已经接上的。
+ *
+ * 池子的来源必须是“这台机器装了哪些”，不是一张常量表：否则装没装都在里面，
+ * 点下去只是黑板上多一条 grant 记录。
+ */
+/**
+ * 去重：同一个 (kind, id) 只能出现一次。
+ *
+ * 为什么必须去重：授权一次会同时落两处 —— 黑板上那条 grant（view.caps）与组件里的乐观
+ * 状态（extraCaps），两边合起来就成两条一模一样的「ui-ux-pro-max」。截图里「本机技能 2/2」
+ * 实际只有一项，就是这条重复被算了两遍。板上的记录优先（它是持久事实），乐观态只补空缺。
+ */
+export function dedupeCaps(caps: readonly CollabCap[]): CollabCap[] {
+  const seen = new Set<string>();
+  const out: CollabCap[] = [];
+  for (const cap of caps) {
+    const key = cap.kind + ":" + cap.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cap);
+  }
+  return out;
+}
+
+/** 这个 Agent 还没接上的项：同一 (kind,id) 已经接上就不再进池子。 */
+export function capPoolFor(caps: readonly CollabCap[], installed: readonly CollabCapDecl[]): CollabCapDecl[] {
+  return installed.filter((decl) => !caps.some((cap) => cap.id === decl.id && cap.kind === decl.kind));
 }
 
 export interface CollabStats {
@@ -464,8 +548,10 @@ export type BoardItemShape = "note" | "record" | "text";
 
 export function boardItemShape(item: Pick<CollabStreamItem, "boardKind" | "text">): BoardItemShape {
   const kind = item.boardKind ?? "note";
+  /* 人说的话也穿同一件壳（引线 + 类型胶囊，note 的胶囊叫「记录」）：短句走 record，
+     与 claim / task 同一套判定；长段或带换行才退回正文，免得整段挤进一行块。 */
   if (kind === "note") {
-    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "note" : "text";
+    return item.text.length <= NOTE_BLOCK_MAX_CHARS && !item.text.includes("\n") ? "record" : "text";
   }
   /* claim / task 多是短句，一行 chip + 文本最省地方；一旦写成长段（换行或超长），
      塞进那条灰行就等于把 markdown 全按纯文本显示 —— 退回正文渲染。 */
@@ -818,6 +904,7 @@ function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabSt
     thought: {
       thinking: thought.thinking,
       turn: thought.turn,
+      ...(typeof thought.ms === "number" && thought.ms > 0 ? { ms: thought.ms } : {}),
       ...(typeof tokens === "number" ? { tokens } : {}),
       ...(typeof usage?.cost === "number" ? { cost: usage.cost } : {}),
     },
@@ -913,6 +1000,28 @@ export function groupStream(
   return groups;
 }
 
+
+/**
+ * 截断只能切「过程」，不能切「结论」。
+ *
+ * 旧写法 `stream.slice(-limit)` 纯按条数保留末尾：一轮跑完会长出几十条工具行与思考卡，
+ * 条数一旦越过 limit，被切掉的恰好是最早那几条 —— 包括这条任务是怎么派出去的（recruit 行）。
+ * 表现为「明明已经跑完了，协作里却看不到那条消息」，而 Host 的数据是齐的。
+ *
+ * 现在：切掉的那一段里如果有派活 / 黑板记录，把它们钉在保留区最前面（最多 20 条），
+ * 名额不够就再多挤掉一些过程行 —— 结论永远优先于过程。
+ *
+ * 为什么要单独抽成函数：之前这段内联在 buildView 里，写错一层括号就会出现「函数体被截在
+ * 表达式中间」这种语法错，编译器报的行号还会指到别处；抽出来以后逻辑一眼能读，也测得到。
+ */
+export function keepTail<T extends { kind: string }>(items: readonly T[], limit: number): T[] {
+  if (items.length <= limit) return [...items];
+  const tail = items.slice(-limit);
+  const cut = items.slice(0, items.length - limit);
+  const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
+  return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
+}
+
 export interface CollabViewInput {
   sessionId: string;
   sessionTitle?: string;
@@ -952,6 +1061,17 @@ export interface CollabViewInput {
   parentActivity?: {
     toolCalls?: readonly SubagentToolCallView[];
     thoughts?: readonly SubagentThoughtView[];
+    /** 本轮正在输出的末尾一段（Host 每 120ms 节流推）。 */
+    streaming?: string;
+    /**
+     * 上一轮已落定的最后一段正文。
+     *
+     * Host 在 message_end 就清 streaming —— 半截气泡必须撤，否则会和正式条目
+     * 重复。但主 Agent 这一段回答不一定落板（Director 常在回答里直接讲完，
+     * 只把一句结论 post 到黑板），一撤就等于把几百字从协作页删掉，人只看到它
+     * 闪了一下。这里让它在气泡撤掉后接管：同一段话留在流里，语气转成已落定。
+     */
+    settledText?: { text: string; at: number; turn?: number };
   } | null;
 }
 
@@ -1112,6 +1232,7 @@ export function buildView(input: CollabViewInput): CollabView {
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.resident ? { resident: true } : {}),
       ...(view.reclaimed ? { reclaimed: true } : {}),
       ...(view.error ? { error: view.error } : {}),
@@ -1145,9 +1266,11 @@ export function buildView(input: CollabViewInput): CollabView {
       lastActiveAt: Math.max(view.lastActivityAt, lastActivityAt(view.startedAt, view.toolCalls, view.thoughts)),
       progress: toolProgress(view.toolCalls, archived),
       turns: view.turns,
+      ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
       ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
       toolDone: done,
@@ -1222,12 +1345,30 @@ export function buildView(input: CollabViewInput): CollabView {
       if (ref.startsWith("batch:")) batchStart = Math.max(batchStart, entry.seq);
     }
   }
+  /**
+   * 交付清单的声明有两个来源，都要认：
+   *
+   *  1. `task` 记录上带 `task:<id>` ref —— 一次拆好几条；
+   *  2. `assign` 记录上的结构化 `assign` 字段 —— 按席位派单（fleet / orchestrator 走这条），
+   *     它没有 task ref，条目按 `assign:<seatId>` 建。
+   *
+   * 还有第 3 种：子 Agent 自己开场写的那条 `claim`（refs 只有 `subagent:<id>`，不带任务）
+   * —— 它不是声明，绝不能拿来当交付项，后面按「带不带 task ref」过滤。
+   *
+   * 以前只认第 1 种。于是派一个 Coder 出去干活后，右栏任务流永远「还没有派活」、
+   * 拆解清单永远是空的 —— 左栏有人在跑、右栏说没人干活，两栏各说各话。
+   */
   const declared = new Map<string, string>();
   for (const entry of input.board) {
     if (entry.seq <= batchStart) continue;
-    if (entry.kind !== "task") continue;
+    if (entry.kind !== "task" && entry.kind !== "claim") continue;
     for (const ref of entry.refs ?? []) {
       if (ref.startsWith("task:") && !declared.has(ref.slice(5))) declared.set(ref.slice(5), entry.text);
+    }
+    /* 结构化派活：一条 assign = 一条交付项，id 用席位名，勾选即写 artifact。 */
+    for (const row of entry.assign ?? []) {
+      const id = "assign:" + row.seat.toLowerCase();
+      if (!declared.has(id)) declared.set(id, row.task);
     }
   }
   const delivered = new Set<string>();
@@ -1320,15 +1461,123 @@ export function buildView(input: CollabViewInput): CollabView {
     stream.push(boardItem(entry, parentId));
   }
   mergeReceipts(stream);
+  /*
+   * 同一个回答不许在流里出现两遍。
+   *
+   * 一轮说完，Host 先 message_end 留 settledText、再开下一轮工具：那几秒里「上一轮的终稿」
+   * 与新一帧的「还在说」同时成立，两条都进流水 —— 人看到的是同一段话上面一条半截、
+   * 下面一条完整，中间还夹着个光标（截图里 Director 那两块）。
+   * 判据是正文互含：流式那段要么是终稿的前缀（还在写），要么终稿已经完整包含它；
+   * 反过来也一样。只压「还在说」那一侧 —— 终稿是落定的真相，不能为了去重把它删掉。
+   */
+  /* 判断做成循环，跑在推送之后：流式那条要等这一帧 push 完才存在（原先插在
+     mergeReceipts 后面，等于对着还没生成的条目做，一条都删不掉 —— 有测试才发现）。 */
+  const settledText = new Map<string, { text: string; turn?: number }>();
+  const settledAuthors = new Set<string>();
+  for (const entry of input.board) if (entry.text.trim()) settledAuthors.add(entry.author.id);
+  const stripTailNote = (text: string) => text.replace("（已截断）", "").trim();
+  /**
+   * 这条流式预览与某条终稿是同一段话吗。
+   *
+   * 两个判据，任一成立即可 —— 只看正文互含不够：Host 推的「还在说」是末尾一段
+   * （streamingTextOf 从 1200 字处下刀、且从换行处切），终稿是 tailOf 的另一份切片，
+   * 两边都缺开头，互含关系根本不成立。
+   *   ① 文本身份相同：去掉「（已截断）」后逐字相等；
+   *   ② 正文互含：前缀 / 包含关系（短回答，或一边比另一边短）。
+   * 轮次只管「别把上一轮的终稿和新一轮的开头配成一对」，不参与身份判定。
+   */
+  const sameTalk = (item: CollabStreamItem, talk: { text: string; turn?: number }) => {
+    const part = stripTailNote(item.text);
+    const full = stripTailNote(talk.text);
+    if (!part || !full) return false;
+    if (part === full) return true;
+    /* 短句不靠包含关系判：一句「好的」会出现在任何回答里，那是误杀。 */
+    if (Math.min(part.length, full.length) < 24) return false;
+    if (full.startsWith(part) || part.startsWith(full)) return true;
+    /* 两边都被 HMAC… 不需要：都是「末尾一段」，所以比中段：较长者的尾部或头部
+       包含较短者即算同一条。1200 字尾巴永远是终稿 4000 字尾巴的尾部子串。 */
+    const [longer, shorter] = full.length >= part.length ? [full, part] : [part, full];
+    return longer.includes(shorter);
+  };
+  /* 去重放在推送之后做（调用点在这段下面）：流式那条要等这一帧 push 完才存在。 */
+  const dropStaleStream = () => {
+    for (const item of stream) {
+      /* ② 终稿本身：黑板里已有同一段话的正式记录 -> 终稿让位。保留 board 记录，它信息量更大。 */
+      const isSettled = item.id.startsWith("settled:");
+      if (!item.streaming && !isSettled) continue;
+      const talk = settledText.get(item.authorId);
+      const dupStream = item.streaming && talk && sameTalk(item, talk);
+      const dupSettled = isSettled && stream.some((other) =>
+        other !== item &&
+        other.authorId === item.authorId &&
+        other.kind === "board" &&
+        !other.streaming &&
+        !other.id.startsWith("settled:") &&
+        sameTalk({ text: other.text } as CollabStreamItem, { text: item.text }),
+      );
+      if (dupStream || dupSettled) (item as { stale?: boolean }).stale = true;
+    }
+    for (let i = stream.length - 1; i >= 0; i -= 1) {
+      if ((stream[i] as { stale?: boolean }).stale) stream.splice(i, 1);
+    }
+  };
   /* 主 Agent 的工具行与思考卡：没有这一段，右栏 Director 就没有「正在干什么」的证据。 */
+  /* 进行中的正文：主 Agent 的末尾一段也进流水（左栏最后一条带光标）。 */
+  if (input.parentActivity?.streaming) {
+    stream.push({
+      id: "stream:" + parentId,
+      at: Math.max(parent.lastActiveAt, parent.startedAt),
+      kind: "board",
+      authorId: parent.id,
+      authorName: parent.name,
+      role: "parent",
+      text: input.parentActivity.streaming,
+      streaming: true,
+      tone: "running",
+    });
+  }
+  /* 气泡撤掉后接管的那一段（见 settledText 注释）。没有 streaming 标记：
+     它不是"正在说"，文案与光标都不该按进行中画。 */
+  if (input.parentActivity?.settledText) {
+    const { text, at, turn } = input.parentActivity.settledText;
+    stream.push({
+      id: "settled:" + parent.id,
+      at,
+      kind: "board",
+      boardKind: "answer",
+      authorId: parent.id,
+      authorName: parent.name,
+      role: "parent",
+      text,
+      ...(typeof turn === "number" ? { turn } : {}),
+      tone: "info",
+    });
+  }
   for (const thought of input.parentActivity?.thoughts ?? []) stream.push(thoughtItem(parent, thought));
   for (const call of parentCalls) stream.push(toolItem(parent, call));
   for (const agent of children) {
     const source = [...input.subagents, ...input.fleet].find((view) => view.id === agent.id);
+    if (source?.streaming) {
+      stream.push({
+        id: "stream:" + agent.id,
+        at: Math.max(agent.lastActiveAt, agent.startedAt),
+        kind: "board",
+        authorId: agent.id,
+        authorName: agent.name,
+        role: agent.seat === "fleet" ? "fleet" : "subagent",
+        text: source.streaming,
+        streaming: true,
+        tone: "running",
+      });
+    }
     for (const thought of source?.thoughts ?? []) stream.push(thoughtItem(agent, thought));
     for (const call of source?.toolCalls ?? []) stream.push(toolItem(agent, call));
   }
+  for (const item of stream) {
+    if (item.id.startsWith("settled:")) settledText.set(item.authorId, { text: item.text, turn: item.turn });
+  }
   stream.sort(BY_TIME);
+  dropStaleStream();
   const limit = input.streamLimit ?? 240;
   /**
    * 截断只能切"过程"，不能切"结论"。
@@ -1344,12 +1593,7 @@ export function buildView(input: CollabViewInput): CollabView {
   const visible =
     stream.length <= limit
       ? stream
-      : (() => {
-          const tail = stream.slice(-limit);
-          const cut = stream.slice(0, stream.length - limit);
-          const kept = cut.filter((item) => item.kind === "recruit" || item.kind === "board");
-          return kept.length === 0 ? tail : [...kept.slice(-20), ...tail];
-        })();
+      : keepTail(stream, limit);
 
   const archived = children.filter((child) => child.state === "archived");
   /**
@@ -1379,7 +1623,29 @@ export function buildView(input: CollabViewInput): CollabView {
   const unverified = children.filter(
     (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
   );
-  const artifacts = input.board.filter((entry) => entry.kind === "artifact").length;
+  /**
+   * 「黑板上有交付物」：artifact 记录 **或** 带了 commit/verify 证据的汇报。
+   *
+   * 只数 kind=artifact 是错的：面板的输入框里根本没有 artifact 这个类型按钮，
+   * 而"做完一件事"的汇报天然带 commit:<sha> / verify:0:<cmd> 锚点（见 evidence.ts）。
+   * 旧口径下这件事干得再实，deliver 也永远是 0 —— 人只能自己去点「放行」绕过它。
+   */
+  const artifacts = input.board.filter((entry) => entry.kind === "artifact" || isDelivery(entry)).length;
+  /**
+   * 已发出的指令条数：黑板上一行真派活都没有时，deliver 的红不是"缺交付"，是"还没开工"。
+   *
+   * 判据只认**能拉起人**的记录：claim（认领）、带 assign: 锚点的记录、@席位 点名的
+   * 记录、task（人派的活）。note / question / answer 不算 —— 上一版对空板发的那句
+   * 「gate 还阻塞在这些条件上」正是 note，它自己被算成指令就成了自指，催办后条件一条
+   * 也没变绿。规则本体在 lib/collab/gate-fix.ts（recruit 分支）。
+   */
+  const dispatches = input.board.filter(
+    (entry) =>
+      entry.kind === "claim" ||
+      entry.kind === "task" ||
+      (entry.refs ?? []).some((ref) => /^assign:/i.test(ref.trim())) ||
+      /^\s*@[a-z]/i.test(entry.text),
+  ).length;
   /**
    * 空转：主 Agent 说「我马上去做」却一次工具都没调。判据见 lib/collab/stall.ts。
    *
@@ -1394,12 +1660,12 @@ export function buildView(input: CollabViewInput): CollabView {
     thoughts: input.parentActivity?.thoughts ?? [],
   });
 
-  /** 未决提问：一条 answer 只抵消一条 question，多问少答时剩余数量就是阻塞项。 */
-  let openQuestions = 0;
-  for (const entry of input.board) {
-    if (entry.kind === "question") openQuestions += 1;
-    else if (entry.kind === "answer" && openQuestions > 0) openQuestions -= 1;
-  }
+  /**
+   * 未决提问：按 seq 逐条算「哪一条还开着」，不再用净额。
+   * 净额算不出是哪一条，也认不出「带 key 的提问已经被点名关掉」，
+   * 于是面板会一直催一个早就答过的问题（判据在 lib/collab/decision-key.ts）。
+   */
+  const openQuestions = countOpenDecisions(input.board);
 
   /**
    * 空集不算阻塞：没有子 Agent 时「全部子 Agent 通过校验」是 vacuously true。
@@ -1514,7 +1780,13 @@ export function buildView(input: CollabViewInput): CollabView {
     stream: visible,
     groups: groupStream(visible),
     handoffs,
-    gate: { state: blockedBy.length === 0 ? "open" : "blocked", conditions, blockedBy },
+    gate: {
+      state: blockedBy.length === 0 ? "open" : "blocked",
+      conditions,
+      blockedBy,
+      dispatches,
+      passed: conditions.filter((condition) => condition.pass).length,
+    },
     triage: triageSignals(input.board, input.now),
     evidenceByTask: evidenceByTask(input.board),
     gateReleased: gateReleased(input.board),

@@ -52,4 +52,12 @@ export interface SessionActivityView {
    * 缺省 = 这一轮没在输出（或刚收工，气泡已经撤掉）。
    */
   streaming?: string;
+  /**
+   * 上一轮落定的正文（message_end 时留下，上限 4k 字）。
+   *
+   * 不是每段回答都会落板：主 Agent 常在正文里直接讲完，只把一句结论 post 到黑板。
+   * 气泡撤掉后如果没有这条，那几百字就从协作页消失了 —— 人看到的是"闪一下没了"。
+   * 面板据此补一条「已落定」的正文（lib/collab/model.ts 的 settledText）。
+   */
+  settledText?: { text: string; at: number };
 }

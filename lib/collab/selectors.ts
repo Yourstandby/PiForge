@@ -18,7 +18,9 @@ export function latestToolByAgent(
 ): Record<string, ToolPulse> {
   const out: Record<string, ToolPulse> = {};
   for (const item of stream) {
-    if (item.kind !== "tool") continue;
+    /* 思考项（kind: "note" + thought）的 text 是推理原文，不是工具名 —— 一起排掉， */
+    /* 否则节点卡的「刚跑 · X 前」会贴上一整段思考。 */
+    if (item.kind !== "tool" || item.thought !== undefined) continue;
     out[item.authorId] = { text: item.text, at: item.at };
   }
   return out;
@@ -31,7 +33,14 @@ export function recentToolsByAgent(
 ): Record<string, Array<{ text: string; tone: string }>> {
   const out: Record<string, Array<{ text: string; tone: string }>> = {};
   for (const item of stream) {
-    if (item.kind !== "tool") continue;
+    /**
+     * 只要工具调用。
+     *
+     * 以前只判 kind !== "tool"，但思考项（kind: "note" + thought）的 text 是推理原文，
+     * 一进这个表就被当成「最近跑的工具」贴到节点卡上 —— 于是板上出现一整段思考正文。
+     * 卡片的位置是「这一轮在跑什么」，正文属于线程与抽屉，不该溢到这里。
+     */
+    if (item.kind !== "tool" || item.thought !== undefined) continue;
     const list = (out[item.authorId] ??= []);
     list.push({ text: item.text, tone: item.tone });
     if (list.length > limit) list.shift();

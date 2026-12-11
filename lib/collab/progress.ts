@@ -112,8 +112,20 @@ export function deriveProgress(input: ProgressInput, previous?: ProgressPhase): 
     phase = "waking";
   }
 
-  /* 收工只在「起来过且现在不在跑」时成立；还没醒来绝不能判成收工。 */
-  if (input.everRan && !input.agentRunning && phase !== "waking") {
+  /**
+   * 收工在两种情况下成立，且都要求「现在不在跑」：
+   *
+   *  1. 起来过（everRan）：正常收工；
+   *  2. 从没看到它跑起来、但停在 reading：短轮次 / 面板后挂时一次都没撞上
+   *     agentRunning=true，everRan 永远是 false —— 阶段条就永远停在「读板拆解」，
+   *     产出都已经在磁盘上了还在念进度。
+   *
+   * 判据取 phase 而不是 moved：moved 与 taskCount 是两回事，靠 moved 收口会把
+   * 「刚拆完、等席位接」的 decomposed 也当成收工，进度条在派活的瞬间就消失。
+   *
+   * 还没醒来（waking 且零动作）绝不能判成收工：那才是真的还没开始。
+   */
+  if (!input.agentRunning && phase !== "waking" && (input.everRan || phase === "reading")) {
     phase = "settled";
   }
 

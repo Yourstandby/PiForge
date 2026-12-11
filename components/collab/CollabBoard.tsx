@@ -30,6 +30,9 @@ import {
 import { useI18n } from "../I18nProvider";
 import type { PendingRecruit } from "./RecruitBar";
 import { AgentAvatar } from "./AgentAvatar";
+import { CrewStateBadge } from "./CrewStateBadge";
+import { crewStateFor } from "@/lib/collab/crew-status";
+import type { CrewStateView } from "@/hooks/useCollabHealth";
 
 const STATUS_KEY: Record<CollabStatus, TranslationKey> = {
   working: "collab.status.working",
@@ -69,10 +72,18 @@ type NodeCardProps = {
   awaiting?: ReadonlySet<string> | null;
   /** 这一帧轮到他播动效（热态窗口内、且在预算之内）。 */
   animated?: boolean;
+  /** 刚被派到活（1.5s 内入场）：播一次「派活到达」的擦入，不是循环动画。 */
+  fresh?: boolean;
   /** 这位的申请被配额拒了：角标换成「配额已满」，不再假装还在等。 */
   denied?: { reason: string | null; detail: string } | null;
   /** 同时在下游跑的兄弟数：≥2 才值得说「并行 ×2」，否则读者以为是串行。 */
   parallel?: number;
+  /** worker 自己写的状态行归并结果：与面板推断的 status 并排显示，不互相覆盖。 */
+  crew?: CrewStateView | null;
+  /** 控制面：打断 / 重开（重开 = 新建会话，不是让它自己重启）。 */
+  onControl?: (agentId: string, action: "interrupt" | "restart") => void;
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
 };
 
 /**
@@ -100,7 +111,12 @@ const NodeCard = memo(function NodeCard({
   recent = null,
   awaiting = null,
   animated = false,
+  fresh = false,
   denied = null,
+  crew = null,
+  onControl,
+  readOnly = false,
+  readOnlyReason,
 }: NodeCardProps) {
   const { t } = useI18n();
   /** 头像上单击与双击抢同一个手势：单击延后 180ms，给双击一次反悔的机会。 */
@@ -126,11 +142,20 @@ const NodeCard = memo(function NodeCard({
    * 一列里唯一需要进度条的是正在推进或卡住的那张。
    */
   const quietProgress = !isDir && pct === 0 && agent.status !== "working" && agent.status !== "blocked";
-  const pctText = quietProgress
-    ? ""
-    : isDir
-      ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
-      : t("collab.progress", { pct });
+  /**
+   * 「清单 0/0」是不能印的。
+   *
+   * 之前 isDir 无条件印 checklistCount，于是还没拆出任何一条时，总监卡上写着
+   * 「清单 0/0」并配一条空 meter —— 同一块板下面又说「还没有派活」，两句话互相
+   * 矛盾，人只能怀疑是不是坏了。没有清单就不说话；拆出条目后照旧显示进度。
+   */
+  const hasChecklist = isDir && tasks.length > 0;
+  const pctText =
+    quietProgress || (isDir && !hasChecklist)
+      ? ""
+      : isDir
+        ? t("collab.detail.checklistCount", { done: doneTasks, total: tasks.length })
+        : t("collab.progress", { pct });
   /**
    * 预算徽标：已用上下文 / 额度 · 已用轮 / 上限。
    *
@@ -156,7 +181,7 @@ const NodeCard = memo(function NodeCard({
   const capGated = capStates.some((state) => state === "gated");
   const capTally = skillsOn || mcpOn ? "S" + skillsOn + " M" + mcpOn : "";
   const hop = isDir
-    ? "fan-out · " + agent.children.length + " tracks" +
+    ? t("collab.board.fanout", { count: String(agent.children.length) }) +
       (parallel > 1 ? " · " + t("collab.parallel", { n: String(parallel) }) : "")
     : next
       ? "→ " + next.name + " · " + (next.label ?? "handoff")
@@ -206,6 +231,7 @@ const NodeCard = memo(function NodeCard({
       data-empty={emptySeat ? "true" : "false"}
       data-awaiting={waitingForHelp ? "true" : "false"}
       data-animate={animated ? "true" : "false"}
+      data-fresh={fresh ? "true" : "false"}
       aria-disabled={emptySeat ? "true" : undefined}
       onClick={() => {
         if (emptySeat) return;
@@ -244,6 +270,46 @@ const NodeCard = memo(function NodeCard({
       <span className="node-text">
         <span className="node-line">
           <span className="node-name">{agent.name}</span>
+          {/* 状态紧贴名字：原来它孤零零挂在卡右端 56px 的 meta 列里，离头像 300px 远，
+              眼睛要在卡的两头来回跳才拼出「这是谁 + 他在干嘛」。颜色仍来自 STATUS_COLOR，
+              形状差异由 CSS 按 data-status 给（色盲不只靠色相）。 */}
+          <span className="node-status" data-status={agent.status} style={{ color: STATUS_COLOR[agent.status] }}>
+            {t(STATUS_KEY[agent.status])}
+          </span>
+          {/* 状态行是 worker 的**声明**，上面那个 status 是面板的**推断**。两者不一致
+              本身就是信息（它说 blocked，面板还在转圈 = 推断过期了），所以并排显示。 */}
+          <CrewStateBadge crew={crew} onJump={() => onSelect(agent.id)} />
+          {/* 控制面：有 API 没有操作者等于没有。两个动作结果不同（打断留会话、重开换会话），
+              所以是两枚按钮而不是一个「重新开始」。重开走会话重建，不由 worker 自己重启 ——
+              发一条文本让它「重启自己」Host 会返回 ok:false，会话里只多一句没人执行的话。 */}
+          {onControl ? (
+            <span className="node-controls inline-flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyReason : "打断这一轮（会话保留，可继续说话）"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onControl(agent.id, "interrupt");
+                }}
+                className="rounded-[5px] border border-[#E1E6EE] px-1 text-[10px] leading-4 text-[#4B5563] hover:bg-[#F2F3F6] disabled:opacity-40"
+              >
+                打断
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyReason : "重开 = 新建会话并让它从黑板恢复上下文，不是让它自己重启"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onControl(agent.id, "restart");
+                }}
+                className="rounded-[5px] border border-[#E1E6EE] px-1 text-[10px] leading-4 text-[#4B5563] hover:bg-[#F2F3F6] disabled:opacity-40"
+              >
+                重开
+              </button>
+            </span>
+          ) : null}
           {agent.placeholder && <span className="node-chip">{t("collab.seat.default")}</span>}
           {/* 常驻 / 临时一眼分得清：常驻跑完还在，临时跑完即终态。 */}
           {agentKindOf(agent) === "resident" && (
@@ -320,17 +386,22 @@ const NodeCard = memo(function NodeCard({
               {pctText}
             </span>
             <span className={isDir ? "meter meter-wide" : "meter"} aria-hidden="true">
-              <i className="meter-fill" style={{ width: meterPct + "%", background: STATUS_COLOR[agent.status] }} />
+              {/* 用 transform 而不是 width：width 每秒写一次就是每秒一次 layout，
+                  多张卡叠加时掉帧明显；scaleX 只走合成层。transform-origin 在 CSS 里定在左侧。 */}
+              <i
+                className="meter-fill"
+                style={{ transform: "scaleX(" + meterPct / 100 + ")", background: STATUS_COLOR[agent.status] }}
+              />
             </span>
           </>
         ) : null}
-        <span className="node-status" style={{ color: STATUS_COLOR[agent.status] }}>
-          {t(STATUS_KEY[agent.status])}
-        </span>
       </span>
-      {hop && (
+      {/* 第三行是一条「路径 + 时长」行：原来 .hop 独占一格且时距 2px，它和下面的
+          清单之间没有分隔，读起来像卡片溢出的残行。现在由 CSS 给它一条细分隔线。 */}
+      {(hop || time) && (
         <span className="hop">
           {hop}
+          {hop && time ? <span className="hop-sep" aria-hidden="true">·</span> : null}
           {time ? <span className="hop-time">{time}</span> : null}
         </span>
       )}
@@ -377,6 +448,64 @@ function sameNodeCard(prev: NodeCardProps, next: NodeCardProps): boolean {
     if (prev.caps[index]!.id !== next.caps[index]!.id) return false;
   }
   return true;
+}
+
+/**
+ * 候选答案的显示文案：一句话说清"选了会发生什么"，不抄一整段模型原文。
+ * 原样贴 label 时，一条 80 字的总结会把整行撑满、方框被挤到看不见；
+ * 这里只取第一个分句（中英标点都切），超过 18 字再截到 18 并加省略号。
+ */
+function shortChoiceLabel(label: string): string {
+  const raw = label.trim();
+  if (!raw) return "…";
+  // 第一个分句：句号/分号/叹号/问号/换行都算断句，中英标点一起切。
+  const first = raw.split(/[。；;！!？?\n]/)[0]?.trim() ?? "";
+  const text = first || raw;
+  const chars = Array.from(text);
+  return chars.length > 18 ? chars.slice(0, 18).join("") + "…" : text;
+}
+
+/**
+ * 未决提问下面的候选答案：上下列、每行自带一个自绘方框。
+ * 用 li/button 而不是原生 input —— 方框要自己控样式与勾选动画；
+ * 点击后锁住（disabled）避免连点把同一个选择派发两次。
+ */
+function AskChoices({
+  choices,
+  onPick,
+}: {
+  choices: readonly { id: string; label: string }[];
+  onPick: (choice: { id: string; label: string }) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <ul className="node-ask" role="group" aria-label="可选答案">
+      {choices.slice(0, 4).map((choice) => {
+        const active = picked === choice.id;
+        return (
+          <li key={choice.id}>
+            <button
+              type="button"
+              className="ask-choice"
+              aria-pressed={active}
+              data-picked={active ? "true" : "false"}
+              disabled={picked !== null}
+              onClick={() => {
+                if (picked) return;
+                setPicked(choice.id);
+                onPick(choice);
+              }}
+            >
+              <span className="ask-box" aria-hidden="true">
+                <i className="ask-tick" />
+              </span>
+              <span className="ask-label">{shortChoiceLabel(choice.label)}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function PendingNode({
@@ -428,6 +557,9 @@ function GateCard({
   onRelease,
   targets = {},
   onPick,
+  waitNote,
+  readOnly = false,
+  readOnlyReason,
 }: {
   gate: CollabGate;
   /** 已经按下过放行：只有它为真才敢说「已放行 10% 灰度」。 */
@@ -437,11 +569,32 @@ function GateCard({
   /** 条件 id → 卡在哪些 agent 身上（见 lib/collab/selectors.gateTargetsOf）。 */
   targets?: Partial<Record<string, string[]>>;
   onPick?: (agentId: string) => void;
+  /** 只剩 idle 时点「解除阻塞」的结果说明：那一条没有可发的指令，只解释为什么不发。 */
+  waitNote?: string | null;
+  /** 只读（工作区锁在别人手里）：放行是落地动作，先置灰并给出原因。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
 }) {
   const { t } = useI18n();
   const tone = gate.state === "open" ? "open" : "blocked";
-  const failed = gate.conditions.filter((condition) => !condition.pass).length;
-  const blockedBy = gate.blockedBy.map((id) => t(CONDITION_KEY[id])).join(" · ");
+  /* 两个集合不等价，别混着数：conditions 有 7 条，blockedBy 只收真正挡路的几条
+     （reviewed / audit / stall 只报不卡）。上一版条数按 conditions 数、原因按
+     blockedBy 取，同一句里两半是两拨人（audit 也不过时印成「X · 2 条未达」）。 */
+  const blocking = gate.blockedBy;
+  const blockerNames = blocking.map((id) => t(CONDITION_KEY[id])).join(" · ");
+  /**
+   * 每个未通过条件「还差什么」的一句话。
+   *
+   * 条件值只有计数（0/4、0），而人能做的动作是有方向的：verify 要那个席位补证据或重跑
+   * 失败的那条命令、deliver 要一条带 commit/verify 的汇报、idle 是等它跑完、quiet 是回
+   * 那条提问。写在行里，人不必先猜哪个条件是「能自己做」的。
+   */
+  const conditionHints: Partial<Record<GateConditionId, string>> = {
+    verify: t("collab.gate.verifyNext"),
+    deliver: t("collab.gate.deliverNext"),
+    idle: t("collab.gate.idleNext"),
+    quiet: t("collab.gate.quietNext"),
+  };
   /**
    * 放行那一句必须由数据决定，不能写死。
    *
@@ -453,9 +606,35 @@ function GateCard({
    * gateReleased 于是恒为 false —— 文案说「条件已满足 — 放行即交接」，那颗按钮却
    * 点不动，等于把人请到一个没有门的门口。只有按过之后才该锁住。
    */
+  /**
+   * 一行都还没派出去的时候，别把「贴一条 commit:/verify: 证据」当成人的下一步。
+   *
+   * 空板上 deliver 是红的，可它缺的不是证据 —— 是还没开工。这一版之前，条件行印出
+   * 「贴一条 commit:/verify: 证据」、结论行再印「阻塞于 黑板上有交付物 · 1 条未达」，
+   * 底下那颗按钮发的却是一句催办 note：三句话指向三个动作，而一个都做不到。
+   * 现在三处统一说同一件事：先派活。
+   */
+  const idleBoard = tone === "blocked" && (gate.dispatches ?? 0) === 0 && blocking.length <= 1;
+  /**
+   * 通过的条件默认收起 —— 七行里六行是绿的，可绿色那几行既不是问题也不是动作，
+   * 却把「哪儿卡着」和「解除阻塞」挤到折叠区边缘。默认只留没通过的几行（它们才是
+   * 按钮管的那几条），绿色收成一行「其余 N 条已通过 · 展开」。
+   *
+   * 判据是 pass，不是 blocking：只报不卡的 reviewed / audit / stall 没通过时也算「问题行」，
+   * 收起来就等于把它们藏掉（那几行本来就没有别处可看）。点击状态记在组件里，
+   * 不写黑板 —— 展开与否是看的人的事，不是团队事实（与 gateWait 同一分寸）。
+   */
+  const [showPassed, setShowPassed] = useState(false);
+  const failedConds = gate.conditions.filter((condition) => !condition.pass);
+  const passedConds = gate.conditions.filter((condition) => condition.pass);
+  const shownConds = showPassed ? gate.conditions : failedConds;
   const note =
-    tone === "blocked"
-      ? t("collab.gate.blockedBy", { items: blockedBy }) + " · " + failed + " 条未达"
+    tone === "blocked" && waitNote
+      ? waitNote
+      : idleBoard
+      ? t("collab.gate.notStarted")
+      : tone === "blocked"
+      ? t("collab.gate.blockedBy", { items: blockerNames }) + " · " + blocking.length + " 条未达"
       : released
         ? "已放行 10% 灰度 · Ops 接管"
         : t("collab.gate.readyHint");
@@ -468,15 +647,60 @@ function GateCard({
           </span>
           {/* 「Gate · 灰度准入」是内部实现词：人要看的是「这一轮能不能交付」。 */}
           <span className="gate-title">准入检查</span>
-          <span className="gate-chip" data-state={tone}>
-            {t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
+          {/* 状态词把结论说完两遍了，第二遍换成「几条」。 */}
+          <span
+            className="gate-chip"
+            data-state={tone}
+            title={t(tone === "open" ? "collab.gate.open" : "collab.gate.blocked")}
+          >
+            {tone === "open" ? t("collab.gate.open") : blocking.length + " 条阻塞"}
           </span>
         </div>
         <div className="gate-conds">
-          {gate.conditions.map((condition) => {
+          {passedConds.length > 0 ? (
+            <button
+              type="button"
+              className="gate-fold"
+              aria-expanded={showPassed}
+              onClick={() => setShowPassed((open) => !open)}
+            >
+              <i className="gate-cond-dot" aria-hidden="true" />
+              <span className="gate-fold-label">
+                {t("collab.gate.passedFold", { count: passedConds.length })}
+              </span>
+              <span className="gate-fold-go" aria-hidden="true">
+                {/* 「展开 / 收起」两个词在 336px 右栏里占掉半行，而 aria-expanded 已经
+                    把状态说给读屏器了 —— 视觉上收成一个箭头即可。 */}
+                {showPassed ? "▾" : "▸"}
+              </span>
+            </button>
+          ) : null}
+          {shownConds.map((condition) => {
             /* 没通过、且能指到具体的人 → 这一行可点，点了跳到第一个卡住的人。 */
             const stuck = condition.pass ? [] : (targets[condition.id] ?? []);
+            /**
+             * 「0/4」这种只有数字的行，人不知道下一步做什么。
+             *
+             * verify 尤其如此：条件名写的是「全部子 Agent 通过校验」，而它失败时唯一
+             * 可行动作是「让那个席位补证据 / 重跑失败的那条命令」—— 谁、哪条命令，
+             * 只有点在这一行上跳过去才看得到。把「还差什么」直接印在行里。
+             */
+            const missing = condition.pass
+              ? ""
+              : idleBoard && condition.id === "deliver"
+                ? t("collab.gate.deliverEmptyNext")
+                : (conditionHints[condition.id] ?? "");
             const label = t(CONDITION_KEY[condition.id]);
+            /**
+             * 分母为 0 的「0/0」既不是 0% 也不是 100%，读起来只像故障。
+             * 没有可统计的项时印一个破折号，并说明它为什么是空的；
+             * 「0/1」保留原样 —— 那是「1 条里 0 条过」，语义是准的。
+             */
+            const total = Number(condition.value.split("/")[1]);
+            /* 分母为 0 时印破折号，但解释不能塞进 title：title 在触屏和键盘上都不可达，
+               而这一格恰恰是判断「这轮 Gate 到底算过没有」的位置。破折号对读屏器只是一声
+               "em dash"，所以给它 aria-hidden，另配一句 sr-only 的完整话。 */
+            const valueText = total === 0 ? "—" : condition.value;
             return (
               <button
                 type="button"
@@ -489,24 +713,48 @@ function GateCard({
                   if (stuck[0]) onPick?.(stuck[0]);
                 }}
               >
-                <i className="gate-cond-dot" aria-hidden="true" />
-                <span className="gate-cond-label">{label}</span>
-                <span className="gate-cond-val">{condition.value}</span>
+                {/* 两行结构：第一行「圆点 + 标签 + 右值」，第二行是灰色的「还差什么」。
+                    之前三个 flex 挤在同一行、两个 min-width:0 互相省略，读不成句子。 */}
+                <span className="gate-cond-main">
+                  <i className="gate-cond-dot" aria-hidden="true" />
+                  <span className="gate-cond-label">{label}</span>
+                  {!condition.pass && !blocking.includes(condition.id) ? (
+                    <span className="gate-cond-tag" title="不算阻塞，计入只报不卡">
+                      只报不卡
+                    </span>
+                  ) : null}
+                  <span className="gate-cond-val">
+                    <span aria-hidden={total === 0 ? "true" : undefined}>{valueText}</span>
+                    {total === 0 ? <span className="sr-only">本轮没有可统计的项</span> : null}
+                  </span>
+                </span>
+                {missing ? <span className="gate-cond-next">{missing}</span> : null}
               </button>
             );
           })}
         </div>
         <div className="gate-foot">
-          <span className="gate-note" data-state={tone}>
+          <span className="gate-note" data-state={idleBoard ? "idle" : tone}>
             {note}
           </span>
           <span className="gate-act">
             {tone === "blocked" ? (
-              <button type="button" className="gate-go" onClick={onFix}>
-                {t("collab.gate.unblock")}
+              <button
+                type="button"
+                className="gate-go gate-go-primary"
+                onClick={onFix}
+                data-tone={idleBoard ? "start" : undefined}
+              >
+                {idleBoard ? t("collab.gate.startInstead") : t("collab.gate.unblock")}
               </button>
             ) : (
-              <button type="button" className="gate-go" onClick={onRelease} disabled={Boolean(released)}>
+              <button
+                type="button"
+                className="gate-go gate-go-primary"
+                onClick={onRelease}
+                disabled={Boolean(released) || readOnly}
+                title={readOnly ? readOnlyReason : undefined}
+              >
                 {t("collab.gate.release")}
               </button>
             )}
@@ -576,6 +824,7 @@ export function CollabBoard({
   onRejectPending,
   live,
   onToggleLive,
+  gateWaitNote,
   tasks = [],
   caps = {},
   recalls = {},
@@ -587,6 +836,10 @@ export function CollabBoard({
   onDecide,
   awaiting = null,
   denied = null,
+  crew = {},
+  readOnly = false,
+  readOnlyReason,
+  onControlSeat,
 }: {
   view: CollabView;
   now: number;
@@ -594,8 +847,16 @@ export function CollabBoard({
   onSelect: (agentId: string) => void;
   onGateFix?: () => void;
   onGateRelease?: () => void;
+  /** 只剩 idle 时按「解除阻塞」的说明（见 CollabSurface 的 gateWait）。 */
+  gateWaitNote?: string | null;
   /** 人真的按过放行：Gate 卡片的文案据此决定说"已放行"还是"条件已满足"。 */
   gateReleased?: boolean;
+  /** worker id / "*" → 状态行归并结果（来自 /api/collab/health）。 */
+  crew?: Record<string, CrewStateView>;
+  /** 只读（工作区锁在别人手里）：控制面与合并类按钮一律置灰。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
+  onControlSeat?: (agentId: string, action: "interrupt" | "restart") => void;
   onZoom?: (agentId: string) => void;
   pending?: readonly PendingRecruit[];
   onApprovePending?: (item: PendingRecruit) => void;
@@ -653,9 +914,15 @@ export function CollabBoard({
    * 按身份点数：常驻席位（含被常驻 Agent 占用的位子）/ 临时招募 / 外部 worker。
    *
    * 原来只报 view.agents.length —— 4 张从未启动的空位和真实招募混成一个数，
-   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。
+   * 「5 个席位，1 个在跑」读起来像有 5 个东西在忙。所以先剔掉空位再点数：
+   * agentKindOf 会把 placeholder 归成 seat（那是给「席位名册」用的），直接在原表上
+   * 数还是把空位算成常驻 —— 这就是板头「4 个常驻席」的来源。
    */
-  const seatCounts = seatKindCounts(view.agents);
+  const filled = view.agents.filter((agent) => !agent.placeholder);
+  const seatCounts = seatKindCounts(filled);
+  /** 一个真席位都没有（空位不算）：板面副行与常驻席数都用它，两句话同源。 */
+  const emptyBoard = seatCounts.seat + seatCounts.resident + seatCounts.temp + seatCounts.fleet === 0;
+  /** 常驻席 = 有人的席位位子：空位已被 filled 剔掉，这里不再重复判 placeholder。 */
   const residentSeats = seatCounts.seat + seatCounts.resident;
   /** 右栏自己的滚动容器：左栏点了人，要把它滚进视野。 */
   const boardRef = useRef<HTMLDivElement>(null);
@@ -678,6 +945,20 @@ export function CollabBoard({
   const handleHover = useCallback((agentId: string | null) => setHovered(agentId), []);
   const shown = rest.filter((agent) => agent.state === "active");
   const roots = shown.filter((agent) => !agent.parentId || agent.parentId === parent.id || !view.byId[agent.parentId]);
+  /**
+   * 预设席位的四张空位卡默认收纳。
+   *
+   * 四张 idle 空位卡常驻在主线上，一进来就把板面撑满，而它们此刻没有任何信息量
+   * ——谁被招募谁才该占地方。所以只把「还空着」的（placeholder=true）折进一行，
+   * 招募后同一张卡变成真实 Agent（placeholder 已为 false），自然离开这个集合、
+   * 回到主线正常显示；跑完归档则走 ArchivedRow，不再回到空位集合。
+   * 只剩一张时不折叠：一张卡和折叠行占的高度差不多，折起来反而多一次点击。
+   */
+  const emptySeats = roots.filter((agent) => agent.placeholder);
+  /** 折叠判据只有一个：空位卡多于一张才折。 */
+  const idleSeats = emptySeats.length > 1 ? emptySeats : [];
+  const visibleRoots = idleSeats.length > 0 ? roots.filter((agent) => !agent.placeholder) : roots;
+  const [showSeats, setShowSeats] = useState(false);
   const kidsOf = (id: string) => shown.filter((agent) => agent.parentId === id);
 
   /* 键盘：板面级快捷键与焦点移动。设计稿里 ↑↓ 走节点、N 招募、A/R 批准拒绝。 */
@@ -808,18 +1089,11 @@ export function CollabBoard({
         </span>
         {/* 待办落点：这个人就是那张未决提问的作者时，答案直接摆在卡下面。 */}
         {ask && ask.agentId === agent.id && ask.choices.length > 0 && (
-          <span className="node-ask">
-            {ask.choices.slice(0, 2).map((choice) => (
-              <button
-                key={choice.id}
-                type="button"
-                className="gate-go"
-                onClick={() => onDecide?.(choice)}
-              >
-                {choice.label}
-              </button>
-            ))}
-          </span>
+          <AskChoices
+            /* 最多 4 条：上下列后不再挤，但再多就是选项爆炸，超出不显示。 */
+            choices={ask.choices.slice(0, 4)}
+            onPick={(choice) => onDecide?.(choice)}
+          />
         )}
         {/* 交接方向：一条沿导轨持续流动的短线（只有真的有去向才跑）。 */}
         {nextOf(agent.id) ? <span className="link-flow" aria-hidden="true" /> : null}
@@ -827,6 +1101,10 @@ export function CollabBoard({
         <NodeCard
           agent={agent}
           tasks={tasks}
+          crew={crewStateFor(crew, agent)}
+          readOnly={readOnly}
+          readOnlyReason={readOnlyReason}
+          {...(onControlSeat ? { onControl: onControlSeat } : {})}
           caps={caps[agent.id] ?? []}
           selected={selectedId === agent.id}
           onSelect={onSelect}
@@ -839,6 +1117,7 @@ export function CollabBoard({
           awaiting={awaiting}
           denied={denied?.get(agent.id) ?? null}
           animated={animatedIds.has(agent.id)}
+          fresh={agent.startedAt > 0 && now - agent.startedAt < 1_500}
           next={nextOf(agent.id)}
           parallel={kids.filter((kid) => kid.status === "working").length}
           {...(onZoom ? { onZoom } : {})}
@@ -870,9 +1149,11 @@ export function CollabBoard({
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
             {boardSignals.length === 0
-              ? view.counts.total === 0
-                ? /* 一个子 Agent 都没有时，整棵树本来就不会有连线/传送点 —— 
-                     不说一句，板子读起来像「加载完了但坏了」。 */
+              ? emptyBoard
+                ? /* 一个真席位都没有时，整棵树本来就不会有连线/传送点 ——
+                     不说一句，板子读起来像「加载完了但坏了」。判据用 filled（剔掉空位）
+                     而不是 counts.total：views 里那 4 张常驻空位让 counts.total 永远是 4，
+                     于是从没派过活的面板说「没有待处理的事」，把「还没开始」读成「干完了」。 */
                   "还没有派活：右上「招募」加一个席位，或在左栏输入框直接写任务"
                 : "没有待处理的事"
               : boardSignals.join("，")}
@@ -910,6 +1191,10 @@ export function CollabBoard({
             <NodeCard
               agent={parent}
               tasks={tasks}
+              crew={crewStateFor(crew, parent)}
+              readOnly={readOnly}
+              readOnlyReason={readOnlyReason}
+              {...(onControlSeat ? { onControl: onControlSeat } : {})}
               caps={caps[parent.id] ?? []}
               selected={selectedId === parent.id}
               onSelect={onSelect}
@@ -925,7 +1210,23 @@ export function CollabBoard({
             /* busy 档位交给 CSS：同时干活的卡一多，流光就该退成静态色环，
                否则整块板子变成跑马灯，反而看不出谁在动。 */
             <div className="bus" data-busy={shown.filter((agent) => agent.status === "working").length >= 4 ? "many" : "few"}>
-              {roots.map(renderNode)}
+              {/* 折叠行排在主线之前：它代表被收起来的那批空位，位置就是它们本来的位置。 */}
+              {idleSeats.length > 0 && (
+                <div key="seat-fold" className="seat-fold">
+                  <button
+                    type="button"
+                    className="seat-fold-go"
+                    aria-expanded={showSeats}
+                    onClick={() => setShowSeats((open) => !open)}
+                  >
+                    <i aria-hidden="true" />
+                    <span>预设席位 {idleSeats.length} 张 · 未招募</span>
+                    <span className="seat-fold-act">{showSeats ? "收起" : "展开"}</span>
+                  </button>
+                  {showSeats && <div className="seat-fold-list">{idleSeats.map(renderNode)}</div>}
+                </div>
+              )}
+              {visibleRoots.map(renderNode)}
               {pending.map((item) => (
                 <div key={item.id} className="slot">
                   <span className="tick" aria-hidden="true" />
@@ -969,9 +1270,12 @@ export function CollabBoard({
             <GateCard
               gate={view.gate}
               released={gateReleased}
+              readOnly={readOnly}
+              readOnlyReason={readOnlyReason}
               targets={gateTargets}
               onPick={onSelect}
               {...(onGateFix ? { onFix: onGateFix } : {})}
+              {...(gateWaitNote ? { waitNote: gateWaitNote } : {})}
               {...(onGateRelease ? { onRelease: onGateRelease } : {})}
             />
           ) : null}
@@ -1005,11 +1309,60 @@ export function CollabBoard({
         </div>
       </div>
 
+      {/*
+        * 板尾改版：键位表折进一个「快捷键」入口，右侧只留交接计数。
+        *
+        * 上一版把五组 kbd 平铺成一行 9px 等宽字：336px 右栏里必然折行，30px 的固定
+        * 高度又把它裁断，于是面板最底部留下「批 / 准 / 拒 / 绝」这样的半截字 ——
+        * 一屏里最像"渲染坏了"的地方，恰好是最不重要的信息。键位是查得到就行的参考，
+        * 不是常驻噪声；交接数才是这一轮的事实，单独成 chip 靠右。
+        */}
       <footer className="board-foot">
-        <span className="foot-keys">
-          <kbd>↑</kbd>
-          <kbd>↓</kbd> 节点 · <kbd>⏎</kbd> 打开 · <kbd>N</kbd> 招募 · <kbd>A</kbd>/<kbd>R</kbd> 批准拒绝 · <kbd>esc</kbd> 关闭
-        </span>
+        <details className="foot-help">
+          <summary className="foot-help-go">
+            <kbd aria-hidden="true">?</kbd>
+            <span>{t("collab.footer.help")}</span>
+          </summary>
+          <ul className="foot-help-list">
+            <li>
+              <span className="foot-help-keys">
+                <kbd>↑</kbd>
+                <kbd>↓</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyNodes")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>⏎</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyOpen")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>N</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyRecruit")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>A</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyApprove")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>R</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyReject")}</span>
+            </li>
+            <li>
+              <span className="foot-help-keys">
+                <kbd>esc</kbd>
+              </span>
+              <span className="foot-help-act">{t("collab.footer.keyClose")}</span>
+            </li>
+          </ul>
+        </details>
         {/* 这里原本还有一格「N 条轨 · N 次交接」：tracks 与 handoffs 传的是同一个数（都是
             view.handoffs.length），同一句话里的两半永远相等，纯属重复的底栏装饰。 */}
         <span className="foot-meta">{t("collab.footer.tracks", { tracks: view.handoffs.length })}</span>

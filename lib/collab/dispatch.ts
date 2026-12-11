@@ -13,7 +13,13 @@
 import type { BoardEntry } from "@contract/domains/board";
 import type { SessionStats } from "@/hooks/agent-session/session-stats";
 import type { ContextBudget } from "@/lib/pi-types";
-import { TEAM_SEATS } from "./team.ts";
+import { TEAM_SEATS, findSeat, type TeamSeat } from "./team.ts";
+import { assertDataPlaneText } from "./control-plane.ts";
+import {
+  DISPATCH_HINT_ACT,
+  DISPATCH_HINT_ASK,
+  type DispatchIntent,
+} from "./dispatch-hints.ts";
 
 /**
  * 随 prompt 一起送到模型的一张图（pi/agent-host 的 ImageContent 形状）。
@@ -52,6 +58,17 @@ function isQuickAsk(entry: BoardEntry): boolean {
   return entry.text.trim().length <= 80;
 }
 
+/** 这条记录点名了哪个席位（refs 的 assign:<seat> 或正文 @Coder/@UI/@QA/@Ops）。 */
+export function mentionedSeat(entry: BoardEntry): TeamSeat | null {
+  for (const ref of entry.refs ?? []) {
+    const m = /^assign:(?:seat:)?([a-z][a-z0-9_-]*)$/i.exec(ref.trim());
+    const seat = m ? findSeat(m[1]!) : undefined;
+    if (seat) return seat;
+  }
+  const inline = /(?:^|[\s，。；、,;:！!？?])@([a-z]+)(?![a-z0-9_-])/i.exec(entry.text.trim());
+  return inline ? findSeat(inline[1]!) ?? null : null;
+}
+
 /**
  * 人是否在正文里明确放行动手（改代码 / 派子 Agent）。
  * 有放行时不再追加"不要 spawn_agent"这类冻结条款——人以当轮消息为准。
@@ -62,7 +79,36 @@ export function allowsWork(entry: BoardEntry): boolean {
   return GO_AHEAD.test(entry.text);
 }
 
-export function buildDispatchMessage(entry: BoardEntry, visibleImages = 0): string {
+/**
+ * 这一轮到底该动手，还是只要一句话。
+ *
+ * 判据优先用**显式意图**（调用方知道人按的是哪个键、点的是哪个按钮），词表只是兜底：
+ * 正则永远漏词 —— 「修复」「优化」「继续」「完成剩余待办」这几个真实的请求全都不在
+ * GO_AHEAD 里，于是它们被当成「只答一句」，面板里连续几轮只有散文、一个席位都没动。
+ * 缺省方向取 act（默认动手）：停下不发是可以恢复的浪费，误冻结则让人以为 agent 坏了。
+ */
+export function resolveIntent(entry: BoardEntry, explicit?: DispatchIntent): DispatchIntent {
+  if (explicit) return explicit;
+  if (entry.kind === "question") return "ask";
+  /** 正文本身就是疑问句（问「是什么/为什么/吗」）→ 只答，别动手。 */
+  const text = entry.text.trim();
+  if (/[吗呢么]$|？|\?\s*$/.test(text)) return "ask";
+  if (GO_AHEAD.test(text)) return "act";
+  /**
+   * 其余一律 act：没认出动作词不等于人没派活。
+   *
+   * 旧的 askOnly 把「没命中词表」当成「只想问一句」，于是「完成剩余待办」「继续」
+   * 这类明确的活也被冻住 —— 词表漏一个词，人就丢一轮。方向反过来才安全。
+   */
+  return "act";
+}
+
+export function buildDispatchMessage(
+  entry: BoardEntry,
+  visibleImages = 0,
+  /** 缺省 = 由 resolveIntent 判定；调用方知道人的真实动作时应显式传（回车=act）。 */
+  intent?: DispatchIntent,
+): string {
   const refs = entry.refs && entry.refs.length > 0 ? " refs=" + entry.refs.join(",") : "";
   /**
    * 附件怎么描述，取决于图有没有真的随消息给出（= prompt 的 images 字段）。
@@ -90,18 +136,32 @@ export function buildDispatchMessage(entry: BoardEntry, visibleImages = 0): stri
         "）：" +
         paths
       : "";
+  /**
+   * 点名了席位的消息必须走派活模板：这条优先于下面的长/短判据（含 question）。
+   * 反面：短消息模板会明说「直接回答」并授权自己动手，人点名的席位永远不会被拉起。
+   */
+  const named = mentionedSeat(entry);
+  if (named) {
+    return [
+      "【协作黑板】#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
+      "【派活】人已经点名把这条交给「" + named.name + "」席位（" + named.role + "）。你是指挥，不要自己接手改代码。",
+      '动作：用 board 工具 post 一条任务，assign:[{seat:"' + named.id + '", task:"<从上面正文提炼一句>", files:["<这条要动的文件>"]}]；refs 写 assign:' + named.id + "。",
+      "正文首行必须是「改动范围：<文件列表>」—— 没有这一行 Host 会拦下并将不派出去。人没写文件时，你根据正文与附件路径自己给出范围。",
+      "派不出去就 post 一条 kind=question 说明卡在哪（缺范围/缺权限/缺凭据），不要自己动手改代码。",
+      named.id ? "派完在这条黑板上回一句「已派给 " + named.name + "」。" : "",
+    ].filter(Boolean).join("\n");
+  }
   if (isQuickAsk(entry)) {
-    /* 短消息默认只约束篇幅，不约束手脚：问句照旧"先结论、不拆解"；一旦正文里出现
-       "帮我落实/允许改代码"这类放行词，就把禁令换成允许动手，避免人放行了还被派发文案挡住。 */
-    const askOnly = entry.kind === "question" || !allowsWork(entry);
+    /* 短消息只压缩篇幅，是否动手由 resolveIntent 判：显式意图优先，词表只兜底。 */
+    const askOnly = resolveIntent(entry, intent) === "ask";
     return [
       "【协作黑板】人问了一句，直接回答。",
       "#" + entry.seq + " [" + entry.kind + "] " + entry.text + refs + files,
       askOnly
         /* 不再要求「用 board post 回一条 answer」：Host 一轮结束会把这轮回答镜像进板
            （board-mirror.ts），模型再回一帖就会同一条回答出现两遍。 */
-        ? "要求：先结论（≤3 句），有必要再用 board read 取上下文。答完不必再回帖——Host 会把本轮结论镜像进黑板。不要拆解任务、不要 spawn_agent。"
-        : "要求：先结论（≤3 句）；人要的是落地，允许改代码、允许 spawn_agent——直接动手，答完写清改了什么、提交在哪（不必再回帖，Host 会镜像进黑板）。",
+        ? DISPATCH_HINT_ASK
+        : DISPATCH_HINT_ACT,
     ].join("\n");
   }
   return [
@@ -187,6 +247,18 @@ async function warmOnce(sessionId: string): Promise<"warm" | "needs-trust" | "er
 /** 把 Host 的原始报错换成一句人话；原文留在 hint 里供排查。 */
 export function humanizeDispatchError(message: string): { text: string; raw: string | null } {
   const raw = message.trim();
+  /**
+   * 舰队槽位满了：Host 的原话是英文 + 一句「自己去停一个」，人在中文面板上连着
+   * 看到五条只会当成系统坏了，看不出真正要做的只有一件事 —— 腾一个槽位。
+   */
+  if (/fleet\s+is\s+full|max_fleet/i.test(raw)) {
+    const limit = /limit\s+(\d+)/i.exec(raw)?.[1];
+    const span = limit ? limit + " 个" : "全部";
+    return {
+      text: "舰队槽位满了（最多 " + span + " Agent 都在跑）：先在右栏停掉一个，或等它跑完再派这一单。",
+      raw,
+    };
+  }
   if (/timed out|timeout|ETIMEDOUT/i.test(raw) || /\b5\d\d\b/.test(raw)) {
     return { text: "Host 没有响应（服务可能正在重启）。可以稍等几秒重试，或回单 Agent 把会话唤醒一次。", raw };
   }
@@ -302,9 +374,11 @@ export async function dispatchBoardEntry(
    * 传进来而不是在这里读：这个模块要保持能在 node 测试里跑。
    */
   images: readonly DispatchImage[] = [],
+  /** 显式意图：调用方知道人按了什么（回车=act）时传；缺省走 resolveIntent。 */
+  intent?: DispatchIntent,
 ): Promise<DispatchMode> {
   /* 正文里「几张图已给出」必须与实际投递一致，否则模型会照实答「看不到」。 */
-  const message = buildDispatchMessage(entry, images.length);
+  const message = buildDispatchMessage(entry, images.length, intent);
   const clientMessageId = "board-" + entry.seq + "-" + Date.now();
   /* 和主对话同一条链路：images 一路到 agent-host 的 prompt 分支 → 模型的 ImageContent。 */
   const withImages = images.length > 0 ? { images } : {};
@@ -325,6 +399,27 @@ export async function dispatchBoardEntry(
     }
     throw new Error(text);
   }
+}
+
+/**
+ * 发一条 follow-up（**不经过黑板**）。
+ *
+ * 收尾守卫用它把「带活停手」续上一轮。为什么不复用 dispatchBoardEntry：那条路径要一条
+ * BoardEntry，会占一个 seq、还会被渲染成板上的一条记录 —— 而这不是「谁说了什么」，
+ * 是系统自己的一次补漏。走同一条 postCommand 通道，但不当板上的事。
+ */
+export async function sendFollowUp(
+  sessionId: string,
+  message: string,
+  timeoutMs = FOLLOW_UP_TIMEOUT_MS,
+): Promise<void> {
+  /* 自动通道的闸：控制意图不许当文本发（判据在 lib/collab/control-plane.ts）。 */
+  assertDataPlaneText(message, "follow-up 通道");
+  await postCommand(
+    sessionId,
+    { type: "follow_up", message, clientMessageId: "guard-" + Date.now() },
+    timeoutMs,
+  );
 }
 
 /**

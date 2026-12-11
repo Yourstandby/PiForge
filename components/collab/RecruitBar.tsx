@@ -19,6 +19,12 @@ const POLICY_KEY = "piforge.collab.recruitPolicy";
 
 
 type Policy = "ask" | "auto" | "off";
+/** 三档的中文名：直接把 ask/auto/off 印在按钮上，人得先知道这三个英文词是什么才敢点。 */
+const POLICY_LABEL = {
+  ask: "collab.recruit.policyAsk",
+  auto: "collab.recruit.policyAuto",
+  off: "collab.recruit.policyOff",
+} as const satisfies Record<Policy, string>;
 export interface PendingRecruit {
   id: string;
   name: string;
@@ -110,20 +116,40 @@ export function RecruitBar({
     }
   };
 
+  /*
+   * 一条横排，不再换行。
+   *
+   * 原来这条是 flex-wrap:wrap + 四个标签（「招募策略」标签 / 占用 0/8 / ask auto off /
+   * 招募按钮）再加条件出现的 .rb-note：右栏实测 360–420px 宽时总宽超出一行，于是
+   * 「招募策略」独占第一行，档位与按钮掉到第二行、被 .board-body 的 overflow-x:hidden
+   * 从右边缘切掉（截图里那个只露出半截的「招募」）。现在收成三段固定内容，
+   * 标签只在宽栏出现，理由写在 CSS 那侧的容器查询里。
+   */
   return (
     <div className="recruit-bar">
-      <span className="rb-sig" data-over={blocked === "limitParent" ? "true" : "false"}>
-        <i aria-hidden="true" />
+      <span className="rb-sig" aria-hidden="true" data-over={blocked === "limitParent" ? "true" : "false"}>
+        <i />
         {t("collab.recruit.policy")}
       </span>
       {/* 计数按「本会话在跑 / 席位+招募额度」显示，与按钮的拦截条件同一口径。 */}
-      <span className="rb-occ" aria-label={"本会话在跑 " + activeChildren.length + " / " + limits.perParent}>
-        {activeChildren.length}/{limits.perParent}
+      {/* 0/8 单独摆着是悬空的：它其实是「本会话在跑的席位 / 每主 Agent 上限」。 */}
+      <span
+        className="rb-occ"
+        title={"本会话在跑的席位 " + activeChildren.length + " / 上限 " + limits.perParent}
+        aria-label={"席位 " + activeChildren.length + " / 上限 " + limits.perParent}
+      >
+        席位 {activeChildren.length}/{limits.perParent}
       </span>
       <div className="seg seg-xs" role="group" aria-label={t("collab.recruit.policy")}>
         {(["ask", "auto", "off"] as const).map((option) => (
-          <button key={option} type="button" aria-pressed={policy === option} onClick={() => setPolicy(option)}>
-            {option}
+          <button
+            key={option}
+            type="button"
+            aria-pressed={policy === option}
+            title={t(POLICY_LABEL[option])}
+            onClick={() => setPolicy(option)}
+          >
+            {t(POLICY_LABEL[option])}
           </button>
         ))}
       </div>
@@ -134,19 +160,32 @@ export function RecruitBar({
         disabled={Boolean(blockedReason) || busy}
         title={blockedReason ?? "挂载在当前主 Agent 下"}
       >
-        {busy
-          ? t("collab.recruit.spawning")
-          : policy === "ask"
-            ? t("collab.recruit.action")
-            : t("collab.recruit.spawn")}
+        {/* 按钮文案不再随档位变：同一颗按钮在 ask 叫「招募」、切到 auto 又叫「派生」，
+            人以为点了会做两件不同的事。动作只有一个 —— 招募。 */}
+        {busy ? t("collab.recruit.spawning") : t("collab.recruit.action")}
       </button>
+      {/*
+        阻塞原因自带一块底板（.rb-note[data-tone]）。
+
+        原来它是一串裸琥珀字，跟在「招募」按钮后面：外层 .recruit-bar 是 nowrap，
+        这条虽然被单独 order:9 flex-basis:100% 撑到第二行，却和板头那排
+        「运行中/思考中/空闲」挤在同一个视觉高度上 —— 两句话挨着读，人只看到
+        「招募…关闭…思考中」糊成一片。现在给它自己的底、自己的左缘、开头的圆点，
+        读起来是「这一条的状态说明」，不是接在按钮后面的半句话。
+      */}
       {blockedReason && (
-        <span className="rb-note">
-          {blockedReason}
+        <span className="rb-note" data-tone={policy === "off" ? "off" : "blocked"} role="status">
+          <i aria-hidden="true" />
+          <span className="rb-note-text">{blockedReason}</span>
           {blocked === "limitParent" && <span className="rb-flag">超阈值</span>}
         </span>
       )}
-      {error && <span className="rb-note">{error}</span>}
+      {error && (
+        <span className="rb-note" data-tone="error" role="alert">
+          <i aria-hidden="true" />
+          <span className="rb-note-text">{error}</span>
+        </span>
+      )}
     </div>
   );
 }

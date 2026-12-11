@@ -26,7 +26,9 @@ test("档位：按文件数/步骤数/形态判定", () => {
 test("normal 档跟随模型窗口 25%（用户定的默认档）", () => {
   const b = resolveSubagentBudget({ plan: { files: 4 }, windowTokens: 200_000 });
   assert.equal(b.tier, "normal");
-  assert.equal(b.tokens, 50_000, "200k × 0.25");
+  // 200k × 0.25 = 50k，低于熔断线（FLOOR_TOKENS = CONTEXT_BREAKER_TOKENS = 64k）时按 64k 兜底：
+  // 分给子 Agent 的预算不能比它自己的熔断阈值还低，否则开局即自杀。
+  assert.equal(b.tokens, 64_000, "200k × 0.25 被 64k 下限抬起");
   assert.equal(b.maxTurns, 12);
   assert.equal(b.exhausted, false);
 
@@ -52,7 +54,8 @@ test("优先级：显式 > 环境变量 > 自动估", () => {
   const fromEnv = resolveSubagentBudget({
     plan: { files: 1 }, windowTokens: 200_000, env: { PIFORGE_SUBAGENT_CONTEXT_TOKENS: "30000" },
   });
-  assert.equal(fromEnv.tokens, 30_000);
+  // 环境变量优先于自动估，但仍要过同一道下限：30k < 64k，抬到 64k。
+  assert.equal(fromEnv.tokens, 64_000);
 
   const auto = resolveSubagentBudget({ plan: { files: 1 }, windowTokens: 200_000, env: {} });
   assert.equal(auto.reason.includes("probe"), true);
@@ -89,7 +92,7 @@ test("缺口账：已花 + 预留一起扣，用尽时的原因要把两个数�
 
 test("窗口未知时按 200k 兜底", () => {
   const b = resolveSubagentBudget({ plan: { files: 4 } });
-  assert.equal(b.tokens, DEFAULT_MODEL_WINDOW * 0.25);
+  assert.equal(b.tokens, Math.max(DEFAULT_MODEL_WINDOW * 0.25, FLOOR_TOKENS));
 });
 
 test("会话总预算：剩余不够就按余额降档，低于可用线直接停派", () => {

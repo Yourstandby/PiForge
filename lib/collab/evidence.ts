@@ -64,6 +64,33 @@ export function verifyTone(entry: Pick<BoardEntry, "refs">): VerifyTone {
   return verifies.every((item) => item.exitCode === 0) ? "ok" : "fail";
 }
 
+/** 一条记录报出来的证据：commit / verify 两种锚点有没有、是不是通过。 */
+export interface DeliveryEvidence {
+  /** 带 `commit:<sha>` 锚点（有具体改动落地）。 */
+  commit: boolean;
+  /** 带 `verify:<exitCode>:<cmd>` 锚点且全部通过（自己跑过校验）。 */
+  verified: boolean;
+}
+
+/**
+ * 这条记录是不是「一次交付」—— 判据是**它带了什么证据**，不是它被贴了哪种 kind。
+ *
+ * 背景：准入检查的「黑板上有交付物」原来只数 `kind === "artifact"`，而"完成一件事"
+ * 根本不需要人手动把记录标成 artifact：实测里 4 条带 commit/verify 的汇报全是
+ * kind=note（面板输入框的类型按钮里也没有 artifact），于是交付条数永远是 0，
+ * deliver 那一行红着，人只能自己去点「放行」。
+ */
+export function deliveryEvidence(entry: Pick<BoardEntry, "refs">): DeliveryEvidence {
+  const { commits } = entryEvidence(entry);
+  return { commit: commits.length > 0, verified: isVerified(entry) };
+}
+
+/** 有 commit 或 verify 锚点 = 这条记录确实在报一件做完的事。 */
+export function isDelivery(entry: Pick<BoardEntry, "refs">): boolean {
+  const evidence = deliveryEvidence(entry);
+  return evidence.commit || evidence.verified;
+}
+
 export function isVerified(entry: Pick<BoardEntry, "refs">): boolean {
   return verifyTone(entry) === "ok";
 }

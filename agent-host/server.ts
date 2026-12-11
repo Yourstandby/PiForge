@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
+import { ensureSuperagentStarted, setPreferredSession, superagentCard, superagentCardFor, superagentOverview, superagentSetPaused } from "./superagent/service.ts";
 import {
   HANDSHAKE_TIMEOUT_MS,
   HEARTBEAT_INTERVAL_MS,
@@ -27,6 +28,8 @@ import { hostPhase } from "./host-phases.ts";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
+import { collectSessionHealth, type SessionHealth } from "../lib/collab/session-health.ts";
+import { MERGE_AUTHORITIES, TASK_DELIVERY_MODES } from "../lib/collab/task-brief.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { readLoopStatus } from "./loop-status.ts";
 import type { HostHealth } from "../contract/methods.ts";
@@ -2185,6 +2188,21 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }
+      case "superagent.overview": {
+        // 只读：把域状态折成卡片模型。没启用就回 { enabled: false }，UI 直接不渲染。
+        // 第一次访问时补一次启动：Host 常常先起来、后才有会话，那会儿派活还没条件。
+        setPreferredSession(readString(params, "sessionId") ?? undefined);
+        if (!superagentOverview()) void ensureSuperagentStarted(log).catch(() => {});
+        const overview = superagentOverview();
+        result(state, frame.id, overview ? superagentCard(overview, params) : superagentCardFor(params));
+        return;
+      }
+      case "superagent.pause": {
+        // 唯一的写操作：只翻一个开关，不中断在跑的 turn、不重建定时器。
+        setPreferredSession(readString(params, "sessionId") ?? undefined);
+        result(state, frame.id, superagentSetPaused(params.paused === true));
+        return;
+      }
       case "watchdog.status": {
         // 只读快照：纯程序层观测结果，不进 prompt、不触发任何模型调用。
         // `locale` 只决定 Host 造的那几句人话用什么语言，不影响任何判定。
@@ -2318,8 +2336,40 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "sessionId and text are required");
           return;
         }
+        /**
+         * 半声明在这里就拒掉：只给 deliveryMode 或只给 mergeAuthority，
+         * 比两个都不给更危险 —— 人以为自己定过合并权限了，实际这单要么被下游拒，
+         * 要么按默认 canonical + human 悄悄跑掉，两种都不是他点下去时以为的那件事。
+         * 两个都不给是合法的「没声明」：下游会按默认走并在任务文本里标「未显式声明」。
+         */
+        const deliveryMode = readString(params, "deliveryMode");
+        const mergeAuthority = readString(params, "mergeAuthority");
+        if (Boolean(deliveryMode) !== Boolean(mergeAuthority)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deliveryMode 与 mergeAuthority 必须成对给");
+          return;
+        }
+        /**
+         * 值域也要在这里拦。
+         *
+         * 拼错的 `"direct_pr"` 能通过上面的"成对"校验，然后在 board-dispatch 里被判成
+         * 不合法 —— 那一步只会落一条中性 note，界面上仍然是「发送成功，只是棋子没动」。
+         * 能在入口一次说清的事，不要留到下游靠人读板子发现。
+         */
+        if (deliveryMode && !(TASK_DELIVERY_MODES as readonly string[]).includes(deliveryMode)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "deliveryMode 必须是 " + TASK_DELIVERY_MODES.join(" / "));
+          return;
+        }
+        if (mergeAuthority && !(MERGE_AUTHORITIES as readonly string[]).includes(mergeAuthority)) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "mergeAuthority 必须是 " + MERGE_AUTHORITIES.join(" / "));
+          return;
+        }
         try {
           const board = getCollabBoard(getAgentDir(), resolveBoardScope(sessionId).board);
+          /**
+           * 交付策略的两个参数：缺省不传 = 没显式声明（Host 会按 canonical + human 走，
+           * 并在任务文本里标「未显式声明」）。成对给了就原样透传，这里不做补全、
+           * 也不猜值 —— 补全会把「人只填了一半」伪装成「人定过了」。
+           */
           const entry = board.post({
             author: {
               id: "user:local",
@@ -2341,9 +2391,24 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
            * 人从面板写的派活也走同一条兜底：面板关着、或前端还没收到 subagents 推送时，
            * 这条记录同样要真的拉起子 Agent，否则右栏只有一张"正在派活"的卡。
            */
-          void dispatchSeatAgents({ sessionId, entry, cwd: sessionCwdOf(sessionId) ?? null }).catch(
-            () => undefined,
-          );
+          void dispatchSeatAgents({
+            sessionId,
+            entry,
+            cwd: sessionCwdOf(sessionId) ?? null,
+            ...(deliveryMode ? { deliveryMode } : {}),
+            ...(mergeAuthority ? { mergeAuthority } : {}),
+          }).catch((error: unknown) => {
+            /*
+             * 这里曾经是 .catch(() => undefined)：派发一挂，界面照样显示「发送成功」，
+             * 然后永远没动静 —— 黑板假装派了、子 agent 一个没起，排查时没有任何线索。
+             * 至少留一行日志，别让失败只存在于「什么都没发生」里。
+             */
+            console.warn(
+              "[board.post] dispatchSeatAgents failed",
+              sessionId,
+              error instanceof Error ? error.message : String(error),
+            );
+          });
           result(state, frame.id, { entry, head: board.head });
         } catch (error) {
           fail(state, frame.id, "E_INVALID_PARAMS", errorText(error));
@@ -2520,6 +2585,55 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         void stopHerdrAgent(id)
           .then((ok) => result(state, frame.id, { ok }))
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
+        return;
+      }
+      /**
+       * 工作区健康：会话锁 / 只读态 / 心跳 / 守卫开关 / worker 状态行。
+       *
+       * 判据必须在这里算：锁的持有者通常就是**本进程**（开会话时抢的锁），
+       * 让渲染进程拿自己的 pid 去比会天天误报「只读」。process.pid 只有在 Host 里才对。
+       */
+      case "session.health": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        void authorizePath(cwd, "read")
+          .then((authorized: string) => {
+            /* sessionId 缺失时保持旧的「同 pid 放行」：老前端不会带这个参数。 */
+            const sessionId = readString(params, "sessionId") ?? undefined;
+            const health: SessionHealth = collectSessionHealth({
+              cwd: authorized,
+              pid: process.pid,
+              ...(sessionId ? { sessionId } : {}),
+            });
+            result(state, frame.id, health);
+          })
+          .catch((error: unknown) => {
+            if (error instanceof AccessDeniedError) {
+              fail(state, frame.id, "ACCESS_DENIED", error.message);
+              return;
+            }
+            fail(state, frame.id, "INTERNAL", errorText(error));
+          });
+        return;
+      }
+      /**
+       * 收尾守卫总开关。守卫读的是**本进程**的 PIFORGE_TURNEND_GUARD，
+       * 所以开关必须落在本进程；渲染层改自己的 env 只会显示成功而什么都不改。
+       */
+      case "guard.flag": {
+        if (typeof params.enabled !== "boolean") {
+          fail(state, frame.id, "E_INVALID_PARAMS", "enabled must be a boolean");
+          return;
+        }
+        if (params.enabled) {
+          delete process.env.PIFORGE_TURNEND_GUARD;
+        } else {
+          process.env.PIFORGE_TURNEND_GUARD = "0";
+        }
+        result(state, frame.id, { enabled: process.env.PIFORGE_TURNEND_GUARD !== "0" });
         return;
       }
       case "env.probe": {

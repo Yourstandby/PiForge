@@ -17,11 +17,23 @@
  */
 import type {
   ExtensionAPI,
+  ExtensionContext,
   ExtensionFactory,
   InlineExtension,
 } from "./sdk-adapter.ts";
+import { isDelegateEnabled, looksDelegated, writeToolPaths } from "./delegate-gate.ts";
+import { guardWrite, noteDelegated, noteTouch } from "./delegate-wire.ts";
 
 const SHELL_TOOL_NAMES: readonly string[] = ["bash", "powershell"];
+
+/** 派活闸门按会话立项；拿不到会话 id 时用一个占位，不能因此装作"没碰过文件"。 */
+function sessionIdOf(ctx: ExtensionContext): string {
+  try {
+    return ctx.sessionManager.getSessionId() || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
 
 export interface ToolGuardConfig {
   enabled: boolean;
@@ -276,6 +288,8 @@ export function createDesktopToolGuardFactory(
 ): ExtensionFactory {
   const config = resolveToolGuard(options.env ?? process.env);
   const isEnabled = () => config.enabled && (options.enabled ? options.enabled() : true);
+  /** 派活闸门（默认关闭）：关着时下面两段连路径都不解析。开关 `PIFORGE_DELEGATE`。 */
+  const delegateGate = isDelegateEnabled(options.env ?? process.env);
 
   return (pi: ExtensionAPI) => {
     const tracker = createParallelTracker(config.maxParallel);
@@ -298,7 +312,17 @@ export function createDesktopToolGuardFactory(
       singleCallHinted = false;
     });
 
-    pi.on("tool_call", (event) => {
+    pi.on("tool_call", (event, ctx) => {
+      // A 主闸（派活闸门）：写类工具落盘前问一次「这轮跨目录了没、派活了没」。
+      // 非 null 就是工具错误，用 pi 原来的 `{block, reason}` 形态返回，不新造错误类型。
+      if (delegateGate) {
+        const sessionId = sessionIdOf(ctx);
+        if (looksDelegated(event.toolName, event.input)) noteDelegated(sessionId);
+        for (const path of writeToolPaths(event.toolName, event.input)) {
+          const reason = guardWrite({ sessionId, path }, options.env ?? process.env);
+          if (reason) return { block: true, reason };
+        }
+      }
       if (!isEnabled()) return;
 
       if (isShellTool(event.toolName)) {
@@ -334,9 +358,14 @@ export function createDesktopToolGuardFactory(
       }
     });
 
-    pi.on("tool_result", (event) => {
+    pi.on("tool_result", (event, ctx) => {
       tracker.end(event.toolCallId);
       if (tracker.peakParallel > stats.peakParallel) stats.peakParallel = tracker.peakParallel;
+      // 落盘成功才记账：被拦下 / 报错的调用不该占掉一个目录跨度。
+      if (delegateGate && !event.isError) {
+        const sessionId = sessionIdOf(ctx);
+        for (const path of writeToolPaths(event.toolName, event.input)) noteTouch({ sessionId, path });
+      }
       if (!isEnabled()) return;
 
       const extra: string[] = [];

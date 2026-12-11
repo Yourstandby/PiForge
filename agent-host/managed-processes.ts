@@ -42,6 +42,13 @@ interface ManagedProcessEntry {
   cwd: string;
   shell: ManagedProcessShell;
   owner: ManagedProcessOwner;
+  /**
+   * 起它的会话（主 Agent）。终态回灌要用它：进程结束后叫醒的是**这个**会话。
+   *
+   * 只在 owner === "agent" 时有值；用户从「进程」面板手起的进程没有归属会话，
+   * 结束也不该把任何会话叫醒。
+   */
+  sessionId: string | null;
   status: ManagedProcessStatus;
   readiness: ManagedProcessReadiness;
   exitReason: ManagedProcessExitReason | null;
@@ -180,6 +187,7 @@ function toView(entry: ManagedProcessEntry): ManagedProcessView {
     cwd: entry.cwd,
     shell: entry.shell,
     owner: entry.owner,
+    sessionId: entry.sessionId,
     status: entry.status,
     readiness: entry.readiness,
     exitReason: entry.exitReason,
@@ -223,8 +231,40 @@ export interface StartManagedProcessOptions {
   name?: string;
   /** Who started it; controls crash-reaper eligibility. Default "user". */
   owner?: ManagedProcessOwner;
+  /**
+   * 起它的会话。给了才会在终态回灌（见 auto-resume 的 processWakeEnabled）：
+   * 人得先看见「这是我让它起的」，进程结束叫醒主 Agent 才算它等的东西回来了。
+   */
+  sessionId?: string;
   /** How to interpret `command`; default "cmd" (spawn shell). */
   shell?: ManagedProcessShell;
+}
+
+/**
+ * 终态监听：进程进入 exited / crashed / stopped 时回调一次（幂等，重复 transition 只报一次）。
+ *
+ * 为什么是监听而不是轮询：进程结束的时刻只有这里知道。轮询要另起一个定时器去
+ * 比对每个进程的 status，既慢又会在进程被回收后丢事件。
+ */
+const terminalListeners = new Set<(view: ManagedProcessView) => void>();
+
+export function onManagedProcessTerminal(listener: (view: ManagedProcessView) => void): () => void {
+  terminalListeners.add(listener);
+  return () => {
+    terminalListeners.delete(listener);
+  };
+}
+
+function notifyTerminal(entry: ManagedProcessEntry): void {
+  if (terminalListeners.size === 0) return;
+  const view = toView(entry);
+  for (const listener of terminalListeners) {
+    try {
+      listener(view);
+    } catch (error) {
+      console.error("managed process terminal listener failed:", error);
+    }
+  }
 }
 
 function transition(entry: ManagedProcessEntry, to: ManagedProcessStatus): void {
@@ -339,6 +379,8 @@ function spawnChild(entry: ManagedProcessEntry): void {
     pushLog(entry, `[exit] code=${code ?? "null"} signal=${signal ?? "none"}`);
     removeProcessRecord(entry.id);
     notifyChange();
+    /* 终态回灌的入口：放在 notifyChange 之后，让界面比唤醒消息先更新。 */
+    notifyTerminal(entry);
   });
 }
 
@@ -367,6 +409,7 @@ export function startManagedProcess(
     shell,
     cwd: options.cwd,
     owner: options.owner ?? "user",
+    sessionId: options.sessionId ?? null,
     status: "starting",
     readiness: "pending",
     exitReason: null,

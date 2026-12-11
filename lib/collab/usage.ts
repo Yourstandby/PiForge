@@ -221,6 +221,16 @@ export interface SegmentMeter {
    * 面板据此加「≈」—— 不假装这是那一轮的原话回执，它只是同一时间窗里的账。
    */
   estimated?: boolean;
+  /**
+   * 缓存/实际的拆分：缓存 = 命中缓存的输入（折扣价），
+   * 实际 = 全价输入 + 缓存写 + 输出。
+   *
+   * 两者都为 undefined 表示来源给不出拆分（老日志 / 思考行只有 tokens），
+   * 界面据此退回只印总数 —— 不伪造，也不印「undefined」。
+   * 两者是**展示用**的拆分：tokens 仍是权威总数，不受拆分影响。
+   */
+  cacheTokens?: number;
+  realTokens?: number;
 }
 
 /** 日志里的一轮（与 agent-host/session-usage.ts 的 rounds 同形）。 */
@@ -229,6 +239,10 @@ export interface UsageRound {
   tokens: number;
   costUsd: number;
   toolCalls: number;
+  /** 命中缓存的输入 token（折扣价）。老日志没有就不拆。 */
+  cacheTokens?: number;
+  /** 全价的部分：input + cacheWrite + output。 */
+  realTokens?: number;
 }
 
 /**
@@ -250,6 +264,9 @@ export function meterFromRounds(
   let tokens = 0;
   let costUsd = 0;
   let hit = 0;
+  /* 只有命中的轮里真带了拆分才累加；全都没有就保持 undefined（老日志），界面退回只印总数。 */
+  let cacheTokens: number | undefined;
+  let realTokens: number | undefined;
   for (const round of rounds) {
     /* at=0 是解析不出时间戳的记录：宁可不认领，也不要错算到别人头上。 */
     if (!(round.at > 0) || round.at < from || round.at >= to) continue;
@@ -257,9 +274,18 @@ export function meterFromRounds(
     tools += Math.max(0, round.toolCalls);
     tokens += Math.max(0, round.tokens);
     costUsd += Math.max(0, round.costUsd);
+    if (typeof round.cacheTokens === "number" && Number.isFinite(round.cacheTokens)) {
+      cacheTokens = (cacheTokens ?? 0) + Math.max(0, round.cacheTokens);
+    }
+    if (typeof round.realTokens === "number" && Number.isFinite(round.realTokens)) {
+      realTokens = (realTokens ?? 0) + Math.max(0, round.realTokens);
+    }
   }
   if (hit === 0) return null;
-  return { tools, tokens, costUsd, reported: tokens > 0 || costUsd > 0, estimated: true };
+  const meter: SegmentMeter = { tools, tokens, costUsd, reported: tokens > 0 || costUsd > 0, estimated: true };
+  if (cacheTokens !== undefined) meter.cacheTokens = cacheTokens;
+  if (realTokens !== undefined) meter.realTokens = realTokens;
+  return meter;
 }
 
 /**

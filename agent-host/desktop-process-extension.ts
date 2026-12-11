@@ -20,10 +20,12 @@ import type {
 import type { ManagedProcessView } from "../contract/domains/processes.ts";
 import {
   getManagedProcess,
+  onManagedProcessTerminal,
   readManagedProcessLogs,
   startManagedProcess,
   type ManagedProcessLogPage,
 } from "./managed-processes.ts";
+import { maybeWakeOnProcessExit } from "./auto-resume.ts";
 import {
   PROCESS_READ_TOOL_NAME,
   PROCESS_WAIT_TOOL_NAME,
@@ -35,6 +37,11 @@ export { RUN_BG_TOOL_NAME };
 export type DesktopProcessExtensionOptions = {
   /** Session project cwd, resolved at execute time. */
   getCwd: () => string;
+  /**
+   * 当前会话 id。给了才会把 run_bg 起的进程绑到会话上，进程终态才能叫醒它。
+   * 缺省（老调用点 / 单测）不绑，行为与以前一致。
+   */
+  getSessionId?: () => string | undefined;
 };
 
 const READ_DEFAULT_LIMIT = 80;
@@ -108,6 +115,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 }
 
+/**
+ * 进程终态 → 唤醒主 Agent（环境变量 PIFORGE_PROCESS_WAKE=1 才开，见 auto-resume.ts）。
+ *
+ * 为什么在这里一次接上就够：所有终态都从 managed-processes 的 exit/error 处理器发出，
+ * 而那是唯一知道「进程真的没了」的地方。放在工具层（process_wait）会漏掉
+ * 没人再 wait 的那种 —— 恰恰是最常见的情况：起了 dev server，人走了。
+ */
+function wireProcessWake(): void {
+  onManagedProcessTerminal((view) => {
+    if (view.owner !== "agent" || !view.sessionId) return;
+    if (view.status !== "exited" && view.status !== "crashed") return;
+    void maybeWakeOnProcessExit({
+      sessionId: view.sessionId,
+      processId: view.id,
+      name: view.name,
+      status: view.status,
+      exitCode: view.exitCode,
+      tail: view.logs.slice(-12).join("\n"),
+    });
+  });
+}
+
 function isTerminal(view: ManagedProcessView): boolean {
   return view.status === "stopped" || view.status === "crashed" || view.status === "exited";
 }
@@ -150,6 +179,8 @@ export function createDesktopProcessFactory(
   options: DesktopProcessExtensionOptions,
 ): ExtensionFactory {
   const { getCwd } = options;
+  /* 每个扩展实例只接一次终态监听：重复接会给同一次退出发多条唤醒消息。 */
+  wireProcessWake();
   return (pi: ExtensionAPI) => {
     registerDomainAction(pi, "shell", "run", {
       name: RUN_BG_TOOL_NAME,
@@ -172,6 +203,8 @@ export function createDesktopProcessFactory(
             command: params.command,
             name: params.name,
             owner: "agent",
+            /* 归属会话：进程结束要叫醒的是它，不是「谁那时正好在看」。 */
+            ...(options.getSessionId?.() ? { sessionId: options.getSessionId!() } : {}),
             ...(params.shell === "powershell" ? { shell: "powershell" as const } : {}),
           });
           return textResult(

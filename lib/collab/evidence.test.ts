@@ -5,6 +5,7 @@ import {
   describeEvidence,
   entryEvidence,
   evidenceStats,
+  isDelivery,
   isVerified,
   unverifiedArtifacts,
   verifyTone,
@@ -69,3 +70,16 @@ test("摘要一行读完", () => {
   assert.equal(describeEvidence({ refs: ["verify:1:npm test", "verify:3:tsc"] }), "verify fail×2");
   assert.equal(describeEvidence({ refs: [] }), "");
 });
+
+test("交付判据看证据不看 kind：带 commit/verify 的汇报也是交付物", () => {
+  /*
+   * 准入检查的「黑板上有交付物」原来只数 kind=artifact，而面板输入框里没有这个类型按钮 ——
+   * 实测里 4 条带 commit/verify 的汇报全是 note，于是 deliver 永远是 0，人只能自己去点放行。
+   */
+  assert.equal(isDelivery({ refs: ["commit:3d39704"] }), true);
+  assert.equal(isDelivery({ refs: ["verify:0:node --test lib/x.test.ts"] }), true);
+  assert.equal(isDelivery({ refs: ["verify:1:pnpm test"] }), false, "失败的校验不算交付证据");
+  assert.equal(isDelivery({ refs: ["path/to/file.ts"] }), false);
+  assert.equal(isDelivery({ refs: undefined }), false);
+});
+

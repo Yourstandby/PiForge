@@ -65,10 +65,47 @@ test("动效只改合成器友好的属性（不触发重排）", () => {
   }
 });
 
+/**
+ * 取某个 @media 块的完整内容（大括号配平）。
+ *
+ * 以前这里用 `css.slice(最后 4000 字符)` 取「最近的那个 reduced-motion 块」——
+ * 补丁层一长，那个块就滑出窗口，断言对着一段没有任何规则的尾巴判失败。
+ * 判据本身没错（确实有退让），错的是取法。
+ */
+function mediaBlocks(condition: string): string[] {
+  const blocks: string[] = [];
+  const head = "@media " + condition;
+  let from = 0;
+  for (;;) {
+    const start = css.indexOf(head, from);
+    if (start === -1) return blocks;
+    const open = css.indexOf("{", start);
+    let depth = 0;
+    for (let i = open; i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      else if (css[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          blocks.push(css.slice(start, i + 1));
+          from = i + 1;
+          break;
+        }
+      }
+    }
+    /* 不配平（文件被截断）：别死循环。 */
+    if (depth !== 0) return blocks;
+  }
+}
+
 test("关掉动效与 reduced-motion 都有对应退让", () => {
-  const reduce = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)", css.length - 4000));
-  assert.ok(reduce.includes("pf-beam-run-a") || reduce.includes("[data-status=\"working\"]"), "working 态缺少 reduced-motion 退让");
-  assert.ok(css.includes("[data-motion=\"off\"]"), "缺少 data-motion=off 退让");
+  /* 任一处 reduced-motion 块关掉了 working 态（导轨流光 / 状态点呼吸）就算数：
+     设计稿与补丁层各有一处，只认最后一段会把另一半当成缺失。 */
+  const reduce = mediaBlocks("(prefers-reduced-motion: reduce)").join("\n");
+  assert.ok(
+    reduce.includes("pf-beam-run-a") || reduce.includes('[data-status="working"]'),
+    "working 态缺少 reduced-motion 退让",
+  );
+  assert.ok(css.includes('[data-motion="off"]'), "缺少 data-motion=off 退让");
 });
 
 test("失败与成功不是同一个动画：放大读作成功，抖动读作出错", () => {

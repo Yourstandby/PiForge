@@ -22,6 +22,7 @@ const BRANCHES: readonly (readonly [string, string])[] = [
   ["if (approval) {", "等你批（人审提问）"],
   /* 顺序必须与文件里的分支顺序一致：这张表是按相邻两项切片找 body 的。 */
   ["if ((item.refs ?? []).some((ref) => ref.trim() === BOARD_SCOPE_NUDGE_REF)) {", "范围被拦下的催办（卡上带一键重派）"],
+  ["if (dispatchMiss) {", "派活没落地（认不出席位 / 拉起失败）"],
   ["if (item.mergedInto !== undefined) {", "派活回执（已并入那条派活）"],
   ['if (kind === "artifact" && item.text.includes("\\n")) {', "代码块（多行 artifact）"],
   ['if (shape === "note") {', "语气块 note（贴图 + 一句话的常见形态）"],
@@ -44,7 +45,7 @@ test("每个形状分支都挂着附件条，贴图不会整组被吞", () => {
     assert.equal(branchBody(start, end).includes(STRIP), true, `${label} 分支没挂附件条：这条分支 return 之后贴图整组消失`);
   }
   /* 最后那条正文分支（refs / 长文本）也要挂：老代码只有这一条是对的，不能改回去。 */
-  assert.equal(thread.split(STRIP).length - 1, 7, "Block() 一共七个 return 分支，每个都必须挂附件条");
+  assert.equal(thread.split(STRIP).length - 1, 8, "Block() 一共八个 return 分支，每个都必须挂附件条");
 });
 
 test("派活明细在每条形状分支里都画，不被分支吞掉", () => {

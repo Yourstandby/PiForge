@@ -179,3 +179,73 @@ test("设计稿的核心结构类在实现里都有落点", () => {
   const missing = must.filter((c) => !src.includes(c));
   assert.deepEqual(missing, [], "这些设计稿结构类没挂上：\n" + missing.join("\n"));
 });
+
+/**
+ * 灰引线保留：泳道连接线与闸门入口那段 1px 竖线是有意画的，不许在「清理」里删掉。
+ *
+ * 这几条线只是 --rail 上的 1px / 3px 装饰，看着像「时间轴轨道」，于是被当成冗余删过一次
+ * （见 collab-patches.css 里 .msg::before 那条撤回注释）。人这次明确要求保留：
+ * 以后不要再拿「没有信息量」当理由清掉它们。
+ */
+test("灰引线保留：泳道连接线与闸门入口竖线不许被清理", () => {
+  const v2 = read("app/collab-v2.css");
+  const layers: Array<[string, string]> = [["design", designCss], ["patches", patchCss], ["v2", v2]];
+  const stub = (css: string, sel: string) => {
+    const at = css.indexOf(sel);
+    return at < 0 ? "" : css.slice(at, at + 260);
+  };
+  for (const [name, css] of layers) {
+    assert.ok(css.includes("--rail:"), name + " 层丢了 --rail 令牌，引线会画不出来");
+    assert.ok(!css.includes("--rail: transparent"), name + " 把 --rail 改成了透明");
+    assert.ok(!stub(css, ".gate-slot::before").includes("content: none"), name + " 把引线的 content 清成 none");
+  }
+  const gateStub = stub(designCss, ".pf-collab .gate-slot::before");
+  assert.ok(gateStub.includes("width: 1px"), "闸门入口那段竖线被删了");
+  assert.ok(gateStub.includes("background: var(--rail)"), "闸门入口竖线不再走 --rail");
+  const slotStub = stub(designCss, ".pf-collab .slot::before");
+  assert.ok(slotStub.includes("var(--rail)"), "泳道连接线不再走 --rail");
+});
+
+/** 同族规则的另一半：说话中的那条引导线原来是 accent 蓝，人要求统一成灰。 */
+test("引导线统一灰阶：说话中 / 流式的左侧竖线不用强调色", () => {
+  const v2 = read("app/collab-v2.css");
+  const streaming = v2.indexOf('[data-agent="streaming"] .msg-body');
+  assert.ok(streaming > 0, "流式预览的引导线规则没了");
+  assert.ok(
+    v2.slice(streaming, streaming + 260).includes("border-left: 2px solid var(--rail)"),
+    "流式预览的左侧竖线必须是灰的 --rail",
+  );
+  const at = v2.indexOf('[data-agent="streaming"] .msg-body');
+  assert.ok(at > 0, "说话中的引导线规则没了");
+  const rule = v2.slice(at, at + 200);
+  assert.ok(rule.includes("border-left: 2px solid var(--rail)"), "左侧竖线必须是灰的 --rail");
+  assert.ok(!rule.includes("var(--accent)"), "引导线不能再用强调色");
+});
+
+/** 正在跑的 agent 前头不留线（人的要求）：跑的时候不画，跑完才落一条灰线。 */
+test("说话中不画引导线：working 态清掉边框与偏移", () => {
+  const v2 = read("app/collab-v2.css");
+
+  const marker = "msg[data-status=\"working\"] .msg-body {";
+  const at = v2.lastIndexOf(marker);
+  assert.ok(at > 0, "缺少 working 态的规则");
+
+  const end = v2.indexOf("}", at);
+  /* 取最靠后的那一条：前面「还在说」的合并规则也带 data-status="working"。 */
+  assert.ok(end > at, "语句块没闭合");
+  const rule = v2.slice(at, end);
+  assert.ok(rule.includes("border-left: 0"), "working 态必须去掉左边线");
+  /* 只清边框会把正文右移 11px：附带的内边距与负外边距必须一起归零。 */
+  assert.ok(rule.includes("padding-left: 0") && rule.includes("margin-left: 0"), "引导线附带的内边距/偏移要一起清掉");
+});
+
+/** 消息前头不画 accent 竖线（人的要求）：选中与跳转高亮只留浅底。 */
+test("消息前头不留竖线：选中 / 跳转只用浅底", () => {
+  const v2 = read("app/collab-v2.css");
+  const sel = '.pf-collab.pf-collab .msg[data-triage-focus="true"] {';
+  const at = v2.indexOf(sel);
+  assert.ok(at > 0, "缺少 triage-focus 覆盖：补丁层那条 inset 2px 竖线会重新露出来");
+  const rule = v2.slice(at, v2.indexOf("}", at));
+  assert.ok(!rule.includes("inset"), "不能再有 inset 竖条");
+  assert.ok(rule.includes("box-shadow: -10px 0 0 var(--accent-soft)"), "高亮改成两侧浅底");
+});

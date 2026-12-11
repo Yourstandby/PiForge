@@ -24,6 +24,13 @@ export interface SubagentToolCallView {
    * 而子 Agent 真正改过的文件永远是 0。
    */
   refs?: string[];
+  /**
+   * 计划调用（`plan`）的原始参数。
+   *
+   * 只有 plan 会带：面板要把「第几步 / 共几步 / 当前步标题」折叠出来，而这些全在参数里
+   * —— 一句 detail 摘要装不下。缺省 = 不是 plan 调用，或参数过大被丢掉。
+   */
+  args?: unknown;
   /** 结果摘录（有界）：面板把它画成终端块，不是完整日志。 */
   result?: string;
 }
@@ -39,6 +46,14 @@ export interface SubagentThoughtView {
   /** 第几轮助手消息（1 起）。 */
   turn: number;
   thinking: string;
+  /**
+   * 这段思考的耗时（毫秒）。
+   *
+   * 面板的流水是一列"谁 · 在做什么 · 多久"：工具行都带时长，思考行原先只有
+   * tokens 与费用，同一列里时间到它就断一次，看起来像"时间不连续"。
+   * 可选：拿不到起点就不写，不用 0 充数。
+   */
+  ms?: number;
   usage?: SubagentUsageView;
 }
 
@@ -110,6 +125,13 @@ export interface SubagentView {
   thoughts?: SubagentThoughtView[];
   /** 派活时划给它的预算 + 已用量：面板据此画「已用/额度」。 */
   budget?: SubagentBudget;
+  /**
+   * 本轮正在输出的末尾一段（有界）。
+   *
+   * 只给「进行中气泡」用：正式正文在 message_end 后由黑板回帖落定。
+   * 缺省 = 这一轮没在输出。
+   */
+  streaming?: string;
   error?: string;
   /** Present after the child finishes; absent while running. */
   verification?: SubagentVerification;

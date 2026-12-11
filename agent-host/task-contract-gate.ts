@@ -9,6 +9,7 @@
  * 之所以不共享实现：agent-host 是独立打包产物，运行时看不到 scripts/。
  */
 import { readFileSync, readdirSync } from "node:fs";
+import { auditSliceBrief } from "../lib/collab/task-brief.ts";
 import { join } from "node:path";
 
 /** 关闭闸门的开关（v3 会接到设置面板；当前用环境变量，off 即跳过）。 */
@@ -233,6 +234,17 @@ export function evaluateTaskContract(raw: string, expectedTaskId: string): Contr
     }
     for (const cmd of slice.verify) {
       if (/(^|\s)--full(\s|$)/.test(cmd)) warnings.push(slice.id + " 用了 --full：并行切片应改用 --changed");
+    }
+    /*
+     * 任务书契约（lib/collab/task-brief.ts）的警告级判据。
+     * 警告而不是硬拒：现有契约的 brief 是自由文本，硬拒会把在跑的东西全卡死；
+     * 进 warnings 就能被看见，等 brief 都按四段写了再谈升级。
+     */
+    if (slice.brief.trim().length > 0) {
+      /* 空 brief 不审：既有契约的 brief 常为空，先只审写了的那批，不制造噪音。 */
+      for (const problem of auditSliceBrief(slice.brief)) {
+        warnings.push(slice.id + " 的 brief：" + problem);
+      }
     }
   }
 

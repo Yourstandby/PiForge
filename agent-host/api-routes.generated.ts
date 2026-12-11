@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：90
+ * 路由数量：95
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -106,6 +106,26 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/browser/bridge",
     segments: ["browser","bridge"],
     load: () => import("../app/api/browser/bridge/route.ts"),
+  },
+  {
+    pattern: "/api/collab/guard",
+    segments: ["collab","guard"],
+    load: () => import("../app/api/collab/guard/route.ts"),
+  },
+  {
+    pattern: "/api/collab/health",
+    segments: ["collab","health"],
+    load: () => import("../app/api/collab/health/route.ts"),
+  },
+  {
+    pattern: "/api/collab/installed-caps",
+    segments: ["collab","installed-caps"],
+    load: () => import("../app/api/collab/installed-caps/route.ts"),
+  },
+  {
+    pattern: "/api/collab/seat-config",
+    segments: ["collab","seat-config"],
+    load: () => import("../app/api/collab/seat-config/route.ts"),
   },
   {
     pattern: "/api/config/events",
@@ -441,6 +461,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/subagents",
     segments: ["subagents"],
     load: () => import("../app/api/subagents/route.ts"),
+  },
+  {
+    pattern: "/api/superagent",
+    segments: ["superagent"],
+    load: () => import("../app/api/superagent/route.ts"),
   },
   {
     pattern: "/api/tool-outputs",

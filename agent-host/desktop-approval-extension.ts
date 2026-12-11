@@ -14,6 +14,7 @@ import {
 } from "../lib/approval-policy.ts";
 import { PLAN_TOOL_NAME } from "../lib/plan-progress.ts";
 import { desktopRuntimeTools, isMcpTool } from "./desktop-runtime-tools.ts";
+import { createDelegateRound, guardToolCall } from "./delegate-gate.ts";
 import {
   STATIC_CWD_SECTION,
   buildPrefixSnapshot,
@@ -82,6 +83,11 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
     const recentlyUsedTools = new Set<string>();
     /** 模型通过 `desktop_use_tool` 点名的工具（跨轮次保留）。 */
     const requestedTools = (modeRef.requestedTools ??= new Set<string>());
+    /**
+     * A 主闸（派活闸门）的本轮事实：落盘路径 + 本轮派没派活。开关见 `PIFORGE_DELEGATE`，
+     * 没开闸时 `guardToolCall()` 直接返回 null —— 未开闸的行为一字不改。
+     */
+    const delegateRound = createDelegateRound();
 
     /**
      * 存根的「点名加载」通道。
@@ -148,6 +154,7 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
     let lastPrefix: PrefixSnapshot | null = null;
 
     pi.on("before_agent_start", (event) => {
+      delegateRound.reset();
       const preset = modeRef.toolPreset ?? "default";
       const registered = pi.getAllTools();
       const available = desktopRuntimeTools(
@@ -359,6 +366,10 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
     });
     pi.on("tool_call", async (event, ctx) => {
       recentlyUsedTools.add(event.toolName);
+      // A 主闸：跨顶层目录落盘、本轮又没有派活 → 直接返回工具错误（默认关闭，
+      // 开关见 `PIFORGE_DELEGATE`；关着时这一行等于不存在）。
+      const delegateBlock = guardToolCall(delegateRound, event.toolName, event.input);
+      if (delegateBlock) return delegateBlock;
       // Native MCP can register tools asynchronously after a mode switch.
       // Enforce the desktop policy at execution as well as declaration time.
       if (modeRef.toolPreset === "none" && modeRef.current !== "plan") return askBlockResult();

@@ -1,5 +1,8 @@
 "use client";
 
+import { DispatchConfirmBar, EMPTY_POLICY, policyPayload, type DispatchPolicyDraft } from "./DispatchConfirmBar";
+import { DecisionKeyBadge } from "./DecisionKeyBadge";
+
 /**
  * 任务分配 / 汇报面板（设计稿左栏 .chat）。
  *
@@ -60,6 +63,8 @@ import { applySlashInsert, type SlashCommandItem } from "@/lib/slash-commands";
 import { meterByTurn, meterForItems, meterFromRounds, type SegmentMeter, type UsageRound } from "@/lib/collab/usage";
 import { agentsFeed } from "@/lib/collab/live-store";
 import { formatTokenCount } from "@/lib/token-format";
+import { estimateImageTokens } from "@/lib/image-attachment";
+import type { PlanStrip } from "@/lib/collab/plan-strip";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useCollabUi } from "@/hooks/useCollabUiMemory";
 import { ToolGroup } from "./ToolGroup";
@@ -71,6 +76,7 @@ import {
   type ProgressStrip,
 } from "./ActivityBar";
 import { TriageBar } from "./TriageBar";
+import { splitLiveRows, stabilizeStreaming } from "@/lib/collab/stream-live";
 import { MarkdownView } from "../MarkdownView";
 
 const ROLE_KEY: Record<BoardRole, TranslationKey> = {
@@ -142,6 +148,70 @@ function isOpenQuestion(item: CollabStreamItem, question: string): boolean {
  * 各有一条自己的渲染分支，附件若只挂在某一个分支里，其余分支就整组吞掉图片
  * （左栏流水踩过同一个坑，右栏这里也漏了）。形状分支只管正文，附件条挂在所有分支外面。
  */
+/**
+ * 「显示这么大，实际传进去多少 token」：缩略图是原图裁切，进 prompt 的是
+ * 压缩后那份。尺寸在落盘时随附件记下（BoardAttachment.width/height），
+ * 这里算 Anthropic 口径的视觉 token（≈ 像素/750）给人一个量级。
+ * 老附件没有尺寸就不显示 —— 不猜。
+ */
+function attachTokenLabel(file: BoardAttachment): string | null {
+  if (file.kind !== "image" || !file.width || !file.height) return null;
+  return formatTokenCount(estimateImageTokens(file.width, file.height)) + " · " + file.width + "×" + file.height;
+}
+
+/**
+ * 一张缩略图 = 一条按钮。抽出来只为一件事：**接住 404**。
+ *
+ * 附件是磁盘上的真文件，会被移走、改名、或者换机器后路径失效；`<img>` 加载失败时
+ * 浏览器只会画一个破图图标 + 截断的 alt（`.pi/attachments/mxe7rurc-image.webp`
+ * 第 3 条消息里那个孤零零的框）。人无法区分「文件没了」「还没加载完」「路径不对」，
+ * 只能靠猜 —— 而这三件事的处理方式完全不同。
+ *
+ * 降级态用 dashed 边框 + 文件名替身：仍然可点（点开由查看器给出明确报错），
+ * 但不再伪装成一张图。token 角标在破图时没有意义，一并撤掉。
+ */
+function RecordAttachThumb({
+  href,
+  name,
+  meter,
+  label,
+  onOpen,
+}: {
+  href: string;
+  name: string;
+  meter?: string | null;
+  label: string;
+  onOpen: () => void;
+}) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <button
+      type="button"
+      className={broken ? "record-attach-thumb is-broken" : "record-attach-thumb"}
+      onClick={onOpen}
+      /* 可达名与视觉一致：读屏器听到的必须能分清"哪一张、多大、多少个 token"，
+         否则一串「预览附件」谁也认不出是哪张。破图态角标不渲染，meter 就不进名字 ——
+         悬停说有 token、眼睛看不到，是最容易让人怀疑自己看错的那种不一致。 */
+      title={[name, broken ? null : meter].filter(Boolean).join(" · ")}
+      aria-label={[label, name, broken ? null : meter].filter(Boolean).join(" · ")}
+    >
+      {broken ? (
+        <>
+          <span className="record-attach-broken" aria-hidden>
+            ▧
+          </span>
+          <span className="record-attach-name">{name}</span>
+        </>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img src={href} alt={name} loading="lazy" onError={() => setBroken(true)} />
+      )}
+      {/* 缩略图只是原图的裁切，真正进 prompt 的尺寸与 token 落在这里。 */}
+      {!broken && meter ? <span className="attachment-meter">{meter}</span> : null}
+    </button>
+  );
+}
+
 function RecordAttachments({
   item,
   cwd,
@@ -163,22 +233,19 @@ function RecordAttachments({
         /* 必须带 cwd：/api/files 只认绝对路径，相对路径会被当成盘符根（404 破图）。 */
         const href = attachmentHref(cwd, file.path);
         return file.kind === "image" ? (
-          <button
+          <RecordAttachThumb
             key={file.path}
-            type="button"
-            className="record-attach-thumb"
-            onClick={() =>
+            href={href}
+            name={file.name}
+            meter={attachTokenLabel(file)}
+            label={t("collab.composer.previewAttachment")}
+            onOpen={() =>
               onPreviewImages?.(
                 images.map((row) => ({ src: attachmentHref(cwd, row.path), name: row.name })),
                 images.findIndex((row) => row.path === file.path),
               )
             }
-            title={file.name}
-            aria-label={t("collab.composer.previewAttachment")}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={href} alt={file.name} loading="lazy" />
-          </button>
+          />
         ) : (
           <a key={file.path} className="record-ref" href={href} title={file.path} target="_blank" rel="noreferrer">
             ▤ {file.name}
@@ -335,8 +402,14 @@ function Block({
         </span>
         <span className="tool-name">{item.text}</span>
         {item.detail && <span className="tool-args">{item.detail}</span>}
-        <span className="tool-res" data-ok={item.tone === "fail" ? "false" : "true"}>
-          {TONE_MARK[item.tone]}{" "}
+        {/* 这一行只有颜色会变（失败红、成功绿），读屏拿不到任何区别 —— 把状态词
+            显式交给 aria-label，图标仍对视觉用户隐藏。 */}
+        <span
+          className="tool-res"
+          data-ok={item.tone === "fail" ? "false" : "true"}
+          aria-label={t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
+        >
+          <span aria-hidden="true">{TONE_MARK[item.tone]}{" "}</span>
           {t(item.tone === "fail" ? "collab.tool.fail" : item.tone === "running" ? "collab.tool.running" : "collab.tool.ok")}
         </span>
       </div>
@@ -397,6 +470,29 @@ function Block({
             onPrefill={onPrefillDraft}
             posting={posting}
           />
+        </div>
+        <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
+      </>
+    );
+  }
+
+  /**
+   * 派活没落地：上游写了 ref，下游却没把席位拉起来（认不出席位 / spawn 失败）。
+   *
+   * 这条记录以前和一句普通 note 完全同形：人 @ 了 UI，UI 没起来，板上只有一行
+   * 灰字，扫过去就当是寒暄 —— 于是「派了活但没人接」这件事在人眼里等于没发生。
+   * 它和范围拦截一样属于「要人知道、多半还得人动手」的语气，所以共用暖色 note，
+   * 并额外带前置字形：别只靠底色区分（WCAG 1.4.1）。
+   */
+  const dispatchMiss = (item.refs ?? []).find((ref) => {
+    const trimmed = ref.trim();
+    return trimmed === "dispatch:miss" || trimmed === "dispatch:failed";
+  });
+  if (dispatchMiss) {
+    return (
+      <>
+        <div className="note" data-tone="blocked" data-dispatch="miss">
+          <MarkdownView text={item.text} />
         </div>
         <RecordAttachments item={item} cwd={cwd} onPreviewImages={onPreviewImages} />
       </>
@@ -546,9 +642,13 @@ export function TaskThread({
   activeAgents,
   handoff,
   progress,
+  plan,
   tasks,
   queued,
   onStopAgent,
+  readOnly = false,
+  readOnlyReason,
+  closedDecisionKeys,
 }: {
   groups: readonly StreamGroup[];
   /**
@@ -559,7 +659,9 @@ export function TaskThread({
   /** 进行中气泡的副标题：主 Agent 最近一次工具调用（正在读 X / 正在跑 bash）。 */
   streamingAction?: string | null;
   /**
-   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent（含已归档）。
+   * 输入框 `@` 的候选来源：Task Flow 里真实存在的 agent。
+   * 默认不含已归档（临时子 Agent / 收工的席位）：它们接不了活，列出来只会让人
+   * 点到不回话的人。
    *
    * 传空数组等于关掉提及 —— 候选为空时浮层不渲染，输入框行为与以前一致。
    */
@@ -571,7 +673,8 @@ export function TaskThread({
   /**
    * 提交一条记录。
    *
-   * `mentions` 是被 `@` 选中的人和 id：写板时变成 refs（`assign:<id>`），
+   * `mentions` 是被 `@` 选中的人和 id：写板时经 mentionRefs 变成 refs ——
+   * 认得出席位写 `assign:<seatId>`（派活），认不出写 `to:<id>`（只是给人看），
    * 让"这条是给谁的"成为事实而不是从正文里解析出来的猜测。
    */
   onPost: (
@@ -579,6 +682,8 @@ export function TaskThread({
     kind: BoardKind,
     attachments?: readonly BoardAttachment[],
     mentions?: readonly AgentMention[],
+    /** 交付策略：两个成对才带（见 DispatchConfirmBar.policyPayload）。 */
+    policy?: ReturnType<typeof policyPayload>,
   ) => void;
   /** 输入框拿到焦点：人准备说话了，这时才值得把会话预热起来。 */
   onWarm?: () => void;
@@ -617,15 +722,28 @@ export function TaskThread({
   handoff?: ActivityHandoff | null;
   /** 派发进度阶段（A 唤醒 / B 拆解 / C 认领）：有它就画阶段条，只剩「已交给」才用 handoff。 */
   progress?: ProgressStrip | null;
+  /**
+   * 这一轮的计划步骤（3/6 · 正在接入进度条）。
+   *
+   * 人问「卡住了吗」时想看的就是这一条：协作流只有「最终回复」，模型每轮要十几次
+   * 往返，中间那几分钟界面上没有任何可核对的东西。计划本来就有，只是没摆到这儿。
+   */
+  plan?: PlanStrip | null;
   /** 交付清单（拆解结果）：左侧那张可折叠清单的数据源。 */
   tasks?: readonly CollabTask[];
   /** Host 侧排队条数（follow-up queue）：消息没丢，它排在主 Agent 这一轮之后。 */
   queued?: number;
   /** 中断某一轮。不给就只显示状态、不给停止按钮。 */
   onStopAgent?: (agentId: string) => void;
+  /** 工作区锁在别人手里：派活按钮置灰，并把原因挂在 title 上。 */
+  readOnly?: boolean;
+  readOnlyReason?: string | undefined;
+  /** 已被点名关闭的决策 key → 关闭它的 seq（见 lib/collab/decision-key.ts 的 resolvedKeys）。 */
+  closedDecisionKeys?: Record<string, number> | undefined;
   /** 派发状态：写板后唤醒主 Agent 的进度 / 失败原因。 */
   notice?: string | null;
-  noticeTone?: "info" | "error";
+  /* busy = 派发中（琥珀呼吸点），见 TriageBar 的 noticeTone。 */
+  noticeTone?: "info" | "busy" | "error";
   /** 报错原文（折叠进 title）：人要看得出是哪种失败，但不该被整串堆在界面上。 */
   noticeRaw?: string | null;
   /** 失败时的下一步（例如冷会话：切回单 Agent 完成信任）。 */
@@ -653,6 +771,13 @@ export function TaskThread({
    */
   const [rememberedUi, rememberUi] = useCollabUi(memoryKey ?? sessionId ?? null);
   const [text, setText] = useState(rememberedUi.draft);
+  /**
+   * 派活策略：默认空 = 未显式声明。
+   *
+   * 不预先填 canonical + human：填了就等于替人做了那个决定，而这条需求要解决的
+   * 恰恰是「默认被静默套用」。空着时界面上写「未显式声明，按默认」，人才知道发生了什么。
+   */
+  const [policy, setPolicy] = useState<DispatchPolicyDraft>(EMPTY_POLICY);
   const [kind, setKind] = useState<BoardKind>((rememberedUi.kind as BoardKind) || "note");
   /*
    * 贴进来/拖进来的图片与文件：此刻只在内存里压好（图片已重编码成小图），
@@ -947,6 +1072,20 @@ export function TaskThread({
    */
   const triageSignals = triage;
   const items = allItems.filter((item) => itemMatches(item, filter, blocked));
+  /**
+   * 进行中的主 Agent 正文只画一次。
+   *
+   * 同一段话有两个来源：buildView 把它放进流水（`stream:<id>`，带 streaming 标记），
+   * 末尾那个「进行中气泡」又按 streaming 属性再画一份 —— 逐字相同，人看到的是同一段话
+   * 上下各一条，中间还夹着光标。气泡是唯一该留的那一份（它带当前动作与光标），
+   * 所以把流水里主 Agent 的那条摘出来，正文交给气泡；子 Agent 的半截记录留在流水里，
+   * 气泡只服务主 Agent，摘掉它们会凭空少一条。
+   */
+  const liveSplit = splitLiveRows(items);
+  const liveRow = liveSplit.live;
+  const streamItems = liveSplit.rows;
+  /** 气泡正文：属性优先（它带动作），属性缺席时用流水里那条兜底。 */
+  const liveText = streaming ?? liveRow?.text ?? null;
   /** 过滤器上的计数：「待批准 1」是入口的一部分 —— 不点进去也该知道有几条。 */
   const filterCounts: Record<FilterId, number> = {
     all: allItems.length,
@@ -969,7 +1108,7 @@ export function TaskThread({
   };
   type RowBlock = { type: "item"; item: CollabStreamItem } | { type: "tools"; group: ToolGroup };
   const blocks: RowBlock[] = [];
-  for (const item of items) {
+  for (const item of streamItems) {
     if (item.kind !== "tool") {
       blocks.push({ type: "item", item });
       continue;
@@ -1074,9 +1213,14 @@ export function TaskThread({
     return () => cancelAnimationFrame(raf);
   }, [rows, followIfStuck]);
 
-  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。 */
+  /* 自己发出的消息必须露出来，哪怕刚才正在翻上面 —— 发完看不到自己那条最费解。
+     但平滑滚动在「减少动态效果」下要换成瞬时跳转：跨半屏的位移动画对前庭敏感的人是硬伤害，
+     而这里本来也没有「动了更好读」的收益 —— 目标就是那一条。 */
   const focusLatest = () => {
-    scrollToBottom(true);
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    scrollToBottom(!reduceMotion);
   };
 
   /**
@@ -1110,7 +1254,7 @@ export function TaskThread({
      */
     const live = aliveMentions(value, mentions);
     if (pending.length === 0) {
-      onPost(value, kind, undefined, live);
+      onPost(value, kind, undefined, live, policyPayload(policy));
       setText("");
       /* 提及跟着正文一起清：留着的话，下一条没 @ 的消息会继续带着上一条的收件人。 */
       setMentions([]);
@@ -1130,7 +1274,7 @@ export function TaskThread({
           setAttachError(describeAttachFailures(failures));
           if (saved.length === 0) return;
         }
-        onPost(value, kind, saved.length > 0 ? saved : undefined, live);
+        onPost(value, kind, saved.length > 0 ? saved : undefined, live, policyPayload(policy));
         /* 清什么、留什么由 postReset 决定：附件没全写进去时正文与提及都得留着。 */
         const reset = postReset({ saved: saved.map((row) => row.path), failures });
         setAttachments((current) =>
@@ -1179,7 +1323,7 @@ export function TaskThread({
       </header>
 
       <div ref={scrollRef} className="stream" role="log" aria-live="polite" aria-label={t("collab.stream")}>
-        {rows === 0 && pendingRows.length === 0 && !streaming ? (
+        {rows === 0 && pendingRows.length === 0 && !liveText ? (
           <p className="empty-note">{t("collab.emptyStreamHint")}</p>
         ) : null}
 
@@ -1206,6 +1350,35 @@ export function TaskThread({
           const key = item ? item.id : group!.key;
           const tools = group ? group.items : [];
           /**
+           * 进行中的半截正文（子 Agent / 主 Agent 都走这条）：
+           * 只画正文 + 光标，不画折叠、不计量 —— 它还没有落定，给这些等于给假信息。
+           */
+          if (item?.streaming) {
+            return (
+              <article
+                key={key}
+                className="msg"
+                data-agent={authorId}
+                data-group="lead"
+                data-status="working"
+                aria-live="polite"
+              >
+                <div className="msg-body">
+                  <header className="msg-head">
+                    <span className="msg-name">{authorName}</span>
+                    <span className="msg-role">{t("collab.status.working")}</span>
+                  </header>
+                  <div className="msg-text is-open">
+                    <MarkdownView text={stabilizeStreaming(item.text)} collapseAt={Infinity} />
+                    <span aria-hidden="true" className="stream-caret">
+                      ▍
+                    </span>
+                  </div>
+                </div>
+              </article>
+            );
+          }
+          /**
            * 计量取「轮」优先、段兜底，且工具次数与 token/费用**必须来自同一个对象**：
            * 一处按段、一处按轮会拼出一个不存在的数字组合。
            */
@@ -1222,6 +1395,16 @@ export function TaskThread({
             : null;
           /* 一次工具都没调、也没有上报的那一笔不值得占位。 */
           const meterForThisSegment = segmentMeter;
+          /*
+           * 能否把 tokens 拆成「缓存 / 实际」：两段都得是真数字。
+           * 缺了就整体退回只印总数 —— 只印一半会让人以为剩下那一半不存在。
+           */
+          const hasSplit =
+            !!meterForThisSegment &&
+            typeof meterForThisSegment.cacheTokens === "number" &&
+            Number.isFinite(meterForThisSegment.cacheTokens) &&
+            typeof meterForThisSegment.realTokens === "number" &&
+            Number.isFinite(meterForThisSegment.realTokens);
           /* 这一笔是「本轮」还是「本段」：两者数字口径不同，必须在同一行里标出来。 */
           const meterScope: "turn" | "segment" = turnMeter ? "turn" : "segment";
           const segmentTurnCount = segmentTurns[segmentIndex] ?? 0;
@@ -1234,6 +1417,12 @@ export function TaskThread({
               data-group={leading ? "lead" : "cont"}
               /* 在跑的人头像外圈呼吸（styles 里 ::after 挂在 .msg-av-frame 上）。 */
               data-status={flagged ? "blocked" : (statusOf?.(authorId) ?? "idle")}
+              /*
+               * 刚落定的一条闪一下：这是「进行中气泡 → 正式条目」的落点。
+               * 判据用「是不是最后一条」而不是比时间戳：新条目挂载时它才是最后一条，
+               * 下一条进来它自动转 false，历史条目不会重播。
+               */
+              data-fresh={index === blocks.length - 1 ? "true" : "false"}
             >
               {leading && (
                 <AgentAvatar
@@ -1278,12 +1467,36 @@ export function TaskThread({
                                 ? t("collab.meter.segment", { count: String(segmentTurnCount) })
                                 : t("collab.meter.segmentPlain")}
                           </span>
-                          <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          {/*
+                           * token 那一格：能拆就拆成「缓存 / 实际」，拆不了（老日志、只有 tokens 的
+                           * 思考行）就还是只印总数 —— 不许出现空段，也不许印 undefined。
+                           * 成本始终只印一个总值，位置不变（拆分只为看清是全价还是折扣）。
+                           */}
+                          {hasSplit ? (
+                            <>
+                              <span
+                                className="mm-part meter-tok"
+                                title="缓存 = 命中缓存的输入（折扣价）；实际 = 全价输入 + 输出"
+                              >
+                                {`缓存 ${formatTokenCount(meterForThisSegment.cacheTokens as number)}`}
+                              </span>
+                              <span
+                                className="mm-part meter-tok"
+                                title="缓存 = 命中缓存的输入（折扣价）；实际 = 全价输入 + 输出"
+                              >
+                                {`实际 ${formatTokenCount(meterForThisSegment.realTokens as number)}`}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
+                          )}
                           <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
                         </>
                       )}
                     </span>
                   ) : null}
+                  {/* key 徽标跟着这一条走：它属于提问本身，不属于顶栏。 */}
+                  <DecisionKeyBadge item={item} closedKeys={closedDecisionKeys} />
                   <time className="msg-time">{clock(at)}</time>
                 </header>
                 <div className="msg-blocks">
@@ -1329,13 +1542,21 @@ export function TaskThread({
               aria-expanded={decompOpen}
             >
               <span className="decomp-glyph" aria-hidden="true">
-                {decompOpen ? "−" : "+"}
+                {decompOpen ? "▾" : "▸"}
               </span>
               <span className="decomp-title">{t("collab.progress.listTitle")}</span>
+              {/* 进度条 + 数字：原来只有「4 条任务 · 1 条已交付」一串灰字，扫不出还剩多少。 */}
+              <span
+                className="decomp-bar"
+                aria-hidden="true"
+                style={{ "--decomp-done": String(taskRows.length === 0 ? 0 : taskRows.filter((task) => task.done).length / taskRows.length) } as React.CSSProperties}
+              >
+                <i />
+              </span>
               <span className="decomp-count">
-                {t("collab.progress.tasks", {
-                  count: String(taskRows.length),
+                {t("collab.progress.done", {
                   done: String(taskRows.filter((task) => task.done).length),
+                  count: String(taskRows.length),
                 })}
               </span>
             </button>
@@ -1343,6 +1564,10 @@ export function TaskThread({
               <ul className="decomp-list">
                 {decomposed.map((row) => (
                   <li key={row.task.id} className="decomp-row" data-state={row.state}>
+                    {/* 状态用符号 + 颜色两路标：只有文字颜色时，色弱与低对比屏幕上看不出差别。 */}
+                    <span className="decomp-mark" aria-hidden="true">
+                      {row.state === "done" ? "✓" : row.state === "claimed" ? "●" : "○"}
+                    </span>
                     <button
                       type="button"
                       className="decomp-label"
@@ -1352,7 +1577,10 @@ export function TaskThread({
                     >
                       {row.task.label}
                     </button>
-                    <span className="decomp-owner">{row.owner ?? t("collab.progress.listEmpty")}</span>
+                    <span className="decomp-owner" data-owner={row.owner ? "true" : "false"}>
+                      {row.owner ? <span className="decomp-av" aria-hidden="true">{row.owner.slice(0, 1)}</span> : null}
+                      {row.owner ?? t("collab.progress.ownerEmpty")}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -1407,7 +1635,7 @@ export function TaskThread({
          * 只在「有人真的在说」时出现，落板即撤（Host 清 streaming + 这里判 running）。
          * 不复用 StreamLine：那条路径带折叠/展开状态，半截文本会让折叠开合抖动。
          */}
-        {streaming ? (
+        {liveText ? (
           <article
             className="msg"
             data-agent="streaming"
@@ -1417,11 +1645,11 @@ export function TaskThread({
           >
             <div className="msg-body">
               <header className="msg-head">
-                <span className="msg-name">{title}</span>
+                <span className="msg-name">{liveRow?.authorName ?? title}</span>
                 <span className="msg-role">{streamingAction ?? t("collab.status.working")}</span>
               </header>
               <div className="msg-text is-open">
-                <p className="msg-para">{streaming}</p>
+                <MarkdownView text={stabilizeStreaming(liveText)} collapseAt={Infinity} />
                 <span aria-hidden="true" className="stream-caret">
                   ▍
                 </span>
@@ -1436,6 +1664,7 @@ export function TaskThread({
         agents={activeAgents ?? []}
         handoff={handoff ?? null}
         progress={progress ?? null}
+        plan={plan ?? null}
         queued={queued ?? 0}
         {...(onStopAgent ? { onStop: onStopAgent } : {})}
         {...(onPick ? { onFocusAgent: onPick } : {})}
@@ -1448,6 +1677,7 @@ export function TaskThread({
         question={openQuestion}
         signals={triageSignals}
         notice={notice ?? null}
+        noticeTone={noticeTone}
         {...(noticeAction ? { noticeAction } : {})}
         {...(pendingRows.length > 0 ? { onScrollToPending: scrollToFirstPending } : {})}
       />
@@ -1579,7 +1809,7 @@ export function TaskThread({
               }
             }}
             rows={2}
-            placeholder={t("collab.composer.placeholder")}
+            placeholder={(queued ?? 0) > 0 ? t("collab.composer.queued", { count: String(queued) }) : t("collab.composer.placeholder")}
             aria-label={t("collab.composer.placeholder")}
             data-dropping={dropping ? "true" : undefined}
           />
@@ -1658,6 +1888,15 @@ export function TaskThread({
                 </button>
               ))}
             </div>
+            {/* 派活策略与任务书检查住在同一条工具行里：展开是浮层，不再把输入框顶高。 */}
+            <DispatchConfirmBar
+              draft={policy}
+              onChange={setPolicy}
+              brief={text}
+              onRewrite={(next) => setText(next)}
+              readOnly={readOnly}
+              disabled={posting || committing}
+            />
             {/*
               错误只在这里出现一次。
 
@@ -1693,7 +1932,14 @@ export function TaskThread({
               type="submit"
               className="btn-send"
               data-busy={activeAgents && activeAgents.length > 0 ? "true" : "false"}
-              disabled={posting || attaching || committing || (text.trim().length === 0 && attachments.length === 0)}
+              title={readOnly ? readOnlyReason : undefined}
+              disabled={
+                readOnly ||
+                posting ||
+                attaching ||
+                committing ||
+                (text.trim().length === 0 && attachments.length === 0)
+              }
             >
               {posting
                 ? t("collab.composer.sending")

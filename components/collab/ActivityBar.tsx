@@ -5,12 +5,16 @@ import type { ProgressPhase } from "@/lib/collab/progress";
 import type { AgentStage } from "@/lib/collab/stage";
 import { stageOf } from "@/lib/collab/stage";
 import type { TranslationKey } from "@/lib/i18n";
+import type { PlanStrip } from "@/lib/collab/plan-strip";
+import { PLAN_DOTS_MAX } from "@/lib/collab/plan-strip";
+import { formatDuration } from "@/lib/collab/format-duration";
 import { useI18n } from "../I18nProvider";
 
 /** 阶段徽标文案：颜色与措辞都由阶段决定，组件不再各自判断。 */
 const STAGE_KEY: Record<AgentStage, TranslationKey> = {
   thinking: "collab.stage.thinking",
   tools: "collab.stage.tools",
+  waiting: "collab.stage.waiting",
   writing: "collab.stage.writing",
   stalled: "collab.stage.stalled",
 };
@@ -36,17 +40,6 @@ const STALL_MS = 90_000;
 /** 一行最多摊开几位；再多折成「另有 N 个」。 */
 const MAX_ROWS = 4;
 
-/** 时长给人读的写法：42s / 3m12s / 1h04m。 */
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return total + "s";
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  if (minutes < 60) return minutes + "m" + String(seconds).padStart(2, "0") + "s";
-  const hours = Math.floor(minutes / 60);
-  return hours + "h" + String(minutes % 60).padStart(2, "0") + "m";
-}
-
 export type ActivityAgent = {
   id: string;
   name: string;
@@ -59,6 +52,8 @@ export type ActivityAgent = {
   stage: AgentStage;
   /** 当前动作：最近一条工具调用的一句话摘要；没有就退回任务描述。 */
   action: string | null;
+  /** 自己派出去、还在跑的下属数量（waiting 阶段用它说话）。 */
+  waitingChildren: number;
 };
 
 /** 从视图里挑出真正在跑的席位：占位席位和终态的都不算。 */
@@ -94,8 +89,21 @@ export function pickActiveAgents(
           runningTools: Math.max(0, agent.toolTotal - agent.toolDone),
           streaming: agent.seat === "parent" && options.streaming === true,
           quietMs: beat > 0 ? Math.max(0, now - beat) : 0,
+          /* 它派出去、还在跑的下属：有就说明这一位在「等活」，不是「在思考」。 */
+          waitingChildren: agents.filter(
+            (child) =>
+              child.parentId === agent.id &&
+              !child.placeholder &&
+              (child.state === "active" || child.status === "working" || child.status === "thinking"),
+          ).length,
         }),
         action: options.latest?.[agent.id]?.text ?? null,
+        waitingChildren: agents.filter(
+          (child) =>
+            child.parentId === agent.id &&
+            !child.placeholder &&
+            (child.state === "active" || child.status === "working" || child.status === "thinking"),
+        ).length,
       };
     });
 }
@@ -139,6 +147,10 @@ export type ProgressStrip = {
   stale: boolean;
 };
 
+
+/* 步骤条的派生在 lib/collab/plan-strip.ts（纯函数、有单测）：组件里算它就会和
+   「阶段条」「已交给谁」各自判断"还在不在推进"。这里只负责画。 */
+
 const PHASE_STEPS: readonly { phase: ProgressPhase; key: string }[] = [
   { phase: "waking", key: "collab.progress.step.waking" },
   { phase: "reading", key: "collab.progress.step.reading" },
@@ -149,9 +161,11 @@ const PHASE_STEPS: readonly { phase: ProgressPhase; key: string }[] = [
 function ProgressBar({
   progress,
   queued,
+  plan,
 }: {
   progress: ProgressStrip;
   queued: number;
+  plan?: PlanStrip | null;
 }) {
   const { t } = useI18n();
   const index = Math.max(0, PHASE_STEPS.findIndex((step) => step.phase === progress.phase));
@@ -171,6 +185,35 @@ function ProgressBar({
       <span className="activity-phase" role="status" aria-live="polite">
         {current ? t(current.key as never) : null}
       </span>
+      {/*
+        计划步骤：派发阶段的四个点回答「叫醒到没」，这组点回答「活做到哪一步」。
+        两件事同时需要 —— 只有前者时，长任务的几分钟里进度条一直停在「Working」。
+        标题截断由 CSS 做：这里把全文放进 title，不替它决定显示多长。
+      */}
+      {plan && plan.total > 0 ? (
+        <span
+          className="activity-plan"
+          data-stalled={plan.stalled ? "true" : "false"}
+          title={plan.current ?? t("collab.plan.strip.done", { total: String(plan.total) })}
+        >
+          <ol className="activity-plan-dots" aria-hidden="true">
+            {Array.from({ length: Math.min(plan.total, PLAN_DOTS_MAX) }, (_, at) => (
+              <li
+                key={at}
+                className="activity-plan-dot"
+                data-state={at < plan.settled ? "done" : at === plan.settled ? "current" : "todo"}
+              />
+            ))}
+          </ol>
+          <span className="activity-plan-text">
+            {t("collab.plan.strip", {
+              done: String(Math.min(plan.settled, plan.total)),
+              total: String(plan.total),
+            })}
+          </span>
+          {plan.current ? <span className="activity-plan-now">{plan.current}</span> : null}
+        </span>
+      ) : null}
       {/* 拆解结果：0 条时不出这一格 —— 「拆出 0 条」和「还没拆」是两回事。 */}
       {progress.taskCount > 0 && (
         <span className="activity-tasks">
@@ -194,7 +237,7 @@ function ProgressBar({
       {progress.phase !== "settled" && (
         /* 时长只给一处：阶段条右侧。它回答「等了多久」，不代表进度百分比。 */
         <span className="activity-elapsed" aria-hidden="true" title={t("collab.progress.waitedHint")}>
-          {formatElapsed(progress.waitedMs)}
+          {formatDuration(progress.waitedMs)}
         </span>
       )}
     </div>
@@ -205,6 +248,7 @@ export function ActivityBar({
   agents,
   handoff,
   progress,
+  plan = null,
   queued = 0,
   onStop,
   stopping,
@@ -229,21 +273,76 @@ export function ActivityBar({
   onStop?: (agentId: string) => void;
   stopping?: boolean;
   onFocusAgent?: (agentId: string) => void;
+  /**
+   * 这一轮的计划步骤（plan 工具的状态派生）。给了就贴在阶段条右边。
+   *
+   * 为什么不单独一条：人看「在跑吗」和「做到第几步」是同一个动作，拆成两行后
+   * 视线要在输入框上沿来回跳，第二条永远被忽略。
+   */
+  plan?: PlanStrip | null;
 }) {
   const { t } = useI18n();
   /* 有席位在跑就不再喊「已交给」：那句话的使命已经完成，留着只会和真实进度打架。 */
   const pendingHandoff = agents.length === 0 ? handoff ?? null : null;
-  /* 阶段条优先于「已交给」：前者信息更全，两句一起出现会互相打架。 */
-  const strip = progress ?? null;
-  if (!pendingHandoff && !strip && agents.length === 0) return null;
+  /**
+   * 收工后阶段条要退场。
+   *
+   * 原来只要 progress 非 null 就画阶段条，于是这一轮早就答完、没人跑、锚点也被清了，
+   * 输入框上沿仍挂着「读板拆解 0s」——一段永远停在起点的进度，看着像还在派、还没开始。
+   * phase === "settled" 且没有席位在跑时它没有任何信息量：跑完了就不该再有进度条。
+   */
+  const strip =
+    progress && !(progress.phase === "settled" && agents.length === 0) ? progress : null;
+  /**
+   * 没有席位在跑时，「读板拆解 / 唤醒中」这两档不是进度，是**上一轮的残影**。
+   *
+   * 实测截图：这一轮早已答完、五位全 idle、左下角仍挂着「读板拆解 0s」和「0s」。
+   * 成因是收工判定要求「主 Agent 派发之后还有过动作」，而短轮次/被停掉的轮次
+   * 拿不到任何 after-anchor 信号，phase 就永远停在 reading。这两个阶段的前提
+   * 本就是「有人正在干活」：没人跑却还在读板，等于进度条在撒谎。
+   * 所以只在确实有席位在跑时画阶段条；空闲时退回「已交给 X」或整条不画。
+   */
+  const liveStage = strip !== null && (agents.length > 0 || !(strip.phase === "reading" || strip.phase === "waking"));
+  /**
+   * 计划还在推进时，即使派发阶段已收工（settled）也要保留这一条：
+   * 收工那一刻人最想知道的是「几步里做完了几步」，把它藏起来等于最后一屏没有结论。
+   * 全收尾（settled === total）且没人跑时它没有信息量 —— 那正是"完事了"，收掉。
+   */
+  const planLive = plan && plan.total > 0 && (plan.settled < plan.total || agents.length > 0) ? plan : null;
+  if (!pendingHandoff && !strip && !planLive && agents.length === 0) return null;
 
   const anyStalled = agents.some(isStalled);
   /* 只摊开前几位，但人数用全量 —— 折叠不该把「7 个在跑」读成「4 个」。 */
   const shown = agents.slice(0, MAX_ROWS);
   const hidden = agents.length - shown.length;
 
-  if (strip && !pendingHandoff) {
-    return <ProgressBar progress={strip} queued={queued} />;
+  if (strip && liveStage && !pendingHandoff) {
+    return <ProgressBar progress={strip} queued={queued} plan={planLive} />;
+  }
+  /* 没有派发阶段条、但有计划在推进：单独把它画出来，不再整条不渲染。 */
+  if (!pendingHandoff && agents.length === 0 && planLive) {
+    return (
+      <div className="activity-progress" data-stale={planLive.stalled ? "true" : "false"} data-phase="plan">
+        <span className="activity-plan" data-stalled={planLive.stalled ? "true" : "false"} title={planLive.current ?? undefined}>
+          <ol className="activity-plan-dots" aria-hidden="true">
+            {Array.from({ length: Math.min(planLive.total, PLAN_DOTS_MAX) }, (_, at) => (
+              <li
+                key={at}
+                className="activity-plan-dot"
+                data-state={at < planLive.settled ? "done" : at === planLive.settled ? "current" : "todo"}
+              />
+            ))}
+          </ol>
+          <span className="activity-plan-text">
+            {t("collab.plan.strip", {
+              done: String(Math.min(planLive.settled, planLive.total)),
+              total: String(planLive.total),
+            })}
+          </span>
+          {planLive.current ? <span className="activity-plan-now">{planLive.current}</span> : null}
+        </span>
+      </div>
+    );
   }
 
   if (pendingHandoff) {
@@ -257,7 +356,7 @@ export function ActivityBar({
         <span className="activity-task">{pendingHandoff.note}</span>
         {queued > 0 && <span className="activity-queued">{t("collab.activity.queued", { count: String(queued) })}</span>}
         <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.handoffHint")}>
-          {formatElapsed(pendingHandoff.waitedMs)}
+          {formatDuration(pendingHandoff.waitedMs)}
         </span>
       </div>
     );
@@ -286,7 +385,7 @@ export function ActivityBar({
               {/* 阶段徽标：颜色 = 事实。空转三分钟和读十个文件长得不一样。 */}
               <span className="activity-stage" data-stage={agent.stage}>
                 <i aria-hidden="true" />
-                {t(STAGE_KEY[agent.stage])}
+                {t(STAGE_KEY[agent.stage], { count: String(agent.waitingChildren) })}
               </span>
               <span className="activity-task" title={agent.action ?? agent.task}>
                 {agent.action ?? agent.task}
@@ -294,12 +393,12 @@ export function ActivityBar({
               {/* 红标带的是「多久没动静」——只说 stalled 不给秒数，人没法判断该再等等还是该停。 */}
               {stalled && (
                 <span className="activity-flag">
-                  {t("collab.activity.stalled")} · {formatElapsed(agent.quietMs)}
+                  {t("collab.activity.stalled")} · {formatDuration(agent.quietMs)}
                 </span>
               )}
               {/* 每位一个时长：整条只给「最长的一个」时，多席位下那个数字到底是谁的没人知道。 */}
               <span className="activity-elapsed" aria-hidden="true" title={t("collab.activity.elapsedHint")}>
-                {formatElapsed(agent.elapsedMs)}
+                {formatDuration(agent.elapsedMs)}
               </span>
               {onStop && (
                 <button
@@ -328,4 +427,4 @@ export function ActivityBar({
   );
 }
 
-export { formatElapsed, STALL_MS };
+export { formatDuration, STALL_MS };

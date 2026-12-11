@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquirePackLock, cleanUnpackedOutputs, isProcessAlive, PACK_LOCK_FILENAME } from "./pack-lock.mjs";
@@ -75,6 +75,131 @@ test("cleanUnpackedOutputs tolerates a missing release dir", (t) => {
   const release = tempRelease(t);
   rmSync(release, { recursive: true, force: true });
   assert.deepEqual(cleanUnpackedOutputs(release), []);
+});
+
+/** 模拟 Windows 上「exe 正被运行中的进程映射」导致的 EPERM。 */
+function lockError() {
+  const error = new Error("EPERM: operation not permitted, rm");
+  error.code = "EPERM";
+  return error;
+}
+
+test("cleanUnpackedOutputs retries a transient lock before giving up", (t) => {
+  const release = tempRelease(t);
+  mkdirSync(join(release, "win-unpacked"), { recursive: true });
+  let attempts = 0;
+
+  const removed = cleanUnpackedOutputs(release, {
+    retryDelaysMs: [0, 0, 0],
+    remove: (dir) => {
+      attempts += 1;
+      // 前两次删不掉（杀软/Explorer 短暂占用），第三次放行。
+      if (attempts < 3) throw lockError();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  });
+
+  assert.equal(attempts, 3);
+  assert.deepEqual(removed, ["win-unpacked"]);
+  assert.deepEqual(readdirSync(release), []);
+});
+
+test("cleanUnpackedOutputs renames a locked dir instead of failing the build", (t) => {
+  const release = tempRelease(t);
+  mkdirSync(join(release, "win-unpacked"), { recursive: true });
+  writeFileSync(join(release, "win-unpacked", "PiForge.exe"), "binary");
+  const logs = [];
+
+  const removed = cleanUnpackedOutputs(release, {
+    retryDelaysMs: [0],
+    log: (message) => logs.push(message),
+    remove: () => {
+      throw lockError();
+    },
+    // 真 Windows 上改名不受文件占用影响，这里用真改名验证走的是这条路。
+    rename: (from, to) => renameSync(from, to),
+  });
+
+  assert.deepEqual(removed, ["win-unpacked"]);
+  const leftovers = readdirSync(release);
+  assert.equal(leftovers.length, 1);
+  assert.match(leftovers[0], /^win-unpacked\.stale-\d+-\d+$/);
+  assert.ok(logs.some((line) => line.includes("已改名")));
+});
+
+test("cleanUnpackedOutputs names the blocking pids when even rename fails", (t) => {
+  const release = tempRelease(t);
+  mkdirSync(join(release, "win-unpacked"), { recursive: true });
+
+  assert.throws(
+    () =>
+      cleanUnpackedOutputs(release, {
+        retryDelaysMs: [0],
+        remove: () => {
+          throw lockError();
+        },
+        rename: () => {
+          throw lockError();
+        },
+        findBlockers: () => [{ pid: 4242, path: join(release, "win-unpacked", "PiForge.exe") }],
+      }),
+    (error) => {
+      assert.match(error.message, /pid 4242/);
+      assert.match(error.message, /关掉正在运行的 PiForge/);
+      return true;
+    },
+  );
+  // 报错时不能把目录弄丢半个 —— 原目录还在。
+  assert.deepEqual(readdirSync(release), ["win-unpacked"]);
+});
+
+test("PIFORGE_PACK_KILL_BLOCKERS=1 clears the lock and finishes the clean", (t) => {
+  const release = tempRelease(t);
+  mkdirSync(join(release, "win-unpacked"), { recursive: true });
+  const previous = process.env.PIFORGE_PACK_KILL_BLOCKERS;
+  process.env.PIFORGE_PACK_KILL_BLOCKERS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PIFORGE_PACK_KILL_BLOCKERS;
+    else process.env.PIFORGE_PACK_KILL_BLOCKERS = previous;
+  });
+
+  let killed = 0;
+  const removed = cleanUnpackedOutputs(release, {
+    retryDelaysMs: [0],
+    remove: (dir) => {
+      // 进程还活着就删不掉，模拟真实 Windows 行为。
+      if (killed === 0) throw lockError();
+      rmSync(dir, { recursive: true, force: true });
+    },
+    rename: () => {
+      throw lockError();
+    },
+    findBlockers: () => [{ pid: 4242, path: join(release, "win-unpacked", "PiForge.exe") }],
+    killProcesses: (processes) => {
+      killed += processes.length;
+    },
+  });
+
+  assert.equal(killed, 1);
+  assert.deepEqual(removed, ["win-unpacked"]);
+  assert.deepEqual(readdirSync(release), []);
+});
+
+test("cleanUnpackedOutputs rethrows non-lock errors untouched", (t) => {
+  const release = tempRelease(t);
+  mkdirSync(join(release, "win-unpacked"), { recursive: true });
+  const fatal = Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" });
+
+  assert.throws(
+    () =>
+      cleanUnpackedOutputs(release, {
+        retryDelaysMs: [0],
+        remove: () => {
+          throw fatal;
+        },
+      }),
+    /ENOTDIR/,
+  );
 });
 
 test("isProcessAlive rejects nonsense pids", () => {

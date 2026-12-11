@@ -41,6 +41,9 @@ export interface PendingAttachment {
   mimeType: string;
   /** 已压好的字节；图片是重编码结果，其它文件是原文。 */
   bytes: Uint8Array;
+  /** 图片发给模型时的像素尺寸（processImageFile 缩放后的结果），非图片缺省。 */
+  width?: number;
+  height?: number;
 }
 
 /** 存到磁盘后返回的相对路径（相对 cwd），失败带原因一起回 —— 静默失败是查不出来的。 */
@@ -124,6 +127,9 @@ export async function toPendingAttachments(
           size: decoded.bytes.length,
           mimeType: decoded.mimeType,
           bytes: decoded.bytes,
+          /* 只有这几张是真正进 prompt 的字节，token 估算必须按它们的尺寸算。 */
+          width: processed.width || undefined,
+          height: processed.height || undefined,
         });
         continue;
       }
@@ -158,7 +164,13 @@ export async function commitAttachments(
       onFailure?.({ name: item.name, reason: written.reason });
       continue;
     }
-    out.push({ kind: item.kind, path: written.path, name: item.name, size: written.size });
+    out.push({
+      kind: item.kind,
+      path: written.path,
+      name: item.name,
+      size: written.size,
+      ...(item.kind === "image" && item.width && item.height ? { width: item.width, height: item.height } : {}),
+    });
   }
   return out;
 }
@@ -199,7 +211,15 @@ export async function toBoardAttachments(
           fail(label, written.reason);
           continue;
         }
-        out.push({ kind: "image", path: written.path, name: label, size: written.size });
+        out.push({
+          kind: "image",
+          path: written.path,
+          name: label,
+          size: written.size,
+          ...(processed.width && processed.height
+            ? { width: processed.width, height: processed.height }
+            : {}),
+        });
         continue;
       }
       const bytes = new Uint8Array(await file.arrayBuffer());

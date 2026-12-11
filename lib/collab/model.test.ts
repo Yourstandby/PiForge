@@ -129,6 +129,19 @@ test("主 Agent 在跑：Director 跟着变 working，不被子级统计漏掉",
   assert.equal(blocked.agents[0]!.status, "blocked");
 });
 
+test("子 Agent 的进行中正文进流水：带 streaming 标记，落定后由正式条目接管", () => {
+  const view = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [subagent({ id: "w", name: "W", streaming: "正在写第 3 节" })],
+    fleet: [],
+    board: [],
+  });
+  const row = view.stream.find((item) => item.streaming);
+  assert.ok(row, "流水里要有一条进行中条目");
+  assert.equal(row!.text, "正在写第 3 节");
+  assert.equal(row!.authorId, "w", "作者必须是那个子 Agent，不能归到主 Agent 名下");
+});
+
 test("预算随视图透传：子 Agent 卡片能印出「已用/额度」", () => {
   const view = buildView({ now: FIXED_NOW,
     sessionId: "s1",
@@ -379,6 +392,12 @@ test("visibleRefs 过滤内部锚点，保留真实引用", () => {
   /* 内部锚点不再是芯片：`blocked-missing-s**` 那种截断的内部词读不出任何东西。 */
   assert.deepEqual(visibleRefs(["blocked-missing-scope", "reason:no-files", "scope-nudge"]), []);
   assert.deepEqual(visibleRefs(["assign:seat:coder", "task:t1", "batch:7"]), []);
+  /*
+   * 面板自己写的派活结果（`dispatch:miss` / `dispatch:failed`）是状态事实，不是引用：
+   * 正文那句话已经把事情说清楚了，再挂一个 `dispatch-miss` 芯片只会让人读不懂。
+   * 用 `前缀:值` 而不是裸名，就是为了自动落进上面这条锚点规则，不必再维护一份白名单。
+   */
+  assert.deepEqual(visibleRefs(["dispatch:miss", "dispatch:failed"]), []);
   /* Windows 路径也是「字母 + 冒号」，别把真文件一起滤掉。 */
   assert.deepEqual(visibleRefs(["C:/repo/lib/a.ts"]), ["C:/repo/lib/a.ts"]);
   assert.deepEqual(visibleRefs(undefined), []);
@@ -512,4 +531,108 @@ test("同一毫秒：没有工具行时，答复与派活不被插队，且排�
     ],
   }).stream.map((item) => item.id);
   assert.deepEqual(again, ids);
+});
+
+test("落定正文由 settledText 接管：气泡撤掉后这一段不能从流水里消失", () => {
+  const view = buildView({
+    now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [],
+    fleet: [],
+    board: [],
+    parentActivity: { settledText: { text: "已经改好两处，第三处等你定方向", at: FIXED_NOW } },
+  });
+  const row = view.stream.find((item) => item.id.startsWith("settled:"));
+  assert.ok(row, "气泡撤掉后要有条目接住这段正文");
+  assert.equal(row!.streaming, undefined, "它不是进行中，不能画成带光标的半截气泡");
+  assert.equal(row!.text, "已经改好两处，第三处等你定方向");
+  assert.equal(row!.authorId, view.agents[0]!.id, "作者必须是主 Agent");
+});
+
+test("半截气泡与终稿是同一段话时只留一条（同一段话不许在流里出现两遍）", () => {
+  /* 要长过短句阈值（24 字）：短句不做包含判定 —— 一句「好的」会命中任何回答。 */
+  const body = "设计原则已经清楚：rb-note 本来就该在第二行，因为外层已设 nowrap，而它是唯一的例外，需要单独处理。";
+  const shared = {
+    sessionId: "s",
+    subagents: [],
+    fleet: [],
+    board: [],
+    now: FIXED_NOW,
+  };
+  /* 场景：message_end 已留终稿，下一轮工具刚开、流式又推了同一段的开头。 */
+  const dup = buildView({
+    ...shared,
+    parentActivity: { streaming: body.slice(0, 40), settledText: { text: body, at: FIXED_NOW } },
+  });
+  /* 只数「同一条作者 + 正文是这一段的前缀」的条目：工具行的 text 是命令名，
+     用 includes 会把它们也数进去。 */
+  const sameTalk = dup.stream.filter(
+    (item) => item.streaming === true || item.id.startsWith("settled:"),
+  );
+  assert.equal(sameTalk.length, 1, "同一段话只能留一条");
+  assert.ok(dup.stream.every((item) => !item.streaming), "留的是终稿，不是半截气泡");
+  /* 反例：新的一段（不是终稿的前缀）照样要画出来，否则又开始闪烁。 */
+  const fresh = buildView({
+    ...shared,
+    parentActivity: { streaming: "接下来我去改 CSS。", settledText: { text: body, at: FIXED_NOW } },
+  });
+  assert.ok(fresh.stream.some((item) => item.streaming), "新的一段不能被吞掉");
+});
+
+test("流式预览与终稿两边都缺开头（各自是末尾一段）时也要去重", () => {
+  /* 真实形态：streaming 是 1200 字处下刀的尾巴，settled 是 tailOf 的另一份切片，
+     两边都可能从句子中间开始 —— 上次只判「前缀 」漏的正是这一种。 */
+  const long = "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙";
+  const streamTail = long.slice(-1200);
+  const settledTail = long.slice(-4000);
+  const view = buildView({
+    sessionId: "s",
+    subagents: [],
+    fleet: [],
+    board: [],
+    now: FIXED_NOW,
+    parentActivity: { streaming: streamTail, settledText: { text: settledTail, at: FIXED_NOW } },
+  });
+  assert.equal(view.stream.filter((item) => item.streaming || item.id.startsWith("settled:")).length, 1, "同一段只留一条");
+});
+
+test("终稿中间有（已截断）标记时仍判为同一条", () => {
+  const body = "先改 CSS，再补测试。";
+  const view = buildView({
+    sessionId: "s",
+    subagents: [],
+    fleet: [],
+    board: [],
+    now: FIXED_NOW,
+    parentActivity: { streaming: body, settledText: { text: "（已截断）" + body, at: FIXED_NOW } },
+  });
+  assert.equal(view.stream.filter((item) => item.streaming || item.id.startsWith("settled:")).length, 1);
+});
+
+test("board 记录与终稿只留一条：两条都完整时留能点进去的那条", () => {
+  /* 真实形态：一段回答既落了板（board 记录，带 refs / 证据），又留了一份 settledText，
+     流水里于是出现两条完整的、各带一个「详情」的同文气泡。 */
+  const body = "先说结论：这是设计缺陷，并非 bug。你看到的那一轮里，界面只显示了最终回复与工具计数，没有任何做到第几步的结构化进度。";
+  const view = buildView({
+    sessionId: "s",
+    subagents: [],
+    fleet: [],
+    board: [
+      {
+        seq: 1,
+        at: FIXED_NOW - 1000,
+        kind: "answer",
+        author: { id: "session:s", name: "Director", role: "parent" },
+        text: body,
+        refs: [],
+      } as never,
+    ],
+    now: FIXED_NOW,
+    parentActivity: { settledText: { text: body, at: FIXED_NOW } },
+  });
+  const talks = view.stream.filter((item) => item.streaming || item.id.startsWith("settled:"));
+  assert.ok(view.stream.some((item) => item.kind === "board" && item.text === body), "board 记录在流里");
+  console.log("DIAG ", JSON.stringify(view.stream.filter((i) => i.kind === "board").map((i) => ({ id: i.id, a: i.authorId, len: i.text.length, body: i.text }))));
+  assert.equal(talks.length, 0, "黑板已有同文记录，终稿不该再占一条");
+  assert.ok(view.stream.some((item) => item.kind === "board" && item.text === body), "保留的是 board 记录");
 });

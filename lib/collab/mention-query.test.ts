@@ -50,12 +50,20 @@ test("候选按名字过滤，id 也能命中", () => {
   assert.deepEqual(filterMentionCandidates(agents, "coder").map((a) => a.name), ["Coder"]);
 });
 
-test("在跑的排在归档前面：多数时候找的是现在能干活的", () => {
+/**
+ * 归档的不进默认候选（见 mention.ts 的 includeArchived）：它们接不了活。
+ * 显式放行时仍按「在跑的在前面」排 —— 人真去翻旧账时，先给能干的。
+ */
+test("默认只列在跑的；显式放行时在跑的排前面", () => {
   const agents = [
     { id: "b", name: "Zed", archived: true },
     { id: "a", name: "Abe", archived: false },
   ];
-  assert.deepEqual(filterMentionCandidates(agents, "").map((a) => a.name), ["Abe", "Zed"]);
+  assert.deepEqual(filterMentionCandidates(agents, "").map((a) => a.name), ["Abe"]);
+  assert.deepEqual(
+    filterMentionCandidates(agents, "", { includeArchived: true }).map((a) => a.name),
+    ["Abe", "Zed"],
+  );
 });
 
 test("同名候选只留一个：两行一模一样的人只会让人选错", () => {

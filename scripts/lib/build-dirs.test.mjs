@@ -40,6 +40,8 @@ test("next.config.ts 把 Turbopack root 钉在项目根（standalone 构建的 t
   const source = readFileSync(path.join(repoRoot, "next.config.ts"), "utf8");
   // 少了这条，turbopack 会把 root 探测到父目录，`@import "tailwindcss"` 解析失败。
   assert.match(source, /turbopack: \{ root: projectRoot \}/);
+  // webpack / tracing 那条路径用 outputFileTracingRoot 推断项目根，同样不能漏。
+  assert.match(source, /outputFileTracingRoot: projectRoot/);
 });
 
 test("next.config.ts 的 distDir 与 build-dirs 用同一套 tag 规则（防漂移）", () => {

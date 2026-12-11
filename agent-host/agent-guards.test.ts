@@ -37,7 +37,7 @@ test("the money valves use the documented thresholds", () => {
   // 轮数上限必须高于空转阈值（5），否则 progress-guard 永远轮不到生效。
   assert.ok(DEFAULT_SUBAGENT_MAX_TURNS > 5, "轮数上限必须高于 progress-guard 阈值");
   assert.equal(MAX_DISCUSSION_TURNS, DEFAULT_SUBAGENT_MAX_TURNS, "旧名必须跟着新默认值走");
-  assert.equal(CONTEXT_BREAKER_TOKENS, 24_000);
+  assert.equal(CONTEXT_BREAKER_TOKENS, 64_000);
   assert.ok(MAX_PARENT_REPORT_CHARS <= 2_000, "回给主 Agent 的摘要必须短");
 });
 
@@ -187,15 +187,23 @@ test("ok:false report names the trip, the turn count and the last effective acti
 });
 
 test("context breaker trips above the budget and stays quiet when usage is unknown", () => {
-  assert.equal(checkContextBreaker(23_999).breached, false);
-  assert.equal(checkContextBreaker(24_000).breached, false);
-  const breach = checkContextBreaker(24_001);
+  /**
+   * 越线的判定按**常量算出来的边界**断言，不写死 24000 / 30000。
+   *
+   * 以前这里每一个数字都是照着 24k 手写的：默认值一调（24k → 64k），
+   * 「刚好不超」「超一点点」「压缩过还超」这三档全部错位，测试红得莫名其妙，
+   * 而真正要守的不变量（越线只压缩、压缩过才停、用量未知不误伤）一个字没变。
+   */
+  const limit = CONTEXT_BREAKER_TOKENS;
+  assert.equal(checkContextBreaker(limit - 1).breached, false);
+  assert.equal(checkContextBreaker(limit).breached, false);
+  const breach = checkContextBreaker(limit + 1);
   assert.equal(breach.breached, true);
-  assert.equal(breach.limit, CONTEXT_BREAKER_TOKENS);
+  assert.equal(breach.limit, limit);
   assert.match(breach.reason ?? "", /熔断阈值/);
   // 超预算先压缩（外置），压缩过还超才真停 —— 在最贵的时刻直接丢弃是最差默认。
   assert.equal(breach.state, "compact", "第一次越线只压缩，不中断");
-  assert.equal(checkContextBreaker(30_000, CONTEXT_BREAKER_TOKENS, { compacted: true }).state, "stop");
+  assert.equal(checkContextBreaker(limit + 1, limit, { compacted: true }).state, "stop");
 
   // 拿不到用量时不能误伤正常任务。
   assert.equal(checkContextBreaker(null).breached, false);

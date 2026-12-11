@@ -14,7 +14,8 @@ import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { BOARD_TOOL_NAME } from "./aux-tool-names.ts";
 import { runBoardAction, type BoardActionInput } from "./board-actions.ts";
-import { dispatchSeatAgents, preflightDispatch } from "./board-dispatch.ts";
+import { dispatchHint, dispatchSeatAgents, preflightDispatch } from "./board-dispatch.ts";
+import { auditBoardDelivery } from "./delivery-audit.ts";
 import { getRemoteBoardTransport } from "./board-transport.ts";
 import { BOARD_KINDS } from "../contract/domains/board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
@@ -128,17 +129,33 @@ export function createDesktopBoardFactory(): ExtensionFactory {
               cwd: typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : null,
             };
             /**
-             * 预检结果必须回到工具结果里。
+             * 预检结果必须回到工具结果里，正反两面都要说。
              *
-             * 真派发是 fire-and-forget 的（spawn 一整套会话不能卡住写板），于是被拦下时
-             * 工具只回一句"写板成功" —— 模型以为活派出去了，接着自己上手干，正是这套
-             * 设计要消灭的退化。预检不 spawn、文件索引有缓存，便宜到可以 await。
+             * 真派发是 fire-and-forget 的（spawn 一整套会话不能卡住写板），于是以前
+             * 工具只回一句"写板成功"：派成功时模型以为只是留了个备注，转手自己上手
+             * 把席位的活干完；被拦下时也一样以为派出去了。两种情况都靠这一行区分。
+             * 预检不 spawn、文件索引有缓存，便宜到可以 await。
              */
             const pre = await preflightDispatch(dispatchInput).catch(() => null);
-            void dispatchSeatAgents(dispatchInput).catch(() => undefined);
-            if (pre && pre.intent && !pre.willDispatch && pre.note) {
-              text = text + "\n\n⚠ 未派活：" + pre.note;
-            }
+            void dispatchSeatAgents(dispatchInput).catch((error: unknown) => {
+              /* 不要静默：模型写板是派活最常用的入口，吞掉之后它只看到「写板成功」，
+                 转手自己把席位的活干完 —— 面板上却是一张永远不动的卡。 */
+              console.warn(
+                "[board] dispatchSeatAgents failed",
+                sessionId,
+                error instanceof Error ? error.message : String(error),
+              );
+            });
+            const hint = pre ? dispatchHint(pre) : null;
+            if (hint) text = text + "\n\n" + hint;
+            /**
+             * 交付自动对账：这条记录带 commit 锚点时，立刻用 git 核一次越界。
+             *
+             * 和派活一样放在写板出口：席位交完就判，结论当场回到工具结果里 ——
+             * 等人下次打开面板才发现越界，那时改动早已和别人的混在一起。
+             */
+            const audited = await auditBoardDelivery(dispatchInput).catch(() => null);
+            if (audited) text = text + "\n\n⚠ " + audited;
           }
           return {
             content: [{ type: "text" as const, text }],

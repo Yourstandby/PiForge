@@ -31,7 +31,10 @@ import { createImageHistoryPass } from "./image-history.ts";
 import { assertTransition, isTerminalStatus } from "./process-state.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import {
+  CONTEXT_BREAKER_TOKENS,
   checkContextBreaker,
+  billedContextTokens,
+  resolveSubagentContextBudget,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
@@ -95,7 +98,19 @@ interface HerdrRecord {
   contextBreakerTripped: boolean;
   /** 是否已经做过一次应急压缩（见 checkContextBreaker 三态）。 */
   contextCompacted: boolean;
+  /** 连续多少轮「压不出任何可外置内容」（见熔断分支）。 */
+  contextFlatTurns?: number;
+  /** 上一轮用量：判断压不动时上下文是否还在涨。 */
+  contextPrevTokens?: number;
   contextTokens: number | null;
+  /**
+   * 本 Agent 的上下文预算（token）。
+   *
+   * 舰队通道以前在这里没有字段，熔断调用传的是 `undefined`（= 死常量 24k），
+   * 于是 PIFORGE_SUBAGENT_CONTEXT_TOKENS 对常驻 Agent 完全无效 —— 一次性子 Agent
+   * 能按环境变量放大，常驻那条路却被 24k 焊死，同一个漏子两条按两种规则。
+   */
+  contextBudget: number;
   /** 空转计数（按可观测事件推进，见 progress-guard.ts）。 */
   progress: ProgressState;
   /** 本轮是否已经出现过进展工具。 */
@@ -348,11 +363,16 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
       if (event.type === "message_end" && event.message.role === "assistant") {
         /** 省钱阀门：单轮上下文熔断（舰队 Agent 常驻，更要防止越聊越贵）。 */
         const usage = event.message.usage;
-        const tokens = usage
-          ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
-          : record.contextTokens;
+        /* 与一次性子 Agent 同一口径：cacheRead 已缓存、单价 1/10，不参与熔断。 */
+        const tokens = billedContextTokens(usage) ?? record.contextTokens;
         record.contextTokens = tokens ?? null;
-        const breach = checkContextBreaker(record.contextTokens, undefined, {
+        record.view.budget = {
+          contextTokens: record.contextBudget,
+          maxTurns: null,
+          turns: record.view.turns,
+          ...(tokens === null || tokens === undefined ? {} : { usedTokens: tokens }),
+        };
+        const breach = checkContextBreaker(record.contextTokens, record.contextBudget, {
           compacted: record.contextCompacted,
         });
         if (breach.state !== "ok") {
@@ -360,6 +380,17 @@ async function initialize(record: HerdrRecord, initialTask: string | null): Prom
           const moved = record.contextCompacted ? null : contextPager.compactNow();
           record.contextCompacted = true;
           if (moved && moved.refs.length > 0) {
+            notifyHerdr();
+            return;
+          }
+          /*
+           * 压不动 ≠ 该杀（与一次性子 Agent 同一策略）：连续两轮压不出东西、
+           * 且用量还在涨，才认定跑飞。第一次只记一条 warning 继续跑。
+           */
+          record.contextFlatTurns = (record.contextFlatTurns ?? 0) + 1;
+          const stillRising = breach.tokens > (record.contextPrevTokens ?? 0);
+          record.contextPrevTokens = breach.tokens;
+          if (record.contextFlatTurns < 2 || !stillRising) {
             notifyHerdr();
             return;
           }
@@ -503,6 +534,12 @@ export function spawnHerdrAgent(input: SpawnHerdrInput): HerdrAgentView {
       finishedAt: null,
       verified: false,
       turns: 0,
+      /*
+       * 常驻舰队的预算：轮数无硬上限（null），上下文用统一默认熔断阈值。
+       * 面板徽标据此显示「已用/额度」—— 以前只有一次性子 Agent 有这张单子，
+       * 常驻的那几个在面板上永远看不出离熔断还有多远。
+       */
+      budget: { contextTokens: resolveSubagentContextBudget().tokens, maxTurns: null },
       output: "",
       toolCalls: [],
       verification: {
@@ -532,6 +569,7 @@ export function spawnHerdrAgent(input: SpawnHerdrInput): HerdrAgentView {
     contextBreakerTripped: false,
     contextCompacted: false,
     contextTokens: null,
+  contextBudget: resolveSubagentContextBudget().tokens,
     progress: initialProgressState(),
     progressThisTurn: false,
   };

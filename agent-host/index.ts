@@ -231,6 +231,11 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log(`shutting down (${reason})`);
     try {
+      await (await import("./superagent/service.ts")).stopSuperagent();
+    } catch (error) {
+      logError("error while stopping superagent", error);
+    }
+    try {
       await server.close();
     } catch (error) {
       logError("error while closing server", error);
@@ -270,6 +275,37 @@ async function main(): Promise<void> {
   } catch (error) {
     logError("failed to start", error);
     process.exit(1);
+  }
+
+  /**
+   * 可选后台服务：`PIFORGE_SUPERAGENT=1` 才启动。没开时这一整段是 no-op，
+   * 行为与没有这个模块完全一致（连 import 都在里面懒加载）。
+   */
+  void (async () => {
+    try {
+      const { startSuperagentFromEnv } = await import("./superagent/service.ts");
+      await startSuperagentFromEnv(log);
+    } catch (error) {
+      logError("superagent 启动失败", error);
+    }
+  })();
+
+  /**
+   * 无人值守值守员：`PIFORGE_COLLAB_WATCH=1` 才起（默认关 —— 它会在没人开面板时
+   * 真的拉起席位、烧 token）。关掉时这一整段是 no-op，连 import 都不发生。
+   *
+   * 为什么在 Host 里而不是面板里：面板关了就没有任何进程在读黑板，
+   * 人写下的派活会一直躺着 —— 那正是"无人值守"要解决的问题（见 collab-watch.ts 的头注）。
+   */
+  if (process.env.PIFORGE_COLLAB_WATCH === "1") {
+    void (async () => {
+      try {
+        const { startCollabWatch } = await import("./collab-watch-service.ts");
+        await startCollabWatch({ log });
+      } catch (error) {
+        logError("collab-watch 启动失败", error);
+      }
+    })();
   }
 }
 

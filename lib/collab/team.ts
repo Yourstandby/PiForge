@@ -19,12 +19,54 @@ export interface TeamSeat {
   /** 固定能力：席位一接活就带着这些授权，卡片上的 S/M 就是它们。 */
   skills: readonly string[];
   mcp: readonly string[];
+  /**
+   * 席位默认模型（工卡的一部分）。
+   *
+   * 缺省不填 = 跟着派活方走（input.model 优先，见 agent-host/subagents.ts）。填了才有
+   * 「这个位子固定用某个模型」的效果 —— 不在这里写死任何具体型号，免得源码里出现一个
+   * 和设置面板可能互相矛盾的默认值。
+   */
+  model?: string;
+}
+
+/**
+ * 项目级工卡覆盖（<cwd>/.pi/collab/seat-config.json）。
+ *
+ * 只允许换「能力与模型」：id/name/role 是黑板 refs、席位接管判定和 UI 身份锚，
+ * 一旦可改，seat:coder 与卡片上的 Coder 就会指向两个东西。
+ */
+export interface SeatOverride {
+  skills?: readonly string[];
+  mcp?: readonly string[];
+  model?: string;
+}
+
+/** 纯函数合并：出厂默认 ← 项目覆盖。不读盘，Host 与浏览器都能调。 */
+export function applySeatOverride(seat: TeamSeat, override?: SeatOverride | null): TeamSeat {
+  if (!override) return seat;
+  const model = override.model?.trim() || seat.model;
+  return {
+    ...seat,
+    skills: override.skills ?? seat.skills,
+    mcp: override.mcp ?? seat.mcp,
+    ...(model ? { model } : {}),
+  };
 }
 
 export const TEAM_SEATS: readonly TeamSeat[] = [
   {
     id: "coder", name: "Coder", role: "实现 · 改造", task: "等待分配任务", inbound: "spec",
     illusId: "deepseek", hue: "#4D6BFE",
+    /**
+     * 席位是**员工的配置**，不是「建议能力」：人是照着一张工卡配的（各席位固定哪几样），
+     * Host 按这张工卡发授权（agent-host/seat-registry.ts），任务书里只留一行指针
+     * （见 seatBriefing：逐条抄明细是同一份配置的又一次渲染，白烧 token 还会写旧）。
+     *
+     * 曾经这里是空的 —— 理由是「机器上多半没装，写了等于骗人」。但空数组同样骗人：
+     * 面板照样渲染「可以接入」，任务书里却写着 skill 无 / MCP 无，席位上工只会说
+     * 「我没有那个工具」。真实的可用性由 /api/collab/installed-caps 报，缺的那几样在
+     * 面板上标成不可用即可 —— 配置归配置，装没装是另一件事，不能混成一个空数组。
+     */
     skills: ["ts-refactor", "git-flow"], mcp: ["filesystem"],
   },
   {
@@ -65,11 +107,45 @@ export function seatCapIds(seatId: string): readonly string[] {
 export function seatBriefing(seat: TeamSeat, task: string): string {
   return [
     "你是协作面板的「" + seat.name + "」席位（" + seat.role + "）。",
-    "固定能力：skill " + (seat.skills.join(", ") || "无") + "；MCP " + (seat.mcp.join(", ") || "无") + "。",
+    /*
+     * 只留一行指针，不再逐条列 skill / MCP 明细。
+     *
+     * 为什么能省：席位的固定能力来自工卡（本文件的 TEAM_SEATS + 项目覆盖
+     * seat-config.json），而真正决定"这个席位能用什么工具"的是 Host 的授权面
+     * （agent-host/tool-grants.ts + seat-registry.ts：授权是按同一张工卡发的）。
+     * 任务书再抄一遍，抄的不过是同一份配置的第三次渲染 —— 每次派活（含多席位并行）
+     * 都要为这几十个字付一遍 token，而且工卡一改，任务书里那份就成了骗人的旧话
+     * ：「写着能用 github，实际没授权」比不写更糟。席位想知道自己带了什么，
+     * 看授权面就行，那里是唯一事实。
+     *
+     * 技能正文仍然只给路径：正文动辄几十行，每次派活都灌一遍等于白烧上下文，
+     * 而且盘上的版本才是唯一事实（人随时会改 SKILL.md）。席位基线工具里带着 read
+     * （见 agent-host/tool-grants.ts 的 SEAT_BASELINE_TOOLS），按需去读即可。
+     * 没有固定技能的席位（skills 为空）连这一行都不写，省得它去 read 一个不存在的目录。
+     */
+    "能力清单见授权面（按工卡发放，不需要在任务书里重复）。",
+    ...(seat.skills.length > 0
+      ? [
+          "技能正文：" + seat.skills.map((id) => ".pi/skills/" + id + "/SKILL.md").join("、") +
+            "（开工前先 read 它，按里面的步骤做；文件不存在就跳过，别自己编一套）。",
+        ]
+      : []),
     "本次分派：" + (task.trim() || "阅读黑板，认领属于本席位的待办。"),
     "做法：用 board 工具 read 取上下文 → 执行 → 把结果 post 回 board（refs 加 \"seat:" + seat.id + "\"）；遇到阻塞就 post question，等人放行。",
     /* 席位是执行者，不是下一层派活人：不写这句会被模型顺着"director 该派活"的提示再套娃一级。 */
     "本席位的活自己做，不要再往下派。",
+    /*
+     * 交付口径（人对 QA 验收方式拍板的那一条）：认证据，不认口头结论。
+     * 以前任务书只说"把结果 post 回 board"，于是席位上工交回来的是一段散文，
+     * 人看不出这条改动有没有跑过、动了哪些文件 —— 而 gate 的 verify 与 QA 的活
+     * 全都建立在 refs 上（见 lib/collab/evidence.ts）。
+     */
+    "交付必须带证据：post 时 refs 写 \"commit:<sha>\"；跑过校验再写 \"verify:<退出码>:<命令>\"（只有 0 算通过）。没有这两样的结论，人只能凭感觉信。",
+    ...(seat.id === "qa"
+      ? [
+          "验收口径：先跑 `git show --name-only --format= <sha>` 取这条提交真正改过的文件，再对照派活正文里「改动范围：」那一行。多出来的文件就是越界 —— post 一条 question 点名它们，不要自己动手改。",
+        ]
+      : []),
     /**
      * 缺人手怎么办：**写成事实，然后继续干**。
      *

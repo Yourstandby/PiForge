@@ -39,7 +39,30 @@ export const MAX_DISCUSSION_TURNS = DEFAULT_SUBAGENT_MAX_TURNS;
  * 实测派活时子 Agent 常常在读第二个文件时整轮报废 —— 那是把推理质量按件贱卖。
  * 24k 约等于 3–4 个中等文件 + 一次测试输出，仍能挡住跑飞的那种。
  */
-export const CONTEXT_BREAKER_TOKENS = 24_000;
+export const CONTEXT_BREAKER_TOKENS = 64_000;
+
+/**
+ * 熔断端口径：**只算本轮新进上下文的 token**（input + output），不算 cacheRead。
+ *
+ * 这一行以前是 `input + cacheRead + output`，后果是把「缓存复用」当成「新增负担」：
+ * 一个已经聊到 200k、其中 190k 命中缓存的 Agent，每次请求都会被算成 200k ——
+ * 于是它越接近能干活的深度，越先被自己杀掉。实测里 6 个 UI 席位开局读一个 CSS
+ * 就全灭，正是这个口径造成的。
+ *
+ * cacheRead 的单价约为 input 的 1/10，它既不是新信息、也不是本轮的花费主项；
+ * 面板上仍然单独展示（SubagentBudget.cacheReadTokens），只是不参与熔断判定。
+ */
+export function billedContextTokens(usage: {
+  input?: number | null;
+  output?: number | null;
+  cacheRead?: number | null;
+} | null | undefined): number | null {
+  if (!usage) return null;
+  const input = usage.input ?? 0;
+  const output = usage.output ?? 0;
+  const total = input + output;
+  return Number.isFinite(total) ? total : null;
+}
 /** 覆盖上下文熔断阈值的环境变量。 */
 export const SUBAGENT_CONTEXT_TOKENS_ENV = "PIFORGE_SUBAGENT_CONTEXT_TOKENS";
 
@@ -48,13 +71,15 @@ export function resolveSubagentContextBudget(
   env: Record<string, string | undefined> = process.env,
 ): { tokens: number; source: "default" | "env" | "env_invalid"; reason: string } {
   const raw = env[SUBAGENT_CONTEXT_TOKENS_ENV]?.trim();
-  if (!raw) return { tokens: CONTEXT_BREAKER_TOKENS, source: "default", reason: "未设置，用默认 24000" };
+  if (!raw) {
+    return { tokens: CONTEXT_BREAKER_TOKENS, source: "default", reason: "未设置，用默认 " + CONTEXT_BREAKER_TOKENS };
+  }
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 4_000) {
     return {
       tokens: CONTEXT_BREAKER_TOKENS,
       source: "env_invalid",
-      reason: `${SUBAGENT_CONTEXT_TOKENS_ENV}="${raw}" 非法（需 ≥4000 的整数），回落 24000`,
+      reason: `${SUBAGENT_CONTEXT_TOKENS_ENV}="${raw}" 非法（需 ≥4000 的整数），回落 ${CONTEXT_BREAKER_TOKENS}`,
     };
   }
   return { tokens: parsed, source: "env", reason: `${SUBAGENT_CONTEXT_TOKENS_ENV}=${parsed}` };

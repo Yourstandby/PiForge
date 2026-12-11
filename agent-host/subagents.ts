@@ -35,9 +35,12 @@ import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import { evidenceGapNotice } from "./subagent-report.ts";
+import { maybeAutoResume } from "./auto-resume.ts";
+import type { BoardEntry } from "../contract/domains/board.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
+  billedContextTokens,
   checkTurnBudget,
   condenseReport,
   guardFailureText,
@@ -54,7 +57,7 @@ import {
 } from "./subagent-budget.ts";
 import { createOutputGuardExtension } from "./subagent-output-guard.ts";
 import { childToolSummary, resolveChildTools, type ResolvedChildTools } from "./tool-grants.ts";
-import { findSeat } from "../lib/collab/team.ts";
+import { seatFor } from "./seat-registry.ts";
 import { resolveCapabilities, type CapabilityGrant } from "./seat-capabilities.ts";
 import {
   buildSubagentSystemPrompt,
@@ -154,8 +157,14 @@ interface SubagentRecord {
   contextBudget: number;
   /** 是否已经做过一次应急压缩：压缩过仍超预算才真熔断（见 checkContextBreaker 三态）。 */
   contextCompacted: boolean;
+  /** 连续多少轮「压不出任何可外置内容」。见熔断分支的说明。 */
+  contextFlatTurns?: number;
+  /** 上一轮的用量：判断"压不动"时上下文是否还在涨。 */
+  contextPrevTokens?: number;
   /** 预算档位（probe / normal / heavy / sweep）：面板与回包都要报它。 */
   budgetTier: string;
+  /** 上一次推送流式末尾的时刻（节流用）。 */
+  streamPushedAt: number;
   /** 会话级预算账本（共享）：派活时预留、每轮结算、收尾退余额。 */
   ledger: BudgetLedger;
   /** 本 Agent 从池子预留了多少（收尾把没用掉的退回去）。 */
@@ -172,6 +181,8 @@ interface SubagentRecord {
   progress: ProgressState;
   /** 本轮是否已经出现过进展工具（在 assistant 回合结束时结算）。 */
   progressThisTurn: boolean;
+  /** 本轮第一次开口的时刻：思考耗时（thought.ms）的起点，message_end 结算后清掉。 */
+  turnStartedAt?: number;
 }
 
 const records = new Map<string, SubagentRecord>();
@@ -248,6 +259,26 @@ function releaseBudget(record: SubagentRecord): void {
   if (record.reserved <= 0) return;
   record.ledger.release(record.reserved);
   record.reserved = 0;
+}
+
+/** 流式推送节流：120ms 一帧，与主 Agent 的 activity 一致（500ms 肉眼能看出台阶）。 */
+const STREAM_PUSH_MS = 120;
+/** 只推末尾这么多字：完整正文落定后由黑板回帖给出。 */
+const STREAM_TAIL_CHARS = 1_200;
+
+/** 取当前已有的正文（累计），只留末尾一段；取不到返回空串。 */
+function streamingTailOf(message: unknown): string {
+  const content = (message as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return "";
+  const text = content
+    .filter((part): part is { type: "text"; text: string } =>
+      Boolean(part) && typeof part === "object" &&
+      (part as { type?: string }).type === "text" && typeof (part as { text?: unknown }).text === "string",
+    )
+    .map((part) => part.text)
+    .join("\n")
+    .trim();
+  return text.length <= STREAM_TAIL_CHARS ? text : text.slice(-STREAM_TAIL_CHARS);
 }
 
 function snapshotView(record: SubagentRecord): SubagentView {
@@ -531,6 +562,27 @@ function branchMessages(manager: SessionManager): unknown[] {
   return messages;
 }
 
+/**
+ * 席位工卡上的 model 写法是 "provider/modelId"（与模型下拉、/api/models 同一套）。
+ *
+ * 解析不出来就当没配：工卡写错一个型号，不该让整次派活失败 —— 席位上工比"严格校验"
+ * 更重要，派活方显式传的 input.model 永远排在它前面。
+ */
+function seatModelFrom(
+  runtime: { getModel: (provider: string, modelId: string) => Model<string> | undefined },
+  spec?: string,
+): Model<string> | undefined {
+  const raw = spec?.trim();
+  if (!raw) return undefined;
+  const cut = raw.indexOf("/");
+  if (cut <= 0 || cut === raw.length - 1) return undefined;
+  try {
+    return runtime.getModel(raw.slice(0, cut), raw.slice(cut + 1));
+  } catch {
+    return undefined;
+  }
+}
+
 export interface SpawnSubagentInput {
   name: string;
   task: string;
@@ -694,7 +746,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    * 名字在团队席位表里就按"席位模式"授权 —— 固定四个核心工具 + 父 Agent 点名的，
    * 剩下的由席位自己的任务书决定要不要再提。
    */
-  const seat = findSeat(name);
+  const seat = seatFor(name, input.cwd);
   /**
    * 技能 / MCP：席位预设 + 父级继承（见 seat-capabilities.ts）。
    *
@@ -705,6 +757,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
    */
   const capabilities = resolveCapabilities({
     name,
+    ...(seat ? { seat } : {}),
     ...(input.parentCapabilities ? { parent: input.parentCapabilities } : {}),
     ...(input.grantedCapabilities ? { granted: input.grantedCapabilities } : {}),
   });
@@ -821,6 +874,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
     }),
     contextBudget: spawnBudget.tokens,
     budgetTier: spawnBudget.tier,
+    streamPushedAt: 0,
     ledger,
     reserved: spawnBudget.tokens,
     settledTokens: 0,
@@ -931,13 +985,15 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
       if (!message || typeof message !== "object") continue;
       sessionManager.appendMessage(message as Parameters<typeof sessionManager.appendMessage>[0]);
     }
+    /** 席位工卡的默认模型：派活方显式给的优先，工卡只当缺省值。 */
+    const seatModel = input.model ?? seatModelFrom(runtime, seat?.model);
     const { session } = await createHostAgentSession({
       cwd: workCwd,
       agentDir,
       modelRuntime: runtime,
       sessionManager,
       resourceLoader,
-      ...(input.model ? { model: input.model } : {}),
+      ...(seatModel ? { model: seatModel } : {}),
       ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
       tools: grants.tools,
     });
@@ -974,6 +1030,16 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         contextPager.afterTurn();
         imageHistory.pass();
       }
+      /**
+       * 本轮第一次开口的时刻（思考耗时的起点）。
+       *
+       * 与 session-activity 同一口径：取"这轮开始说话"，不取上一次工具结束 ——
+       * 后者会把等工具的墙钟时间算进思考时长里。message_end 用它算 ms，然后清掉。
+       */
+      if (event.type === "message_update" && record.turnStartedAt === undefined
+          && (streamingTailOf(event.message) || thinkingTextOf(event.message))) {
+        record.turnStartedAt = Date.now();
+      }
       if (event.type === "message_update") {
         // 流式回答：给出「第几轮 + 已输出多少字」，比只报「第 N 轮」细一档又不刷屏。
         const chars = assistantTextLength(event.message);
@@ -983,6 +1049,17 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
             params: { turn: record.assistantTurns + 1, chars },
             text: `第 ${record.assistantTurns + 1} 轮回答中 · 已输出 ${chars} 字`,
           });
+          /**
+           * 进行中正文：每 500ms 最多推一次末尾 1.2k 字。左栏据此画子 Agent 的
+           * 「进行中气泡」——以前子 Agent 只在收尾回帖时才在流水里出现，
+           * 中途几分钟里它在写什么，面板上完全看不见。
+           */
+          const tail = streamingTailOf(event.message);
+          if (tail && Date.now() - record.streamPushedAt >= STREAM_PUSH_MS) {
+            record.streamPushedAt = Date.now();
+            record.view.streaming = tail;
+            notify();
+          }
         }
         return;
       }
@@ -1040,9 +1117,8 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           return;
         }
 
-        const contextTokens = usage
-          ? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0)
-          : record.contextTokens;
+        /* 口径见 agent-guards.billedContextTokens：cacheRead 不算进熔断（它已缓存、单价 1/10）。 */
+        const contextTokens = billedContextTokens(usage) ?? record.contextTokens;
         record.contextTokens = contextTokens ?? null;
         // 没显式给预算时用统一默认（PIFORGE_SUBAGENT_CONTEXT_TOKENS，默认 24k）：
         // 之前这里传 undefined 就走死常量，环境变量管不到真正在跑的子 agent。
@@ -1062,6 +1138,23 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
               code: "context_compact",
               params: { moved: moved.refs.length, chars: moved.bytes },
               text: `外置 ${moved.refs.length} 段大输出后继续`,
+            });
+            return;
+          }
+          /*
+           * 压不动 ≠ 该杀。`compactNow()` 返回空有两种原因：一是真的没东西可外置，
+           * 二是外置了但阈值仍然超。前者只是"上下文长"，继续跑完全可能正常收口；
+           * 只有连续两轮都压不出东西、且用量**还在涨**，才把它当成死循环停掉。
+           * 以前第一次压不动就 abort，等于把「长」当成「坏」。
+           */
+          record.contextFlatTurns = (record.contextFlatTurns ?? 0) + 1;
+          const stillRising = breach.tokens > (record.contextPrevTokens ?? 0);
+          record.contextPrevTokens = breach.tokens;
+          if (record.contextFlatTurns < 2 || !stillRising) {
+            reportProgress({
+              code: "context_over_budget",
+              params: { used: breach.tokens, limit: breach.limit },
+              text: `上下文 ${breach.tokens} 超 ${breach.limit}，无可外置内容，继续跑（第 ${record.contextFlatTurns} 次）`,
             });
             return;
           }
@@ -1094,17 +1187,23 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           notify({ type: "subagent_output", id: record.view.id, name: record.view.name, text: record.view.error, timestamp: Date.now() });
           return;
         }
+        /* 这一轮正文已落定：撤掉半截的进行中气泡，交给正式回帖。 */
+        record.view.streaming = undefined;
         const text = textOfContent(event.message.content);
         record.lastAssistantText = text.trim() || record.lastAssistantText;
         appendOutput(record, text);
         /* 思考与用量：面板要画「思考过程 · N 段 · tokens · 费用」，这里落定后随事件带回。
            以前只把 text 与 usage 累加在内部，流水里永远看不到推理。 */
         const thinking = thinkingTextOf(event.message);
+        /* 思考耗时（ms）：同一列流水里工具行都带时长，思考行不带就"断一截"。 */
+        const thoughtMs = record.turnStartedAt !== undefined ? Date.now() - record.turnStartedAt : 0;
+        record.turnStartedAt = undefined;
         const thought: SubagentThoughtView | undefined = thinking
           ? {
               at: Date.now(),
               turn: nextTurn,
               thinking,
+              ...(thoughtMs > 0 && thoughtMs < 30 * 60_000 ? { ms: thoughtMs } : {}),
               ...(usageOf(event.message) ? { usage: usageOf(event.message)! } : {}),
             }
           : undefined;
@@ -1247,10 +1346,11 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
         .trim()
         .slice(0, 4_000);
       const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+      let answerEntry: BoardEntry | null = null;
       if (summary) {
         /* 人只读 summary 那一行；全文进 detail，抽屉里展开看。 */
         const oneLine = summarize(summary, 39);
-        board.post({
+        answerEntry = board.post({
           author: { id: record.view.id, name: record.view.name, role: "subagent" },
           kind: ok ? "answer" : "note",
           text: oneLine,
@@ -1278,6 +1378,18 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
           summary: "需处置 · " + record.view.name + " · " + reason,
           detail: summary || undefined,
           refs: ["subagent:" + record.view.id, "need-help"],
+        });
+      }
+      /**
+       * 自动唤醒主 Agent：只对「交付成功」的那一条，且带次数上限（见 auto-resume.ts）。
+       * 没有它，子 Agent 跑完只往黑板写一行，主 Agent 静止等人再喂一句 ——
+       * 那段人工往返是整条链里最没信息量的等待。
+       */
+      if (ok && answerEntry) {
+        void maybeAutoResume({
+          sessionId: input.parentSessionId,
+          entry: answerEntry,
+          deliveredBy: record.view.name,
         });
       }
       /**

@@ -24,6 +24,7 @@ import { collabBoardPath, getCollabBoard, BoardError } from "./collab-board.ts";
 import { summarize } from "../lib/collab/summary.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { BOARD_MAX_TEXT_CHARS } from "../contract/domains/board.ts";
+import { parseStatusLine, statusLineKind } from "../lib/collab/crew-status.ts";
 
 export interface MirrorTurnAnswerInput {
   sessionId: string;
@@ -76,6 +77,18 @@ export type MirrorOutcome =
  * 同步实现：agent_end 是热路径，且黑板追加本来就是同步写一行。
  * 任何异常都只降级成 `skipped-*`，绝不影响这一轮的正常收尾。
  */
+/**
+ * 这一轮回答该落成哪种记录：**看它开头那行状态行**。
+ *
+ * 状态行是唤醒事件（见 lib/collab/crew-status.ts）：`needs-decision: [key=x]` 与
+ * `blocked:` 本来就该进人的待办，写成 answer 会把它沉进流里没人看见；
+ * 其余一律保持 answer，别让"working: …"占满待办列表。
+ */
+function mirrorKind(text: string): "question" | "answer" {
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  return statusLineKind(parseStatusLine(firstLine)) === "question" ? "question" : "answer";
+}
+
 export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
   if (process.env.PIFORGE_BOARD_MIRROR === "0") return "skipped-empty";
   const text = (input.assistantText ?? "").trim();
@@ -123,7 +136,7 @@ export function mirrorTurnAnswer(input: MirrorTurnAnswerInput): MirrorOutcome {
         name: scope.role === "parent" ? "主 Agent" : scope.name,
         role: scope.role,
       },
-      kind: "answer",
+      kind: mirrorKind(capped),
       /* 流里读的是这一行：模型自己写汇报时 summary 优先；镜像这条路径是兜底，
          只能本地截一句（提炼不了，至少别把整轮回答铺进看板）。 */
       text: capped,

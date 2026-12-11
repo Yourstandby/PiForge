@@ -4,6 +4,7 @@
  * Naming: `<domain>.<verb>`, lower-case, dot separated. Parameters and
  * results are always objects so additive fields stay backwards compatible.
  */
+import type { SessionHealth } from "../lib/collab/session-health.ts";
 import type {
   AgentCommandDto,
   AgentLiveState,
@@ -434,6 +435,24 @@ export interface AgentHostMethods {
     result: { started: boolean };
   };
 
+  // ---- 驻场 Agent 卡片（只读；Host 未启用时回 { enabled: false }）----
+  "superagent.overview": {
+    /**
+     * `sessionId` 是**这张卡片挂在哪个会话上**：派活与研判都拿它当父会话。
+     * 不传就退到「根会话 → 第一个活会话」——多会话并行时会挑错，所以 UI 应当传。
+     */
+    params: { mode?: "off" | "observe" | "auto"; paused?: boolean; sessionId?: string };
+    result: import("./domains/superagent.ts").SuperagentCardResult;
+  };
+  /**
+   * 暂停/恢复。只挡派工、投递、回写与新 Eval；Source 继续记录事件，正在跑的 turn 不中断。
+   * 未启用时回 `{ enabled: false }`（不是错误）。
+   */
+  "superagent.pause": {
+    params: { paused: boolean; sessionId?: string };
+    result: { enabled: false } | { enabled: true; paused: boolean };
+  };
+
   // ---- 无进展看门狗（只读，纯程序层观测，绝不参与模型调用）----
   "watchdog.status": {
     /**
@@ -493,6 +512,35 @@ export interface AgentHostMethods {
   "agent.intervene": {
     params: { sessionId: string; actionType: InterventionActionType; locale?: string };
     result: InterventionResult;
+  };
+
+  // ---- workspace health / guard switches ----
+  /**
+   * 工作区健康：会话锁 / 只读态 / 心跳 / 收尾守卫开关 / worker 状态行。
+   *
+   * 为什么由 Host 算而不是渲染层算：锁的持有者通常就是 **Host 进程**（开会话时抢的锁），
+   * 拿别人的 pid 去比会天天误报只读。
+   */
+  "session.health": {
+    /**
+     * sessionId 可选：同一个 Host 里并存多个会话时，光比 pid 会让它们互相放行。
+     * 不传就保持旧的「同 pid 放行」—— 老前端不带这个参数，不能因此变成只读。
+     */
+    params: { cwd: string; sessionId?: string };
+    result: SessionHealth;
+  };
+  /**
+   * worker 自己写一行状态（`working: 接手 …` / `blocked: …`）。
+   * 面板的徽标读的就是它落的文件（见 agent-host/crew-status-log.ts）。
+   */
+  "crew.status": {
+    params: { cwd: string; agentId: string; line: string };
+    result: { ok: boolean; path?: string; reason?: string };
+  };
+  /** 收尾守卫总开关：守卫读的是 Host 进程的 PIFORGE_TURNEND_GUARD，开关就必须落在 Host。 */
+  "guard.flag": {
+    params: { enabled: boolean };
+    result: { enabled: boolean };
   };
 
   // ---- development environment probes ----
@@ -900,6 +948,8 @@ export const IMPLEMENTED_HOST_METHODS = [
   "subagents.spawn",
   "subagents.reclaim",
   "subagents.resident",
+  "session.health",
+  "guard.flag",
   "env.probe",
   "toolOutput.read",
   "sessions.getBranches",
@@ -957,6 +1007,8 @@ export const IMPLEMENTED_HOST_METHODS = [
   "memory.forget",
   "memory.stats",
   "models.refresh",
+  "superagent.overview",
+  "superagent.pause",
   "watchdog.status",
   "watchdog.configure",
   "watchdog.task",

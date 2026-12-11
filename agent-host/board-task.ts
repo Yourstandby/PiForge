@@ -18,6 +18,7 @@
 import { existsSync } from "node:fs";
 import { getAgentDir } from "./sdk-adapter.ts";
 import { collabBoardPath, getCollabBoard, BoardError } from "./collab-board.ts";
+import { isDispatchWrapper } from "../lib/collab/dispatch-hints.ts";
 import { resolveBoardScope } from "./board-scope.ts";
 import { summarize } from "../lib/collab/summary.ts";
 import { BOARD_MAX_TEXT_CHARS } from "../contract/domains/board.ts";
@@ -58,7 +59,12 @@ export interface MirrorUserPromptInput {
  * 就足够判定 —— 抬头被模型引用、或者有人手工复述指令，都不该当成新任务。
  */
 const DISPATCH_WRAPPER_HEAD = /^【协作黑板】/;
-const DISPATCH_WRAPPER_HINTS = /(不要拆解任务|不要s*spawn_agent|答完不必再回帖|先结论（≤\s*\d+\s*句）)/;
+/**
+ * 特征串与文案同源（lib/collab/dispatch-hints.ts）：以前这里手抄正则，
+ * `不要s*spawn_agent` 少了一个反斜杠，只靠「不要拆解任务」碰巧命中；
+ * 一改文案就会漏判，任务流里长出「【协作黑板】人问了…」这种假任务。
+ */
+const DISPATCH_WRAPPER_HINTS = (text: string) => isDispatchWrapper(text);
 
 /** 去空白与标点后取前 60 字：同一句话换行、换标点仍算同一条。 */
 function head(value: string): string {
@@ -77,7 +83,7 @@ export function mirrorUserPrompt(input: MirrorUserPromptInput): MirrorUserPrompt
   if (raw.startsWith("/")) return "skipped-command";
   if (TRIVIAL.test(raw)) return "skipped-trivial";
   /* 协作面板的派活包装：机器指令，不是人派的活。 */
-  if (DISPATCH_WRAPPER_HEAD.test(raw) || DISPATCH_WRAPPER_HINTS.test(raw)) return "skipped-dispatch";
+  if (DISPATCH_WRAPPER_HEAD.test(raw) || DISPATCH_WRAPPER_HINTS(raw)) return "skipped-dispatch";
 
   try {
     const agentDir = input.agentDir ?? getAgentDir();

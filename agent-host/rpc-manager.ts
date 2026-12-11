@@ -149,6 +149,8 @@ import {
   registerWatchSession,
   forgetWatchSession,
 } from "./watchdog.ts";
+import { acquireSessionLock, releaseSessionLock } from "./session-digest.ts";
+import { appendCrewStatus } from "./crew-status-log.ts";
 import { forgetSessionActivity, recordSessionActivity } from "./session-activity.ts";
 import type { InterventionDelivery } from "./intervention.ts";
 import { resolveDelivery } from "./intervention.ts";
@@ -398,10 +400,21 @@ export class AgentSessionWrapper {
   /**
    * 当前会话的泳道。内存里没结论时从黑板恢复；任何异常都退回 solo ——
    * 裁错方向的代价（普通会话失去 edit/write）远大于没裁上。
+   *
+   * 为什么每轮都读板而不是内存优先：Host 重启后内存是空的，人可能早就在面板上
+   * 切进了协作，而内存还躺着一个没人再写的旧状态 —— 结果就是「人说是协作模式，
+   * Director 却还拿着 solo 工具集」，于是它自己改文件、自己跑，一次都不派人。
+   * 板上的 ref（recordLane 每次切换写一条 mode:<x>），才是唯一真源；读板失败才
+   * 退回内存，最后才退 solo。
    */
   collabLaneMode(): "solo" | "collab" {
     try {
-      return hydrateLane(this.sessionId);
+      return hydrateLane(this.sessionId, undefined, { refresh: true });
+    } catch {
+      /* 读板失败不该让整轮工具裁剪挂掉 */
+    }
+    try {
+      return laneFor(this.sessionId).mode;
     } catch {
       return "solo";
     }
@@ -498,6 +511,17 @@ export class AgentSessionWrapper {
   }
 
   start(): void {
+    /*
+     * 会话锁：同一工作区同一时刻只允许一个写者。
+     * 抢不到不阻断聊天（读是安全的），但派活那一层会拒绝（见 board-dispatch 的 sessionLockNote）。
+     * 锁的判据与接管规则在 agent-host/session-digest.ts。
+     */
+    try {
+      const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
+      if (lockCwd) acquireSessionLock(lockCwd, process.pid, Date.now(), this.sessionId);
+    } catch {
+      /* 锁不是出话的前置条件。 */
+    }
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastAgentEventAt = Date.now();
       this.resetIdleTimer();
@@ -540,6 +564,28 @@ export class AgentSessionWrapper {
           console.error("board mirror failed:", error);
         }
         /**
+         * 交付落板：这一轮提交过东西就补一条 artifact（见 delivery-scribe.ts）。
+         *
+         * 为什么必须在 Host 自动做：gate 的 deliver 条件只数板上记录，模型干完活
+         * 只 commit 没写板，gate 就一直红着、人只能自己点「放行」。让谁"记得写"
+         * 都是记忆型规则，换会话/换模型就失效 —— 这里用 git 这个不可否认的事实兜住。
+         * 与上面的镜像并列：一个记「说了什么」，一个记「交了哪些提交」。
+         */
+        void (async () => {
+          try {
+            const scribeCwd = this.inner?.sessionManager?.getHeader?.()?.cwd ?? process.cwd();
+            const { scribeTurnDelivery } = await import("./delivery-scribe.ts");
+            await scribeTurnDelivery({
+              sessionId: this.sessionId,
+              turnStartedAt: this.runStartedAt,
+              cwd: scribeCwd,
+            });
+          } catch (error) {
+            /* 补漏失败不许影响收尾。 */
+            if (process.env.PIFORGE_DEBUG_BOARD === "1") console.error("delivery scribe failed:", error);
+          }
+        })();
+        /**
          * 历史图片占位：图片按像素计价且**每轮都随历史重发**，所以只留最近几轮的真图，
          * 更早的用 context_edit 换成占位符 —— 只在投影时替换，会话文件与界面里的图都不动，
          * 变的只有发给模型的上下文。失败必须吞掉：省钱是优化，不是出话的前置条件。
@@ -552,6 +598,44 @@ export class AgentSessionWrapper {
             }).pass();
           }
         }
+      }
+      /**
+       * 收尾守卫：带活停手就把活续上。
+       *
+       * 放在这里而不是看门狗里：看门狗的铁律是「只观测、绝不注入 prompt」，
+       * 而这一条确实要发一轮 —— 所以它必须走 dispatch 的 follow-up 通道。
+       * 判据与预算都在 turnend-guard 里（心跳由 loop 每 tick 打），这里只负责接通道。
+       */
+      if (event.type === "agent_end") {
+        /* 测试桩可能没有 sessionManager：守卫是补漏，取不到 cwd 就用进程 cwd，绝不抛。 */
+        const guardCwd = this.inner?.sessionManager?.getHeader?.()?.cwd ?? process.cwd();
+        const guardSessionId = this.sessionId;
+        void (async () => {
+          try {
+            const { maybeGuardTurnEnd } = await import("./turnend-guard.ts");
+            /* 子 agent 是进程内状态，没有文件可读：这里把还在跑的那些交给守卫。 */
+            let extraLiveWork: string[] = [];
+            try {
+              const { listSubagents } = await import("./subagents.ts");
+              extraLiveWork = listSubagents()
+                .filter((view) => view.status === "running" && view.parentSessionId === guardSessionId)
+                .map((view) => "subagent:" + view.name);
+            } catch {
+              /* 拿不到子 agent 列表不影响守卫的文件判据。 */
+            }
+            await maybeGuardTurnEnd({
+              cwd: guardCwd,
+              sessionKey: guardSessionId,
+              extraLiveWork,
+              followUp: async (message: string) => {
+                const { sendFollowUp } = await import("../lib/collab/dispatch.ts");
+                await sendFollowUp(guardSessionId, message);
+              },
+            });
+          } catch {
+            /* 守卫是补漏：它自己失败不许影响收尾。 */
+          }
+        })();
       }
       // Best-effort LTM observe when an agent loop settles.
       if (event.type === "agent_end") {
@@ -1197,6 +1281,23 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      /**
+       * 控制面入口（数据面之外的第二种动作）。
+       *
+       * 为什么单独一条命令而不是让调用方发文本：`请中断` 这种句子到了模型那里会被**当话题
+       * 推理**，而不是执行（决策与判据见 lib/collab/control-plane.ts）。interrupt 走真 abort；
+       * restart 明确拒绝 —— 它要销毁并重建会话，一条命令办不到，假装成功比拒绝更糟。
+       */
+      case "control_worker": {
+        const action = command.action === "restart" ? "restart" : "interrupt";
+        const { controlWorker } = await import("../lib/collab/control-plane.ts");
+        return controlWorker(action, {
+          post: async (payload) => {
+            if (payload.type === "abort") await this.inner.abort();
+          },
+        });
+      }
+
       case "abort":
         this.suppressQueuedDispatchOnSettled = true;
         try {
@@ -1555,6 +1656,22 @@ export class AgentSessionWrapper {
         return { ok: true, mode: laneFor(this.sessionId).mode };
       }
 
+      /**
+       * worker 自己写一行状态行（`working: 接手 …` / `blocked: …`）。
+       *
+       * 前缀不合法不抛异常：返回 ok:false + 原因，让写的一方自己改格式 ——
+       * 这也是那个「写了但没生效」永远查不出来的根源。
+       */
+      case "crew.status": {
+        const requestedCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
+        const cwd = requestedCwd || this.inner.sessionManager.getHeader()?.cwd || process.cwd();
+        return appendCrewStatus({
+          cwd,
+          agentId: typeof command.agentId === "string" ? command.agentId : "",
+          line: typeof command.line === "string" ? command.line : "",
+        });
+      }
+
       case "collab_solo_finish": {
         const sha = typeof command.sha === "string" ? command.sha.trim() : "";
         if (!sha) throw new Error("collab_solo_finish 需要 sha");
@@ -1627,6 +1744,14 @@ export class AgentSessionWrapper {
   async destroy(): Promise<void> {
     if (!this._alive) return;
     this._alive = false;
+    /* 只释放自己的锁：别人的锁不许多手（releaseSessionLock 内部再校验一次 pid）。 */
+    try {
+      const lockCwd = this.inner?.sessionManager?.getHeader?.()?.cwd;
+      /* 带 sessionId：同 pid 的另一个会话收尾不该删掉本会话的锁。 */
+      if (lockCwd) releaseSessionLock(lockCwd, process.pid, this.sessionId);
+    } catch {
+      /* 同上。 */
+    }
     forgetSessionActivity(this.sessionId);
     this.stopSettleWatchdog();
     this.stopStuckWatchdog();
@@ -2019,7 +2144,8 @@ export async function startRpcSession(
         // 自动 loop：默认 dryRun（只跑调度不派活），要真跑得显式传 dryRun: false。
         desktopLoopInlineExtension(),
         desktopLtmInlineExtension({ getCwd: () => cwd }),
-        desktopProcessInlineExtension({ getCwd: () => cwd }),
+        // 归属会话：进程终态唤醒要用它（PIFORGE_PROCESS_WAKE=1 才真叫醒，见 auto-resume.ts）。
+        desktopProcessInlineExtension({ getCwd: () => cwd, getSessionId: () => sessionId }),
         // 后台任务（bg_task / bg_status / /task）：以前只挂在 ~/.pi 的 settings 包上，
         // 实测 host 用 extensionFactories 建会话时不生效；内联注册才能随打包走。
         desktopBgTaskInlineExtension({ enabled: () => desktop.bgTaskEnabled !== false }),

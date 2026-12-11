@@ -42,6 +42,7 @@ export function TriageBar({
   question,
   signals = [],
   notice,
+  noticeTone,
   noticeAction,
   onScrollToPending,
 }: {
@@ -53,8 +54,15 @@ export function TriageBar({
   question?: string | null;
   /** 租约过期 / 未验交付：等着人做决定的那两类（零信号时整条不渲染）。 */
   signals?: readonly TriageSignal[];
-  /** 派发失败 / 卡住的提示。 */
+  /** 派发进度 / 失败 / 卡住的提示。 */
   notice?: string | null;
+  /**
+   * 提示的色调：busy = 派发中（琥珀 + 呼吸点），error = 失败/卡住（红点）。
+   *
+   * 进度条已经在说了「派到哪一步」，这一行只负责「有没有动静」——所以用点的心跳
+   * 表示在跑，而不是让整行闪。行级的闪会抢读，而这里的信息量只有「还活着」。
+   */
+  noticeTone?: "info" | "busy" | "error" | undefined;
   /** 失败时的下一步按钮。 */
   noticeAction?: { label: string; onClick: () => void } | undefined;
   /** 点第一行：滚动到第一张待批卡（由 TaskThread 提供滚动实现）。 */
@@ -135,7 +143,8 @@ export function TriageBar({
         ))}
 
         {hasNotice && (
-          <div className="triage-row" data-kind="notice">
+          /* data-tone：失败用红点，派发中用琥珀点 —— 同一行两件事不能长一样。 */
+          <div className="triage-row" data-kind="notice" data-tone={noticeTone ?? "info"}>
             <span className="triage-dot" aria-hidden="true" />
             <span className="triage-detail">{notice}</span>
             {noticeAction && (

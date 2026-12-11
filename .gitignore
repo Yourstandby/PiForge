@@ -104,6 +104,8 @@ tmp/
 # 例外：任务契约要随提交留痕（见 docs/task-contract.md）
 /.pi/*
 !/.pi/tasks/
+# loop 的运行状态是本机事实（哪棵树验过、验到哪一步），不入库：
+/.pi/tasks/*/state.json
 
 # 会话检查点（manifest 是本机状态；对应的 refs/piforge/checkpoints/* 也不会推送）
 /.piforge/
@@ -122,3 +124,6 @@ tmp/
 /ctx/
 # 会话中断留下的落盘残缺文件（例如 components/markdown/index.tsx.part），不是源码
 *.part
+# 本地临时稿（diff 快照、试验性 CSS/提交信息），不进仓库
+/.mine.diff
+/.tmp-*/

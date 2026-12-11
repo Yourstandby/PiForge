@@ -23,10 +23,14 @@ test("inbound 标签表和席位表必须对得上", () => {
   }
 });
 
-test("默认关闭：没开环境变量就绝不自动起 Agent", () => {
-  assert.equal(seatAutorouteEnabled({}), false);
-  assert.equal(seatAutorouteEnabled({ PIFORGE_SEAT_AUTOROUTE: "0" }), false);
-  assert.equal(nextSeat({ entry: entry({ refs: ["impl"] }), env: {} }), null);
+test("默认开启（人的工作流是 A 干完交给 B），PIFORGE_SEAT_AUTOROUTE=0/false/off 才关", () => {
+  assert.equal(seatAutorouteEnabled({}), true);
+  assert.equal(nextSeat({ entry: entry({ refs: ["impl"] }), env: {} }), "qa");
+  for (const off of ["0", "false", "off", "OFF"]) {
+    assert.equal(seatAutorouteEnabled({ PIFORGE_SEAT_AUTOROUTE: off }), false, off);
+    assert.equal(nextSeat({ entry: entry({ refs: ["impl"] }), env: { PIFORGE_SEAT_AUTOROUTE: off } }), null, off);
+  }
+  assert.equal(seatAutorouteEnabled({ PIFORGE_SEAT_AUTOROUTE: "1" }), true);
   assert.equal(nextSeat({ entry: entry({ refs: ["impl"] }), env: ON }), "qa");
 });
 

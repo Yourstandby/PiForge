@@ -51,7 +51,12 @@ test("dispatch 指令带黑板定位与下一步动作", () => {
   assert.match(message, /refs=src\/sync\/a\.ts,src\/sync\/b\.ts/);
   assert.match(message, /board post/);
   assert.match(message, /spawn_agent/);
-  // 主 Agent 必须知道默认席位各自带什么能力，以及怎么把活交给它们。
+  /**
+   * 主 Agent 必须知道有哪几个席位、各自带什么能力、怎么把活交给它们。
+   *
+   * 能力是**配置**（lib/collab/team.ts 的工卡），装没装由 installed-caps 单独报；
+   * 派发文案带上它，Director 才说得清「这块该给谁」。
+   */
   assert.match(message, /Coder（实现 · 改造 · skill ts-refactor\/git-flow · MCP filesystem）/);
   assert.match(message, /#7 \[task\]/);
   assert.match(message, /assign:<coder\|ui\|qa\|ops>/);
@@ -69,10 +74,18 @@ test("派活正文强制带「改动范围：」前缀", () => {
   assert.match(message, /派活正文首行必须是「改动范围：/, "没有边界要求就等于鼓励撞车");
 });
 
-test("seatRoster 覆盖四个席位与它们的固定能力", () => {
+/**
+ * 席位清单 = 员工的工卡：四个席位各自固定带哪些 skill/MCP。
+ *
+ * 中途有一版把它们清空，理由是「机器上装没装没人知道，写了等于骗人」。但空数组
+ * 同样骗人：面板渲染「可以接入」而任务书里写着「skill 无」，席位上工只会回一句
+ * 没有那个工具。配置归配置，装没装由 installed-caps 单独报。
+ */
+test("seatRoster 覆盖四个席位，并带上各自的固定能力", () => {
   const roster = seatRoster();
   for (const name of ["Coder", "UI", "QA", "Ops"]) assert.ok(roster.includes(name + "（"), name);
   assert.match(roster, /QA（回归 · 闸门 · skill playwright · MCP github\/sentry）/);
+  assert.match(roster, /Ops（发布 · 运维 · skill git-flow · MCP github\/postgres）/);
 });
 
 test("一句话提问走轻量回答：不带席位清单、不要求拆解", () => {
@@ -198,4 +211,29 @@ test("预热：200 = warm，409 = needs-trust", async () => {
   } finally {
     gated.restore();
   }
+});
+
+test("@席位：短 note 也走派活模板，不退化成「人问了一句」", () => {
+  const msg = buildDispatchMessage(
+    {
+      ...entry,
+      seq: 11,
+      kind: "note",
+      text: "@UI 你ui相关的技能对现在协作的ui提出问题",
+      refs: ["assign:ui"],
+    },
+    0,
+    "act",
+  );
+  assert.ok(msg.includes("派活"), msg);
+  assert.ok(!msg.includes("人问了一句"), msg);
+});
+
+test("没点名的短 note 仍然按轻量问答回答（守住旧行为）", () => {
+  const msg = buildDispatchMessage(
+    { ...entry, seq: 12, kind: "note", text: "动效起来了吗", refs: [] },
+    0,
+    "ask",
+  );
+  assert.ok(msg.includes("人问了一句"), msg);
 });
