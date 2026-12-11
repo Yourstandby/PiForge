@@ -250,10 +250,10 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
                 {notice && <div style={{ color: "var(--success)", fontSize: 12 }}>{notice}</div>}
                 <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                   {providers.some((provider) => provider.id === draft.id) && (
-                    <button onClick={() => { const found = providers.find((provider) => provider.id === draft.id); if (found) void remove(found); }} style={{ ...buttonStyle, color: "var(--danger)", borderColor: "var(--danger)" }}>{t("common.delete")}</button>
+                    <button onClick={() => { const found = providers.find((provider) => provider.id === draft.id); if (found) void remove(found); }} className="settings-button settings-button--danger">{t("common.delete")}</button>
                   )}
-                  <button onClick={() => { setEditing(false); setDraft(EMPTY_DRAFT); setError(null); }} style={buttonStyle}>{t("common.cancel")}</button>
-                  <button onClick={() => void save()} disabled={saving || !draft.id.trim() || !draft.baseUrl.trim()} style={{ ...buttonStyle, background: "var(--accent)", color: "var(--accent-contrast, #fff)", borderColor: "var(--accent)", opacity: saving ? 0.7 : 1 }}>
+                  <button onClick={() => { setEditing(false); setDraft(EMPTY_DRAFT); setError(null); }} className="settings-button settings-button--ghost">{t("common.cancel")}</button>
+                  <button onClick={() => void save()} disabled={saving || !draft.id.trim() || !draft.baseUrl.trim()} className="settings-button settings-button--primary">
                     {saving
                       ? t("settings.provider.saving")
                       : t("settings.provider.saveAndApply")}
@@ -277,4 +277,3 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
 
 const labelStyle: React.CSSProperties = { display: "grid", gap: 5, fontSize: 11, fontWeight: 600, color: "var(--text-muted)" };
 const inputStyle: React.CSSProperties = { width: "100%", padding: "8px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-elevated)", color: "var(--text-strong)", fontSize: 12, fontWeight: 400, outline: "none" };
-const buttonStyle: React.CSSProperties = { padding: "7px 12px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--bg-elevated)", color: "var(--text)", fontSize: 12, cursor: "pointer" };

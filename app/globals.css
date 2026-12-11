@@ -885,6 +885,11 @@ span.linenumber {
   background: var(--bg-hover);
   color: var(--text);
 }
+/* 用「×」字符的旧页面也能吃到同一套尺寸，不必为了图标去动 import。 */
+.settings-shell-close {
+  font-size: 15px;
+  line-height: 1;
+}
 .settings-shell-body {
   display: flex;
   flex: 1;
@@ -936,6 +941,34 @@ span.linenumber {
 .settings-field-label {
   font-size: 11px;
   color: var(--text-dim);
+}
+
+/* 输入框：MCP 页原来每个 input 各写一遍 px/py/border/focus 组合，八处串完全不同。 */
+.settings-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 150ms;
+}
+.settings-input:focus {
+  border-color: var(--accent);
+}
+.settings-input:disabled {
+  opacity: 0.5;
+}
+.settings-input--mono {
+  font-family: var(--font-mono);
+}
+textarea.settings-input {
+  height: auto;
+  padding: 6px 8px;
+  resize: vertical;
 }
 
 /* 分段选择：无边框、无白底。选中项一层浅底 + 500 字重。
@@ -1047,6 +1080,14 @@ span.linenumber {
 }
 .settings-button--primary:hover:not(:disabled) {
   filter: brightness(0.94);
+}
+.settings-button--danger {
+  border: 1px solid var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+.settings-button--danger:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 .settings-button:disabled {
   opacity: 0.5;

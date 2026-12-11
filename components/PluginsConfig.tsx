@@ -122,7 +122,7 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
                       {plugin.description && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>{plugin.description}</div>}
                       {plugin.error && <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 4 }}>{plugin.error}</div>}
                     </div>
-                    <button onClick={() => void toggle(plugin)} disabled={busy === plugin.id} style={{ ...buttonStyle, background: plugin.enabled ? "var(--bg-elevated)" : "var(--accent)", color: plugin.enabled ? "var(--text)" : "var(--bg-elevated)", borderColor: plugin.enabled ? "var(--border)" : "var(--accent)" }}>
+                    <button onClick={() => void toggle(plugin)} disabled={busy === plugin.id} className={plugin.enabled ? "settings-button settings-button--ghost" : "settings-button settings-button--primary"}>
                       {busy === plugin.id
                         ? t("settings.plugins.toggling")
                         : plugin.enabled
@@ -174,4 +174,3 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
   );
 }
 
-const buttonStyle: React.CSSProperties = { padding: "7px 12px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--bg-elevated)", color: "var(--text)", fontSize: 12, cursor: "pointer" };
