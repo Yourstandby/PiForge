@@ -821,6 +821,42 @@ function TextFileViewer({ filePath, cwd, line }: Props) {
   const [saving, setSaving] = useState(false);
   const esRef = useRef<EventSource | null>(null);
   const sourceScrollRef = useRef<HTMLDivElement | null>(null);
+  /** 复制路径后的短暂回执（按钮文字变「已复制」）。 */
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  /**
+   * 「跳出应用」的两个动作：在资源管理器中定位、复制绝对路径。
+   *
+   * 预览里看到想直接处理的文件时，不必再回文件树右键一次。定位只走
+   * `electronAPI.revealPath`（主进程只做 showItemInFolder，不接受 shell.openPath），
+   * 浏览器里没有这个 API 就只留「复制路径」。
+   */
+  const absolutePath =
+    /^([A-Za-z]:[\\/]|[\\/])/.test(filePath) || !cwd
+      ? filePath
+      : `${cwd.replace(/[\\/]+$/, "")}/${filePath}`;
+  const revealApi = (
+    typeof window === "undefined"
+      ? undefined
+      : (window as unknown as { electronAPI?: { revealPath?: (target: string) => Promise<unknown> } })
+          .electronAPI?.revealPath
+  );
+  const revealInFileManager = async () => {
+    try {
+      await revealApi?.(absolutePath);
+    } catch {
+      /* 定位失败不该影响预览：静默 */
+    }
+  };
+  const copyAbsolutePath = async () => {
+    try {
+      await navigator.clipboard.writeText(absolutePath);
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1_400);
+    } catch {
+      /* 剪贴板被拒就静默，不打断阅读 */
+    }
+  };
 
   const fetchContent = useCallback((filePath: string, isRefresh = false) => {
     const encoded = encodeFilePathForApi(filePath);
@@ -1096,6 +1132,36 @@ function TextFileViewer({ filePath, cwd, line }: Props) {
             {t("file.wrap")}
           </button>
         )}
+
+        {/* 跳出应用：定位到文件地址 / 复制绝对路径（任何预览模式都可用） */}
+        {revealApi && (
+          <button
+            onClick={() => void revealInFileManager()}
+            title={t("file.reveal")}
+            aria-label={t("file.reveal")}
+            style={{
+              padding: "2px 8px", fontSize: 11, cursor: "pointer",
+              background: "var(--bg-hover)", color: "var(--text-muted)",
+              border: "1px solid var(--border)", borderRadius: "var(--radius-control)",
+              fontWeight: 400,
+            }}
+          >
+            {t("file.revealShort")}
+          </button>
+        )}
+        <button
+          onClick={() => void copyAbsolutePath()}
+          title={t("file.copyPath")}
+          aria-label={t("file.copyPath")}
+          style={{
+            padding: "2px 8px", fontSize: 11, cursor: "pointer",
+            background: "var(--bg-hover)", color: "var(--text-muted)",
+            border: "1px solid var(--border)", borderRadius: "var(--radius-control)",
+            fontWeight: 400,
+          }}
+        >
+          {copiedPath ? t("file.copyPathDone") : t("file.copyPath")}
+        </button>
 
         {/* Edit button */}
         {viewMode === "source" && !previewMode && !isEditing && (
