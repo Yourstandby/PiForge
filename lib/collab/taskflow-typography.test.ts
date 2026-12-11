@@ -12,6 +12,33 @@ import test from "node:test";
 const patches = readFileSync(new URL("../../app/collab-patches.css", import.meta.url), "utf8");
 const board = readFileSync(new URL("../../components/collab/CollabBoard.tsx", import.meta.url), "utf8");
 
+/**
+ * 取某个类里最后一条「带字体声明」的块。
+ *
+ * 补丁层里同一个选择器会有多条规则：先改字体，后面又补一条只管 min-width/ellipsis
+ * 的覆盖。那种规则不含 font，不该让字体断言落空。
+ */
+function lastFontRule(selector: string): string {
+  const pattern = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}", "g");
+  let match: RegExpExecArray | null;
+  let last = "";
+  while ((match = pattern.exec(patches)) !== null) {
+    const body = match[1] ?? "";
+    if (/(^|[;{\s])font(-family)?\s*:/.test(body)) last = body;
+  }
+  return last;
+}
+
+/** 该选择器的任意一条规则里是否出现某个声明（补丁层会把一条规则拆成多条）。 */
+function anyRule(selector: string, pattern: RegExp): boolean {
+  const blocks = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}", "g");
+  let match: RegExpExecArray | null;
+  while ((match = blocks.exec(patches)) !== null) {
+    if (pattern.test(match[1] ?? "")) return true;
+  }
+  return false;
+}
+
 /** 取某个类的声明块（最后一条为准：补丁层会覆盖设计稿）。 */
 function lastRule(selector: string): string {
   const pattern = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}", "g");
@@ -33,12 +60,12 @@ test("任务流内不再对大写做修饰（uppercase 会让每个标签都在�
 });
 
 test("系统说的话用 Inter，等宽只留给数字与命令", () => {
-  assert.match(lastRule(".node-name"), /Inter/);
-  assert.match(lastRule(".node-role"), /Inter/);
-  assert.match(lastRule(".node-log"), /Inter/);
+  assert.match(lastFontRule(".node-name"), /Inter/);
+  assert.match(lastFontRule(".node-role"), /Inter/);
+  assert.match(lastFontRule(".node-log"), /Inter/);
   /* 数字反而必须等宽 + tabular：否则秒数跳动时整行会抖。 */
-  assert.match(lastRule(".node-pct"), /mono/i);
-  assert.match(lastRule(".node-pct"), /tabular-nums/);
+  assert.match(lastFontRule(".node-pct"), /mono/i);
+  assert.ok(anyRule(".node-pct", /tabular-nums/), "数字必须 tabular-nums，秒数跳动时整行不抖");
 });
 
 test("板头不再拼 · 分隔的元信息，零值不显示", () => {

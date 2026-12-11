@@ -1881,6 +1881,8 @@
 
 /* ② 字体分工：席位名/角色/状态/交接用 Inter，数字与命令留等宽。 */
 .pf-collab.pf-collab .node-name { font: 600 12px/1.35 Inter, system-ui, sans-serif; letter-spacing: -.005em; }
+/* 副行（角色/关系）也是系统说的话：显式 Inter，别落到等宽上。 */
+.pf-collab.pf-collab .node-role { font: 400 11px/1.4 Inter, system-ui, sans-serif; }
 .pf-collab.pf-collab .node-log {
   font: 400 11px/1.45 Inter, system-ui, sans-serif;
 }
@@ -1905,6 +1907,8 @@
   font-variant-numeric: tabular-nums;
 }
 .pf-collab.pf-collab.pf-collab .node-pct {
+  /* 数字与 id 才用等宽：跳秒时列宽不抖，系统文字仍是 Inter。 */
+  font-family: ui-monospace, "JetBrains Mono", monospace;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   /* 10.5px 也要过 4.5:1：--ink-mut 在 --surface 上 4.97:1。 */
@@ -2224,6 +2228,8 @@
 
 /* 键值对：标签在左、值在右。标签是「系统的话」→ Inter；只有数字与 id 用等宽。 */
 .pf-collab.pf-collab .dr-k {
+  /* 标签是「系统说的话」：字体显式写成 Inter，别指望从父容器继承（一旦外层换字体就漂）。 */
+  font-family: Inter, system-ui, sans-serif;
   letter-spacing: 0;
 }
 .pf-collab.pf-collab .dr-v { font: 400 11.5px/1.5 Inter, system-ui, sans-serif; }

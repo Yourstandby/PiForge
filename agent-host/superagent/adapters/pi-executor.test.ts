@@ -28,6 +28,19 @@ const ACCEPT: AssessmentOutcome = {
   name: "fix-the-flaky-test",
 };
 
+/**
+ * 等条件成立再断言：Engine 的 decide → start → spawn → report 是一串微任务/IO，
+ * macOS runner 上比本地多几个 tick。固定等一个 setImmediate 就断言会偶发红
+ * （实际里 h.started.length 0 !== 1），这里改成条件轮询。
+ */
+async function waitFor(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail("等不到：" + label);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -112,12 +125,12 @@ test("start → assignmentStarted → spawn → report ready，ticket 结束", a
   const h = harness();
   wrap(h.engine, h);
   const ticket = h.openTicket();
-  await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.started.length === 1, "先回报 assignmentStarted");
   assert.equal(h.started.length, 1, "先回报 assignmentStarted");
   assert.equal(h.calls.length, 1, `spawn 应为一次，实际：${h.calls.map((call) => call.task.slice(0, 40)).join(" | ")}`);
   assert.equal(h.calls[0]!.name, `worker-${ticket.id}`);
   assert.equal(h.calls[0]!.cwd, ticket.execution!.directory);
-  await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.reported.length === 1, "ready 未回报");
   assert.equal(h.reported.length, 1);
   assert.equal(h.reported[0]!.state, "ready");
   assert.equal(h.reported[0]!.summary, "改完了");
@@ -127,7 +140,7 @@ test("spawn 抛异常 → report failed，不会静默吞掉", async () => {
   const h = harness({ spawn: async () => { throw new Error("子 Agent 起不来"); } });
   wrap(h.engine, h);
   h.openTicket();
-  for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.reported.length === 1, "failed 未回报");
   assert.equal(h.reported.length, 1);
   assert.equal(h.reported[0]!.state, "failed");
   assert.match(String(h.reported[0]!.summary), /起不来/);
@@ -141,9 +154,9 @@ test("同一个 Assignment 派两次只 spawn 一次", async () => {
   const assignment = ticket.assignments[0]!;
   h.executor.start(ticket, assignment);
   h.executor.start(ticket, assignment);
-  await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.calls.length === 1, "spawn 未发生");
   gate.resolve();
-  for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.reported.length === 1, "第一轮未结束");
   assert.equal(h.calls.length, 1, "重复 start 不得派第二次");
 });
 
@@ -153,12 +166,11 @@ test("一轮中途到达的输入由下一轮带走，并如实回报 delivered/
   const h = harness({ spawn: async () => { turn += 1; return turn === 1 ? first.promise : { ok: true, text: "第二轮的结论" }; } });
   wrap(h.engine, h);
   const ticket = h.openTicket();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(h.calls.length, 1);
+  await waitFor(() => h.calls.length === 1, "第一轮 spawn 未发生");
 
   h.engine.note(ticket.id, "CI 红了：tests/list.spec.ts:42");
   first.resolve({ ok: true, text: "第一轮" });
-  for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await waitFor(() => h.calls.length === 2 && h.reported.length >= 1, "第二轮未跑");
 
   assert.equal(h.calls.length, 2, "带新输入应再跑一轮");
   assert.match(h.calls[1]!.task, /期间到达的新输入/);
