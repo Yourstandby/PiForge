@@ -6,7 +6,6 @@ import { useI18n } from "./I18nProvider";
 import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen, Plus, X } from "lucide-react";
 import { projectNameFromCwd } from "@/lib/project-name";
 import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
-import { ProjectTintDot } from "./ProjectTintDot";
 import { TabStatusLight } from "./watchdog/StatusDot";
 import { dropSideFor, type TabDropSide } from "@/lib/tab-order";
 
@@ -63,7 +62,7 @@ interface Props {
 }
 
 const ICON_BUTTON_CLASS =
-  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#6B7280] transition-colors hover:bg-[#E8EFFB] hover:text-[#2563EB]";
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text)]";
 
 export function SessionTabBar({
   tabs,
@@ -145,7 +144,7 @@ export function SessionTabBar({
 
 
   return (
-    <div className="flex h-9 min-w-0 shrink-0 items-stretch gap-0.5 overflow-hidden border-b border-[#E7E9EE] bg-[#F7F7F9] px-1.5 pt-1">
+    <div className="flex h-9 min-w-0 shrink-0 items-stretch gap-0.5 overflow-hidden border-b border-[var(--border)] bg-[var(--bg-panel)] px-1.5 pt-1">
       {/* 左：展开左侧栏（仅在收起时出现），风格与其它图标按钮一致 */}
       {leftCollapsed && onExpandLeft && (
         <button
@@ -166,7 +165,7 @@ export function SessionTabBar({
           onClick={() => scrollByStep(-1)}
           aria-label={t("tabs.scrollLeft")}
           title={t("tabs.scrollLeft")}
-          className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[#9CA3AF] transition-colors hover:bg-[#E8EFFB] hover:text-[#2563EB]"
+          className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           <ChevronLeft size={13} strokeWidth={2.2} aria-hidden="true" />
         </button>
@@ -244,25 +243,25 @@ export function SessionTabBar({
               title={[project, tab.cwd, tab.title, reorderable ? t("tabs.dragHint") : null]
                 .filter(Boolean)
                 .join(" · ")}
-              className={`group relative flex h-8 max-w-[268px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[12.5px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
+              className={`group relative flex h-8 max-w-[268px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[13px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
                 active
-                  ? "font-semibold text-[#1F2937] shadow-[inset_0_-2px_0_#2563EB]"
-                  : "text-[#6B7280] hover:bg-[#EFEFF2] hover:text-[#374151]"
+                  ? "font-semibold text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink-soft)]"
               } ${dragKey === tab.key ? "opacity-40" : ""}`}
             >
               {/* 落点指示线：贴着标签的内侧边，不占位、不吃点击 */}
               {dropTarget?.key === tab.key && dragKey !== tab.key && (
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-y-0.5 w-[2px] rounded-full bg-[#2563EB] ${
+                  className={`pointer-events-none absolute inset-y-0.5 w-[2px] rounded-full bg-[var(--accent)] ${
                     dropTarget.side === "before" ? "left-0" : "right-0"
                   }`}
                 />
               )}
-              {/* 极简面包屑：项目名（暗）+ 分隔斜杠 + 会话标题；只用字重与明度区分活动标签 */}
+              {/* 极简面包屑：项目名（暗）+ 分隔斜杠 + 会话标题；只用字重与明度区分活动标签。
+                  色点删掉 —— 它和项目名表达的是同一件事，同一行不该有两个「哪个项目」。 */}
               {tab.cwd && (
-                <span className="flex shrink-0 items-center gap-1 text-[10.5px] font-normal text-[#9CA3AF]">
-                  <ProjectTintDot cwd={tab.cwd} />
+                <span className="flex shrink-0 items-center gap-1 text-[11px] font-normal text-[var(--text-dim)]">
                   {project && <span className="max-w-[96px] truncate">{project}</span>}
                   {project && <span className="opacity-60">/</span>}
                 </span>
@@ -293,7 +292,7 @@ export function SessionTabBar({
                 }}
                 className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded transition-colors ${
                   hovered === tab.key || active
-                    ? "text-[#9CA3AF] hover:bg-[#E8EFFB] hover:text-[#2563EB]"
+                    ? "text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                     : "text-transparent"
                 }`}
               >
@@ -310,7 +309,7 @@ export function SessionTabBar({
           onClick={() => scrollByStep(1)}
           aria-label={t("tabs.scrollRight")}
           title={t("tabs.scrollRight")}
-          className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[#9CA3AF] transition-colors hover:bg-[#E8EFFB] hover:text-[#2563EB]"
+          className="mb-0.5 flex w-5 shrink-0 items-center justify-center self-center rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           <ChevronRight size={13} strokeWidth={2.2} aria-hidden="true" />
         </button>
