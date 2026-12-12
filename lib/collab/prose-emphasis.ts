@@ -24,10 +24,59 @@ const PATH_REF =
 /** 括号里的 sha：`(d1c22ab)`。裸 sha 不认 —— 会和普通十六进制、变量名撞。 */
 const SHA_IN_PARENS = /\(([0-9a-f]{7,40})\)/g;
 
-/** 一行里的路径 / sha 包成行内代码，跳过已经被反引号包住的片段。 */
+/**
+ * URL 的合法尾巴：遇到空白、尖括号、引号、反引号、星号、中文/全角标点就停。
+ *
+ * 为什么必须自己定界：GFM 的 literal autolink 只认空白和 `<>` 作终止符，
+ * 于是 `**http://127.0.0.1:8000**。我已在…` 会把 `**` 和整句中文一起吞进 href，
+ * 粗体的闭合标记被吃掉 —— 界面上就是一串裸星号 + 一条 href 里带中文的链接。
+ * 中文回复里「地址是 **http://…**。」几乎必然出现，这条边界得由这里定。
+ */
+const URL_AT = /https?:\/\/[^\s<>"`*，。；：！？、（）「」『』【】“”‘’\[\]{}|]+/g;
+
+/** 句末的 ASCII 标点不属于 URL（英文写法里常见：`see http://x.dev.`）。 */
+const URL_TAIL = /[.,;:!?]+$/;
+
+/**
+ * 一行里的裸 URL 包成 `<url>`：GFM 的尖括号 autolink 由 `>` 明确收尾，
+ * 既不会吞掉后面的 `**` 与中文，href 也不会带上标点。
+ *
+ * 跳过四类已有归属的片段：行内代码、已有的 `<...>`、markdown 链接的目标 `](...)`。
+ * 跳过它们同时也是**幂等**的来源：包过一遍的 URL 第二遍落在 `<...>` 段里，不再动。
+ */
+function linkUrlLine(line: string): string {
+  return line
+    .split(/(`[^`]*`|<[^<>\n]*>|\]\([^)\n]*\))/)
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment.replace(URL_AT, (match) => {
+        const url = match.replace(URL_TAIL, "");
+        return url === match ? "<" + match + ">" : "<" + url + ">" + match.slice(url.length);
+      });
+    })
+    .join("");
+}
+
+/** 围栏代码块内整行不动：里面的 URL 是代码，不是要点的链接。 */
+export function linkUrls(text: string): string {
+  let inFence = false;
+  return text
+    .split("\n")
+    .map((line) => {
+      if (FENCE.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      return inFence ? line : linkUrlLine(line);
+    })
+    .join("\n");
+}
+
+/** 一行里的路径 / sha 包成行内代码，跳过已经被反引号与 `<...>` 包住的片段。 */
 function chipInline(line: string): string {
   return line
-    .split(/(`[^`]*`)/)
+    /* `<...>` 也要跳过：URL 里的 `docs/readme.md` 被 chip 成反引号会把链接劈成两半。 */
+    .split(/(`[^`]*`|<[^<>\n]*>)/)
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
       return segment
@@ -90,5 +139,6 @@ function labelLines(text: string): string {
 
 export function emphasizeProse(text: string): string {
   if (!text) return text;
-  return chipRefs(labelLines(quoteGroups(text)));
+  /** URL 先行：先包成 `<url>`，后面的路径 chip 才知道这一段要整块跳过。 */
+  return chipRefs(linkUrls(labelLines(quoteGroups(text))));
 }
