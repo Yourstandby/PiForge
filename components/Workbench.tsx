@@ -24,7 +24,7 @@ import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
-import { moveTab, type TabDropSide } from "@/lib/tab-order";
+import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
 import { AutoRoutingConfig } from "./AutoRoutingConfig";
 import { AuxModelsConfig } from "./AuxModelsConfig";
@@ -450,7 +450,14 @@ export function Workbench() {
    */
   const reorderTabs = useCallback(
     (fromKey: string, toKey: string, side: TabDropSide) => {
-      const next = moveTab(tabsRef.current, fromKey, toKey, side);
+      // 同项目内调单个标签，跨项目拖动整组（归属由会话 cwd 决定，不能换组）
+      const next = moveTabGrouped(
+        tabsRef.current,
+        (tab) => projectKeyOf(tab.session?.cwd ?? tab.newSessionCwd),
+        fromKey,
+        toKey,
+        side,
+      );
       const changed = next.some((tab, index) => tab !== tabsRef.current[index]);
       if (!changed) return;
       commitTabs(next);

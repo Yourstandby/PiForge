@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen, Plus, X } from "lucide-react";
 import { projectNameFromCwd } from "@/lib/project-name";
+import { projectTintStyle } from "@/lib/project-color";
 import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
 import { TabStatusLight } from "./watchdog/StatusDot";
-import { dropSideFor, type TabDropSide } from "@/lib/tab-order";
+import { dropSideFor, orderTabsByProject, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 
 /**
  * Browser-style tab strip for the middle chat column.
@@ -86,6 +87,14 @@ export function SessionTabBar({
    * 用 ref 同步镜像拖起的那一个 —— dragstart 之后 React 状态可能还没提交，
    * dragover/drop 里必须立刻读到它，否则第一次拖动会判成「没在拖」。
    */
+  /**
+   * 按项目成组排列：同项目的会话永远挨在一起，组序 = 项目首次出现的顺序。
+   * 组首显示色点 + 项目名，组内其余只留色点 + 会话名（项目名重复一次就够了）。
+   */
+  const ordered = useMemo(
+    () => orderTabsByProject(tabs, (tab) => projectKeyOf(tab.cwd)),
+    [tabs],
+  );
   const reorderable = Boolean(onReorder);
   const dragKeyRef = useRef<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
@@ -183,10 +192,11 @@ export function SessionTabBar({
         }}
         className="scrollbar-none relative flex min-w-0 flex-1 flex-nowrap items-stretch gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth"
       >
-        {tabs.map((tab) => {
+        {ordered.map((tab, index) => {
           const active = tab.key === activeKey;
-          // 只用色块区分项目，标题不再带文字前缀；项目名放进 title
           const project = projectNameFromCwd(tab.cwd);
+          const groupKey = projectKeyOf(tab.cwd);
+          const isGroupHead = index === 0 || projectKeyOf(ordered[index - 1]!.cwd) !== groupKey;
           const status = tab.status ?? "none";
           const statusMeta = status === "none" ? null : STATUS_META[status];
           return (
@@ -243,7 +253,9 @@ export function SessionTabBar({
               title={[project, tab.cwd, tab.title, reorderable ? t("tabs.dragHint") : null]
                 .filter(Boolean)
                 .join(" · ")}
-              className={`group relative flex h-8 max-w-[268px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[13px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
+              className={`group relative flex h-8 min-w-[140px] max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm pl-2 pr-1 text-[13px] transition-[background-color,color,box-shadow] duration-150 ease-out ${
+                isGroupHead && index > 0 ? "ml-1" : ""
+              } ${
                 active
                   ? "font-semibold text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
                   : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink-soft)]"
@@ -258,12 +270,17 @@ export function SessionTabBar({
                   }`}
                 />
               )}
-              {/* 极简面包屑：项目名（暗）+ 分隔斜杠 + 会话标题；只用字重与明度区分活动标签。
-                  色点删掉 —— 它和项目名表达的是同一件事，同一行不该有两个「哪个项目」。 */}
-              {tab.cwd && (
+              {/* 项目色点：与左侧栏项目色同源（同一套 normalizeProjectPath + 稳定色）。
+                  组首才附项目名，组内只留色点 —— 相邻同项目标签在视觉上是一块。 */}
+              <span
+                aria-hidden="true"
+                className="h-[7px] w-[7px] shrink-0 rounded-[2px]"
+                style={projectTintStyle(tab.cwd)}
+              />
+              {isGroupHead && project && (
                 <span className="flex shrink-0 items-center gap-1 text-[11px] font-normal text-[var(--text-dim)]">
-                  {project && <span className="max-w-[96px] truncate">{project}</span>}
-                  {project && <span className="opacity-60">/</span>}
+                  <span className="max-w-[72px] truncate">{project}</span>
+                  <span className="opacity-50">/</span>
                 </span>
               )}
               {/* 状态指示灯：看门狗红灯优先；否则运行中（蓝）/ 等待操作（琥珀）/ 后台已完成（绿）。
