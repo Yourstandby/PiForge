@@ -12,8 +12,10 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
 import { buildDirs } from "./lib/build-dirs.mjs";
+import { writeCjsGlobalsShim, CJS_REQUIRE_BANNER } from "./lib/esm-cjs-globals.mjs";
 import { PI_CORE_ENTRIES, PI_CORE_HOST_API } from "./lib/pi-core-entries.mjs";
 
 /** SDK 用 `new URL("./x", import.meta.url)` 定位的兄弟文件 —— 必须落在 pi-core/ 里。 */
@@ -25,6 +27,49 @@ const PI_CORE_ASSETS = [
 ];
 
 const PI_CORE_PACKAGE = "@earendil-works/pi-coding-agent";
+
+/** SDK 里加载 photon 的那一行（dist/utils/photon.js 与 src/utils/photon.ts 同形）。 */
+const PHOTON_LOAD_RE = /photonModule\s*=\s*await\s+import\(\s*["']@silvia-odwyer\/photon-node["']\s*\)/u;
+
+/**
+ * photon-node 是 CJS：esbuild 把它打成 `export default require_photon_rs()` 的 chunk，
+ * SDK 的 `photonModule = await import("@silvia-odwyer/photon-node")` 拿到的是
+ * `{ default: 真模块 }`，于是 `photon.PhotonImage` 为 undefined → resizeImage 抛错被
+ * catch 成 null → 任何图片都变成
+ * "[Image omitted: could not be resized below the inline image size limit.]"（图全挂）。
+ *
+ * 这里在打包期给加载点补一层 default 解包：优先带 named 导出的命名空间，否则回退 .default。
+ */
+export function patchPhotonLoaderSource(source) {
+  if (!PHOTON_LOAD_RE.test(source)) {
+    return { source, patched: false };
+  }
+  return {
+    source: source.replace(
+      PHOTON_LOAD_RE,
+      'const __photonNamespace = await import("@silvia-odwyer/photon-node"); photonModule = __photonNamespace?.PhotonImage ? __photonNamespace : (__photonNamespace?.default ?? __photonNamespace)',
+    ),
+    patched: true,
+  };
+}
+
+function photonCjsInteropPlugin() {
+  const stats = { seen: 0, patched: 0 };
+  const plugin = {
+    name: "photon-cjs-interop",
+    setup(build) {
+      build.onLoad({ filter: /utils[\\/]photon\.(js|ts)$/ }, (args) => {
+        stats.seen += 1;
+        const loader = args.path.endsWith(".ts") ? "ts" : "js";
+        const original = readFileSync(args.path, "utf8");
+        const { source, patched } = patchPhotonLoaderSource(original);
+        if (patched) stats.patched += 1;
+        return { contents: source, loader };
+      });
+    },
+  };
+  return { plugin, stats };
+}
 
 function readCoreVersion(projectRoot) {
   try {
@@ -60,6 +105,14 @@ export async function bundlePiCore(options = {}) {
     entryPoints.push(file);
   }
 
+  /**
+   * CJS 全局量：`__dirname` / `__filename` 走 inject、`require` 走 banner。
+   * 为什么不能全用 banner（旧写法）：会与 SDK 1.8.0 顶层同名声明撞成解析期
+   * SyntaxError，见 scripts/lib/esm-cjs-globals.mjs。
+   */
+  const cjsGlobalsShim = writeCjsGlobalsShim(entryDir);
+  const photonInterop = photonCjsInteropPlugin();
+
   try {
     const result = await build({
       entryPoints,
@@ -80,12 +133,9 @@ export async function bundlePiCore(options = {}) {
       legalComments: "none",
       logLevel: "warning",
       define: { PI_BUNDLED_NODE: "true" },
-      banner: {
-        js: [
-          'import { createRequire as __piforgeCreateRequire } from "node:module"; const require = __piforgeCreateRequire(import.meta.url);',
-          'import { fileURLToPath as __piforgeFileURLToPath } from "node:url"; const __dirname = __piforgeFileURLToPath(new URL(".", import.meta.url));',
-        ].join("\n"),
-      },
+      inject: [cjsGlobalsShim],
+      banner: { js: CJS_REQUIRE_BANNER },
+      plugins: [photonInterop.plugin],
     });
 
     for (const [from, to] of PI_CORE_ASSETS) {
@@ -105,12 +155,35 @@ export async function bundlePiCore(options = {}) {
     writeFileSync(path.join(outDir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
 
     const outputs = Object.keys(result.metafile.outputs).filter((key) => key.endsWith(".mjs") || key.endsWith(".js"));
+    assertOutputsParse(outputs, projectRoot);
+    // photon 是唯一一条「打包成功但功能全废」的路径：修不上就必须在构建期炸掉，
+    // 否则用户看到的是所有图片都被 omit。
+    if (photonInterop.stats.seen > 0 && photonInterop.stats.patched === 0) {
+      throw new Error("bundle-pi-core: 找到了 photon 加载模块但没匹配到兼容点，SDK 结构已变，请复核 scripts/bundle-pi-core.mjs 的 photonCjsInteropPlugin");
+    }
     const totalMb = outputs.reduce((sum, key) => sum + (result.metafile.outputs[key].bytes ?? 0), 0) / 1048576;
     const modules = Object.keys(result.metafile.inputs).length;
     console.log(`bundle-pi-core: core ${coreVersion} · hostApi ${PI_CORE_HOST_API} · ${modules} modules → ${path.relative(projectRoot, outDir)} (${totalMb.toFixed(1)} MB, ${outputs.length} files)`);
     return { outDir, coreVersion, outputs };
   } finally {
     rmSync(entryDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 产物语法自检（`node --check`）：esbuild 打得出来、Node 解析不了的情况
+ * 真实发生过（顶层声明撞车），而它只会在**装机之后**才炸成「引擎起不来」。
+ * 这一步多花 ~2s，换掉「打包绿、用户全黑」。
+ */
+function assertOutputsParse(outputs, projectRoot) {
+  for (const output of outputs) {
+    const file = path.resolve(projectRoot, output);
+    const check = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+    if (check.status === 0) continue;
+    console.error(`bundle-pi-core: 产物语法不合法：${file}`);
+    console.error((check.stderr || check.stdout || "").trim().split("\n").slice(0, 8).join("\n"));
+    console.error("  常见原因：banner 之类注入的顶层声明与被打进来的依赖同名。");
+    process.exit(1);
   }
 }
 
