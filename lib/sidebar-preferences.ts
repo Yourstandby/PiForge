@@ -9,10 +9,12 @@
  *
  * 落盘位置和 project-settings.json 一致（agent 目录，不碰项目自身，否则会触发
  * 项目信任 409）。localStorage 降级为「首屏缓存 + 迁移来源」。
+ *
+ * ⚠️ 本文件同时被客户端组件（SessionSidebar / useSidebarPreferences）import，
+ * **禁止引入 `fs` / `path` 等 Node 内置模块**：Turbopack 构建浏览器目标会直接
+ * `Module not found: Can't resolve 'fs'`。磁盘读写全在
+ * `lib/sidebar-preferences-store.ts`（服务端专用）。
  */
-import { existsSync, mkdirSync, readFileSync } from "fs";
-import { dirname, join } from "path";
-import { writeFileAtomic } from "./atomic-write.ts";
 import { normalizeProjectPath } from "./project-color.ts";
 import { projectRootOf } from "./project-root.ts";
 
@@ -269,31 +271,6 @@ export function validateSidebarPreferencesPatch(body: unknown): string | null {
     }
   }
   return null;
-}
-
-export function sidebarPreferencesPath(agentDir: string): string {
-  return join(agentDir, SIDEBAR_PREFERENCES_FILENAME);
-}
-
-/** 磁盘上的偏好；文件不存在或损坏时返回 null（调用方据此决定是否做一次性迁移）。 */
-export function readSidebarPreferences(agentDir: string): SidebarPreferences | null {
-  const path = sidebarPreferencesPath(agentDir);
-  if (!existsSync(path)) return null;
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return sanitizeSidebarPreferences(parsed);
-  } catch {
-    return null;
-  }
-}
-
-export function writeSidebarPreferences(agentDir: string, preferences: SidebarPreferences): SidebarPreferences {
-  const sanitized = sanitizeSidebarPreferences(preferences);
-  const path = sidebarPreferencesPath(agentDir);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, `${JSON.stringify(sanitized, null, 2)}\n`);
-  return sanitized;
 }
 
 /** 项目的显示/隐藏键：与侧栏分组同一把尺子（项目根 + 平台归一化）。 */

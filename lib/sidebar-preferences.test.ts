@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,14 +11,16 @@ import {
   mergeSidebarPreferencePatch,
   parseSidebarPreferences,
   pruneMissingProjectPaths,
-  readSidebarPreferences,
   sameSidebarPreferences,
   sanitizeSidebarPreferences,
-  sidebarPreferencesPath,
   sidebarProjectKey,
   validateSidebarPreferencesPatch,
-  writeSidebarPreferences,
 } from "./sidebar-preferences.ts";
+import {
+  readSidebarPreferences,
+  sidebarPreferencesPath,
+  writeSidebarPreferences,
+} from "./sidebar-preferences-store.ts";
 
 test("parse keeps valid presentation fields and never throws on junk", () => {
   const parsed = parseSidebarPreferences(JSON.stringify({
@@ -120,6 +122,18 @@ test("projects whose directory vanished leave the list but stay recoverable", ()
   assert.deepEqual(revived.hiddenProjects, []);
   // 一个都在的项目：原对象返回，不产生无谓写盘。
   assert.equal(pruneMissingProjectPaths(base, () => true).preferences, base);
+});
+
+/**
+ * 护栏：`lib/sidebar-preferences.ts` 被客户端组件直接 import，一旦它（或它的依赖）
+ * 引入 Node 内置模块，Turbopack 构建浏览器目标就会 `Can't resolve 'fs'` 整个挂掉。
+ * 踩过一次（fs 落盘写在同一份文件里），所以在这里钉死。
+ */
+test("client-shared preferences module never imports node builtins", () => {
+  const source = readFileSync(join(import.meta.dirname, "sidebar-preferences.ts"), "utf-8");
+  const nodeImport = /from\s+["'](node:)?(fs|path|os|child_process|net|crypto|url|stream|worker_threads|process)["']/;
+  assert.equal(nodeImport.test(source), false, "sidebar-preferences.ts 不能碰 fs/path，落盘逻辑放 sidebar-preferences-store.ts");
+  assert.equal(/from\s+["'][^"']*sidebar-preferences-store/.test(source), false, "纯前端可用的那份不能反向 import 服务端 store");
 });
 
 test("preferences round-trip through the agent directory", () => {

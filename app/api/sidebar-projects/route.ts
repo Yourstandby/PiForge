@@ -6,11 +6,13 @@ import {
   defaultSidebarPreferences,
   mergeSidebarPreferencePatch,
   pruneMissingProjectPaths,
-  readSidebarPreferences,
   validateSidebarPreferencesPatch,
-  writeSidebarPreferences,
   type SidebarPreferences,
 } from "../../../lib/sidebar-preferences.ts";
+import {
+  readSidebarPreferences,
+  writeSidebarPreferences,
+} from "../../../lib/sidebar-preferences-store.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 
 export const dynamic = "force-dynamic";
