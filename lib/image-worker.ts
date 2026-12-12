@@ -134,7 +134,7 @@ async function makeThumb(bitmap, w, h, alpha) {
     context.drawImage(bitmap, 0, 0, fit.width, fit.height);
     /* 缩略图也走 WebP：它同样要落盘（作为 attachments 的伴生文件），
        jpeg/png 一样会被 DLP 加密。 */
-    return await canvas.convertToBlob({ type: DISK_IMAGE_MIME, quality: THUMB_QUALITY });
+    return await canvas.convertToBlob({ type: DISK_MIME, quality: THUMB_QUALITY });
   } catch (error) {
     return null;
   }
@@ -190,7 +190,7 @@ async function processImage(file) {
     /* WebP 同时支持透明与有损：以前按 alpha 分流到 png/jpeg，而这两种正是 DLP
        按格式拦截的对象（写出来是 %TSD-Header 密文）。统一走 WebP 既避开拦截，
        也省掉一条分支。 */
-    const mimeType = DISK_IMAGE_MIME;
+    const mimeType = DISK_MIME;
     const canvas = new OffscreenCanvas(target.width, target.height);
     const context = canvas.getContext("2d", { alpha: alpha });
     if (!context) return null;
@@ -377,7 +377,13 @@ export async function processImageOffThread(
   if (slot !== current) return null;
   try {
     const reply = await send(current.worker, { type: "process", file }, JOB_TIMEOUT_MS);
-    if (!reply.ok || !reply.result) return null;
+    if (!reply.ok) {
+      /* unsupported 是正常回落（GIF/SVG、解不开的图）。真正的错误必须留痕：
+         worker 里抛异常只会表现成「贴图又变慢了」，没有日志就没人查得出来。 */
+      if (reply.error) console.warn("[image-worker] 处理失败，回退主线程:", reply.error);
+      return null;
+    }
+    if (!reply.result) return null;
     const result = reply.result;
     if (!result.data || !result.mimeType) return null;
     return result;
