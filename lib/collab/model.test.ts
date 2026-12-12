@@ -87,7 +87,7 @@ test("状态与归档：运行中带工具是 working，完成未校验是 block
         name: "done",
         status: "completed",
         endedAt: 5_000,
-        verification: { verified: false, checkedAt: 5_000, reason: "no tests", evidence: [] },
+        verification: { verified: false, checkedAt: 5_000, reason: "no tests", evidence: [], required: true },
         /* 真跑过活的终局才算「完成未校验」；空转见下面那条用例。 */
         toolCalls: [{ id: "t2", name: "bash", status: "ok", startedAt: 1, endedAt: 2 }],
       }),
@@ -442,6 +442,37 @@ test("note 类回复渲染正文，不被 20 字摘要顶掉", () => {
   const note = view.stream.find((item) => item.kind === "board");
   assert.ok(note);
   assert.match(note.text, /第二行带更多细节/);
+});
+
+test("没标校验义务的终局不红：卡片 idle、gate 也不计入", () => {
+  const done = (id: string, verification: SubagentView["verification"]) =>
+    subagent({
+      id,
+      name: id,
+      status: "completed",
+      endedAt: 4_000,
+      verification,
+      toolCalls: [{ id: "t-" + id, name: "bash", status: "ok", startedAt: 1, endedAt: 2 }],
+    });
+  const view = buildView({ now: FIXED_NOW,
+    sessionId: "s1",
+    subagents: [
+      /* 只引用了测试文件/命令、没贴结果：Host 标 required:false。 */
+      done("weak", { verified: false, checkedAt: 4_000, reason: "只引用了测试文件或命令", evidence: [], required: false }),
+      /* 旧记录：根本没有 required 字段。归档后删不掉，不能让它永久卡住 gate。 */
+      done("legacy", { verified: false, checkedAt: 4_000, reason: "no tests", evidence: [] }),
+    ],
+    fleet: [],
+    board: [entry(1, "artifact", 1_000)],
+  });
+
+  for (const id of ["weak", "legacy"]) {
+    const agent = view.byId[id]!;
+    assert.equal(agent.status, "idle", id + "：没有校验义务就不该红");
+    assert.equal(agent.unverified, true, "「没验过」这个事实仍然记着，只是不算阻塞证据");
+  }
+  assert.equal(view.gate.conditions.find((condition) => condition.id === "verify")?.pass, true);
+  assert.equal(view.agents[0]!.status, "idle", "子级不红，Director 也不该被拉红");
 });
 
 test("空转的 completed 不算阻塞：一轮工具都没跑不是「做完但没过校验」", () => {

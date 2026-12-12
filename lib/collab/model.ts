@@ -74,9 +74,12 @@ export interface CollabAgent {
   verified: boolean;
   unverified: boolean;
   /**
-   * 这一位是否**本来就有校验义务**：Host 的 checkSubagentVerification 在报告或
-   * 工具调用里看到过测试/构建/类型检查痕迹时为 true。false 表示「没东西可测」，
-   * 它的 unverified 不该算进 gate —— 见 gate 段落的注释。
+   * 这一位是否**本来就有校验义务**：Host 的 checkSubagentVerification 真的看到了
+   * 测试/构建/类型检查的**结论**（通过或失败）时为 true。
+   *
+   * false = 没东西可测（只读调研、纯样式改动）；缺省 = 旧版本写下的记录，没有这个字段。
+   * 两种都不进 gate，也不让卡片变红：只有 true 才算阻塞证据 —— 见 verifyBlocking 与
+   * gate 段落的注释。
    */
   verificationRequired?: boolean;
   /**
@@ -806,6 +809,24 @@ function toolProgress(calls: readonly SubagentToolCallView[], terminal: boolean)
   return Math.round((done / calls.length) * 92);
 }
 
+/**
+ * 这个终局算不算「未通过校验」，也就是该不该红。
+ *
+ * 判据只有一个：Host 明确标了**有校验义务**（报告里真的出现了测试/构建的通过或失败
+ * 结论）而它没通过。以下两种都不该红，缺省一律往「不阻塞」倒：
+ *
+ *   - 只引用了测试文件、只跑了命令却没贴结果 —— Host 标 required:false（见
+ *     agent-host/subagent-verification.ts 的 required 注释）；
+ *   - 旧版本写下的归档记录根本没有 required 字段 —— 那是历史毒瘤，不是当下的证据。
+ *
+ * 为什么必须收窄：归档的 Agent 没有任何接口能删，一旦被永久计入，gate 就永远红在
+ * 「全部子 Agent 通过校验」上，人看着红框却没有任何一步能做。宁少报一条，也不留一条
+ * 没人能执行的红。卡片状态与 gate 的 verify 条件走同一个判据，不许两处各算一次。
+ */
+function verifyBlocking(verification: { verified?: boolean; required?: boolean } | undefined): boolean {
+  return verification !== undefined && verification.verified !== true && verification.required === true;
+}
+
 function subagentStatus(view: SubagentView): CollabStatus {
   if (view.status === "running") {
     return view.toolCalls.some((call) => call.status === "running") ? "working" : "thinking";
@@ -816,7 +837,7 @@ function subagentStatus(view: SubagentView): CollabStatus {
    * 一律标 blocked 会让节点永久红着，连 gate 也说不清谁在挡 —— 与 cancelled 同理。
    */
   if (view.status === "completed" && view.toolCalls.length === 0) return "idle";
-  if (view.status === "completed") return view.verification?.verified ? "idle" : "blocked";
+  if (view.status === "completed") return verifyBlocking(view.verification) ? "blocked" : "idle";
   // 人手动停止 = 已收工，不是卡住；否则节点一直红着，gate 也永远说不清谁在挡。
   if (view.status === "cancelled") return "idle";
   return "blocked";
@@ -827,7 +848,9 @@ function fleetStatus(view: HerdrAgentView): CollabStatus {
     return view.activity === "working" ? "working" : "thinking";
   }
   if (view.status === "stopped") return "idle";
-  return view.verified && view.status !== "crashed" ? "idle" : "blocked";
+  /* 崩溃是真事故，与「验没验过」无关，照旧标红。 */
+  if (view.status === "crashed") return "blocked";
+  return verifyBlocking(view.verification) ? "blocked" : "idle";
 }
 
 function aggregateStatus(children: readonly CollabAgent[]): CollabStatus {
@@ -1231,7 +1254,7 @@ export function buildView(input: CollabViewInput): CollabView {
       ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
-      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.required !== undefined ? { verificationRequired: view.verification.required } : {}),
       ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.resident ? { resident: true } : {}),
       ...(view.reclaimed ? { reclaimed: true } : {}),
@@ -1269,7 +1292,7 @@ export function buildView(input: CollabViewInput): CollabView {
       ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
-      ...(view.verification?.required === false ? { verificationRequired: false } : {}),
+      ...(view.verification?.required !== undefined ? { verificationRequired: view.verification.required } : {}),
       ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.error ? { error: view.error } : {}),
       toolTotal: view.toolCalls.length,
@@ -1621,7 +1644,8 @@ export function buildView(input: CollabViewInput): CollabView {
    * 没有标记 = 本来就没有测试可跑，记作不阻塞（gate 那一行仍显示 通过数/总数）。
    */
   const unverified = children.filter(
-    (child) => child.unverified && child.turns > 0 && child.verificationRequired !== false,
+    /* 只认 Host 显式标的「有校验义务」：缺省（旧记录）与 false 都不进 gate。 */
+    (child) => child.unverified && child.turns > 0 && child.verificationRequired === true,
   );
   /**
    * 「黑板上有交付物」：artifact 记录 **或** 带了 commit/verify 证据的汇报。

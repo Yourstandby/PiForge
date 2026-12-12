@@ -128,10 +128,13 @@ export function checkSubagentVerification(
     }
   }
 
-  /* 有没有「该被校验」的迹象：出现测试/构建/类型检查的执行结果、失败、或引用了测试文件与命令。
+  /* 有没有「该被校验」的迹象：出现测试/构建/类型检查的**结果**（通过或失败）。
      它决定 required，而不决定 verified —— 两者是不同的问题：
-     「该测的有没有测过」vs「测没测对」。 */
-  const required = success > 0 || failure > 0 || weak > 0;
+     「该测的有没有测过」vs「测没测对」。
+     只引用了测试文件、或只跑了 `npm test` 却没有任何结果（weak）不算：那是「没验过」，
+     不是「验了没过」。把它当阻塞证据，gate 就永久红在一条没人能执行的条件上 ——
+     归档的子 Agent 没有任何接口能删，红一次就再也消不掉。 */
+  const required = success > 0 || failure > 0;
   if (failure > 0) {
     return {
       verified: false,
@@ -163,9 +166,9 @@ export function checkSubagentVerification(
     return {
       verified: false,
       checkedAt: now,
-      reason: "只引用了测试文件或命令，但没有执行结果",
+      reason: "只引用了测试文件或命令，但没有执行结果（无校验义务，不阻塞）",
       evidence,
-      required: true,
+      required: false,
     };
   }
   // 最后一道：没有任何测试/构建字样时，退回「只读核对」判定，不让 review 类派活卡死 gate。
@@ -177,6 +180,6 @@ export function checkSubagentVerification(
     reason: "未找到测试执行证据",
     evidence: evidence.length > 0 ? evidence : ["no verification evidence in the final report"],
     /* 没有任何测试迹象 = 这类产出本来就没有可跑的东西。gate 不该拿它当阻塞证据。 */
-    required,
+    required: false,
   };
 }
