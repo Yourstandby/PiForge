@@ -58,7 +58,7 @@ import {
 } from "./server-process";
 import { BrowserManager } from "./browser-manager";
 import { BrowserHostBridge } from "./browser-host-bridge";
-import { installPiCoreVersion, resolvePiCoreTarget } from "./pi-core-update";
+import { deactivatePiCore, installPiCoreAsset, installPiCoreVersion, resolvePiCoreTarget } from "./pi-core-update";
 import {
   AGENT_HOST_HARD_TIMEOUT_MS,
   AGENT_HOST_READY_TIMEOUT_MS,
@@ -1819,18 +1819,39 @@ function registerIpcHandlers() {
       resourcesPath: process.resourcesPath,
     });
     logInfo("pi core install requested", { version, dir: target.dir, mode: target.mode });
-    const result = await installPiCoreVersion({
-      version,
-      target,
-      onLog: (chunk) => {
-        // 流式给 UI 看进度文案（npm 输出，非敏感）
-        for (const window of BrowserWindow.getAllWindows()) {
-          if (!window.isDestroyed()) window.webContents.send("pi-core:progress", chunk);
-        }
-      },
-    });
+    const onLog = (chunk: string) => {
+      // 流式给 UI 看进度文案（npm / 下载输出，非敏感）
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) window.webContents.send("pi-core:progress", chunk);
+      }
+    };
+    /**
+     * 打包版走「核心资产」通道：下载 pi-core-<ver>.tgz → 校验 meta → 解到 userData →
+     * 把 agent-host/pi-core 换成指向它的链接。dev / repo 模式仍然直接装 node_modules
+     * （那里是源码树直接跑，装了就生效）。
+     */
+    const result = app.isPackaged
+      ? await installPiCoreAsset({
+          version,
+          targets: {
+            standaloneDir: path.join(process.resourcesPath, "standalone"),
+            userDataDir: app.getPath("userData"),
+          },
+          onLog,
+        })
+      : await installPiCoreVersion({ version, target, onLog });
     if (result.ok) logInfo("pi core installed", { version: result.installed });
     else logError("pi core install failed", { version, error: result.error });
+    return result;
+  });
+
+  ipcMain.handle("pi-core:revert", async () => {
+    if (!app.isPackaged) return { ok: false, error: "只有打包版需要回到内置核心" };
+    const result = deactivatePiCore({
+      standaloneDir: path.join(process.resourcesPath, "standalone"),
+      userDataDir: app.getPath("userData"),
+    });
+    logInfo("pi core revert", result);
     return result;
   });
 

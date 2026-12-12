@@ -111,7 +111,7 @@ export interface PiCoreInstallResult {
   installed: string | null;
   restartRequired: boolean;
   /** 成功时走的通道：tarball（不依赖 npm）/ npm（兜底） */
-  via?: "tarball" | "npm";
+  via?: "tarball" | "npm" | "asset";
   /** 失败分类，UI 据此决定给「重试」还是「去下载安装包」 */
   failure?: "version" | "readonly" | "npm-missing" | "network" | "extract" | "verify" | "timeout" | "packaged" | "unknown";
   error?: string;
@@ -122,6 +122,8 @@ export interface PiCoreInstallResult {
 
 export interface PiCoreApi {
   install: (version: string) => Promise<PiCoreInstallResult>;
+  /** 打包版：回到内置核心（删链接、恢复随包那份）。 */
+  revert: () => Promise<{ ok: boolean; error?: string }>;
   relaunch: () => Promise<{ ok: boolean }>;
   onProgress: (callback: (chunk: string) => void) => () => void;
 }

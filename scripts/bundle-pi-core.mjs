@@ -9,7 +9,7 @@
  * 单实例：6 个入口由**同一次** esbuild build（splitting）产出，SDK 内部模块落进共享
  * chunk。分两次打会出现两份 pi-ai，ModelRegistry / 配置单例都会分裂。
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { build } from "esbuild";

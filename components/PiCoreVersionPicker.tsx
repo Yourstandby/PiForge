@@ -26,9 +26,6 @@ interface PiCoreVersionPickerProps {
   packaged?: boolean;
 }
 
-/** 完整安装包下载页（打包版换核心 = 换应用版本，走这里）。 */
-const APP_RELEASE_URL = "https://github.com/Yourstandby/PiForge/releases/latest";
-
 const inputClass =
   "rounded-lg border border-divider bg-white px-2 py-1 text-[12px] text-ink outline-none transition-colors focus:border-[#C9D9F2]";
 
@@ -120,73 +117,23 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
         : t("settings.core.picker.downgrade", { version: effective });
 
   /**
-   * 打包版：核心编进 host bundle，选版本装包对运行期无效（装了也是旧版本在跑），
-   * 这里改成「升应用版本」——复用已有 electron-updater，别再假装能换核心。
+   * 打包版同样能换核心：`agent-host/pi-core/` 是独立目录（host.mjs 只 external 引用它），
+   * 安装 = 下载 pi-core-<ver>.tgz → 校验 meta → 把该目录换成指向新版本的链接 → 重启生效。
+   * 「回到内置核心」= 删链接、恢复随安装包的那份，随时可退。
    */
-  const [updaterBusy, setUpdaterBusy] = useState<"checking" | "installing" | null>(null);
-  const [updaterNote, setUpdaterNote] = useState<string | null>(null);
-  const runAppUpdate = useCallback(async () => {
-    const updater = getElectronApi()?.updater;
-    if (!updater) return;
-    setUpdaterBusy("checking");
-    setUpdaterNote(null);
+  const [revertNote, setRevertNote] = useState<string | null>(null);
+  const revertToBuiltin = useCallback(async () => {
+    if (!api) return;
+    setRevertNote(null);
     try {
-      const snapshot = await updater.check();
-      if (!snapshot.version) {
-        setUpdaterNote(t("settings.core.packaged.upToDate"));
-        return;
-      }
-      setUpdaterBusy("installing");
-      await updater.download();
-      await updater.install();
+      const outcome = await api.revert();
+      setRevertNote(
+        outcome.ok ? t("settings.core.picker.reverted") : (outcome.error ?? t("settings.core.picker.revertFailed")),
+      );
     } catch (error) {
-      setUpdaterNote(error instanceof Error ? error.message : String(error));
-    } finally {
-      setUpdaterBusy(null);
+      setRevertNote(error instanceof Error ? error.message : String(error));
     }
-  }, [t]);
-  if (packaged) {
-    const updaterAvailable = Boolean(getElectronApi()?.updater);
-    return (
-      <div className="flex flex-col gap-1.5">
-        <p className="text-[11px] leading-4 text-ink-faint">{t("settings.core.packaged.hint")}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void runAppUpdate()}
-            disabled={!updaterAvailable || updaterBusy !== null}
-            className="flex items-center gap-1 rounded-lg border border-[#C9D9F2] bg-[#E8EFFB] px-2.5 py-1 text-[12px] text-[#2563EB] transition-colors hover:bg-[#DCE7F9] disabled:opacity-50"
-          >
-            <ArrowUpCircle size={12} strokeWidth={2} aria-hidden="true" />
-            {updaterBusy === "checking"
-              ? t("settings.core.packaged.checking")
-              : updaterBusy === "installing"
-                ? t("settings.core.packaged.installing")
-                : t("settings.core.packaged.check")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void recheck()}
-            disabled={checking || updaterBusy !== null}
-            className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
-          >
-            {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
-          </button>
-          {!updaterAvailable && (
-            <a
-              href={APP_RELEASE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="text-[11px] text-[#2563EB] underline decoration-dotted underline-offset-2 hover:text-[#1D4ED8]"
-            >
-              {t("settings.core.packaged.download")}
-            </a>
-          )}
-          {updaterNote && <span className="text-[11px] text-ink-faint">{updaterNote}</span>}
-        </div>
-      </div>
-    );
-  }
+  }, [api, t]);
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -245,6 +192,17 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
           {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
         </button>
 
+        {packaged && (
+          <button
+            type="button"
+            onClick={() => void revertToBuiltin()}
+            disabled={!api || busy}
+            className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
+          >
+            {t("settings.core.picker.revert")}
+          </button>
+        )}
+
         <label className="flex items-center gap-1 text-[11px] text-ink-faint">
           <input
             type="checkbox"
@@ -255,6 +213,11 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
           {t("settings.core.picker.showPrerelease")}
         </label>
       </div>
+
+      {packaged && (
+        <p className="text-[11px] leading-4 text-ink-faint">{t("settings.core.packaged.hotHint")}</p>
+      )}
+      {revertNote && <p className="text-[11px] leading-4 text-ink-faint">{revertNote}</p>}
 
       {busy && (
         <p className="text-[11px] text-ink-muted">

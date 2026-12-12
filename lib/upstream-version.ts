@@ -88,6 +88,17 @@ function readBuildInjectedVersion(): string | null {
   return normalizeVersion(process.env.PIFORGE_PI_CORE_VERSION);
 }
 
+/**
+ * 当前**生效**的核心版本（可能是用户装的 pi-core 资产）。
+ *
+ * 入口 wrapper 会读 `agent-host/pi-core/meta.json` 后设这个环境变量 —— pi-core
+ * 可能是指向 userData 里某个版本的链接，所以它反映的是真正在跑的代码，
+ * 优先级高于构建注入的内置版本。
+ */
+function readActiveCoreVersion(): string | null {
+  return normalizeVersion(process.env.PIFORGE_PI_CORE_ACTIVE_VERSION);
+}
+
 /** 当前运行的核心是否来自打包内联（而非 node_modules）。 */
 export function piCoreIsBundled(): boolean {
   return readBuildInjectedVersion() !== null;
@@ -120,6 +131,7 @@ async function readSdkBundledVersion(): Promise<string | null> {
  */
 export async function readLocalPiVersion(projectRoot = process.cwd()): Promise<string> {
   return (
+    readActiveCoreVersion() ??
     readBuildInjectedVersion() ??
     (await readSdkBundledVersion()) ??
     normalizeVersion(readInstalledPiVersionFromDisk(projectRoot)) ??

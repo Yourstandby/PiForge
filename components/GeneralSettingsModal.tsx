@@ -953,16 +953,13 @@ export function GeneralSettingsModal({
               // 老逻辑会顺着走到 upToDate 分支，报「上游最新 X（已同步）」。
               upstream?.local === "unknown"
                 ? t("settings.core.detectFailed")
-                : upstream?.packaged && upstream.hasUpdate && upstream.latest
-                  ? // 打包版装不进新核心：别再写「选版本 → 安装 → 重启生效」。
-                    t("settings.core.packaged.hintShort", { version: upstream.latest })
-                  : upstream?.hasUpdate && upstream.latest
-                    ? t("settings.core.updateAvailable", {
-                        version: upstream.latest,
-                      })
-                    : upstream?.latest
-                      ? t("settings.core.upToDate", { version: upstream.latest })
-                      : t("settings.core.offline")
+                : upstream?.hasUpdate && upstream.latest
+                  ? t("settings.core.updateAvailable", {
+                      version: upstream.latest,
+                    })
+                  : upstream?.latest
+                    ? t("settings.core.upToDate", { version: upstream.latest })
+                    : t("settings.core.offline")
             }
           >
             <span className="text-[11px] text-ink-faint">

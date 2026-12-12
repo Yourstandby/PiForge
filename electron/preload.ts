@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /** pi 核心版本切换：选版本 → npm install → 重启生效。 */
   piCore: {
     install: (version: string) => ipcRenderer.invoke("pi-core:install", version),
+    revert: () => ipcRenderer.invoke("pi-core:revert"),
     relaunch: () => ipcRenderer.invoke("pi-core:relaunch"),
     onProgress: (callback: (chunk: string) => void) => {
       const listener = (_event: IpcRendererEvent, chunk: string) => callback(chunk);

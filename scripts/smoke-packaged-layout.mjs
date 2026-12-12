@@ -88,6 +88,23 @@ const checks = [
     file: path.join(resourcesDir, "standalone", "agent-host", "photon_rs_bg.wasm"),
     mustExist: true,
   },
+  // 核心是独立目录（可热替换）：host.mjs 只 external 引用 ./pi-core/<name>.mjs。
+  // 少一个入口 = host 启动即 MODULE_NOT_FOUND；缺 meta.json = 换核心无法校验版本。
+  {
+    label: "Pi 核心入口 core",
+    file: path.join(resourcesDir, "standalone", "agent-host", "pi-core", "core.mjs"),
+    mustExist: true,
+  },
+  {
+    label: "Pi 核心入口 ai",
+    file: path.join(resourcesDir, "standalone", "agent-host", "pi-core", "ai.mjs"),
+    mustExist: true,
+  },
+  {
+    label: "Pi 核心元信息",
+    file: path.join(resourcesDir, "standalone", "agent-host", "pi-core", "meta.json"),
+    mustExist: true,
+  },
   { label: "Next standalone server.js（应已删除）", file: path.join(resourcesDir, "standalone", "server.js"), mustExist: false },
 ];
 

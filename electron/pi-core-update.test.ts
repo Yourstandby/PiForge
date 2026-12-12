@@ -10,8 +10,16 @@ import {
   PI_CORE_RELEASE_URL,
   buildNpmInstallArgs,
   extractPiCoreTarball,
+  PI_CORE_HOST_API,
+  deactivatePiCore,
+  extractPiCoreAsset,
+  installPiCoreAsset,
   installPiCoreVersion,
+  installedPiCoreVersions,
   isDirectoryWritable,
+  piCoreBuiltinBackupOf,
+  readActivePiCoreVersion,
+  readPiCoreAssetMeta,
   isValidPiCoreVersion,
   parseTar,
   piCoreTarballUrls,
@@ -328,6 +336,117 @@ test("installPiCoreVersion：打包版拒绝换核心，不下载也不写盘", 
   assert.equal(fetched, 0);
   assert.match(result.error ?? "", /应用版本/);
 });
+
+// ---------------------------------------------------------------------------
+// 打包版核心资产：解包 / 校验 / 激活 / 回退
+// ---------------------------------------------------------------------------
+
+/** 最小 ustar 打包器（与 scripts/pack-pi-core-tarball.mjs 同格式，但测试不跨目录 import）。 */
+function makeTar(entries: Array<{ name: string; body: Buffer }>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const entry of entries) {
+    const header = Buffer.alloc(512);
+    header.write(entry.name, 0, 100, "utf8");
+    header.write("0000644\u0000", 100, 8);
+    header.write("0000000\u0000", 108, 8);
+    header.write("0000000\u0000", 116, 8);
+    header.write(`${entry.body.length.toString(8).padStart(11, "0")}\u0000`, 124, 12);
+    header.write("00000000000\u0000", 136, 12);
+    header.write("        ", 148, 8);
+    header.write("0", 156, 1);
+    header.write("ustar\u000000", 257, 8);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, 8);
+    blocks.push(header, entry.body);
+    const pad = (512 - (entry.body.length % 512)) % 512;
+    if (pad > 0) blocks.push(Buffer.alloc(pad));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+
+function makeCoreAsset(version: string, hostApi: number): Buffer {
+  return gzipSync(
+    makeTar([
+      { name: "pi-core/core.mjs", body: Buffer.from("export const core = 1;\n") },
+      { name: "pi-core/meta.json", body: Buffer.from(JSON.stringify({ core: version, hostApi })) },
+    ]),
+  );
+}
+
+function makeAssetTargets() {
+  const root = mkdtempSync(path.join(tmpdir(), "piforge-pi-core-asset-"));
+  const standaloneDir = path.join(root, "standalone");
+  const userDataDir = path.join(root, "user");
+  const builtinDir = path.join(standaloneDir, "agent-host", "pi-core");
+  mkdirSync(builtinDir, { recursive: true });
+  writeFileSync(
+    path.join(builtinDir, "meta.json"),
+    JSON.stringify({ core: "1.8.0", hostApi: PI_CORE_HOST_API }),
+  );
+  return { root, targets: { standaloneDir, userDataDir } };
+}
+
+test("installPiCoreAsset：解包 → 校验 → 换链接，可回退到内置", async () => {
+  const { root, targets } = makeAssetTargets();
+  try {
+    const result = await installPiCoreAsset({
+      version: "1.10.0",
+      targets,
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API),
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.via, "asset");
+    assert.equal(readActivePiCoreVersion(targets), "1.10.0");
+    // 内置那份被备份，回退才有的换回来
+    assert.equal(readPiCoreAssetMeta(piCoreBuiltinBackupOf(targets))?.core, "1.8.0");
+    assert.deepEqual(installedPiCoreVersions(targets), ["1.10.0"]);
+    assert.equal(deactivatePiCore(targets).ok, true);
+    assert.equal(readActivePiCoreVersion(targets), "1.8.0");
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installPiCoreAsset：hostApi 不配套直接拒装（新核心配旧 host 会静默出错）", async () => {
+  const { root, targets } = makeAssetTargets();
+  try {
+    const result = await installPiCoreAsset({
+      version: "1.10.0",
+      targets,
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API + 1),
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.failure, "verify");
+    assert.equal(readActivePiCoreVersion(targets), "1.8.0");
+    assert.deepEqual(installedPiCoreVersions(targets), []);
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("extractPiCoreAsset：路径穿越与版本不符都拒绝", () => {
+  assert.throws(
+    () => extractPiCoreAsset(gzipSync(makeTar([{ name: "pi-core/../../evil.mjs", body: Buffer.from("x") }])), path.join(tmpdir(), "piforge-evil"), "1.0.0"),
+    /非法路径/u,
+  );
+  assert.throws(
+    () => extractPiCoreAsset(makeCoreAsset("1.9.9", PI_CORE_HOST_API), path.join(tmpdir(), "piforge-mismatch"), "1.10.0"),
+    /版本不符/u,
+  );
+});
+
 
 test("installPiCoreVersion：版本号非法直接拒绝", async () => {
   const result = await installPiCoreVersion({
