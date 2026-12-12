@@ -118,10 +118,12 @@ export interface PiCoreInstallResult {
   log?: string;
   /** 完整安装包下载页（失败时直接给链接） */
   releaseUrl?: string;
+  /** 资产包内容摘要：同 core 版本重打包时用它区分新旧包 */
+  buildId?: string;
 }
 
 export interface PiCoreApi {
-  install: (version: string) => Promise<PiCoreInstallResult>;
+  install: (version: string, options?: { force?: boolean }) => Promise<PiCoreInstallResult>;
   /** 打包版：回到内置核心（删链接、恢复随包那份）。 */
   revert: () => Promise<{ ok: boolean; error?: string }>;
   relaunch: () => Promise<{ ok: boolean }>;

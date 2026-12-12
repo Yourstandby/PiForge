@@ -10,6 +10,7 @@
  * chunk。分两次打会出现两份 pi-ai，ModelRegistry / 配置单例都会分裂。
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
@@ -146,15 +147,23 @@ export async function bundlePiCore(options = {}) {
       cpSync(source, target);
     }
 
+    /**
+     * PiForge 侧构建摘要：SDK 版本相同不代表内容相同——打包补丁、asset 拷贝都在这一步。
+     * 打包版用户端按 core 版本做幂等短路（装了同版本就不再下载），没有 buildId
+     * 就永远拿不到同版本的修复重发。
+     */
+    const outputs = Object.keys(result.metafile.outputs).filter((key) => key.endsWith(".mjs") || key.endsWith(".js"));
+
+    const buildId = computeBuildId(outputs.map((key) => path.resolve(projectRoot, key)));
     const meta = {
       core: coreVersion,
+      buildId,
       /** host 侧调用面版本：不匹配就拒绝加载（新核心 + 旧 host 会静默出错）。 */
       hostApi: PI_CORE_HOST_API,
       builtAt: new Date().toISOString(),
     };
     writeFileSync(path.join(outDir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
 
-    const outputs = Object.keys(result.metafile.outputs).filter((key) => key.endsWith(".mjs") || key.endsWith(".js"));
     assertOutputsParse(outputs, projectRoot);
     // photon 是唯一一条「打包成功但功能全废」的路径：修不上就必须在构建期炸掉，
     // 否则用户看到的是所有图片都被 omit。
@@ -175,6 +184,16 @@ export async function bundlePiCore(options = {}) {
  * 真实发生过（顶层声明撞车），而它只会在**装机之后**才炸成「引擎起不来」。
  * 这一步多花 ~2s，换掉「打包绿、用户全黑」。
  */
+/** 产物内容摘要（文件名 + 字节），区分「同一 SDK 版本、不同 PiForge 侧构建」。 */
+function computeBuildId(files) {
+  const hash = createHash("sha256");
+  for (const file of [...files].sort()) {
+    hash.update(path.basename(file));
+    hash.update(readFileSync(file));
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+
 function assertOutputsParse(outputs, projectRoot) {
   for (const output of outputs) {
     const file = path.resolve(projectRoot, output);

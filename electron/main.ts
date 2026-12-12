@@ -1811,7 +1811,18 @@ function registerIpcHandlers() {
     return { ok: true, version: decision.version };
   });
 
-  ipcMain.handle("pi-core:install", async (_event, version: unknown) => {
+  ipcMain.handle("pi-core:install", async (_event, payload: unknown) => {
+    // payload 兼容两种形态：旧调用传版本号字符串，新调用传 { version, force }。
+    const request =
+      typeof payload === "string"
+        ? { version: payload, force: false }
+        : payload && typeof payload === "object"
+          ? {
+              version: (payload as { version?: unknown }).version,
+              force: (payload as { force?: unknown }).force === true,
+            }
+          : { version: null, force: false };
+    const { version, force } = request;
     if (typeof version !== "string") return { ok: false, error: "版本号缺失" };
     const target = resolvePiCoreTarget({
       isPackaged: app.isPackaged,
@@ -1833,6 +1844,7 @@ function registerIpcHandlers() {
     const result = app.isPackaged
       ? await installPiCoreAsset({
           version,
+          force,
           targets: {
             standaloneDir: path.join(process.resourcesPath, "standalone"),
             userDataDir: app.getPath("userData"),

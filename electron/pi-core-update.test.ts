@@ -436,6 +436,32 @@ test("installPiCoreAsset：hostApi 不配套直接拒装（新核心配旧 host 
   }
 });
 
+test("installPiCoreAsset：force 时同版本也重新下载（同版本资产被重发的唯一出口）", async () => {
+  const { root, targets } = makeAssetTargets();
+  let fetches = 0;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API),
+    };
+  }) as unknown as typeof fetch;
+  try {
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl })).ok, true);
+    assert.equal(fetches, 1);
+    // 同版本再点一次：默认幂等，不再下载（否则每次点都白拉 14MB）
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl })).ok, true);
+    assert.equal(fetches, 1);
+    // force：同名资产被重发时，这是唯一能拿到新包的路径
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl, force: true })).ok, true);
+    assert.equal(fetches, 2);
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("extractPiCoreAsset：路径穿越与版本不符都拒绝", () => {
   assert.throws(
     () => extractPiCoreAsset(gzipSync(makeTar([{ name: "pi-core/../../evil.mjs", body: Buffer.from("x") }])), path.join(tmpdir(), "piforge-evil"), "1.0.0"),

@@ -70,6 +70,8 @@ export interface PiCoreInstallResult {
   log?: string;
   /** 完整安装包下载页（失败时 UI 直接给链接） */
   releaseUrl: string;
+  /** 资产包内容摘要：同 core 版本重打包时用它区分新旧包 */
+  buildId?: string;
 }
 
 const LOG_TAIL_LIMIT = 4000;
@@ -515,6 +517,8 @@ export interface PiCoreAssetTargets {
 export interface PiCoreAssetMeta {
   core: string;
   hostApi: number;
+  /** PiForge 侧构建摘要：同 core 版本可能对应不同内容（打包补丁随 PiForge 迭代）。 */
+  buildId?: string;
   builtAt?: string;
 }
 
@@ -547,7 +551,12 @@ export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {
   try {
     const raw = JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as Partial<PiCoreAssetMeta>;
     if (typeof raw.core !== "string" || typeof raw.hostApi !== "number") return null;
-    return { core: raw.core, hostApi: raw.hostApi, builtAt: raw.builtAt };
+    return {
+      core: raw.core,
+      hostApi: raw.hostApi,
+      buildId: typeof raw.buildId === "string" ? raw.buildId : undefined,
+      builtAt: raw.builtAt,
+    };
   } catch {
     return null;
   }
@@ -644,6 +653,11 @@ export function installedPiCoreVersions(targets: PiCoreAssetTargets): string[] {
 export interface InstallPiCoreAssetOptions {
   version: string;
   targets: PiCoreAssetTargets;
+  /**
+   * 已装同版本也重新下载。资产名只带 core 版本，重打包后必须能强制拉新包，
+   * 否则「装了就不下」的幂等会把用户永久卡在旧包上。
+   */
+  force?: boolean;
   onLog?: (chunk: string) => void;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -668,7 +682,7 @@ export async function installPiCoreAsset(options: InstallPiCoreAssetOptions): Pr
   const versionDir = path.join(versionRoot, "pi-core");
 
   try {
-    if (!readPiCoreAssetMeta(versionDir)) {
+    if (options.force === true || !readPiCoreAssetMeta(versionDir)) {
       const url = piCoreAssetUrls(version, options.env ?? process.env)[0]!;
       options.onLog?.(`下载核心 ${version} …`);
       const gz = await downloadCoreAsset(url, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
@@ -691,7 +705,7 @@ export async function installPiCoreAsset(options: InstallPiCoreAssetOptions): Pr
       if (other === version) continue;
       rmSync(path.join(root, other), { recursive: true, force: true });
     }
-    return { ...base, ok: true, installed: meta.core, via: "asset" };
+    return { ...base, ok: true, installed: meta.core, via: "asset", buildId: meta.buildId };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
