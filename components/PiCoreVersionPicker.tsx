@@ -26,6 +26,9 @@ interface PiCoreVersionPickerProps {
   packaged?: boolean;
 }
 
+/** 完整安装包下载页（打包版换核心 = 换应用版本，走这里）。 */
+const APP_RELEASE_URL = "https://github.com/Yourstandby/PiForge/releases/latest";
+
 const inputClass =
   "rounded-lg border border-divider bg-white px-2 py-1 text-[12px] text-ink outline-none transition-colors focus:border-[#C9D9F2]";
 
@@ -169,6 +172,16 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
           >
             {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
           </button>
+          {!updaterAvailable && (
+            <a
+              href={APP_RELEASE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[11px] text-[#2563EB] underline decoration-dotted underline-offset-2 hover:text-[#1D4ED8]"
+            >
+              {t("settings.core.packaged.download")}
+            </a>
+          )}
           {updaterNote && <span className="text-[11px] text-ink-faint">{updaterNote}</span>}
         </div>
       </div>

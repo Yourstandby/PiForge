@@ -15,7 +15,6 @@ import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
 import { PiCoreVersionPicker } from "./PiCoreVersionPicker";
-import { getElectronApi } from "@/lib/electron-api";
 import {
   UI_SCALE_STORAGE_KEY,
   applyUiScale,
@@ -278,11 +277,7 @@ export function GeneralSettingsModal({
   const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [upstream, setUpstream] = useState<UpstreamVersionStatus | null>(null);
-  // 打包版才有 updater；同时它也代表「核心被编进 host bundle，换核心 = 换应用」。
-  const [hasAppUpdater, setHasAppUpdater] = useState(false);
-  useEffect(() => {
-    setHasAppUpdater(Boolean(getElectronApi()?.updater));
-  }, []);
+
   const [checkingUpstream, setCheckingUpstream] = useState(false);
 
   useEffect(() => {
@@ -958,7 +953,7 @@ export function GeneralSettingsModal({
               // 老逻辑会顺着走到 upToDate 分支，报「上游最新 X（已同步）」。
               upstream?.local === "unknown"
                 ? t("settings.core.detectFailed")
-                : hasAppUpdater && upstream?.hasUpdate && upstream.latest
+                : upstream?.packaged && upstream.hasUpdate && upstream.latest
                   ? // 打包版装不进新核心：别再写「选版本 → 安装 → 重启生效」。
                     t("settings.core.packaged.hintShort", { version: upstream.latest })
                   : upstream?.hasUpdate && upstream.latest
@@ -983,9 +978,10 @@ export function GeneralSettingsModal({
             latest={upstream?.latest ?? null}
             checking={checkingUpstream}
             onRecheck={() => void loadUpstream(true)}
-            // 打包版把核心编进了 host bundle（有 updater 就说明是打包版），
+            // 打包版把核心编进了 host bundle（由 host 侧注入常量判定，
+            // 不能看 electronAPI.updater：preload 根本没暴露那个桥），
             // 选版本装包对运行期无效 —— 只能升应用版本。
-            packaged={hasAppUpdater}
+            packaged={upstream?.packaged ?? false}
           />
         </section>
 

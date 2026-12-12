@@ -25,6 +25,13 @@ const FETCH_TIMEOUT_MS = 6000;
 export interface UpstreamVersionStatus {
   /** 本地 node_modules 中安装的版本 */
   local: string;
+  /**
+   * 核心是否被编进了 host bundle（打包版）。
+   *
+   * 真相来源是构建期注入的版本常量：只有 `scripts/bundle-agent-host.mjs`
+   * 打包时才会 define 它。打包版换核心 = 换应用版本，UI 据此隐藏「选版本装包」。
+   */
+  packaged: boolean;
   /** registry 上的最新版本；查询失败为 null */
   latest: string | null;
   hasUpdate: boolean;
@@ -80,6 +87,11 @@ function normalizeVersion(value: unknown): string | null {
 function readBuildInjectedVersion(): string | null {
   return normalizeVersion(process.env.PIFORGE_PI_CORE_VERSION);
 }
+
+/** 当前运行的核心是否来自打包内联（而非 node_modules）。 */
+export function piCoreIsBundled(): boolean {
+  return readBuildInjectedVersion() !== null;
+}
 /**
  * SDK 自己带的 `VERSION`（`pi-coding-agent/dist/config.ts` 导出）。
  *
@@ -134,6 +146,8 @@ const MAX_VERSIONS = 80;
 /** 全部可切换版本（含预发布），供升级/降级选择器使用。 */
 export interface PiCoreVersionList {
   local: string;
+  /** 核心是否编进 host bundle（打包版）；打包版换核心 = 换应用版本。 */
+  packaged: boolean;
   latest: string | null;
   /** 语义化降序，正式版与预发布混排（预发布由 UI 过滤） */
   versions: string[];
@@ -183,6 +197,7 @@ export async function getPiCoreVersionList(force = false): Promise<PiCoreVersion
   const latest = cache.list?.latest ?? null;
   const list: PiCoreVersionList = {
     local,
+    packaged: piCoreIsBundled(),
     latest: fetched ? sorted.find((version) => !isPrerelease(version)) ?? latest : latest,
     versions: sorted,
     upToDate: Boolean(latest && local !== "unknown" && local === latest),
@@ -229,6 +244,7 @@ export async function getUpstreamVersionStatus(force = false): Promise<UpstreamV
   const latest = (await fetchLatestVersion()) ?? cache.status?.latest ?? null;
   const status: UpstreamVersionStatus = {
     local,
+    packaged: piCoreIsBundled(),
     latest,
     hasUpdate: Boolean(latest && local !== "unknown" && compareVersions(latest, local) > 0),
     checkedAt: now,

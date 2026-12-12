@@ -716,6 +716,7 @@ export const en = {
   "settings.core.packaged.hint": "This build compiles the pi core into the host bundle (what makes cold start 0.7s instead of 3.4s), so the core ships with the app version: upgrade PiForge to get the newer core",
   "settings.core.packaged.hintShort":
     "The core ships with the app version: update PiForge to get {version}",
+  "settings.core.packaged.download": "download the newer installer (GitHub Releases)",
   "settings.core.packaged.check": "Check for app updates",
   "settings.core.packaged.checking": "Checking…",
   "settings.core.packaged.upToDate": "PiForge is already up to date",
@@ -2879,6 +2880,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "settings.core.packaged.hint":
     "这个安装包把 pi 核心编进了 host bundle（冷启动 3.4s → 0.7s 的前提），换核心只能换应用版本：升到内置新核心的 PiForge 即可",
   "settings.core.packaged.hintShort": "核心随应用版本发布：更新 PiForge 即可拿到 {version}",
+  "settings.core.packaged.download": "下载新版安装包（GitHub Releases）",
   "settings.core.packaged.check": "检查应用更新",
   "settings.core.packaged.checking": "检查中…",
   "settings.core.packaged.upToDate": "已是最新的 PiForge 版本",
