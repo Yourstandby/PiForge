@@ -225,6 +225,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     // 用同一把尺子，否则移除一个 UUID 目录后再看它所属的项目就是另一个 key。
     const key = projectKey(projectRootOf(cwd));
     pendingProjectRef.current = key;
+    // 搜索框里还留着上一轮的关键词时，新加的项目会被过滤掉——「加完看不到」的
+    // 一条纯前端路径。和 newSession 一样，加项目就先清空搜索。
+    setSearchQuery("");
     setPreferences((previous) => ({
       ...previous,
       paths: previous.paths.some((path) => projectKey(projectRootOf(path)) === key) ? previous.paths : [...previous.paths, cwd],
