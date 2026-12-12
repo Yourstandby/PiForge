@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardEntry } from "@contract/domains/board";
-import { allowsWork, buildDispatchMessage, dispatchBoardEntry, seatRoster, warmSession } from "./dispatch.ts";
+import { allowsWork, buildDispatchMessage, dispatchBoardEntry, seatRoster, stopCollabAgent, warmSession } from "./dispatch.ts";
 
 const entry: BoardEntry = {
   seq: 7,
@@ -44,6 +44,36 @@ function stubFetch(script: Array<{ status: number; body?: unknown } | "hang">) {
     },
   };
 }
+
+test("停 Agent 按席位分流：子 Agent 走自己的 stop，Director 才走会话 abort", async () => {
+  /* 原先一律 abortSession(agentId)：herdr/subagent 的 id 打进会话接口只会 404。 */
+  const stub = stubFetch([
+    { status: 200, body: { ok: true } },
+    { status: 200, body: { ok: true } },
+    { status: 200, body: { ok: true } },
+  ]);
+  try {
+    assert.equal(await stopCollabAgent({ id: "herdr-1", seat: "fleet" }, "s1"), true);
+    assert.equal(await stopCollabAgent({ id: "subagent-1", seat: "subagent" }, "s1"), true);
+    assert.equal(await stopCollabAgent({ id: "session:s1", seat: "parent" }, "s1"), true);
+    assert.deepEqual(stub.calls.map((call) => [call.url, call.body]), [
+      ["/api/fleet", { action: "stop", id: "herdr-1" }],
+      ["/api/subagents", { action: "stop", id: "subagent-1" }],
+      ["/api/agent/s1", { type: "abort" }],
+    ]);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("停不掉时不假装成功：Host 回 ok:false 就是 false", async () => {
+  const stub = stubFetch([{ status: 200, body: { ok: false } }]);
+  try {
+    assert.equal(await stopCollabAgent({ id: "herdr-2", seat: "fleet" }, "s1"), false);
+  } finally {
+    stub.restore();
+  }
+});
 
 test("dispatch 指令带黑板定位与下一步动作", () => {
   const message = buildDispatchMessage(entry);

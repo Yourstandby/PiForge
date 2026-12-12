@@ -549,6 +549,22 @@ export function seatQueueFor(sessionId: string): SeatQueue | undefined {
   return seatQueues.get(sessionId);
 }
 
+/**
+ * 停掉某个席位时，把它**还没开跑**的活从队列里撤掉；返回撤掉的条数。
+ *
+ * 只清排队中的：正在跑的那一份要靠真 abort 停（见 lib/collab/dispatch.ts 的
+ * stopCollabAgent）。不清队列的话，被停的这一份一收尾，pump 立刻取下一份 ——
+ * 人看到的就是「刚打断，主 Agent 又派了一份一样的活」。
+ *
+ * name 缺省返回 0 而不是清整条会话：不知道是谁就整队清空，会顺手杀掉别人的待办。
+ */
+export function dropSeatJobs(sessionId: string, name: string | undefined): number {
+  if (!name) return 0;
+  const queue = seatQueues.get(sessionId);
+  if (!queue) return 0;
+  return queue.drop((job) => (job.name ?? job.seat) === name);
+}
+
 /** 退出协作时关掉：之后再入队返回 closed，不给已结束的会话继续攒活。 */
 export function closeSeatQueue(sessionId: string): void {
   const queue = seatQueues.get(sessionId);

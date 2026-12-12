@@ -53,6 +53,33 @@ export function processWakeEnabled(env: Record<string, string | undefined> = pro
   return env.PIFORGE_PROCESS_WAKE === "1";
 }
 
+/**
+ * 「人刚叫停」的一次性豁免。
+ *
+ * 打断子 Agent 之后，它那一轮仍会收尾并回一条交付；不挡住这次唤醒，主 Agent 立刻
+ * 醒来按黑板再派一份 —— 人看到的就是「我刚打断，它又派活」。这里记一次豁免，只抵掉
+ * 紧接着的那一次唤醒（SUPPRESS_WINDOW_MS 内有效），不做长期静音：真交付仍要被看见。
+ */
+const suppressOnce = new Map<string, number>();
+const SUPPRESS_WINDOW_MS = 5 * 60_000;
+
+/** 人刚停掉这个会话的一位下属：下一次自动唤醒直接跳过。 */
+export function suppressAutoResumeOnce(sessionId: string, now: number = Date.now()): void {
+  suppressOnce.set(sessionId, now);
+}
+
+function consumeSuppression(sessionId: string, now: number): boolean {
+  const at = suppressOnce.get(sessionId);
+  if (at === undefined) return false;
+  suppressOnce.delete(sessionId);
+  return now - at <= SUPPRESS_WINDOW_MS;
+}
+
+/** 测试用：清掉豁免记录。 */
+export function resetAutoResumeSuppressionForTest(): void {
+  suppressOnce.clear();
+}
+
 /** 还能不能再自动唤醒一次（纯判定，便于单测）。 */
 export function canAutoResume(
   sessionId: string,
@@ -160,6 +187,8 @@ export async function maybeAutoResume(
 ): Promise<"prompted" | "queued" | "skipped"> {
   const now = input.now ?? Date.now();
   if (!autoResumeEnabled()) return "skipped";
+  /* 人刚按了停止：这一单的收尾不再叫醒主 Agent（它正等着你停，不是等人再派活）。 */
+  if (consumeSuppression(input.sessionId, now)) return "skipped";
   /**
    * 同一份交付只唤醒一次：重复的「我交付了」不是新信息。
    * 指纹用「谁交付的 + 板上第几条」—— 同一写方重放同一条记录会被吸收，

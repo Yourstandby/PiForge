@@ -30,6 +30,15 @@ function fakeQueue(outcome: "accepted" | "duplicate" | "closed" = "accepted") {
     enqueue(job) { jobs.push(job); return outcome; },
     pending: () => jobs.length,
     running: () => false,
+    drop(predicate) {
+      let dropped = 0;
+      for (let index = jobs.length - 1; index >= 0; index -= 1) {
+        if (!predicate(jobs[index]!)) continue;
+        jobs.splice(index, 1);
+        dropped += 1;
+      }
+      return dropped;
+    },
     drain: async () => undefined,
     close() {},
   };
