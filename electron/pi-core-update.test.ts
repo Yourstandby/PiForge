@@ -183,7 +183,7 @@ test("installPiCoreVersion：网络全挂且禁用 npm 兜底 → failure=networ
   try {
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 503),
       allowNpmFallback: false,
     });
@@ -213,7 +213,7 @@ test("installPiCoreVersion：网络挂 + npm 也缺 → failure=npm-missing（�
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -243,7 +243,7 @@ test("installPiCoreVersion：Windows shell 下 npm 缺失（非零退出 + 中�
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -274,7 +274,7 @@ test("installPiCoreVersion：tarball 挂了但 npm 成功 → via=npm", async ()
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -295,7 +295,7 @@ test("installPiCoreVersion：安装目录不可写 → failure=readonly，不发
     let fetched = 0;
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir: path.join(blocker, "standalone"), mode: "standalone" },
+      target: { dir: path.join(blocker, "standalone"), mode: "repo" },
       fetchImpl: (async () => {
         fetched += 1;
         return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
@@ -309,10 +309,30 @@ test("installPiCoreVersion：安装目录不可写 → failure=readonly，不发
   }
 });
 
+test("installPiCoreVersion：打包版拒绝换核心，不下载也不写盘", async () => {
+  let fetched = 0;
+  const result = await installPiCoreVersion({
+    version: "1.10.0",
+    target: { dir: tmpdir(), mode: "standalone" },
+    allowNpmFallback: false,
+    fetchImpl: (async () => {
+      fetched += 1;
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+    }) as unknown as typeof fetch,
+  });
+  // 核心被编进 host bundle：装进 standalone/node_modules 也不参与运行，
+  // 以前这里返回 ok 并提示"重启生效"，用户重启后看到的还是旧版本。
+  assert.equal(result.ok, false);
+  assert.equal(result.failure, "packaged");
+  assert.equal(result.restartRequired, false);
+  assert.equal(fetched, 0);
+  assert.match(result.error ?? "", /应用版本/);
+});
+
 test("installPiCoreVersion：版本号非法直接拒绝", async () => {
   const result = await installPiCoreVersion({
     version: "1.4.0; rm -rf /",
-    target: { dir: tmpdir(), mode: "standalone" },
+    target: { dir: tmpdir(), mode: "repo" },
     allowNpmFallback: false,
   });
   assert.equal(result.ok, false);

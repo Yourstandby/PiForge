@@ -49,6 +49,8 @@ export type PiCoreFailure =
   | "extract"
   | "verify"
   | "timeout"
+  /** 打包版：核心被编进 host bundle，换不了 —— 只能换应用版本。 */
+  | "packaged"
   | "unknown";
 
 export interface PiCoreInstallResult {
@@ -389,6 +391,22 @@ export async function installPiCoreVersion(options: InstallPiCoreOptions): Promi
 
   if (!isValidPiCoreVersion(version)) {
     return { ...base, failure: "version", error: `版本号不合法：${version}` };
+  }
+  /**
+   * 打包版拒绝「只换核心」：
+   *
+   * `scripts/bundle-agent-host.mjs` 用 esbuild `packages: "bundle"` 把 SDK 内联进
+   * `standalone/agent-host/host.mjs`（冷启动 3.4 s → 0.7 s 的前提），运行期根本不读
+   * `standalone/node_modules`。往那里装 1.10.0 也能装成功，重启却还是旧版本 ——
+   * 以前就是这样假装升级成功的。打包版只有换应用版本这一条路。
+   */
+  if (target.mode === "standalone") {
+    return {
+      ...base,
+      restartRequired: false,
+      failure: "packaged",
+      error: "打包版的 pi 核心编进 host bundle，无法单独替换；请升级 PiForge 应用版本",
+    };
   }
   if (!isDirectoryWritable(target.dir)) {
     return {

@@ -113,7 +113,7 @@ export interface PiCoreInstallResult {
   /** 成功时走的通道：tarball（不依赖 npm）/ npm（兜底） */
   via?: "tarball" | "npm";
   /** 失败分类，UI 据此决定给「重试」还是「去下载安装包」 */
-  failure?: "version" | "readonly" | "npm-missing" | "network" | "extract" | "verify" | "timeout" | "unknown";
+  failure?: "version" | "readonly" | "npm-missing" | "network" | "extract" | "verify" | "timeout" | "packaged" | "unknown";
   error?: string;
   log?: string;
   /** 完整安装包下载页（失败时直接给链接） */
