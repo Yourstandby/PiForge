@@ -9,6 +9,8 @@
  * 纯函数、不碰网络，方便单测（UI 只负责渲染返回值）。
  */
 
+import type { VerificationTone } from "@contract/domains/subagents";
+
 export type RailAgentKind = "subagent" | "fleet";
 
 export interface RailAgentInput {
@@ -21,6 +23,8 @@ export interface RailAgentInput {
   startedAt: number;
   durationMs: number;
   verified?: boolean;
+  /** 三态结论：徽章按它决定印「未通过」还是「未核对」。 */
+  verificationTone?: VerificationTone;
   error?: string;
 }
 

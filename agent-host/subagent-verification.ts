@@ -48,13 +48,14 @@ function readOnlyChecked(
   evidence: string[],
   now: number,
 ): SubagentVerification | null {
-  const reads = toolCalls.filter((call) => call.status === "ok" && EVIDENCE_TOOLS.has(call.name));
+  const reads = toolCalls.filter((call) => call.status === "ok" && READ_ONLY_TOOLS.has(call.name));
   if (reads.length === 0) return null;
   const cited = output.split(/\r?\n/).find((line) => !NEGATION_RE.test(line) && FILE_REF_RE.test(line));
   if (!cited) return null;
   pushUnique(evidence, `inspected: ${bounded(cited)}`);
   return {
     verified: true,
+    tone: "passed",
     checkedAt: now,
     reason: `只读核对：${reads.length} 次成功的读取调用，报告指到了具体文件（无测试证据可跑）`,
     evidence,
@@ -79,10 +80,46 @@ export interface SubagentVerificationInput {
   toolCalls: Array<Pick<SubagentToolCallView, "name" | "detail" | "status">>;
 }
 
-const EVIDENCE_TOOLS = new Set(["read", "grep", "find", "ls"]);
+/**
+ * 「读过东西」的工具名。
+ *
+ * 只认 read/grep/find/ls 是错的：本机工具名还包括 search_text / list_files /
+ * repo_stats 这些 MCP 条目，名字对不上时「只读核对」这条兜底永远不触发 ——
+ * 一次真的读过代码的调查也会被判成「报告只有文本自述」。
+ */
+const READ_ONLY_TOOLS = new Set([
+  "read",
+  "read_file",
+  "cat",
+  "head",
+  "tail",
+  "grep",
+  "rg",
+  "find",
+  "ls",
+  "glob",
+  "tree",
+  "search_text",
+  "list_files",
+  "repo_stats",
+  "session_search",
+]);
 
-function hasSuccessfulReadOnlyCall(toolCalls: SubagentVerificationInput["toolCalls"]): boolean {
-  return toolCalls.some((call) => call.status === "ok" && EVIDENCE_TOOLS.has(call.name));
+/** 「跑过东西」的工具名：它们不算只读，但 exit 0 的测试命令就是执行证据。 */
+const EXEC_TOOLS = new Set(["bash", "powershell", "shell", "exec", "run_command"]);
+
+/**
+ * 有没有**执行类**证据：成功的只读调用，或一条成功的测试/构建命令。
+ *
+ * 原来的实现只认只读调用，于是「只有 bash 跑测试、没 read 过文件」的 Agent
+ * 明明贴了通过结果，仍被判成未验证 —— 证据在，判定方看不见。
+ */
+function hasExecutionEvidence(toolCalls: SubagentVerificationInput["toolCalls"]): boolean {
+  return toolCalls.some((call) => {
+    if (call.status !== "ok") return false;
+    if (READ_ONLY_TOOLS.has(call.name)) return true;
+    return EXEC_TOOLS.has(call.name) && TEST_COMMAND_RE.test(call.detail ?? "");
+  });
 }
 
 export function checkSubagentVerification(
@@ -103,7 +140,8 @@ export function checkSubagentVerification(
       pushUnique(evidence, `test reference: ${line}`);
       continue;
     }
-    if (FAILURE_RE.test(line) && !/0 (?:failed|failures?|errors?)/i.test(line)) {
+    /* 「0 failing」是 vitest/mocha 的通过读数，不能算失败证据。 */
+    if (FAILURE_RE.test(line) && !/0 (?:failed|failing|failures?|errors?)/i.test(line)) {
       failure += 1;
       pushUnique(evidence, `failure: ${line}`);
       continue;
@@ -138,6 +176,7 @@ export function checkSubagentVerification(
   if (failure > 0) {
     return {
       verified: false,
+      tone: "failed",
       checkedAt: now,
       reason: `完成报告包含 ${failure} 条测试/构建失败证据`,
       evidence,
@@ -145,9 +184,10 @@ export function checkSubagentVerification(
     };
   }
   if (success > 0) {
-    if (!hasSuccessfulReadOnlyCall(input.toolCalls)) {
+    if (!hasExecutionEvidence(input.toolCalls)) {
       return {
         verified: false,
+        tone: "unproven",
         checkedAt: now,
         reason: "报告只有文本自述，没有实际工具调用证据",
         evidence,
@@ -156,8 +196,9 @@ export function checkSubagentVerification(
     }
     return {
       verified: true,
+      tone: "passed",
       checkedAt: now,
-      reason: `找到 ${success} 条测试/构建通过证据，且有实际只读工具调用`,
+      reason: `找到 ${success} 条测试/构建通过证据，且有实际工具调用`,
       evidence,
       required: true,
     };
@@ -165,6 +206,7 @@ export function checkSubagentVerification(
   if (weak > 0) {
     return {
       verified: false,
+      tone: "unproven",
       checkedAt: now,
       reason: "只引用了测试文件或命令，但没有执行结果（无校验义务，不阻塞）",
       evidence,
@@ -176,6 +218,7 @@ export function checkSubagentVerification(
   if (readOnly) return readOnly;
   return {
     verified: false,
+    tone: "unproven",
     checkedAt: now,
     reason: "未找到测试执行证据",
     evidence: evidence.length > 0 ? evidence : ["no verification evidence in the final report"],
