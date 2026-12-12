@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import type { McpServerStatus, McpServerConfig } from "@/lib/mcp-config";
+import type { McpServerStatus, McpServerConfig } from "@/lib/mcp-config-types";
 import type { McpAuthState, McpScope } from "@contract/domains/mcp";
 import { useI18n } from "./I18nProvider";
 import { apiJson } from "./apiJson";
