@@ -941,18 +941,24 @@ export function GeneralSettingsModal({
           <SectionTitle>{t("settings.core.title")}</SectionTitle>
           <Row
             label={
-              upstream
-                ? t("settings.core.current", { version: upstream.local })
-                : t("settings.core.loading")
+              !upstream
+                ? t("settings.core.loading")
+                : upstream.local === "unknown"
+                  ? t("settings.core.currentUnknown")
+                  : t("settings.core.current", { version: upstream.local })
             }
             hint={
-              upstream?.hasUpdate && upstream.latest
-                ? t("settings.core.updateAvailable", {
-                    version: upstream.latest,
-                  })
-                : upstream?.latest
-                  ? t("settings.core.upToDate", { version: upstream.latest })
-                  : t("settings.core.offline")
+              // 读不到本地版本时别宣称「已同步」：hasUpdate 在 local 未知时恒为 false，
+              // 老逻辑会顺着走到 upToDate 分支，报「上游最新 X（已同步）」。
+              upstream?.local === "unknown"
+                ? t("settings.core.detectFailed")
+                : upstream?.hasUpdate && upstream.latest
+                  ? t("settings.core.updateAvailable", {
+                      version: upstream.latest,
+                    })
+                  : upstream?.latest
+                    ? t("settings.core.upToDate", { version: upstream.latest })
+                    : t("settings.core.offline")
             }
           >
             <span className="text-[11px] text-ink-faint">
