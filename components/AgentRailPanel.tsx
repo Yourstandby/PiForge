@@ -93,6 +93,10 @@ function toRailInput(
   const verified = kind === "fleet"
     ? Boolean((view as HerdrAgentView).verified)
     : (view as SubagentView).verification?.verified;
+  /* 三态原样带到行里：徽章要能分「验了没过」和「本来就没东西可验」。 */
+  const verificationTone = kind === "fleet"
+    ? (view as HerdrAgentView).verification?.tone
+    : (view as SubagentView).verification?.tone;
   return {
     id: `${kind}:${view.id}`,
     kind,
@@ -103,6 +107,7 @@ function toRailInput(
     startedAt: view.startedAt,
     durationMs: view.durationMs,
     ...(verified === undefined ? {} : { verified }),
+    ...(verificationTone ? { verificationTone } : {}),
     ...(view.error ? { error: view.error } : {}),
   };
 }
@@ -136,10 +141,14 @@ const AgentRow = memo(function AgentRow({
       <span className="min-w-0 flex-1 truncate">{agent.name}</span>
       {agent.unverified && (
         <span
-          title={t("rail.unverifiedHint")}
-          className="shrink-0 rounded border border-[#FDE68A] bg-[#FFFBEB] px-1 text-[10px] leading-4 text-[#B45309]"
+          title={agent.verificationTone === "failed" ? t("rail.verifyFailedHint") : t("rail.unverifiedHint")}
+          className={`shrink-0 rounded border px-1 text-[10px] leading-4 ${
+            agent.verificationTone === "failed"
+              ? "border-[#F0D5D2] bg-[#FDF6F5] text-[#B0443C]"
+              : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+          }`}
         >
-          {t("agents.unverified")}
+          {agent.verificationTone === "failed" ? t("agents.verifyFailed") : t("agents.unchecked")}
         </span>
       )}
       <span className="shrink-0 tabular-nums text-[11px] text-[#9CA3AF]">{duration}</span>

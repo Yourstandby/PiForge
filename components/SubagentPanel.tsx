@@ -73,7 +73,11 @@ function SubagentCard({
   const [open, setOpen] = useState(running);
   const duration = running ? Math.max(0, now - agent.startedAt) : agent.durationMs;
   const tools = toolSummary(agent);
-  const unverified = agent.status === "completed" && agent.verification?.verified === false;
+  /* 三态：没验过 ≠ 验了没过。徽章不再一律印「未验证」。 */
+  const verificationTone = agent.verification?.tone ??
+    (agent.verification?.verified ? "passed" : agent.verification?.required ? "failed" : "unproven");
+  const unverified = agent.status === "completed" && verificationTone !== "passed";
+  const verifyFailed = agent.status === "completed" && verificationTone === "failed";
   const verificationTitle = agent.verification
     ? `${agent.verification.reason}${agent.verification.evidence.length > 0 ? `\n${agent.verification.evidence.join("\n")}` : ""}`
     : undefined;
@@ -103,9 +107,13 @@ function SubagentCard({
         {unverified && (
           <span
             title={verificationTitle}
-            className="shrink-0 rounded-full border border-[#F0E0C2] bg-[#FFF9EE] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6B1F]"
+            className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-medium ${
+              verifyFailed
+                ? "border-[#F0D5D2] bg-[#FDF6F5] text-[#B0443C]"
+                : "border-[#F0E0C2] bg-[#FFF9EE] text-[#9A6B1F]"
+            }`}
           >
-            {t("agents.unverified")}
+            {verifyFailed ? t("agents.verifyFailed") : t("agents.unchecked")}
           </span>
         )}
         <span className="shrink-0 tabular-nums text-[10px] text-ink-faint">{formatDuration(duration)}</span>

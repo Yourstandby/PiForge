@@ -268,6 +268,28 @@ export function CollabDrawer({
   const pct = Math.max(0, Math.min(100, Math.round(agent.progress)));
   const doneTasks = tasks.filter((task) => task.done).length;
   const effectiveGate = gate ?? EMPTY_GATE;
+  /**
+   * 三态：没验过 ≠ 验了没过。
+   *
+   * 旧实现只读 agent.verified，于是「本来就没有测试可跑」的席位（只读调研、纯样式
+   * 改动）在抽屉里永远红着，而准入检查那一行早就不把它当阻塞 —— 同一份数据两个
+   * 结论，且那个红色没有任何人能清掉。现在两边都只读同一个 tone。
+   */
+  const verifyTone =
+    agent.verificationTone ??
+    (agent.verified ? "passed" : agent.verificationRequired === true ? "failed" : "unproven");
+  const verifyLabel =
+    verifyTone === "passed"
+      ? t("collab.verify.passed")
+      : verifyTone === "failed"
+        ? t("collab.verify.failed")
+        : t("collab.verify.unproven");
+  const verifyHint =
+    verifyTone === "passed"
+      ? t("collab.verify.passedHint")
+      : verifyTone === "failed"
+        ? t("collab.verify.failedHint")
+        : t("collab.verify.unprovenHint");
   /* 抽屉就是设计稿的"看详细"：把这位 agent 最近一条带 detail 的回答摊开。 */
   const latestDetail = stream.reduce<CollabStreamItem | null>(
     (found, item) => (item.detail ? item : found),
@@ -543,12 +565,15 @@ export function CollabDrawer({
           <ul className="dr-edges">
             <li className="dr-edge">
               <span className="dr-edge-path">{t("collab.verify.title")}</span>
-              <span className="dr-edge-state" data-state={agent.verified ? "active" : "blocked"}>
-                {agent.verified ? t("collab.verify.passed") : t("collab.verify.failed")}
+              <span className="dr-edge-state" data-state={verifyTone}>
+                {verifyLabel}
               </span>
             </li>
           </ul>
-          <p className="dr-lineage">{agent.verified ? t("collab.verify.passedHint") : t("collab.verify.failedHint")}</p>
+          <p className="dr-lineage">{verifyHint}</p>
+          {verifyTone !== "passed" && agent.verificationReason && (
+            <p className="dr-lineage">{agent.verificationReason}</p>
+          )}
         </div>
 
         <div className="dr-section">

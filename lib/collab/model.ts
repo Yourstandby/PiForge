@@ -9,7 +9,15 @@
  */
 import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
-import type { SubagentThoughtView, SubagentView, SubagentToolCallView } from "@contract/domains/subagents";
+import type {
+  SubagentThoughtView,
+  SubagentView,
+  SubagentToolCallView,
+  VerificationTone,
+} from "@contract/domains/subagents";
+/* 必须是运行时的相对导入：@contract/* 只有 tsconfig 里的 paths，
+   node --test 直接跑 .ts 时不认别名，写成别名会让整份协作测试起不来。 */
+import { verificationTone } from "../../contract/domains/subagents.ts";
 import { SESSION_SEAT_NAME } from "./seats.ts";
 import { recoverAssignFromText } from "./assign.ts";
 import { describeEvidence, isDelivery, unverifiedArtifacts, verifyTone } from "./evidence.ts";
@@ -73,6 +81,13 @@ export interface CollabAgent {
   lastActiveAt: number;
   verified: boolean;
   unverified: boolean;
+  /**
+   * 三态结论：passed / failed / unproven（unproven = 没东西可测或没留下证据）。
+   *
+   * 界面只读它决定绿/红/灰 —— 不再各自拿 verified + required 再推一遍：
+   * 推岔一次就是「准入检查说通过、席位抽屉说未通过」，而那个红色没人能清掉。
+   */
+  verificationTone?: VerificationTone;
   /**
    * 这一位是否**本来就有校验义务**：Host 的 checkSubagentVerification 真的看到了
    * 测试/构建/类型检查的**结论**（通过或失败）时为 true。
@@ -823,8 +838,31 @@ function toolProgress(calls: readonly SubagentToolCallView[], terminal: boolean)
  * 「全部子 Agent 通过校验」上，人看着红框却没有任何一步能做。宁少报一条，也不留一条
  * 没人能执行的红。卡片状态与 gate 的 verify 条件走同一个判据，不许两处各算一次。
  */
-function verifyBlocking(verification: { verified?: boolean; required?: boolean } | undefined): boolean {
-  return verification !== undefined && verification.verified !== true && verification.required === true;
+function verifyBlocking(
+  verification: { verified?: boolean; required?: boolean; tone?: VerificationTone } | undefined,
+): boolean {
+  const tone = verificationTone(verification);
+  if (tone === "passed" || tone === undefined) return false;
+  if (tone === "failed") return true;
+  /* unproven 只有「有义务」时才算阻塞证据：自称通过却没留下任何工具证据。 */
+  return verification?.required === true;
+}
+
+/**
+ * 把一组子 Agent 的三态压成父席位的一个：失败优先，其余按「有没有结论」降级。
+ *
+ * 关键在 unproven 不传染：一位只读调研没跑测试，不该让整个 Director 卡片变红。
+ */
+function aggregateTone(children: readonly { verified: boolean; verificationTone?: VerificationTone; verificationRequired?: boolean }[]): VerificationTone | undefined {
+  if (children.length === 0) return undefined;
+  const tones = children.map((child) => child.verificationTone ?? (child.verified ? "passed" : undefined));
+  if (tones.some((tone) => tone === "failed")) return "failed";
+  if (children.some((child) => child.verificationTone === "unproven" && child.verificationRequired === true)) {
+    return "unproven";
+  }
+  if (tones.some((tone) => tone === undefined)) return undefined;
+  if (tones.some((tone) => tone === "unproven")) return "unproven";
+  return "passed";
 }
 
 function subagentStatus(view: SubagentView): CollabStatus {
@@ -1232,7 +1270,8 @@ export function buildView(input: CollabViewInput): CollabView {
     if (view.parentSessionId !== sessionId) continue;
     const archived = SUBAGENT_TERMINAL.has(view.status);
     const done = view.toolCalls.filter((call) => call.status !== "running").length;
-    const verified = Boolean(view.verification?.verified);
+    const tone = verificationTone(view.verification);
+    const verified = tone === "passed";
     // 被人停掉的子 Agent 没有可校验的产出，但它不是「未通过校验」的证据 ——
     // 计入 unverified 会让 gate 永久卡死（没有任何接口能删掉已归档的 Agent）。
     const abandoned = view.status === "cancelled";
@@ -1254,6 +1293,7 @@ export function buildView(input: CollabViewInput): CollabView {
       ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(tone ? { verificationTone: tone } : {}),
       ...(view.verification?.required !== undefined ? { verificationRequired: view.verification.required } : {}),
       ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.resident ? { resident: true } : {}),
@@ -1271,7 +1311,8 @@ export function buildView(input: CollabViewInput): CollabView {
     if (view.parentSessionId !== sessionId) continue;
     const archived = FLEET_TERMINAL.has(view.status);
     const done = view.toolCalls.filter((call) => call.status !== "running").length;
-    const verified = Boolean(view.verified);
+    const tone = verificationTone(view.verification) ?? (view.verified ? "passed" : undefined);
+    const verified = tone === "passed";
     const abandoned = view.status === "stopped";
     children.push({
       id: view.id,
@@ -1292,6 +1333,7 @@ export function buildView(input: CollabViewInput): CollabView {
       ...(view.budget ? { budget: view.budget } : {}),
       verified,
       unverified: archived && !verified && !abandoned,
+      ...(tone ? { verificationTone: tone } : {}),
       ...(view.verification?.required !== undefined ? { verificationRequired: view.verification.required } : {}),
       ...(view.verification?.reason ? { verificationReason: view.verification.reason } : {}),
       ...(view.error ? { error: view.error } : {}),
@@ -1444,8 +1486,12 @@ export function buildView(input: CollabViewInput): CollabView {
       ? (tasks.length === 0 ? 0 : Math.round((tasks.filter((task) => task.done).length / tasks.length) * 100))
       : Math.round((children.filter((child) => child.state === "archived" && child.verified).length / children.length) * 100),
     turns: children.length,
-    verified: children.length > 0 && children.every((child) => child.verified),
-    unverified: children.some((child) => child.unverified),
+    /* 父席位只由**有校验义务**的子 Agent 决定绿红：无义务的紫色不传染。 */
+    verified:
+      children.length > 0 &&
+      children.every((child) => child.verified || child.verificationRequired !== true),
+    ...(aggregateTone(children) ? { verificationTone: aggregateTone(children) } : {}),
+    unverified: children.some((child) => child.unverified && child.verificationRequired === true),
     toolTotal: children.reduce((sum, child) => sum + child.toolTotal, 0) + parentCalls.length,
     toolDone:
       children.reduce((sum, child) => sum + child.toolDone, 0) +
@@ -1645,7 +1691,11 @@ export function buildView(input: CollabViewInput): CollabView {
    */
   const unverified = children.filter(
     /* 只认 Host 显式标的「有校验义务」：缺省（旧记录）与 false 都不进 gate。 */
-    (child) => child.unverified && child.turns > 0 && child.verificationRequired === true,
+    (child) =>
+      child.unverified &&
+      child.turns > 0 &&
+      (child.verificationTone === "failed" ||
+        (child.verificationTone === "unproven" && child.verificationRequired === true)),
   );
   /**
    * 「黑板上有交付物」：artifact 记录 **或** 带了 commit/verify 证据的汇报。

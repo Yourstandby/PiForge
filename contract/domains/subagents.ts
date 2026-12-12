@@ -82,6 +82,38 @@ export interface SubagentVerification {
    * 会让 gate 永久红着，人看着红框却没有任何一步能做。
    */
   required?: boolean;
+  /**
+   * 三态结论：把「没验过」和「验了没过」分开。
+   *
+   * 一个布尔压不住两件事 —— 消费端各自用 required 再推一次，推岔了就会出现
+   * 「准入检查说通过、席位抽屉说未通过」的自相矛盾，而且那个红色没有任何人能清掉。
+   */
+  tone?: VerificationTone;
+}
+
+/**
+ * 校验结论三态。
+ *
+ * - `passed`   有证据且通过（含「只读核对」：确实读过文件并指到了具体行）
+ * - `failed`   有证据且失败（报告或工具里出现过失败结论）
+ * - `unproven` 没有可判定的证据（无校验义务、只引用了测试文件、纯只读产出）
+ */
+export type VerificationTone = "passed" | "failed" | "unproven";
+
+/**
+ * 读三态：老记录没有 `tone` 字段，按 `verified` + `required` 反推。
+ *
+ * 缺省的 required 一律当「无义务」：历史数据里缺这个字段，说明当时没有阻塞任何
+ * 东西，把它当阻塞会让旧会话一打开就全红。
+ */
+export function verificationTone(
+  verification?: { verified?: boolean; required?: boolean; tone?: VerificationTone } | null,
+): VerificationTone | undefined {
+  if (!verification) return undefined;
+  const tone = verification.tone;
+  if (tone === "passed" || tone === "failed" || tone === "unproven") return tone;
+  if (verification.verified === true) return "passed";
+  return verification.required === true ? "failed" : "unproven";
 }
 
 /**

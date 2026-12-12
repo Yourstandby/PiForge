@@ -727,6 +727,10 @@
 .pf-collab .dr-edge-state[data-state="blocked"] { color: #8A4008; background: #FDF1E3; }
 .pf-collab .dr-edge-state[data-state="active"] { color: #1B44A8; background: #EAF0FE; }
 .pf-collab .dr-edge-state[data-state="pending"] { color: #8A4008; background: #FDF1E3; }
+/* 三态：通过是绿、失败是红、没东西可测是灰 —— 灰色不能再画成红的那一档。 */
+.pf-collab .dr-edge-state[data-state="passed"] { color: #2F7A55; background: #F2FBF5; }
+.pf-collab .dr-edge-state[data-state="failed"] { color: #B0443C; background: #FDF6F5; }
+.pf-collab .dr-edge-state[data-state="unproven"] { color: #6B7280; background: #F3F4F6; }
 .pf-collab .dr-foot { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); background: #FCFCFD; flex-wrap: wrap; }
 .pf-collab .btn-primary {
   border: 1px solid var(--accent); background: var(--accent); color: #fff;

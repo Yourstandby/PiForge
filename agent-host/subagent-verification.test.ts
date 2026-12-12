@@ -113,6 +113,43 @@ test("声称跑不了测试 / 测试失败时，不退回只读核对", () => {
   assert.match(failing.reason, /失败证据/);
 });
 
+test("tone：通过证据 + 只跑了 bash 测试命令也算 passed（不再强制 read）", () => {
+  const result = checkSubagentVerification({
+    output: "All tests passed: 24 passing, 0 failing.",
+    toolCalls: [{ name: "bash", detail: "npm test", status: "ok" }],
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.tone, "passed", "证据在，只是没调 read —— 不该再判未验证");
+  assert.equal(result.required, true);
+});
+
+test("tone：自称通过但没有任何工具调用 = unproven，仍算有义务（gate 照旧阻塞）", () => {
+  const result = checkSubagentVerification({
+    output: "vitest run: 12 passed.",
+    toolCalls: [],
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.tone, "unproven");
+  assert.equal(result.required, true);
+});
+
+test("tone：失败证据 = failed（和「没验过」区分开，只有它该画红）", () => {
+  const result = checkSubagentVerification({
+    output: "npm test → 3 tests failed.",
+    toolCalls: [{ name: "bash", detail: "npm test", status: "ok" }],
+  });
+  assert.equal(result.tone, "failed");
+  assert.equal(result.required, true);
+});
+
+test("tone：只读工具名扩充后，search_text / list_files 也算核对过", () => {
+  const result = checkSubagentVerification({
+    output: "结论见 lib/collab/model.ts:1648。",
+    toolCalls: [{ name: "search_text", detail: "verificationRequired", status: "ok" }],
+  });
+  assert.equal(result.tone, "passed", "MCP 搜索工具是这只机器人的主要读法，名字必须认");
+});
+
 test("没有测试迹象的产出：verified 仍为 false，但 required 为 false（gate 不拿它当阻塞）", () => {
   const styling = checkSubagentVerification({
     output: "改了 app/collab-patches.css 的栏宽与字号。",
