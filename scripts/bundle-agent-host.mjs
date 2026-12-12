@@ -23,6 +23,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } f
 import path from "node:path";
 import process from "node:process";
 import { buildDirs } from "./lib/build-dirs.mjs";
+import { bundlePiCore } from "./bundle-pi-core.mjs";
+import { piCoreResolvePlugin } from "./lib/pi-core-entries.mjs";
 
 const projectRoot = process.cwd();
 const dirs = buildDirs(projectRoot);
@@ -83,8 +85,15 @@ const piCoreVersion = (() => {
     return null;
   }
 })();
+/**
+ * SDK 不再内联进 host.mjs：全部 external 成 `./pi-core/<name>.mjs`。
+ * 这样换核心 = 替换 pi-core/ 目录，host.mjs 与冷启动都不受影响。
+ */
+await bundlePiCore({ projectRoot });
+
 const shared = {
   bundle: true,
+  plugins: [piCoreResolvePlugin()],
   platform: "node",
   format: "esm",
   // Electron 43 内置 Node 24；本地 `npm run dev` 用 Node 24，两边都吃得下 node20 语法。
