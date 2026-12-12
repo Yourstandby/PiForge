@@ -820,7 +820,8 @@ ${fenced}`
     // 两个「添加项目」入口（侧栏 +、Workbench 菜单）必须是同一件事：先让它出现在
     // 侧栏项目列表里，再决定要不要另开一个项目窗口。以前这里只开窗、不进列表，
     // 于是从 Workbench 加的项目在侧栏永远看不到。
-    await addSidebarProjectPath(dir);
+    // 不 await：开窗是主操作，列表写入只是附带，Host 慢时不该让窗口迟迟不出来。
+    void addSidebarProjectPath(dir);
 
     const path = buildProjectWindowPath(dir);
     if (api?.openWindow) {

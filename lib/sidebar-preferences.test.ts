@@ -103,7 +103,14 @@ test("adding a directory dedupes by project root and revives a removed project",
 
 test("projects whose directory vanished leave the list but stay recoverable", () => {
   const base = { ...defaultSidebarPreferences, paths: ["D:/Pi", "D:/Gone", "D:/Ok"] };
-  const { preferences, removed } = pruneMissingProjectPaths(base, (path) => path !== "D:/Gone");
+  const absent = (path: string) => path !== "D:/Gone";
+  // 第一次观测到缺失只记账，不动列表：外接盘没挂、网络盘抖一下都不该丢项目。
+  const first = pruneMissingProjectPaths(base, absent);
+  assert.deepEqual(first.missing, ["D:/Gone"]);
+  assert.deepEqual(first.removed, []);
+  assert.equal(first.preferences, base);
+  // 第二次仍然缺失才真正移出。
+  const { preferences, removed } = pruneMissingProjectPaths(base, absent, { previouslyMissing: new Set(first.missing) });
   assert.deepEqual(removed, ["D:/Gone"]);
   assert.deepEqual(preferences.paths, ["D:/Pi", "D:/Ok"]);
   assert.deepEqual(preferences.hiddenProjects, ["d:/gone"]);

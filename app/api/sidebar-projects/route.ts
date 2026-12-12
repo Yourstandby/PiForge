@@ -25,6 +25,18 @@ function directoryExists(target: string): boolean {
 }
 
 /**
+ * 目录存在性检查的进程内状态。
+ *
+ * 两次理由：
+ *   1. statSync 每个 path 一次，网络盘/WSL 上会顶住一次 GET；30 秒内的重复
+ *      GET（多窗口轮着拉）直接复用上次结果。
+ *   2. 一次 stat 失败不能下结论。记下「第一次发现缺失」的 path，下一次检查仍然
+ *      缺失才移出列表——外接盘没挂、网络盘抖一下都不该让项目凭空消失。
+ */
+const PRUNE_INTERVAL_MS = 30_000;
+const pruneState = new Map<string, { checkedAt: number; missing: Set<string> }>();
+
+/**
  * GET  /api/sidebar-projects  → 磁盘上的侧栏偏好（`source: "none"` = 还没落过盘）
  * PUT  /api/sidebar-projects  → 两种写法：
  *        `{ patch, base? }`  字段级补丁 + 本窗口基线（默认入口，见 useSidebarPreferences）
@@ -46,7 +58,16 @@ export async function GET(req: Request) {
         { headers: { "x-request-id": requestId } },
       );
     }
-    const pruned = pruneMissingProjectPaths(stored, directoryExists);
+    const now = Date.now();
+    const state = pruneState.get(agentDir);
+    if (state && now - state.checkedAt < PRUNE_INTERVAL_MS) {
+      return NextResponse.json(
+        { preferences: stored, source: "disk", removedPaths: [] },
+        { headers: { "x-request-id": requestId } },
+      );
+    }
+    const pruned = pruneMissingProjectPaths(stored, directoryExists, { previouslyMissing: state?.missing });
+    pruneState.set(agentDir, { checkedAt: now, missing: new Set(pruned.missing) });
     const preferences = pruned.removed.length > 0 ? writeSidebarPreferences(agentDir, pruned.preferences) : stored;
     return NextResponse.json(
       { preferences, source: "disk", removedPaths: pruned.removed },

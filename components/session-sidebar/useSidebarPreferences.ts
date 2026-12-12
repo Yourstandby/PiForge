@@ -10,7 +10,7 @@ import {
   sameSidebarPreferences,
   type SidebarPreferences,
 } from "../../lib/sidebar-preferences.ts";
-import { notifySidebarPreferencesChanged, onSidebarPreferencesChanged } from "../../lib/sidebar-projects-api.ts";
+import { newSidebarPreferencesOrigin, notifySidebarPreferencesChanged, onSidebarPreferencesChanged } from "../../lib/sidebar-projects-api.ts";
 
 /**
  * 侧栏显示偏好。
@@ -45,9 +45,15 @@ function readCache(): SidebarPreferences {
   }
 }
 
+let cachedSnapshot: string | null = null;
+
 function writeCache(preferences: SidebarPreferences) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+    const value = JSON.stringify(preferences);
+    // 每次 flush/pull 都写一遍同一个 JSON 是白花序列化 + 无意义的 storage 事件。
+    if (value === cachedSnapshot) return;
+    cachedSnapshot = value;
+    localStorage.setItem(STORAGE_KEY, value);
   } catch {
     // Presentation preferences must never block a session action.
   }
@@ -94,6 +100,9 @@ export function useSidebarPreferences() {
   const againRef = useRef(false);
   const retryRef = useRef(0);
   const mountedRef = useRef(true);
+  /** 本窗口的通知来源：收到自己刚发的那条就跳过，省掉一次完全相同的 GET。 */
+  const originRef = useRef<string>("");
+  if (!originRef.current) originRef.current = newSidebarPreferencesOrigin();
 
   const apply = useCallback((next: SidebarPreferences) => {
     currentRef.current = next;
@@ -148,7 +157,7 @@ export function useSidebarPreferences() {
     const merged = pending ? applySidebarPreferencePatch(saved, pending) : saved;
     if (!sameSidebarPreferences(merged, currentRef.current)) apply(merged);
     writeCache(currentRef.current);
-    notifySidebarPreferencesChanged();
+    notifySidebarPreferencesChanged(originRef.current);
     if (againRef.current) {
       againRef.current = false;
       schedule();
@@ -224,7 +233,10 @@ export function useSidebarPreferences() {
 
     // 跨窗口 / 同窗口（Workbench 的「添加项目」走 lib/sidebar-projects-api.ts）
     // 都从这里收到通知，再拉一次服务端。
-    const unsubscribe = onSidebarPreferencesChanged(syncWithOthers);
+    const unsubscribe = onSidebarPreferencesChanged((origin) => {
+      if (origin && origin === originRef.current) return;
+      syncWithOthers();
+    });
 
     return () => {
       mountedRef.current = false;

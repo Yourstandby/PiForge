@@ -210,11 +210,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 /** 按 next 的顺序（本窗口的新增/删除都生效），再补上其它窗口新增而本窗口没动过的项。 */
 function mergeStringList(disk: string[], base: string[], next: string[]): string[] {
   const baseSet = new Set(base);
-  const nextSet = new Set(next);
+  const seen = new Set(next);
   const out = [...next];
   for (const item of disk) {
-    if (nextSet.has(item) || baseSet.has(item)) continue;
-    if (out.includes(item)) continue;
+    if (seen.has(item) || baseSet.has(item)) continue;
+    seen.add(item);
     out.push(item);
   }
   return out;
@@ -334,15 +334,24 @@ export function addProjectPathToPreferences(preferences: SidebarPreferences, cwd
 export function pruneMissingProjectPaths(
   preferences: SidebarPreferences,
   directoryExists: (path: string) => boolean,
-): { preferences: SidebarPreferences; removed: string[] } {
+  options: { previouslyMissing?: ReadonlySet<string> } = {},
+): { preferences: SidebarPreferences; removed: string[]; missing: string[] } {
   const removed: string[] = [];
+  const missing: string[] = [];
   const paths = preferences.paths.filter((path) => {
     if (directoryExists(path)) return true;
+    // 一次 stat 失败不算数：外接盘没挂上、网络盘抖一下、WSL 还没起来，都会让
+    // statSync 报错。只有「连续两次观测到缺失」才移出列表——列表里少一行空项目
+    // 是可恢复的，但用户眼里它就是项目丢了。
+    if (!options.previouslyMissing?.has(path)) {
+      missing.push(path);
+      return true;
+    }
     removed.push(path);
     return false;
   });
-  if (removed.length === 0) return { preferences, removed };
+  if (removed.length === 0) return { preferences, removed, missing };
   const hidden = new Set(preferences.hiddenProjects);
   for (const path of removed) hidden.add(sidebarProjectKey(path));
-  return { preferences: { ...preferences, paths, hiddenProjects: [...hidden] }, removed };
+  return { preferences: { ...preferences, paths, hiddenProjects: [...hidden] }, removed, missing };
 }
