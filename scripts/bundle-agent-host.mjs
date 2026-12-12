@@ -71,6 +71,18 @@ for (const required of [entry, workerEntry]) {
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
+const PI_CORE_PACKAGE_ROOT = path.join(projectRoot, "node_modules", "@earendil-works", "pi-coding-agent");
+/**
+ * bundle 里内联进去的那份 SDK 的版本：构建时从 node_modules 读，
+ * 和 esbuild 实际打进 bundle 的代码同源。
+ */
+const piCoreVersion = (() => {
+  try {
+    return JSON.parse(readFileSync(path.join(PI_CORE_PACKAGE_ROOT, "package.json"), "utf8")).version ?? null;
+  } catch {
+    return null;
+  }
+})();
 const shared = {
   bundle: true,
   platform: "node",
@@ -93,7 +105,15 @@ const shared = {
    * extension_ui_request 超时抓出来；Windows/Linux 的 dist 没跑这条冒烟所以一直绿）。
    * 定义了之后走 SDK 预设的 embedded 路径：jiti/static + virtualModules。
    */
-  define: { PI_BUNDLED_NODE: "true" },
+  define: {
+    PI_BUNDLED_NODE: "true",
+    /**
+     * 核心版本号必须打包时写死：SDK 的 `dist/config.js` 靠 `import.meta.url` 往上找自己的
+     * package.json 才拿到 `VERSION`，bundle 里没有这个文件，于是恒为占位的 "0.0.0"，
+     * 设置页就会显示「当前 0.0.0 · 有更新」。`lib/upstream-version.ts` 优先读这个常量。
+     */
+    ...(piCoreVersion ? { "process.env.PIFORGE_PI_CORE_VERSION": JSON.stringify(piCoreVersion) } : {}),
+  },
   /**
    * ESM 输出里 esbuild 的 `__require` 需要外层有 `require` 才能工作，
    * 否则 CJS 依赖（cross-spawn → require("child_process")）会直接抛

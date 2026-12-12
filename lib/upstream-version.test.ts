@@ -20,6 +20,19 @@ test("readLocalPiVersion returns installed SDK version", async () => {
   assert.match(version, /^\d+\.\d+\.\d+/);
 });
 
+test("readLocalPiVersion prefers the build-injected version", async () => {
+  // 打包版没磁盘 package.json、SDK 的 VERSION 也退化成 "0.0.0" 时，只能靠
+  // esbuild define 注入的这个常量；"0.0.0" 这种占位值必须被拒。
+  process.env.PIFORGE_PI_CORE_VERSION = "9.9.9";
+  try {
+    assert.equal(await readLocalPiVersion(), "9.9.9");
+    process.env.PIFORGE_PI_CORE_VERSION = "0.0.0";
+    assert.notEqual(await readLocalPiVersion(), "0.0.0");
+  } finally {
+    delete process.env.PIFORGE_PI_CORE_VERSION;
+  }
+});
+
 test("readLocalPiVersion survives a packaged layout without the package on disk", async () => {
   // 打包版把 SDK 内联进 agent-host bundle，磁盘上没有 pi-coding-agent/package.json；
   // 这时必须靠 SDK 自报的 VERSION，否则设置页一直显示 unknown。

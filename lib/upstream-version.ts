@@ -58,6 +58,28 @@ export function readInstalledPiVersionFromDisk(projectRoot = process.cwd()): str
   }
 }
 
+/** 语义化版本判定：SDK 找不到自己的 package.json 时会返回占位 "0.0.0"，那不算数。 */
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+function normalizeVersion(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "0.0.0" || !SEMVER_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * 构建期注入的核心版本。
+ *
+ * 打包后 SDK 的 `VERSION` 是 `pkg.version || "0.0.0"`，而它靠 `import.meta.url`
+ * 往上找自己的 package.json —— bundle 里没有，于是恒为 "0.0.0"（界面会显示
+ * 「当前 0.0.0 · 有更新」）。真正的版本号只能由 `scripts/bundle-agent-host.mjs`
+ * 在打包时 define 进来：`process.env.PIFORGE_PI_CORE_VERSION` 会被替换成字面量。
+ * 未注入的来源（dev / node --test）读到真实环境变量（一般为空），自动走后面的兜底。
+ */
+function readBuildInjectedVersion(): string | null {
+  return normalizeVersion(process.env.PIFORGE_PI_CORE_VERSION);
+}
 /**
  * SDK 自己带的 `VERSION`（`pi-coding-agent/dist/config.ts` 导出）。
  *
@@ -71,8 +93,7 @@ async function readSdkBundledVersion(): Promise<string | null> {
     // 说明符必须是字面量：esbuild 只内联静态可解析的 import，
     // 用变量会被当成运行时 require，打包版里必然抛 MODULE_NOT_FOUND。
     const sdk = (await import("@earendil-works/pi-coding-agent")) as { VERSION?: unknown };
-    const version = sdk.VERSION;
-    return typeof version === "string" && version.trim() ? version.trim() : null;
+    return normalizeVersion(sdk.VERSION);
   } catch {
     return null;
   }
@@ -86,7 +107,12 @@ async function readSdkBundledVersion(): Promise<string | null> {
  * 这时报磁盘版本会让界面提前宣称新版本在跑。
  */
 export async function readLocalPiVersion(projectRoot = process.cwd()): Promise<string> {
-  return (await readSdkBundledVersion()) ?? readInstalledPiVersionFromDisk(projectRoot) ?? "unknown";
+  return (
+    readBuildInjectedVersion() ??
+    (await readSdkBundledVersion()) ??
+    normalizeVersion(readInstalledPiVersionFromDisk(projectRoot)) ??
+    "unknown"
+  );
 }
 
 /** 版本列表缓存：与 latest 检查分开，选版本面板才需要全量列表。 */
