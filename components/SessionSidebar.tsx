@@ -6,7 +6,7 @@ import { SidebarHeader } from "./session-sidebar/SidebarHeader";
 import { SessionTreeItem } from "./session-sidebar/SessionTree";
 import { ProjectGroup } from "./session-sidebar/ProjectGroup";
 import { SidebarIcon } from "./session-sidebar/SidebarIcon";
-import { applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, projectRootOf, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
+import { addProjectPathToPreferences, applyProjectSettings, groupProjects, partitionProjects, projectExpanded, projectKey, projectName, projectRootOf, recentProjectKeys, searchProjects, sortProjects, type SidebarProject } from "./session-sidebar/projects";
 import { formatDateBucketLabel, groupSessionNodesByDate, type SessionDateGroup } from "./session-sidebar/date-groups";
 import { dateGroupContainsSession, dateGroupOpen, dateGroupOpenByDefault, dateGroupStateKey } from "./session-sidebar/session-preview";
 import { SortableProjects } from "./session-sidebar/SortableProjects";
@@ -156,7 +156,25 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     groupProjects(allSessions, [...preferences.paths, ...(selectedCwd ? [selectedCwd] : [])]),
     preferences.projectNames, preferences.hiddenProjects,
   ), [allSessions, preferences.paths, selectedCwd, preferences.projectNames, preferences.hiddenProjects]);
-  const sortedProjects = useMemo(() => sortProjects(projects, preferences.sortMode, preferences.projectOrder, locale), [projects, preferences.sortMode, preferences.projectOrder, locale]);
+  /**
+   * 刚添加的项目临时置顶。
+   *
+   * 三种排序模式下它本来就都排在后面（manual 缺 projectOrder、recent 的 modified
+   * 是空串、name 按字母），列表一长就"加完看不到"，只能靠滚动兜底。这里只调
+   * 本次会话的显示顺序，不改偏好、不改排序模式；用户切到别的项目就复位。
+   */
+  const [justAddedKey, setJustAddedKey] = useState<string | null>(null);
+  const sortedProjects = useMemo(() => {
+    const sorted = sortProjects(projects, preferences.sortMode, preferences.projectOrder, locale);
+    if (!justAddedKey) return sorted;
+    const index = sorted.findIndex((project) => project.key === justAddedKey);
+    if (index <= 0) return sorted;
+    return [sorted[index], ...sorted.slice(0, index), ...sorted.slice(index + 1)];
+  }, [projects, preferences.sortMode, preferences.projectOrder, locale, justAddedKey]);
+  useEffect(() => {
+    if (!justAddedKey) return;
+    if (selectedCwd && projectKey(projectRootOf(selectedCwd)) !== justAddedKey) setJustAddedKey(null);
+  }, [justAddedKey, selectedCwd]);
   const visibleProjects = useMemo(() => searchProjects(sortedProjects, searchQuery), [sortedProjects, searchQuery]);
   const searching = !!searchQuery.trim();
   const activeProjectKey = selectedCwd ? projectKey(projectRootOf(selectedCwd)) : null;
@@ -220,22 +238,33 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     });
   }, [setPreferences]);
 
+  /**
+   * 只把某个项目展开，不动其它项目的手动展开状态。
+   *
+   * 手风琴（setExpanded）是给用户点项目行用的：它会把其余项目显式写成 false。
+   * 加项目 / 新建会话是「顺带看一眼新目标」，不该顺手把用户展开的项目全收起来。
+   */
+  const revealProject = useCallback((key: string) => {
+    setPreferences((previous) => (previous.expanded[key] === true
+      ? previous
+      : { ...previous, expanded: { ...previous.expanded, [key]: true } }));
+  }, [setPreferences]);
+
   const addProject = useCallback((cwd: string) => {
     // 偏好里的 key 一律是「项目根」：分组用 projectRootOf，隐藏 / 展开 / 排序也必须
     // 用同一把尺子，否则移除一个 UUID 目录后再看它所属的项目就是另一个 key。
-    const key = projectKey(projectRootOf(cwd));
+    const root = projectRootOf(cwd);
+    const key = projectKey(root);
     pendingProjectRef.current = key;
     // 搜索框里还留着上一轮的关键词时，新加的项目会被过滤掉——「加完看不到」的
     // 一条纯前端路径。和 newSession 一样，加项目就先清空搜索。
     setSearchQuery("");
-    setPreferences((previous) => ({
-      ...previous,
-      paths: previous.paths.some((path) => projectKey(projectRootOf(path)) === key) ? previous.paths : [...previous.paths, cwd],
-      // 重新添加同一个目录 = 撤销「从侧栏移除」。
-      hiddenProjects: previous.hiddenProjects.filter((hidden) => hidden !== key),
-    }));
-    setExpanded(key, true);
-  }, [setExpanded, setPreferences]);
+    setJustAddedKey(key);
+    setPreferences((previous) => addProjectPathToPreferences(previous, root));
+    revealProject(key);
+    // 加完就切到它：否则「新建会话」还是落在上一个项目里，用户得再点一次项目行。
+    onCwdChange?.(root);
+  }, [onCwdChange, revealProject, setPreferences]);
 
   /** 项目改名只写显示层偏好；改成文件夹原名（或清空）就删掉这条覆盖。 */
   const renameProject = useCallback((project: SidebarProject, name: string) => {
@@ -252,6 +281,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const removeProject = useCallback((project: SidebarProject) => {
     setPreferences((previous) => ({
       ...previous,
+      // 同一项目根的目录一并从列表里摘掉：只记 hiddenProjects 的话 paths 会一直
+      // 累积，移除过的目录换个写法再加回来仍是同一个 key，行为读起来会自相矛盾。
+      paths: previous.paths.filter((path) => projectKey(projectRootOf(path)) !== project.key),
       hiddenProjects: previous.hiddenProjects.includes(project.key) ? previous.hiddenProjects : [...previous.hiddenProjects, project.key],
       projectOrder: previous.projectOrder.filter((key) => key !== project.key),
     }));
@@ -295,9 +327,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
   const newSession = useCallback((cwd: string) => {
     setSearchQuery("");
-    setExpanded(projectKey(projectRootOf(cwd)), true);
+    revealProject(projectKey(projectRootOf(cwd)));
     onNewSession?.("", cwd);
-  }, [onNewSession, setExpanded]);
+  }, [onNewSession, revealProject]);
 
   // Reveal a restored URL or fork once; refresh must respect manual collapse.
   const revealedSessionRef = useRef<string | null>(null);

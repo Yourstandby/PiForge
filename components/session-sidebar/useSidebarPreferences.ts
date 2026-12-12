@@ -10,6 +10,7 @@ import {
   sameSidebarPreferences,
   type SidebarPreferences,
 } from "../../lib/sidebar-preferences.ts";
+import { notifySidebarPreferencesChanged, onSidebarPreferencesChanged } from "../../lib/sidebar-projects-api.ts";
 
 /**
  * 侧栏显示偏好。
@@ -26,7 +27,6 @@ import {
  * 改动拆成新增/删除再合到磁盘最新值上：两个窗口同时各加一个项目都不会丢。
  */
 const STORAGE_KEY = "pi-sidebar-projects-v1";
-const CHANNEL_NAME = "pi-sidebar-preferences";
 /** 展开一次会连写若干次、拖拽排序每帧一次：落盘必须去抖。 */
 const WRITE_DEBOUNCE_MS = 120;
 /** 别的窗口刚写过：合并多个通知，只拉一次。 */
@@ -90,7 +90,6 @@ export function useSidebarPreferences() {
   const syncedRef = useRef(defaultSidebarPreferences);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pullTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const channelRef = useRef<BroadcastChannel | null>(null);
   const inFlightRef = useRef(false);
   const againRef = useRef(false);
   const retryRef = useRef(0);
@@ -149,7 +148,7 @@ export function useSidebarPreferences() {
     const merged = pending ? applySidebarPreferencePatch(saved, pending) : saved;
     if (!sameSidebarPreferences(merged, currentRef.current)) apply(merged);
     writeCache(currentRef.current);
-    channelRef.current?.postMessage({ type: "changed" });
+    notifySidebarPreferencesChanged();
     if (againRef.current) {
       againRef.current = false;
       schedule();
@@ -223,24 +222,13 @@ export function useSidebarPreferences() {
       }, PULL_DEBOUNCE_MS);
     };
 
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel(CHANNEL_NAME);
-      channel.onmessage = syncWithOthers;
-      channelRef.current = channel;
-    }
-    const onStorage = (event: StorageEvent) => {
-      // key === null 表示别的窗口执行了 localStorage.clear()。
-      if (event.key !== null && event.key !== STORAGE_KEY) return;
-      syncWithOthers();
-    };
-    window.addEventListener("storage", onStorage);
+    // 跨窗口 / 同窗口（Workbench 的「添加项目」走 lib/sidebar-projects-api.ts）
+    // 都从这里收到通知，再拉一次服务端。
+    const unsubscribe = onSidebarPreferencesChanged(syncWithOthers);
 
     return () => {
       mountedRef.current = false;
-      window.removeEventListener("storage", onStorage);
-      channel?.close();
-      channelRef.current = null;
+      unsubscribe();
       if (timerRef.current) clearTimeout(timerRef.current);
       if (pullTimerRef.current) clearTimeout(pullTimerRef.current);
       timerRef.current = null;

@@ -13,6 +13,8 @@
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import { writeFileAtomic } from "./atomic-write.ts";
+import { normalizeProjectPath } from "./project-color.ts";
+import { projectRootOf } from "./project-root.ts";
 
 export type ProjectSortMode = "name" | "recent" | "manual";
 
@@ -292,4 +294,55 @@ export function writeSidebarPreferences(agentDir: string, preferences: SidebarPr
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomic(path, `${JSON.stringify(sanitized, null, 2)}\n`);
   return sanitized;
+}
+
+/** 项目的显示/隐藏键：与侧栏分组同一把尺子（项目根 + 平台归一化）。 */
+export function sidebarProjectKey(cwd: string): string {
+  return normalizeProjectPath(projectRootOf(cwd));
+}
+
+/**
+ * 把 cwd 加进项目列表。
+ *
+ * 按项目根去重（同一目录的另一种写法不算两个项目），并撤销「从侧栏移除」：
+ * 重新添加一个被藏起来的目录，用户预期就是它回来。没有任何变化时返回原对象，
+ * 上游 memo 不会白跑。
+ */
+export function addProjectPathToPreferences(preferences: SidebarPreferences, cwd: string): SidebarPreferences {
+  const raw = (cwd ?? "").trim();
+  if (!raw) return preferences;
+  const key = sidebarProjectKey(raw);
+  const alreadyListed = preferences.paths.some((path) => sidebarProjectKey(path) === key);
+  const hiddenProjects = preferences.hiddenProjects.filter((hidden) => hidden !== key);
+  const unhidden = hiddenProjects.length !== preferences.hiddenProjects.length;
+  if (alreadyListed && !unhidden) return preferences;
+  return {
+    ...preferences,
+    paths: alreadyListed ? preferences.paths : [...preferences.paths, raw],
+    hiddenProjects,
+  };
+}
+
+/**
+ * 目录已经不在的项目从列表里摘掉，并记进 hiddenProjects。
+ *
+ * 只动显示层：不删会话、不归档、不碰磁盘。目录哪天回来了，重新添加同一目录即可，
+ * 那时 addProjectPathToPreferences 会把这条隐藏记录清掉。
+ *
+ * 判定函数是注入的：渲染进程没有 fs，这里也就能被单测覆盖。
+ */
+export function pruneMissingProjectPaths(
+  preferences: SidebarPreferences,
+  directoryExists: (path: string) => boolean,
+): { preferences: SidebarPreferences; removed: string[] } {
+  const removed: string[] = [];
+  const paths = preferences.paths.filter((path) => {
+    if (directoryExists(path)) return true;
+    removed.push(path);
+    return false;
+  });
+  if (removed.length === 0) return { preferences, removed };
+  const hidden = new Set(preferences.hiddenProjects);
+  for (const path of removed) hidden.add(sidebarProjectKey(path));
+  return { preferences: { ...preferences, paths, hiddenProjects: [...hidden] }, removed };
 }

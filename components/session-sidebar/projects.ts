@@ -106,7 +106,13 @@ export function searchProjects(projects: SidebarProject[], query: string): Sideb
  * 落盘就可能写进一份前端读不回来的数据。这里只做再导出，别在这里另立一份。
  */
 export type { ProjectSortMode, SidebarPreferences } from "../../lib/sidebar-preferences.ts";
-export { defaultSidebarPreferences, parseSidebarPreferences } from "../../lib/sidebar-preferences.ts";
+export {
+  addProjectPathToPreferences,
+  defaultSidebarPreferences,
+  parseSidebarPreferences,
+  pruneMissingProjectPaths,
+  sidebarProjectKey,
+} from "../../lib/sidebar-preferences.ts";
 
 /** 自动展开的最近项目数量。 */
 export const AUTO_EXPAND_RECENT = 3;
