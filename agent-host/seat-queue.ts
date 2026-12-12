@@ -32,6 +32,14 @@ export interface SeatQueue {
   running(): boolean;
   /** 等队列排空；测试与收尾用。 */
   drain(): Promise<void>;
+  /**
+   * 丢掉还没开跑、且匹配的那几单；返回丢掉的条数。
+   *
+   * 人点「停止」时用：子 Agent 一收尾，pump 会立刻取下一份活 —— 不清队列，
+   * 「刚打断，又起一份一模一样的活」就永远解释不清。正在跑的那一单不归这里管，
+   * 它得靠真 abort 停。
+   */
+  drop(predicate: (job: SeatJob) => boolean): number;
   /** 关掉：之后入队返回 closed（协作 lane 结束时调用）。 */
   close(): void;
 }
@@ -99,6 +107,19 @@ export function createSeatQueue(options: SeatQueueOptions): SeatQueue {
     },
     pending: () => jobs.length,
     running: () => busy,
+    drop(predicate) {
+      let dropped = 0;
+      for (let index = jobs.length - 1; index >= 0; index -= 1) {
+        const job = jobs[index]!;
+        if (!predicate(job)) continue;
+        jobs.splice(index, 1);
+        /* seen 也要清：同一句话之后再派一次，不该被判成 duplicate 悄悄丢掉。 */
+        seen.delete(keyOf(job));
+        dropped += 1;
+      }
+      if (jobs.length === 0) settle();
+      return dropped;
+    },
     drain() {
       if (!busy && jobs.length === 0) return Promise.resolve();
       return new Promise<void>((resolve) => {

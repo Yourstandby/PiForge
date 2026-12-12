@@ -23,6 +23,27 @@ test("串行：同一 checkout 上永远只有一个 writer 在动", async () =>
   assert.equal(queue.running(), false);
 });
 
+test("drop：只撤还在排队的那几单，撤掉的话之后能再入队", async () => {
+  const trace: string[] = [];
+  const queue = createSeatQueue({
+    run: async (item) => {
+      trace.push(item.task);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    },
+  });
+  queue.enqueue(job("keep", { seat: "coder" }));
+  queue.enqueue(job("drop-me", { seat: "ui" }));
+  /* 第一个已经在跑（被 pump 取走，不在 jobs 里），所以这里只剩那一单可撤。 */
+  assert.equal(queue.drop((item) => item.seat === "ui"), 1);
+  assert.equal(queue.pending(), 0);
+  await queue.drain();
+  assert.deepEqual(trace, ["keep"]);
+  /* seen 也要清：撤掉的那句话是「不再做」，不是「做过了」。 */
+  assert.equal(queue.enqueue(job("drop-me", { seat: "ui" })), "accepted");
+  await queue.drain();
+  assert.deepEqual(trace, ["keep", "drop-me"]);
+});
+
 test("同一句话重复入队只跑一次", async () => {
   let runs = 0;
   const queue = createSeatQueue({ run: async () => { runs += 1; } });

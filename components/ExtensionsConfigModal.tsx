@@ -8,7 +8,7 @@ import type {
   ExtensionInfo,
   SkillInfo,
   ExtensionDiagnostic,
-} from "@/lib/extensions-config";
+} from "@/lib/extensions-config-types";
 import { useI18n } from "./I18nProvider";
 import { apiJson } from "./apiJson";
 import { getExtensionRenderKey } from "@/lib/extension-render-key";

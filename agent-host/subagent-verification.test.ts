@@ -56,6 +56,7 @@ test("does not count negated or merely referenced tests as verification", () => 
     toolCalls: [{ name: "read", detail: "src/auth.test.ts", status: "ok" }],
   });
   assert.equal(referenceOnly.verified, false);
+  assert.equal(referenceOnly.required, false, "只引用测试文件不是「该验没验」，不该阻塞 gate");
   assert.match(referenceOnly.reason, /没有执行结果/);
   assert.ok(referenceOnly.evidence.some((line) => line.includes("auth.test.ts")));
 });
@@ -66,6 +67,7 @@ test("shell commands alone are weak evidence", () => {
     toolCalls: [{ name: "bash", detail: "npm test", status: "ok" }],
   });
   assert.equal(result.verified, false);
+  assert.equal(result.required, false, "跑了命令却没贴结果 = 没验过，不是验了没过");
   assert.ok(result.evidence.some((line) => line.startsWith("command: npm test")));
 });
 

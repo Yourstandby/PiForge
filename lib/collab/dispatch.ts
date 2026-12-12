@@ -323,6 +323,36 @@ export async function abortSession(sessionId: string): Promise<boolean> {
   }
 }
 
+/**
+ * 停掉一位协作 Agent：按它的**席位**分流到它自己的停止通道。
+ *
+ * 这里曾经统一走 abortSession(agentId) —— 而 /api/agent/:id 认的是 pi 会话 id，
+ * 子 Agent 的 id 打进去只会拿到 404：面板写一行「打断失败：这个会话没在跑」，
+ * agent 照旧在跑；它收工后主 Agent 还会被自动唤醒，再派一份一模一样的活。
+ *
+ * 映射与抽屉里的停止按钮一致：fleet / herdr 走 /api/fleet（同一 herdr.stop），
+ * 一次性与常驻子 Agent 走 /api/subagents；Director 才是真的会话，走 abort。
+ */
+export async function stopCollabAgent(
+  agent: { id: string; seat?: string },
+  sessionId: string,
+): Promise<boolean> {
+  if (agent.seat === "parent") return abortSession(sessionId);
+  const path = agent.seat === "fleet" ? "/api/fleet" : "/api/subagents";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "stop", id: agent.id }),
+    });
+    const body = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!response.ok || body.error) return false;
+    return body.ok !== false;
+  } catch {
+    return false;
+  }
+}
+
 async function postCommand(
   sessionId: string,
   command: Record<string, unknown>,

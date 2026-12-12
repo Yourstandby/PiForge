@@ -3,32 +3,9 @@ import { dirname, join, isAbsolute, relative, resolve } from "path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { DefaultResourceLoader, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
-export type ExtensionScope = "global" | "project" | "user" | "system";
+import type { ExtensionDiagnostic, ExtensionInfo, ExtensionScope, SkillInfo } from "./extensions-config-types.ts";
 
-export interface ExtensionInfo {
-  id: string;
-  name: string;
-  path: string;
-  source: string;
-  scope: ExtensionScope;
-  enabled: boolean;
-  tools?: string[];
-}
-
-export interface SkillInfo {
-  name: string;
-  description: string;
-  filePath: string;
-  scope: ExtensionScope;
-  disableModelInvocation?: boolean;
-}
-
-export interface ExtensionDiagnostic {
-  type: string;
-  message: string;
-  path?: string;
-  scope?: ExtensionScope;
-}
+export type { ExtensionDiagnostic, ExtensionInfo, ExtensionScope, SkillInfo } from "./extensions-config-types.ts";
 
 export interface ExtensionsListResult {
   extensions: ExtensionInfo[];

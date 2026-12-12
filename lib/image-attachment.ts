@@ -85,8 +85,6 @@ const THUMB_QUALITY = 0.75;
  * 代价：老浏览器对 WebP 支持差；Electron 与主流浏览器都没问题。
  */
 export const DISK_IMAGE_MIME = "image/webp";
-/** 同源字面量：给 WORKER_OPTIONS 用（它在常量区之前声明也读不到 DISK_IMAGE_MIME 的初始化顺序问题）。 */
-const DISK_IMAGE_MIME_LITERAL = "image/webp";
 
 /** worker 侧需要与主线程完全一致的口径，漏一个就会出现「贴图和发送不等价」。 */
 const WORKER_OPTIONS: ImageWorkerOptions = {
@@ -96,7 +94,7 @@ const WORKER_OPTIONS: ImageWorkerOptions = {
   thumbEdge: THUMB_EDGE,
   thumbQuality: THUMB_QUALITY,
   jpegQuality: JPEG_QUALITY,
-  diskMime: DISK_IMAGE_MIME_LITERAL,
+  diskMime: DISK_IMAGE_MIME,
 };
 
 /** 这些格式重编码会丢东西（GIF 动画、SVG 矢量），一律原样发送。 */

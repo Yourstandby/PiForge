@@ -55,6 +55,33 @@ test("长段即便冒号收尾也不升标签：那是正文，不是过渡句",
   assert.equal(emphasizeProse(text), text);
 });
 
+test("URL 包成尖括号 autolink：粗体不被吞，中文句号也不进链接", () => {
+  /* GFM 的 literal autolink 只认空白/尖括号收尾，`**url**。` 会把 ** 和整句中文吃进 href。 */
+  assert.equal(
+    emphasizeProse("地址是 **http://127.0.0.1:8000**。我已在浏览器里打开。"),
+    "地址是 **<http://127.0.0.1:8000>**。我已在浏览器里打开。",
+  );
+  assert.equal(
+    emphasizeProse("见 http://127.0.0.1:8000，然后继续。"),
+    "见 <http://127.0.0.1:8000>，然后继续。",
+  );
+  /* 英文句末标点也不该进 href。 */
+  assert.equal(emphasizeProse("see http://x.dev."), "see <http://x.dev>.");
+});
+
+test("URL 规范化不动围栏 / 行内代码 / 已有链接，且幂等", () => {
+  const fenced = "\`\`\`\nnpm run dev -- --url http://127.0.0.1:8000\n\`\`\`";
+  assert.equal(emphasizeProse(fenced), fenced);
+  const inline = "命令是 `curl http://127.0.0.1:8000`";
+  assert.equal(emphasizeProse(inline), inline);
+  const mdLink = "[控制台](http://127.0.0.1:8000)";
+  assert.equal(emphasizeProse(mdLink), mdLink);
+  /* URL 里的路径不能被 chip 成反引号，否则链接被劈成两半。 */
+  const withPath = emphasizeProse("见 http://127.0.0.1:8000/docs/readme.md 末尾。");
+  assert.equal(withPath, "见 <http://127.0.0.1:8000/docs/readme.md> 末尾。");
+  assert.equal(emphasizeProse(withPath), withPath);
+});
+
 test("幂等：跑两遍结果相同（结构化内容被拦住）", () => {
   const text = "结论一句。\n\n下一步：把状态接上去 lib/collab/x.ts\n\n- 已做 1\n- 已做 2";
   const once = emphasizeProse(text);

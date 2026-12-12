@@ -15,11 +15,15 @@
 import { spawn } from "child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "fs";
 import path from "path";
@@ -49,6 +53,8 @@ export type PiCoreFailure =
   | "extract"
   | "verify"
   | "timeout"
+  /** 打包版：核心被编进 host bundle，换不了 —— 只能换应用版本。 */
+  | "packaged"
   | "unknown";
 
 export interface PiCoreInstallResult {
@@ -57,13 +63,15 @@ export interface PiCoreInstallResult {
   installed: string | null;
   restartRequired: boolean;
   /** 装成功用的通道 */
-  via?: "tarball" | "npm";
+  via?: "tarball" | "npm" | "asset";
   failure?: PiCoreFailure;
   error?: string;
   /** npm 输出尾部，失败时给用户看 */
   log?: string;
   /** 完整安装包下载页（失败时 UI 直接给链接） */
   releaseUrl: string;
+  /** 资产包内容摘要：同 core 版本重打包时用它区分新旧包 */
+  buildId?: string;
 }
 
 const LOG_TAIL_LIMIT = 4000;
@@ -390,6 +398,22 @@ export async function installPiCoreVersion(options: InstallPiCoreOptions): Promi
   if (!isValidPiCoreVersion(version)) {
     return { ...base, failure: "version", error: `版本号不合法：${version}` };
   }
+  /**
+   * 打包版拒绝「只换核心」：
+   *
+   * `scripts/bundle-agent-host.mjs` 用 esbuild `packages: "bundle"` 把 SDK 内联进
+   * `standalone/agent-host/host.mjs`（冷启动 3.4 s → 0.7 s 的前提），运行期根本不读
+   * `standalone/node_modules`。往那里装 1.10.0 也能装成功，重启却还是旧版本 ——
+   * 以前就是这样假装升级成功的。打包版只有换应用版本这一条路。
+   */
+  if (target.mode === "standalone") {
+    return {
+      ...base,
+      restartRequired: false,
+      failure: "packaged",
+      error: "打包版的 pi 核心编进 host bundle，无法单独替换；请升级 PiForge 应用版本",
+    };
+  }
   if (!isDirectoryWritable(target.dir)) {
     return {
       ...base,
@@ -471,3 +495,241 @@ export function isPiCoreInstalled(dir: string): boolean {
     return false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// 打包版：可热替换的核心目录（pi-core/）
+// ---------------------------------------------------------------------------
+
+/**
+ * host ↔ core 的调用面版本，必须与 `scripts/lib/pi-core-entries.mjs` 的
+ * `PI_CORE_HOST_API` 一致（`scripts/pi-core-bundle.test.mjs` 会断言两处没漂移）。
+ * 不匹配的核心资产一律拒装：新核心配旧 host 会在运行期静默出错。
+ */
+export const PI_CORE_HOST_API = 1;
+
+export interface PiCoreAssetTargets {
+  /** `<resources>/standalone`（含 `agent-host/pi-core`）。 */
+  standaloneDir: string;
+  /** `app.getPath("userData")`：下载解包与回退都放这里。 */
+  userDataDir: string;
+}
+
+export interface PiCoreAssetMeta {
+  core: string;
+  hostApi: number;
+  /** PiForge 侧构建摘要：同 core 版本可能对应不同内容（打包补丁随 PiForge 迭代）。 */
+  buildId?: string;
+  builtAt?: string;
+}
+
+const PI_CORE_ASSET_NAME = "pi-core";
+
+export function piCoreDirOf(targets: PiCoreAssetTargets): string {
+  return path.join(targets.standaloneDir, "agent-host", PI_CORE_ASSET_NAME);
+}
+
+export function piCoreBuiltinBackupOf(targets: PiCoreAssetTargets): string {
+  return path.join(targets.standaloneDir, "agent-host", `${PI_CORE_ASSET_NAME}.builtin`);
+}
+
+export function piCoreVersionsRoot(targets: PiCoreAssetTargets): string {
+  return path.join(targets.userDataDir, "pi-core");
+}
+
+/** 下载地址：默认走 GitHub Release（tag `pi-core-v<core>`），可用 env 覆盖基址（自建/CDN）。 */
+export function piCoreAssetUrls(version: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const base = (env.PIFORGE_PI_CORE_URL_BASE ?? "").trim();
+  if (base) {
+    return [`${base.replace(/\/+$/u, "")}/pi-core-${version}.tgz`];
+  }
+  return [
+    `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`,
+  ];
+}
+
+export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as Partial<PiCoreAssetMeta>;
+    if (typeof raw.core !== "string" || typeof raw.hostApi !== "number") return null;
+    return {
+      core: raw.core,
+      hostApi: raw.hostApi,
+      buildId: typeof raw.buildId === "string" ? raw.buildId : undefined,
+      builtAt: raw.builtAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isLink(target: string): boolean {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** 删掉链接本身（不能 rmSync：Windows junction 会被跟着遍历，删到目标内容）。 */
+function removeLink(target: string): void {
+  if (isLink(target)) unlinkSync(target);
+}
+
+/**
+ * 解包核心资产到 staging 目录并校验 meta。
+ *
+ * 只接受 `pi-core/` 前缀与相对路径：这是从网络下来的包，路径穿越必须挡死。
+ */
+export function extractPiCoreAsset(gz: Buffer, stagingDir: string, expectedVersion: string): PiCoreAssetMeta {
+  const entries = parseTar(gunzipSync(gz));
+  if (entries.length === 0) throw new Error("核心资产为空");
+  rmSync(stagingDir, { recursive: true, force: true });
+  mkdirSync(stagingDir, { recursive: true });
+  for (const entry of entries) {
+    const name = entry.name.replace(/^\.\//u, "");
+    if (!name.startsWith("pi-core/") || name.includes("..") || path.isAbsolute(name)) {
+      throw new Error(`核心资产里有非法路径：${entry.name}`);
+    }
+    const relative = name.slice("pi-core/".length);
+    if (!relative) continue;
+    const target = path.join(stagingDir, "pi-core", relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, entry.body);
+  }
+  const meta = readPiCoreAssetMeta(path.join(stagingDir, "pi-core"));
+  if (!meta) throw new Error("核心资产缺少 meta.json");
+  if (meta.core !== expectedVersion) {
+    throw new Error(`核心版本不符：资产是 ${meta.core}，期望 ${expectedVersion}`);
+  }
+  if (meta.hostApi !== PI_CORE_HOST_API) {
+    throw new Error(
+      `核心与当前 PiForge 不配套（hostApi ${meta.hostApi}，本机 ${PI_CORE_HOST_API}）。请安装对应版本的 PiForge。`,
+    );
+  }
+  return meta;
+}
+
+/**
+ * 把 `agent-host/pi-core` 换成指向已装版本的链接。
+ *
+ * 内置那份 rename 成 `pi-core.builtin` 备份，回退时再换回来（用户选了「只保留两份」）。
+ * 安装目录只读（Program Files）时抛错，由调用方转成 readOnly 提示。
+ */
+export function activatePiCore(targets: PiCoreAssetTargets, versionDir: string): void {
+  const linkPath = piCoreDirOf(targets);
+  const backup = piCoreBuiltinBackupOf(targets);
+  mkdirSync(path.dirname(linkPath), { recursive: true });
+  removeLink(linkPath);
+  if (existsSync(linkPath)) {
+    if (existsSync(backup)) rmSync(backup, { recursive: true, force: true });
+    renameSync(linkPath, backup);
+  }
+  symlinkSync(versionDir, linkPath, process.platform === "win32" ? "junction" : "dir");
+}
+
+/** 回到内置核心：删链接、恢复备份。 */
+export function deactivatePiCore(targets: PiCoreAssetTargets): { ok: boolean; error?: string } {
+  const linkPath = piCoreDirOf(targets);
+  const backup = piCoreBuiltinBackupOf(targets);
+  try {
+    removeLink(linkPath);
+    if (!existsSync(linkPath) && existsSync(backup)) renameSync(backup, linkPath);
+    return { ok: existsSync(linkPath) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** 已装的核心版本目录（只保留当前与内置，见 `installPiCoreAsset` 的清理）。 */
+export function installedPiCoreVersions(targets: PiCoreAssetTargets): string[] {
+  const root = piCoreVersionsRoot(targets);
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name)
+    .filter((name) => isValidPiCoreVersion(name));
+}
+
+export interface InstallPiCoreAssetOptions {
+  version: string;
+  targets: PiCoreAssetTargets;
+  /**
+   * 已装同版本也重新下载。资产名只带 core 版本，重打包后必须能强制拉新包，
+   * 否则「装了就不下」的幂等会把用户永久卡在旧包上。
+   */
+  force?: boolean;
+  onLog?: (chunk: string) => void;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** 下载 → 校验 → 解包 → 激活。幂等：同版本已装则直接激活，不重复下载。 */
+export async function installPiCoreAsset(options: InstallPiCoreAssetOptions): Promise<PiCoreInstallResult> {
+  const { version, targets } = options;
+  const base: PiCoreInstallResult = {
+    ok: false,
+    version,
+    installed: readActivePiCoreVersion(targets),
+    restartRequired: true,
+    releaseUrl: PI_CORE_RELEASE_URL,
+  };
+  if (!isValidPiCoreVersion(version)) {
+    return { ...base, failure: "version", error: `版本号不合法：${version}` };
+  }
+  const root = piCoreVersionsRoot(targets);
+  const versionRoot = path.join(root, version);
+  const versionDir = path.join(versionRoot, "pi-core");
+
+  try {
+    if (options.force === true || !readPiCoreAssetMeta(versionDir)) {
+      const url = piCoreAssetUrls(version, options.env ?? process.env)[0]!;
+      options.onLog?.(`下载核心 ${version} …`);
+      const gz = await downloadCoreAsset(url, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+      options.onLog?.("校验并解包 …");
+      mkdirSync(root, { recursive: true });
+      const staging = path.join(root, `.staging-${process.pid}-${Date.now()}`);
+      try {
+        extractPiCoreAsset(gz, staging, version);
+        rmSync(versionRoot, { recursive: true, force: true });
+        renameSync(staging, versionRoot);
+      } finally {
+        rmSync(staging, { recursive: true, force: true });
+      }
+    }
+    const meta = readPiCoreAssetMeta(versionDir);
+    if (!meta) return { ...base, failure: "verify", error: "核心资产缺少 meta.json" };
+    activatePiCore(targets, versionDir);
+    // 只留两份：内置 + 当前装的（用户选的 4a）。
+    for (const other of installedPiCoreVersions(targets)) {
+      if (other === version) continue;
+      rmSync(path.join(root, other), { recursive: true, force: true });
+    }
+    return { ...base, ok: true, installed: meta.core, via: "asset", buildId: meta.buildId };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ...base,
+      failure: /不配套|不符|meta\.json|非法路径|为空/u.test(message) ? "verify" : "network",
+      error: message,
+    };
+  }
+}
+
+/** 当前生效的核心版本：读链接指向的那份 meta（读不到 = 用内置）。 */
+export function readActivePiCoreVersion(targets: PiCoreAssetTargets): string | null {
+  return readPiCoreAssetMeta(piCoreDirOf(targets))?.core ?? null;
+}
+
+async function downloadCoreAsset(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
+    if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
+    return Buffer.from(await response.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

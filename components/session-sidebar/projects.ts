@@ -1,4 +1,5 @@
 import { normalizeProjectPath } from "../../lib/project-color.ts";
+import { applySidebarPreferencePatch, diffSidebarPreferences, type ProjectSortMode, type SidebarPreferences } from "../../lib/sidebar-preferences.ts";
 import { projectRootOf } from "../../lib/project-root.ts";
 import type { SessionInfo } from "../../lib/types";
 import { buildSessionTree, type SessionTreeNode } from "./helpers.ts";
@@ -99,32 +100,22 @@ export function searchProjects(projects: SidebarProject[], query: string): Sideb
   });
 }
 
-export interface SidebarPreferences {
-  paths: string[];
-  expanded: Record<string, boolean>;
-  explorerOpen: boolean;
-  sortMode: ProjectSortMode;
-  projectOrder: string[];
-  /** 最近活跃的几个项目自动展开，其余收进「其他项目」收纳盒。缺省开启。 */
-  autoCollapse: boolean;
-  /** 「其他项目」收纳盒是否展开。 */
-  projectAsideOpen: boolean;
-  /** 用户给项目起的显示名（key → 名称），只改左栏显示，不动目录。 */
-  projectNames: Record<string, string>;
-  /** 用户从侧栏移除的项目 key：只是不显示，会话与目录都还在，重新添加同一目录即可恢复。 */
-  hiddenProjects: string[];
-}
+/**
+ * 偏好的类型、默认值、解析与补丁合并都在 lib/sidebar-preferences.ts：
+ * 服务端（`/api/sidebar-projects`）与渲染进程必须用同一份校验，否则一次
+ * 落盘就可能写进一份前端读不回来的数据。这里只做再导出，别在这里另立一份。
+ */
+export type { ProjectSortMode, SidebarPreferences } from "../../lib/sidebar-preferences.ts";
+export {
+  addProjectPathToPreferences,
+  defaultSidebarPreferences,
+  parseSidebarPreferences,
+  pruneMissingProjectPaths,
+  sidebarProjectKey,
+} from "../../lib/sidebar-preferences.ts";
 
 /** 自动展开的最近项目数量。 */
 export const AUTO_EXPAND_RECENT = 3;
-
-export type ProjectSortMode = "name" | "recent" | "manual";
-
-export const defaultSidebarPreferences: SidebarPreferences = {
-  paths: [], expanded: {}, explorerOpen: true, sortMode: "name", projectOrder: [],
-  autoCollapse: true, projectAsideOpen: false,
-  projectNames: {}, hiddenProjects: [],
-};
 
 /** 最近活跃的项目 key（按 modified 降序取前 N 个）。 */
 export function recentProjectKeys(projects: SidebarProject[], limit = AUTO_EXPAND_RECENT): Set<string> {
@@ -218,14 +209,8 @@ export function applyProjectSettings(projects: SidebarProject[], names: Record<s
  * 同一字段的并发（`expanded` 丢一条记录无害），跨字段互不覆盖。
  */
 export function mergePreferencePatch(persisted: SidebarPreferences, previous: SidebarPreferences, next: SidebarPreferences): SidebarPreferences {
-  let merged = persisted;
-  for (const key of Object.keys(next) as (keyof SidebarPreferences)[]) {
-    if (next[key] === previous[key]) continue;
-    if (merged[key] === next[key]) continue;
-    if (merged === persisted) merged = { ...persisted };
-    (merged as Record<keyof SidebarPreferences, unknown>)[key] = next[key];
-  }
-  return merged;
+  const patch = diffSidebarPreferences(previous, next);
+  return patch ? applySidebarPreferencePatch(persisted, patch) : persisted;
 }
 
 export function moveProject(keys: string[], source: string, target: string): string[] {
@@ -237,27 +222,4 @@ export function moveProject(keys: string[], source: string, target: string): str
   return next;
 }
 
-export function parseSidebarPreferences(value: string | null): SidebarPreferences {
-  try {
-    const data: unknown = JSON.parse(value ?? "null");
-    if (!data || typeof data !== "object") return defaultSidebarPreferences;
-    const saved = data as Partial<SidebarPreferences>;
-    return {
-      paths: Array.isArray(saved.paths) ? saved.paths.filter((path): path is string => typeof path === "string" && !!path.trim()) : [],
-      expanded: saved.expanded && typeof saved.expanded === "object" && !Array.isArray(saved.expanded)
-        ? Object.fromEntries(Object.entries(saved.expanded).filter(([, open]) => typeof open === "boolean")) : {},
-      explorerOpen: typeof saved.explorerOpen === "boolean" ? saved.explorerOpen : true,
-      sortMode: saved.sortMode === "recent" || saved.sortMode === "manual" ? saved.sortMode : "name",
-      projectOrder: Array.isArray(saved.projectOrder)
-        ? [...new Set(saved.projectOrder.filter((key): key is string => typeof key === "string"))] : [],
-      autoCollapse: typeof saved.autoCollapse === "boolean" ? saved.autoCollapse : true,
-      projectAsideOpen: saved.projectAsideOpen === true,
-      projectNames: saved.projectNames && typeof saved.projectNames === "object" && !Array.isArray(saved.projectNames)
-        ? Object.fromEntries(Object.entries(saved.projectNames).filter(([key, name]) => !!key && typeof name === "string" && !!name.trim())) : {},
-      hiddenProjects: Array.isArray(saved.hiddenProjects)
-        ? [...new Set(saved.hiddenProjects.filter((key): key is string => typeof key === "string" && !!key))] : [],
-    };
-  } catch {
-    return defaultSidebarPreferences;
-  }
-}
+

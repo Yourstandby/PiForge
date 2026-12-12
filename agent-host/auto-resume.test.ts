@@ -7,6 +7,8 @@ import {
   maybeWakeOnProcessExit,
   processWakeEnabled,
   resetAutoResumeForTest,
+  resetAutoResumeSuppressionForTest,
+  suppressAutoResumeOnce,
 } from "./auto-resume.ts";
 
 const entry = {
@@ -20,6 +22,14 @@ const entry = {
 test("自动唤醒有一条总开关：默认开，PIFORGE_AUTO_RESUME=0 关", () => {
   assert.equal(autoResumeEnabled({}), true);
   assert.equal(autoResumeEnabled({ PIFORGE_AUTO_RESUME: "0" }), false);
+});
+
+test("人刚叫停：紧接着的那一次自动唤醒被豁免", async () => {
+  /* 打断子 Agent 后它仍会收尾交付；不豁免，主 Agent 立刻醒来再派一份活。 */
+  suppressAutoResumeOnce("s-suppressed", 1_000);
+  const mode = await maybeAutoResume({ sessionId: "s-suppressed", entry, deliveredBy: "coder", now: 1_001 });
+  assert.equal(mode, "skipped");
+  resetAutoResumeSuppressionForTest();
 });
 
 test("每个会话 10 分钟内有次数上限，窗口过了重置", () => {

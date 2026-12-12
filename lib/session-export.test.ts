@@ -1,11 +1,23 @@
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatEntriesToMarkdown, exportSessionToHtml } from "./session-export.ts";
 import type { SessionEntry } from "./types.ts";
+
+/**
+   * 先清掉 PI_PACKAGE_DIR 再加载 SDK。
+   *
+   * 从打包版 PiForge 里启动的 shell 会继承 `PI_PACKAGE_DIR=<resources>/standalone/node_modules/
+   * @earendil-works/pi-coding-agent`（agent-host 入口 wrapper 设的）。SDK 在模块顶层读它决定
+   * `getPackageDir()`，于是 `exportSessionToHtml` 会去解压包目录里的 export-html —— 在仓库里开发时
+   * 那个目录可能根本不存在（或残留旧版本），测试就变成"看打包产物脸色"。
+   *
+   * 静态 import 会被提升到本文件 body 之前求值，所以这里必须动态 import。
+   */
+delete process.env.PI_PACKAGE_DIR;
+const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+const { formatEntriesToMarkdown, exportSessionToHtml } = await import("./session-export.ts");
 
 test("formatEntriesToMarkdown returns empty string for empty entries", () => {
   const result = formatEntriesToMarkdown([]);

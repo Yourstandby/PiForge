@@ -48,7 +48,7 @@ import {
   seatFailText,
   seatMissText,
 } from "@/lib/collab/seat-spawn";
-import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel } from "@/lib/collab/dispatch";
+import { abortSession, humanizeDispatchError, readThinkingLevel, sendCollabLane, setThinkingLevel, stopCollabAgent } from "@/lib/collab/dispatch";
 import { decisionKeyRef, resolveDecisions } from "@/lib/collab/decision-key";
 import type { MergeAuthority, TaskDeliveryMode } from "@/lib/collab/task-brief";
 import { useCollabHealth, type CollabHealth, type CrewStateView } from "@/hooks/useCollabHealth";
@@ -1016,18 +1016,49 @@ function SurfaceLive({
    * 会话里只会多一句没人执行的话。这里走会话重建：先停掉旧会话，按同一个名字新开一个，
    * 新会话的第一句话是「先读黑板最新派活」—— 上下文由黑板恢复，不靠旧会话的记忆。
    */
+  /**
+   * 停掉一位 Agent：分流到它自己的停止通道，失败必须留痕。
+   *
+   * 原先这里统一 abortSession(agentId)，把 herdr/subagent 的 id 打给会话接口：
+   * 只会 404，面板上留一行「控制失败」，agent 照旧在跑 —— 而它收工后主 Agent
+   * 还会被自动唤醒，于是「打断完又派活」。
+   */
+  const stopAgent = async (agentId: string): Promise<boolean> => {
+    const agent = view.byId[agentId];
+    if (!agent) {
+      record("控制失败：板上没有 " + agentId, "note");
+      return false;
+    }
+    const ok = await stopCollabAgent(agent, sessionId).catch(() => false);
+    if (!ok) {
+      record("控制失败：停 " + agent.name + " 失败（Host 说它已不在运行，或 id 不被认）", "note");
+      return false;
+    }
+    record("停止 " + agent.name, "note");
+    return true;
+  };
+
   const controlSeat = async (agentId: string, action: "interrupt" | "restart") => {
     try {
     const reason = readOnlyReason(health);
     if (reason) throw new Error(reason);
-    const name = view.byId[agentId]?.name ?? agentId;
+    const agent = view.byId[agentId];
+    const name = agent?.name ?? agentId;
     if (action === "interrupt") {
-      const ok = await abortSession(agentId).catch(() => false);
-      if (!ok) throw new Error("打断失败：这个会话没在跑，或 Host 不认这个 id");
+      const ok = await stopCollabAgent(agent ?? { id: agentId }, sessionId).catch(() => false);
+      if (!ok) throw new Error("停 " + name + " 失败：Host 说它已不在运行，或 id 不被认");
       record("打断 " + name, "note");
       return;
     }
-    await abortSession(agentId).catch(() => false);
+    /**
+     * 重开：先真的停掉旧的，再起同名的新会话。
+     * 原先这里同样用 abortSession(agentId)（打不中），紧接着又 spawn 一个同名 agent ——
+     * 两个进程在同一 checkout 上抢文件。已归档的不需要停；停不掉就放弃重开，宁可不做也不双跑。
+     */
+    const stopped = await stopCollabAgent(agent ?? { id: agentId }, sessionId).catch(() => false);
+    if (!stopped && agent?.state !== "archived") {
+      throw new Error("旧会话没停掉，放弃重开（避免同名双跑）");
+    }
     if (!cwd) throw new Error("重开需要工作区路径（cwd 还没就绪）");
     const response = await fetch("/api/herdr", {
       method: "POST",
@@ -1420,8 +1451,11 @@ function SurfaceLive({
             progress={dispatchState.state === "idle" ? null : progress}
             tasks={view.tasks}
             queued={dispatchState.queued ?? 0}
+            /* 停的是「还在跑的那一位」：先按席位找对接口，失败了要留在板上。 */
             onStopAgent={(agentId) => {
-              void abortSession(agentId).then(() => setStuck(false));
+              void stopAgent(agentId).then((ok) => {
+                if (ok) setStuck(false);
+              });
             }}
             onPick={(agentId) => setSelectedId((current) => (current === agentId ? null : agentId))}
             notice={notice}
@@ -1441,7 +1475,11 @@ function SurfaceLive({
                     noticeAction: {
                       label: "停掉这一轮",
                       onClick: () => {
-                        void abortSession(sessionId).then(() => {
+                        void abortSession(sessionId).then((ok) => {
+                          if (!ok) {
+                            record("控制失败：这个会话没在跑，这一轮停不下来", "note");
+                            return;
+                          }
                           setStuck(false);
                           setDecomposeAnchor(null);
                         });

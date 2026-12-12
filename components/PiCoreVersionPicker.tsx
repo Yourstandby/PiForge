@@ -5,7 +5,9 @@
  *
  * - 版本列表来自 `/api/upstream/versions`（registry 全量版本，自带 30 分钟缓存）；
  * - 真正装包由 Electron Main 执行（Next 侧禁止 spawn），浏览器开发模式只给命令提示；
- * - 核心是构建期依赖，装完必须重启应用才生效 —— UI 不假装"热替换成功"。
+ * - 核心是构建期依赖，装完必须重启应用才生效 —— UI 不假装"热替换成功"；
+ * - 打包版更进一步：核心被 esbuild 内联进 host bundle，装 node_modules 对运行期
+ *   完全无效，所以打包版不提供选版本装包，只提供「更新应用」（复用 electron-updater）。
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,12 +22,14 @@ interface PiCoreVersionPickerProps {
   latest: string | null;
   checking?: boolean;
   onRecheck?: () => void;
+  /** 打包版：核心随应用版本发布，选择器改成「升应用」。 */
+  packaged?: boolean;
 }
 
 const inputClass =
   "rounded-lg border border-divider bg-white px-2 py-1 text-[12px] text-ink outline-none transition-colors focus:border-[#C9D9F2]";
 
-export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCoreVersionPickerProps) {
+export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packaged }: PiCoreVersionPickerProps) {
   const { t } = useI18n();
   const [api, setApi] = useState<PiCoreApi | null>(null);
   const [list, setList] = useState<PiCoreVersionList | null>(null);
@@ -112,6 +116,24 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
         ? t("settings.core.picker.upgrade", { version: effective })
         : t("settings.core.picker.downgrade", { version: effective });
 
+  /**
+   * 打包版同样能换核心：`agent-host/pi-core/` 是独立目录（host.mjs 只 external 引用它），
+   * 安装 = 下载 pi-core-<ver>.tgz → 校验 meta → 把该目录换成指向新版本的链接 → 重启生效。
+   * 「回到内置核心」= 删链接、恢复随安装包的那份，随时可退。
+   */
+  const [revertNote, setRevertNote] = useState<string | null>(null);
+  const revertToBuiltin = useCallback(async () => {
+    if (!api) return;
+    setRevertNote(null);
+    try {
+      const outcome = await api.revert();
+      setRevertNote(
+        outcome.ok ? t("settings.core.picker.reverted") : (outcome.error ?? t("settings.core.picker.revertFailed")),
+      );
+    } catch (error) {
+      setRevertNote(error instanceof Error ? error.message : String(error));
+    }
+  }, [api, t]);
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -170,6 +192,17 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
           {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
         </button>
 
+        {packaged && (
+          <button
+            type="button"
+            onClick={() => void revertToBuiltin()}
+            disabled={!api || busy}
+            className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
+          >
+            {t("settings.core.picker.revert")}
+          </button>
+        )}
+
         <label className="flex items-center gap-1 text-[11px] text-ink-faint">
           <input
             type="checkbox"
@@ -180,6 +213,11 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck }: PiCo
           {t("settings.core.picker.showPrerelease")}
         </label>
       </div>
+
+      {packaged && (
+        <p className="text-[11px] leading-4 text-ink-faint">{t("settings.core.packaged.hotHint")}</p>
+      )}
+      {revertNote && <p className="text-[11px] leading-4 text-ink-faint">{revertNote}</p>}
 
       {busy && (
         <p className="text-[11px] text-ink-muted">

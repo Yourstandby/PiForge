@@ -4,39 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { getAgentDir, type LoadedMcpConfig, type McpServerConfig as NativeMcpServerConfig } from "@earendil-works/pi-coding-agent";
 
-export type McpTransportType = "stdio" | "http" | "sse";
+import type { McpConfigFile, McpServerConfig, McpServerStatus, McpTransportType } from "./mcp-config-types.ts";
 
-export interface McpServerConfig {
-  id: string; // unique key in mcpServers dictionary
-  name?: string;
-  transport?: McpTransportType; // default "stdio"
-  command?: string;
-  args?: string[];
-  env?: Record<string, string>;
-  url?: string; // Streamable HTTP endpoint
-  disabled?: boolean;
-  type?: "stdio" | "http";
-  enabled?: boolean;
-  exposure?: "direct" | "codemode" | "codemode-deferred" | "deferred" | "hidden";
-  headers?: Record<string, string>;
-  cwd?: string;
-  oauth?: Record<string, unknown>;
-  auth?: { provider: string };
-  toolExposure?: Record<string, string>;
-  timeout?: number;
-}
-
-export interface McpConfigFile {
-  mcpServers?: Record<string, Omit<McpServerConfig, "id">>;
-  [key: string]: unknown;
-}
-
-export interface McpServerStatus extends McpServerConfig {
-  scope: "global" | "project";
-  status: "connected" | "disconnected" | "error" | "disabled";
-  toolsCount?: number;
-  errorMessage?: string;
-}
+export type { McpConfigFile, McpServerConfig, McpServerStatus, McpTransportType } from "./mcp-config-types.ts";
 
 export interface McpOptions {
   agentDir?: string;

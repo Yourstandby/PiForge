@@ -9,6 +9,7 @@ import { Bot, CircleHelp, Puzzle, Settings } from "lucide-react";
 import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
+import { addSidebarProjectPath } from "@/lib/sidebar-projects-api";
 import { useConfigHotReload } from "@/hooks/useConfigHotReload";
 import { forgetTabCollaboration, useTabCollaboration } from "@/hooks/useAgentCollaboration";
 import { forgetCollabUi, patchCollabUi } from "@/hooks/useCollabUiMemory";
@@ -23,7 +24,7 @@ import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
-import { moveTab, type TabDropSide } from "@/lib/tab-order";
+import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
 import { AutoRoutingConfig } from "./AutoRoutingConfig";
 import { AuxModelsConfig } from "./AuxModelsConfig";
@@ -449,7 +450,14 @@ export function Workbench() {
    */
   const reorderTabs = useCallback(
     (fromKey: string, toKey: string, side: TabDropSide) => {
-      const next = moveTab(tabsRef.current, fromKey, toKey, side);
+      // 同项目内调单个标签，跨项目拖动整组（归属由会话 cwd 决定，不能换组）
+      const next = moveTabGrouped(
+        tabsRef.current,
+        (tab) => projectKeyOf(tab.session?.cwd ?? tab.newSessionCwd),
+        fromKey,
+        toKey,
+        side,
+      );
       const changed = next.some((tab, index) => tab !== tabsRef.current[index]);
       if (!changed) return;
       commitTabs(next);
@@ -816,13 +824,19 @@ ${fenced}`
     }
     if (!dir) return;
 
+    // 两个「添加项目」入口（侧栏 +、Workbench 菜单）必须是同一件事：先让它出现在
+    // 侧栏项目列表里，再决定要不要另开一个项目窗口。以前这里只开窗、不进列表，
+    // 于是从 Workbench 加的项目在侧栏永远看不到。
+    // 不 await：开窗是主操作，列表写入只是附带，Host 慢时不该让窗口迟迟不出来。
+    void addSidebarProjectPath(dir);
+
     const path = buildProjectWindowPath(dir);
     if (api?.openWindow) {
       await api.openWindow(path);
       return;
     }
     window.open(path, "_blank", "noopener");
-  }, []);
+  }, [t]);
 
   /**
    * A prompt created a real session for a "新会话" tab: adopt its identity

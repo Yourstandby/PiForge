@@ -277,6 +277,7 @@ export function GeneralSettingsModal({
   const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [upstream, setUpstream] = useState<UpstreamVersionStatus | null>(null);
+
   const [checkingUpstream, setCheckingUpstream] = useState(false);
 
   useEffect(() => {
@@ -941,18 +942,24 @@ export function GeneralSettingsModal({
           <SectionTitle>{t("settings.core.title")}</SectionTitle>
           <Row
             label={
-              upstream
-                ? t("settings.core.current", { version: upstream.local })
-                : t("settings.core.loading")
+              !upstream
+                ? t("settings.core.loading")
+                : upstream.local === "unknown"
+                  ? t("settings.core.currentUnknown")
+                  : t("settings.core.current", { version: upstream.local })
             }
             hint={
-              upstream?.hasUpdate && upstream.latest
-                ? t("settings.core.updateAvailable", {
-                    version: upstream.latest,
-                  })
-                : upstream?.latest
-                  ? t("settings.core.upToDate", { version: upstream.latest })
-                  : t("settings.core.offline")
+              // 读不到本地版本时别宣称「已同步」：hasUpdate 在 local 未知时恒为 false，
+              // 老逻辑会顺着走到 upToDate 分支，报「上游最新 X（已同步）」。
+              upstream?.local === "unknown"
+                ? t("settings.core.detectFailed")
+                : upstream?.hasUpdate && upstream.latest
+                  ? t("settings.core.updateAvailable", {
+                      version: upstream.latest,
+                    })
+                  : upstream?.latest
+                    ? t("settings.core.upToDate", { version: upstream.latest })
+                    : t("settings.core.offline")
             }
           >
             <span className="text-[11px] text-ink-faint">
@@ -968,6 +975,10 @@ export function GeneralSettingsModal({
             latest={upstream?.latest ?? null}
             checking={checkingUpstream}
             onRecheck={() => void loadUpstream(true)}
+            // 打包版把核心编进了 host bundle（由 host 侧注入常量判定，
+            // 不能看 electronAPI.updater：preload 根本没暴露那个桥），
+            // 选版本装包对运行期无效 —— 只能升应用版本。
+            packaged={upstream?.packaged ?? false}
           />
         </section>
 

@@ -16,6 +16,7 @@
  */
 import { cpSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PI_CORE_ENTRIES } from "./lib/pi-core-entries.mjs";
 
 const projectRoot = process.cwd();
 const distDir = join(projectRoot, "agent-host", "dist");
@@ -57,13 +58,23 @@ if (hasBundle) {
   cpSync(bundleDir, targetDir, { recursive: true, force: true });
 }
 
-const bundleWrapper = `import { existsSync } from "node:fs";
+const bundleWrapper = `import { existsSync, readFileSync } from "node:fs";
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sdkDir = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "@earendil-works", "pi-coding-agent");
 if (!process.env.PI_PACKAGE_DIR && existsSync(join(sdkDir, "package.json"))) {
   process.env.PI_PACKAGE_DIR = sdkDir;
+}
+
+// 当前生效的核心版本：pi-core/ 可能就是指向 userData 里已装版本的链接，
+// 读它的 meta.json 即可（链接会自然解析到目标）。host 侧据此显示真实版本。
+try {
+  const meta = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "pi-core", "meta.json"), "utf8"));
+  if (meta && typeof meta.core === "string") process.env.PIFORGE_PI_CORE_ACTIVE_VERSION = meta.core;
+} catch {
+  // 没有 pi-core（旧产物）就退回构建注入的版本
 }
 
 await import("./host.mjs");
@@ -121,17 +132,35 @@ for (const relative of requiredHostFiles) {
   }
 }
 
-const requiredPackages = [
-  "@earendil-works/pi-coding-agent",
-  "@earendil-works/pi-ai",
-  "@earendil-works/pi-mcp",
-  "typebox",
-];
-for (const name of requiredPackages) {
-  const manifest = join(standaloneNodeModules, ...name.split("/"), "package.json");
-  if (!existsSync(manifest)) {
-    console.error(`ensure-standalone-agent-host: missing runtime package ${name}`);
+if (hasBundle) {
+  // 核心已拆成可热替换的 pi-core/（SDK 不再进 standalone/node_modules）：
+  // 少一个入口 = host.mjs 的 static import 直接 MODULE_NOT_FOUND，起不来。
+  for (const name of Object.keys(PI_CORE_ENTRIES)) {
+    const file = join(targetDir, "pi-core", `${name}.mjs`);
+    if (!existsSync(file)) {
+      console.error(`ensure-standalone-agent-host: missing pi-core entry ${name}.mjs`);
+      process.exit(1);
+    }
+  }
+  const metaPath = join(targetDir, "pi-core", "meta.json");
+  if (!existsSync(metaPath)) {
+    console.error("ensure-standalone-agent-host: missing pi-core/meta.json（换核心的版本校验靠它）");
     process.exit(1);
+  }
+} else {
+  // 未打 bundle 的回退布局：仍按 node_modules 里的 SDK 树运行。
+  const requiredPackages = [
+    "@earendil-works/pi-coding-agent",
+    "@earendil-works/pi-ai",
+    "@earendil-works/pi-mcp",
+    "typebox",
+  ];
+  for (const name of requiredPackages) {
+    const manifest = join(standaloneNodeModules, ...name.split("/"), "package.json");
+    if (!existsSync(manifest)) {
+      console.error(`ensure-standalone-agent-host: missing runtime package ${name}`);
+      process.exit(1);
+    }
   }
 }
 

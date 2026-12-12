@@ -148,6 +148,7 @@ import {
 } from "./subagents.ts";
 import type { SubagentLifecycleEvent } from "../contract/domains/subagents.ts";
 import {
+  getHerdrAgent,
   listHerdrAgents,
   onHerdrChange,
   sendHerdrMessage,
@@ -156,6 +157,7 @@ import {
   stopHerdrAgent,
   wakeFleetAgent,
 } from "./herdr-manager.ts";
+import { suppressAutoResumeOnce } from "./auto-resume.ts";
 import {
   deleteFleetProfile,
   getFleetProfile,
@@ -219,7 +221,7 @@ import {
 import { getSessionActivity, onSessionActivityChange } from "./session-activity.ts";
 import { readSessionUsage } from "./session-usage.ts";
 import type { SessionUsageView } from "../contract/domains/session-activity.ts";
-import { dispatchSeatAgents } from "./board-dispatch.ts";
+import { dispatchSeatAgents, dropSeatJobs } from "./board-dispatch.ts";
 import { isInterventionAction, shouldInterruptTool } from "./intervention.ts";
 
 import {
@@ -2257,7 +2259,19 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
           return;
         }
-        result(state, frame.id, { ok: stopSubagent(id) });
+        /**
+         * 停之前先记下它属于哪个会话、叫什么名字：停完这条记录就变了。
+         * 停掉之后还要做两件事（否则「刚打断又派活」）：
+         *   1. 把它还没开跑的排队的活撤掉 —— 子 Agent 一收尾，pump 立刻取下一份；
+         *   2. 豁免一次自动唤醒 —— 这一轮收尾回的那条交付不该把主 Agent 叫醒再派。
+         */
+        const target = listSubagents().find((agent) => agent.id === id);
+        const ok = stopSubagent(id);
+        if (ok && target) {
+          dropSeatJobs(target.parentSessionId, target.name);
+          suppressAutoResumeOnce(target.parentSessionId);
+        }
+        result(state, frame.id, { ok });
         return;
       }
       /**
@@ -2584,8 +2598,16 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           fail(state, frame.id, "E_INVALID_PARAMS", "id is required");
           return;
         }
+        /* 同 subagents.stop：停完清掉这一席位还没开跑的活，并豁免一次自动唤醒。 */
+        const target = getHerdrAgent(id);
         void stopHerdrAgent(id)
-          .then((ok) => result(state, frame.id, { ok }))
+          .then((ok) => {
+            if (ok && target) {
+              dropSeatJobs(target.parentSessionId, target.name);
+              suppressAutoResumeOnce(target.parentSessionId);
+            }
+            result(state, frame.id, { ok });
+          })
           .catch((error: unknown) => fail(state, frame.id, "INTERNAL", errorText(error)));
         return;
       }

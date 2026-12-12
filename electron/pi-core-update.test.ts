@@ -10,8 +10,16 @@ import {
   PI_CORE_RELEASE_URL,
   buildNpmInstallArgs,
   extractPiCoreTarball,
+  PI_CORE_HOST_API,
+  deactivatePiCore,
+  extractPiCoreAsset,
+  installPiCoreAsset,
   installPiCoreVersion,
+  installedPiCoreVersions,
   isDirectoryWritable,
+  piCoreBuiltinBackupOf,
+  readActivePiCoreVersion,
+  readPiCoreAssetMeta,
   isValidPiCoreVersion,
   parseTar,
   piCoreTarballUrls,
@@ -183,7 +191,7 @@ test("installPiCoreVersion：网络全挂且禁用 npm 兜底 → failure=networ
   try {
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 503),
       allowNpmFallback: false,
     });
@@ -213,7 +221,7 @@ test("installPiCoreVersion：网络挂 + npm 也缺 → failure=npm-missing（�
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -243,7 +251,7 @@ test("installPiCoreVersion：Windows shell 下 npm 缺失（非零退出 + 中�
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -274,7 +282,7 @@ test("installPiCoreVersion：tarball 挂了但 npm 成功 → via=npm", async ()
 
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir, mode: "standalone" },
+      target: { dir, mode: "repo" },
       fetchImpl: fakeFetch(null, 500),
       spawnImpl: fakeSpawn,
       env: { NODE_ENV: "test" },
@@ -295,7 +303,7 @@ test("installPiCoreVersion：安装目录不可写 → failure=readonly，不发
     let fetched = 0;
     const result = await installPiCoreVersion({
       version: "1.4.0",
-      target: { dir: path.join(blocker, "standalone"), mode: "standalone" },
+      target: { dir: path.join(blocker, "standalone"), mode: "repo" },
       fetchImpl: (async () => {
         fetched += 1;
         return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
@@ -309,10 +317,167 @@ test("installPiCoreVersion：安装目录不可写 → failure=readonly，不发
   }
 });
 
+test("installPiCoreVersion：打包版拒绝换核心，不下载也不写盘", async () => {
+  let fetched = 0;
+  const result = await installPiCoreVersion({
+    version: "1.10.0",
+    target: { dir: tmpdir(), mode: "standalone" },
+    allowNpmFallback: false,
+    fetchImpl: (async () => {
+      fetched += 1;
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+    }) as unknown as typeof fetch,
+  });
+  // 核心被编进 host bundle：装进 standalone/node_modules 也不参与运行，
+  // 以前这里返回 ok 并提示"重启生效"，用户重启后看到的还是旧版本。
+  assert.equal(result.ok, false);
+  assert.equal(result.failure, "packaged");
+  assert.equal(result.restartRequired, false);
+  assert.equal(fetched, 0);
+  assert.match(result.error ?? "", /应用版本/);
+});
+
+// ---------------------------------------------------------------------------
+// 打包版核心资产：解包 / 校验 / 激活 / 回退
+// ---------------------------------------------------------------------------
+
+/** 最小 ustar 打包器（与 scripts/pack-pi-core-tarball.mjs 同格式，但测试不跨目录 import）。 */
+function makeTar(entries: Array<{ name: string; body: Buffer }>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const entry of entries) {
+    const header = Buffer.alloc(512);
+    header.write(entry.name, 0, 100, "utf8");
+    header.write("0000644\u0000", 100, 8);
+    header.write("0000000\u0000", 108, 8);
+    header.write("0000000\u0000", 116, 8);
+    header.write(`${entry.body.length.toString(8).padStart(11, "0")}\u0000`, 124, 12);
+    header.write("00000000000\u0000", 136, 12);
+    header.write("        ", 148, 8);
+    header.write("0", 156, 1);
+    header.write("ustar\u000000", 257, 8);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, 8);
+    blocks.push(header, entry.body);
+    const pad = (512 - (entry.body.length % 512)) % 512;
+    if (pad > 0) blocks.push(Buffer.alloc(pad));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+
+function makeCoreAsset(version: string, hostApi: number): Buffer {
+  return gzipSync(
+    makeTar([
+      { name: "pi-core/core.mjs", body: Buffer.from("export const core = 1;\n") },
+      { name: "pi-core/meta.json", body: Buffer.from(JSON.stringify({ core: version, hostApi })) },
+    ]),
+  );
+}
+
+function makeAssetTargets() {
+  const root = mkdtempSync(path.join(tmpdir(), "piforge-pi-core-asset-"));
+  const standaloneDir = path.join(root, "standalone");
+  const userDataDir = path.join(root, "user");
+  const builtinDir = path.join(standaloneDir, "agent-host", "pi-core");
+  mkdirSync(builtinDir, { recursive: true });
+  writeFileSync(
+    path.join(builtinDir, "meta.json"),
+    JSON.stringify({ core: "1.8.0", hostApi: PI_CORE_HOST_API }),
+  );
+  return { root, targets: { standaloneDir, userDataDir } };
+}
+
+test("installPiCoreAsset：解包 → 校验 → 换链接，可回退到内置", async () => {
+  const { root, targets } = makeAssetTargets();
+  try {
+    const result = await installPiCoreAsset({
+      version: "1.10.0",
+      targets,
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API),
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.via, "asset");
+    assert.equal(readActivePiCoreVersion(targets), "1.10.0");
+    // 内置那份被备份，回退才有的换回来
+    assert.equal(readPiCoreAssetMeta(piCoreBuiltinBackupOf(targets))?.core, "1.8.0");
+    assert.deepEqual(installedPiCoreVersions(targets), ["1.10.0"]);
+    assert.equal(deactivatePiCore(targets).ok, true);
+    assert.equal(readActivePiCoreVersion(targets), "1.8.0");
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installPiCoreAsset：hostApi 不配套直接拒装（新核心配旧 host 会静默出错）", async () => {
+  const { root, targets } = makeAssetTargets();
+  try {
+    const result = await installPiCoreAsset({
+      version: "1.10.0",
+      targets,
+      fetchImpl: (async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API + 1),
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.failure, "verify");
+    assert.equal(readActivePiCoreVersion(targets), "1.8.0");
+    assert.deepEqual(installedPiCoreVersions(targets), []);
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installPiCoreAsset：force 时同版本也重新下载（同版本资产被重发的唯一出口）", async () => {
+  const { root, targets } = makeAssetTargets();
+  let fetches = 0;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => makeCoreAsset("1.10.0", PI_CORE_HOST_API),
+    };
+  }) as unknown as typeof fetch;
+  try {
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl })).ok, true);
+    assert.equal(fetches, 1);
+    // 同版本再点一次：默认幂等，不再下载（否则每次点都白拉 14MB）
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl })).ok, true);
+    assert.equal(fetches, 1);
+    // force：同名资产被重发时，这是唯一能拿到新包的路径
+    assert.equal((await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl, force: true })).ok, true);
+    assert.equal(fetches, 2);
+  } finally {
+    deactivatePiCore(targets);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("extractPiCoreAsset：路径穿越与版本不符都拒绝", () => {
+  assert.throws(
+    () => extractPiCoreAsset(gzipSync(makeTar([{ name: "pi-core/../../evil.mjs", body: Buffer.from("x") }])), path.join(tmpdir(), "piforge-evil"), "1.0.0"),
+    /非法路径/u,
+  );
+  assert.throws(
+    () => extractPiCoreAsset(makeCoreAsset("1.9.9", PI_CORE_HOST_API), path.join(tmpdir(), "piforge-mismatch"), "1.10.0"),
+    /版本不符/u,
+  );
+});
+
+
 test("installPiCoreVersion：版本号非法直接拒绝", async () => {
   const result = await installPiCoreVersion({
     version: "1.4.0; rm -rf /",
-    target: { dir: tmpdir(), mode: "standalone" },
+    target: { dir: tmpdir(), mode: "repo" },
     allowNpmFallback: false,
   });
   assert.equal(result.ok, false);
