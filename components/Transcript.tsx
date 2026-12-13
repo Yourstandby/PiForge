@@ -24,6 +24,7 @@ import { useI18n } from "./I18nProvider";
 import { MarkdownBody } from "./MarkdownBody";
 import { T3CodeBlock } from "./markdown/t3/T3CodeBlock";
 import { T3_CODE_BLOCK_ENABLED } from "@/lib/markdown/t3/code/toggle";
+import { MessageAuthorHeading } from "./markdown/t3/MessageAuthorHeading";
 import { runShellCommand } from "@/lib/markdown/t3/runShellCommand";
 import {
   formatChatTimestampTooltip,
@@ -3022,6 +3023,7 @@ function TurnRowImpl({
       id={`turn-${index}`}
       data-message-index={turn.messageIndex}
       data-turn-role={turn.role}
+      // 作者名只给读屏（sr-only h3）：视觉上没有这行字，读屏用户可以按标题跳消息。
       // 渲染隔离：每条消息自成 layout/paint/style 容器，滚动时互不牵连；
       // 外部留白：AI 回复内部紧凑（mt-0.5 / mt-2），「用户提问」上方用
       // 细分割线 + 大间距划出一轮对话的边界。
@@ -3035,6 +3037,7 @@ function TurnRowImpl({
           : "mt-0.5 mb-3"
       }`}
     >
+      <MessageAuthorHeading>{turn.role === "user" ? t("transcript.you") : "Pi"}</MessageAuthorHeading>
       <div
         className={`flex items-center justify-between gap-2 ${
           turn.role === "user" ? "mb-2" : "mb-0.5"
