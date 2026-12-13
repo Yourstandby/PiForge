@@ -30,29 +30,24 @@ PiForge 是 Pi Coding Agent 的 Windows 桌面端，对标
 ### 3. AI 行为准则（防暴走）
 - **拒绝过度思考**：不要长篇大论写规划报告，直接看代码、写代码。
 - **禁止乱删文件**：清理死代码前必须确认无引用，禁止破坏核心业务逻辑。
-- **验证闭环（分档，别每次全量）**：
-  - **改到类型 / 公共接口 / 新增文件** → 全量 `NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit`（默认堆会 OOM）；
-  - **日常改动** → 只 lint 改过的文件：`npx eslint <paths>`；纯文案 / 纯样式可跳；
-  - **单测** → 只跑与改动相关的文件（如 `node --test agent-host/intervention.test.ts`）；
-  - **提交前** → 全量 `npm run lint` + `npx tsc --noEmit`；全量 `npm test` 留给发版 / 大改。
-  - **bash 分档超时（每次调用都显式传 `timeout`）**：读 / 查 / `rg` / `ls` 20–30s，单测 60–120s，
-    `tsc` / 全量 lint / `build` / `dist` 300–600s。**不传 `timeout` 就没有任何兜底**，
-    命令不返回就一直挂着；宁可快速失败再重跑，也不要静默等满 3 分钟。
-  - **会起服务或等输入的命令不许串进 bash 链**：`npm run dev`、`smoke:*`、`measure:*`、任何
-    `--watch` 一律单拆一条命令或走受管进程（shell 工具）；也不要和 `| head`、`echo exit=$?`
-    拼在同一条命令里 —— 链尾不退出会把前面所有输出一起扣住，表现就是「卡在 bash 上」而不是报错。
-  - 全量命令很慢（各 30s+），别为一个三行改动跑全仓。
+- **验证闭环（分档，别每次全量）**：改到类型 / 公共接口 / 新增文件 → 全量
+  `NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit`（默认堆会 OOM）；日常改动只
+  `npx eslint <paths>`（纯文案 / 样式可跳）；单测只跑相关文件；提交前全量 `npm run lint` +
+  `npx tsc --noEmit`，全量 `npm test` 留给发版 / 大改。
+- **bash 超时必传**：读 / 查 / `ls` 20–30s，单测 60–120s，`tsc` / lint / `build` / `dist` 300–600s。
+  不传就没有兜底，命令会一直挂着 —— 宁可快速失败再重跑。
+- **会起服务或等输入的命令不许串进 bash 链**：`npm run dev`、`smoke:*`、`measure:*`、`--watch`
+  单拆一条或走受管进程；也别和 `| head`、`echo exit=$?` 拼在一起 —— 链尾不退出会把输出扣住。
 
 ---
 
 ## 构建与运行
 
 - **开发**：`npm run dev`（浏览器 30141 + HMR，改 `agent-host/*.ts` 自动重建并重启 Host）；
-  `dev:electron:hot`（桌面窗口 + HMR）；`dev:electron`（桌面窗口读 `out/`）。细节见 README。
-- **打包**：`npm run dist`（生成 NSIS 安装包）；无签名/受限环境用 `npm run pack` 只产出 win-unpacked
-- **Host 冒烟**：`npm run smoke:agent-host` / `npm run smoke:agent-isolation` / `npm run smoke:host-reconnect`
-- **类型检查**：`npx tsc --noEmit`
-- **Lint**：`npm run lint`
+  `dev:electron:hot`（桌面 + HMR）；`dev:electron`（桌面读 `out/`）。细节见 README。
+- **打包**：`npm run dist`（NSIS 安装包）；无签名 / 受限环境用 `npm run pack` 只产 win-unpacked。
+- **冒烟**：`npm run smoke:agent-host` / `smoke:agent-isolation` / `smoke:host-reconnect`。
+- **类型检查 / Lint**：`npx tsc --noEmit` / `npm run lint`。
 
 ## Key Traps (踩坑记录)
 
@@ -60,17 +55,21 @@ PiForge 是 Pi Coding Agent 的 Windows 桌面端，对标
 2. **ToolCall 字段归一化**：SDK 存 `{id, name, arguments}`，前端用 `{toolCallId, toolName, input}`。使用 `normalizeToolCalls()` 进行转换。
 3. **模型列表**：`createPiRuntime` 必须走 `createAgentSessionServices`，否则扩展模型会消失。
 4. **打包配置**：`node_modules` 必须放在 extraResources；前端依赖放 devDependencies。
-5. **Host ESM 打包**：`agent-host/dist` 复制到 `resources/standalone/agent-host/`，入口是稳定 wrapper + `{"type":"module"}`；Pi/pi-mcp/typebox 从共享的 `standalone/node_modules` 解析。**bundle 必须 `define: { PI_BUNDLED_NODE: "true" }`**：Pi SDK 靠它判断自己被打包过，否则按 bundle 路径算 alias 加载用户扩展会静默失败（Host 就绪、RPC 全通，但扩展全部不生效；0.9.2–0.10.0 的打包版中招）。护栏：`npm run smoke:extension-ui-bundled`（CI 已接）。
+5. **Host ESM 打包**：`agent-host/dist` 复制到 `resources/standalone/agent-host/`，入口是稳定 wrapper + `{"type":"module"}`；Pi/pi-mcp/typebox 从共享 `standalone/node_modules` 解析。**bundle 必须 `define: { PI_BUNDLED_NODE: "true" }`**，否则按 bundle 路径算 alias，扩展静默全不生效（Host 就绪、RPC 全通；0.9.2–0.10.0 中招）。护栏 `npm run smoke:extension-ui-bundled`。
 6. **流式断线续传**：agent 事件带单调 seq；Next 断开时 Host 保持会话，重连默认从 `lastDeliveredSeq+1` 重放（**经命名管道 / Unix Socket，非 HTTP SSE**）；不要在 Next 维护事件队列。
 7. **文件白名单**：Host 返回 realpath 后 Next 才做 IO；新会话 cwd 由 Host 在 `agent.create/ensure` 时注册，Next 不再有 allowed-roots 缓存。
 8. **文件授权走独立连接**：`lib/host-files.ts` 用 `createAgentHostClient()` 自建一条 RPC 连接（`globalThis.__piforgeFilesHostClient`）。主连接上跑 agent 事件流，单 socket 写队列 FIFO，工具输出一多就会把 `files.authorize` 的响应挤到 15s 超时之后 —— 别把它改回主单例。
 9. **打包出来的应用双击没反应 = `app.asar` 内容被改写**：Electron 在 `main.js` 跑第一行之前就退出，不弹窗、不写 `logs/main.log`。`smoke-packaged-layout` 逐文件校验 asar 的 SHA256 + `main`，红了只能 `npm run pack` 重打。真凶（端点加密 / 图标魔数 / `pack-lock` 互斥）见 `docs/agents-notes.md`。
+10. **打包版「窗口能开、引擎全死」先看 bundle 的 CJS 全局量**：`/api/**` 全 503
+    「Agent Host unavailable」而静态页正常 = host 子进程在**解析期**就死了（`banner` 硬写的
+    `const __dirname` 撞内联依赖）。`__dirname` / `__filename` 走 esbuild `inject`，只有
+    `require` 留 banner；`bundle-pi-core` 对每个产物跑 `node --check`。细节见 `docs/agents-notes.md`。
 
 
 ## 详细笔记（不在系统提示里）
 
-- 阶段八约束（发布基础设施 / Windows 原生体验）、当前 UI 状态与目录结构、外部参考与指令、
-  Next.js 注意事项：见 `docs/agents-notes.md`（需要时再读，别让它常驻上下文）。
+阶段八约束、当前 UI 状态与目录结构、外部参考、Next.js 注意事项、打包层陷阱的具体来龙去脉：
+见 `docs/agents-notes.md`（需要时再读，别让它常驻上下文）。
 ## globalThis 状态
 
 ### Next 侧（HMR 安全，必须挂全局）
