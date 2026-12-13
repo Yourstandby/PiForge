@@ -2,13 +2,11 @@
 
 import { isValidElement, useMemo, useState, type ReactNode } from "react";
 
-import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { type Components } from "react-markdown";
 import { PREVIEW_CHARS, previewWithConclusion } from "@/lib/collab/preview";
 import { emphasizeProse } from "@/lib/collab/prose-emphasis";
 import { normalizeProse } from "@/lib/collab/prose";
+import { MarkdownBody } from "./MarkdownBody";
 import { useI18n } from "./I18nProvider";
 
 /**
@@ -18,8 +16,6 @@ import { useI18n } from "./I18nProvider";
  * 变成一行行小字 —— 这正是「同一段回复在主对话里读得下去、在协作页里读不下去」
  * 的原因。这里不再另立排版，直接复用主对话的 14px/1.68 正文样式。
  */
-const MARKDOWN_PLUGINS = { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins: [rehypeKatex] };
-
 /**
  * 语气块只由**首词**决定 —— 这是写作者与渲染层之间唯一的约定，不做语义猜测：
  * 一段以「下一步 / 待你」开头就是行动项（该抢注意力），以「自主决策 / 备注」开头
@@ -87,9 +83,7 @@ export function MarkdownView({
     /* data-clipped 只给样式用：折叠时正文底部要一条渐隐，不然截断处像被刀切过。 */
     <div className={className} data-clipped={clipped ? "true" : undefined}>
       <div className="markdown-body">
-        <ReactMarkdown {...MARKDOWN_PLUGINS} components={MARKDOWN_COMPONENTS}>
-          {body}
-        </ReactMarkdown>
+        <MarkdownBody text={body} components={MARKDOWN_COMPONENTS} />
       </div>
       {collapsible && (
         <button

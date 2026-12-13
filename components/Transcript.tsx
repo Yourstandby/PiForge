@@ -3,10 +3,7 @@
 import type { TranslationKey } from "@/lib/i18n";
 
 import { Children, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+import { type Components } from "react-markdown";
 import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
@@ -24,6 +21,7 @@ import { isEditToolName, toolDiffPath, toolDiffRows } from "@/lib/tool-diff";
 import { settleToolMs, toolClockFor, type ToolClock } from "@/lib/tool-clock";
 import { ImageLightbox } from "./chat-input/ImageLightbox";
 import { useI18n } from "./I18nProvider";
+import { MarkdownBody } from "./MarkdownBody";
 import { useTypedText } from "@/hooks/useSmoothTypewriter";
 import { DiffRows } from "./DiffRows";
 import { getFileName } from "@/lib/file-paths";
@@ -172,7 +170,6 @@ function LinkifiedChildren({
   );
 }
 
-const MARKDOWN_PLUGINS = { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins: [rehypeKatex] };
 
 type InsertCodeHandler = (code: string, language?: string) => void;
 
@@ -2163,9 +2160,7 @@ function AssistantBlocks({
   if (blocks.length === 0) {
     return (
       <>
-        <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
-          {normalizeMarkdownSource(turn.text)}
-        </ReactMarkdown>
+        <MarkdownBody text={normalizeMarkdownSource(turn.text)} components={markdownComponents} />
       </>
     );
   }
@@ -2208,13 +2203,11 @@ function AssistantBlocks({
               className={`my-2 ${CHAT_IMAGE_SIZE} rounded-lg border border-[#E3E8F2] object-contain`}
             />
           ) : block.kind === "text" ? (
-            <ReactMarkdown
+            <MarkdownBody
               key={`plain-text-${index}`}
-              {...MARKDOWN_PLUGINS}
+              text={normalizeMarkdownSource(block.text)}
               components={markdownComponents}
-            >
-              {normalizeMarkdownSource(block.text)}
-            </ReactMarkdown>
+            />
           ) : null,
         )}
       </>
@@ -2374,13 +2367,11 @@ function InterimNarration({
       {open && (
         <div className="interim-body">
           {segments.map((block, index) => (
-            <ReactMarkdown
+            <MarkdownBody
               key={`interim-${index}`}
-              {...MARKDOWN_PLUGINS}
+              text={normalizeMarkdownSource(block.text)}
               components={components}
-            >
-              {normalizeMarkdownSource(block.text)}
-            </ReactMarkdown>
+            />
           ))}
         </div>
       )}
@@ -2435,9 +2426,7 @@ function FoldableMarkdown({
   return (
     <>
       <div className="turn-fold-body" data-folded={foldable && !open ? "true" : "false"}>
-        <ReactMarkdown {...MARKDOWN_PLUGINS} components={components}>
-          {normalizeMarkdownSource(source)}
-        </ReactMarkdown>
+        <MarkdownBody text={normalizeMarkdownSource(source)} components={components} />
       </div>
       {foldable && (
         <button

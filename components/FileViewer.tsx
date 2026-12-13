@@ -3,8 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { syntaxThemeFor } from "@/lib/syntax-theme";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { MarkdownBody } from "./MarkdownBody";
 import { encodeFilePathForApi, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import { getVirtualLineWindow } from "./file-viewer-virtualization";
 import { shouldUseLargeSourceViewer } from "./file-viewer-large-source";
@@ -1321,7 +1320,7 @@ function TextFileViewer({ filePath, cwd, line }: Props) {
             className="markdown-body markdown-file-preview"
             style={{ padding: "28px 40px 48px", maxWidth: 860, margin: "0 auto" }}
           >
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{data.content}</ReactMarkdown>
+            <MarkdownBody text={data.content} />
           </div>
         ) : isLargeSource ? (
           <PlainTextViewer content={content} wrapLines={wrapLines} showLargeFileNotice targetLine={line} />
