@@ -138,3 +138,11 @@ PR 被 squash 合并后，main 上多出来的是**一个新的压缩提交**，
   `git merge-tree --write-tree` 算一棵合并树，不碰工作区、不留合并状态。
 - 跳过：`git push --no-verify` 或 `SKIP_MERGEABLE_CHECK=1`。CI 的
   `.github/workflows/mergeable.yml` 在 PR 上跑同一脚本，冲突会变成一条红色检查项。
+
+## T3 移植层的第三方归属
+
+- `components/t3/**`、`lib/t3/**` 里大量代码来自 T3 Code（MIT © 2026 T3 Tools Inc.），
+  逐文件保留了原注释；生成脚本见 `scripts/port-t3-theme.mjs` / `port-t3-ui.mjs`。
+- 文件图标来自 `@pierre/trees`（Apache-2.0）的内置 sprite，经
+  `lib/t3/pierre-icons.ts` 使用；**不要再自己按后缀画一套近似图标**——
+  那是「看着像」和「一模一样」的差距。
