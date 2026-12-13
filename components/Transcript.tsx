@@ -22,6 +22,8 @@ import { settleToolMs, toolClockFor, type ToolClock } from "@/lib/tool-clock";
 import { ImageLightbox } from "./chat-input/ImageLightbox";
 import { useI18n } from "./I18nProvider";
 import { MarkdownBody } from "./MarkdownBody";
+import { T3CodeBlock } from "./markdown/t3/T3CodeBlock";
+import { T3_CODE_BLOCK_ENABLED } from "@/lib/markdown/t3/code/toggle";
 import { useTypedText } from "@/hooks/useSmoothTypewriter";
 import { DiffRows } from "./DiffRows";
 import { getFileName } from "@/lib/file-paths";
@@ -189,6 +191,21 @@ function CodeBlock({
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   if (lang === "mermaid") return <MermaidBlock code={code} />;
+  /**
+   * 移植的 t3 代码块外壳（`NEXT_PUBLIC_T3_CODE_BLOCK=1` 才启用）。
+   * 下面原有的实现一行没动 —— 这是有意的：两套并存，删掉环境变量就回到原来的观感。
+   */
+  if (T3_CODE_BLOCK_ENABLED) {
+    return (
+      <T3CodeBlock
+        code={code}
+        language={lang}
+        onInsertCode={onInsertCode}
+        onApply={onApply}
+        applyTargetName={applyTargetName}
+      />
+    );
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
