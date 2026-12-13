@@ -9,6 +9,7 @@ import { jsx, jsxs } from "react/jsx-runtime";
 import { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 
 import { renderChatMarkdownHast, type ChatMarkdownOptions } from "@/lib/markdown/t3";
+import { T3MarkdownTable } from "./markdown/t3/T3MarkdownTable";
 import { useI18n } from "./I18nProvider";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -55,7 +56,10 @@ export const MarkdownAlertBlockquote: NonNullable<Components["blockquote"]> = ({
   );
 };
 
-const DEFAULT_COMPONENTS: Partial<Components> = { blockquote: MarkdownAlertBlockquote };
+const DEFAULT_COMPONENTS: Partial<Components> = {
+  blockquote: MarkdownAlertBlockquote,
+  table: T3MarkdownTable as NonNullable<Components["table"]>,
+};
 
 /**
  * `hast-util-to-jsx-runtime` 不管 URL 属性。t3 的渲染器同样自己在转换（markdownRenderer.ts 的

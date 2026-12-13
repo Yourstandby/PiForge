@@ -324,6 +324,70 @@ html[data-electron-platform="darwin"] .lightbox-toolbar {
 .markdown-body [data-markdown-alert="caution"] > p[data-markdown-alert-label] { color: #DC2626; }
 .markdown-body [data-markdown-alert="insight"] { border-left-color: var(--accent); }
 .markdown-body [data-markdown-alert="insight"] > p[data-markdown-alert-label] { color: var(--accent); }
+/* 宽表：横向滚动 + 右缘渐隐，不撑破对话栏；复制入口贴在表格右上角。 */
+.markdown-table-container {
+  position: relative;
+  margin: 12px 0;
+}
+.markdown-table-scroll {
+  overflow-x: auto;
+  /** 渐隐遮罩只在真的溢出时提示，右侧 24px。 */
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.markdown-table-scroll > table {
+  margin: 0;
+}
+.markdown-table-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+}
+.markdown-table-copy {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  padding: 2px 4px;
+  color: var(--text-faint, #9aa3b0);
+  background: none;
+  opacity: 0;
+  transition: opacity 120ms, background-color 120ms, color 120ms;
+}
+.markdown-table-container:hover .markdown-table-copy,
+.markdown-table-copy[aria-expanded="true"],
+.markdown-table-copy:focus-visible {
+  opacity: 1;
+}
+.markdown-table-copy:hover {
+  background: #e8effb;
+  color: var(--accent-strong, #2563eb);
+}
+.markdown-table-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  margin-top: 2px;
+  border: 1px solid #e3e8f2;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgb(15 23 42 / 12%);
+  padding: 4px;
+  z-index: 20;
+}
+.markdown-table-menu button {
+  border-radius: 5px;
+  padding: 4px 8px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text, #111827);
+  background: none;
+}
+.markdown-table-menu button:hover {
+  background: #e8effb;
+  color: var(--accent-strong, #2563eb);
+}
 .markdown-body table {
   border-collapse: collapse;
   width: 100%;
