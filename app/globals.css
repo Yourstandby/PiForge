@@ -291,6 +291,39 @@ html[data-electron-platform="darwin"] .lightbox-toolbar {
   color: var(--text-muted);
   background: var(--bg-subtle);
 }
+/* GFM 告警块（> [!NOTE]）：管线把标记换成 data-markdown-alert，边框与标题色按类着色。
+   颜色用字面量，和对话区其它卡片一致（不走 Tailwind 调色板 class）。 */
+.markdown-body [data-markdown-alert] {
+  border-left: 2px solid var(--border);
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  background: none;
+}
+.markdown-body [data-markdown-alert] > p[data-markdown-alert-label] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.markdown-body [data-markdown-alert] > p[data-markdown-alert-label] svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.markdown-body [data-markdown-alert="note"] { border-left-color: #3B82F6; }
+.markdown-body [data-markdown-alert="note"] > p[data-markdown-alert-label] { color: #2563EB; }
+.markdown-body [data-markdown-alert="tip"] { border-left-color: #10B981; }
+.markdown-body [data-markdown-alert="tip"] > p[data-markdown-alert-label] { color: #059669; }
+.markdown-body [data-markdown-alert="important"] { border-left-color: #A855F7; }
+.markdown-body [data-markdown-alert="important"] > p[data-markdown-alert-label] { color: #9333EA; }
+.markdown-body [data-markdown-alert="warning"] { border-left-color: #F59E0B; }
+.markdown-body [data-markdown-alert="warning"] > p[data-markdown-alert-label] { color: #D97706; }
+.markdown-body [data-markdown-alert="caution"] { border-left-color: #EF4444; }
+.markdown-body [data-markdown-alert="caution"] > p[data-markdown-alert-label] { color: #DC2626; }
+.markdown-body [data-markdown-alert="insight"] { border-left-color: var(--accent); }
+.markdown-body [data-markdown-alert="insight"] > p[data-markdown-alert-label] { color: var(--accent); }
 .markdown-body table {
   border-collapse: collapse;
   width: 100%;
