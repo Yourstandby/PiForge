@@ -1,0 +1,560 @@
+/* 由 scripts/port-t3-theme.mjs 生成，禁止手改。来源：T3 Code（MIT © 2026 T3 Tools Inc.）
+ * D:/Pi/t3code/apps/web/src/index.css
+ *
+ * 只在 <div data-t3> 子树内生效：PiForge 的 :root / :root[data-theme="dark"] 不受影响。
+ * 对应的 @theme inline 映射（把 T3 的类名接上这些原始变量）在 app/globals.css 末尾。 */
+
+[data-t3] {
+color-scheme: light;
+  --radius: 0.5rem;
+  --background: var(--color-zinc-25);
+  --app-chrome-background: var(--background);
+  --toolbar-background: var(--app-chrome-background);
+  --toolbar-foreground: var(--foreground);
+  --toolbar-border: var(--border);
+  --toolbar-control: var(--popover);
+  --toolbar-control-foreground: var(--foreground);
+  --toolbar-control-hover: var(--accent);
+  --surface-raised: color-mix(in srgb, var(--card) 20%, transparent);
+  --foreground: var(--color-zinc-900);
+  --card: var(--color-white);
+  --card-foreground: var(--color-zinc-900);
+  --popover: var(--color-white);
+  --popover-foreground: var(--color-zinc-900);
+  --primary: oklch(0.488 0.217 264);
+  --primary-foreground: var(--color-white);
+  --secondary: var(--color-zinc-50);
+  --secondary-foreground: var(--color-zinc-800);
+  --muted: var(--color-zinc-50);
+  --muted-foreground: var(--color-zinc-500);
+  --placeholder: var(--muted-foreground);
+  --secondary-label: var(--muted-foreground);
+  --icon-muted: var(--muted-foreground);
+  /* One step past the accent, so a user turn stands off the near-white canvas. */
+  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
+  --message-foreground: var(--foreground);
+  --message-action: var(--primary);
+  --message-action-foreground: var(--primary-foreground);
+  --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
+  --accent: var(--color-zinc-100);
+  --accent-foreground: var(--color-zinc-900);
+  --error: var(--color-red-500);
+  --error-foreground: var(--color-red-700);
+  --tool-error-icon: var(--error);
+  --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
+  --destructive: var(--error);
+  --border: var(--color-zinc-200);
+  --input: var(--color-zinc-300);
+  --ring: var(--primary);
+  --destructive-foreground: var(--error-foreground);
+  --info: var(--color-blue-500);
+  --info-foreground: var(--color-blue-700);
+  /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
+  --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
+  /* Messages from a guest link, and the sidebar Request status. */
+  --guest: var(--color-fuchsia-500);
+  --guest-foreground: var(--color-fuchsia-600);
+  --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-700);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-700);
+  --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
+  --update: var(--primary);
+  --update-foreground: var(--primary);
+  /* Keep every sidebar primitive on the same light surface hierarchy, including
+     portaled mobile sheets and settings navigation outside the app sidebar. */
+  --sidebar: var(--color-zinc-50);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-muted-foreground: var(--muted-foreground);
+  --sidebar-control-surface: var(--color-zinc-100);
+  --sidebar-row-hover: var(--color-zinc-25);
+  --sidebar-row-active: var(--color-white);
+  --sidebar-row-selected: var(--color-white);
+  --sidebar-border: var(--border);
+  --sidebar-stage-fade: var(--sidebar);
+  --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
+  --code-foreground: var(--foreground);
+  --terminal-background: var(--background);
+  --terminal-foreground: var(--foreground);
+  --terminal-cursor: rgb(38 56 78);
+  --terminal-selection-background: rgb(37 63 99 / 20%);
+
+  /* T3 自己的调色板，PiForge 没有这个名字。 */
+  --color-zinc-25: oklch(99.2% 0 0);
+
+  /* composer 版面 / 玻璃层：T3 的 ComposerSurface 直接用这几个变量。 */
+  --chat-content-max-width: 46rem;
+  --glass-opacity: 80%;
+  --glass-blur: 12px;
+  --glass-saturation: 1.14;
+  --appearance-contrast-border-boost: 0%;
+  --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
+
+  /* T3 的字体与 chip 强调色（原样取自其 @theme 与 lib/contextChipAccents.ts）。 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --context-chip-image: oklch(0.62 0.136 237);
+  --context-chip-video: oklch(0.62 0.16 48);
+  --context-chip-file: oklch(0.62 0.136 237);
+  --context-chip-mention: oklch(0.62 0.11 215);
+  --context-chip-terminal: oklch(0.62 0.134 163);
+  --context-chip-element: oklch(0.62 0.134 70);
+  --context-chip-preview-annotation: oklch(0.62 0.134 70);
+  --context-chip-review-comment: oklch(0.62 0.16 292);
+  --context-chip-pull-request: oklch(0.62 0.16 277);
+  --context-chip-pr-open: oklch(0.62 0.134 163);
+  --context-chip-pr-draft: oklch(0.62 0.02 259);
+  --context-chip-pr-merged: oklch(0.62 0.16 292);
+  --context-chip-pr-closed: oklch(0.62 0.16 16);
+  --context-chip-skill: oklch(0.62 0.16 322);
+  --context-chip-model: oklch(0.62 0.13 105);
+  --context-chip-thread: oklch(0.62 0.12 190);
+  --context-chip-environment: oklch(0.62 0.11 145);
+  --context-chip-citation: oklch(0.62 0.16 259);
+  --context-chip-doc-pdf: oklch(0.62 0.16 24);
+  --context-chip-doc-word: oklch(0.62 0.136 248);
+  --context-chip-doc-spreadsheet: oklch(0.62 0.134 148);
+  --context-chip-doc-slides: oklch(0.62 0.134 56);
+  --context-chip-doc-epub: oklch(0.62 0.16 291);
+
+  /* 与 PiForge 撞名的 5 个令牌：只在子树内换成 T3 的值，避免改到老界面。 */
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-info: var(--info);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+
+  /* T3 的圆角由 --radius 派生。放在子树里，PiForge 的 rounded-* 保持原值。 */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --control-radius: 0.5rem;
+}
+
+:root[data-theme="dark"] [data-t3] {
+color-scheme: dark;
+    /* The canvas is true black, matching the sidebar. Raised surfaces keep the tone they had
+       over neutral-950, so cards, popovers, and the composer still lift. Borders and hover
+       states provide separation without milky gray fills. */
+    --background: #000;
+    --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+    --foreground: var(--color-neutral-100);
+    --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+    --card-foreground: var(--color-neutral-100);
+    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+    --popover-foreground: var(--color-neutral-100);
+    --primary: oklch(0.571 0.21 264);
+    --secondary: rgb(255 255 255 / 3%);
+    --secondary-foreground: var(--color-neutral-100);
+    --muted: rgb(255 255 255 / 3%);
+    --muted-foreground: var(--color-neutral-400);
+    --accent: rgb(255 255 255 / 4%);
+    --accent-foreground: var(--color-neutral-100);
+    /* A user turn sits above the composer tone, level with the selected sidebar row. */
+    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+    --error-foreground: var(--color-red-400);
+    --tool-error-icon: #fca5a5;
+    --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
+    --border: rgb(255 255 255 / 8%);
+    --input: rgb(255 255 255 / 11%);
+    --info-foreground: var(--color-blue-400);
+    --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
+    --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
+    --guest-foreground: var(--color-fuchsia-300);
+    --success-foreground: var(--color-emerald-400);
+    --warning-foreground: var(--color-amber-400);
+    --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+    --update-foreground: var(--color-blue-400);
+    --sidebar: var(--card);
+    --sidebar-control-surface: var(--muted);
+    --sidebar-row-hover: var(--accent);
+    --sidebar-row-active: var(--accent);
+    --sidebar-row-selected: var(--muted);
+    --sidebar-stage-fade: var(--card);
+    --terminal-cursor: rgb(180 203 255);
+    --terminal-selection-background: rgb(180 203 255 / 25%);
+
+  /* 夜晚的玻璃层：T3 在 @variant dark 里改这三个（见其 index.css 的 :root 块）。 */
+  --glass-blur: 16px;
+  --glass-saturation: 1.08;
+}
+
+/* T3 的 markdown 排版（.chat-markdown → .t3-markdown）。用法：给正文容器加上 .t3-markdown。 */
+.t3-markdown > :first-child {
+  margin-top: 0;
+}
+
+.t3-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.t3-markdown h1,
+.t3-markdown h2,
+.t3-markdown h3,
+.t3-markdown h4,
+.t3-markdown h5,
+.t3-markdown h6 {
+  margin: 1.25rem 0 0.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.t3-markdown h1 {
+  font-size: 1.25rem;
+}
+
+.t3-markdown h2 {
+  font-size: 1.125rem;
+}
+
+.t3-markdown h3 {
+  font-size: 1rem;
+}
+
+.t3-markdown h4,
+.t3-markdown h5,
+.t3-markdown h6 {
+  font-size: 0.875rem;
+}
+
+.t3-markdown h6 {
+  color: var(--muted-foreground);
+}
+
+.t3-markdown ul {
+  --list-gutter: 1.25rem;
+  padding-inline-start: 1.25rem;
+  list-style-type: disc;
+}
+
+.t3-markdown ol {
+  --list-gutter: max(1.25rem, var(--list-marker-sans, 0px));
+  padding-inline-start: var(--list-gutter, 1.25rem);
+  list-style-type: decimal;
+}
+
+.t3-markdown ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+.t3-markdown ul ul {
+  list-style-type: circle;
+}
+
+.t3-markdown ul ul ul {
+  list-style-type: square;
+}
+
+.t3-markdown ol ol {
+  list-style-type: lower-alpha;
+}
+
+.t3-markdown ol ol ol {
+  list-style-type: lower-roman;
+}
+
+.t3-markdown [data-leading-whitespace] {
+  white-space: pre-wrap;
+  user-select: none;
+}
+
+.t3-markdown li + li {
+  margin-top: 0.25rem;
+}
+
+.t3-markdown li.task-list-item {
+  list-style-type: none;
+}
+
+.t3-markdown li.task-list-item input[type="checkbox"] {
+  margin-block: 0 0.15em;
+  margin-inline: calc(-1 * var(--list-gutter, 1.25rem)) 0.35em;
+  vertical-align: middle;
+}
+
+.t3-markdown img {
+  display: inline-block;
+}
+
+.t3-markdown a {
+  text-decoration: none;
+}
+
+.t3-markdown-file-link > :is(svg, img) {
+  display: inline;
+  margin-inline-end: 0.2em;
+  vertical-align: -0.125em;
+}
+
+.t3-markdown blockquote {
+  border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
+  padding-inline-start: 0.8rem;
+  color: inherit;
+}
+
+.t3-markdown hr {
+  @variant dark {
+    border-color: var(--muted-foreground);
+  }
+}
+
+.t3-markdown section[data-footnotes] {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.t3-markdown section[data-footnotes] ol {
+  margin: 0;
+}
+
+.t3-markdown section[data-footnotes] li + li {
+  margin-top: 0.35rem;
+}
+
+.t3-markdown a[data-footnote-ref],
+.t3-markdown a[data-footnote-backref] {
+  display: inline-flex;
+  min-width: 1rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.25rem;
+  text-decoration: none;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.t3-markdown :not(pre) > code {
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  padding: 0.1em 0.35em;
+  color: var(--foreground);
+  font-size: 0.85em;
+}
+
+.t3-markdown strong {
+  font-weight: 700;
+}
+
+.t3-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--muted);
+  padding: 0.8rem 0.9rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+
+.t3-markdown pre code {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.t3-markdown pre::-webkit-scrollbar {
+  height: var(--app-scrollbar-width);
+}
+
+.t3-markdown pre::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--app-scrollbar-thumb);
+}
+
+.t3-markdown pre::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
+}
+
+.t3-markdown .t3-markdown-codeblock pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.t3-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-size: 0.875rem;
+}
+
+.t3-markdown th,
+.t3-markdown td {
+  padding: 0.45rem 0.75rem;
+  text-wrap: pretty;
+  text-align: start;
+  vertical-align: top;
+}
+
+.t3-markdown :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
+.t3-markdown :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.t3-markdown thead th {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  padding-block: 0.55rem;
+  font-weight: 600;
+}
+
+.t3-markdown tbody td {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.t3-markdown :is(th, td) {
+  max-width: 24rem;
+  overflow-wrap: break-word;
+}
+
+.t3-markdown [data-markdown-math] {
+  font-weight: normal;
+  font-style: normal;
+}
+
+.t3-markdown [data-markdown-math] > svg {
+  font-size: 1.21em;
+}
+
+.t3-markdown :is(th, td):has([data-markdown-math]) {
+  max-width: none;
+}
+
+/* 工具展开体的词法着色（lib/t3/highlight.ts）。
+   颜色是 GitHub 那套（T3 的 shiki 主题就是同一族），明暗两档写成 light-dark，
+   和文字一起变。只给类别上色，具体文本由 tokenizer 决定。 */
+[data-t3] [data-code-token] {
+  color: inherit;
+}
+/* 类别照 shiki 的 GitHub 主题（T3 的代码主题就是这一族），明暗两档。 */
+[data-t3] [data-code-token="keyword"] { color: light-dark(#cf222e, #ff7b72); }
+[data-t3] [data-code-token="constant"] { color: light-dark(#0550ae, #79c0ff); }
+[data-t3] [data-code-token="string"] { color: light-dark(#0a3069, #a5d6ff); }
+[data-t3] [data-code-token="escape"] { color: light-dark(#0550ae, #79c0ff); }
+[data-t3] [data-code-token="comment"] { color: light-dark(#6e7781, #8b949e); font-style: italic; }
+[data-t3] [data-code-token="number"] { color: light-dark(#0550ae, #79c0ff); }
+[data-t3] [data-code-token="function"] { color: light-dark(#8250df, #d2a8ff); }
+[data-t3] [data-code-token="builtin"] { color: light-dark(#0550ae, #79c0ff); }
+[data-t3] [data-code-token="property"] { color: light-dark(#0550ae, #79c0ff); }
+[data-t3] [data-code-token="variable"] { color: light-dark(#953800, #ffa657); }
+[data-t3] [data-code-token="type"] { color: light-dark(#953800, #ffa657); }
+[data-t3] [data-code-token="flag"] { color: light-dark(#8250df, #d2a8ff); }
+[data-t3] [data-code-token="path"] { color: light-dark(#0a3069, #a5d6ff); }
+[data-t3] [data-code-token="operator"] { color: light-dark(#cf222e, #ff7b72); }
+
+/* T3 内核时整个外壳换成 T3 的配色（`lib/ui-kernel.ts` 把 data-ui-kernel 写到 <html>）。
+   只换 PiForge 的语义色，不动 T3 自己的调色板：后者仍只在 [data-t3] 子树里生效。 */
+:root[data-ui-kernel="t3"] {
+  /* 原始变量：夜晚模式那张「浅色字面量 → 令牌」映射表读的是这一组。 */
+  --bg: var(--color-zinc-25);
+  --bg-panel: var(--color-white);
+  --bg-elevated: var(--color-white);
+  --bg-hover: var(--color-zinc-100);
+  --bg-selected: var(--color-zinc-50);
+  --bg-subtle: var(--color-zinc-50);
+  --border: var(--color-zinc-200);
+  --divider: var(--color-zinc-200);
+  --text: var(--color-zinc-900);
+  --text-strong: var(--color-zinc-900);
+  --text-muted: var(--color-zinc-500);
+  --text-dim: var(--color-zinc-500);
+  --accent: oklch(0.488 0.217 264);
+  --accent-soft: color-mix(in srgb, oklch(0.488 0.217 264) 16%, transparent);
+  --accent-contrast: var(--color-white);
+  --danger: var(--color-red-500);
+  --material-popover: var(--color-white);
+  /* 字体也换掉：行高与字形宽度直接决定观感，沿用 PiForge 的 Inter 就只是"像"。 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Tailwind 工具类读的是这一组（@theme 里写死字面量的那几个要一起改）。 */
+  --color-bg: var(--color-zinc-25);
+  --color-bg-panel: var(--color-white);
+  --color-bg-elevated: var(--color-white);
+  --color-bg-hover: var(--color-zinc-100);
+  --color-bg-selected: var(--color-zinc-50);
+  --color-bg-subtle: var(--color-zinc-50);
+  --color-ink: var(--color-zinc-900);
+  --color-ink-soft: var(--color-zinc-900);
+  --color-ink-muted: var(--color-zinc-500);
+  --color-ink-faint: var(--color-zinc-500);
+  --color-text: var(--color-zinc-900);
+  --color-text-strong: var(--color-zinc-900);
+  --color-text-muted: var(--color-zinc-500);
+  --color-text-dim: var(--color-zinc-500);
+  --color-line: var(--color-zinc-200);
+  --color-divider: var(--color-zinc-200);
+  --color-border-subtle: var(--color-zinc-200);
+  --color-accent: oklch(0.488 0.217 264);
+  --color-accent-strong: oklch(0.488 0.217 264);
+  --color-accent-hover: oklch(0.488 0.217 264);
+  --color-accent-soft: color-mix(in srgb, oklch(0.488 0.217 264) 16%, transparent);
+  --color-accent-contrast: var(--color-white);
+  --color-danger: var(--color-red-500);
+}
+
+:root[data-theme="dark"][data-ui-kernel="t3"] {
+  /* 原始变量：夜晚模式那张「浅色字面量 → 令牌」映射表读的是这一组。 */
+  --bg: #000;
+  --bg-panel: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --bg-elevated: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --bg-hover: rgb(255 255 255 / 4%);
+  --bg-selected: rgb(255 255 255 / 3%);
+  --bg-subtle: rgb(255 255 255 / 3%);
+  --border: rgb(255 255 255 / 8%);
+  --divider: rgb(255 255 255 / 8%);
+  --text: var(--color-neutral-100);
+  --text-strong: var(--color-neutral-100);
+  --text-muted: var(--color-neutral-400);
+  --text-dim: var(--color-neutral-400);
+  --accent: oklch(0.571 0.21 264);
+  --accent-soft: color-mix(in srgb, oklch(0.571 0.21 264) 16%, transparent);
+  --accent-contrast: var(--color-white);
+  --danger: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+  --material-popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  /* 字体也换掉：行高与字形宽度直接决定观感，沿用 PiForge 的 Inter 就只是"像"。 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Tailwind 工具类读的是这一组（@theme 里写死字面量的那几个要一起改）。 */
+  --color-bg: #000;
+  --color-bg-panel: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --color-bg-elevated: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --color-bg-hover: rgb(255 255 255 / 4%);
+  --color-bg-selected: rgb(255 255 255 / 3%);
+  --color-bg-subtle: rgb(255 255 255 / 3%);
+  --color-ink: var(--color-neutral-100);
+  --color-ink-soft: var(--color-neutral-100);
+  --color-ink-muted: var(--color-neutral-400);
+  --color-ink-faint: var(--color-neutral-400);
+  --color-text: var(--color-neutral-100);
+  --color-text-strong: var(--color-neutral-100);
+  --color-text-muted: var(--color-neutral-400);
+  --color-text-dim: var(--color-neutral-400);
+  --color-line: rgb(255 255 255 / 8%);
+  --color-divider: rgb(255 255 255 / 8%);
+  --color-border-subtle: rgb(255 255 255 / 8%);
+  --color-accent: oklch(0.571 0.21 264);
+  --color-accent-strong: oklch(0.571 0.21 264);
+  --color-accent-hover: oklch(0.571 0.21 264);
+  --color-accent-soft: color-mix(in srgb, oklch(0.571 0.21 264) 16%, transparent);
+  --color-accent-contrast: var(--color-white);
+  --color-danger: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+}

@@ -291,6 +291,103 @@ html[data-electron-platform="darwin"] .lightbox-toolbar {
   color: var(--text-muted);
   background: var(--bg-subtle);
 }
+/* GFM 告警块（> [!NOTE]）：管线把标记换成 data-markdown-alert，边框与标题色按类着色。
+   颜色用字面量，和对话区其它卡片一致（不走 Tailwind 调色板 class）。 */
+.markdown-body [data-markdown-alert] {
+  border-left: 2px solid var(--border);
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  background: none;
+}
+.markdown-body [data-markdown-alert] > p[data-markdown-alert-label] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.markdown-body [data-markdown-alert] > p[data-markdown-alert-label] svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.markdown-body [data-markdown-alert="note"] { border-left-color: #3B82F6; }
+.markdown-body [data-markdown-alert="note"] > p[data-markdown-alert-label] { color: #2563EB; }
+.markdown-body [data-markdown-alert="tip"] { border-left-color: #10B981; }
+.markdown-body [data-markdown-alert="tip"] > p[data-markdown-alert-label] { color: #059669; }
+.markdown-body [data-markdown-alert="important"] { border-left-color: #A855F7; }
+.markdown-body [data-markdown-alert="important"] > p[data-markdown-alert-label] { color: #9333EA; }
+.markdown-body [data-markdown-alert="warning"] { border-left-color: #F59E0B; }
+.markdown-body [data-markdown-alert="warning"] > p[data-markdown-alert-label] { color: #D97706; }
+.markdown-body [data-markdown-alert="caution"] { border-left-color: #EF4444; }
+.markdown-body [data-markdown-alert="caution"] > p[data-markdown-alert-label] { color: #DC2626; }
+.markdown-body [data-markdown-alert="insight"] { border-left-color: var(--accent); }
+.markdown-body [data-markdown-alert="insight"] > p[data-markdown-alert-label] { color: var(--accent); }
+/* 宽表：横向滚动 + 右缘渐隐，不撑破对话栏；复制入口贴在表格右上角。 */
+.markdown-table-container {
+  position: relative;
+  margin: 12px 0;
+}
+.markdown-table-scroll {
+  overflow-x: auto;
+  /** 渐隐遮罩只在真的溢出时提示，右侧 24px。 */
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.markdown-table-scroll > table {
+  margin: 0;
+}
+.markdown-table-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+}
+.markdown-table-copy {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  padding: 2px 4px;
+  color: var(--text-faint, #9aa3b0);
+  background: none;
+  opacity: 0;
+  transition: opacity 120ms, background-color 120ms, color 120ms;
+}
+.markdown-table-container:hover .markdown-table-copy,
+.markdown-table-copy[aria-expanded="true"],
+.markdown-table-copy:focus-visible {
+  opacity: 1;
+}
+.markdown-table-copy:hover {
+  background: #e8effb;
+  color: var(--accent-strong, #2563eb);
+}
+.markdown-table-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  margin-top: 2px;
+  border: 1px solid #e3e8f2;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgb(15 23 42 / 12%);
+  padding: 4px;
+  z-index: 20;
+}
+.markdown-table-menu button {
+  border-radius: 5px;
+  padding: 4px 8px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text, #111827);
+  background: none;
+}
+.markdown-table-menu button:hover {
+  background: #e8effb;
+  color: var(--accent-strong, #2563eb);
+}
 .markdown-body table {
   border-collapse: collapse;
   width: 100%;
@@ -2292,4 +2389,92 @@ html[data-window-hidden="true"] *::after {
   .lightbox-stage { animation: none; }
   .lightbox-root[data-closing="true"],
   .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: none; transform: none; }
+}
+
+/* ── T3 Code 移植层（components/t3/**）────────────────────────────────────────
+   上一段 @theme 是 PiForge 自己的调色板；这一段只是把 T3 的类名接上 T3 的原始变量，
+   原始变量的值全部落在 app/t3.css 的 [data-t3] 子树里（由 scripts/port-t3-theme.mjs
+   从 T3 源码生成，来源 MIT © 2026 T3 Tools Inc.）。
+   撞名的 5 个（accent / border / info / success / warning）**故意不在这里**：
+   在 @theme 里改写会波及全站，那 5 个改在 app/t3.css 的子树内覆盖。
+   含义：这些类名只在 [data-t3] 里有意义，子树外引用了就是 undefined。 */
+/* T3 的组件用 `dark:` 前缀，而 PiForge 的夜晚模式是 <html data-theme="dark">（不是
+   prefers-color-scheme）。不改这一行，搬过来的 dark: 会跟着操作系统走：用户选了浅色、
+   系统是深色 —— 一半组件是黑的。PiForge 自己没有用过 dark: 工具类，所以改这里不伤老界面。 */
+@custom-variant dark (&:is([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  /* composer 的抬升阴影；T3 的 ComposerSurface 会引 shadow-composer。 */
+  --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-3xs: 0.625rem;
+  --text-3xs--line-height: calc(0.875 / 0.625);
+  --text-4xs: 0.5rem;
+  --text-4xs--line-height: 1;
+  --text-5xs: 0.4375rem;
+  --text-5xs--line-height: 1;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-placeholder: var(--placeholder);
+  --color-code: var(--code-background);
+  --color-icon-muted: var(--icon-muted);
+  --color-secondary-label: var(--secondary-label);
+  --color-error: var(--error);
+  --color-error-foreground: var(--error-foreground);
+  --color-error-surface: var(--error-surface);
+  --color-tool-error-icon: var(--tool-error-icon);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-surface: var(--warning-surface);
+  --color-success-foreground: var(--success-foreground);
+  --color-info-foreground: var(--info-foreground);
+  --color-update: var(--update);
+  --color-update-foreground: var(--update-foreground);
+  --color-diff-addition: var(--diff-addition);
+  --color-diff-deletion: var(--diff-deletion);
+  --color-diff-addition-foreground: var(--diff-addition-foreground);
+  --color-diff-deletion-foreground: var(--diff-deletion-foreground);
+  --color-guest: var(--guest);
+  --color-guest-foreground: var(--guest-foreground);
+  --color-guest-surface: var(--guest-surface);
+  --color-message: var(--message-surface);
+  --color-message-foreground: var(--message-foreground);
+  --color-message-action: var(--message-action);
+  --color-message-action-foreground: var(--message-action-foreground);
+  --color-message-action-hover: var(--message-action-hover);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted-foreground: var(--sidebar-muted-foreground);
+  --color-sidebar-control-surface: var(--sidebar-control-surface);
+  --color-sidebar-row-hover: var(--sidebar-row-hover);
+  --color-sidebar-row-active: var(--sidebar-row-active);
+  --color-sidebar-row-selected: var(--sidebar-row-selected);
+  --color-sidebar-border: var(--sidebar-border);
+}
+
+/* T3 的玻璃层工具类（原样取自其 index.css 的 @utility surface-glass）。
+   读的是 [data-t3] 里的 --glass-* 与 --background，所以只在子树内画出玻璃效果。 */
+@utility surface-glass {
+  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background: var(--background) !important;
+  }
 }

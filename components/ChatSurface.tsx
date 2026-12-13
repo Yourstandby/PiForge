@@ -10,6 +10,9 @@ import { useAudio } from "@/hooks/useAudio";
 import { useHostHealth } from "@/hooks/useHostHealth";
 import { estimateContextTokens, resolveTokenGuards, takeResumeBaseline, type TokenGuardKind } from "@/lib/token-guard";
 import { compactionNoticeText } from "@/lib/compaction-notice";
+import { useUiKernel } from "@/lib/ui-kernel";
+import { ModelSelector } from "@/components/chat-input/ModelSelector";
+import { T3SessionView } from "@/components/t3/session/T3SessionView";
 import { formatTokenCount } from "@/lib/token-format";
 import { agentsFeed } from "@/lib/collab/live-store";
 import { TokenGuardBanner } from "./TokenGuardBanner";
@@ -680,8 +683,13 @@ function ChatSession({
     [chat, onDraftChange],
   );
 
-  const rawStreaming = chat.streamState.isStreaming ? chat.streamState.streamingMessage : null;
-  /**
+  /** 界面内核：`t3` 时整个会话区换成移植层（见 components/t3/session），
+      数据源不变 —— 同一份 messages、同一条发送链路。 */
+  const uiKernel = useUiKernel();
+  /** T3 内核的附件：状态留在这里，切内核/切标签都不该丢掉已经贴好的图。 */
+  const [t3Images, setT3Images] = useState<AttachedImage[]>([]);
+
+  const rawStreaming = chat.streamState.isStreaming ? chat.streamState.streamingMessage : null;  /**
    * 平滑打字机：上游 chunk 粒度可能极大（一次几百字），这里用 rAF 每帧放 3 个字，
    * 流式结束后 `enabled=false` 会瞬间补齐剩余字符。
    */
@@ -2448,9 +2456,77 @@ function ChatSession({
     ],
   );
 
+  /**
+   * T3 内核：同一份会话数据，换一套渲染。
+   * 放在这里（所有 hook 之后、原布局之前）而不是塞进 ternary 里 —— 原来的
+   * 布局是滚动锚 + 哨兵 + 右侧导航 + 看门狗横幅织在一起的，硬插进去的风险
+   * 远大于收益；两套内核各自整块渲染，切换就是换个 return。
+   */
+  if (uiKernel === "t3") {
+    return (
+      <WatchdogSessionProvider sessionId={session?.id ?? null}>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* 扩展的 confirm/select/input 会阻塞 agent 直到被回答：T3 内核下也必须渲染，
+              否则切了内核就再也答不了扩展的问题（会话直接卡死）。 */}
+          <ExtensionUiDialog
+            request={chat.extensionUiRequest}
+            onRespond={chat.handleExtensionUiRespond}
+          />
+          {loadFailed ? (
+            <div className="flex flex-1 items-center justify-center px-8">
+              <p className="text-[13px] text-ink-muted">
+                {visibleErrorMessage(chat.error) ?? t("chat.loadFailed")}
+              </p>
+            </div>
+          ) : (
+          <div data-t3 className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+            <T3SessionView
+              messages={chat.messages}
+              streaming={(streaming as AgentMessage | null) ?? null}
+              agentRunning={chat.agentRunning}
+              draft={draft}
+              onDraftChange={onDraftChange}
+              disabled={hostHealth.state !== "ready"}
+              liveToolOutput={chat.liveToolOutput}
+              entryIds={chat.entryIds}
+              cwd={session?.cwd ?? newSessionCwd ?? null}
+              {...(onOpenFile ? { onOpenFile } : {})}
+              onFork={(entryId) => void chat.handleFork(entryId)}
+              pendingLabel={chat.extensionUiRequest ? "引擎在等这个请求的答复" : null}
+              onStop={() => void chat.handleAbort()}
+              images={t3Images}
+              onImagesChange={setT3Images}
+              composerFooter={
+                <ModelSelector
+                  isStreaming={chat.agentRunning}
+                  model={currentModel}
+                  modelNames={chat.modelNames}
+                  modelList={chat.modelList}
+                  autoRouting={chat.autoRouting}
+                  onModelChange={chat.handleModelChange}
+                  compact
+                />
+              }
+              onSend={(text, images) => {
+                resumeFollow();
+                void prepareOutgoing(text).then((outgoing) => {
+                  if (outgoing.cancel) return;
+                  setRetractNotice(null);
+                  void captureTurnCheckpoint(session?.id ?? "", chat.branches?.leafId ?? null);
+                  void chat.handleSend(outgoing.text, images);
+                  setT3Images([]);
+                });
+              }}
+            />
+          </div>
+          )}
+        </main>
+      </WatchdogSessionProvider>
+    );
+  }
+
   return (
-    <WatchdogSessionProvider sessionId={session?.id ?? null}>
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FCFCFA]">
+    <WatchdogSessionProvider sessionId={session?.id ?? null}>    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FCFCFA]">
       {/* Extension UI: an extension awaiting input/select/confirm blocks the
           agent until this dialog answers, so it must render for every view. */}
       <ExtensionUiDialog

@@ -95,6 +95,25 @@ GIT_DIR=$PWD/.git GIT_INDEX_FILE=$PWD/.git/index \
 `taskkill` 命令。不想手敲就 `PIFORGE_PACK_KILL_BLOCKERS=1 npm run pack`（会自动结束
 这些进程再清）。残留的 `*.stale-*` 目录下次打包会顺手清掉。
 
+## 打包版「窗口能开、引擎全死」：bundle 的 CJS 全局量
+
+`/api/**` 全 503「Agent Host unavailable」而静态页正常时，通常是 host 子进程在**解析期**就
+死了，不是运行时才挂。
+
+esbuild 的 `banner` 会把 `const __dirname` / `const require` 硬写进顶层，与内联依赖撞名 ——
+Pi SDK 1.8.0 的 `dist/config.js` 顶层本来就有 `const __dirname`，两下一撞就是：
+
+```
+text
+SyntaxError: Identifier '__dirname' has already been declared
+```
+
+所以 `__dirname` / `__filename` 走 esbuild 的 `inject`，只有 `require` 留在 `banner`
+（esbuild 的 `__require` 只认自由变量）。注入实现见 `scripts/lib/esm-cjs-globals.mjs`，
+对应单测 `scripts/lib/esm-cjs-globals.test.mjs`。
+
+`bundle-pi-core` 现在对每个产物跑 `node --check`：这类破坏在构建期就红，而不是装机后黑屏。
+
 ## 已放弃：rpi（Rust 核心）底座
 
 这一节原来记录 rpi ↔ pi 的会话互通（v4 头、`resumePath` 兼容层、镜像回写、
@@ -119,3 +138,11 @@ PR 被 squash 合并后，main 上多出来的是**一个新的压缩提交**，
   `git merge-tree --write-tree` 算一棵合并树，不碰工作区、不留合并状态。
 - 跳过：`git push --no-verify` 或 `SKIP_MERGEABLE_CHECK=1`。CI 的
   `.github/workflows/mergeable.yml` 在 PR 上跑同一脚本，冲突会变成一条红色检查项。
+
+## T3 移植层的第三方归属
+
+- `components/t3/**`、`lib/t3/**` 里大量代码来自 T3 Code（MIT © 2026 T3 Tools Inc.），
+  逐文件保留了原注释；生成脚本见 `scripts/port-t3-theme.mjs` / `port-t3-ui.mjs`。
+- 文件图标来自 `@pierre/trees`（Apache-2.0）的内置 sprite，经
+  `lib/t3/pierre-icons.ts` 使用；**不要再自己按后缀画一套近似图标**——
+  那是「看着像」和「一模一样」的差距。
