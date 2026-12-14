@@ -814,9 +814,6 @@ export function GeneralSettingsModal({
               onChange={(next) => void saveTaskContractGateEnabled(next)}
             />
           </Row>
-          <p className="px-1 text-[11px] leading-4 text-ink-faint">
-            {t("settings.runtime.newSessionNote")}
-          </p>
         </FoldedSettingsSection>
 
         <FoldedSettingsSection title={t("settings.core.title")}>

@@ -274,14 +274,6 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
         </p>
       )}
 
-      {!api && (
-        <p className="text-[11px] leading-4 text-ink-faint">
-          {t("settings.core.picker.browserHint")}
-          <code className="ml-1 rounded bg-[#F0F1F4] px-1 py-0.5 text-[11px]">
-            npm install @earendil-works/pi-coding-agent@{effective || t("settings.core.picker.versionPlaceholder")} --save-exact
-          </code>
-        </p>
-      )}
     </div>
   );
 }
