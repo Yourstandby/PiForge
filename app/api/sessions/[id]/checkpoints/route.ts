@@ -12,6 +12,11 @@ import {
   readCheckpointStore,
   type SessionCheckpoint,
 } from "../../../../../lib/session-checkpoints.ts";
+import {
+  applyAttributedRollback,
+  findAttributedRollback,
+} from "../../../../../lib/file-writes.ts";
+import { relative, resolve } from "node:path";
 
 export const dynamic = "force-dynamic";
 
@@ -149,15 +154,32 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
-    const plan = await planRestore(target.cwd, checkpoint.commit);
+    /**
+     * 优先走归属日志：只反打本会话这一轮的 hunk，同项目别的会话的未提交改动原样保留。
+     * 没有归属记录（bash 写盘 / 老会话）才退回 git 快照那份整文件回滚。
+     */
+    const attributed = findAttributedRollback({
+      sessionId: id,
+      leafId: checkpoint.leafId ?? null,
+      cwd: target.cwd,
+    });
+    const root = resolve(target.cwd);
+    const shownPath = (path: string) => relative(root, path) || path;
+    const plan = attributed ? null : await planRestore(target.cwd, checkpoint.commit);
+    const planRestorePaths = attributed
+      ? attributed.filter((entry) => entry.before !== null).map((entry) => shownPath(entry.path))
+      : plan!.restore;
+    const planRemovePaths = attributed
+      ? attributed.filter((entry) => entry.before === null).map((entry) => shownPath(entry.path))
+      : plan!.remove;
     if (action === "diff") {
       return NextResponse.json(
         {
           checkpoint: publicEntry(checkpoint),
-          restore: plan.restore,
-          remove: plan.remove,
+          restore: planRestorePaths,
+          remove: planRemovePaths,
           truncated:
-            plan.restore.length + plan.remove.length > PATH_SAMPLE_LIMIT
+            planRestorePaths.length + planRemovePaths.length > PATH_SAMPLE_LIMIT
               ? PATH_SAMPLE_LIMIT
               : null,
         },
@@ -175,7 +197,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       forCheckpoint: checkpoint.commit,
     });
 
-    const result = await applyRestore(target.cwd, plan);
+    if (attributed) {
+      const result = await applyAttributedRollback(target.cwd, attributed);
+      return NextResponse.json(
+        {
+          checkpoint: publicEntry(checkpoint),
+          restored: result.restored.slice(0, PATH_SAMPLE_LIMIT),
+          removed: result.removed.slice(0, PATH_SAMPLE_LIMIT),
+          failed: result.skipped.map((item) => `${item.path} (${item.reason})`).slice(0, PATH_SAMPLE_LIMIT),
+          undo: preRestore ? publicEntry(preRestore) : null,
+        },
+        { headers: { "x-request-id": requestId } },
+      );
+    }
+    const result = await applyRestore(target.cwd, plan!);
     return NextResponse.json(
       {
         checkpoint: publicEntry(checkpoint),
