@@ -2032,6 +2032,8 @@ function AssistantBlocks({
   // 跑完默认收起：整轮结束只留「工作 28s · 9 步」一行，点开才看明细。
   // 跑动中强制展开（否则流式输出被折起来等于看不见），用户手动点过就按他的记忆走。
   const processExpanded = processRunning || (processOpen ?? false);
+  // t3 的 buildTurnFolds：过程只有一条时不生成折叠行（折了等于什么都没藏）。
+  const processFoldable = processStats.steps > 1;
   const processLabel = processRunning
     ? t("transcript.working")
     : processDuration
@@ -2048,7 +2050,7 @@ function AssistantBlocks({
 
   return (
     <>
-      {showProcess && hasProcess && (
+      {showProcess && hasProcess && processFoldable && (
         <button
           type="button"
           onClick={toggleProcess}
@@ -2075,7 +2077,7 @@ function AssistantBlocks({
           不再先分组成"思考栏 + 它的工具堆"。思考降级成普通工作行、工具仍是卡片
           （卡片自带 tokens/金额/分支，那是我们要保留的能力）。 */}
       {showProcess &&
-        processExpanded &&
+        (!processFoldable || processExpanded) &&
         groups.map((group, index) => (
           <Fragment key={`process-${index}`}>
             {group.thinking && (
@@ -2114,11 +2116,14 @@ function AssistantBlocks({
       {/* 中间叙述（推导过程）：说明「为什么这么判断」，不是噪音，但也不该和最终回复
           等权重。以前它整段铺在正文里，一段命令之后冒出七八行，读起来像自问自答。
           现在收成一行「N 段推导」，默认收起 —— 想核对判断依据时点开就是全文。 */}
-      <InterimNarration
-        blocks={interimText}
-        components={markdownComponents}
-        stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
-      />
+      {/* 中间叙述跟着整轮折叠走（t3 的 terminalEntry）：收起时只留最后一条正文。 */}
+      {showProcess && (!processFoldable || processExpanded) && (
+        <InterimNarration
+          blocks={interimText}
+          components={markdownComponents}
+          stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
+        />
+      )}
 
       {finalTextIndex >= 0 && blocks[finalTextIndex].kind === "text" && (
         <div className="mt-2">
