@@ -72,7 +72,7 @@ const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
  * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
  */
 const FILE_REF_CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 align-baseline font-mono text-[14px] leading-5 transition-colors";
+  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 align-baseline font-mono text-[15px] font-medium leading-5 transition-colors";
 
 function FilePathButton({
   reference,
@@ -98,13 +98,14 @@ function FilePathButton({
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={FILE_REF_CHIP}
       style={{
-        color: accent,
-        borderColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${accent} 9%, transparent)`,
+        // 文字往黑里压一档、底色和描边加重：小字上浅底浅字最容易糊。
+        color: `color-mix(in srgb, ${accent} 88%, black)`,
+        borderColor: `color-mix(in srgb, ${accent} 42%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${accent} 13%, transparent)`,
       }}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
-      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 16)}</span>
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 18)}</span>
       {children}
     </button>
   );

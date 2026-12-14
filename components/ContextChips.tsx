@@ -84,11 +84,11 @@ export function ContextChip({
   return (
     <span
       title={title ?? `${KIND_LABEL[kind]} · ${label}`}
-      className="inline-flex max-w-[20rem] items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[13px] leading-5"
+      className="inline-flex max-w-[22rem] items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[14px] font-medium leading-5"
       style={{
-        color,
-        borderColor: `color-mix(in srgb, ${color} 32%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${color} 9%, transparent)`,
+        color: `color-mix(in srgb, ${color} 88%, black)`,
+        borderColor: `color-mix(in srgb, ${color} 42%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color} 13%, transparent)`,
       }}
     >
       <ChipIcon kind={kind} />
