@@ -1847,6 +1847,19 @@ function ToolCardStack({
 }
 
 /**
+ * "已经干了多久"：每秒重渲染的一小段数字。
+ * 单独成组件，让计时器的 setState 只落在这一行，不带着整轮消息重渲。
+ */
+const ElapsedSince = memo(function ElapsedSince({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span className="tabular-nums">{formatDuration(Math.max(0, now - since))}</span>;
+});
+
+/**
  * 过程小结：步数 + 已知耗时。
  * 耗时只累加工具卡片自报的 `durationMs`——拿不到就不编数字（"0s" 比不显示更误导）。
  */
@@ -1931,6 +1944,12 @@ function AssistantBlocks({
   const [processOpen, setProcessOpen] = useState<boolean | undefined>(() =>
     readStickyOpen(processStateKey),
   );
+  /** 本轮开跑时刻：流式期间算「正在工作多久」，缺时间戳时在这里补一个。 */
+  const [liveStart, setLiveStart] = useState<number | null>(null);
+  // 钩子必须在这里（早于任何 early return）：只记第一次进入流式的时刻。
+  useEffect(() => {
+    if (live && liveStart === null) setLiveStart(Date.now());
+  }, [live, liveStart]);
   if (blocks.length === 0) {
     return (
       <>
@@ -2009,6 +2028,19 @@ function AssistantBlocks({
   const processRunning = live && !finalStarted && !trailingText;
   const processStats = summarizeProcess(groups);
   const processDuration = processStats.ms === undefined ? null : formatDuration(processStats.ms);
+  /**
+   * 本轮起点：优先用最早那段思考自带的时间戳（重载后也算得准），
+   * 没有就用"第一次看到它在跑"的时刻。
+   */
+  const processStart = (() => {
+    let earliest: number | undefined;
+    for (const group of groups) {
+      const stamp = group.thinking?.timestamp;
+      if (typeof stamp === "number" && (earliest === undefined || stamp < earliest)) earliest = stamp;
+    }
+    return earliest ?? liveStart ?? undefined;
+  })();
+
   // 默认收起：只留「工作 28s · 9 步」+ 最后一条过程行，点开才看全部明细。
   // 跑动中同样不铺历史——正在跑的那条就是最后一条，它自己会转圈、报耗时。
   const processExpanded = processOpen ?? false;
@@ -2055,6 +2087,8 @@ function AssistantBlocks({
             aria-hidden="true"
           />
           <span className="tabular-nums">{processLabel}</span>
+          {/* 正在工作时把「本次跑了多久」摆在标题后面，不用去猜。 */}
+          {processRunning && processStart !== undefined && <ElapsedSince since={processStart} />}
           {!processRunning && processDuration && (
             <>
               <span aria-hidden="true">·</span>
