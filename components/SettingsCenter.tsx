@@ -229,7 +229,13 @@ export function SettingsCenter({
       panel = <GeneralSettingsModal sessionId={sessionId} cwd={cwd} onClose={close} />;
       break;
     case "appearance":
-      panel = <AppearanceSettingsSection />;
+      // 外观页是直接铺内容的（没有自己的外壳滚动区），得由中心给它一个滚动容器，
+      // 否则 .settings-center-body 的 overflow:hidden 会把「界面」以下整段切掉。
+      panel = (
+        <div className="settings-center-scroll">
+          <AppearanceSettingsSection />
+        </div>
+      );
       break;
     case "skills":
       panel = <SkillsConfig cwd={cwd ?? ""} onClose={close} />;

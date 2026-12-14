@@ -3866,3 +3866,13 @@ textarea.settings-input {
   padding: 4px;
   line-height: 1;
 }
+
+/* 无自带外壳的设置页（外观）用的滚动容器：底部留白，避免最后一行被弹窗边切掉。 */
+.settings-center-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: 100%;
+  padding: 16px 20px 28px;
+  overflow-y: auto;
+}
