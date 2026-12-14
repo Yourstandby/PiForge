@@ -344,8 +344,8 @@ export function SessionTabBar({
         </div>
       )}
 
-      {/* 右上角：右侧面板的开合按钮（一直可见，图标跟着状态换） */}
-      {(onExpandRight || onCollapseRight) && (
+      {/* 右侧面板开着时隐藏：面板自己的图标栏里已有收起按钮，避免重复 */}
+      {(onExpandRight || onCollapseRight) && !rightPanelOpen && (
         <button
           type="button"
           onClick={() => (rightCollapsed ? onExpandRight?.() : onCollapseRight?.())}
