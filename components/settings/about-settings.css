@@ -1,0 +1,43 @@
+.settings-about-version {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.settings-about-text {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+.settings-about-licenses {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-about-license {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.settings-about-license:last-child {
+  border-bottom: none;
+}
+.settings-about-license-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.settings-about-license-name a {
+  color: inherit;
+  text-decoration: underline;
+}
+.settings-about-license-id {
+  flex: none;
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}

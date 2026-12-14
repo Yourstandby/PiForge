@@ -6,6 +6,7 @@ import { applyUiScale, UI_SCALE_STORAGE_KEY } from "@/lib/ui-scale";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
+import { AboutSettingsSection } from "./settings/AboutSettingsSection";
 import { AppearanceSettingsSection } from "./settings/AppearanceSettingsSection";
 import { SkillsConfig } from "./SkillsConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
@@ -30,7 +31,8 @@ export type SettingsTab =
   | "mcp"
   | "dev"
   | "providers"
-  | "plugins";
+  | "plugins"
+  | "about";
 
 interface SettingsCenterProps {
   tab: SettingsTab;
@@ -71,6 +73,7 @@ const NAV_GROUPS: Array<{
       { id: "appearance", labelKey: "settings.menu.appearanceLabel" },
       { id: "general", labelKey: "settings.menu.generalLabel" },
       { id: "dev", labelKey: "settings.menu.devLabel" },
+      { id: "about", labelKey: "settings.menu.aboutLabel" },
     ],
   },
 ];
@@ -257,6 +260,13 @@ export function SettingsCenter({
       break;
     case "providers":
       panel = <CustomProvidersConfig onClose={close} />;
+      break;
+    case "about":
+      panel = (
+        <div className="settings-center-scroll">
+          <AboutSettingsSection />
+        </div>
+      );
       break;
     case "plugins":
       panel = <PluginsConfig onClose={close} />;
