@@ -10,6 +10,8 @@ import {
   type ThemePreference,
 } from "@/lib/theme";
 import { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale } from "@/lib/ui-scale";
+import { THEME_STYLES, THEME_STYLE_IDS, type ThemeStyleId } from "@/lib/theme-palettes";
+import { applyThemeStyle, readStoredThemeStyle, saveThemeStyle } from "@/lib/theme";
 import {
   SettingsSectionTitle as SectionTitle,
   SettingsSegmented as Segmented,
@@ -69,6 +71,29 @@ export function AppearanceSettingsSection() {
   const [theme, setTheme] = useState<ThemePreference>(() => readStoredTheme());
   const [scale, setScale] = useState(() => readStoredUiScale());
 
+  const [style, setStyle] = useState<ThemeStyleId>(() => readStoredThemeStyle());
+
+  const changeStyle = (value: ThemeStyleId) => {
+    setStyle(value);
+    saveThemeStyle(value);
+    applyThemeStyle(value);
+  };
+
+  /** 主题卡的两个圆：浅色态与深色态各取 bg + accent，和 t3 那两张小球一个意思。 */
+  const swatches = (id: ThemeStyleId) => {
+    if (id === "default") {
+      return [
+        `radial-gradient(circle at 32% 32%, var(--accent), var(--bg) 70%)`,
+        `radial-gradient(circle at 32% 32%, var(--accent), var(--bg-elevated) 70%)`,
+      ];
+    }
+    const palette = THEME_STYLES[id];
+    return [
+      `radial-gradient(circle at 32% 32%, ${palette.light["--accent"]}, ${palette.light["--bg"]} 70%)`,
+      `radial-gradient(circle at 32% 32%, ${palette.dark["--accent"]}, ${palette.dark["--bg"]} 70%)`,
+    ];
+  };
+
   const changeTheme = (value: ThemePreference) => {
     setTheme(value);
     saveThemePreference(value);
@@ -99,6 +124,33 @@ export function AppearanceSettingsSection() {
               onSelect={() => changeTheme(option.value)}
             />
           ))}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <SectionTitle>{t("settings.appearance.theme")}</SectionTitle>
+        <div className="settings-mode-grid" role="radiogroup" aria-label={t("settings.appearance.theme")}>
+          {(["default", ...THEME_STYLE_IDS] as ThemeStyleId[]).map((id) => {
+            const [light, dark] = swatches(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={style === id}
+                onClick={() => changeStyle(id)}
+                className={`settings-mode-card${style === id ? " is-active" : ""}`}
+              >
+                <span className="settings-theme-swatches" aria-hidden="true">
+                  <span style={{ background: light }} />
+                  <span style={{ background: dark }} />
+                </span>
+                <span className="settings-mode-label">
+                  {id === "default" ? t("settings.appearance.themeDefault") : THEME_STYLES[id].label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 

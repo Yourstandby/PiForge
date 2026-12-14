@@ -9,12 +9,15 @@
  * 之后由 `components/ThemeBoot.tsx` 挂载时再校正并监听系统主题变化。
  */
 import { getElectronApi } from "./electron-api.ts";
+import { THEME_STYLES, type ThemeStyleId } from "./theme-palettes.ts";
 import type { TranslationKey } from "./i18n/index.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "pi-theme";
+/** 主题包（t3code 的配色集）与明暗偏好分开存：同一套主题包要能跑浅色和深色。 */
+export const THEME_STYLE_STORAGE_KEY = "pi-theme-style";
 
 export const THEME_OPTIONS: ReadonlyArray<{
   labelKey: TranslationKey;
@@ -46,11 +49,41 @@ export function resolveTheme(preference: ThemePreference): ResolvedTheme {
     : "light";
 }
 
+export function readStoredThemeStyle(): ThemeStyleId {
+  if (typeof window === "undefined") return "default";
+  try {
+    const raw = window.localStorage.getItem(THEME_STYLE_STORAGE_KEY);
+    return raw && raw in THEME_STYLES ? (raw as ThemeStyleId) : "default";
+  } catch {
+    return "default";
+  }
+}
+
+export function saveThemeStyle(id: ThemeStyleId): void {
+  try {
+    window.localStorage.setItem(THEME_STYLE_STORAGE_KEY, id);
+  } catch {
+    // private mode / restricted storage
+  }
+}
+
+/**
+ * 切主题包：只写 `<html data-style>`，铺色全在 globals.css 生成好的
+ * `:root[data-style="…"]` 块里 —— 明暗仍由 `data-theme` 决定，两者正交。
+ */
+export function applyThemeStyle(id: ThemeStyleId): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (id === "default") delete root.dataset.style;
+  else root.dataset.style = id;
+}
+
 export function applyTheme(preference: ThemePreference): ResolvedTheme {
   const resolved = resolveTheme(preference);
   if (typeof document !== "undefined") {
     const root = document.documentElement;
     root.dataset.theme = resolved;
+    applyThemeStyle(readStoredThemeStyle());
     root.style.colorScheme = resolved;
     // 右上角三个原生窗口按钮由 Electron 画在渲染层之上，颜色只能经 IPC 同步；
     // 否则切到深色后标题栏换成 #1f232a，按钮区还停在启动时那一档。
