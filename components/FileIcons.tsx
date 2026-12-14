@@ -80,10 +80,9 @@ function Frame({ size, color = DIM, children }: IconProps & { color?: string; ch
 /**
  * 语言类：折角纸 + 大字。
  *
- * 纸里能写字的区域只有 x 4.6~11.3 / y 5.6~13.2（折角占掉右上角），
- * 纯靠 fontSize 上限只有 4 格。所以字号开到纵向能塞满的 7.4，
- * 再用 textLength 把字形横向压进 6.9 格 —— 高度够了才读得出 TS/TSX。
- * TSX / JSX 直接写全三个字母（不再用小圆点区分）。
+ * 纸里能写字的区域只有 x 4.6~11.3 / y 5.6~13.2（折角占掉右上角）。
+ * 不用 textLength 硬压字形（压出来又窄又挤，丑），改成按字母数取自然字号：
+ * 两字母 6.8、三字母 5.0（再靠 -0.5 的字距贴紧），字形保持等宽字体的原比例。
  */
 function LangIcon({
   label,
@@ -97,17 +96,17 @@ function LangIcon({
   size?: number;
 }) {
   const text = variant ? `${label}X` : label;
+  const three = text.length >= 3;
   return (
     <Frame size={size} color={tint(token)}>
       <text
         x="7.95"
-        y="12.3"
+        y="12.1"
         textAnchor="middle"
-        fontSize="7.4"
-        textLength={text.length >= 3 ? 7.0 : 6.6}
-        lengthAdjust="spacingAndGlyphs"
+        fontSize={three ? 5 : 6.8}
+        letterSpacing={three ? "-0.5" : "-0.3"}
         fontFamily="var(--font-mono), monospace"
-        fontWeight="700"
+        fontWeight="600"
         fill="currentColor"
         stroke="none"
       >
