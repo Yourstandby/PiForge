@@ -17,6 +17,7 @@ import { DiffRow } from "./DiffRows";
 import { visibleErrorMessage } from "@/lib/ui-error";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
+import { PanelHeader, PanelRow } from "./Panel";
 
 /**
  * Git tab: working-tree status, per-file diff and a commit box.
@@ -299,14 +300,11 @@ export function GitPanel({
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       {/* Header: branch + refresh */}
-      <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-gray-200/60 bg-[#F5F5F7] px-2 text-[10.5px] text-ink-faint">
-        <GitBranch size={11} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
-        <span className="truncate font-mono" title={branch ?? undefined}>
-          {branch ?? (notGitRepo ? t("git.notRepo") : "—")}
-        </span>
-        <span className="shrink-0">· {t("git.changes", { count: files.length })}</span>
+      <PanelHeader
+        trailing={
+          <>
         {/* 已提交 / 未提交：两个口径差很多（0 个改动 vs 32 个文件），必须能切。 */}
-        <div className="ml-1 flex shrink-0 overflow-hidden rounded border border-[#E7E9EE] bg-white">
+        <div className="flex shrink-0 overflow-hidden rounded border border-[#E7E9EE] bg-white">
           {([
             ["committed", "git.scopeCommitted"],
             ["working", "git.scopeWorking"],
@@ -329,17 +327,27 @@ export function GitPanel({
           onClick={() => void loadStatus()}
           title={t("git.refresh")}
           aria-label={t("git.refresh")}
-          className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-[#ECECEF] hover:text-ink"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6E7781] transition-colors hover:bg-[#F5F7FA] hover:text-[#1F2328]"
         >
           {loading ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} strokeWidth={2} />}
         </button>
-      </div>
+          </>
+        }
+      >
+        <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#3D444D]">
+          <GitBranch size={11} strokeWidth={1.9} className="shrink-0 text-[#6E7781]" aria-hidden="true" />
+          <span className="truncate" title={branch ?? undefined}>
+            {branch ?? (notGitRepo ? t("git.notRepo") : "—")}
+          </span>
+          <span className="shrink-0 text-[10px] text-[#6E7781]">· {t("git.changes", { count: files.length })}</span>
+        </span>
+      </PanelHeader>
 
       {/* Body: file list or diff */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {selected ? (
           <div className="flex h-full min-h-0 flex-col">
-            <div className="flex h-7 shrink-0 items-center gap-1 border-b border-gray-200/60 bg-white px-1.5">
+            <div className="flex h-7 shrink-0 items-center gap-1 px-2.5">
               <button
                 type="button"
                 onClick={() => setSelected(null)}
@@ -349,7 +357,7 @@ export function GitPanel({
                 <ArrowLeft size={11} strokeWidth={2} aria-hidden="true" />
                 {t("git.list")}
               </button>
-              <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink" title={selected}>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#1F2328]" title={selected}>
                 {selectedBadge && (
                   <span
                     className="mr-1 font-bold"
@@ -361,8 +369,8 @@ export function GitPanel({
                 )}
                 {baseName(selected)}
               </span>
-              {stats.added > 0 && <span className="shrink-0 font-mono text-[10px] text-[#16A34A]">+{stats.added}</span>}
-              {stats.removed > 0 && <span className="shrink-0 font-mono text-[10px] text-[#DC2626]">−{stats.removed}</span>}
+              {stats.added > 0 && <span className="shrink-0 font-mono text-[10px] text-[#3E8A63]">+{stats.added}</span>}
+              {stats.removed > 0 && <span className="shrink-0 font-mono text-[10px] text-[#B0443C]">−{stats.removed}</span>}
             </div>
             <div className="min-h-0 flex-1 overflow-auto bg-white">
               {diffLoading ? (
@@ -391,7 +399,7 @@ export function GitPanel({
             </div>
           </div>
         ) : (
-          <div className="h-full overflow-y-auto">
+          <div className="h-full overflow-y-auto px-1.5 pb-1">
             {loading && files.length === 0 ? (
               <p className="flex items-center gap-1.5 px-3 py-2 text-[11px] text-ink-faint">
                 <Loader2 size={11} className="animate-spin" aria-hidden="true" /> {t("git.readingStatus")}
@@ -414,40 +422,26 @@ export function GitPanel({
               </div>
             ) : (
               groups.map((group) => (
-                <div key={group.dir || "<root>"} className="py-0.5">
-                  <p
-                    className="truncate px-2 py-0.5 text-[10px] font-medium text-[#6B7280]"
-                    title={group.dir || "."}
-                  >
+                <div key={group.dir || "<root>"} className="flex flex-col gap-0.5 pb-1">
+                  <p className="truncate pb-0.5 pl-8 pr-2 pt-1 text-[10px] text-[#6E7781]" title={group.dir || "."}>
                     {group.dir || "./"}
                   </p>
                   {group.files.map((file) => {
                     const badge = statusBadge(file, t);
                     return (
-                      <button
+                      <PanelRow
                         key={file.path}
-                        type="button"
                         onClick={() => setSelected(file.path)}
                         title={`${badge.title} · ${file.path}`}
-                        className="group flex w-full items-center gap-1.5 rounded px-2 py-[3px] text-left transition-colors hover:bg-[#E8EFFB]/70"
+                        icon={
+                          <span aria-hidden="true" className="font-mono text-[10px] font-bold" style={{ color: badge.color }}>
+                            {badge.label}
+                          </span>
+                        }
+                        trailing={<ChevronRight size={10} strokeWidth={2} aria-hidden="true" />}
                       >
-                        <span
-                          aria-hidden="true"
-                          className="w-[11px] shrink-0 text-center font-mono text-[10px] font-bold"
-                          style={{ color: badge.color }}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[11.5px] text-[#374151]">
-                          {baseName(file.path)}
-                        </span>
-                        <ChevronRight
-                          size={10}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                          className="shrink-0 text-transparent transition-colors group-hover:text-ink-faint"
-                        />
-                      </button>
+                        {baseName(file.path)}
+                      </PanelRow>
                     );
                   })}
                 </div>
@@ -458,7 +452,7 @@ export function GitPanel({
       </div>
 
       {/* Commit box */}
-      <div className="relative shrink-0 border-t border-gray-200/60 bg-[#FAFAFB] p-1.5">
+      <div className="relative shrink-0 px-1.5 pb-1.5 pt-2">
         <div className="flex items-end gap-1">
           <textarea
             value={message}
