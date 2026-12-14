@@ -2274,7 +2274,9 @@ function AssistantBlocks({
   const processRunning = live && !finalStarted && !trailingText;
   const processStats = summarizeProcess(groups);
   const processDuration = processStats.ms === undefined ? null : formatDuration(processStats.ms);
-  const processExpanded = processRunning || (processOpen ?? !foldDefault);
+  // 跑完默认收起：整轮结束只留「工作 28s · 9 步」一行，点开才看明细。
+  // 跑动中强制展开（否则流式输出被折起来等于看不见），用户手动点过就按他的记忆走。
+  const processExpanded = processRunning || (processOpen ?? false);
   const processLabel = processRunning
     ? t("transcript.working")
     : processDuration
