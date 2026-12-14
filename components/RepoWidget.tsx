@@ -46,9 +46,14 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
     void load();
   }, [load]);
 
-  // 分支已知才查：GitHub 的 head 过滤要求 owner:branch，且 detached HEAD 没有分支。
+  /**
+   * 查 PR 要用**远端分支名**，不是本地分支名：
+   * 本地叫 `local/t3-design`、远端叫 `feat/transcript-t3-design` 时，
+   * 拿本地名去 head 过滤永远查不到（PR 挂在远端那个名字上）。
+   */
+  const remoteBranch = sync?.upstream ? sync.upstream.replace(/^[^/]+\//u, "") : sync?.branch;
   useEffect(() => {
-    const branch = sync?.branch;
+    const branch = remoteBranch;
     if (!cwd || !branch || branch === "HEAD") {
       setBranchPr(null);
       return;
@@ -65,7 +70,7 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
     return () => {
       alive = false;
     };
-  }, [cwd, sync?.branch]);
+  }, [cwd, remoteBranch]);
 
   /**
    * 提交 + 推送（可选建 PR）。写操作，所以：必须手写提交信息、按钮上写清目标分支、
