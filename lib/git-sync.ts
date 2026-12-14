@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { parseGitHubRemote } from "./github/pulls.ts";
+
 /**
  * 仓库同步概览：当前分支、和上游的差距、相对上游的增删行数。
  *
@@ -10,6 +12,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 export interface GitSyncSnapshot {
+  /** `origin` 的网页地址（识别不出 GitHub 就是 null）。 */
+  origin: string | null;
   branch: string | null;
   /** 上游 ref（`origin/main`）；没有上游就是 null。 */
   upstream: string | null;
@@ -50,7 +54,15 @@ async function git(cwd: string, args: string[]): Promise<string | null> {
   }
 }
 
+/** remote（ssh / https 都算）→ 可以直接点的网页地址。 */
+export function remoteWebUrl(remote: string | null): string | null {
+  if (!remote) return null;
+  const ref = parseGitHubRemote(remote);
+  return ref ? `https://github.com/${ref.fullName}` : null;
+}
+
 export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
+  const origin = remoteWebUrl(await git(cwd, ["remote", "get-url", "origin"]));
   const branch = (await git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])) || null;
   const upstream = (await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])) || null;
   let ahead = 0;
@@ -69,5 +81,5 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
     const numstat = await git(cwd, ["diff", "--numstat", `${upstream}...HEAD`]);
     if (numstat) ({ insertions, deletions, files } = sumNumstat(numstat));
   }
-  return { branch, upstream, ahead, behind, insertions, deletions, files };
+  return { origin, branch, upstream, ahead, behind, insertions, deletions, files };
 }

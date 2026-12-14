@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { sumNumstat } from "./git-sync.ts";
+import { remoteWebUrl, sumNumstat } from "./git-sync.ts";
+
+test("remote 转成网页地址；非 GitHub 返回 null", () => {
+  assert.equal(remoteWebUrl("git@github.com:Yourstandby/PiForge.git"), "https://github.com/Yourstandby/PiForge");
+  assert.equal(remoteWebUrl("https://github.com/o/r.git"), "https://github.com/o/r");
+  assert.equal(remoteWebUrl("git@gitlab.com:o/r.git"), null);
+  assert.equal(remoteWebUrl(null), null);
+});
 
 test("numstat 求和：多文件累加，文件数按行数算", () => {
   const stdout = "12\t3\tsrc/a.ts\n0\t7\tsrc/b.ts\n";
