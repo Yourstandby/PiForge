@@ -64,9 +64,30 @@ const ChangesGlyph = () => (
   </svg>
 );
 
+const SkillGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+  </svg>
+);
+
+const ServerGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.4" y="3" width="11.2" height="4.2" rx="1.2" />
+    <rect x="2.4" y="8.8" width="11.2" height="4.2" rx="1.2" />
+    <path d="M4.9 5.1h.01M4.9 10.9h.01" />
+  </svg>
+);
+
+const PluginGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 6.6h1.8V4.8a1.3 1.3 0 0 1 2.6 0v1.8H13v6H3z" />
+  </svg>
+);
+
 export function RepoWidget({ cwd }: { cwd: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
+  const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
   const [prHint, setPrHint] = useState<string | null>(null);
   const [otherRepos, setOtherRepos] = useState<string[]>([]);
@@ -185,6 +206,28 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
 
   /** 打开并切到某个面板：走 Workbench 的 piforge:panel-open（它会先把右侧面板展开）。 */
   const openPanel = (tab: string) => window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: tab }));
+  const openSettings = (tab: "skills" | "mcp" | "plugins") =>
+    window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab } }));
+
+  /* 能力计数：只读两个接口，失败就当没有 —— 卡片不该因为数不出来而报错。 */
+  useEffect(() => {
+    if (!cwd) return;
+    const controller = new AbortController();
+    const get = (url: string) =>
+      fetch(url, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null) as Promise<{ skills?: unknown[]; extensions?: unknown[]; servers?: unknown[] } | null>;
+    void Promise.all([get(`/api/extensions?cwd=${encodeURIComponent(cwd)}`), get(`/api/mcp?cwd=${encodeURIComponent(cwd)}`)]).then(
+      ([extensions, mcp]) => {
+        setCounts({
+          skills: extensions?.skills?.length ?? 0,
+          plugins: extensions?.extensions?.length ?? 0,
+          mcp: mcp?.servers?.length ?? 0,
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [cwd]);
 
   if (!sync || (!sync.branch && !sync.origin)) return null;
   const repoName = sync.origin?.replace(/^https:\/\/github\.com\//u, "") ?? null;
@@ -421,6 +464,21 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
       <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
         {t("repo.addScript")}
       </PanelRow>
+
+      {/* 能力清单：这里只报数 + 跳转，增删改留在设置页（那边有确认与校验）。 */}
+      {counts && (
+        <>
+          <PanelRow icon={<SkillGlyph />} onClick={() => openSettings("skills")} trailing={counts.skills}>
+            {t("repo.skills")}
+          </PanelRow>
+          <PanelRow icon={<ServerGlyph />} onClick={() => openSettings("mcp")} trailing={counts.mcp}>
+            {t("repo.mcp")}
+          </PanelRow>
+          <PanelRow icon={<PluginGlyph />} onClick={() => openSettings("plugins")} trailing={counts.plugins}>
+            {t("repo.plugins")}
+          </PanelRow>
+        </>
+      )}
 
       {otherRepos.length > 0 && (
         <>

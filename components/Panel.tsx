@@ -47,7 +47,7 @@ type PanelRowProps = {
 
 export function PanelRow({ icon, children, trailing, onClick, href, selected = false, disabled = false, title }: PanelRowProps) {
   const base =
-    "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors";
+    "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40";
   const tone = selected ? "bg-[#EEF3FB] text-[#1F2328]" : "text-[#3D444D]";
   const interactive = onClick && !disabled ? "cursor-pointer hover:bg-[#F5F7FA]" : "";
   const className = `${base} ${tone} ${interactive} ${disabled ? "opacity-40" : ""}`;
