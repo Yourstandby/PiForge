@@ -2278,6 +2278,7 @@ function ChatSession({
         </div>
       )}
       <Composer
+        sessionId={session?.id ?? null}
         value={draft}
         onValueChange={onDraftChange}
         busy={chat.agentRunning}

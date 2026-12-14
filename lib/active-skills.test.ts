@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { topActiveSkills } from "./active-skills.ts";
+import { loadedSkillNames, skillNamesFromSection } from "./active-skills.ts";
 
-const at = (name: string, lastReadAt: number, state = "active") => ({ name, health: { state, lastReadAt } });
+const AVAILABLE = `<skill>
+  <name>ponytail</name>
+  <description>lazy</description>
+</skill>
+<skill>
+  <name>shadcn</name>
+  <description>ui</description>
+</skill>`;
 
-test("取最近被读过、且状态是 active 的几个", () => {
-  const skills = [at("a", 100), at("b", 300), at("c", 200), at("d", 0)];
-  assert.deepEqual(topActiveSkills(skills, 2).map((s) => s.name), ["b", "c"]);
+test("从 skills 段里抽出可用技能名", () => {
+  assert.deepEqual(skillNamesFromSection(AVAILABLE), ["ponytail", "shadcn"]);
 });
 
-test("dormant 与从没读过的都不算生效", () => {
-  const skills = [at("dormant", 900, "dormant"), at("never", 0), at("live", 10)];
-  assert.deepEqual(topActiveSkills(skills).map((s) => s.name), ["live"]);
+test("只有名字同时是 sections 的 key 才算已加载", () => {
+  const sections = { skills: AVAILABLE, ponytail: "PONYTAIL MODE ACTIVE", preamble: "x" };
+  assert.deepEqual(loadedSkillNames(sections, skillNamesFromSection(AVAILABLE)), ["ponytail"]);
 });
 
-test("不改动入参顺序", () => {
-  const skills = [at("a", 1), at("b", 2)];
-  topActiveSkills(skills);
-  assert.deepEqual(skills.map((s) => s.name), ["a", "b"]);
+test("没有 system 段落时返回空", () => {
+  assert.deepEqual(loadedSkillNames(null, ["ponytail"]), []);
+  assert.deepEqual(skillNamesFromSection(undefined), []);
 });

@@ -1,17 +1,20 @@
 /**
- * 「当前生效的技能」：读日志里最近被读过的几个。
+ * 「本会话加载了哪些技能」——从会话里存下来的 system prompt 段落认出来。
  *
- * 读日志是跨会话、跨项目的（见 lib/skill-health.ts），所以这只能算近似 ——
- * 面板要的是"最近在用的几招"，不是精确的"本次会话加载了哪些"。
+ * pi 把**可用**技能列在 `sections.skills`（只有名字 + 描述），真正被加载的技能会以
+ * **该技能名作为 section 的 key** 注入正文（比如 `sections.ponytail` 就是那 2882 字）。
+ * 于是判据是：名字出现在 `sections.skills` 里，同时 sections 顶层有同名键。
  */
-export interface ActiveSkillLike {
-  name: string;
-  health?: { state?: string; lastReadAt?: number };
+export function skillNamesFromSection(text: unknown): string[] {
+  const names = [...String(text ?? "").matchAll(/<name>([^<]+)<\/name>/gu)].map((match) => match[1].trim());
+  return [...new Set(names.filter(Boolean))];
 }
 
-export function topActiveSkills<T extends ActiveSkillLike>(skills: readonly T[], limit = 3): T[] {
-  return skills
-    .filter((skill) => skill.health?.state === "active" && (skill.health.lastReadAt ?? 0) > 0)
-    .sort((a, b) => (b.health?.lastReadAt ?? 0) - (a.health?.lastReadAt ?? 0))
-    .slice(0, limit);
+export function loadedSkillNames(
+  sections: Record<string, unknown> | null | undefined,
+  available: Iterable<string>,
+): string[] {
+  if (!sections) return [];
+  const keys = new Set(Object.keys(sections));
+  return [...available].filter((name) => keys.has(name)).sort((a, b) => a.localeCompare(b));
 }

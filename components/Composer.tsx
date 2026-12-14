@@ -8,7 +8,7 @@ import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
 import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
-import { topActiveSkills } from "@/lib/active-skills";
+
 
 /** /api/skills 的返回里额外带的健康度（只用到这几项）。 */
 type SkillWithHealth = SlashSkill & {
@@ -187,6 +187,7 @@ export function Composer({
   busy = false,
   disabled = false,
   cwd,
+  sessionId,
   queuedFollowUps = [],
   queueBusy = false,
   onReorderFollowUps,
@@ -206,6 +207,8 @@ export function Composer({
   disabled?: boolean;
   /** Project root used by the `@` file mention menu. */
   cwd?: string | null;
+  /** 当前会话 id：用来问「本会话加载了哪些技能」。 */
+  sessionId?: string | null;
   queuedFollowUps?: Array<{ id: string; message: string; attachmentCount?: number }>;
   queueBusy?: boolean;
   onReorderFollowUps?: (orderedIds: string[]) => void;
@@ -348,7 +351,20 @@ export function Composer({
     [slashQuery, slashSkills],
   );
 
-  const activeSkills = useMemo(() => topActiveSkills(slashSkills), [slashSkills]);
+  const [sessionSkills, setSessionSkills] = useState<string[]>([]);
+  const [skillsExpanded, setSkillsExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    fetch(`/api/sessions/${sessionId}/skills`, { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data: { loaded?: string[] }) => setSessionSkills(data.loaded ?? []))
+      .catch(() => {
+        /* 技能高亮掉了不影响发送 */
+      });
+    return () => controller.abort();
+  }, [sessionId]);
   const slashMenuOpen =
     slashQuery !== null &&
     slashDismissedValue !== value &&
@@ -1186,21 +1202,29 @@ export function Composer({
             ))}
           </div>
         )}
-        {/* 当前生效的技能：取最近被读过的几个（口径写在 title 里），铺满一行会影响输入。 */}
-        {activeSkills.length > 0 && (
+        {/* 本会话加载的技能：默认三个，点 +N 展开全部。 */}
+        {sessionSkills.length > 0 && (
           <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
             <span className="shrink-0 text-[10px] text-ink-faint">技能</span>
-            {activeSkills.map((skill) => (
+            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
               <span
-                key={skill.name}
+                key={name}
                 className="inline-flex items-center gap-1 rounded border border-[#E7E9EE] bg-white px-1.5 py-0.5 text-[10px] text-ink-muted"
-                title={`最近加载过 ${skill.name}${skill.health?.usage ? ` · 使用 ${skill.health.usage}` : ""}`}
+                title={`本会话已加载 ${name}`}
               >
                 <span className="size-1.5 rounded-full bg-[#693acf]" aria-hidden="true" />
-                {skill.name}
-                {skill.health?.usage && <span className="font-mono text-ink-faint">{skill.health.usage}</span>}
+                {name}
               </span>
             ))}
+            {sessionSkills.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setSkillsExpanded((value) => !value)}
+                className="rounded px-1 py-0.5 text-[10px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
+              >
+                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
+              </button>
+            )}
           </div>
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
