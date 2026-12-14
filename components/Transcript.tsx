@@ -2497,7 +2497,7 @@ function TurnUsage({
   ].join(" · ");
   return (
     <p
-      className={`text-right text-[11px] tabular-nums ${tone === "round" ? "mt-0.5 text-[#2563EB]" : "mt-1.5 text-gray-400"}`}
+      className={`text-right text-[11px] leading-snug tabular-nums ${tone === "round" ? "mt-0.5 text-[#2563EB]" : "mt-1.5 first:mt-0 text-gray-400"}`}
       title={detail}
     >
       {label ?? t("transcript.usageThis")}
@@ -2879,7 +2879,7 @@ function TurnRowImpl({
     >
       <div
         className={`flex items-center justify-between gap-2 ${
-          turn.role === "user" ? "mb-2" : "mb-0.5"
+          turn.role === "user" ? "mb-2" : "mb-0.5 min-h-[36px]"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -2922,6 +2922,11 @@ function TurnRowImpl({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+        {turn.role !== "user" && (
+          <div className="flex flex-col items-end">
+            <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
+          </div>
+        )}
         {canRetract && (
           <button
             type="button"
@@ -3045,10 +3050,6 @@ function TurnRowImpl({
         </div>
       )}
       </LazyTurnBody>
-      {/* 用量两行：灰色 = 最后一次请求；蓝色 = 本轮合计（同口径的计费 tokens）。 */}
-      {turn.role !== "user" && (
-        <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
-      )}
       {(time || turn.deliveryPending || turn.deliveryFailed) && (
         <div
           className={`mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-ink-faint ${
