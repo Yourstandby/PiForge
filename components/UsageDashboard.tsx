@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, RefreshCw, X } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import type { UpstreamProviderUsage } from "@/lib/upstream-usage/types";
 import type { UsageSummary } from "@/lib/usage-summary";
@@ -42,6 +42,9 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   const [attempt, setAttempt] = useState(0);
   const [model, setModel] = useState<string | null>(null);
   const [prefsReady, setPrefsReady] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [projectQuery, setProjectQuery] = useState("");
+  const projectMenuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => setAttempt((value) => value + 1), []);
 
@@ -74,13 +77,23 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (model) setModel(null);
+        if (projectOpen) setProjectOpen(false);
+        else if (model) setModel(null);
         else onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, model]);
+  }, [open, onClose, model, projectOpen]);
+
+  useEffect(() => {
+    if (!projectOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!projectMenuRef.current?.contains(event.target as Node)) setProjectOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [projectOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -108,6 +121,13 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
 
   const costView = tab === "cost";
   const modelItem = model && data ? data.byModel.find((item) => item.model === model) ?? null : null;
+  const projects = data?.projects ?? [];
+  const currentProjectName =
+    projects.find((item) => item.cwd === project)?.project ??
+    (project ? project.split(/[\\/]/).filter(Boolean).pop() ?? project : null);
+  const visibleProjects = projectQuery.trim()
+    ? projects.filter((item) => item.project.toLowerCase().includes(projectQuery.trim().toLowerCase()))
+    : projects;
   const share = (tokens: number, costUsd: number) => {
     if (!data) return 0;
     const total = costView ? data.totalCostUsd : data.totalTokens;
@@ -130,19 +150,74 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
           <div className="ud-crumb">
             <span className="ud-crumb-root">{t("usage.dash.title")}</span>
             <span className="ud-crumb-sep">/</span>
-            <select
-              className="ud-select"
-              value={project}
-              onChange={(event) => setProject(event.target.value)}
-              aria-label={t("usage.dash.allProjects")}
-            >
-              <option value="">{t("usage.dash.allProjects")}</option>
-              {(data?.projects ?? []).map((item) => (
-                <option key={item.cwd} value={item.cwd}>
-                  {item.project}
-                </option>
-              ))}
-            </select>
+            <div className="ud-menu" ref={projectMenuRef}>
+              <button
+                type="button"
+                className="ud-select"
+                aria-haspopup="listbox"
+                aria-expanded={projectOpen}
+                aria-label={t("usage.dash.allProjects")}
+                onClick={() => {
+                  setProjectOpen((value) => !value);
+                  setProjectQuery("");
+                }}
+              >
+                <span className="ud-select-label">
+                  {currentProjectName ?? t("usage.dash.allProjects")}
+                </span>
+                <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="ud-select-caret" />
+              </button>
+              {projectOpen && (
+                <div className="ud-menu-pop" role="listbox" aria-label={t("usage.dash.allProjects")}>
+                  {projects.length > 8 && (
+                    <input
+                      className="ud-menu-search"
+                      value={projectQuery}
+                      onChange={(event) => setProjectQuery(event.target.value)}
+                      placeholder={t("usage.dash.allProjects")}
+                      aria-label={t("usage.dash.allProjects")}
+                      autoFocus
+                    />
+                  )}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={project === ""}
+                    className="ud-menu-item"
+                    onClick={() => {
+                      setProject("");
+                      setProjectOpen(false);
+                    }}
+                  >
+                    <span className="ud-menu-label">{t("usage.dash.allProjects")}</span>
+                    {project === "" && <Check size={12} strokeWidth={2} aria-hidden="true" />}
+                  </button>
+                  {visibleProjects.map((item) => (
+                    <button
+                      key={item.cwd}
+                      type="button"
+                      role="option"
+                      aria-selected={project === item.cwd}
+                      className="ud-menu-item"
+                      title={item.cwd}
+                      onClick={() => {
+                        setProject(item.cwd);
+                        setProjectOpen(false);
+                      }}
+                    >
+                      <span className="ud-menu-label">{item.project}</span>
+                      <span className="ud-menu-meta">
+                        {compactCount(item.tokens)}
+                        {project === item.cwd && <Check size={12} strokeWidth={2} aria-hidden="true" />}
+                      </span>
+                    </button>
+                  ))}
+                  {visibleProjects.length === 0 && (
+                    <p className="ud-menu-empty">{t("usage.dash.empty")}</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           <div className="ud-controls">
             <div className="ud-ranges" role="group" aria-label={t("usage.dash.range")}>
