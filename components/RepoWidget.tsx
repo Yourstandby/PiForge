@@ -6,6 +6,7 @@ import { GitHubIcon } from "./GitHubIcon";
 import { useI18n } from "./I18nProvider";
 import { Panel, PanelDetail, PanelHeader, PanelRow } from "./Panel";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
+import { projectNameFromCwd } from "@/lib/project-name";
 import { pullStateColor, type PullRow } from "@/lib/github/pulls";
 
 /**
@@ -63,7 +64,7 @@ const ChangesGlyph = () => (
   </svg>
 );
 
-export function RepoWidget({ cwd, sessionLabel, sessionId }: { cwd: string | null; sessionLabel?: string | null; sessionId?: string | null }) {
+export function RepoWidget({ cwd }: { cwd: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
@@ -232,18 +233,7 @@ export function RepoWidget({ cwd, sessionLabel, sessionId }: { cwd: string | nul
           </>
         }
       >
-        {sessionId ? (
-          <button
-            type="button"
-            title={`${sessionId}`}
-            onClick={() => void navigator.clipboard.writeText(sessionId)}
-            className="max-w-full truncate text-left hover:text-[#0969DA]"
-          >
-            {sessionLabel ?? repoName ?? t("repo.title")}
-          </button>
-        ) : (
-          <span title={repoName ?? ""}>{sessionLabel ?? repoName ?? t("repo.title")}</span>
-        )}
+        <span title={cwd ?? repoName ?? ""}>{projectNameFromCwd(cwd) ?? repoName ?? t("repo.title")}</span>
       </PanelHeader>
 
       {/* 分支：点开是弹层（t3 同款），卡片高度不变。 */}
