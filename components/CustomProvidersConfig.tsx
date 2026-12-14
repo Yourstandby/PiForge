@@ -151,7 +151,7 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
   }, [draft.id, load, t]);
 
   return (
-    <div className="ui-dialog-backdrop" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "var(--scrim)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="ui-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="settings-shell settings-shell--scroll">
                 <header className="settings-shell-header">
           <div className="min-w-0">
@@ -163,8 +163,8 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
           </button>
         </header>
 
-        <div style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: 0 }}>
-          <aside style={{ borderRight: "1px solid var(--border, var(--border))", padding: 14, minHeight: 360 }}>
+        <div className="settings-split">
+          <aside>
             <button
               onClick={() => { setEditing(true); setDraft(EMPTY_DRAFT); setError(null); setNotice(null); }}
               style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--accent-soft)", background: "var(--bg-selected)", color: "var(--accent)", fontWeight: 600, cursor: "pointer" }}
@@ -206,7 +206,7 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
             )}
           </aside>
 
-          <section style={{ padding: 18 }}>
+          <section>
             {!editing && (
               <div style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.8 }}>
                 {t("settings.provider.emptyDetail")}

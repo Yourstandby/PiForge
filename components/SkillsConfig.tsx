@@ -404,31 +404,12 @@ function AddSkillPanel({
               if (e.key === "Enter") search(query);
             }}
             placeholder={t("skills.searchPlaceholder")}
-            style={{
-              flex: 1,
-              padding: "7px 10px",
-              fontSize: 13,
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              color: "var(--text)",
-              outline: "none",
-            }}
+            className="settings-input flex-1"
           />
           <button
             onClick={() => search(query)}
             disabled={searching || !query.trim()}
-            style={{
-              padding: "7px 16px",
-              fontSize: 13,
-              borderRadius: 6,
-              border: "none",
-              background: "var(--accent)",
-              color: "var(--accent-contrast)",
-              cursor: searching || !query.trim() ? "not-allowed" : "pointer",
-              opacity: searching || !query.trim() ? 0.5 : 1,
-              flexShrink: 0,
-            }}
+            className="settings-button settings-button--primary shrink-0"
           >
             {searching ? t("common.searching") : t("common.search")}
           </button>
@@ -763,15 +744,6 @@ export function SkillsConfig({
       aria-modal="true"
       aria-label={t("skills.title")}
       className="ui-dialog-backdrop"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1000,
-        background: "var(--scrim)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -780,22 +752,9 @@ export function SkillsConfig({
         className="t-modal is-open settings-shell settings-shell--tall"
       >
         {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "12px 18px",
-            borderBottom: "1px solid var(--border)",
-            flexShrink: 0,
-          }}
-        >
+        <div className="settings-shell-header">
           <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-            <span
-              style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}
-            >
-              {t("skills.title")}
-            </span>
+            <span className="settings-shell-title">{t("skills.title")}</span>
             <code
               style={{
                 fontSize: 11,
@@ -810,18 +769,7 @@ export function SkillsConfig({
               {shortenPath(cwd)}
             </code>
           </div>
-          <button
-            onClick={onClose}
-            style={{
-              background: "none",
-              border: "none",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              fontSize: 15,
-              lineHeight: 1,
-              padding: "2px 6px",
-            }}
-          >
+          <button onClick={onClose} className="settings-shell-close" aria-label={t("common.close")} title={t("common.close")}>
             ×
           </button>
         </div>

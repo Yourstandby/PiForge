@@ -2419,3 +2419,20 @@ textarea.settings-input {
   line-height: 1.8;
 }
 
+
+/* 两栏设置页（Provider 等）：左列表 300px + 右详情。 */
+.settings-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 360px;
+}
+.settings-split > aside {
+  min-width: 0;
+  padding: 14px;
+  border-right: 1px solid var(--border);
+}
+.settings-split > section {
+  min-width: 0;
+  padding: 18px;
+}
+
