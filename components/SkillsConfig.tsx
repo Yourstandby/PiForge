@@ -108,43 +108,21 @@ function Toggle({
   onToggle: () => void;
 }) {
   const { t } = useI18n();
+  const label = enabled
+    ? t("settings.skills.toggleVisible")
+    : t("settings.skills.toggleHidden");
   return (
     <button
-      onClick={onToggle}
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      aria-label={label}
       disabled={loading}
-      title={
-        enabled
-          ? t("settings.skills.toggleVisible")
-          : t("settings.skills.toggleHidden")
-      }
-      style={{
-        flexShrink: 0,
-        width: 40,
-        height: 22,
-        borderRadius: 11,
-        border: "none",
-        padding: 0,
-        cursor: loading ? "wait" : "pointer",
-        background: enabled ? "var(--accent)" : "var(--border)",
-        position: "relative",
-        transition: "background 0.18s",
-        outline: "none",
-      }}
-    >
-      <span
-        style={{
-          position: "absolute",
-          top: 3,
-          left: enabled ? 21 : 3,
-          width: 16,
-          height: 16,
-          borderRadius: "50%",
-          background: "var(--bg)",
-          boxShadow: "var(--shadow-popover)",
-          transition: "left 0.18s cubic-bezier(.4,0,.2,1)",
-        }}
-      />
-    </button>
+      onClick={onToggle}
+      title={label}
+      className="settings-toggle"
+      style={loading ? { opacity: 0.5, cursor: "wait" } : undefined}
+    />
   );
 }
 
