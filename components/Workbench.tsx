@@ -1485,6 +1485,8 @@ ${fenced}`
                按钮等于给一个点了没反应的死控件 —— 按钮要展开的东西此刻不在。 */
             rightCollapsed={!rightPanelOpen && !collabSurface}
             onExpandRight={() => setRightPanelOpen(true)}
+            /* 协作模式下右栏不存在，别给一个点了没反应的收起按钮。 */
+            onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
           />

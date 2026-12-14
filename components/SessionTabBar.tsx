@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
-import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, X } from "lucide-react";
 import { projectNameFromCwd } from "@/lib/project-name";
 import { projectTintStyle } from "@/lib/project-color";
 import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
@@ -54,9 +54,11 @@ interface Props {
   /** 左侧会话栏已收起：在标签栏最左侧显示「展开左侧栏」。 */
   leftCollapsed?: boolean;
   onExpandLeft?: () => void;
-  /** 右侧面板已收起：在「+」旁显示「展开右侧面板」。 */
+  /** 右侧面板已收起：右上角那个按钮变成「展开」。 */
   rightCollapsed?: boolean;
   onExpandRight?: () => void;
+  /** 右侧面板正开着：同一个按钮变成「收起」。 */
+  onCollapseRight?: () => void;
   /** 当前标签的「单 Agent / 协作」选择；省略时不渲染分段开关。 */
   collaboration?: CollaborationMode;
   onCollaborationChange?: (next: CollaborationMode) => void;
@@ -76,6 +78,7 @@ export function SessionTabBar({
   onExpandLeft,
   rightCollapsed = false,
   onExpandRight,
+  onCollapseRight,
   collaboration,
   onCollaborationChange,
 }: Props) {
@@ -339,16 +342,21 @@ export function SessionTabBar({
         </div>
       )}
 
-      {/* 右：展开右侧面板（仅在收起时出现）+ 新建标签，二者都固定在最右 */}
-      {rightCollapsed && onExpandRight && (
+      {/* 右上角：右侧面板的开合按钮（一直可见，图标跟着状态换） */}
+      {(onExpandRight || onCollapseRight) && (
         <button
           type="button"
-          onClick={onExpandRight}
-          aria-label={t("shell.showRightPanel")}
-          title={t("shell.showRightPanel")}
+          onClick={() => (rightCollapsed ? onExpandRight?.() : onCollapseRight?.())}
+          aria-label={rightCollapsed ? t("shell.showRightPanel") : t("panel.collapse")}
+          title={rightCollapsed ? t("shell.showRightPanel") : t("panel.collapse")}
+          aria-pressed={!rightCollapsed}
           className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
         >
-          <PanelRightOpen size={15} strokeWidth={1.75} aria-hidden="true" />
+          {rightCollapsed ? (
+            <PanelRightOpen size={15} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <PanelRightClose size={15} strokeWidth={1.75} aria-hidden="true" />
+          )}
         </button>
       )}
 
