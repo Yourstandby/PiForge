@@ -17,8 +17,13 @@ import { pullStateColor, type PullRow } from "@/lib/github/pulls";
  */
 const COLLAPSE_KEY = "pi:repo-widget:collapsed";
 
-export function RepoWidget({ cwd }: { cwd: string | null }) {
+export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionLabel?: string | null }) {
   const { t } = useI18n();
+  /** 折叠细项：分支 / 更改 / 其他仓库各自独立（t3 那排 ▾）。 */
+  const [openBranch, setOpenBranch] = useState(false);
+  const [openChanges, setOpenChanges] = useState(false);
+  const [openRepos, setOpenRepos] = useState(false);
+  const [otherRepos, setOtherRepos] = useState<string[]>([]);
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   /** 快捷推送：展开一个输入框，明确写提交信息才会动。 */
   const [pushOpen, setPushOpen] = useState(false);
@@ -47,6 +52,30 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 「其他仓库」：读侧栏已有的项目列表，排除当前这个。纯展示，不在这里切项目。
+  useEffect(() => {
+    if (!cwd) return;
+    let alive = true;
+    fetch("/api/sidebar-projects", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data: unknown) => {
+        if (!alive) return;
+        const bucket = data as { projects?: { path?: string }[]; paths?: string[]; preferences?: { projects?: { path?: string }[] } };
+        const paths = [
+          ...(bucket.projects ?? []).map((item) => item.path ?? ""),
+          ...(bucket.paths ?? []),
+          ...(bucket.preferences?.projects ?? []).map((item) => item.path ?? ""),
+        ].filter((path) => path.length > 0 && path !== cwd);
+        setOtherRepos([...new Set(paths)].slice(0, 6));
+      })
+      .catch(() => {
+        if (alive) setOtherRepos([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cwd]);
 
   /**
    * 查 PR 要用**远端分支名**，不是本地分支名：
@@ -144,8 +173,20 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
     <div className="absolute right-3 top-3 z-30 w-[16.5rem] rounded-xl border border-[#E7E9EE] bg-white/95 p-2.5 text-[11.5px] shadow-lg backdrop-blur">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink" title={repoName ?? ""}>
-          {repoName ?? t("repo.title")}
+          {sessionLabel ?? repoName ?? t("repo.title")}
         </span>
+        {/* 文件夹：把右侧面板切到文件视图（不新开窗口，也不假装能打开系统资源管理器）。 */}
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: "files" }))}
+          aria-label={t("repo.openFiles")}
+          title={t("repo.openFiles")}
+          className="shrink-0 rounded p-0.5 text-ink-faint transition-colors hover:bg-[#F1F5FD] hover:text-ink"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 12.6V4.4h3.9l1.3 1.6h6.8v6.6Z" />
+          </svg>
+        </button>
         <button
           type="button"
           onClick={toggle}
@@ -158,32 +199,103 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
         </button>
       </div>
 
-      <div className="mb-1 flex items-center gap-1.5 border-t border-[#EDF1F7] pt-1.5">
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-ink-faint">
-          <circle cx="5" cy="11.4" r="1.5" />
-          <circle cx="5" cy="4.4" r="1.5" />
-          <circle cx="11.4" cy="4.4" r="1.5" />
-          <path d="M5 5.9v3.9M11.4 5.9c0 2.2-2.3 2.6-5 2.8" />
-        </svg>
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink">{sync.branch ?? "—"}</span>
-        {(sync.ahead > 0 || sync.behind > 0) && (
-          <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-faint">
-            ↑{sync.ahead} ↓{sync.behind}
+      <div className="mb-1 border-t border-[#EDF1F7] pt-1.5">
+        <button
+          type="button"
+          onClick={() => setOpenBranch((value) => !value)}
+          aria-expanded={openBranch}
+          className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-[#F5F9FF]"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-ink-faint">
+            <circle cx="5" cy="11.4" r="1.5" />
+            <circle cx="5" cy="4.4" r="1.5" />
+            <circle cx="11.4" cy="4.4" r="1.5" />
+            <path d="M5 5.9v3.9M11.4 5.9c0 2.2-2.3 2.6-5 2.8" />
+          </svg>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink">{sync.branch ?? "—"}</span>
+          <span className={`shrink-0 text-ink-faint transition-transform ${openBranch ? "rotate-180" : ""}`}>
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 6.4 8 10.4l4-4" />
+            </svg>
           </span>
+        </button>
+        {openBranch && (
+          <div className="mt-0.5 flex flex-col gap-0.5 pl-5 font-mono text-[10px] text-ink-faint">
+            <span className="truncate">upstream · {sync.upstream ?? "—"}</span>
+            <span className="tabular-nums">↑{sync.ahead} ↓{sync.behind}</span>
+            <span className="truncate">origin · {sync.origin ?? "—"}</span>
+          </div>
         )}
       </div>
 
-      <div className="flex items-center gap-2 px-0.5">
+      <button
+        type="button"
+        onClick={() => setOpenChanges((value) => !value)}
+        aria-expanded={openChanges}
+        className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink"
+      >
+        <span className="shrink-0">{t("repo.changes")}</span>
+        <span className="min-w-0 flex-1 truncate text-[10px] text-ink-faint">
+          {t("repo.compare")} {sync.compareBase ?? sync.upstream ?? "—"}
+        </span>
         <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
           <span className="text-[#3E8A63]">+{sync.insertions.toLocaleString()}</span>{" "}
           <span className="text-[#B0443C]">−{sync.deletions.toLocaleString()}</span>
         </span>
-        {(sync.compareBase ?? sync.upstream) && (
-          <span className="min-w-0 truncate text-[10px] text-ink-faint">
-            对比 {sync.compareBase ?? sync.upstream}
-          </span>
-        )}
-      </div>
+        <span className={`shrink-0 text-ink-faint transition-transform ${openChanges ? "rotate-180" : ""}`}>
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 6.4 8 10.4l4-4" />
+          </svg>
+        </span>
+      </button>
+      {openChanges && (
+        <div className="mb-1 flex flex-col gap-0.5 pl-5 font-mono text-[10px] text-ink-faint">
+          <span className="tabular-nums">{t("repo.filesChanged", { count: sync.files })}</span>
+          <span className="truncate">base · {sync.compareBase ?? "—"}</span>
+        </div>
+      )}
+
+      {/* 「添加项目脚本」在 t3 是自定义命令；这里落到已有的终端面板，不假装有脚本管理。 */}
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: "terminal" }))}
+        className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink"
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.4 8h9.2M8 3.4v9.2" />
+        </svg>
+        {t("repo.addScript")}
+      </button>
+
+      {otherRepos.length > 0 && (
+        <div className="mb-1">
+          <button
+            type="button"
+            onClick={() => setOpenRepos((value) => !value)}
+            aria-expanded={openRepos}
+            className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink"
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3.4 8h9.2M8 3.4v9.2" />
+            </svg>
+            <span className="min-w-0 flex-1 truncate text-left">{t("repo.otherRepos")}</span>
+            <span className={`shrink-0 text-ink-faint transition-transform ${openRepos ? "rotate-180" : ""}`}>
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 6.4 8 10.4l4-4" />
+              </svg>
+            </span>
+          </button>
+          {openRepos && (
+            <ul className="mt-0.5 flex flex-col gap-0.5 pl-5 font-mono text-[10px] text-ink-faint">
+              {otherRepos.map((path) => (
+                <li key={path} className="truncate" title={path}>
+                  {path.split(/[\\/]/u).pop() || path}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* 当前分支的 PR：有就一行（标题 + 编号），点开去 GitHub。 */}
       {branchPr && (

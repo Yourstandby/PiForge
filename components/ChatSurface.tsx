@@ -2505,7 +2505,7 @@ function ChatSession({
               保证任何浮层都不会溢出到右边的终端/文件面板里去。 */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
           {/* 右上角悬浮仓库卡（t3 那张的位置）：默认收起成一个胶囊，点开才是卡片。 */}
-          <RepoWidget cwd={session?.cwd ?? newSessionCwd ?? null} />
+          <RepoWidget cwd={session?.cwd ?? newSessionCwd ?? null} sessionLabel={session?.id ?? null} />
           <div
             ref={scrollRef}
             data-chat-scroll="true"

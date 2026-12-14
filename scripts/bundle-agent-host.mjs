@@ -24,6 +24,7 @@ import path from "node:path";
 import process from "node:process";
 import { buildDirs } from "./lib/build-dirs.mjs";
 import { bundlePiCore } from "./bundle-pi-core.mjs";
+import { writeCjsGlobalsShim, CJS_REQUIRE_BANNER } from "./lib/esm-cjs-globals.mjs";
 import { piCoreResolvePlugin } from "./lib/pi-core-entries.mjs";
 
 const projectRoot = process.cwd();
@@ -91,6 +92,10 @@ const piCoreVersion = (() => {
  */
 await bundlePiCore({ projectRoot });
 
+/** 垫片只参与打包，构建完就删（`assertNoLeftoverImports` 认得 `./` 前缀，不会误报）。 */
+const cjsGlobalsDir = path.join(dirs.agentHostDist, ".cjs-globals");
+const cjsGlobalsShim = writeCjsGlobalsShim(cjsGlobalsDir);
+
 const shared = {
   bundle: true,
   plugins: [piCoreResolvePlugin()],
@@ -124,26 +129,23 @@ const shared = {
     ...(piCoreVersion ? { "process.env.PIFORGE_PI_CORE_VERSION": JSON.stringify(piCoreVersion) } : {}),
   },
   /**
-   * ESM 输出里 esbuild 的 `__require` 需要外层有 `require` 才能工作，
-   * 否则 CJS 依赖（cross-spawn → require("child_process")）会直接抛
-   * "Dynamic require of \"child_process\" is not supported"。esbuild 生成的
-   * `__require` 一旦看到作用域里有 `require` 就用它，所以 banner 里补一个。
+   * CJS 全局量：`__dirname` / `__filename` 走 inject、`require` 走 banner（只此一行）。
+   *
+   * `require`：esbuild 的 `__require` 需要作用域里有 `require`，否则 CJS 依赖
+   * （cross-spawn → `require("child_process")`）直接抛 Dynamic require 失败。
+   * 它只认**自由变量**，`inject` 不碰 esbuild 自己吐的帮手，所以只能继续用 banner。
+   * `__dirname`：内联的 CJS 依赖（photon_rs.js 读 wasm）直接用她，指向 bundle 自身
+   * 目录才能在 resources/standalone/agent-host/ 下找到并排的 photon_rs_bg.wasm。
+   * **两者都不能再写成 banner**：顶层 `const __dirname` 会与 SDK 自己顶层的同名
+   * 声明撞成解析期 SyntaxError（详见 scripts/lib/esm-cjs-globals.mjs）。
    */
-  banner: {
-    js: [
-      'import { createRequire as __piforgeCreateRequire } from "node:module"; const require = __piforgeCreateRequire(import.meta.url);',
-      /**
-       * ESM 没有 __dirname，而内联的 CJS 依赖（photon_rs.js 读 wasm）直接用她。
-       * 指向 bundle 自身目录：复制到 resources/standalone/agent-host/ 依然能找到
-       * 并排的 photon_rs_bg.wasm。
-       */
-      'import { fileURLToPath as __piforgeFileURLToPath } from "node:url"; const __dirname = __piforgeFileURLToPath(new URL(".", import.meta.url));',
-    ].join("\n"),
-  },
+  inject: [cjsGlobalsShim],
+  banner: { js: CJS_REQUIRE_BANNER },
 };
 
 const result = await build({ ...shared, entryPoints: [entry], outfile });
 const workerResult = await build({ ...shared, entryPoints: [workerEntry], outfile: workerOutfile });
+rmSync(cjsGlobalsDir, { recursive: true, force: true });
 
 // 只关心"真的会去磁盘找文件"的 bare specifier：node 内建模块（带不带 node: 前缀）不算。
 const builtins = new Set(builtinModules);
