@@ -176,6 +176,16 @@ export function BrowserPanel({
     }
   }, [api, applyState, t]);
 
+  // 仓库卡等外部入口要求在内置浏览器里打开链接：统一走事件，不各自碰 Electron API。
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const url = (event as CustomEvent<{ url?: string }>).detail?.url;
+      if (url) void navigate(url);
+    };
+    window.addEventListener("piforge:browser-navigate", onNavigate);
+    return () => window.removeEventListener("piforge:browser-navigate", onNavigate);
+  }, [navigate]);
+
   const runAction = useCallback(async (action: "back" | "forward" | "reload" | "stop") => {
     if (!api?.browserAction) return;
     setError(null);
