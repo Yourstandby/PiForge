@@ -1125,18 +1125,13 @@ textarea.settings-input {
   bottom: 4px;
   display: flex;
   gap: 6px;
-  opacity: 0;
+  /* 常态是半透明常显（和 t3 一样能看见有复制入口），hover/聚焦时点亮。 */
+  opacity: 0.5;
   transition: opacity 120ms ease;
 }
 .settings-mode-card:hover .settings-theme-actions,
 .settings-mode-card:focus-within .settings-theme-actions {
   opacity: 1;
-}
-/* 触屏没有 hover，别把操作藏死。 */
-@media (hover: none) {
-  .settings-theme-actions {
-    opacity: 1;
-  }
 }
 
 .settings-theme-actions button {
@@ -3852,4 +3847,17 @@ textarea.settings-input {
   .t-dropdown {
     animation-duration: var(--app-panel-anim, 160ms);
   }
+}
+
+/* 主题卡：名字左对齐、操作收成右下角的小图标（和 t3 一致）。 */
+.settings-theme-pick .settings-mode-label {
+  padding-right: 56px;
+  text-align: left;
+}
+.settings-theme-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  line-height: 1;
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Copy, Download, Paintbrush, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../I18nProvider";
 import {
   THEME_OPTIONS,
@@ -27,6 +28,7 @@ import {
   CHAT_WIDTH_CHOICES,
   CODE_FONT_SIZE_CHOICES,
   CONTRAST_CHOICES,
+  DEFAULT_APPEARANCE_PREFS,
   INTERFACE_FONT_CHOICES,
   MONO_FONT_CHOICES,
   PANEL_ANIM_CHOICES,
@@ -211,6 +213,24 @@ export function AppearanceSettingsSection() {
     }
   };
 
+  useEffect(() => {
+    if (!draft) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDraft(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [draft]);
+
+  /** 行级「恢复默认」：只在偏离默认值时出现，和 t3 一致。 */
+  const resetButton = <K extends keyof AppearancePrefs>(key: K, value: AppearancePrefs[K]) =>
+    value === DEFAULT_APPEARANCE_PREFS[key]
+      ? undefined
+      : {
+          label: t("settings.resetToDefault"),
+          onClick: () => updatePrefs({ [key]: DEFAULT_APPEARANCE_PREFS[key] } as Partial<AppearancePrefs>),
+        };
+
   const updatePrefs = (patch: Partial<AppearancePrefs>) => {
     const next = { ...prefs, ...patch };
     setPrefs(next);
@@ -285,9 +305,11 @@ export function AppearanceSettingsSection() {
               </span>
             )}
             <SettingsButton onClick={() => openDraft(style)}>
+              <Paintbrush size={12} aria-hidden="true" />
               {t("settings.appearance.createTheme")}
             </SettingsButton>
             <label className="settings-button settings-button--ghost cursor-pointer">
+              <Plus size={12} aria-hidden="true" />
               {t("settings.appearance.addTheme")}
               <input
                 type="file"
@@ -319,16 +341,31 @@ export function AppearanceSettingsSection() {
                     <span className="settings-mode-label">{themeLabel(id)}</span>
                   </button>
                   <div className="settings-theme-actions">
-                    <button type="button" onClick={() => openDraft(id)}>
-                      {t("settings.appearance.duplicateTheme")}
+                    <button
+                      type="button"
+                      aria-label={t("settings.appearance.duplicateTheme")}
+                      title={t("settings.appearance.duplicateTheme")}
+                      onClick={() => openDraft(id)}
+                    >
+                      <Copy size={12} aria-hidden="true" />
                     </button>
                     {custom && (
                       <>
-                        <button type="button" onClick={() => exportTheme(custom)}>
-                          {t("settings.appearance.exportTheme")}
+                        <button
+                          type="button"
+                          aria-label={t("settings.appearance.exportTheme")}
+                          title={t("settings.appearance.exportTheme")}
+                          onClick={() => exportTheme(custom)}
+                        >
+                          <Download size={12} aria-hidden="true" />
                         </button>
-                        <button type="button" onClick={() => removeTheme(custom)}>
-                          {t("settings.appearance.deleteTheme")}
+                        <button
+                          type="button"
+                          aria-label={t("settings.appearance.deleteTheme")}
+                          title={t("settings.appearance.deleteTheme")}
+                          onClick={() => removeTheme(custom)}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
                         </button>
                       </>
                     )}
@@ -338,37 +375,6 @@ export function AppearanceSettingsSection() {
             }
           )}
         </div>
-        {draft && (
-          <div className="settings-group">
-            <SettingsRow label={t("settings.appearance.themeName")}>
-              <input
-                className="settings-input"
-                placeholder={t("settings.appearance.themeName")}
-                value={draft.label}
-                maxLength={48}
-                onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-              />
-            </SettingsRow>
-            {DRAFT_COLOR_FIELDS.map((field) => (
-              <SettingsRow key={field.key} label={t(field.labelKey)}>
-                <input
-                  type="color"
-                  aria-label={t(field.labelKey)}
-                  value={draft[field.key]}
-                  onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}
-                />
-              </SettingsRow>
-            ))}
-            <SettingsRow label="">
-              <SettingsButton variant="primary" onClick={saveDraft}>
-                {t("settings.appearance.saveTheme")}
-              </SettingsButton>
-              <SettingsButton onClick={() => setDraft(null)}>
-                {t("settings.appearance.cancel")}
-              </SettingsButton>
-            </SettingsRow>
-          </div>
-        )}
       </section>
 
       <section className="flex flex-col gap-2">
@@ -408,6 +414,7 @@ export function AppearanceSettingsSection() {
           <SettingsRow
             label={t("settings.appearance.contrast")}
             hint={t("settings.appearance.contrastHint")}
+            onReset={resetButton("contrast", prefs.contrast)}
           >
             <Segmented
               value={String(prefs.contrast)}
@@ -418,6 +425,7 @@ export function AppearanceSettingsSection() {
           <SettingsRow
             label={t("settings.appearance.solidity")}
             hint={t("settings.appearance.solidityHint")}
+            onReset={resetButton("surfaceSolidity", prefs.surfaceSolidity)}
           >
             <Segmented
               value={String(prefs.surfaceSolidity)}
@@ -428,6 +436,7 @@ export function AppearanceSettingsSection() {
           <SettingsRow
             label={t("settings.appearance.panelAnim")}
             hint={t("settings.appearance.panelAnimHint")}
+            onReset={resetButton("panelAnimMs", prefs.panelAnimMs)}
           >
             <Segmented
               value={String(prefs.panelAnimMs)}
@@ -441,6 +450,7 @@ export function AppearanceSettingsSection() {
           <SettingsRow
             label={t("settings.appearance.chatWidth")}
             hint={t("settings.appearance.chatWidthHint")}
+            onReset={resetButton("chatWidth", prefs.chatWidth)}
           >
             <Segmented
               value={prefs.chatWidth}
@@ -457,7 +467,10 @@ export function AppearanceSettingsSection() {
       <section className="flex flex-col gap-2">
         <SectionTitle>{t("settings.appearance.typography")}</SectionTitle>
         <div className="settings-group">
-          <SettingsRow label={t("settings.typography.interfaceFont")}>
+          <SettingsRow
+            label={t("settings.typography.interfaceFont")}
+            onReset={resetButton("interfaceFont", prefs.interfaceFont)}
+          >
             <Segmented
               value={prefs.interfaceFont}
               options={INTERFACE_FONT_CHOICES.map((value) => ({
@@ -467,7 +480,10 @@ export function AppearanceSettingsSection() {
               onChange={(value) => updatePrefs({ interfaceFont: value })}
             />
           </SettingsRow>
-          <SettingsRow label={t("settings.typography.monoFont")}>
+          <SettingsRow
+            label={t("settings.typography.monoFont")}
+            onReset={resetButton("monoFont", prefs.monoFont)}
+          >
             <Segmented
               value={prefs.monoFont}
               options={MONO_FONT_CHOICES.map((value) => ({
@@ -477,7 +493,10 @@ export function AppearanceSettingsSection() {
               onChange={(value) => updatePrefs({ monoFont: value })}
             />
           </SettingsRow>
-          <SettingsRow label={t("settings.typography.codeFontSize")}>
+          <SettingsRow
+            label={t("settings.typography.codeFontSize")}
+            onReset={resetButton("codeFontSize", prefs.codeFontSize)}
+          >
             <Segmented
               value={String(prefs.codeFontSize)}
               options={CODE_FONT_SIZE_CHOICES.map((value) => ({
@@ -487,14 +506,20 @@ export function AppearanceSettingsSection() {
               onChange={(value) => updatePrefs({ codeFontSize: Number(value) })}
             />
           </SettingsRow>
-          <SettingsRow label={t("settings.typography.smoothing")}>
+          <SettingsRow
+            label={t("settings.typography.smoothing")}
+            onReset={resetButton("fontSmoothing", prefs.fontSmoothing)}
+          >
             <SettingsToggle
               checked={prefs.fontSmoothing}
               label={t("settings.typography.smoothing")}
               onChange={(value) => updatePrefs({ fontSmoothing: value })}
             />
           </SettingsRow>
-          <SettingsRow label={t("settings.typography.wrapCode")}>
+          <SettingsRow
+            label={t("settings.typography.wrapCode")}
+            onReset={resetButton("wrapCode", prefs.wrapCode)}
+          >
             <SettingsToggle
               checked={prefs.wrapCode}
               label={t("settings.typography.wrapCode")}
@@ -503,6 +528,50 @@ export function AppearanceSettingsSection() {
           </SettingsRow>
         </div>
       </section>
+
+      {draft && (
+        <div className="ui-dialog-backdrop" role="presentation" onClick={() => setDraft(null)}>
+          <div
+            className="ui-dialog-surface t-modal w-[min(420px,calc(100vw-2rem))] rounded-[var(--radius-overlay)] p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("settings.appearance.createTheme")}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <SectionTitle>{t("settings.appearance.createTheme")}</SectionTitle>
+            <div className="settings-group mt-2">
+              <SettingsRow label={t("settings.appearance.themeName")}>
+                <input
+                  className="settings-input"
+                  placeholder={t("settings.appearance.themeName")}
+                  value={draft.label}
+                  maxLength={48}
+                  autoFocus
+                  onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+                />
+              </SettingsRow>
+              {DRAFT_COLOR_FIELDS.map((field) => (
+                <SettingsRow key={field.key} label={t(field.labelKey)}>
+                  <input
+                    type="color"
+                    aria-label={t(field.labelKey)}
+                    value={draft[field.key]}
+                    onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}
+                  />
+                </SettingsRow>
+              ))}
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <SettingsButton onClick={() => setDraft(null)}>
+                {t("settings.appearance.cancel")}
+              </SettingsButton>
+              <SettingsButton variant="primary" onClick={saveDraft}>
+                {t("settings.appearance.saveTheme")}
+              </SettingsButton>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
