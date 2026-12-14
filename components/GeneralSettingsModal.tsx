@@ -814,9 +814,6 @@ export function GeneralSettingsModal({
               onChange={(next) => void saveTaskContractGateEnabled(next)}
             />
           </Row>
-          <p className="px-1 text-[11px] leading-4 text-ink-faint">
-            {t("settings.runtime.newSessionNote")}
-          </p>
         </FoldedSettingsSection>
 
         <FoldedSettingsSection title={t("settings.core.title")}>
@@ -842,13 +839,16 @@ export function GeneralSettingsModal({
                     : t("settings.core.offline")
             }
           >
-            <span className="text-[11px] text-ink-faint">
-              {checkingUpstream
-                ? t("settings.core.checking")
-                : upstream?.hasUpdate
-                  ? t("settings.core.hasUpdate")
-                  : ""}
-            </span>
+            {checkingUpstream ? (
+              <span className="text-[11.5px] text-[var(--text-dim)]">
+                {t("settings.core.checking")}
+              </span>
+            ) : upstream?.hasUpdate ? (
+              <span className="inline-flex h-[22px] items-center gap-1.5 rounded-full bg-[var(--bg-selected)] px-2.5 text-[11px] font-medium text-[var(--accent)]">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                {t("settings.core.hasUpdate")}
+              </span>
+            ) : null}
           </Row>
           <PiCoreVersionPicker
             local={upstream?.local ?? null}

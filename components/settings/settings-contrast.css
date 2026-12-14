@@ -1,0 +1,41 @@
+/**
+ * 设置窗里的次级文字提一档：全局 --text-dim（浅色主题 #9ca3af）在白底上只有 ~2.5:1，
+ * 说明、分组名、占位符几乎看不清。这里统一改用 --text-muted（~4.8:1），
+ * 标题类直接上正文色；只作用于设置窗，不动全局变量。
+ */
+.settings-center .settings-row-hint,
+.settings-center .settings-field-label,
+.settings-center .settings-menu-group-title {
+  color: var(--text-muted);
+}
+.settings-center .settings-section-title {
+  color: var(--text);
+}
+.settings-center .settings-center-nav-group {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.settings-center .settings-center-nav-item {
+  color: var(--text);
+}
+.settings-center .settings-center-nav-item[aria-current="true"] {
+  font-weight: 600;
+}
+.settings-center .settings-center-crumb {
+  color: var(--text-muted);
+}
+.settings-center .settings-fold-summary,
+.settings-center .settings-shell-close {
+  color: var(--text-muted);
+}
+/* 各设置页里用 Tailwind 的 text-ink-faint 写的辅助文字（保存中、配色标签等）。 */
+.settings-center .text-ink-faint {
+  color: var(--text-muted);
+}
+.settings-center .settings-input::placeholder,
+.settings-center .settings-center-search::placeholder,
+.settings-center input::placeholder,
+.settings-center textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}

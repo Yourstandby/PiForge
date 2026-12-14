@@ -2526,7 +2526,7 @@ function ChatSession({
             data-streaming={chat.agentRunning ? "true" : undefined}
             className="scrollbar-ghost h-full min-h-0 overflow-y-auto [overflow-anchor:none]"
           >
-            <div className="mx-auto w-full max-w-3xl px-8 py-10">
+            <div className="chat-column mx-auto w-full px-8 py-10">
               {chat.loading && messages.length === 0 ? (
                 <p className="py-10 text-center text-[13px] text-ink-faint">{t("chat.loadingSession")}</p>
               ) : (
@@ -2580,7 +2580,7 @@ function ChatSession({
           </div>
           {/* 与上方消息内容用同一套 max-w-3xl + px-8，左右边界完全对齐 */}
           <div className="shrink-0 pb-4">
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-8">
+            <div className="chat-column mx-auto flex w-full flex-col gap-2 px-8">
               {trustCard}
               {chat.sceneState.activeScene === "private" && (
                 <div className="flex items-center gap-1.5 rounded-md border border-[#CFE3D6] bg-[#F1F8F3] px-3 py-1.5 text-[11.5px] text-[#2F6B4A]">
@@ -2630,7 +2630,7 @@ function ChatSession({
         </>
       ) : (
         <div className="scrollbar-ghost chat-empty-canvas flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 py-6">
-          <div className="my-auto flex w-full max-w-3xl flex-col items-center">
+          <div className="chat-column my-auto flex w-full flex-col items-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo.svg"

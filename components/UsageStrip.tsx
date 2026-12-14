@@ -5,6 +5,7 @@ import { useI18n } from "./I18nProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { UsagePopover } from "./UsagePopover";
+import { UsageDashboard } from "./UsageDashboard";
 
 import type { ContextUsage, SessionActivity, SessionStats } from "./usage-types";
 import type { ContextBudget } from "@/lib/pi-types";
@@ -55,6 +56,7 @@ export const UsageStrip = React.memo(function UsageStrip({
   const { t } = useI18n();
   const { formatCost } = useCurrency();
   const [open, setOpen] = useState(false);
+  const [dashboardOpen, setDashboardOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const costRef = useRef<HTMLSpanElement>(null);
@@ -238,6 +240,16 @@ export const UsageStrip = React.memo(function UsageStrip({
         allUsages={allUsages}
         loading={loading}
         onRefresh={onRefresh}
+        onExpand={() => {
+          setOpen(false);
+          setDashboardOpen(true);
+        }}
+      />
+      <UsageDashboard
+        open={dashboardOpen}
+        onClose={() => setDashboardOpen(false)}
+        allUsages={allUsages}
+        onRefreshUpstream={onRefresh}
       />
     </div>
   );

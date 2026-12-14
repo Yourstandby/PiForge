@@ -771,7 +771,12 @@ export class AgentSessionWrapper {
 
   private handleQueuedPromptFailure(item: QueuedFollowUp, completedEvent: AgentEvent | null, error: unknown): void {
     this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
-    if (completedEvent) this.emitEvent(completedEvent);
+    // completedEvent（上一轮 agent_end）在 dispatchNextFollowUp 里已经发过一次，
+    // 这里再发一次会让前端多跑一遍转录重载，把刚回显的排队消息覆盖掉。
+    // 派发时登记的待回显凭据同样要撤：这条没进会话，重试时会重新登记。
+    if (item.clientMessageId) {
+      this.pendingUserEchoes = this.pendingUserEchoes.filter((echo) => echo.id !== item.clientMessageId);
+    }
     this.emitAgentError(error instanceof Error ? error.message : String(error));
     // 失败后没人会再唤醒队列（同一轮不会再有 agent_settled），
     // 不重试的话这条消息会永远停在队列里不发出去。

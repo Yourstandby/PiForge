@@ -6,6 +6,7 @@ import { fetchSessions, invalidateSessions } from "@/lib/sessions-cache";
 import { sessionScope } from "@/lib/session-scope";
 import { parseCwdParam } from "@/lib/project-window";
 import { Bot, CircleHelp, Puzzle, Settings } from "lucide-react";
+import { UsageDashboard } from "./UsageDashboard";
 import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
@@ -265,6 +266,7 @@ export function Workbench() {
     return () => window.removeEventListener("piforge:open-settings", open);
   }, []);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightPanelWidth, setRightPanelWidth] = useState(560);
@@ -1388,6 +1390,30 @@ ${fenced}`
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  onClick={() => setUsageOpen(true)}
+                  title={t("usage.title")}
+                  aria-label={t("usage.title")}
+                  aria-haspopup="dialog"
+                  className="sidebar-footer-action"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="18" y1="20" x2="18" y2="10" />
+                    <line x1="12" y1="20" x2="12" y2="4" />
+                    <line x1="6" y1="20" x2="6" y2="14" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMenuOpen((open) => !open)}
                   title={t("workbench.settings")}
                   aria-label={t("workbench.settings")}
@@ -1436,9 +1462,10 @@ ${fenced}`
                   {
                     title: t("settings.menu.groupApp"),
                     items: [
+                      { label: t("settings.menu.appearanceLabel"), hint: t("settings.menu.appearanceHint"), run: () => setSettingsModal("appearance") },
                       { label: t("settings.menu.generalLabel"), hint: t("settings.menu.generalHint"), run: () => setSettingsModal("general") },
                       { label: t("settings.menu.devLabel"), hint: t("settings.menu.devHint"), run: () => setSettingsModal("dev") },
-                      { label: t("settings.menu.helpLabel"), hint: t("settings.menu.helpHint"), run: () => setHelpOpen(true) },
+                      { label: t("settings.menu.aboutLabel"), hint: t("settings.menu.aboutHint"), run: () => setSettingsModal("about") },
                     ],
                   },
                 ].map((group, groupIndex) => (
@@ -1681,6 +1708,7 @@ ${fenced}`
         />
       )}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <UsageDashboard open={usageOpen} onClose={() => setUsageOpen(false)} />
 
       <SessionExportModal
         isOpen={exportSessionId !== null}

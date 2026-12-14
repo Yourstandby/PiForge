@@ -11,7 +11,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, ChevronDown, RotateCcw } from "lucide-react";
+import { SettingsButton } from "./settings/SettingsPrimitives";
 import { compareVersions, isPrerelease } from "@/lib/version-compare";
 import type { PiCoreVersionList } from "@/lib/upstream-version";
 import { getElectronApi, type PiCoreApi, type PiCoreInstallResult } from "@/lib/electron-api";
@@ -25,9 +26,6 @@ interface PiCoreVersionPickerProps {
   /** 打包版：核心随应用版本发布，选择器改成「升应用」。 */
   packaged?: boolean;
 }
-
-const inputClass =
-  "rounded-lg border border-divider bg-white px-2 py-1 text-[12px] text-ink outline-none transition-colors focus:border-[#C9D9F2]";
 
 export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packaged }: PiCoreVersionPickerProps) {
   const { t } = useI18n();
@@ -135,43 +133,44 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
     }
   }, [api, t]);
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t("settings.core.picker.selectLabel")}
-          className={inputClass}
-          value={effective}
-          disabled={busy || versions.length === 0}
-          onChange={(event) => {
-            setTarget(event.target.value);
-            setResult(null);
-          }}
-        >
-          {versions.length === 0 && (
-            <option value="">{current ?? t("settings.core.picker.reading")}</option>
-          )}
-          {versions.map((version) => (
-            <option key={version} value={version}>
-              {version}
-              {version === current ? t("settings.core.picker.currentTag") : ""}
-              {version === latest ? t("settings.core.picker.latestTag") : ""}
-              {isPrerelease(version) ? t("settings.core.picker.prereleaseTag") : ""}
-            </option>
-          ))}
-        </select>
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-divider bg-[var(--bg-panel)] p-2">
+        <div className="relative">
+          <select
+            aria-label={t("settings.core.picker.selectLabel")}
+            className="h-7 min-w-[132px] appearance-none rounded-md border border-divider bg-[var(--bg-elevated)] pl-2.5 pr-7 text-[12px] font-medium text-[var(--text)] outline-none transition-colors hover:border-[var(--text-dim)] focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            value={effective}
+            disabled={busy || versions.length === 0}
+            onChange={(event) => {
+              setTarget(event.target.value);
+              setResult(null);
+            }}
+          >
+            {versions.length === 0 && (
+              <option value="">{current ?? t("settings.core.picker.reading")}</option>
+            )}
+            {versions.map((version) => (
+              <option key={version} value={version}>
+                {version}
+                {version === current ? t("settings.core.picker.currentTag") : ""}
+                {version === latest ? t("settings.core.picker.latestTag") : ""}
+                {isPrerelease(version) ? t("settings.core.picker.prereleaseTag") : ""}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            size={12}
+            strokeWidth={2}
+            aria-hidden="true"
+            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-dim)]"
+          />
+        </div>
 
-        <button
-          type="button"
+        <SettingsButton
+          variant={direction > 0 ? "primary" : "ghost"}
           onClick={() => void install()}
           disabled={!api || busy || direction === 0}
           title={api ? actionLabel : t("settings.core.picker.noApiTitle")}
-          className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] transition-colors disabled:opacity-50 ${
-            direction > 0
-              ? "border-[#C9D9F2] bg-[#E8EFFB] text-[#2563EB] hover:bg-[#DCE7F9]"
-              : direction < 0
-                ? "border-[#F0C9A8] bg-[#FDF3E8] text-[#C2661A] hover:bg-[#FBE9D8]"
-                : "border-divider text-ink-muted hover:bg-[#F5F5F7]"
-          }`}
         >
           {direction > 0 ? (
             <ArrowUpCircle size={12} strokeWidth={2} aria-hidden="true" />
@@ -181,31 +180,22 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
             <RotateCcw size={12} strokeWidth={2} aria-hidden="true" />
           )}
           {actionLabel}
-        </button>
+        </SettingsButton>
 
-        <button
-          type="button"
-          onClick={() => void recheck()}
-          disabled={checking || busy}
-          className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
-        >
+        <SettingsButton onClick={() => void recheck()} disabled={checking || busy}>
           {checking ? t("settings.core.checking") : t("settings.core.picker.refresh")}
-        </button>
+        </SettingsButton>
 
         {packaged && (
-          <button
-            type="button"
-            onClick={() => void revertToBuiltin()}
-            disabled={!api || busy}
-            className="rounded-lg border border-divider px-2.5 py-1 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-50"
-          >
+          <SettingsButton onClick={() => void revertToBuiltin()} disabled={!api || busy}>
             {t("settings.core.picker.revert")}
-          </button>
+          </SettingsButton>
         )}
 
-        <label className="flex items-center gap-1 text-[11px] text-ink-faint">
+        <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11.5px] select-none text-[var(--text-muted)]">
           <input
             type="checkbox"
+            className="h-3.5 w-3.5 accent-[var(--accent)]"
             checked={showPrerelease}
             disabled={busy}
             onChange={(event) => setShowPrerelease(event.target.checked)}
@@ -274,14 +264,6 @@ export function PiCoreVersionPicker({ local, latest, checking, onRecheck, packag
         </p>
       )}
 
-      {!api && (
-        <p className="text-[11px] leading-4 text-ink-faint">
-          {t("settings.core.picker.browserHint")}
-          <code className="ml-1 rounded bg-[#F0F1F4] px-1 py-0.5 text-[11px]">
-            npm install @earendil-works/pi-coding-agent@{effective || t("settings.core.picker.versionPlaceholder")} --save-exact
-          </code>
-        </p>
-      )}
     </div>
   );
 }

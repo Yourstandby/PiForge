@@ -307,14 +307,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       .map((item) => item.clientMessageId)
       .filter((id): id is string => Boolean(id));
     if (queuedIds.length === 0) return;
+    /**
+     * 只认领「还挂着等投递」的那条乐观气泡（待回显凭据还在 = 还没被回显认领）。
+     * 回显过的消息也带同一个 clientMessageId（宿主打上的），按 id 无条件过滤的话，
+     * 一份迟到的旧快照（agent_end 触发的 fetchAgentState 读到的是派发前的队列）
+     * 会把刚上屏的「你」删掉 —— 排队的消息发出去就看不见，刷新才回来。
+     */
+    const awaiting = new Set(pendingPromptsRef.current.map((item) => item.id));
+    const claimIds = queuedIds.filter((id) => awaiting.has(id));
+    if (claimIds.length === 0) return;
     pendingPromptsRef.current = pendingPromptsRef.current.filter(
-      (item) => !queuedIds.includes(item.id),
+      (item) => !claimIds.includes(item.id),
     );
     setMessages((prev) =>
       prev.filter((item) => {
         if (item.role !== "user") return true;
         const id = (item as UserMessage).clientMessageId;
-        return !id || !queuedIds.includes(id);
+        return !id || !claimIds.includes(id);
       }),
     );
   }, [setMessages]);

@@ -22,6 +22,7 @@ import type {
 } from "../contract/domains/sessions.ts";
 import { getRpcSession } from "./rpc-manager.ts";
 import { setPendingSessionLeaf } from "./session-branch-state.ts";
+import { lastEntryIdOf, rememberSessionLeaf, storedSessionLeaf } from "../lib/session-leaf-store.ts";
 
 export type SessionBranchErrorCode =
   | "SESSION_NOT_FOUND"
@@ -51,6 +52,14 @@ export function isSessionFilePath(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** 冷会话打开时套用持久化的 leaf（Host 重启后仍停在撤回后的位置）。 */
+function applyStoredLeaf(sessionId: string, manager: SessionManager): void {
+  const stored = storedSessionLeaf(sessionId, lastEntryIdOf(manager.getEntries() as unknown[]));
+  if (!stored) return;
+  if (stored.leafId === null) manager.resetLeaf();
+  else if (manager.getEntry(stored.leafId)) manager.branch(stored.leafId);
 }
 
 function entryKind(entry: SessionEntry): SessionBranchKind {
@@ -148,6 +157,7 @@ export async function getSessionBranches(input: {
   const sessionId = input.sessionId?.trim();
   if (!sessionId) throw new SessionBranchError("E_INVALID_PARAMS", "sessionId is required");
   const { manager, live } = await resolveManager(sessionId, input.filePath);
+  if (!live) applyStoredLeaf(sessionId, manager);
   const nodes: SessionBranchNode[] = [];
   flattenTree(manager.getTree(), nodes);
   return { live, leafId: manager.getLeafId(), nodes };
@@ -170,6 +180,7 @@ export async function switchSessionBranch(input: {
     throw new SessionBranchError("E_INVALID_PARAMS", "leafId must be a non-empty string or null");
   }
   const { manager, live } = await resolveManager(sessionId, input.filePath);
+  const lastEntryId = lastEntryIdOf(manager.getEntries() as unknown[]);
   if (leafId !== null && !manager.getEntry(leafId)) {
     throw new SessionBranchError("E_INVALID_PARAMS", `Entry ${leafId} not found`);
   }
@@ -179,19 +190,22 @@ export async function switchSessionBranch(input: {
   const summarizeSkipped = input.summarize ? { summarizeSkipped: "not-live" as const } : {};
 
   if (!live) {
-    // The leaf pointer is in memory only; remember it so a later prompt starts
-    // the session on the branch the user is looking at.
+    // Remember the leaf so a later prompt starts on the branch the user is
+    // looking at, and so a Host restart keeps the retracted turns hidden.
     setPendingSessionLeaf(sessionId, leafId);
+    rememberSessionLeaf(sessionId, leafId, lastEntryId);
     return { cancelled: false, live: false, leafId, ...summarizeSkipped };
   }
 
   const wrapper = getRpcSession(sessionId);
   if (!wrapper?.isAlive()) {
     setPendingSessionLeaf(sessionId, leafId);
+    rememberSessionLeaf(sessionId, leafId, lastEntryId);
     return { cancelled: false, live: false, leafId, ...summarizeSkipped };
   }
   if (leafId === null) {
     manager.resetLeaf();
+    rememberSessionLeaf(sessionId, null, lastEntryId);
     return { cancelled: false, live: true, leafId: null };
   }
   if (wrapper.inner.isStreaming) {
@@ -205,6 +219,14 @@ export async function switchSessionBranch(input: {
     input.summarize ? { summarize: true } : {},
   );
   const summary = result.summaryEntry;
+  if (!result.cancelled) {
+    // 蒸馏可能追加 summary entry，末条 id 取移动之后的值。
+    rememberSessionLeaf(
+      sessionId,
+      manager.getLeafId(),
+      lastEntryIdOf(manager.getEntries() as unknown[]),
+    );
+  }
   return {
     cancelled: result.cancelled,
     live: true,

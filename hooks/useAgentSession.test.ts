@@ -52,6 +52,18 @@ test("新提示词一发出就清掉上一轮的 livePlan", () => {
   assert.match(block, /setLivePlan\(null\);/);
 });
 
+// 迟到的队列快照（派发前读到的那份）不能把已经回显上屏的「你」删掉：
+// 只认领待回显凭据还在的乐观气泡，排队的消息才不会发出去就消失。
+test("queue snapshot only claims bubbles still awaiting delivery", () => {
+  const block = source.slice(
+    source.indexOf("const acceptFollowUpQueue"),
+    source.indexOf("const handlePendingSteerQueued")
+  );
+  assert.match(block, /const awaiting = new Set\(pendingPromptsRef\.current\.map/);
+  assert.match(block, /const claimIds = queuedIds\.filter\(\(id\) => awaiting\.has\(id\)\)/);
+  assert.match(block, /if \(claimIds\.length === 0\) return;/);
+});
+
 test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {
   const block = source.slice(
     source.indexOf("const loadSession = useCallback"),

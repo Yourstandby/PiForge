@@ -1,6 +1,6 @@
 /**
  * 主题包数据 —— **生成物**，别手改：`node scripts/gen-theme-styles.mjs`。
- * 来源 t3code `packages/shared/src/themePalettes.ts`，角色→变量的映射表在脚本里。
+ * 来源上游 themePalettes.ts，角色→变量的映射表在脚本里。
  *
  * 值是 oklch()，Electron/Chromium 原生支持。明暗两套并存：切主题只改
  * `<html data-style>`，明暗仍由 `data-theme` 决定（见 lib/theme.ts）。
@@ -16,8 +16,8 @@ export interface ThemeStyle {
 
 /** 内置主题包。"default" 不在表里 —— 它就是 globals.css 的 :root，切回默认等于清掉覆盖。 */
 export const THEME_STYLES = {
-  "t3-chat": {
-    label: "T3 Chat",
+  "pink": {
+    label: "Pink",
     light: {
       "--bg": "oklch(0.982446 0.010114 325.653)",
       "--bg-panel": "oklch(0.982446 0.010114 325.653)",
@@ -668,3 +668,18 @@ export type ThemeStyleId = "default" | keyof typeof THEME_STYLES;
 export const THEME_STYLE_IDS: ReadonlyArray<Exclude<ThemeStyleId, "default">> = Object.keys(
   THEME_STYLES
 ) as Array<Exclude<ThemeStyleId, "default">>;
+
+/** 旧版主题 id 的兼容映射：localStorage、导出文件里可能还存着老名字。 */
+export const LEGACY_THEME_STYLE_ALIASES: Readonly<Record<string, ThemeStyleId>> = {
+  "t3-code": "default",
+  "t3-chat": "pink",
+  "t3-chat-dark": "pink",
+  "t3-grove": "grove",
+  "t3-ocean": "ocean",
+  "t3-ember": "ember",
+  "t3-iris": "iris",
+};
+
+export function resolveThemeStyleId(id: string): string {
+  return LEGACY_THEME_STYLE_ALIASES[id] ?? id;
+}

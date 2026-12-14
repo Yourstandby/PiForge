@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Undo2, X } from "lucide-react";
+import { X } from "lucide-react";
 import { applyUiScale, UI_SCALE_STORAGE_KEY } from "@/lib/ui-scale";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
+import { AboutSettingsSection } from "./settings/AboutSettingsSection";
+import "./settings/settings-contrast.css";
 import { AppearanceSettingsSection } from "./settings/AppearanceSettingsSection";
 import { SkillsConfig } from "./SkillsConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
@@ -30,7 +32,8 @@ export type SettingsTab =
   | "mcp"
   | "dev"
   | "providers"
-  | "plugins";
+  | "plugins"
+  | "about";
 
 interface SettingsCenterProps {
   tab: SettingsTab;
@@ -71,6 +74,7 @@ const NAV_GROUPS: Array<{
       { id: "appearance", labelKey: "settings.menu.appearanceLabel" },
       { id: "general", labelKey: "settings.menu.generalLabel" },
       { id: "dev", labelKey: "settings.menu.devLabel" },
+      { id: "about", labelKey: "settings.menu.aboutLabel" },
     ],
   },
 ];
@@ -229,7 +233,13 @@ export function SettingsCenter({
       panel = <GeneralSettingsModal sessionId={sessionId} cwd={cwd} onClose={close} />;
       break;
     case "appearance":
-      panel = <AppearanceSettingsSection />;
+      // 外观页是直接铺内容的（没有自己的外壳滚动区），得由中心给它一个滚动容器，
+      // 否则 .settings-center-body 的 overflow:hidden 会把「界面」以下整段切掉。
+      panel = (
+        <div className="settings-center-scroll">
+          <AppearanceSettingsSection />
+        </div>
+      );
       break;
     case "skills":
       panel = <SkillsConfig cwd={cwd ?? ""} onClose={close} />;
@@ -251,6 +261,13 @@ export function SettingsCenter({
       break;
     case "providers":
       panel = <CustomProvidersConfig onClose={close} />;
+      break;
+    case "about":
+      panel = (
+        <div className="settings-center-scroll">
+          <AboutSettingsSection />
+        </div>
+      );
       break;
     case "plugins":
       panel = <PluginsConfig onClose={close} />;
@@ -337,29 +354,30 @@ export function SettingsCenter({
               <span aria-hidden="true"> / </span>
               <b>{currentLabel}</b>
             </div>
-            <button
-              type="button"
-              onClick={() => void restoreDefaults()}
-              disabled={resetting}
-              title={t("settings.resetAll.hint")}
-              className={`settings-button settings-button--ghost${resetArmed ? " is-armed" : ""}`}
-            >
-              <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
-              {resetArmed
-                ? t("settings.resetAll.confirm")
-                : resetDone
-                  ? t("settings.resetAll.done")
-                  : t("settings.resetAll.label")}
-            </button>
-            <button
-              type="button"
-              onClick={close}
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              className="settings-shell-close"
-            >
-              <X size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <div className="settings-center-actions">
+              <button
+                type="button"
+                onClick={() => void restoreDefaults()}
+                disabled={resetting}
+                title={t("settings.resetAll.hint")}
+                className={`settings-reset-link${resetArmed ? " is-armed" : ""}`}
+              >
+                {resetArmed
+                  ? t("settings.resetAll.confirm")
+                  : resetDone
+                    ? t("settings.resetAll.done")
+                    : t("settings.resetAll.label")}
+              </button>
+              <button
+                type="button"
+                onClick={close}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+                className="settings-shell-close"
+              >
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
           </header>
           <div className="settings-center-body" ref={bodyRef} key={panelKey}>
             {panel}

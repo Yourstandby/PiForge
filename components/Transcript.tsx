@@ -60,19 +60,19 @@ type OpenFileHandler = (filePath: string, fileName: string, line?: number) => vo
  * accent + underline + `cursor-pointer`. Same glyphs must never look the same
  * in both states — that ambiguity is what the transcript got wrong.
  */
-const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[0.92em]";
+const INLINE_CODE_BASE = "rounded px-1 font-mono text-[0.92em]";
 const INLINE_CODE_STATIC = `${INLINE_CODE_BASE} cursor-text text-ink`;
-const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-[#E8EFFB] hover:decoration-accent`;
+const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline-offset-2 transition-colors hover:bg-[color-mix(in_oklab,var(--accent)_10%,transparent)] hover:underline`;
 
 /** Only these schemes may render as real anchors; everything else is plain text. */
 const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
 
 /**
- * 文件引用 chip（学 t3 的 `FileRefChip`）：图标 + 底色 + 强调色，
- * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
+ * 文件引用 chip：常态安静（无边框/无底色/和正文同一基线），hover 才浮出淡底。
+ * 字号固定 0.92em、align-baseline —— 之前 15px + align-middle 会把行高顶起来。
  */
 const FILE_REF_CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 align-middle font-mono text-[15px] font-medium leading-[1.4] transition-colors";
+  "file-ref-chip inline-flex max-w-full items-center gap-1 rounded-[4px] px-1 font-mono text-[0.92em] font-medium leading-[inherit] align-baseline transition-colors";
 
 function FilePathButton({
   reference,
@@ -97,15 +97,10 @@ function FilePathButton({
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={FILE_REF_CHIP}
-      style={{
-        // 文字往黑里压一档、底色和描边加重：小字上浅底浅字最容易糊。
-        color: `color-mix(in srgb, ${accent} 88%, black)`,
-        borderColor: `color-mix(in srgb, ${accent} 42%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${accent} 13%, transparent)`,
-      }}
+      style={{ "--ref-accent": accent } as React.CSSProperties}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
-      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 18)}</span>
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 14)}</span>
       {children}
     </button>
   );
@@ -113,7 +108,7 @@ function FilePathButton({
 
 /** Link look shared by prose URLs, inline-code URLs and Markdown links. */
 const EXTERNAL_LINK_CLASS =
-  "inline cursor-pointer break-words text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent";
+  "inline cursor-pointer break-words text-accent-strong underline-offset-2 decoration-accent/50 transition-colors hover:underline";
 
 /** Bare URLs in prose open in the system browser (the shell handler allows http/https). */
 function ExternalLink({ url, children }: { url: string; children: React.ReactNode }) {
@@ -913,6 +908,11 @@ function assistantBlocks(
 function formatDuration(ms: number | undefined): string | null {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
   if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms >= 60_000) {
+    const m = Math.floor(ms / 60_000);
+    const s = Math.floor((ms % 60_000) / 1000);
+    return `${m} 分 ${String(s).padStart(2, "0")} 秒`;
+  }
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
@@ -2492,7 +2492,7 @@ function TurnUsage({
   ].join(" · ");
   return (
     <p
-      className={`text-right text-[11px] tabular-nums ${tone === "round" ? "mt-0.5 text-[#2563EB]" : "mt-1.5 text-gray-400"}`}
+      className={`whitespace-nowrap text-[11px] leading-snug tabular-nums ${tone === "round" ? "text-[#2563EB]" : "text-gray-400"}`}
       title={detail}
     >
       {label ?? t("transcript.usageThis")}
@@ -2518,7 +2518,7 @@ function TurnUsage({
 }
 
 /**
- * 两行用量：灰色 = 最后一次请求，蓝色 = 整轮合计（含请求次数）。两行同为计费 tokens
+ * 用量一行：灰色 = 最后一次请求，蓝色 = 整轮合计（含请求次数）。两者同为计费 tokens
  * 口径，相除就是请求次数的倍数。纯渲染计算，不产生任何模型调用。
  */
 function TurnUsagePair({
@@ -2537,7 +2537,7 @@ function TurnUsagePair({
   // 两行共用位数，但只增不减：谁需要更多位就取谁，本轮的钱永远不会被四舍五入变粗。
   const digits = Math.max(moneyDecimals(thisCost), moneyDecimals(totals?.cost ?? 0));
   return (
-    <>
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-x-2.5">
       <TurnUsage
         usage={usage}
         currencySymbol={currencySymbol}
@@ -2565,7 +2565,7 @@ function TurnUsagePair({
           locale={locale}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -3040,7 +3040,7 @@ function TurnRowImpl({
         </div>
       )}
       </LazyTurnBody>
-      {/* 用量两行：灰色 = 最后一次请求；蓝色 = 本轮合计（同口径的计费 tokens）。 */}
+      {/* 用量一行：灰色 = 最后一次请求；蓝色 = 本轮合计（同口径的计费 tokens）。 */}
       {turn.role !== "user" && (
         <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
       )}
