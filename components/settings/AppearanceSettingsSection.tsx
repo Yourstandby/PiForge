@@ -332,10 +332,12 @@ export function AppearanceSettingsSection() {
                       </button>
                     ))}
                   </div>
+                  {/* 主题名用该主题自己的强调色写（浅色看浅色档、深色看深色档）。 */}
                   <button
                     type="button"
                     className="settings-mode-label"
                     onClick={() => changeStyle(id)}
+                    style={{ color: palette?.[resolvedMode]?.["--accent"] }}
                   >
                     {themeLabel(id)}
                   </button>
