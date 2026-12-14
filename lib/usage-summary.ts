@@ -265,11 +265,18 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
     }
   }
 
+  // 窗口是滚动 N×24h，桶必须从 cutoff 所在自然日开始铺，否则首日被截掉的量
+  // 只进了总计、没进图表和「天」明细，切换 24h/7天时两边数字对不上。
   const byDay: UsageSummary["byDay"] = [];
-  for (let offset = days - 1; offset >= 0; offset -= 1) {
-    const day = localDay(now - offset * 24 * 60 * 60 * 1000);
+  const dayCursor = new Date(cutoff);
+  dayCursor.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(now);
+  dayEnd.setHours(0, 0, 0, 0);
+  while (dayCursor.getTime() <= dayEnd.getTime()) {
+    const day = localDay(dayCursor.getTime());
     const entry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0 };
     byDay.push({ day, tokens: entry.tokens, costUsd: entry.costUsd });
+    dayCursor.setDate(dayCursor.getDate() + 1);
   }
 
   return {

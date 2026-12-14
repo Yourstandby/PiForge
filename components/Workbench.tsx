@@ -5,7 +5,8 @@ import type { SessionInfo } from "@/lib/types";
 import { fetchSessions, invalidateSessions } from "@/lib/sessions-cache";
 import { sessionScope } from "@/lib/session-scope";
 import { parseCwdParam } from "@/lib/project-window";
-import { Bot, CircleHelp, Puzzle, Settings } from "lucide-react";
+import { Bot, CircleHelp, Gauge, Puzzle, Settings } from "lucide-react";
+import { UsageDashboard } from "./UsageDashboard";
 import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
 import { buildProjectWindowPath, resolveInitialView } from "@/lib/project-window";
@@ -265,6 +266,7 @@ export function Workbench() {
     return () => window.removeEventListener("piforge:open-settings", open);
   }, []);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightPanelWidth, setRightPanelWidth] = useState(560);
@@ -1388,6 +1390,16 @@ ${fenced}`
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  onClick={() => setUsageOpen(true)}
+                  title={t("usage.title")}
+                  aria-label={t("usage.title")}
+                  aria-haspopup="dialog"
+                  className="sidebar-footer-action"
+                >
+                  <Gauge size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMenuOpen((open) => !open)}
                   title={t("workbench.settings")}
                   aria-label={t("workbench.settings")}
@@ -1682,6 +1694,7 @@ ${fenced}`
         />
       )}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <UsageDashboard open={usageOpen} onClose={() => setUsageOpen(false)} />
 
       <SessionExportModal
         isOpen={exportSessionId !== null}

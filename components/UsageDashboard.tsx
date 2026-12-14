@@ -373,6 +373,8 @@ function Stat({ label, value }: { label: string; value: string }) {
 function DayChart({ data, locale, costView }: { data: UsageSummary; locale: string; costView: boolean }) {
   const { t } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
+  // 换范围/项目后数据换了，旧悬停下标会指到别的日子上，清掉。
+  useEffect(() => setHover(null), [data]);
   const valueOf = (item: { tokens: number; costUsd: number }) => (costView ? item.costUsd : item.tokens);
   const max = Math.max(1e-9, ...data.byDay.map((item) => valueOf(item)));
   const tickText = (value: number) => (costView ? "$" + (value < 1 ? value.toFixed(2) : value.toFixed(0)) : compactCount(value));
