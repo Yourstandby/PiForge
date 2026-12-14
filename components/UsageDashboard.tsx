@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, RefreshCw, X } from "lucide-react";
+import { useCurrency } from "@/hooks/useCurrency";
 import { useI18n } from "./I18nProvider";
 import type { UpstreamProviderUsage } from "@/lib/upstream-usage/types";
 import type { UsageSummary } from "@/lib/usage-summary";
@@ -18,10 +19,6 @@ const RANGE_DAYS: Record<RangeKey, number> = { "24h": 1, "7d": 7, "30d": 30, "90
 /** 面板偏好（范围 / 页签 / 明细切换 / 项目）落本地，下次打开保持上次看的样子。 */
 const PREFS_KEY = "piforge.usage.dashboard";
 
-function money(usd: number): string {
-  return "US$" + (usd >= 100 ? usd.toFixed(2) : usd.toFixed(2));
-}
-
 export interface UsageDashboardProps {
   open: boolean;
   onClose: () => void;
@@ -32,6 +29,7 @@ export interface UsageDashboardProps {
 
 export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstream }: UsageDashboardProps) {
   const { t, locale } = useI18n();
+  const { format: money } = useCurrency();
   const [range, setRange] = useState<RangeKey>("7d");
   const [tab, setTab] = useState<TabKey>("tokens");
   const [breakdown, setBreakdown] = useState<Breakdown>("model");
@@ -122,9 +120,11 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   const costView = tab === "cost";
   const modelItem = model && data ? data.byModel.find((item) => item.model === model) ?? null : null;
   const projects = data?.projects ?? [];
-  const currentProjectName =
-    projects.find((item) => item.cwd === project)?.project ??
-    (project ? project.split(/[\\/]/).filter(Boolean).pop() ?? project : null);
+  const currentProjectName = project
+    ? projects.find((item) => item.cwd === project)?.project ??
+      project.split(/[\\/]/).filter(Boolean).pop() ??
+      project
+    : null;
   const visibleProjects = projectQuery.trim()
     ? projects.filter((item) => item.project.toLowerCase().includes(projectQuery.trim().toLowerCase()))
     : projects;
@@ -400,6 +400,7 @@ function ModelDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { format: money } = useCurrency();
   return (
     <div className="ud-model-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -449,12 +450,13 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function DayChart({ data, locale, costView }: { data: UsageSummary; locale: string; costView: boolean }) {
   const { t } = useI18n();
+  const { format: money } = useCurrency();
   const [hover, setHover] = useState<number | null>(null);
   // 换范围/项目后数据换了，旧悬停下标会指到别的日子上，清掉。
   useEffect(() => setHover(null), [data]);
   const valueOf = (item: { tokens: number; costUsd: number }) => (costView ? item.costUsd : item.tokens);
   const max = Math.max(1e-9, ...data.byDay.map((item) => valueOf(item)));
-  const tickText = (value: number) => (costView ? "$" + (value < 1 ? value.toFixed(2) : value.toFixed(0)) : compactCount(value));
+  const tickText = (value: number) => (costView ? money(value) : compactCount(value));
   const width = 520;
   const height = 168;
   const padX = 34;
@@ -565,6 +567,7 @@ function DayChart({ data, locale, costView }: { data: UsageSummary; locale: stri
 
 function TypeBar({ data, costView }: { data: UsageSummary; costView: boolean }) {
   const { t } = useI18n();
+  const { format: money } = useCurrency();
   const parts = costView
     ? [
         { key: "input", label: t("usage.dash.costInput"), value: data.totals.cost.input, tone: "input" },
@@ -615,6 +618,7 @@ function BreakdownTable({
   onModel?: (model: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const { format: money } = useCurrency();
   const rows =
     breakdown === "model"
       ? data.byModel.map((item) => ({
