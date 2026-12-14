@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "./I18nProvider";
+import { GitHubIcon } from "./GitHubIcon";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
 import type { PullRow, PullState } from "@/lib/github/pulls";
 
@@ -159,8 +160,9 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
                 href={repoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded px-1.5 py-0.5 text-[11px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
               >
+                <GitHubIcon size={12} />
                 {t("pulls.openGithub")}
               </a>
             )}

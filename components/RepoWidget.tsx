@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "./I18nProvider";
+import { GitHubIcon } from "./GitHubIcon";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
 
 /**
@@ -222,11 +223,7 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           rel="noreferrer"
           className="mt-1.5 flex items-center gap-1.5 rounded px-1 py-0.5 text-[11.5px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
         >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="5.2" />
-            <path d="M2.9 8h10.2" />
-            <path d="M8 2.9c1.9 2 1.9 8.2 0 10.2M8 2.9c-1.9 2-1.9 8.2 0 10.2" />
-          </svg>
+          <GitHubIcon size={12} />
           {t("pulls.openGithub")}
         </a>
       )}
