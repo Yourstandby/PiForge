@@ -7,7 +7,8 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { ThinkingIcon } from "./ThinkingIcon";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -1671,11 +1672,10 @@ function ThinkingSection({
         aria-expanded={open}
         className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
       >
-        {live ? (
-          <Loader2 size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 animate-spin" />
-        ) : (
-          <BrainCircuit size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
-        )}
+        {/* t3 的图标槽是固定 24px：思考行与工具行的文字因此左对齐成一条竖线。 */}
+        <span className="flex w-6 shrink-0 items-center justify-center">
+          <ThinkingIcon size={16} active={live} className={live ? "text-accent-strong" : undefined} />
+        </span>
         <span className={live ? "animate-pulse" : undefined}>
           {live ? t("transcript.thinkingLive") : t("transcript.thinking")} · {t("transcript.thinkingSegments", { count: items.length })}{open ? "" : t("transcript.clickToExpand")}
         </span>
@@ -2071,9 +2071,10 @@ function ProcessGroupRow({
     );
   }
 
+  /** t3 的 WorkLog 排布：思考与工具同一条缩进，不再套"卡片堆 + 左侧竖线"。 */
   const toolStack =
     group.tools.length > 0 ? (
-      <div className="mt-0.5 divide-y divide-[#F3F5F9] border-l-2 border-[#EDEBE4] pl-3">
+      <div className="mt-0.5 ps-4">
         <ToolCardStack
           items={group.tools}
           nestedExecutions={nestedExecutions}
