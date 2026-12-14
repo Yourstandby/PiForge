@@ -395,6 +395,19 @@ export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionL
             ))}
           </div>
           <p className="px-1 pt-1 text-[10px] text-[#6E7781]">{t("repo.filesChanged", { count: sync.files })}</p>
+          {/* 跳到 Git 面板看这些文件与差异：这段是"去哪儿看"的入口，不是"在这里全摊开"。 */}
+          <button
+            type="button"
+            onClick={() => openPanel("git")}
+            className="mt-1 flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
+          >
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6.2 3.4h6.4v6.4" />
+              <path d="M12.6 3.4 4.2 11.8" />
+              <path d="M3.6 7.4v5h5" />
+            </svg>
+            {t("repo.openDiff")}
+          </button>
         </div>
       )}
       </div>
