@@ -27,11 +27,6 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from "@/lib/theme";
-import {
-  readStoredKernel,
-  saveKernelPreference,
-  type UiKernel,
-} from "@/lib/ui-kernel";
 
 export { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale };
 
@@ -253,7 +248,6 @@ export function GeneralSettingsModal({
   const { t, locale, preference, setPreference } = useI18n();
   const [scale, setScale] = useState(1);
   const [theme, setTheme] = useState<ThemePreference>("system");
-  const [uiKernel, setUiKernel] = useState<UiKernel>(() => readStoredKernel());
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
   const [cacheWarming, setCacheWarming] =
     useState<CacheWarmingStatusView | null>(null);
@@ -717,22 +711,6 @@ export function GeneralSettingsModal({
                 value: option.value,
               }))}
               onChange={changeTheme}
-            />
-          </Row>
-          <Row
-            label={t("settings.display.kernel")}
-            hint={t("settings.display.kernelHint")}
-          >
-            <Segmented
-              value={uiKernel}
-              options={[
-                { label: "PiForge", value: "piforge" as const },
-                { label: "T3 Code", value: "t3" as const },
-              ]}
-              onChange={(value) => {
-                setUiKernel(value);
-                saveKernelPreference(value);
-              }}
             />
           </Row>
           <Row
