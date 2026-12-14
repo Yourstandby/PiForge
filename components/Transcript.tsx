@@ -9,6 +9,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import { ThinkingIcon } from "./ThinkingIcon";
+import { ToolIcon } from "./ToolIcon";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -1305,9 +1306,8 @@ function ToolCallCard({
             className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#22c55e]"
           />
         )}
-        <span className="shrink-0 rounded bg-[#EDF3FD] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
-          {t("transcript.tool")}
-        </span>
+        {/* 工具行的小图标（手写 SVG，按工具名归类）：比"工具"两个字更快认出去干了什么。 */}
+        <ToolIcon name={name} size={14} className="shrink-0 text-accent-strong" />
         {generatedImage && (
           <span className="shrink-0 rounded bg-[#F1ECFE] px-1.5 py-0.5 text-[10px] font-medium text-[#6D56C1]">
             {t("transcript.image")}
