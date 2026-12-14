@@ -7,7 +7,7 @@ import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
-import { absorbContextChips, ContextChipRow } from "./ContextChips";
+import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
 import type { ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
@@ -348,16 +348,29 @@ export function Composer({
     !mention;
 
   useEffect(() => {
-    if (slashQuery === null || !cwd) return;
+    if (!cwd) return;
     const controller = new AbortController();
     fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { skills?: SlashSkill[] }) => setSlashSkills(data.skills ?? []))
+      .then((data: { skills?: Array<SlashSkill & { usage?: string }> }) => {
+        const skills = data.skills ?? [];
+        setSlashSkills(skills);
+        /**
+         * 本项目里真用过（读取次数 > 0）的技能 —— 面板上那颗"挂着的技能"chip。
+         * 只取前 3 个：这是提示，不是清单。
+         */
+        setUsedSkills(
+          skills
+            .map((skill) => ({ name: skill.name, usage: skill.usage ?? "" }))
+            .filter((skill) => Number(skill.usage.split("/")[0]) > 0)
+            .slice(0, 3),
+        );
+      })
       .catch(() => {
         /* keep built-ins available even if skills fail to load */
       });
     return () => controller.abort();
-  }, [cwd, slashQuery]);
+  }, [cwd]);
 
   useEffect(() => {
     setSlashIndex((index) => (index >= slashItems.length ? 0 : index));
@@ -585,6 +598,8 @@ export function Composer({
 
   /** 已挂上去的上下文 chip（t3 的做法：和正文分开持有，草稿清空也不丢，发完才清）。 */
   const [contextChips, setContextChips] = useState<ContextChipItem[]>([]);
+  /** 本项目里用过的技能（读取次数 > 0）：挂在输入框上方，只作提示，不可移除。 */
+  const [usedSkills, setUsedSkills] = useState<Array<{ name: string; usage: string }>>([]);
 
   const clearInput = () => {
     onValueChange("");
@@ -1151,6 +1166,14 @@ export function Composer({
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
         <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
+        {/* 技能 chip：本项目已用过的技能（t3 那颗 "ponytail: FULL" 的位置）。只读提示，没有 ×。 */}
+        {usedSkills.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
+            {usedSkills.map((skill) => (
+              <ContextChip key={skill.name} kind="skill" label={skill.name} title={`技能 ${skill.name} · 本项目用过 ${skill.usage}`} />
+            ))}
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           value={value}
