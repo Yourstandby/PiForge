@@ -84,10 +84,11 @@ const PluginGlyph = () => (
   </svg>
 );
 
-export function RepoWidget({ cwd }: { cwd: string | null }) {
+export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(null);
+  const [loadedSkills, setLoadedSkills] = useState<number | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
   const [prHint, setPrHint] = useState<string | null>(null);
   const [otherRepos, setOtherRepos] = useState<string[]>([]);
@@ -206,8 +207,21 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
 
   /** 打开并切到某个面板：走 Workbench 的 piforge:panel-open（它会先把右侧面板展开）。 */
   const openPanel = (tab: string) => window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: tab }));
-  const openSettings = (tab: "skills" | "mcp" | "plugins") =>
+  const openSettings = (tab: "skills" | "mcp" | "extensions") =>
     window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab } }));
+
+  /* 本会话加载了几个技能：拿来和总数一起显示成 1/36。 */
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    fetch(`/api/sessions/${sessionId}/skills`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { loaded?: unknown[] } | null) =>
+        setLoadedSkills(Array.isArray(data?.loaded) ? data.loaded.length : null),
+      )
+      .catch(() => setLoadedSkills(null));
+    return () => controller.abort();
+  }, [sessionId]);
 
   /* 能力计数：只读两个接口，失败就当没有 —— 卡片不该因为数不出来而报错。 */
   useEffect(() => {
@@ -468,14 +482,19 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
       {/* 能力清单：这里只报数 + 跳转，增删改留在设置页（那边有确认与校验）。 */}
       {counts && (
         <>
-          <PanelRow icon={<SkillGlyph />} onClick={() => openSettings("skills")} trailing={counts.skills}>
+          <PanelRow
+            icon={<SkillGlyph />}
+            onClick={() => openSettings("skills")}
+            trailing={loadedSkills ? `${loadedSkills}/${counts.skills}` : counts.skills}
+            title={loadedSkills ? `本会话已加载 ${loadedSkills} 个，共 ${counts.skills} 个` : undefined}
+          >
             {t("repo.skills")}
           </PanelRow>
           <PanelRow icon={<ServerGlyph />} onClick={() => openSettings("mcp")} trailing={counts.mcp}>
             {t("repo.mcp")}
           </PanelRow>
-          <PanelRow icon={<PluginGlyph />} onClick={() => openSettings("plugins")} trailing={counts.plugins}>
-            {t("repo.plugins")}
+          <PanelRow icon={<PluginGlyph />} onClick={() => openSettings("extensions")} trailing={counts.plugins}>
+            {t("extension.extensions")}
           </PanelRow>
         </>
       )}
