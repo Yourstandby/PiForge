@@ -1,8 +1,8 @@
 /**
  * 「撤回 + 回滚文件」的客户端入口。
  *
- * 快照（capture）在发送消息时 fire-and-forget 地拍：拍失败、不是 git 仓库、
- * 工作区干净都不影响发送 —— 撤回照常，只是没有「回滚文件」这一步。
+ * 快照（capture）在发送消息时 fire-and-forget 地拍：拍失败、不是 git 仓库
+ * 都不影响发送 —— 撤回照常，只是没有「回滚文件」这一步。
  */
 export interface SessionCheckpointInfo {
   id: string;

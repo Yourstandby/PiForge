@@ -158,7 +158,7 @@ function buildSkillHealth(
     dismissed: dismissable && isDismissed(dismissals, skill.name, contentHashOf(body)),
     dismissable,
     usage: formatUsage(stat),
-    lastReadAt: stat.lastReadAt,
+    lastReadAt: stat?.lastReadAt ?? 0,
     admission: { ok: admission.ok, errors: admission.errors, applicable },
   };
 }
