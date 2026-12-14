@@ -177,9 +177,9 @@ function TagIcon({ size = 14, token = "html" }: IconProps & { token?: string }) 
 }
 
 /** Shell / 脚本：>_ 提示符（和工具行的终端图标同一形状，读起来是同一件事） */
-function ShellIcon({ size = 14 }: IconProps) {
+function ShellIcon({ size = 14, token = "bash" }: IconProps & { token?: string }) {
   return (
-    <Frame size={size} color={tint("bash")}>
+    <Frame size={size} color={tint(token)}>
       <path d="M6 8.4 7.6 10 6 11.6M8.8 11.6h1.9" />
     </Frame>
   );
@@ -245,9 +245,9 @@ function DockerfileIcon({ size = 14 }: IconProps) {
 }
 
 /** 基础设施即代码：两层盒子 —— 3 个子块叠成的资源图 */
-function TerraformIcon({ size = 14 }: IconProps) {
+function TerraformIcon({ size = 14, token = "terraform" }: IconProps & { token?: string }) {
   return (
-    <Frame size={size} color={tint("terraform")}>
+    <Frame size={size} color={tint(token)}>
       <path d="M6.2 8.4h3M6.2 8.4v3.2M9.2 8.4v3.2M4.6 8.4 6.2 7.3M10.9 8.4 9.2 7.3" />
     </Frame>
   );
@@ -255,9 +255,37 @@ function TerraformIcon({ size = 14 }: IconProps) {
 
 // ── 解析 ─────────────────────────────────────────────────────────────────
 
+/** 后缀 → 类型色 token。图标和正文 chip 共用这一份映射，避免两处漂移。 */
+const EXT_TOKEN: Record<string, string> = {
+  ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+  py: "python", rs: "rust", go: "go", rb: "ruby", swift: "swift",
+  java: "cpp", kt: "cpp", c: "c", h: "c", cpp: "cpp", hpp: "cpp", cs: "cpp", php: "default",
+  sql: "database", css: "css", less: "css", scss: "sass", sass: "sass",
+  json: "json", jsonl: "json", toml: "json", ini: "json", yaml: "yml", yml: "yml",
+  md: "markdown", mdx: "markdown", txt: "text",
+  html: "html", htm: "html", xml: "html", svg: "svg",
+  sh: "bash", bash: "bash", zsh: "bash", fish: "bash", ps1: "bash",
+  graphql: "graphql", gql: "graphql", tf: "terraform", hcl: "terraform",
+};
+
+/**
+ * 文件的类型色（`light-dark(浅, 深)`）。给正文里的文件 chip 用：
+ * t3 那边文字、图标、底色是同一档颜色，只给图标上色 chip 会花。
+ */
+export function fileAccent(name: string): string {
+  const lower = name.toLowerCase();
+  const ext = lower.split(".").pop() ?? "";
+  if (lower === "dockerfile" || lower.startsWith("dockerfile.")) return tint("docker");
+  if (lower === ".env" || lower.startsWith(".env.")) return tint("text");
+  if (lower === ".gitignore" || lower === ".gitattributes" || lower === ".gitmodules") return tint("git");
+  if (/\.config\.(ts|js|mjs|cjs)$/.test(lower) || lower.startsWith(".eslintrc")) return tint("eslint");
+  return tint(EXT_TOKEN[ext] ?? "default");
+}
+
 export function getFileIcon(name: string, size = 14): React.ReactNode {
   const lower = name.toLowerCase();
   const ext = lower.split(".").pop() ?? "";
+  const token = EXT_TOKEN[ext] ?? "default";
 
   if (lower === "dockerfile" || lower.startsWith("dockerfile.")) return <DockerfileIcon size={size} />;
   if (lower === ".env" || lower.startsWith(".env.")) return <EnvIcon size={size} />;
@@ -266,52 +294,52 @@ export function getFileIcon(name: string, size = 14): React.ReactNode {
   if (/\.config\.(ts|js|mjs|cjs)$/.test(lower) || lower.startsWith(".eslintrc") || /^eslint\.config\.(mjs|js)$/.test(lower)) return <ConfigIcon size={size} />;
 
   switch (ext) {
-    case "ts":      return <LangIcon label="TS" token="typescript" size={size} />;
-    case "tsx":     return <LangIcon label="TS" token="typescript" variant size={size} />;
+    case "ts":      return <LangIcon label="TS" token={token} size={size} />;
+    case "tsx":     return <LangIcon label="TS" token={token} variant size={size} />;
     case "js":
     case "mjs":
-    case "cjs":     return <LangIcon label="JS" token="javascript" size={size} />;
-    case "jsx":     return <LangIcon label="JS" token="javascript" variant size={size} />;
-    case "py":      return <LangIcon label="PY" token="python" size={size} />;
-    case "rs":      return <LangIcon label="RS" token="rust" size={size} />;
-    case "go":      return <LangIcon label="GO" token="go" size={size} />;
-    case "rb":      return <LangIcon label="RB" token="ruby" size={size} />;
-    case "swift":   return <LangIcon label="SW" token="swift" size={size} />;
-    case "java":    return <LangIcon label="JV" token="cpp" size={size} />;
-    case "kt":      return <LangIcon label="KT" token="cpp" size={size} />;
+    case "cjs":     return <LangIcon label="JS" token={token} size={size} />;
+    case "jsx":     return <LangIcon label="JS" token={token} variant size={size} />;
+    case "py":      return <LangIcon label="PY" token={token} size={size} />;
+    case "rs":      return <LangIcon label="RS" token={token} size={size} />;
+    case "go":      return <LangIcon label="GO" token={token} size={size} />;
+    case "rb":      return <LangIcon label="RB" token={token} size={size} />;
+    case "swift":   return <LangIcon label="SW" token={token} size={size} />;
+    case "java":    return <LangIcon label="JV" token={token} size={size} />;
+    case "kt":      return <LangIcon label="KT" token={token} size={size} />;
     case "c":
-    case "h":       return <LangIcon label="C" token="c" size={size} />;
+    case "h":       return <LangIcon label="C" token={token} size={size} />;
     case "cpp":
-    case "hpp":     return <LangIcon label="C+" token="cpp" size={size} />;
-    case "cs":      return <LangIcon label="C#" token="cpp" size={size} />;
-    case "php":     return <LangIcon label="PH" token="default" size={size} />;
-    case "sql":     return <LangIcon label="SQL" token="database" size={size} />;
+    case "hpp":     return <LangIcon label="C+" token={token} size={size} />;
+    case "cs":      return <LangIcon label="C#" token={token} size={size} />;
+    case "php":     return <LangIcon label="PH" token={token} size={size} />;
+    case "sql":     return <LangIcon label="SQL" token={token} size={size} />;
     case "css":
-    case "less":    return <StyleIcon size={size} />;
+    case "less":    return <StyleIcon size={size} token={token} />;
     case "scss":
-    case "sass":    return <StyleIcon size={size} token="sass" />;
+    case "sass":    return <StyleIcon size={size} token={token} />;
     case "json":
     case "jsonl":
     case "toml":
-    case "ini":     return <BracesIcon size={size} token="json" />;
+    case "ini":     return <BracesIcon size={size} token={token} />;
     case "yaml":
-    case "yml":     return <BracesIcon size={size} token="yml" />;
+    case "yml":     return <BracesIcon size={size} token={token} />;
     case "md":
-    case "mdx":     return <ProseIcon size={size} />;
-    case "txt":     return <ProseIcon size={size} token="text" />;
+    case "mdx":     return <ProseIcon size={size} token={token} />;
+    case "txt":     return <ProseIcon size={size} token={token} />;
     case "html":
     case "htm":
-    case "xml":     return <TagIcon size={size} />;
-    case "svg":     return <TagIcon size={size} token="svg" />;
+    case "xml":     return <TagIcon size={size} token={token} />;
+    case "svg":     return <TagIcon size={size} token={token} />;
     case "sh":
     case "bash":
     case "zsh":
     case "fish":
-    case "ps1":     return <ShellIcon size={size} />;
+    case "ps1":     return <ShellIcon size={size} token={token} />;
     case "graphql":
-    case "gql":     return <BracesIcon size={size} token="graphql" />;
+    case "gql":     return <BracesIcon size={size} token={token} />;
     case "tf":
-    case "hcl":     return <TerraformIcon size={size} />;
+    case "hcl":     return <TerraformIcon size={size} token={token} />;
     default:        return <GenericFileIcon size={size} />;
   }
 }

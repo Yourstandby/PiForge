@@ -10,7 +10,7 @@ import rehypeKatex from "rehype-katex";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, X } from "lucide-react";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ToolIcon } from "./ToolIcon";
-import { getFileIcon } from "./FileIcons";
+import { fileAccent, getFileIcon } from "./FileIcons";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -72,7 +72,7 @@ const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
  * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
  */
 const FILE_REF_CHIP =
-  "inline-flex max-w-full items-center gap-1 rounded-md border border-[#D9E5FB] bg-[#EDF3FD] px-1.5 py-0.5 align-baseline font-mono text-[0.92em] text-accent-strong transition-colors hover:border-accent/40 hover:bg-[#E8EFFB]";
+  "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline font-mono text-[0.92em] transition-colors";
 
 function FilePathButton({
   reference,
@@ -89,12 +89,19 @@ function FilePathButton({
   const resolved = resolveFileReferencePath(reference, cwd);
   if (!resolved || !onOpenFile) return <code className={INLINE_CODE_STATIC}>{children}</code>;
   const line = reference.line;
+  // 文字、描边、底色跟图标同一档类型色（t3 的 chip 就是这么统一的，只给图标上色会花）。
+  const accent = fileAccent(getFileName(resolved));
   return (
     <button
       type="button"
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={FILE_REF_CHIP}
+      style={{
+        color: accent,
+        borderColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${accent} 9%, transparent)`,
+      }}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
       <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 12)}</span>
