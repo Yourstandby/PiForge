@@ -2747,7 +2747,7 @@ textarea.settings-input {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.45;
   transition:
     opacity 120ms,
     background 120ms,

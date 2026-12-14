@@ -658,6 +658,7 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.display.theme")}
             hint={t("settings.display.themeHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => changeTheme("system") }}
           >
             <Segmented
               value={theme}
@@ -671,6 +672,7 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.display.hideThinking")}
             hint={t("settings.display.hideThinkingHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => void update({ hideThinkingBlock: false }) }}
           >
             <Toggle
               checked={settings?.hideThinkingBlock ?? false}
@@ -678,7 +680,18 @@ export function GeneralSettingsModal({
             />
           </Row>
           {NOTICE_ROWS.map(({ key, labelKey, hintKey }) => (
-            <Row key={key} label={t(labelKey)} hint={t(hintKey)}>
+            <Row
+              key={key}
+              label={t(labelKey)}
+              hint={t(hintKey)}
+              onReset={{
+                label: t("settings.resetToDefault"),
+                onClick: () =>
+                  void update({
+                    notices: { ...(settings?.notices ?? DEFAULT_NOTICES), [key]: DEFAULT_NOTICES[key] },
+                  }),
+              }}
+            >
               <Toggle
                 checked={settings?.notices?.[key] ?? DEFAULT_NOTICES[key]}
                 onChange={(next) =>
@@ -692,6 +705,7 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.display.images")}
             hint={t("settings.display.imagesHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => void update({ showImages: true }) }}
           >
             <Toggle
               checked={settings?.showImages ?? true}
