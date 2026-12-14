@@ -18,13 +18,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const filePath = await resolveSessionPath(id);
     if (!filePath) return jsonError(req, 404, "Session not found");
     const entries = await getSessionEntriesAsync(filePath);
-    let sections: Record<string, unknown> | null = null;
-    for (let index = entries.length - 1; index >= 0 && !sections; index -= 1) {
-      const message = (entries[index] as { message?: { role?: string; sections?: Record<string, unknown> } }).message;
-      if (message?.role === "system" && message.sections) sections = message.sections;
+    /* 一次会话里会有多条 system 快照（子请求 / 压缩后各存一份），加载的技能不一定每条都带，
+       所以取并集，而不是只看最后一条。 */
+    const loaded = new Set<string>();
+    for (const entry of entries) {
+      const message = (entry as { message?: { role?: string; sections?: Record<string, unknown> } }).message;
+      if (message?.role !== "system" || !message.sections) continue;
+      for (const name of loadedSkillNames(message.sections, skillNamesFromSection(message.sections.skills))) {
+        loaded.add(name);
+      }
     }
-    const available = skillNamesFromSection(sections?.skills);
-    return NextResponse.json({ loaded: loadedSkillNames(sections, available) });
+    return NextResponse.json({ loaded: [...loaded].sort((a, b) => a.localeCompare(b)) });
   } catch (error) {
     logApiError({ route: "/api/sessions/[id]/skills", method: "GET", requestId, error, params: { id } });
     return jsonError(req, 500, errorMessage(error));
