@@ -716,9 +716,8 @@ export function GeneralSettingsModal({
           </div>
         </section>
 
-        <section className="flex flex-col gap-1">
-          <SectionTitle>{t("settings.runtime.title")}</SectionTitle>
-            <div className="settings-group">
+        {/* 运行期与核心两块是"改一次就不再动"的高级项：默认收起，和 t3 一样别占屏。 */}
+        <FoldedSettingsSection title={t("settings.runtime.title")}>
           <Row
             label={t("settings.runtime.compaction")}
             hint={t("settings.runtime.compactionHint")}
@@ -908,12 +907,9 @@ export function GeneralSettingsModal({
           <p className="px-1 text-[11px] leading-4 text-ink-faint">
             {t("settings.runtime.newSessionNote")}
           </p>
-          </div>
-        </section>
+        </FoldedSettingsSection>
 
-        <section className="flex flex-col gap-1">
-          <SectionTitle>{t("settings.core.title")}</SectionTitle>
-            <div className="settings-group">
+        <FoldedSettingsSection title={t("settings.core.title")}>
           <Row
             label={
               !upstream
@@ -954,8 +950,7 @@ export function GeneralSettingsModal({
             // 选版本装包对运行期无效 —— 只能升应用版本。
             packaged={upstream?.packaged ?? false}
           />
-          </div>
-        </section>
+        </FoldedSettingsSection>
 
         <SidebarSettingsSection />
 
