@@ -921,20 +921,23 @@ span.linenumber {
   color: var(--text-muted);
 }
 .settings-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 5px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 32px;
+  padding: 10px 0;
 }
 .settings-row-label {
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
   color: var(--text);
 }
 .settings-row-hint {
-  margin-top: 2px;
-  font-size: 11px;
+  margin-top: 4px;
+  font-size: 12px;
   line-height: 1.5;
+  max-width: 42rem;
   color: var(--text-dim);
 }
 /* 字段名：替代原来 10px 全大写 + 字距的写法（中文界面里大写不成立，只剩噪音）。 */
@@ -1015,8 +1018,8 @@ textarea.settings-input {
 /* 开关：滑块用 ::after 画，尺寸与配色只在这里定一次。 */
 .settings-toggle {
   position: relative;
-  width: 38px;
-  height: 22px;
+  width: 32px;
+  height: 18px;
   flex-shrink: 0;
   border: none;
   border-radius: 999px;
@@ -1030,17 +1033,17 @@ textarea.settings-input {
 .settings-toggle::after {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 16px;
-  height: 16px;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
   border-radius: 999px;
   background: #fff;
   box-shadow: 0 1px 2px rgb(17 17 17 / 0.2);
   transition: transform 150ms;
 }
 .settings-toggle[aria-checked="true"]::after {
-  transform: translateX(16px);
+  transform: translateX(14px);
 }
 .settings-toggle:focus-visible {
   outline: 2px solid var(--accent-soft, #93c5fd);
@@ -1074,8 +1077,8 @@ textarea.settings-input {
   color: var(--text);
 }
 .settings-button--primary {
-  background: var(--accent);
-  color: #fff;
+  background: var(--text);
+  color: var(--bg-elevated);
   font-weight: 500;
 }
 .settings-button--primary:hover:not(:disabled) {
@@ -2287,9 +2290,484 @@ html[data-window-hidden="true"] *::after {
 }
 .lightbox-root[data-closing="true"] { animation: lightbox-veil-out 120ms ease-in both; pointer-events: none; }
 .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: transform 120ms ease-in; transform: scale(.97); }
+/* 仓库卡的可拖动行：hover 时左侧露出把手（不占位、不拦点击）。 */
+.repo-row {
+  position: relative;
+}
+.repo-handle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  z-index: 2;
+  width: 10px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  line-height: 1;
+  color: #c0c7d2;
+  opacity: 0;
+  cursor: grab;
+  user-select: none;
+  transition: opacity 120ms ease;
+}
+.repo-row:hover .repo-handle,
+.repo-handle:focus-visible {
+  opacity: 1;
+}
 @media (prefers-reduced-motion: reduce) {
   .lightbox-root,
   .lightbox-stage { animation: none; }
   .lightbox-root[data-closing="true"],
   .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: none; transform: none; }
 }
+
+/* ── 设置结构层（学 t3code 设置页：分组卡 + 行，组内发丝分隔） ──────
+   和上面那套 settings-* 是同一体系：只改类名不增类名，所有设置页自动受益。 */
+.settings-shell {
+  border-radius: 12px;
+}
+.settings-shell-header {
+  padding: 12px 16px;
+}
+.settings-shell-title {
+  font-size: 14px;
+}
+.settings-shell-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.settings-shell-body {
+  gap: 24px;
+  padding: 20px 24px;
+}
+.settings-shell-footer {
+  padding: 12px 16px;
+}
+.settings-section-title {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: 0;
+  color: var(--text);
+}
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 分组卡：一组设置装一张卡，卡内行之间只有一条发丝线。 */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  background: transparent;
+}
+.settings-group > * + * {
+  border-top: 1px solid var(--divider);
+}
+.settings-group > .settings-row {
+  align-items: center;
+  gap: 32px;
+  padding: 12px 16px;
+}
+.settings-group > .settings-row > :last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.settings-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+textarea.settings-input {
+  height: auto;
+  padding: 8px 10px;
+}
+.settings-segment {
+  height: 28px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.settings-segment[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgb(17 17 17 / 0.08);
+}
+.settings-button {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.settings-menu-item {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.settings-menu-group-title {
+  font-size: 11px;
+}
+
+/* 空态：列表没东西时用同一张虚线卡，别再各写一套内联样式。 */
+.settings-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 140px;
+  padding: 24px 20px;
+  text-align: center;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+
+/* 两栏设置页（Provider 等）：左列表 300px + 右详情。 */
+.settings-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 360px;
+}
+.settings-split > aside {
+  min-width: 0;
+  padding: 14px;
+  border-right: 1px solid var(--border);
+}
+.settings-split > section {
+  min-width: 0;
+  padding: 18px;
+}
+
+
+/* 模型设置等：header 下左列表右详情的两栏体。 */
+.settings-split-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.settings-split-list {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 210px;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+
+/* ── 设置中心：左导航 + 右内容（学 t3code 设置窗） ─────────────
+   各设置页仍渲染自己那套 settings-shell，这里只把它的弹窗壳压平，
+   内容区由中心统一提供面包屑与滚动。 */
+.settings-center-backdrop {
+  padding: 28px;
+  background: var(--scrim);
+}
+.settings-center {
+  display: flex;
+  width: min(1080px, 94vw);
+  height: min(780px, 86vh);
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--material-popover, var(--bg-elevated));
+  box-shadow: var(--shadow-popover);
+}
+.settings-center-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 220px;
+  flex-shrink: 0;
+  padding: 12px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--divider);
+}
+.settings-center-search {
+  width: 100%;
+  height: 32px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.settings-center-search:focus {
+  border-color: var(--accent);
+}
+.settings-center-nav-group {
+  padding: 10px 8px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  user-select: none;
+}
+.settings-center-nav > div:first-of-type .settings-center-nav-group {
+  padding-top: 2px;
+}
+.settings-center-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.settings-center-nav-item:hover,
+.settings-center-nav-item[aria-current="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-center-nav-item:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: -1px;
+}
+.settings-center-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+.settings-center-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+.settings-center-crumb {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.settings-center-crumb b {
+  color: var(--text);
+  font-weight: 600;
+}
+.settings-center-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 只压平最外层那层壳（直接子节点）；面板里再弹出的二级弹窗保持原样。 */
+.settings-center-body > .ui-dialog-backdrop {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  display: flex !important;
+  width: 100% !important;
+  height: 100% !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+.settings-center-body > .ui-dialog-backdrop > * {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+/* 页面自己的标题/关闭与面包屑重复：隐藏；header 里其余操作（刷新等）保留。 */
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header {
+  justify-content: flex-end;
+  padding: 8px 14px 0;
+  border-bottom: none;
+}
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header .settings-shell-title,
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header .settings-shell-close {
+  display: none !important;
+}
+.settings-center-body
+  > .ui-dialog-backdrop
+  > *
+  > .settings-shell-header:not(:has(button:not(.settings-shell-close))) {
+  display: none !important;
+}
+
+
+/* 行内控件区的显式类（t3 的 settings-row control 列） */
+.settings-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+/* 卡片即容器：窄了就堆叠，和 t3 的 @min-[32rem]/settings-row 一个意思。 */
+.settings-group {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .settings-row-control {
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-center-nav-item,
+  .settings-segment,
+  .settings-toggle,
+  .settings-toggle::after,
+  .settings-button,
+  .settings-shell-close,
+  .settings-input {
+    transition: none;
+  }
+}
+
+
+/* 下拉：行里的 select 与输入框同一套参数，最小宽 160px（t3 的 min-w-40）。 */
+.settings-select {
+  height: 32px;
+  min-width: 160px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 150ms;
+}
+.settings-select:focus {
+  border-color: var(--accent);
+}
+.settings-select:disabled {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-select {
+    transition: none;
+  }
+}
+
+
+/* 嵌进设置中心的二级页自己再带一条 header（扩展页）时，由中心的面包屑顶替。 */
+.settings-center-body .settings-embedded-hide {
+  display: none !important;
+}
+
+
+/* 可折叠分组（搬自 t3code FoldedSettingsSection）：标题 + chevron 一行，展开是 settings-group。 */
+.settings-fold-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-fold-trigger svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform 150ms;
+}
+.settings-fold-trigger[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.settings-fold-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.settings-fold-trigger:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-fold-trigger svg {
+    transition: none;
+  }
+}
+
+
+/* 行级「恢复默认」：默认不显示，行 hover / 按钮聚焦才出现（搬自 t3code） */
+.settings-row-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.settings-reset-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0.45;
+  transition:
+    opacity 120ms,
+    background 120ms,
+    color 120ms;
+}
+.settings-row:hover .settings-reset-button,
+.settings-reset-button:focus-visible {
+  opacity: 1;
+}
+.settings-reset-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-reset-button:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-reset-button {
+    transition: none;
+  }
+}
+

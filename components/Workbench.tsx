@@ -20,25 +20,15 @@ import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
 import { ChatSurface } from "./ChatSurface";
 import { CollabSurface } from "./collab/CollabSurface";
 import { FilePanel } from "./FilePanel";
-import { ModelsConfig } from "./ModelsConfig";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
-import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
-import { AutoRoutingConfig } from "./AutoRoutingConfig";
-import { AuxModelsConfig } from "./AuxModelsConfig";
-import { CustomProvidersConfig } from "./CustomProvidersConfig";
-import { PluginsConfig } from "./PluginsConfig";
+import { SettingsCenter, type SettingsTab } from "./SettingsCenter";
 import { ApplyCodeModal } from "./ApplyCodeModal";
-import { DevEnvironmentConfig } from "./DevEnvironmentConfig";
-import { McpSettingsModal } from "./McpSettingsModal";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
-import { GeneralSettingsModal } from "./GeneralSettingsModal";
-import { SceneConfig } from "./SceneConfig";
 import type { FloatingFileTarget } from "./FloatingFileViewer";
-import { SkillsConfig } from "./SkillsConfig";
 import { HelpModal } from "./HelpModal";
 import { TitleBar } from "./TitleBar";
 import { NotificationCenter, type DoneTaskItem } from "./NotificationCenter";
@@ -53,7 +43,17 @@ function byModifiedDesc(a: SessionInfo, b: SessionInfo): number {
   return new Date(b.modified).getTime() - new Date(a.modified).getTime();
 }
 
-type SettingsModal = "general" | "skills" | "models" | "extensions" | "auto" | "aux" | "scene" | "mcp" | "dev" | "providers" | "plugins" | null;
+type SettingsModal = SettingsTab | null;
+
+const SETTINGS_LAST_TAB_KEY = "piforge.settings.lastTab";
+/** 上次看的设置页；没有/读不到就返回 null，由调用方兜底。 */
+function lastSettingsTab(): SettingsModal {
+  try {
+    return (window.localStorage.getItem(SETTINGS_LAST_TAB_KEY) as SettingsModal) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const MIN_RIGHT_PANEL_WIDTH = 280;
 const MAX_RIGHT_PANEL_WIDTH = 800;
@@ -257,7 +257,10 @@ export function Workbench() {
   const [settingsModal, setSettingsModal] = useState<SettingsModal>(null);
   // 底栏徽章（SystemStatusMenu）只管展示，真正选版本在设置页：用事件请它开。
   useEffect(() => {
-    const open = () => setSettingsModal("general");
+    const open = (event: Event) => {
+      const tab = (event as CustomEvent<{ tab?: SettingsModal }>).detail?.tab;
+      setSettingsModal(tab ?? lastSettingsTab() ?? "general");
+    };
     window.addEventListener("piforge:open-settings", open);
     return () => window.removeEventListener("piforge:open-settings", open);
   }, []);
@@ -523,6 +526,12 @@ export function Workbench() {
       if (event.key.toLowerCase() === "b" && !event.shiftKey) {
         event.preventDefault();
         setLeftSidebarOpen((open) => !open);
+        return;
+      }
+      // Ctrl/Cmd+,：桌面软件的「打开设置」约定键
+      if (event.key === "," && !event.shiftKey) {
+        event.preventDefault();
+        setSettingsModal((open) => open ?? lastSettingsTab() ?? "general");
         return;
       }
       if (event.key !== "Tab") return;
@@ -1648,53 +1657,6 @@ ${fenced}`
 
       <NotificationCenter doneItems={doneTasks} onOpenDone={handleDoneOpen} onReadDone={handleDoneRead} />
 
-      {settingsModal === "general" && (
-        <GeneralSettingsModal
-          sessionId={activeTab?.session?.id ?? null}
-          cwd={activeCwd ?? null}
-          onClose={() => setSettingsModal(null)}
-        />
-      )}
-      {settingsModal === "skills" && (
-        <SkillsConfig cwd={activeCwd ?? ""} onClose={() => setSettingsModal(null)} />
-      )}
-      {settingsModal === "mcp" && (
-        <McpSettingsModal cwd={activeCwd ?? ""} onClose={() => setSettingsModal(null)} />
-      )}
-      {settingsModal === "auto" && (
-        <AutoRoutingConfig
-          onClose={() => {
-            setSettingsModal(null);
-            setModelsVersion((version) => version + 1);
-          }}
-        />
-      )}
-      {settingsModal === "aux" && (
-        <AuxModelsConfig onClose={() => setSettingsModal(null)} />
-      )}
-      {settingsModal === "scene" && (
-        <SceneConfig
-          onClose={() => {
-            setSettingsModal(null);
-            // 场景切换会改主模型与 Auto/辅助通道：让每个会话重新拉取模型并自动跟随。
-            setModelsVersion((version) => version + 1);
-          }}
-        />
-      )}
-      {settingsModal === "dev" && (
-        <DevEnvironmentConfig onClose={() => setSettingsModal(null)} />
-      )}
-      {settingsModal === "providers" && (
-        <CustomProvidersConfig
-          onClose={() => {
-            setSettingsModal(null);
-            setModelsVersion((version) => version + 1);
-          }}
-        />
-      )}
-      {settingsModal === "plugins" && (
-        <PluginsConfig onClose={() => setSettingsModal(null)} />
-      )}
       {applyRequest && (
         <ApplyCodeModal
           target={applyRequest.target}
@@ -1708,20 +1670,14 @@ ${fenced}`
           }}
         />
       )}
-      {settingsModal === "extensions" && (
-        <ExtensionsConfigModal
-          isOpen
-          cwd={cwd ?? undefined}
-          initialTab="extensions"
+      {settingsModal && (
+        <SettingsCenter
+          tab={settingsModal}
+          onTabChange={(next) => setSettingsModal(next)}
           onClose={() => setSettingsModal(null)}
-        />
-      )}
-      {settingsModal === "models" && (
-        <ModelsConfig
-          onClose={() => {
-            setSettingsModal(null);
-            setModelsVersion((version) => version + 1);
-          }}
+          sessionId={activeTab?.session?.id ?? null}
+          cwd={activeCwd ?? cwd ?? null}
+          onModelsChanged={() => setModelsVersion((version) => version + 1)}
         />
       )}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />

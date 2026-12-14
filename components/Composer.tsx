@@ -8,6 +8,12 @@ import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
 import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
+
+
+/** /api/skills 的返回里额外带的健康度（只用到这几项）。 */
+type SkillWithHealth = SlashSkill & {
+  health?: { state?: string; usage?: string; lastReadAt?: number };
+};
 import type { ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
@@ -181,6 +187,7 @@ export function Composer({
   busy = false,
   disabled = false,
   cwd,
+  sessionId,
   queuedFollowUps = [],
   queueBusy = false,
   onReorderFollowUps,
@@ -200,6 +207,8 @@ export function Composer({
   disabled?: boolean;
   /** Project root used by the `@` file mention menu. */
   cwd?: string | null;
+  /** 当前会话 id：用来问「本会话加载了哪些技能」。 */
+  sessionId?: string | null;
   queuedFollowUps?: Array<{ id: string; message: string; attachmentCount?: number }>;
   queueBusy?: boolean;
   onReorderFollowUps?: (orderedIds: string[]) => void;
@@ -275,7 +284,7 @@ export function Composer({
   const [queueDragArmed, setQueueDragArmed] = useState(false);
   const queueDragArmedRef = useRef(false);
   const [caret, setCaret] = useState(0);
-  const [slashSkills, setSlashSkills] = useState<SlashSkill[]>([]);
+  const [slashSkills, setSlashSkills] = useState<SkillWithHealth[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissedValue, setSlashDismissedValue] = useState<string | null>(null);
 
@@ -341,6 +350,21 @@ export function Composer({
     () => (slashQuery === null ? [] : buildSlashCommandItems(slashQuery, slashSkills)),
     [slashQuery, slashSkills],
   );
+
+  const [sessionSkills, setSessionSkills] = useState<string[]>([]);
+  const [skillsExpanded, setSkillsExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    fetch(`/api/sessions/${sessionId}/skills`, { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data: { loaded?: string[] }) => setSessionSkills(data.loaded ?? []))
+      .catch(() => {
+        /* 技能高亮掉了不影响发送 */
+      });
+    return () => controller.abort();
+  }, [sessionId]);
   const slashMenuOpen =
     slashQuery !== null &&
     slashDismissedValue !== value &&
@@ -352,7 +376,7 @@ export function Composer({
     const controller = new AbortController();
     fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { skills?: Array<SlashSkill & { usage?: string }> }) => {
+      .then((data: { skills?: SkillWithHealth[] }) => {
         setSlashSkills(data.skills ?? []);
       })
       .catch(() => {
@@ -1176,6 +1200,34 @@ export function Composer({
                 <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{suggestion.path}</span>
               </button>
             ))}
+          </div>
+        )}
+        {/* 本会话加载的技能：默认三个，点 +N 展开全部。 */}
+        {sessionSkills.length > 0 && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
+                title={`本会话已加载 ${name} · 点开技能页`}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+                </svg>
+                {name}
+              </button>
+            ))}
+            {sessionSkills.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setSkillsExpanded((value) => !value)}
+                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
+              >
+                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
+              </button>
+            )}
           </div>
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}

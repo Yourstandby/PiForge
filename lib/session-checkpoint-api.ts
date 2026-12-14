@@ -1,8 +1,8 @@
 /**
  * 「撤回 + 回滚文件」的客户端入口。
  *
- * 快照（capture）在发送消息时 fire-and-forget 地拍：拍失败、不是 git 仓库、
- * 工作区干净都不影响发送 —— 撤回照常，只是没有「回滚文件」这一步。
+ * 快照（capture）在发送消息时 fire-and-forget 地拍：拍失败、不是 git 仓库
+ * 都不影响发送 —— 撤回照常，只是没有「回滚文件」这一步。
  */
 export interface SessionCheckpointInfo {
   id: string;
@@ -46,10 +46,17 @@ export async function captureTurnCheckpoint(sessionId: string, leafId: string | 
   }
 }
 
-/** 撤回之后问一句：这一轮有快照吗？有才给「回滚文件」入口。 */
+/**
+ * 撤回之后问一句：这一轮有快照吗？有才给「回滚文件」入口。
+ *
+ * 先认服务端的精确命中；没命中就沿 chain（leaf 自己 → 祖先，近的在前）兜底。
+ * 发送时记的快照 leafId 来自客户端分支状态，会话树里 user 消息前面常多插一层
+ * system entry，于是 parentId ≠ 快照 leafId，只认精确匹配会永远看不到按钮。
+ */
 export async function fetchCheckpointForLeaf(
   sessionId: string,
   leafId: string | null,
+  chain: readonly string[] = [],
 ): Promise<SessionCheckpointInfo | null> {
   if (!sessionId) return null;
   try {
@@ -57,8 +64,20 @@ export async function fetchCheckpointForLeaf(
       `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints?leafId=${encodeURIComponent(leafParam(leafId))}`,
     );
     if (!res.ok) return null;
-    const body = (await res.json()) as { forLeaf?: SessionCheckpointInfo | null };
-    return body.forLeaf ?? null;
+    const body = (await res.json()) as {
+      forLeaf?: SessionCheckpointInfo | null;
+      checkpoints?: SessionCheckpointInfo[];
+    };
+    if (body.forLeaf) return body.forLeaf;
+    const entries = body.checkpoints ?? [];
+    for (const id of chain) {
+      // 同一 leaf 取最新一张，且不认 pre-restore（那是「撤销回滚」用的现场）。
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index];
+        if (entry.leafId === id && (entry.kind ?? "turn") === "turn") return entry;
+      }
+    }
+    return null;
   } catch {
     return null;
   }

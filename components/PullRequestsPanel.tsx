@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "./I18nProvider";
 import { GitHubIcon } from "./GitHubIcon";
+import { PanelDetail, PanelHeader, PanelRow } from "./Panel";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
 import type { PullRow, PullState } from "@/lib/github/pulls";
 
@@ -135,62 +136,62 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
   const repoUrl = meta?.repo ? `https://github.com/${meta.repo}` : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* 仓库卡：分支 + 与上游的差距 + 增删行数 + 打开动作（t3 的 Git 面板同一块信息）。 */}
+    <div className="flex h-full min-h-0 flex-col px-1.5 pt-1.5">
+      {/* 与小窗同一套度量：行高 28、图标列 16、12/11/10 三级字，分隔靠留白不画横线。 */}
       {sync && (
-        <div className="flex flex-col gap-1.5 border-b border-[#EDF1F7] px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">{sync.branch ?? "—"}</span>
-            {(sync.ahead > 0 || sync.behind > 0) && (
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-faint" title={sync.upstream ?? ""}>
-                ↑{sync.ahead} ↓{sync.behind}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums">
-            <span className="shrink-0">
+        <div className="flex flex-col">
+          <PanelRow
+            trailing={
+              sync.ahead > 0 || sync.behind > 0 ? (
+                <span className="font-mono tabular-nums" title={sync.upstream ?? ""}>
+                  ↑{sync.ahead} ↓{sync.behind}
+                </span>
+              ) : undefined
+            }
+          >
+            <span className="font-mono text-[11px]">{sync.branch ?? "—"}</span>
+          </PanelRow>
+          <PanelDetail>
+            <span className="font-mono tabular-nums">
               <span className="text-[#3E8A63]">+{sync.insertions.toLocaleString()}</span>{" "}
               <span className="text-[#B0443C]">−{sync.deletions.toLocaleString()}</span>
+              {sync.upstream && <span> vs {sync.upstream}</span>}
             </span>
-            {sync.upstream && <span className="min-w-0 truncate text-ink-faint">vs {sync.upstream}</span>}
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            {repoUrl && (
-              <a
-                href={repoUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
-              >
-                <GitHubIcon size={12} />
-                {t("pulls.openGithub")}
-              </a>
-            )}
-
-          </div>
+          </PanelDetail>
+          {repoUrl && (
+            <PanelRow href={repoUrl} icon={<GitHubIcon size={12} />}>
+              {t("pulls.openGithub")}
+            </PanelRow>
+          )}
         </div>
       )}
 
-      <header className="flex items-center gap-2 border-b border-[#EDF1F7] px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
-          {meta?.repo ?? t("pulls.title")}
-        </span>
-        {meta?.hasToken === false && (
-          <span className="shrink-0 rounded bg-[#FFF9EE] px-1.5 py-0.5 text-[10px] text-[#9A6B1F]" title={t("pulls.noTokenHint")}>
-            {t("pulls.noToken")}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading || !cwd}
-          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-[#F1F5FD] hover:text-ink disabled:opacity-40"
-        >
-          {loading ? t("pulls.loading") : t("pulls.refresh")}
-        </button>
-      </header>
+      <PanelHeader
+        trailing={
+          <>
+            {meta?.hasToken === false && (
+              <span
+                className="shrink-0 rounded bg-[#FFF9EE] px-1.5 py-0.5 text-[10px] text-[#9A6B1F]"
+                title={t("pulls.noTokenHint")}
+              >
+                {t("pulls.noToken")}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading || !cwd}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-[#F1F5FD] hover:text-ink disabled:opacity-40"
+            >
+              {loading ? t("pulls.loading") : t("pulls.refresh")}
+            </button>
+          </>
+        }
+      >
+        {meta?.repo ?? t("pulls.title")}
+      </PanelHeader>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {meta === null ? (
           <p className="px-2 py-6 text-center text-[12px] text-ink-faint">{t("pulls.loading")}</p>
         ) : !meta.ok ? (
@@ -198,42 +199,43 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
         ) : meta.pulls.length === 0 ? (
           <p className="px-2 py-6 text-center text-[12px] text-ink-faint">{t("pulls.empty")}</p>
         ) : (
-          <ul className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-0.5">
             {meta.pulls.map((pull) => {
               const color = stateColor(pull.state);
               return (
-                <li key={pull.number}>
-                  <a
+                <div key={pull.number}>
+                  <PanelRow
                     href={pull.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 transition-colors hover:bg-[#F5F9FF]"
                     title={pull.title}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <span style={{ color }} title={stateLabel(pull.state)}>
+                    icon={
+                      <span style={{ color }}>
                         <StateGlyph state={pull.state} />
                       </span>
+                    }
+                    trailing={pull.updatedAt ? relativeTime(pull.updatedAt, zh ? "zh" : "en") : undefined}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <span className="shrink-0 font-mono text-[11px] text-ink-faint">#{pull.number}</span>
-                      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{pull.title}</span>
+                      <span className="min-w-0 truncate">{pull.title}</span>
                     </span>
-                    <span className="flex items-center gap-1.5 pl-[22px] text-[10.5px] text-ink-faint">
+                  </PanelRow>
+                  <PanelDetail>
+                    <span className="flex items-center gap-1.5">
                       <span style={{ color }}>{stateLabel(pull.state)}</span>
                       {pull.branch && <span className="truncate font-mono">{pull.branch}</span>}
                       {pull.author && <span>· {pull.author}</span>}
                       {pull.comments > 0 && <span>· {t("pulls.comments", { count: pull.comments })}</span>}
-                      {pull.updatedAt && <span className="ml-auto shrink-0">{relativeTime(pull.updatedAt, zh ? "zh" : "en")}</span>}
                     </span>
-                  </a>
-                </li>
+                  </PanelDetail>
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
       </div>
 
       {refreshedAt !== null && (
-        <footer className="border-t border-[#EDF1F7] px-3 py-1 text-[10px] text-ink-faint">
+        <footer className="px-2.5 pb-1 text-[10px] text-ink-faint">
           {t("pulls.footer", { count: meta?.pulls.length ?? 0 })}
         </footer>
       )}

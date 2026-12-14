@@ -174,7 +174,7 @@ export async function captureSessionCheckpoint(input: {
   const status = await git(["status", "--porcelain"], { cwd: root });
   if (status.code !== 0) return null;
   const dirtyFiles = status.stdout.split("\n").filter((line) => line.trim()).length;
-  if (dirtyFiles === 0) return null;
+  // 干净工作区也要拍：这一轮模型会改/新建文件，撤回时要靠它还原回 HEAD。
 
   const hasHead = (await git(["rev-parse", "--verify", "HEAD"], { cwd: root })).code === 0;
   const head = hasHead ? (await git(["rev-parse", "HEAD"], { cwd: root })).stdout.trim() : "";

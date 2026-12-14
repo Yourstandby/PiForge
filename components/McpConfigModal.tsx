@@ -508,9 +508,9 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
   return (
     <div className="flex flex-col h-full bg-bg text-text text-[13px]">
       {/* Header bar */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-divider bg-bg-elevated shrink-0">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-divider shrink-0">
         <div>
-          <h3 className="font-semibold text-text text-[14px]">{t("mcp.servers")}</h3>
+          <h2 className="settings-section-title">{t("mcp.servers")}</h2>
           <p className="text-[11px] text-text-muted">
             {t("mcp.description")}
           </p>
@@ -528,7 +528,7 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
       {error && (
         <div className="mx-4 mt-3 px-3 py-2 rounded-control bg-[var(--bg-panel)] border border-[var(--border)] text-[var(--danger)] text-[12px] flex items-center justify-between">
           <ErrorNotice message={error} className="min-w-0 flex-1 break-words" />
-          <button onClick={() => setError(null)} className="text-red-400 font-bold ml-2">
+          <button onClick={() => setError(null)} className="text-danger font-bold ml-2">
             ×
           </button>
         </div>
@@ -685,8 +685,8 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
               <div
                 className={`p-2.5 rounded-control text-[12px] border ${
                   testResult.success
-                    ? "bg-green-500/10 border-green-500/20 text-green-400"
-                    : "bg-red-500/10 border-red-500/20 text-red-400"
+                    ? "border-divider text-text-muted"
+                    : "border-divider text-danger"
                 }`}
               >
                 {testResult.message}
@@ -728,7 +728,7 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
             {t("mcp.loading")}
           </div>
         ) : servers.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 text-text-muted gap-2 border border-dashed border-border rounded-panel p-6">
+          <div className="settings-empty">
             <span className="text-[14px]">{t("mcp.none")}</span>
             <p className="text-[12px] text-text-dim text-center max-w-sm">
               {t("mcp.noneHint")}
@@ -746,8 +746,8 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
               <div
                 className={`p-2.5 rounded-control text-[12px] border ${
                   testResult.success
-                    ? "bg-green-500/10 border-green-500/20 text-green-400"
-                    : "bg-red-500/10 border-red-500/20 text-red-400"
+                    ? "border-divider text-text-muted"
+                    : "border-divider text-danger"
                 }`}
               >
                 {testResult.message}
@@ -783,11 +783,7 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
               return (
                 <div
                   key={key}
-                  className={`flex flex-col gap-2 p-3.5 rounded-panel border transition-[background-color,border-color,color] duration-150 ${
-                    isDisabled
-                      ? "bg-bg-panel/40 border-border/50 opacity-65"
-                      : "bg-bg-panel border-border"
-                  }`}
+                  className={`flex flex-col gap-2 rounded-[10px] border border-divider px-3.5 py-3 ${isDisabled ? "opacity-60" : ""}`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="flex flex-col gap-1 pr-2 min-w-0">
@@ -805,8 +801,8 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-mono border uppercase tracking-wider ${
                             server.scope === "global"
-                              ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
-                              : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                              ? "border-divider text-text-muted"
+                              : "border-divider text-text-muted"
                           }`}
                         >
                           {t(server.scope === "global" ? "scope.global" : "scope.project")}
@@ -826,27 +822,27 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-medium border flex items-center gap-1 ${
                             isDisabled
-                              ? "bg-gray-500/10 text-gray-400 border-gray-500/20"
+                              ? "text-text-dim border-divider"
                               : loginPending || needsLogin
-                                ? "bg-amber-500/10 text-amber-600 border-amber-500/20"
+                                ? "text-text border-divider"
                                 : report?.success || auth?.authenticated
-                                  ? "bg-green-500/10 text-green-600 border-green-500/20"
+                                  ? "text-text border-divider"
                                   : server.status === "error"
-                                    ? "bg-red-500/10 text-red-500 border-red-500/20"
-                                    : "bg-gray-500/10 text-gray-500 border-gray-500/20"
+                                    ? "text-danger border-border"
+                                    : "text-text-muted border-divider"
                           }`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
                               isDisabled
-                                ? "bg-gray-400"
+                                ? "bg-current"
                                 : loginPending || needsLogin
-                                  ? "bg-amber-400"
+                                  ? "bg-current"
                                   : report?.success || auth?.authenticated
-                                    ? "bg-green-400"
+                                    ? "bg-current"
                                     : server.status === "error"
-                                      ? "bg-red-400"
-                                      : "bg-gray-400"
+                                      ? "bg-current"
+                                      : "bg-current"
                             }`}
                           />
                           {statusLabel}
@@ -879,12 +875,12 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                       )}
 
                       {server.errorMessage && !isDisabled && (
-                        <div className="text-[11px] text-red-400 mt-1">
+                        <div className="text-[11px] text-danger mt-1">
                           {server.errorMessage}
                         </div>
                       )}
                       {!isDisabled && report && !report.success && report.message && (
-                        <div className="text-[11px] text-red-500 mt-1">
+                        <div className="text-[11px] text-danger mt-1">
                           {report.authRequired ? t("mcp.authRequiredHint") : report.message}
                         </div>
                       )}
@@ -895,21 +891,21 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                       <button
                         onClick={() => handleTestServer(server)}
                         disabled={isTesting || isDisabled}
-                        className="px-2.5 py-1 rounded-control border border-border text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-[11px] disabled:opacity-40 cursor-pointer"
+                        className="settings-button settings-button--ghost"
                       >
                         {isTesting ? t("mcp.testing") : t("common.test")}
                       </button>
                       <button
                         onClick={() => setResourceServer(server)}
                         disabled={isDisabled}
-                        className="px-2.5 py-1 rounded-control border border-border text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-[11px] disabled:opacity-40 cursor-pointer"
+                        className="settings-button settings-button--ghost"
                       >
                         {t("mcp.resources")}
                       </button>
                       {oauthCapable && !isDisabled && (loginPending ? (
                         <button
                           onClick={() => handleCancelLogin(server)}
-                          className="px-2.5 py-1 rounded-control border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors text-[11px] cursor-pointer"
+                          className="px-2.5 py-1 rounded-control border border-divider bg-transparent text-text-muted hover:bg-bg-hover transition-colors text-[11px] cursor-pointer"
                         >
                           {t("mcp.cancelLogin")}
                         </button>
@@ -918,14 +914,14 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                           <button
                             onClick={() => handleRefreshAuth(server)}
                             disabled={isBusy}
-                            className="px-2.5 py-1 rounded-control border border-border text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-[11px] disabled:opacity-40 cursor-pointer"
+                            className="settings-button settings-button--ghost"
                           >
                             {t("mcp.refreshAuth")}
                           </button>
                           <button
                             onClick={() => handleLogout(server)}
                             disabled={isBusy}
-                            className="px-2.5 py-1 rounded-control border border-border text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-[11px] disabled:opacity-40 cursor-pointer"
+                            className="settings-button settings-button--ghost"
                           >
                             {t("mcp.logout")}
                           </button>
@@ -934,7 +930,7 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                         <button
                           onClick={() => handleLogin(server)}
                           disabled={isBusy}
-                          className="px-2.5 py-1 rounded-control bg-accent/10 text-accent border border-accent/30 hover:bg-accent/20 transition-colors text-[11px] font-medium disabled:opacity-40 cursor-pointer"
+                          className="px-2.5 py-1 rounded-control bg-transparent text-text border border-divider hover:bg-bg-hover transition-colors text-[11px] font-medium disabled:opacity-40 cursor-pointer"
                         >
                           {t("mcp.login")}
                         </button>
@@ -944,20 +940,20 @@ export function McpConfigContent({ cwd }: McpConfigContentProps) {
                         className={`px-2.5 py-1 rounded-control text-[11px] font-medium transition-colors cursor-pointer border ${
                           isDisabled
                             ? "bg-accent/10 text-accent border-accent/30 hover:bg-accent/20"
-                            : "bg-bg-elevated text-text-muted border-border hover:text-text"
+                            : "bg-transparent text-text-muted border-divider hover:text-text"
                         }`}
                       >
                         {isDisabled ? t("common.enable") : t("common.disable")}
                       </button>
                       <button
                         onClick={() => openEditForm(server)}
-                        className="px-2.5 py-1 rounded-control border border-border text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-[11px] cursor-pointer"
+                        className="settings-button settings-button--ghost"
                       >
                         {t("common.edit")}
                       </button>
                       <button
                         onClick={() => handleDelete(server)}
-                        className="px-2.5 py-1 rounded-control border border-red-500/30 text-red-400 hover:bg-red-500/10 transition-colors text-[11px] cursor-pointer"
+                        className="px-2.5 py-1 rounded-[6px] border border-transparent text-text-muted hover:text-danger hover:border-divider transition-colors text-[12px] cursor-pointer"
                       >
                         {t("common.delete")}
                       </button>

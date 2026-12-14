@@ -108,43 +108,21 @@ function Toggle({
   onToggle: () => void;
 }) {
   const { t } = useI18n();
+  const label = enabled
+    ? t("settings.skills.toggleVisible")
+    : t("settings.skills.toggleHidden");
   return (
     <button
-      onClick={onToggle}
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      aria-label={label}
       disabled={loading}
-      title={
-        enabled
-          ? t("settings.skills.toggleVisible")
-          : t("settings.skills.toggleHidden")
-      }
-      style={{
-        flexShrink: 0,
-        width: 40,
-        height: 22,
-        borderRadius: 11,
-        border: "none",
-        padding: 0,
-        cursor: loading ? "wait" : "pointer",
-        background: enabled ? "var(--accent)" : "var(--border)",
-        position: "relative",
-        transition: "background 0.18s",
-        outline: "none",
-      }}
-    >
-      <span
-        style={{
-          position: "absolute",
-          top: 3,
-          left: enabled ? 21 : 3,
-          width: 16,
-          height: 16,
-          borderRadius: "50%",
-          background: "var(--bg)",
-          boxShadow: "var(--shadow-popover)",
-          transition: "left 0.18s cubic-bezier(.4,0,.2,1)",
-        }}
-      />
-    </button>
+      onClick={onToggle}
+      title={label}
+      className="settings-toggle"
+      style={loading ? { opacity: 0.5, cursor: "wait" } : undefined}
+    />
   );
 }
 
@@ -189,10 +167,10 @@ function SkillDetail({
             flexShrink: 0,
             background:
               label === "project"
-                ? "var(--accent-soft)"
+                ? "var(--bg-hover)"
                 : "var(--bg-selected)",
             color:
-              label === "project" ? "var(--accent)" : "var(--text-dim)",
+              label === "project" ? "var(--text-muted)" : "var(--text-dim)",
           }}
         >
           {label}
@@ -404,31 +382,12 @@ function AddSkillPanel({
               if (e.key === "Enter") search(query);
             }}
             placeholder={t("skills.searchPlaceholder")}
-            style={{
-              flex: 1,
-              padding: "7px 10px",
-              fontSize: 13,
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              color: "var(--text)",
-              outline: "none",
-            }}
+            className="settings-input flex-1"
           />
           <button
             onClick={() => search(query)}
             disabled={searching || !query.trim()}
-            style={{
-              padding: "7px 16px",
-              fontSize: 13,
-              borderRadius: 6,
-              border: "none",
-              background: "var(--accent)",
-              color: "var(--accent-contrast)",
-              cursor: searching || !query.trim() ? "not-allowed" : "pointer",
-              opacity: searching || !query.trim() ? 0.5 : 1,
-              flexShrink: 0,
-            }}
+            className="settings-button settings-button--primary shrink-0"
           >
             {searching ? t("common.searching") : t("common.search")}
           </button>
@@ -559,7 +518,7 @@ function AddSkillPanel({
                         rel="noreferrer"
                         style={{
                           fontSize: 12,
-                          color: "var(--accent)",
+                          color: "var(--text-muted)",
                           textDecoration: "none",
                         }}
                       >
@@ -588,7 +547,7 @@ function AddSkillPanel({
                     color: isInstalled
                       ? "var(--success)"
                       : isInstalling
-                        ? "var(--accent)"
+                        ? "var(--text-muted)"
                         : "var(--text-muted)",
                     transition: "color 0.12s",
                   }}
@@ -614,7 +573,7 @@ function AddSkillPanel({
               href="https://skills.sh"
               target="_blank"
               rel="noreferrer"
-              style={{ color: "var(--accent)", textDecoration: "none" }}
+              style={{ color: "var(--text-muted)", textDecoration: "none" }}
             >
               skills.sh
             </a>{" "}
@@ -763,15 +722,6 @@ export function SkillsConfig({
       aria-modal="true"
       aria-label={t("skills.title")}
       className="ui-dialog-backdrop"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1000,
-        background: "var(--scrim)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -780,22 +730,9 @@ export function SkillsConfig({
         className="t-modal is-open settings-shell settings-shell--tall"
       >
         {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "12px 18px",
-            borderBottom: "1px solid var(--border)",
-            flexShrink: 0,
-          }}
-        >
+        <div className="settings-shell-header">
           <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-            <span
-              style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}
-            >
-              {t("skills.title")}
-            </span>
+            <span className="settings-shell-title">{t("skills.title")}</span>
             <code
               style={{
                 fontSize: 11,
@@ -810,18 +747,7 @@ export function SkillsConfig({
               {shortenPath(cwd)}
             </code>
           </div>
-          <button
-            onClick={onClose}
-            style={{
-              background: "none",
-              border: "none",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              fontSize: 15,
-              lineHeight: 1,
-              padding: "2px 6px",
-            }}
-          >
+          <button onClick={onClose} className="settings-shell-close" aria-label={t("common.close")} title={t("common.close")}>
             ×
           </button>
         </div>
@@ -938,7 +864,7 @@ export function SkillsConfig({
                             background: "var(--bg-selected)",
                             color:
                               section.count > 0
-                                ? "var(--accent)"
+                                ? "var(--text-muted)"
                                 : "var(--text-dim)",
                           }}
                         >
@@ -1007,12 +933,10 @@ export function SkillsConfig({
                                       width: 7,
                                       height: 7,
                                       borderRadius: "50%",
-                                      background: disabled
-                                        ? "var(--border)"
-                                        : "var(--accent)",
+                                      background: disabled ? "var(--border)" : "var(--text-muted)",
                                       boxShadow: disabled
                                         ? "none"
-                                        : "0 0 4px var(--accent)",
+                                        : "none",
                                       transition:
                                         "background 0.15s, box-shadow 0.15s",
                                     }}
@@ -1045,7 +969,7 @@ export function SkillsConfig({
                                           title={t("skills.category.manualHint")}
                                           style={{
                                             marginLeft: 4,
-                                            color: "var(--accent)",
+                                            color: "var(--text-muted)",
                                             fontFamily: "inherit",
                                           }}
                                         >
@@ -1106,7 +1030,7 @@ export function SkillsConfig({
                                               borderRadius: 3,
                                               border: "1px solid var(--border)",
                                               background: "none",
-                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--accent)",
+                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--text-muted)",
                                               cursor: "pointer",
                                             }}
                                           >
@@ -1147,7 +1071,7 @@ export function SkillsConfig({
                   borderRadius: 5,
                   cursor: "pointer",
                   background: addMode ? "var(--bg-selected)" : "none",
-                  color: addMode ? "var(--accent)" : "var(--text-dim)",
+                  color: addMode ? "var(--text)" : "var(--text-dim)",
                   fontSize: 12,
                 }}
                 onMouseEnter={(e) => {

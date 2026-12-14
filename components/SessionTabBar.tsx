@@ -83,6 +83,8 @@ export function SessionTabBar({
   onCollaborationChange,
 }: Props) {
   const { t } = useI18n();
+  // onCollapseRight 只在真正的右侧面板开着时才有（协作面板不算），据此判断面板是否展开
+  const rightPanelOpen = !rightCollapsed && Boolean(onCollapseRight);
   const [hovered, setHovered] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /**
@@ -342,8 +344,8 @@ export function SessionTabBar({
         </div>
       )}
 
-      {/* 右上角：右侧面板的开合按钮（一直可见，图标跟着状态换） */}
-      {(onExpandRight || onCollapseRight) && (
+      {/* 右侧面板开着时隐藏：面板自己的图标栏里已有收起按钮，避免重复 */}
+      {(onExpandRight || onCollapseRight) && !rightPanelOpen && (
         <button
           type="button"
           onClick={() => (rightCollapsed ? onExpandRight?.() : onCollapseRight?.())}
@@ -360,6 +362,7 @@ export function SessionTabBar({
         </button>
       )}
 
+      {/* 新建标签：右侧面板开着也保留（用户要求不要藏） */}
       <button
         type="button"
         onClick={onNew}

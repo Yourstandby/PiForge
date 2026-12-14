@@ -22,6 +22,7 @@ import {
   readPiCoreAssetMeta,
   isValidPiCoreVersion,
   parseTar,
+  piCoreAssetUrls,
   piCoreTarballUrls,
   readInstalledPiCoreVersion,
   resolvePiCoreTarget,
@@ -107,6 +108,42 @@ test("piCoreTarballUrls 指向 registry tarball（npmjs + npmmirror）", () => {
   assert.equal(urls.length, 2);
   assert.match(urls[0], /^https:\/\/registry\.npmjs\.org\/@earendil-works%2Fpi-coding-agent\/-\/pi-coding-agent-1\.4\.0\.tgz$/);
   assert.match(urls[1], /^https:\/\/registry\.npmmirror\.com\//);
+});
+
+test("piCoreAssetUrls 镜像在前 + GitHub 直连兜底，env 覆盖时只给一条", () => {
+  const urls = piCoreAssetUrls("1.10.0");
+  assert.equal(urls.length, 8);
+  const github = "https://github.com/Yourstandby/PiForge/releases/download/pi-core-v1.10.0/pi-core-1.10.0.tgz";
+  assert.equal(urls.at(-1), github);
+  for (const mirror of urls.slice(0, -1)) {
+    assert.ok(mirror.endsWith(`/${github}`), `镜像应拼完整 GitHub URL：${mirror}`);
+    assert.ok(!mirror.startsWith("https://github.com/"));
+  }
+  assert.match(urls[0]!, /^https:\/\/gh-proxy\.com\//);
+  assert.deepEqual(
+    piCoreAssetUrls("1.10.0", { PIFORGE_PI_CORE_URL_BASE: "https://cdn.example/core/" } as unknown as NodeJS.ProcessEnv),
+    ["https://cdn.example/core/pi-core-1.10.0.tgz"],
+  );
+});
+
+test("installPiCoreAsset 首个镜像失败时按顺序换下一个", async () => {
+  const { root, targets } = makeAssetTargets();
+  const tarball = makeCoreAsset("1.10.0", PI_CORE_HOST_API);
+  const tried: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    tried.push(String(url));
+    if (tried.length === 1) throw new TypeError("fetch failed");
+    return { ok: true, status: 200, arrayBuffer: async () => tarball };
+  }) as unknown as typeof fetch;
+  try {
+    const result = await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl, env: { NODE_ENV: "test" } });
+    assert.equal(result.ok, true);
+    assert.equal(tried.length, 2);
+    assert.match(tried[0]!, /gh-proxy\.com/);
+    assert.match(tried[1]!, /ghproxy\.imciel\.com/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("parseTar 认得 ustar 头与字节尺寸", () => {

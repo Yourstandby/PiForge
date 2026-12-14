@@ -11,6 +11,14 @@ import {
 import type { OnDemandSource } from "@/lib/domain-tools";
 import { Settings2, X } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
+import { FoldedSettingsSection } from "./settings/FoldedSettingsSection";
+import {
+  SettingsButton,
+  SettingsRow as Row,
+  SettingsSegmented as Segmented,
+  SettingsSectionTitle as SectionTitle,
+  SettingsToggle as Toggle,
+} from "./settings/SettingsPrimitives";
 import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
@@ -162,77 +170,6 @@ export interface SettingsSnapshot {
 
 /* 下面四个部件与 app/globals.css 的 .settings-* 一一对应。
    以前每个配置页各自拼一套，同一件事有四五种写法；现在只有这一份。 */
-
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <div className="settings-section-title">{children}</div>;
-}
-
-function Row({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="settings-row">
-      <div className="min-w-0">
-        <div className="settings-row-label">{label}</div>
-        {hint && <div className="settings-row-hint">{hint}</div>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  value: T;
-  options: ReadonlyArray<{ label: string; value: T }>;
-  onChange: (value: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="settings-segmented" role="group">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          disabled={disabled}
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-          className="settings-segment"
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="settings-toggle"
-    />
-  );
-}
 
 interface GeneralSettingsModalProps {
   sessionId?: string | null;
@@ -646,6 +583,7 @@ export function GeneralSettingsModal({
       <div className="settings-shell-body">
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("language.label")}</SectionTitle>
+            <div className="settings-group">
           <Segmented
             value={preference}
             options={LOCALE_OPTIONS.map((option) => ({
@@ -654,10 +592,12 @@ export function GeneralSettingsModal({
             }))}
             onChange={setPreference}
           />
+          </div>
         </section>
 
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("settings.uiScale.title")}</SectionTitle>
+            <div className="settings-group">
           <Segmented
             value={String(scale)}
             options={UI_SCALE_OPTIONS.map((option) => ({
@@ -667,13 +607,19 @@ export function GeneralSettingsModal({
             onChange={(value) => changeScale(Number(value))}
           />
           <p className="text-[11px] text-ink-faint">{t("settings.uiScale.hint")}</p>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.thinking.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.thinking.defaultLevel")}
             hint={t("settings.thinking.defaultLevelHint")}
+            onReset={{
+              label: t("settings.resetToDefault"),
+              onClick: () => void update({ defaultThinkingLevel: "medium" }),
+            }}
           >
             <Segmented
               value={settings?.defaultThinkingLevel ?? "medium"}
@@ -685,7 +631,14 @@ export function GeneralSettingsModal({
               onChange={(value) => void update({ defaultThinkingLevel: value })}
             />
           </Row>
-          <Row label={t("settings.enter.label")} hint={t("settings.enter.hint")}>
+          <Row
+            label={t("settings.enter.label")}
+            hint={t("settings.enter.hint")}
+            onReset={{
+              label: t("settings.resetToDefault"),
+              onClick: () => void update({ steeringMode: "one-at-a-time" }),
+            }}
+          >
             <Segmented
               value={settings?.steeringMode ?? "one-at-a-time"}
               options={ENTER_OPTIONS.map((option) => ({
@@ -696,13 +649,16 @@ export function GeneralSettingsModal({
               onChange={(value) => void update({ steeringMode: value })}
             />
           </Row>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.display.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.display.theme")}
             hint={t("settings.display.themeHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => changeTheme("system") }}
           >
             <Segmented
               value={theme}
@@ -716,6 +672,7 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.display.hideThinking")}
             hint={t("settings.display.hideThinkingHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => void update({ hideThinkingBlock: false }) }}
           >
             <Toggle
               checked={settings?.hideThinkingBlock ?? false}
@@ -723,7 +680,18 @@ export function GeneralSettingsModal({
             />
           </Row>
           {NOTICE_ROWS.map(({ key, labelKey, hintKey }) => (
-            <Row key={key} label={t(labelKey)} hint={t(hintKey)}>
+            <Row
+              key={key}
+              label={t(labelKey)}
+              hint={t(hintKey)}
+              onReset={{
+                label: t("settings.resetToDefault"),
+                onClick: () =>
+                  void update({
+                    notices: { ...(settings?.notices ?? DEFAULT_NOTICES), [key]: DEFAULT_NOTICES[key] },
+                  }),
+              }}
+            >
               <Toggle
                 checked={settings?.notices?.[key] ?? DEFAULT_NOTICES[key]}
                 onChange={(next) =>
@@ -737,16 +705,19 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.display.images")}
             hint={t("settings.display.imagesHint")}
+            onReset={{ label: t("settings.resetToDefault"), onClick: () => void update({ showImages: true }) }}
           >
             <Toggle
               checked={settings?.showImages ?? true}
               onChange={(next) => void update({ showImages: next })}
             />
           </Row>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.runtime.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.runtime.compaction")}
             hint={t("settings.runtime.compactionHint")}
@@ -936,10 +907,12 @@ export function GeneralSettingsModal({
           <p className="px-1 text-[11px] leading-4 text-ink-faint">
             {t("settings.runtime.newSessionNote")}
           </p>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.core.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={
               !upstream
@@ -980,31 +953,32 @@ export function GeneralSettingsModal({
             // 选版本装包对运行期无效 —— 只能升应用版本。
             packaged={upstream?.packaged ?? false}
           />
+          </div>
         </section>
 
-        <section className="flex flex-col gap-2">
-          <SectionTitle>{t("settings.hotReload.title")}</SectionTitle>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                void reloadResources();
-              }}
-              disabled={reloading}
-              className="rounded-lg border border-divider px-2.5 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-60"
-            >
-              {reloading
-                ? t("settings.hotReload.reloading")
-                : t("settings.hotReload.action")}
-            </button>
-            {notice && (
-              <span className="text-[11px] text-ink-faint">{notice}</span>
-            )}
+        <FoldedSettingsSection
+          title={t("settings.hotReload.title")}
+          summary={t("settings.hotReload.hint")}
+        >
+          <div className="settings-row">
+            <div className="min-w-0">
+              <div className="settings-row-label">{t("settings.hotReload.action")}</div>
+              <p className="settings-row-hint">{t("settings.hotReload.hint")}</p>
+            </div>
+            <div className="settings-row-control">
+              <SettingsButton onClick={() => void reloadResources()} disabled={reloading}>
+                {reloading
+                  ? t("settings.hotReload.reloading")
+                  : t("settings.hotReload.action")}
+              </SettingsButton>
+            </div>
           </div>
-          <p className="text-[11px] text-ink-faint">
-            {t("settings.hotReload.hint")}
-          </p>
-        </section>
+          {notice && (
+            <div className="settings-row">
+              <p className="settings-row-hint">{notice}</p>
+            </div>
+          )}
+        </FoldedSettingsSection>
       </div>
     </ModalSurface>
   );

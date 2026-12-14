@@ -524,6 +524,20 @@ export interface PiCoreAssetMeta {
 
 const PI_CORE_ASSET_NAME = "pi-core";
 
+/** 单地址首响应超时：连不上就尽快换下一个镜像。 */
+const CONNECT_TIMEOUT_MS = 15_000;
+
+/** GitHub 代理镜像（前缀 + 完整 GitHub URL），按 2025-12 实测下载速度排序。 */
+const PI_CORE_MIRRORS = [
+  "https://gh-proxy.com/",
+  "https://ghproxy.imciel.com/",
+  "https://gh-proxy.org/",
+  "https://ghfast.top/",
+  "https://ghproxy.vip/",
+  "https://cdn.gh-proxy.com/",
+  "https://gh.nxnow.top/",
+];
+
 export function piCoreDirOf(targets: PiCoreAssetTargets): string {
   return path.join(targets.standaloneDir, "agent-host", PI_CORE_ASSET_NAME);
 }
@@ -536,15 +550,15 @@ export function piCoreVersionsRoot(targets: PiCoreAssetTargets): string {
   return path.join(targets.userDataDir, "pi-core");
 }
 
-/** 下载地址：默认走 GitHub Release（tag `pi-core-v<core>`），可用 env 覆盖基址（自建/CDN）。 */
+/** 下载地址：默认 GitHub Release（tag `pi-core-v<core>`）+ 实测可用的国内代理镜像，可用 env 覆盖基址（自建/CDN）。 */
 export function piCoreAssetUrls(version: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const base = (env.PIFORGE_PI_CORE_URL_BASE ?? "").trim();
   if (base) {
     return [`${base.replace(/\/+$/u, "")}/pi-core-${version}.tgz`];
   }
-  return [
-    `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`,
-  ];
+  const github = `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`;
+  // 镜像排前面：墙内直连 GitHub 常卡到超时，先走镜像，直连兜底。
+  return [...PI_CORE_MIRRORS.map((prefix) => `${prefix}${github}`), github];
 }
 
 export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {
@@ -683,9 +697,9 @@ export async function installPiCoreAsset(options: InstallPiCoreAssetOptions): Pr
 
   try {
     if (options.force === true || !readPiCoreAssetMeta(versionDir)) {
-      const url = piCoreAssetUrls(version, options.env ?? process.env)[0]!;
+      const urls = piCoreAssetUrls(version, options.env ?? process.env);
       options.onLog?.(`下载核心 ${version} …`);
-      const gz = await downloadCoreAsset(url, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+      const gz = await downloadCoreAsset(urls, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
       options.onLog?.("校验并解包 …");
       mkdirSync(root, { recursive: true });
       const staging = path.join(root, `.staging-${process.pid}-${Date.now()}`);
@@ -721,15 +735,25 @@ export function readActivePiCoreVersion(targets: PiCoreAssetTargets): string | n
   return readPiCoreAssetMeta(piCoreDirOf(targets))?.core ?? null;
 }
 
-async function downloadCoreAsset(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
-    if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
-    return Buffer.from(await response.arrayBuffer());
-  } finally {
-    clearTimeout(timer);
+async function downloadCoreAsset(urls: string[], fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
+  let lastError: unknown;
+  for (const url of urls) {
+    const controller = new AbortController();
+    const total = setTimeout(() => controller.abort(), timeoutMs);
+    // 卡死的地址（墙内直连 GitHub 常见）连 15s 都不回就换下一个，别等满总超时
+    const connect = setTimeout(() => controller.abort(), Math.min(CONNECT_TIMEOUT_MS, timeoutMs));
+    try {
+      const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
+      clearTimeout(connect);
+      if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(connect);
+      clearTimeout(total);
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 

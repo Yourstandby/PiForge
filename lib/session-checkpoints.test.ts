@@ -92,11 +92,22 @@ test("快照 + 回滚：改过的写回、删掉的恢复、新建的删掉，in
   }
 });
 
-test("工作区干净时不拍快照（没有可回滚的东西，不该留 ref）", async () => {
+test("工作区干净也拍快照：这一轮之后的改动要能撤回回 HEAD", async () => {
   const repo = makeRepo();
   try {
-    const entry = await captureSessionCheckpoint({ sessionId: "sess-clean", cwd: repo, leafId: null });
-    assert.equal(entry, null);
+    const entry = await captureSessionCheckpoint({ sessionId: "sess-clean", cwd: repo, leafId: "leaf-c" });
+    assert.ok(entry, "干净工作区也必须拍出快照");
+    assert.equal(entry.dirtyFiles, 0);
+
+    writeFileSync(join(repo, "keep.ts"), "// changed this turn\n");
+    writeFileSync(join(repo, "created.ts"), "// created this turn\n");
+
+    const plan = await planRestore(repo, entry.commit);
+    assert.ok(plan.restore.includes("keep.ts"));
+    assert.ok(plan.remove.includes("created.ts"));
+    await applyRestore(repo, plan);
+    assert.equal(readFileSync(join(repo, "keep.ts"), "utf8"), "export const a = 1;\n");
+    assert.equal(existsSync(join(repo, "created.ts")), false);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

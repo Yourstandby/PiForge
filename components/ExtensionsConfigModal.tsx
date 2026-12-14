@@ -235,7 +235,7 @@ export function ExtensionsConfigModal({
       ariaLabelledBy="extensions-config-modal-title"
     >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-divider bg-bg-elevated shrink-0">
+        <div className="settings-embedded-hide flex items-center justify-between px-4 py-3 border-b border-divider bg-bg-elevated shrink-0">
           <h3 id="extensions-config-modal-title" className="font-semibold text-text text-[14px]">
             {t("extension.management")}
           </h3>
@@ -249,14 +249,14 @@ export function ExtensionsConfigModal({
         </div>
 
         {/* Tabs Bar */}
-        <div className="flex items-center border-b border-divider bg-bg-elevated px-4 gap-1 shrink-0">
+        <div className="flex items-center border-b border-divider px-4 gap-1 shrink-0">
           {tabs.map((t) => (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
               className={`px-3 py-2 text-[12px] font-medium border-b-2 transition-[background-color,border-color,color] duration-150 cursor-pointer flex items-center gap-1.5 ${
                 activeTab === t.id
-                  ? "border-accent text-accent bg-bg"
+                  ? "border-ink text-text"
                   : "border-transparent text-text-muted hover:text-text hover:bg-bg-hover"
               }`}
             >
@@ -265,7 +265,7 @@ export function ExtensionsConfigModal({
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] ${
                     activeTab === t.id
-                      ? "bg-accent/20 text-accent"
+                      ? "bg-bg-hover text-text"
                       : "bg-bg-elevated text-text-dim"
                   }`}
                 >
@@ -362,30 +362,26 @@ export function ExtensionsConfigModal({
                   {t("extension.loading")}
                 </div>
               ) : extensions.length === 0 ? (
-                <div className="text-center py-12 text-text-muted text-[12px] border border-dashed border-border rounded-panel">
+                <div className="settings-empty">
                   {t("extension.none")}
                 </div>
               ) : (
-                <div className="flex flex-col gap-2">
+                <div className="settings-group">
                   {extensions.map((ext) => (
                     <div
                       key={getExtensionRenderKey(ext)}
-                      className="flex items-center justify-between p-3 rounded-panel bg-bg-panel border border-border"
+                      className="settings-row"
                     >
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-text text-[13px]">
+                          <span className="settings-row-label">
                             {ext.name}
                           </span>
                           <span className="font-mono text-[11px] text-text-dim">
                             ({ext.id})
                           </span>
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[10px] font-mono uppercase ${
-                              ext.scope === "global"
-                                ? "bg-indigo-500/10 text-indigo-400"
-                                : "bg-amber-500/10 text-amber-400"
-                            }`}
+                            className="rounded border border-divider px-1.5 py-0.5 text-[10px] text-text-muted"
                           >
                             {t(
                               ext.scope === "global"
@@ -395,7 +391,7 @@ export function ExtensionsConfigModal({
                           </span>
                         </div>
                         {ext.path && (
-                          <span className="font-mono text-[10px] text-text-dim">
+                          <span className="font-mono text-[11px] text-text-dim">
                             {ext.path}
                           </span>
                         )}
@@ -406,7 +402,7 @@ export function ExtensionsConfigModal({
                           onClick={() => handleToggleExtension(ext)}
                           className={`px-2.5 py-1 rounded-control text-[11px] font-medium border cursor-pointer ${
                             ext.enabled
-                              ? "bg-green-500/10 text-green-400 border-green-500/20"
+                              ? "bg-bg-elevated text-text border-divider"
                               : "bg-bg-elevated text-text-muted border-border"
                           }`}
                         >
@@ -416,7 +412,7 @@ export function ExtensionsConfigModal({
                         </button>
                         <button
                           onClick={() => handleRemoveExtension(ext)}
-                          className="px-2.5 py-1 rounded-control border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[11px] cursor-pointer"
+                          className="px-2.5 py-1 rounded-control border border-transparent text-text-muted hover:text-danger hover:border-divider text-[12px] cursor-pointer"
                         >
                           {t("common.remove")}
                         </button>
@@ -497,19 +493,19 @@ export function ExtensionsConfigModal({
                   {t("extension.skillsLoading")}
                 </div>
               ) : skills.length === 0 ? (
-                <div className="text-center py-12 text-text-muted text-[12px] border border-dashed border-border rounded-panel">
+                <div className="settings-empty">
                   {t("extension.skillsNone")}
                 </div>
               ) : (
-                <div className="flex flex-col gap-2">
+                <div className="settings-group">
                   {skills.map((skill) => (
                     <div
                       key={`${skill.scope}-${skill.name}`}
-                      className="flex items-center justify-between p-3 rounded-panel bg-bg-panel border border-border"
+                      className="settings-row"
                     >
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-text text-[13px]">
+                          <span className="settings-row-label">
                             {skill.name}
                           </span>
                           <span
@@ -532,7 +528,7 @@ export function ExtensionsConfigModal({
                           </span>
                         )}
                         {skill.filePath && (
-                          <span className="font-mono text-[10px] text-text-dim">
+                          <span className="font-mono text-[11px] text-text-dim">
                             {skill.filePath}
                           </span>
                         )}
@@ -543,7 +539,7 @@ export function ExtensionsConfigModal({
                           onClick={() => handleToggleSkill(skill)}
                           className={`px-2.5 py-1 rounded-control text-[11px] font-medium border cursor-pointer ${
                             !skill.disableModelInvocation
-                              ? "bg-green-500/10 text-green-400 border-green-500/20"
+                              ? "bg-bg-elevated text-text border-divider"
                               : "bg-bg-elevated text-text-muted border-border"
                           }`}
                         >
@@ -553,7 +549,7 @@ export function ExtensionsConfigModal({
                         </button>
                         <button
                           onClick={() => handleRemoveSkill(skill)}
-                          className="px-2.5 py-1 rounded-control border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[11px] cursor-pointer"
+                          className="px-2.5 py-1 rounded-control border border-transparent text-text-muted hover:text-danger hover:border-divider text-[12px] cursor-pointer"
                         >
                           {t("common.remove")}
                         </button>
@@ -572,7 +568,7 @@ export function ExtensionsConfigModal({
               </span>
 
               {diagnostics.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-40 border border-dashed border-border rounded-panel text-green-400 text-[12px] gap-1">
+                <div className="settings-empty">
                   <span>✓ {t("extension.diagnosticsClean")}</span>
                 </div>
               ) : (
@@ -582,8 +578,8 @@ export function ExtensionsConfigModal({
                       key={index}
                       className={`p-3 rounded-panel border text-[12px] flex flex-col gap-1 ${
                         diag.type === "error"
-                          ? "bg-red-500/10 border-red-500/20 text-red-400"
-                          : "bg-yellow-500/10 border-yellow-500/20 text-yellow-400"
+                          ? "border-divider bg-transparent text-danger"
+                          : "border-divider bg-transparent text-text-muted"
                       }`}
                     >
                       <div className="flex items-center gap-2 font-semibold">

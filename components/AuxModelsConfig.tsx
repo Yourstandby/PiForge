@@ -209,12 +209,12 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
+      panelClassName="t-modal is-open settings-shell settings-shell--narrow"
       ariaLabelledBy="aux-models-title"
     >
       <div className="settings-shell-header">
         <h3 id="aux-models-title" className="settings-shell-title">
-          <Shapes size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
+          <Shapes size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("settings.aux.title")}
         </h3>
         <button
@@ -227,7 +227,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
-      <div className="flex flex-col gap-4 px-4 py-4">
+      <div className="settings-shell-body">
         <p className="text-[12px] leading-5 text-ink-muted">
           {t("settings.aux.descriptionPrefix")}
           <span className="font-mono text-[11px] text-ink">generate_image</span>
@@ -251,7 +251,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
               onChange={setImage}
               options={catalogue?.image ?? []}
               emptyHint={t("settings.aux.imageEmpty")}
-              icon={<ImagePlus size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
+              icon={<ImagePlus size={12} strokeWidth={1.9} aria-hidden="true" />}
             />
             <ProviderModelPicker
               id="aux-decision-model"
@@ -261,7 +261,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
               onChange={setDecision}
               options={catalogue?.classifier ?? []}
               emptyHint={t("settings.aux.decisionEmpty")}
-              icon={<Shapes size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
+              icon={<Shapes size={12} strokeWidth={1.9} aria-hidden="true" />}
             />
           </>
         )}

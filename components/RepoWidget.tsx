@@ -20,6 +20,47 @@ import { pullStateColor, type PullRow } from "@/lib/github/pulls";
  */
 const COLLAPSE_KEY = "pi:repo-widget:collapsed";
 
+/** 卡片行的可拖动顺序（localStorage 持久化）：未知 id 丢弃，缺的补到末尾。 */
+type RowId =
+  | "branch"
+  | "pr"
+  | "push"
+  | "changes"
+  | "script"
+  | "skills"
+  | "mcp"
+  | "extensions"
+  | "repos"
+  | "github";
+const DEFAULT_ROW_ORDER: RowId[] = [
+  "branch",
+  "pr",
+  "push",
+  "changes",
+  "script",
+  "skills",
+  "mcp",
+  "extensions",
+  "repos",
+  "github",
+];
+const ROW_ORDER_KEY = "pi:repo-widget:row-order";
+
+function readRowOrder(): RowId[] {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(ROW_ORDER_KEY) ?? "null");
+    if (Array.isArray(raw)) {
+      /* 旧版把能力三行合成一个 "caps"：拆成三块，别让用户的旧顺序白存。 */
+      const flat = raw.flatMap((id) => (id === "caps" ? ["skills", "mcp", "extensions"] : [id]));
+      const kept = [...new Set(flat.filter((id): id is RowId => DEFAULT_ROW_ORDER.includes(id as RowId)))];
+      return [...kept, ...DEFAULT_ROW_ORDER.filter((id) => !kept.includes(id))];
+    }
+  } catch {
+    /* 坏值就当没存过 */
+  }
+  return DEFAULT_ROW_ORDER;
+}
+
 const Chevron = ({ open }: { open: boolean }) => (
   <svg
     width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -64,9 +105,31 @@ const ChangesGlyph = () => (
   </svg>
 );
 
-export function RepoWidget({ cwd }: { cwd: string | null }) {
+const SkillGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+  </svg>
+);
+
+const ServerGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.4" y="3" width="11.2" height="4.2" rx="1.2" />
+    <rect x="2.4" y="8.8" width="11.2" height="4.2" rx="1.2" />
+    <path d="M4.9 5.1h.01M4.9 10.9h.01" />
+  </svg>
+);
+
+const PluginGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 6.6h1.8V4.8a1.3 1.3 0 0 1 2.6 0v1.8H13v6H3z" />
+  </svg>
+);
+
+export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
+  const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(null);
+  const [loadedSkills, setLoadedSkills] = useState<number | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
   const [prHint, setPrHint] = useState<string | null>(null);
   const [otherRepos, setOtherRepos] = useState<string[]>([]);
@@ -185,6 +248,83 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
 
   /** 打开并切到某个面板：走 Workbench 的 piforge:panel-open（它会先把右侧面板展开）。 */
   const openPanel = (tab: string) => window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: tab }));
+  const openSettings = (tab: "skills" | "mcp" | "extensions") =>
+    window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab } }));
+
+  const [rowOrder, setRowOrder] = useState<RowId[]>(DEFAULT_ROW_ORDER);
+  const [draggingRow, setDraggingRow] = useState<RowId | null>(null);
+
+  useEffect(() => setRowOrder(readRowOrder()), []);
+
+  /**
+   * 行拖拽：整块 draggable，拖过别行就换位（实时），松手写回 localStorage。
+   * 行里的按钮是整体拖拽中的子元素，正常的点击不受影响（没拖动就是 click）。
+   */
+  /**
+   * 拖拽拆成两半：把手（draggable）负责起拖，整块只接 dragover 换位。
+   * 不能把整块设成 draggable —— 行里是 <button>，Chrome 从按钮上按下不会启动祖先的拖拽，
+   * 那样整行拖不动（实测就是这样）。
+   */
+  const rowDragHandle = (id: RowId) => ({
+    draggable: true,
+    onDragStart: () => setDraggingRow(id),
+    onDragEnd: () => {
+      setDraggingRow(null);
+      setRowOrder((current) => {
+        window.localStorage.setItem(ROW_ORDER_KEY, JSON.stringify(current));
+        return current;
+      });
+    },
+  });
+
+  const rowDrop = (id: RowId) => ({
+    style: { order: Math.max(0, rowOrder.indexOf(id)), opacity: draggingRow === id ? 0.4 : undefined },
+    onDragOver: (event: { preventDefault(): void }) => {
+      if (!draggingRow || draggingRow === id) return;
+      event.preventDefault();
+      setRowOrder((current) => {
+        const from = current.indexOf(draggingRow);
+        const to = current.indexOf(id);
+        if (from < 0 || to < 0 || from === to) return current;
+        const next = [...current];
+        next.splice(to, 0, next.splice(from, 1)[0]!);
+        return next;
+      });
+    },
+  });
+
+  /* 本会话加载了几个技能：拿来和总数一起显示成 1/36。 */
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    fetch(`/api/sessions/${sessionId}/skills`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { loaded?: unknown[] } | null) =>
+        setLoadedSkills(Array.isArray(data?.loaded) ? data.loaded.length : null),
+      )
+      .catch(() => setLoadedSkills(null));
+    return () => controller.abort();
+  }, [sessionId]);
+
+  /* 能力计数：只读两个接口，失败就当没有 —— 卡片不该因为数不出来而报错。 */
+  useEffect(() => {
+    if (!cwd) return;
+    const controller = new AbortController();
+    const get = (url: string) =>
+      fetch(url, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null) as Promise<{ skills?: unknown[]; extensions?: unknown[]; servers?: unknown[] } | null>;
+    void Promise.all([get(`/api/extensions?cwd=${encodeURIComponent(cwd)}`), get(`/api/mcp?cwd=${encodeURIComponent(cwd)}`)]).then(
+      ([extensions, mcp]) => {
+        setCounts({
+          skills: extensions?.skills?.length ?? 0,
+          plugins: extensions?.extensions?.length ?? 0,
+          mcp: mcp?.servers?.length ?? 0,
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [cwd]);
 
   if (!sync || (!sync.branch && !sync.origin)) return null;
   const repoName = sync.origin?.replace(/^https:\/\/github\.com\//u, "") ?? null;
@@ -206,7 +346,7 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   }
 
   return (
-    <Panel className="absolute right-3 top-3 z-30 w-[16.5rem]">
+    <Panel className="absolute right-3 top-3 z-30 flex w-[16.5rem] flex-col">
       <PanelHeader
         trailing={
           <>
@@ -237,7 +377,8 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
       </PanelHeader>
 
       {/* 分支：点开是弹层（t3 同款），卡片高度不变。 */}
-      <div className="relative">
+      <div className="relative repo-row" {...rowDrop("branch")}>
+        <span className="repo-handle" {...rowDragHandle("branch")} title="拖动排序">⋮</span>
         <PanelRow
           icon={<BranchGlyph />}
           onClick={() => setOpenBranch((value) => !value)}
@@ -270,12 +411,14 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
 
       {branchPr && (
         <a
+          {...rowDrop("pr")}
           href={branchPr.url}
           target="_blank"
           rel="noreferrer"
           title={`#${branchPr.number} · ${branchPr.title}`}
-          className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
         >
+          <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
           <span className="flex w-4 shrink-0 items-center justify-center" style={{ color: pullStateColor(branchPr.state) }}>
             <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
               <circle cx="4" cy="4" r="3.4" fill="currentColor" />
@@ -286,11 +429,14 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
         </a>
       )}
       {!branchPr && prHint && (
-        <p className="px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
+        <p {...rowDrop("pr")} className="repo-row px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
+          <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
           {t("repo.prUnavailable")}
         </p>
       )}
 
+      <div {...rowDrop("push")} className="repo-row">
+        <span className="repo-handle" {...rowDragHandle("push")} title="拖动排序">⋮</span>
       <PanelRow
         icon={<PushGlyph />}
         onClick={() => setPushOpen((value) => !value)}
@@ -350,8 +496,10 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           )}
         </div>
       )}
+      </div>
 
-      <div className="relative">
+      <div className="relative repo-row" {...rowDrop("changes")}>
+        <span className="repo-handle" {...rowDragHandle("changes")} title="拖动排序">⋮</span>
       <PanelRow
         icon={<ChangesGlyph />}
         onClick={() => setOpenChanges((value) => !value)}
@@ -418,12 +566,45 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
       )}
       </div>
 
-      <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
-        {t("repo.addScript")}
-      </PanelRow>
+      <div {...rowDrop("script")} className="repo-row">
+        <span className="repo-handle" {...rowDragHandle("script")} title="拖动排序">⋮</span>
+        <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
+          {t("repo.addScript")}
+        </PanelRow>
+      </div>
+
+      {/* 能力清单：这里只报数 + 跳转，增删改留在设置页（那边有确认与校验）。 */}
+      {counts && (
+        <>
+          <div {...rowDrop("skills")} className="repo-row">
+            <span className="repo-handle" {...rowDragHandle("skills")} title="拖动排序">⋮</span>
+            <PanelRow
+              icon={<SkillGlyph />}
+              onClick={() => openSettings("skills")}
+              trailing={loadedSkills ? `${loadedSkills}/${counts.skills}` : counts.skills}
+              title={loadedSkills ? `本会话已加载 ${loadedSkills} 个，共 ${counts.skills} 个` : undefined}
+            >
+              {t("repo.skills")}
+            </PanelRow>
+          </div>
+          <div {...rowDrop("mcp")} className="repo-row">
+            <span className="repo-handle" {...rowDragHandle("mcp")} title="拖动排序">⋮</span>
+            <PanelRow icon={<ServerGlyph />} onClick={() => openSettings("mcp")} trailing={counts.mcp}>
+              {t("repo.mcp")}
+            </PanelRow>
+          </div>
+          <div {...rowDrop("extensions")} className="repo-row">
+            <span className="repo-handle" {...rowDragHandle("extensions")} title="拖动排序">⋮</span>
+            <PanelRow icon={<PluginGlyph />} onClick={() => openSettings("extensions")} trailing={counts.plugins}>
+              {t("extension.extensions")}
+            </PanelRow>
+          </div>
+        </>
+      )}
 
       {otherRepos.length > 0 && (
-        <>
+        <div {...rowDrop("repos")} className="repo-row flex flex-col">
+          <span className="repo-handle" {...rowDragHandle("repos")} title="拖动排序">⋮</span>
           <PanelRow icon={<PlusGlyph />} onClick={() => setOpenRepos((value) => !value)} trailing={<Chevron open={openRepos} />}>
             {t("repo.otherRepos")}
           </PanelRow>
@@ -436,16 +617,18 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
               ))}
             </PanelDetail>
           )}
-        </>
+        </div>
       )}
 
       {sync.origin && (
         <a
+          {...rowDrop("github")}
           href={sync.origin}
           target="_blank"
           rel="noreferrer"
-          className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
         >
+          <span className="repo-handle" {...rowDragHandle("github")} title="拖动排序">⋮</span>
           <span className="flex w-4 shrink-0 items-center justify-center">
             <GitHubIcon size={12} />
           </span>
