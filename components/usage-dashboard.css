@@ -410,3 +410,69 @@
     animation: none;
   }
 }
+
+/* 「限制」页：上游额度卡片 */
+.ud-limit {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.ud-limit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ud-limit-name {
+  font-weight: 500;
+}
+.ud-limit-plan {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ud-limit-error {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.ud-limit-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ud-limit-window-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.ud-limit-window-meta {
+  display: inline-flex;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ud-limit-window-meta b {
+  font-weight: 500;
+  color: var(--text);
+}
+.ud-limit-bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+.ud-limit-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.ud-limit-bar-fill.is-high {
+  background: var(--danger);
+}
+.ud-limit-balance {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}

@@ -6,6 +6,7 @@ import { useI18n } from "./I18nProvider";
 import type { UpstreamProviderUsage } from "@/lib/upstream-usage/types";
 import type { UsageSummary } from "@/lib/usage-summary";
 import { compactCount } from "@/lib/usage-format";
+import { UsageLimitsTab } from "./usage-limits";
 import "./usage-dashboard.css";
 
 type RangeKey = "24h" | "7d" | "30d" | "90d";
@@ -72,8 +73,13 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
     };
   }, [open, range, project, attempt]);
 
-  const maxDay = useMemo(() => Math.max(1, ...(data?.byDay ?? []).map((item) => item.tokens)), [data]);
-  const share = (tokens: number) => (data && data.totalTokens > 0 ? (tokens / data.totalTokens) * 100 : 0);
+  const costView = tab === "cost";
+  const share = (tokens: number, costUsd: number) => {
+    if (!data) return 0;
+    const total = costView ? data.totalCostUsd : data.totalTokens;
+    const value = costView ? costUsd : tokens;
+    return total > 0 ? (value / total) * 100 : data.totalTokens > 0 ? (tokens / data.totalTokens) * 100 : 0;
+  };
 
   if (!open) return null;
 
@@ -158,7 +164,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
 
         <div className="ud-body">
           {tab === "limits" ? (
-            <LimitsTab usages={allUsages} />
+            <UsageLimitsTab usages={allUsages} />
           ) : failed ? (
             <p className="ud-note">{t("usage.dash.failed")}</p>
           ) : !data ? (
@@ -169,7 +175,9 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
             <>
               <section className="ud-top">
                 <div className="ud-hero">
-                  <div className="ud-hero-value">{compactCount(data.totalTokens)}</div>
+                  <div className="ud-hero-value">
+                    {costView ? money(data.totalCostUsd) : compactCount(data.totalTokens)}
+                  </div>
                   <div className="ud-hero-sub">{t("usage.dash.sessions", { count: String(data.sessions) })}</div>
                   <ul className="ud-projects">
                     {data.projects.slice(0, 6).map((item) => (
@@ -182,32 +190,46 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                         <span className="ud-project-tokens">{compactCount(item.tokens)}</span>
                         <span className="ud-project-meta">
                           {t("usage.dash.share", {
-                            pct: share(item.tokens).toFixed(1),
-                            cost: money(tab === "cost" ? item.costUsd : item.tokens / 1e9 > 0 ? item.costUsd : item.costUsd),
+                            pct: share(item.tokens, item.costUsd).toFixed(1),
+                            cost: costView ? compactCount(item.tokens) : money(item.costUsd),
                           })}
                         </span>
                       </li>
                     ))}
                   </ul>
                 </div>
-                <DayChart data={data} max={maxDay} locale={locale} />
+                <DayChart data={data} locale={locale} costView={costView} />
               </section>
 
               <section className="ud-section">
                 <h4 className="ud-h">{t("usage.dash.total")}</h4>
                 <dl className="ud-stats">
-                  <Stat label={t("usage.dash.processed")} value={compactCount(data.totals.processed)} />
-                  <Stat label={t("usage.dash.cachedInput")} value={compactCount(data.totals.cachedInput)} />
-                  <Stat label={t("usage.dash.uncachedInput")} value={compactCount(data.totals.uncachedInput)} />
-                  <Stat label={t("usage.dash.output")} value={compactCount(data.totals.output)} />
-                  <Stat label={t("usage.dash.cacheSavings")} value={money(data.totals.cacheSavingsUsd)} />
+                  {costView ? (
+                    <>
+                      <Stat label={t("usage.dash.costInput")} value={money(data.totals.cost.input)} />
+                      <Stat label={t("usage.dash.costOutput")} value={money(data.totals.cost.output)} />
+                      <Stat label={t("usage.dash.costCacheRead")} value={money(data.totals.cost.cacheRead)} />
+                      <Stat label={t("usage.dash.costCacheWrite")} value={money(data.totals.cost.cacheWrite)} />
+                      <Stat label={t("usage.dash.cacheSavings")} value={money(data.totals.cacheSavingsUsd)} />
+                    </>
+                  ) : (
+                    <>
+                      <Stat label={t("usage.dash.processed")} value={compactCount(data.totals.processed)} />
+                      <Stat label={t("usage.dash.cachedInput")} value={compactCount(data.totals.cachedInput)} />
+                      <Stat label={t("usage.dash.uncachedInput")} value={compactCount(data.totals.uncachedInput)} />
+                      <Stat label={t("usage.dash.output")} value={compactCount(data.totals.output)} />
+                      <Stat label={t("usage.dash.cacheSavings")} value={money(data.totals.cacheSavingsUsd)} />
+                    </>
+                  )}
                 </dl>
               </section>
 
-              <section className="ud-section">
-                <h4 className="ud-h">{t("usage.dash.byType")}</h4>
-                <TypeBar data={data} />
-              </section>
+              {!costView && (
+                <section className="ud-section">
+                  <h4 className="ud-h">{t("usage.dash.byType")}</h4>
+                  <TypeBar data={data} />
+                </section>
+              )}
 
               <section className="ud-section">
                 <div className="ud-details-head">
@@ -226,7 +248,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                     ))}
                   </div>
                 </div>
-                <BreakdownTable data={data} breakdown={breakdown} share={share} />
+                <BreakdownTable data={data} breakdown={breakdown} costView={costView} share={share} />
               </section>
             </>
           )}
@@ -245,9 +267,12 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function DayChart({ data, max, locale }: { data: UsageSummary; max: number; locale: string }) {
+function DayChart({ data, locale, costView }: { data: UsageSummary; locale: string; costView: boolean }) {
   const { t } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
+  const valueOf = (item: { tokens: number; costUsd: number }) => (costView ? item.costUsd : item.tokens);
+  const max = Math.max(1e-9, ...data.byDay.map((item) => valueOf(item)));
+  const tickText = (value: number) => (costView ? "$" + (value < 1 ? value.toFixed(2) : value.toFixed(0)) : compactCount(value));
   const width = 520;
   const height = 168;
   const padX = 34;
@@ -259,7 +284,7 @@ function DayChart({ data, max, locale }: { data: UsageSummary; max: number; loca
   const stepX = points.length > 1 ? innerW / (points.length - 1) : 0;
   const x = (index: number) => padX + index * stepX;
   const y = (value: number) => padTop + innerH - (value / max) * innerH;
-  const line = points.map((item, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)},${y(item.tokens).toFixed(1)}`).join(" ");
+  const line = points.map((item, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)},${y(valueOf(item)).toFixed(1)}`).join(" ");
   const area = `${line} L${x(points.length - 1).toFixed(1)},${padTop + innerH} L${padX},${padTop + innerH} Z`;
   const ticks = [max, max / 2, 0];
 
@@ -298,7 +323,7 @@ function DayChart({ data, max, locale }: { data: UsageSummary; max: number; loca
               className="ud-chart-grid"
             />
             <text x={padX - 6} y={y(value) + 3} textAnchor="end" className="ud-chart-tick">
-              {compactCount(value).replace(".00", "")}
+              {tickText(value).replace(".00", "")}
             </text>
           </g>
         ))}
@@ -313,7 +338,7 @@ function DayChart({ data, max, locale }: { data: UsageSummary; max: number; loca
               y2={padTop + innerH}
               className="ud-chart-cursor"
             />
-            <circle cx={x(hover)} cy={y(hovered.tokens)} r={3.5} className="ud-chart-dot" />
+            <circle cx={x(hover)} cy={y(valueOf(hovered))} r={3.5} className="ud-chart-dot" />
           </>
         )}
         {points.map((item, index) =>
@@ -348,7 +373,7 @@ function DayChart({ data, max, locale }: { data: UsageSummary; max: number; loca
           <div className="ud-tooltip-row">
             <span className="ud-dot" aria-hidden="true" />
             <span>{t("usage.dash.tooltipTotal")}</span>
-            <b>{compactCount(hovered.tokens)}</b>
+            <b>{costView ? money(hovered.costUsd) : compactCount(hovered.tokens)}</b>
           </div>
         </div>
       )}
@@ -390,11 +415,13 @@ function TypeBar({ data }: { data: UsageSummary }) {
 function BreakdownTable({
   data,
   breakdown,
+  costView,
   share,
 }: {
   data: UsageSummary;
   breakdown: Breakdown;
-  share: (tokens: number) => number;
+  costView: boolean;
+  share: (tokens: number, costUsd: number) => number;
 }) {
   const { t, locale } = useI18n();
   const rows =
@@ -420,6 +447,8 @@ function BreakdownTable({
             tokens: item.tokens,
           }));
 
+  if (breakdown === "model" && costView) rows.sort((a, b) => b.costUsd - a.costUsd);
+
   return (
     <table className="ud-table">
       <thead>
@@ -437,32 +466,16 @@ function BreakdownTable({
             <td className="ud-td-index">{index + 1}</td>
             <td className="ud-td-label">{row.label}</td>
             <td className="ud-td-num">{row.priced ? money(row.costUsd) : t("usage.dash.unpriced")}</td>
-            <td className="ud-td-num">{(share(row.tokens) < 0.1 && row.tokens > 0 ? "<0.1" : share(row.tokens).toFixed(1)) + "%"}</td>
+            <td className="ud-td-num">
+              {(() => {
+                const pct = share(row.tokens, row.costUsd);
+                return (pct < 0.1 && row.tokens > 0 ? "<0.1" : pct.toFixed(1)) + "%";
+              })()}
+            </td>
             <td className="ud-td-num">{compactCount(row.tokens)}</td>
           </tr>
         ))}
       </tbody>
     </table>
-  );
-}
-
-function LimitsTab({ usages }: { usages: UpstreamProviderUsage[] }) {
-  const { t } = useI18n();
-  if (usages.length === 0) return <p className="ud-note">{t("usage.dash.limitsEmpty")}</p>;
-  return (
-    <ul className="ud-limits">
-      {usages.map((item) => (
-        <li key={item.provider} className="ud-limit">
-          <span className="ud-limit-name">{item.provider}</span>
-          <span className="ud-limit-meta">
-            {item.error
-              ? item.error
-              : (item.windows ?? [])
-                  .map((w) => `${w.label || w.id || ""} ${Math.round(w.usedPercent)}%`)
-                  .join(" · ") || (item.planType ?? "")}
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }

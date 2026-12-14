@@ -19,6 +19,10 @@ export interface UsageRow {
   cacheRead: number;
   cacheWrite: number;
   costUsd: number;
+  costInputUsd: number;
+  costOutputUsd: number;
+  costCacheReadUsd: number;
+  costCacheWriteUsd: number;
   /** 这一轮的缓存节省（USD）：cacheRead 的 token 按 input 与 cacheRead 的差价算。 */
   savingsUsd: number;
 }
@@ -96,6 +100,10 @@ function parseSessionFile(path: string): SessionFile | null {
       cacheRead,
       cacheWrite,
       costUsd: num(cost?.total),
+      costInputUsd: num(cost?.input),
+      costOutputUsd: num(cost?.output),
+      costCacheReadUsd: num(cost?.cacheRead),
+      costCacheWriteUsd: num(cost?.cacheWrite),
       savingsUsd,
     });
   }
@@ -152,6 +160,8 @@ export interface UsageSummary {
     uncachedInput: number;
     output: number;
     cacheSavingsUsd: number;
+    /** 费用拆分：输入 / 输出 / 缓存读取 / 缓存写入。 */
+    cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
   };
   byModel: Array<{ model: string; tokens: number; costUsd: number; priced: boolean }>;
   projects: Array<{ project: string; cwd: string; sessions: number; tokens: number; costUsd: number }>;
@@ -173,20 +183,44 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
   const byModelMap = new Map<string, { tokens: number; costUsd: number }>();
   const projectMap = new Map<string, { project: string; sessions: Set<string>; tokens: number; costUsd: number }>();
   const sessionIds = new Set<string>();
-  const totals = { processed: 0, cachedInput: 0, uncachedInput: 0, output: 0, cacheSavingsUsd: 0 };
+  const totals = {
+    processed: 0,
+    cachedInput: 0,
+    uncachedInput: 0,
+    output: 0,
+    cacheSavingsUsd: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
 
   for (const path of listSessionFiles()) {
     const file = readSession(path);
     if (!file) continue;
-    if (options.project && file.cwd !== options.project) continue;
+    const inProject = !options.project || file.cwd === options.project;
     for (const row of file.rows) {
       if (row.at < cutoff || row.at > now) continue;
       const tokens = row.input + row.output + row.cacheRead + row.cacheWrite;
+
+      // 项目列表始终给全量（不随筛选变空，否则下拉选完就再也切不回去）。
+      const projectEntry =
+        projectMap.get(file.cwd) ??
+        { project: file.project, sessions: new Set<string>(), tokens: 0, costUsd: 0 };
+      if (inProject) {
+        projectEntry.sessions.add(file.sessionId);
+        projectEntry.tokens += tokens;
+        projectEntry.costUsd += row.costUsd;
+        projectMap.set(file.cwd, projectEntry);
+      }
+
+      if (!inProject) continue;
       totals.processed += tokens;
       totals.cachedInput += row.cacheRead;
       totals.uncachedInput += row.input + row.cacheWrite;
       totals.output += row.output;
       totals.cacheSavingsUsd += row.savingsUsd;
+      totals.cost.input += row.costInputUsd;
+      totals.cost.output += row.costOutputUsd;
+      totals.cost.cacheRead += row.costCacheReadUsd;
+      totals.cost.cacheWrite += row.costCacheWriteUsd;
       sessionIds.add(file.sessionId);
 
       const day = localDay(row.at);
@@ -199,14 +233,6 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
       modelEntry.tokens += tokens;
       modelEntry.costUsd += row.costUsd;
       byModelMap.set(row.model, modelEntry);
-
-      const projectEntry =
-        projectMap.get(file.cwd) ??
-        { project: file.project, sessions: new Set<string>(), tokens: 0, costUsd: 0 };
-      projectEntry.sessions.add(file.sessionId);
-      projectEntry.tokens += tokens;
-      projectEntry.costUsd += row.costUsd;
-      projectMap.set(file.cwd, projectEntry);
     }
   }
 
