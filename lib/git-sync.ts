@@ -11,6 +11,58 @@ import { parseGitHubRemote } from "./github/pulls.ts";
  */
 const run = promisify(execFile);
 
+export interface DiffGroup {
+  insertions: number;
+  deletions: number;
+}
+
+/** 「更改」的分类汇总（t3 那个弹层里的 代码 / 测试 / 生成文件 / 总计）。 */
+export interface DiffGroups {
+  code: DiffGroup;
+  test: DiffGroup;
+  generated: DiffGroup;
+  total: DiffGroup;
+}
+
+/** 生成物：锁文件、构建产物、压缩产物 —— 这些行数不该和手写代码混在一起看。 */
+const GENERATED = /(^|\/)(dist|build|out|release|\.next|coverage|node_modules)\//u;
+const LOCKFILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|Cargo\.lock)$/u;
+const MINIFIED = /\.(min\.(js|css)|map|generated\.[a-z]+)$/u;
+const TEST = /(^|\/)(__tests__|tests?|specs?)\//u;
+const TEST_FILE = /\.(test|spec)\.[a-z]+$/u;
+
+export function classifyPath(path: string): "code" | "test" | "generated" {
+  const normalized = path.replace(/\\/gu, "/");
+  if (GENERATED.test(normalized) || LOCKFILE.test(normalized) || MINIFIED.test(normalized)) return "generated";
+  if (TEST.test(normalized) || TEST_FILE.test(normalized)) return "test";
+  return "code";
+}
+
+/** 按分类累加 numstat；总计单独算一遍，避免"分类漏了一种"时总数对不上。 */
+export function sumNumstatByKind(stdout: string): DiffGroups {
+  const groups: DiffGroups = {
+    code: { insertions: 0, deletions: 0 },
+    test: { insertions: 0, deletions: 0 },
+    generated: { insertions: 0, deletions: 0 },
+    total: { insertions: 0, deletions: 0 },
+  };
+  for (const line of stdout.split("\n")) {
+    if (line.trim().length === 0) continue;
+    const [added, removed, ...rest] = line.split("\t");
+    const path = rest.join("\t");
+    const a = added && added !== "-" ? Number(added) : 0;
+    const r = removed && removed !== "-" ? Number(removed) : 0;
+    const insertions = Number.isFinite(a) ? a : 0;
+    const deletions = Number.isFinite(r) ? r : 0;
+    const kind = classifyPath(path);
+    groups[kind].insertions += insertions;
+    groups[kind].deletions += deletions;
+    groups.total.insertions += insertions;
+    groups.total.deletions += deletions;
+  }
+  return groups;
+}
+
 export interface GitSyncSnapshot {
   /** `origin` 的网页地址（识别不出 GitHub 就是 null）。 */
   origin: string | null;
@@ -21,6 +73,8 @@ export interface GitSyncSnapshot {
   behind: number;
   /** 「更改」的对比基线（默认分支优先，和 t3 的 "对比 origin/…" 一个意思）。 */
   compareBase: string | null;
+  /** 分类汇总：代码 / 测试 / 生成文件 / 总计。 */
+  groups: DiffGroups;
   /** 相对**基线**（上游与本地的 merge-base，含未提交改动）的增删行数。 */
   insertions: number;
   deletions: number;
@@ -70,6 +124,12 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
   let ahead = 0;
   let behind = 0;
   let compareBase: string | null = null;
+  let groups: DiffGroups = {
+    code: { insertions: 0, deletions: 0 },
+    test: { insertions: 0, deletions: 0 },
+    generated: { insertions: 0, deletions: 0 },
+    total: { insertions: 0, deletions: 0 },
+  };
   let insertions = 0;
   let deletions = 0;
   let files = 0;
@@ -94,7 +154,10 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
     compareBase = defaultBranch && defaultBranch !== "origin/HEAD" ? defaultBranch : upstream;
     const base = await git(cwd, ["merge-base", compareBase, "HEAD"]);
     const numstat = await git(cwd, ["diff", "--numstat", base ? base : `${compareBase}...HEAD`]);
-    if (numstat) ({ insertions, deletions, files } = sumNumstat(numstat));
+    if (numstat) {
+      ({ insertions, deletions, files } = sumNumstat(numstat));
+      groups = sumNumstatByKind(numstat);
+    }
   }
-  return { origin, branch, upstream, ahead, behind, compareBase, insertions, deletions, files };
+  return { origin, branch, upstream, ahead, behind, compareBase, groups, insertions, deletions, files };
 }

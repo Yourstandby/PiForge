@@ -349,6 +349,7 @@ export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionL
         </div>
       )}
 
+      <div className="relative">
       <PanelRow
         icon={<ChangesGlyph />}
         onClick={() => setOpenChanges((value) => !value)}
@@ -368,11 +369,35 @@ export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionL
         </span>
       </PanelRow>
       {openChanges && (
-        <PanelDetail>
-          <span className="tabular-nums">{t("repo.filesChanged", { count: sync.files })}</span>
-          <span className="truncate">base · {sync.compareBase ?? "—"}</span>
-        </PanelDetail>
+        <div className="absolute left-2 right-2 top-full z-40 mt-1 rounded-lg border border-[#E7E9EE] bg-white p-1.5 shadow-[0_8px_24px_rgba(16,24,40,0.12)]">
+          <p className="px-1 pb-1 text-[10px] uppercase tracking-[0.08em] text-[#6E7781]">
+            {t("repo.compare")} {sync.compareBase ?? sync.upstream ?? "—"}
+          </p>
+          <div className="flex flex-col">
+            {([
+              ["repo.groupCode", sync.groups.code],
+              ["repo.groupTest", sync.groups.test],
+              ["repo.groupGenerated", sync.groups.generated],
+              ["repo.groupTotal", sync.groups.total],
+            ] as const).map(([labelKey, group], index) => (
+              <div
+                key={labelKey}
+                className={`flex items-center gap-2 px-1 py-0.5 text-[11px] ${
+                  index === 3 ? "mt-0.5 border-t border-[#E7E9EE] pt-1 font-medium" : ""
+                }`}
+              >
+                <span className="min-w-0 flex-1 truncate text-[#3D444D]">{t(labelKey)}</span>
+                <span className="shrink-0 font-mono tabular-nums">
+                  <span className="text-[#3E8A63]">+{group.insertions.toLocaleString()}</span>{" "}
+                  <span className="text-[#B0443C]">−{group.deletions.toLocaleString()}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="px-1 pt-1 text-[10px] text-[#6E7781]">{t("repo.filesChanged", { count: sync.files })}</p>
+        </div>
       )}
+      </div>
 
       <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
         {t("repo.addScript")}
