@@ -167,10 +167,10 @@ function SkillDetail({
             flexShrink: 0,
             background:
               label === "project"
-                ? "var(--accent-soft)"
+                ? "var(--bg-hover)"
                 : "var(--bg-selected)",
             color:
-              label === "project" ? "var(--accent)" : "var(--text-dim)",
+              label === "project" ? "var(--text-muted)" : "var(--text-dim)",
           }}
         >
           {label}
@@ -518,7 +518,7 @@ function AddSkillPanel({
                         rel="noreferrer"
                         style={{
                           fontSize: 12,
-                          color: "var(--accent)",
+                          color: "var(--text-muted)",
                           textDecoration: "none",
                         }}
                       >
@@ -547,7 +547,7 @@ function AddSkillPanel({
                     color: isInstalled
                       ? "var(--success)"
                       : isInstalling
-                        ? "var(--accent)"
+                        ? "var(--text-muted)"
                         : "var(--text-muted)",
                     transition: "color 0.12s",
                   }}
@@ -573,7 +573,7 @@ function AddSkillPanel({
               href="https://skills.sh"
               target="_blank"
               rel="noreferrer"
-              style={{ color: "var(--accent)", textDecoration: "none" }}
+              style={{ color: "var(--text-muted)", textDecoration: "none" }}
             >
               skills.sh
             </a>{" "}
@@ -864,7 +864,7 @@ export function SkillsConfig({
                             background: "var(--bg-selected)",
                             color:
                               section.count > 0
-                                ? "var(--accent)"
+                                ? "var(--text-muted)"
                                 : "var(--text-dim)",
                           }}
                         >
@@ -933,12 +933,10 @@ export function SkillsConfig({
                                       width: 7,
                                       height: 7,
                                       borderRadius: "50%",
-                                      background: disabled
-                                        ? "var(--border)"
-                                        : "var(--accent)",
+                                      background: disabled ? "var(--border)" : "var(--text-muted)",
                                       boxShadow: disabled
                                         ? "none"
-                                        : "0 0 4px var(--accent)",
+                                        : "none",
                                       transition:
                                         "background 0.15s, box-shadow 0.15s",
                                     }}
@@ -971,7 +969,7 @@ export function SkillsConfig({
                                           title={t("skills.category.manualHint")}
                                           style={{
                                             marginLeft: 4,
-                                            color: "var(--accent)",
+                                            color: "var(--text-muted)",
                                             fontFamily: "inherit",
                                           }}
                                         >
@@ -1032,7 +1030,7 @@ export function SkillsConfig({
                                               borderRadius: 3,
                                               border: "1px solid var(--border)",
                                               background: "none",
-                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--accent)",
+                                              color: skill.health.dismissed ? "var(--text-dim)" : "var(--text-muted)",
                                               cursor: "pointer",
                                             }}
                                           >
@@ -1073,7 +1071,7 @@ export function SkillsConfig({
                   borderRadius: 5,
                   cursor: "pointer",
                   background: addMode ? "var(--bg-selected)" : "none",
-                  color: addMode ? "var(--accent)" : "var(--text-dim)",
+                  color: addMode ? "var(--text)" : "var(--text-dim)",
                   fontSize: 12,
                 }}
                 onMouseEnter={(e) => {
