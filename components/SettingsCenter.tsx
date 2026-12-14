@@ -72,6 +72,15 @@ const NAV_GROUPS: Array<{
   },
 ];
 
+/** tab → 导航标签 key：搜索结果来自别的页面时，末尾标出它在哪一页。 */
+const TAB_LABEL_KEYS: Record<string, TranslationKey> = Object.fromEntries(
+  NAV_GROUPS.flatMap((group) => group.items).map((item) => [item.id, item.labelKey])
+);
+
+function labelKeyOf(tab: SettingsTab): TranslationKey {
+  return TAB_LABEL_KEYS[tab] ?? "settings.menu.generalLabel";
+}
+
 /** 一个设置窗口：左导航 + 右内容。各设置页原样嵌进来，壳由这里统一。 */
 export function SettingsCenter({
   tab,
@@ -127,7 +136,7 @@ export function SettingsCenter({
   };
   const [query, setQuery] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [hits, setHits] = useState<Array<{ label: string; index: number }>>([]);
+  const [hits, setHits] = useState<Array<{ label: string; tab: SettingsTab }>>([]);
 
   /* 记住上一次看的页：下次直接从齿轮打开时回到这里。 */
   useEffect(() => {
@@ -151,24 +160,44 @@ export function SettingsCenter({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  /* 内容搜索：当前页里 .settings-row-label 的命中项，和导航条目一起出结果。 */
+  /**
+   * 内容搜索跨页：每开过一页就把它的 `.settings-row-label` 记进缓存，之后搜任意页都能命中。
+   *
+   * 为什么不做成静态索引：索引会和页面改动一起腐烂；为什么要缓存而不是全量挂载：
+   * 11 个面板同时挂起来每个都会打自己的 API。走过的页才有结果，是这里明确的取舍。
+   * 收起状态的可折叠分组里没有 DOM，所以搜不到 —— 也一并接受。
+   */
+  const rowIndexRef = useRef(new Map<SettingsTab, string[]>());
+  useEffect(() => {
+    const root = bodyRef.current;
+    if (!root) return;
+    rowIndexRef.current.set(
+      tab,
+      Array.from(root.querySelectorAll<HTMLElement>(".settings-row-label")).map(
+        (node) => node.textContent?.trim() ?? ""
+      )
+    );
+  }, [tab, panelKey]);
+
   useEffect(() => {
     const needle = query.trim().toLowerCase();
-    const root = bodyRef.current;
-    if (!needle || !root) {
+    if (!needle) {
       setHits([]);
       return;
     }
-    const found: Array<{ label: string; index: number }> = [];
-    root.querySelectorAll<HTMLElement>(".settings-row-label").forEach((node, index) => {
-      const label = node.textContent?.trim() ?? "";
-      if (label && label.toLowerCase().includes(needle)) found.push({ label, index });
-    });
+    const found: Array<{ label: string; tab: SettingsTab }> = [];
+    for (const [hitTab, labels] of rowIndexRef.current) {
+      for (const label of labels) {
+        if (label && label.toLowerCase().includes(needle)) found.push({ label, tab: hitTab });
+      }
+    }
     setHits(found.slice(0, 12));
   }, [query, tab]);
 
-  const revealHit = useCallback((index: number) => {
-    const node = bodyRef.current?.querySelectorAll<HTMLElement>(".settings-row-label")[index];
+  const scrollToLabel = useCallback((label: string) => {
+    const node = Array.from(
+      bodyRef.current?.querySelectorAll<HTMLElement>(".settings-row-label") ?? []
+    ).find((entry) => entry.textContent?.trim() === label);
     const row = node?.closest(".settings-row");
     if (!row) return;
     row.scrollIntoView({ block: "center" });
@@ -256,15 +285,24 @@ export function SettingsCenter({
           />
           {hits.length > 0 && (
             <div>
-              <div className="settings-center-nav-group">{t("settings.inPage")}</div>
+              <div className="settings-center-nav-group">{t("settings.search.hits")}</div>
               {hits.map((hit) => (
                 <button
-                  key={hit.index}
+                  key={`${hit.tab}:${hit.label}`}
                   type="button"
                   className="settings-center-nav-item"
-                  onClick={() => revealHit(hit.index)}
+                  onClick={() => {
+                    if (hit.tab === tab) {
+                      scrollToLabel(hit.label);
+                      return;
+                    }
+                    onTabChange(hit.tab);
+                    // 目标页刚换上来还没有 DOM，等这一帧渲染完再滚。
+                    window.setTimeout(() => scrollToLabel(hit.label), 60);
+                  }}
                 >
                   {hit.label}
+                  {hit.tab !== tab && ` · ${t(labelKeyOf(hit.tab))}`}
                 </button>
               ))}
             </div>
