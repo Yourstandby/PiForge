@@ -964,6 +964,7 @@ export const en = {
   "settings.about.licensesCount": "{count} packages",
   "settings.about.licensesSearch": "Filter by package name…",
   "settings.about.close": "Close",
+  "settings.about.licensesNoText": "This package ships no license file; see the repository.",
   "settings.about.privacyBody":
     "PiForge keeps sessions, settings and credentials on this machine. Only what you send in a conversation (plus file snippets read by tools) is sent to the model provider you configured. Update checks fetch release information from GitHub.",
   "settings.menu.modelsLabel": "Models",
@@ -3276,6 +3277,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "settings.about.licensesCount": "{count} 个依赖",
   "settings.about.licensesSearch": "按依赖名筛选…",
   "settings.about.close": "关闭",
+  "settings.about.licensesNoText": "该包未附带许可文件，以仓库为准。",
   "settings.about.privacyBody":
     "PiForge 把会话记录、设置与凭据保存在本机；只有你在会话里发出的内容（以及工具读到的文件片段）会发给你配置的模型服务商。检查更新时会访问 GitHub 上的发布信息。",
   "settings.menu.modelsLabel": "模型",

@@ -16,13 +16,33 @@
   list-style: none;
 }
 .settings-about-license {
+  padding: 6px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.settings-about-license-summary {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 0;
-  font-size: 12px;
-  border-bottom: 1px solid var(--divider);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-about-license-summary::-webkit-details-marker {
+  display: none;
+}
+.settings-about-license-text {
+  margin: 8px 0 4px;
+  padding: 8px;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  background: var(--code-bg, var(--bg-elevated));
+  color: var(--text-dim);
 }
 .settings-about-license:last-child {
   border-bottom: none;

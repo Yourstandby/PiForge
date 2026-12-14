@@ -10,7 +10,13 @@ import {
   SettingsSectionTitle as SectionTitle,
 } from "./SettingsPrimitives";
 
-type ThirdPartyLicense = { name: string; version: string; license: string; repository?: string };
+type ThirdPartyLicense = {
+  name: string;
+  version: string;
+  license: string;
+  repository?: string;
+  licenseText?: string;
+};
 type LicensesPayload = { packages: ThirdPartyLicense[] };
 
 const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "";
@@ -176,17 +182,26 @@ function LicensesDialog({ onClose }: { onClose: () => void }) {
             <ul className="settings-about-licenses">
               {shown.map((item) => (
                 <li key={item.name + "@" + item.version} className="settings-about-license">
-                  <span className="settings-about-license-name">
-                    {item.repository ? (
-                      <a href={item.repository} target="_blank" rel="noreferrer">
-                        {item.name}
-                      </a>
+                  <details className="settings-about-license-details">
+                    <summary className="settings-about-license-summary">
+                      <span className="settings-about-license-name">
+                        {item.repository ? (
+                          <a href={item.repository} target="_blank" rel="noreferrer">
+                            {item.name}
+                          </a>
+                        ) : (
+                          item.name
+                        )}
+                        <span className="text-ink-faint"> {item.version}</span>
+                      </span>
+                      <span className="settings-about-license-id">{item.license}</span>
+                    </summary>
+                    {item.licenseText ? (
+                      <pre className="settings-about-license-text">{item.licenseText}</pre>
                     ) : (
-                      item.name
+                      <p className="settings-row-hint">{t("settings.about.licensesNoText")}</p>
                     )}
-                    <span className="text-ink-faint"> {item.version}</span>
-                  </span>
-                  <span className="settings-about-license-id">{item.license}</span>
+                  </details>
                 </li>
               ))}
             </ul>
