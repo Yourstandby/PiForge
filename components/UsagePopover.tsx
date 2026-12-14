@@ -23,6 +23,8 @@ export interface UsagePopoverProps {
   allUsages?: UpstreamProviderUsage[];
   loading?: boolean;
   onRefresh?: () => void;
+  /** 打开完整的用量面板（全量汇总）。 */
+  onExpand?: () => void;
 }
 
 export function UsagePopover({
@@ -36,6 +38,7 @@ export function UsagePopover({
   allUsages = [],
   loading = false,
   onRefresh,
+  onExpand,
 }: UsagePopoverProps) {
   const { t, locale } = useI18n();
   const { format4: formatMoney4, formatCost } = useCurrency();
@@ -143,6 +146,22 @@ export function UsagePopover({
           <span>{t("usage.title")}</span>
         </div>
         <div className="flex items-center gap-0.5">
+          {onExpand && (
+            <button
+              type="button"
+              onClick={onExpand}
+              title={t("usage.dash.expand")}
+              aria-label={t("usage.dash.expand")}
+              className="flex h-6 w-6 items-center justify-center rounded-control text-text-muted hover:bg-bg-hover hover:text-text transition-colors duration-150 cursor-pointer border-none bg-transparent"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="15 3 21 3 21 9" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            </button>
+          )}
           {onRefresh && (
             <button
               type="button"

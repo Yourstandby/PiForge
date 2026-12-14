@@ -1,0 +1,240 @@
+/**
+ * 全量用量汇总（按会话日志算，供「用量」面板用）。
+ *
+ * 数据源同 agent-host/session-usage.ts：~/.pi/agent/sessions/<dir>/<session>.jsonl，
+ * 每行 type=message 且 role=assistant 的 usage 就是一轮的账。
+ * 每个文件按 (mtime, size) 缓存解析结果，列表刷新只 stat 不重读。
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+import { getSessionsDir } from "./session-reader.ts";
+
+export type UsageRangeDays = 1 | 7 | 30 | 90;
+
+export interface UsageRow {
+  at: number;
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number;
+  /** 这一轮的缓存节省（USD）：cacheRead 的 token 按 input 与 cacheRead 的差价算。 */
+  savingsUsd: number;
+}
+
+interface SessionFile {
+  sessionId: string;
+  project: string;
+  cwd: string;
+  rows: UsageRow[];
+}
+
+interface CacheEntry {
+  mtimeMs: number;
+  size: number;
+  value: SessionFile | null;
+}
+
+declare global {
+  var __piforgeUsageSummaryCache: Map<string, CacheEntry> | undefined;
+}
+
+function cache(): Map<string, CacheEntry> {
+  if (!globalThis.__piforgeUsageSummaryCache) globalThis.__piforgeUsageSummaryCache = new Map();
+  return globalThis.__piforgeUsageSummaryCache;
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function parseSessionFile(path: string): SessionFile | null {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+  let cwd = "";
+  let sessionId = basename(path).replace(/\.jsonl$/, "");
+  const rows: UsageRow[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: Record<string, unknown>;
+    try {
+      entry = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (entry.type === "session") {
+      if (typeof entry.cwd === "string") cwd = entry.cwd;
+      if (typeof entry.id === "string") sessionId = entry.id;
+      continue;
+    }
+    if (entry.type !== "message") continue;
+    const message = entry.message as Record<string, unknown> | undefined;
+    if (!message || message.role !== "assistant") continue;
+    const usage = message.usage as Record<string, unknown> | undefined;
+    if (!usage) continue;
+    const cost = usage.cost as Record<string, unknown> | undefined;
+    const input = num(usage.input);
+    const output = num(usage.output);
+    const cacheRead = num(usage.cacheRead);
+    const cacheWrite = num(usage.cacheWrite);
+    if (input + output + cacheRead + cacheWrite === 0) continue;
+    const at = Date.parse(String(entry.timestamp ?? "")) || num(message.timestamp) || 0;
+    // 缓存节省：同一轮的 input 单价与 cacheRead 单价之差 × cacheRead token 数。
+    const inputPrice = input > 0 ? num(cost?.input) / input : 0;
+    const cachePrice = cacheRead > 0 ? num(cost?.cacheRead) / cacheRead : 0;
+    const savingsUsd = inputPrice > cachePrice ? cacheRead * (inputPrice - cachePrice) : 0;
+    rows.push({
+      at,
+      model: String(message.model ?? "unknown"),
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      costUsd: num(cost?.total),
+      savingsUsd,
+    });
+  }
+  const project = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd : "—";
+  return { sessionId, project, cwd, rows };
+}
+
+function readSession(path: string): SessionFile | null {
+  let stat;
+  try {
+    stat = statSync(path);
+  } catch {
+    return null;
+  }
+  const cached = cache().get(path);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.value;
+  const value = parseSessionFile(path);
+  cache().set(path, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+  return value;
+}
+
+function listSessionFiles(): string[] {
+  const root = getSessionsDir();
+  const files: string[] = [];
+  let dirs: string[];
+  try {
+    dirs = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return files;
+  }
+  for (const dir of dirs) {
+    try {
+      for (const name of readdirSync(join(root, dir))) {
+        if (name.endsWith(".jsonl")) files.push(join(root, dir, name));
+      }
+    } catch {
+      // 目录被删/无权限就跳过
+    }
+  }
+  return files;
+}
+
+export interface UsageSummary {
+  days: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  sessions: number;
+  byDay: Array<{ day: string; tokens: number; costUsd: number }>;
+  totals: {
+    processed: number;
+    cachedInput: number;
+    uncachedInput: number;
+    output: number;
+    cacheSavingsUsd: number;
+  };
+  byModel: Array<{ model: string; tokens: number; costUsd: number; priced: boolean }>;
+  projects: Array<{ project: string; cwd: string; sessions: number; tokens: number; costUsd: number }>;
+}
+
+function localDay(at: number): string {
+  const d = new Date(at);
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+export function summarizeUsage(options: { days?: UsageRangeDays; project?: string; now?: number } = {}): UsageSummary {
+  const days: UsageRangeDays = options.days ?? 7;
+  const now = options.now ?? Date.now();
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
+
+  const byDayMap = new Map<string, { tokens: number; costUsd: number }>();
+  const byModelMap = new Map<string, { tokens: number; costUsd: number }>();
+  const projectMap = new Map<string, { project: string; sessions: Set<string>; tokens: number; costUsd: number }>();
+  const sessionIds = new Set<string>();
+  const totals = { processed: 0, cachedInput: 0, uncachedInput: 0, output: 0, cacheSavingsUsd: 0 };
+
+  for (const path of listSessionFiles()) {
+    const file = readSession(path);
+    if (!file) continue;
+    if (options.project && file.cwd !== options.project) continue;
+    for (const row of file.rows) {
+      if (row.at < cutoff || row.at > now) continue;
+      const tokens = row.input + row.output + row.cacheRead + row.cacheWrite;
+      totals.processed += tokens;
+      totals.cachedInput += row.cacheRead;
+      totals.uncachedInput += row.input + row.cacheWrite;
+      totals.output += row.output;
+      totals.cacheSavingsUsd += row.savingsUsd;
+      sessionIds.add(file.sessionId);
+
+      const day = localDay(row.at);
+      const dayEntry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0 };
+      dayEntry.tokens += tokens;
+      dayEntry.costUsd += row.costUsd;
+      byDayMap.set(day, dayEntry);
+
+      const modelEntry = byModelMap.get(row.model) ?? { tokens: 0, costUsd: 0 };
+      modelEntry.tokens += tokens;
+      modelEntry.costUsd += row.costUsd;
+      byModelMap.set(row.model, modelEntry);
+
+      const projectEntry =
+        projectMap.get(file.cwd) ??
+        { project: file.project, sessions: new Set<string>(), tokens: 0, costUsd: 0 };
+      projectEntry.sessions.add(file.sessionId);
+      projectEntry.tokens += tokens;
+      projectEntry.costUsd += row.costUsd;
+      projectMap.set(file.cwd, projectEntry);
+    }
+  }
+
+  const byDay: UsageSummary["byDay"] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const day = localDay(now - offset * 24 * 60 * 60 * 1000);
+    const entry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0 };
+    byDay.push({ day, tokens: entry.tokens, costUsd: entry.costUsd });
+  }
+
+  return {
+    days,
+    totalTokens: totals.processed,
+    totalCostUsd: [...byModelMap.values()].reduce((sum, item) => sum + item.costUsd, 0),
+    sessions: sessionIds.size,
+    byDay,
+    totals,
+    byModel: [...byModelMap.entries()]
+      .map(([model, value]) => ({ model, tokens: value.tokens, costUsd: value.costUsd, priced: value.costUsd > 0 }))
+      .sort((a, b) => b.tokens - a.tokens),
+    projects: [...projectMap.entries()]
+      .map(([cwd, value]) => ({
+        project: value.project,
+        cwd,
+        sessions: value.sessions.size,
+        tokens: value.tokens,
+        costUsd: value.costUsd,
+      }))
+      .sort((a, b) => b.tokens - a.tokens),
+  };
+}
