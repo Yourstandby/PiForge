@@ -45,8 +45,9 @@ test("队列快照带回自己的 clientMessageId 时，乐观气泡按 id 撤�
   const start = hookSource.indexOf("const acceptFollowUpQueue");
   const block = hookSource.slice(start, hookSource.indexOf("const handlePendingSteerQueued"));
   assert.match(block, /item.clientMessageId/);
-  assert.ok(block.includes("queuedIds.includes(id)"), "气泡撤除必须按 id 精确匹配");
-  assert.match(block, /pendingPromptsRef.current = pendingPromptsRef.current.filter/);
+  assert.ok(block.includes("claimIds.includes(id)"), "气泡撤除必须按 id 精确匹配");
+  assert.match(block, /const claimIds = queuedIds\.filter\(\(id\) => awaiting\.has\(id\)\)/);
+  assert.match(block, /pendingPromptsRef\.current = pendingPromptsRef\.current\.filter/);
 });
 
 // P2: handleAgentModeChange optimistically flips agentMode; a failed server
