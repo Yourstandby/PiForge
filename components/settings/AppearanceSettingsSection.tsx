@@ -53,7 +53,7 @@ import { ThemePreviewCircle, ThemeWireframe } from "./ThemePreviewParts";
 import { THEME_EDITOR_ROLES, ThemeEditorDialog, type ThemeSeed } from "./ThemeEditorDialog";
 
 /**
- * 「外观」页（对照 t3 的外观页）：配色模式线框卡 + 主题库（双球预览、可任意配色）+ 界面 + 字体排版。
+ * 「外观」页：配色模式线框卡 + 主题库（双球预览、可任意配色）+ 界面 + 字体排版。
  */
 const UI_SCALE_OPTIONS: ReadonlyArray<{ labelKey: "settings.uiScale.small" | "settings.uiScale.standard" | "settings.uiScale.large"; value: number }> = [
   { labelKey: "settings.uiScale.small", value: 0.9 },
@@ -153,7 +153,7 @@ export function AppearanceSettingsSection() {
     applyAppearancePrefs(next);
   };
 
-  /** 行级「恢复默认」：只在偏离默认值时出现，和 t3 一致。 */
+  /** 行级「恢复默认」：只在偏离默认值时出现。 */
   const resetButton = <K extends keyof AppearancePrefs>(key: K, value: AppearancePrefs[K]) =>
     value === DEFAULT_APPEARANCE_PREFS[key]
       ? undefined

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-/** 主题卡预览配色：照 t3 的 7 个角色，从主题包的 CSS 变量里取，缺的退回标准色。 */
+/** 主题卡预览配色：7 个角色，从主题包的 CSS 变量里取，缺的退回标准色。 */
 export type PreviewMode = "light" | "dark";
 
 export interface ThemePreviewColors {
@@ -62,7 +62,7 @@ export function previewColorsFor(
   return out;
 }
 
-/** t3 的球体渲染参数：径向提亮 + 两个色斑，数字原样搬过来。 */
+/** 球体渲染参数：径向提亮 + 两个色斑。 */
 const SPECS = {
   light: {
     baseTarget: "#ffffff",

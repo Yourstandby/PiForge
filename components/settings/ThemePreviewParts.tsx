@@ -10,7 +10,7 @@ import {
   type ThemePreviewColors,
 } from "@/lib/theme-preview";
 
-/** 线框预览（搬 t3 的 ThemeWireframe）：一块迷你界面示意，卡片用它当缩略图。 */
+/** 线框预览：一块迷你界面示意，主题卡/配色卡用它当缩略图。 */
 function WireframePane({
   colors,
   clip,

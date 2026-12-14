@@ -10,29 +10,24 @@
  * 值只许 hex / rgb / hsl / oklch —— 主题是**用户文件**，不能让它注入任意 CSS。
  * `id` 不许占用保留字：切主题只写 `<html data-style>`，撞名会顶掉内建主题。
  */
-import { THEME_STYLES } from "./theme-palettes.ts";
+import { LEGACY_THEME_STYLE_ALIASES, THEME_STYLES } from "./theme-palettes.ts";
 import { convertVscodeTheme, isVscodeThemeFile, stripJsonc } from "./vscode-theme-import.ts";
 
 export const THEME_FILE_FORMAT = "piforge-theme@1";
 export const CUSTOM_THEMES_STORAGE_KEY = "pi-theme-custom";
 
-/** 保留 id：明暗偏好词、内建主题包、以及 t3code 的历史别名（导出的文件可能带过来）。 */
+/** 保留 id：明暗偏好词、内建主题包、以及旧版主题 id 的别名（老文件可能带过来）。 */
 export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "default",
   "system",
   "light",
   "dark",
   ...Object.keys(THEME_STYLES),
-  "t3-code",
-  "t3-chat-dark",
-  "t3-grove",
-  "t3-ocean",
-  "t3-ember",
-  "t3-iris",
+  ...Object.keys(LEGACY_THEME_STYLE_ALIASES),
 ]);
 
 /**
- * 允许覆盖的变量 = 主题包会给的那 61 个 + 我们自己的派生令牌（不是 t3 角色）。
+ * 允许覆盖的变量 = 主题包会给的那 61 个 + 我们自己的派生令牌。
  * 少放一个就会在"读回 localStorage 时再校验"那步被静默丢掉，所以这里和 :root 对齐。
  */
 const EXTRA_THEME_VARS = [
@@ -43,7 +38,7 @@ const EXTRA_THEME_VARS = [
 ] as const;
 
 const THEME_VAR_NAMES: ReadonlySet<string> = new Set([
-  ...Object.keys(THEME_STYLES["t3-chat"].light),
+  ...Object.keys(THEME_STYLES.pink.light),
   ...EXTRA_THEME_VARS,
 ]);
 

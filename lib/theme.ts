@@ -9,7 +9,7 @@
  * 之后由 `components/ThemeBoot.tsx` 挂载时再校正并监听系统主题变化。
  */
 import { getElectronApi } from "./electron-api.ts";
-import { THEME_STYLES, type ThemeStyleId } from "./theme-palettes.ts";
+import { THEME_STYLES, resolveThemeStyleId, type ThemeStyleId } from "./theme-palettes.ts";
 import { findCustomTheme } from "./custom-themes.ts";
 import {
   applyAppearancePrefs,
@@ -22,7 +22,7 @@ export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "pi-theme";
-/** 主题包（t3code 的配色集）与明暗偏好分开存：同一套主题包要能跑浅色和深色。 */
+/** 主题包与明暗偏好分开存：同一套主题包要能跑浅色和深色。 */
 export const THEME_STYLE_STORAGE_KEY = "pi-theme-style";
 
 export const THEME_OPTIONS: ReadonlyArray<{
@@ -60,9 +60,11 @@ export function readStoredThemeStyle(): ThemeStyleId | string {
   try {
     const raw = window.localStorage.getItem(THEME_STYLE_STORAGE_KEY);
     if (!raw) return "default";
-    if (raw in THEME_STYLES) return raw as ThemeStyleId;
+    // 旧版 id（老名字）先折成现在的 id，不让升级后掉回默认主题。
+    const id = resolveThemeStyleId(raw);
+    if (id in THEME_STYLES) return id as ThemeStyleId;
     // 自定义主题存在 localStorage 里，被删掉后残留的 id 要退回默认，别留个空 data-style。
-    return findCustomTheme(raw) ? raw : "default";
+    return findCustomTheme(id) ? id : "default";
   } catch {
     return "default";
   }
@@ -70,7 +72,7 @@ export function readStoredThemeStyle(): ThemeStyleId | string {
 
 export function saveThemeStyle(id: ThemeStyleId): void {
   try {
-    window.localStorage.setItem(THEME_STYLE_STORAGE_KEY, id);
+    window.localStorage.setItem(THEME_STYLE_STORAGE_KEY, resolveThemeStyleId(id));
   } catch {
     // private mode / restricted storage
   }
@@ -83,8 +85,9 @@ export function saveThemeStyle(id: ThemeStyleId): void {
 /** 上一次由自定义主题写进 :root 的变量名，换主题时要逐条清掉（内联优先级最高）。 */
 let appliedCustomVars: string[] = [];
 
-export function applyThemeStyle(id: ThemeStyleId | string): void {
+export function applyThemeStyle(rawId: ThemeStyleId | string): void {
   if (typeof document === "undefined") return;
+  const id = resolveThemeStyleId(rawId) as ThemeStyleId;
   const root = document.documentElement;
   // 对比度那层内联 color-mix 得先撤掉，否则它会把上一套主题的颜色当基准读回来。
   resetContrastOverrides();
