@@ -2820,6 +2820,41 @@ textarea.settings-input {
   color: var(--text);
   font-weight: 600;
 }
+.settings-center-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 页头小字操作：不要描边胶囊和图标，贴着关闭按钮，像原生应用的一条文字命令。 */
+.settings-reset-link {
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.settings-reset-link:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-reset-link.is-armed {
+  color: var(--danger);
+}
+.settings-reset-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.settings-reset-link:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
 .settings-center-body {
   position: relative;
   flex: 1;

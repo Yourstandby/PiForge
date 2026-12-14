@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Undo2, X } from "lucide-react";
+import { X } from "lucide-react";
 import { applyUiScale, UI_SCALE_STORAGE_KEY } from "@/lib/ui-scale";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
@@ -354,29 +354,30 @@ export function SettingsCenter({
               <span aria-hidden="true"> / </span>
               <b>{currentLabel}</b>
             </div>
-            <button
-              type="button"
-              onClick={() => void restoreDefaults()}
-              disabled={resetting}
-              title={t("settings.resetAll.hint")}
-              className={`settings-button settings-button--ghost${resetArmed ? " is-armed" : ""}`}
-            >
-              <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
-              {resetArmed
-                ? t("settings.resetAll.confirm")
-                : resetDone
-                  ? t("settings.resetAll.done")
-                  : t("settings.resetAll.label")}
-            </button>
-            <button
-              type="button"
-              onClick={close}
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              className="settings-shell-close"
-            >
-              <X size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <div className="settings-center-actions">
+              <button
+                type="button"
+                onClick={() => void restoreDefaults()}
+                disabled={resetting}
+                title={t("settings.resetAll.hint")}
+                className={`settings-reset-link${resetArmed ? " is-armed" : ""}`}
+              >
+                {resetArmed
+                  ? t("settings.resetAll.confirm")
+                  : resetDone
+                    ? t("settings.resetAll.done")
+                    : t("settings.resetAll.label")}
+              </button>
+              <button
+                type="button"
+                onClick={close}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+                className="settings-shell-close"
+              >
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
           </header>
           <div className="settings-center-body" ref={bodyRef} key={panelKey}>
             {panel}
