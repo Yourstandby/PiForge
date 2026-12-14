@@ -25,6 +25,26 @@ let items: ExtensionNotification[] = EMPTY;
 let seq = 0;
 const listeners = new Set<() => void>();
 
+/**
+ * Composer 里已经用 chip 明示过的技能名（小写）。
+ * 扩展在技能加载后还会发一条 "Ponytail loaded: full" —— 与 chip 重复，不该再弹。
+ */
+let announcedSkills: string[] = [];
+
+function announcesSkill(message: string): boolean {
+  const match = /^(\S+)\s+loaded\b/iu.exec(message);
+  return match !== null && announcedSkills.includes(match[1].toLowerCase());
+}
+
+/** 输入框上方的技能 chip 就是这条通知的正文；有 chip 就别再来一条右下角提示。 */
+export function setAnnouncedSkills(names: Iterable<string>): void {
+  announcedSkills = [...names].map((name) => name.trim().toLowerCase()).filter(Boolean);
+  const kept = items.filter((item) => !announcesSkill(item.message));
+  if (kept.length === items.length) return;
+  items = kept;
+  emit();
+}
+
 function emit(): void {
   for (const listener of listeners) listener();
 }
@@ -33,6 +53,7 @@ function emit(): void {
 export function pushExtensionNotification(message: string, notifyType: NotifyKind = "info"): void {
   const text = message.trim();
   if (!text) return;
+  if (announcesSkill(text)) return;
   const at = Date.now();
   seq += 1;
   const next = items.filter((item) => item.message !== text);

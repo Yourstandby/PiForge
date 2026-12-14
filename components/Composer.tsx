@@ -21,6 +21,7 @@ import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/pro
 import { writeAttachmentFile } from "@/lib/attachments/write";
 import { FILE_DRAG_MIME } from "@/lib/file-drag";
 import { getElectronApi } from "@/lib/electron-api";
+import { setAnnouncedSkills } from "@/lib/extension-notifications";
 import { getRelativeFilePath } from "@/lib/file-paths";
 import {
   pushPromptHistory,
@@ -359,7 +360,10 @@ export function Composer({
     const controller = new AbortController();
     fetch(`/api/sessions/${sessionId}/skills`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { loaded?: string[] }) => setSessionSkills(data.loaded ?? []))
+      .then((data: { loaded?: string[] }) => {
+        setSessionSkills(data.loaded ?? []);
+        setAnnouncedSkills(data.loaded ?? []);
+      })
       .catch(() => {
         /* 技能高亮掉了不影响发送 */
       });
