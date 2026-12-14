@@ -11,6 +11,7 @@
  * `id` 不许占用保留字：切主题只写 `<html data-style>`，撞名会顶掉内建主题。
  */
 import { THEME_STYLES } from "./theme-palettes.ts";
+import { convertVscodeTheme, isVscodeThemeFile, stripJsonc } from "./vscode-theme-import.ts";
 
 export const THEME_FILE_FORMAT = "piforge-theme@1";
 export const CUSTOM_THEMES_STORAGE_KEY = "pi-theme-custom";
@@ -30,10 +31,21 @@ export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "t3-iris",
 ]);
 
-/** 允许覆盖的变量：就是主题包会给的那一套。 */
-const THEME_VAR_NAMES: ReadonlySet<string> = new Set(
-  Object.keys(THEME_STYLES["t3-chat"].light)
-);
+/**
+ * 允许覆盖的变量 = 主题包会给的那 61 个 + 我们自己的派生令牌（不是 t3 角色）。
+ * 少放一个就会在"读回 localStorage 时再校验"那步被静默丢掉，所以这里和 :root 对齐。
+ */
+const EXTRA_THEME_VARS = [
+  "--text-strong",
+  "--success",
+  "--success-bg",
+  "--sidebar-row-hover",
+] as const;
+
+const THEME_VAR_NAMES: ReadonlySet<string> = new Set([
+  ...Object.keys(THEME_STYLES["t3-chat"].light),
+  ...EXTRA_THEME_VARS,
+]);
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const COLOR_PATTERN =
@@ -93,6 +105,28 @@ export function parseThemeFile(text: string): ThemeFileResult {
     parsed = JSON.parse(text);
   } catch {
     return { ok: false, error: "json" };
+  }
+  return validateThemeFile(parsed);
+}
+
+/**
+ * 设置页「添加主题」的总入口：VS Code 颜色主题（有 `colors` 表）或 `piforge-theme@1` 都认。
+ * JSON 解析失败时再试一次去注释/尾逗号的 JSONC —— VS Code 主题文件基本都是 JSONC。
+ */
+export function parseThemeImport(text: string): ThemeFileResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    try {
+      parsed = JSON.parse(stripJsonc(text));
+    } catch {
+      return { ok: false, error: "json" };
+    }
+  }
+  if (isVscodeThemeFile(parsed)) {
+    const theme = convertVscodeTheme(parsed);
+    return theme ? { ok: true, theme } : { ok: false, error: "colors" };
   }
   return validateThemeFile(parsed);
 }

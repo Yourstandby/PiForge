@@ -13,7 +13,7 @@ import { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale } from "@/lib/ui-
 import { THEME_STYLES, THEME_STYLE_IDS, type ThemeStyleId } from "@/lib/theme-palettes";
 import { applyThemeStyle, readStoredThemeStyle, saveThemeStyle } from "@/lib/theme";
 import {
-  parseThemeFile,
+  parseThemeImport,
   readCustomThemes,
   saveCustomThemes,
   serializeThemeFile,
@@ -122,7 +122,7 @@ export function AppearanceSettingsSection() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    const result = parseThemeFile(await file.text());
+    const result = parseThemeImport(await file.text());
     if (!result.ok) {
       setImportError(true);
       return;
