@@ -1077,8 +1077,8 @@ textarea.settings-input {
   color: var(--text);
 }
 .settings-button--primary {
-  background: var(--accent);
-  color: #fff;
+  background: var(--text);
+  color: var(--bg-elevated);
   font-weight: 500;
 }
 .settings-button--primary:hover:not(:disabled) {
