@@ -362,18 +362,16 @@ export function SessionTabBar({
         </button>
       )}
 
-      {/* 右侧面板开着时不显示「新建标签」：它紧贴面板边缘，和面板自己的加号按钮抢位置 */}
-      {!rightPanelOpen && (
-        <button
-          type="button"
-          onClick={onNew}
-          title={t("tabs.new")}
-          aria-label={t("tabs.new")}
-          className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
-        >
-          <Plus size={14} strokeWidth={2} aria-hidden="true" />
-        </button>
-      )}
+      {/* 新建标签：右侧面板开着也保留（用户要求不要藏） */}
+      <button
+        type="button"
+        onClick={onNew}
+        title={t("tabs.new")}
+        aria-label={t("tabs.new")}
+        className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
+      >
+        <Plus size={14} strokeWidth={2} aria-hidden="true" />
+      </button>
     </div>
   );
 }
