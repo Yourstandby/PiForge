@@ -257,7 +257,10 @@ export function Workbench() {
   const [settingsModal, setSettingsModal] = useState<SettingsModal>(null);
   // 底栏徽章（SystemStatusMenu）只管展示，真正选版本在设置页：用事件请它开。
   useEffect(() => {
-    const open = () => setSettingsModal("general");
+    const open = (event: Event) => {
+      const tab = (event as CustomEvent<{ tab?: SettingsModal }>).detail?.tab;
+      setSettingsModal(tab ?? "general");
+    };
     window.addEventListener("piforge:open-settings", open);
     return () => window.removeEventListener("piforge:open-settings", open);
   }, []);

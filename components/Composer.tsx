@@ -1207,14 +1207,16 @@ export function Composer({
           <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
             <span className="shrink-0 text-[10px] text-ink-faint">技能</span>
             {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
-              <span
+              <button
                 key={name}
-                className="inline-flex items-center gap-1 rounded border border-[#E7E9EE] bg-white px-1.5 py-0.5 text-[10px] text-ink-muted"
-                title={`本会话已加载 ${name}`}
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
+                className="inline-flex items-center gap-1 rounded border border-[#E7E9EE] bg-white px-1.5 py-0.5 text-[10px] text-ink-muted transition-colors hover:bg-[#F5F7FA]"
+                title={`本会话已加载 ${name} · 点开技能页`}
               >
                 <span className="size-1.5 rounded-full bg-[#693acf]" aria-hidden="true" />
                 {name}
-              </span>
+              </button>
             ))}
             {sessionSkills.length > 3 && (
               <button
