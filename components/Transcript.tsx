@@ -60,7 +60,7 @@ type OpenFileHandler = (filePath: string, fileName: string, line?: number) => vo
  * accent + underline + `cursor-pointer`. Same glyphs must never look the same
  * in both states — that ambiguity is what the transcript got wrong.
  */
-const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[0.92em]";
+const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[1.05em]";
 const INLINE_CODE_STATIC = `${INLINE_CODE_BASE} cursor-text text-ink`;
 const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-[#E8EFFB] hover:decoration-accent`;
 

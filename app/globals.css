@@ -2454,3 +2454,150 @@ textarea.settings-input {
   background: var(--bg-panel);
 }
 
+
+/* ── 设置中心：左导航 + 右内容（学 t3code 设置窗） ─────────────
+   各设置页仍渲染自己那套 settings-shell，这里只把它的弹窗壳压平，
+   内容区由中心统一提供面包屑与滚动。 */
+.settings-center-backdrop {
+  padding: 28px;
+  background: var(--scrim);
+}
+.settings-center {
+  display: flex;
+  width: min(1080px, 94vw);
+  height: min(780px, 86vh);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--material-popover, var(--bg-elevated));
+  box-shadow: var(--shadow-popover);
+}
+.settings-center-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 208px;
+  flex-shrink: 0;
+  padding: 12px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--divider);
+}
+.settings-center-search {
+  width: 100%;
+  height: 30px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.settings-center-search:focus {
+  border-color: var(--accent);
+}
+.settings-center-nav-group {
+  padding: 10px 8px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  user-select: none;
+}
+.settings-center-nav > div:first-of-type .settings-center-nav-group {
+  padding-top: 2px;
+}
+.settings-center-nav-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+}
+.settings-center-nav-item:hover,
+.settings-center-nav-item[aria-current="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-center-nav-item:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: -1px;
+}
+.settings-center-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+.settings-center-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+.settings-center-crumb {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.settings-center-crumb b {
+  color: var(--text);
+  font-weight: 600;
+}
+.settings-center-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 只压平最外层那层壳（直接子节点）；面板里再弹出的二级弹窗保持原样。 */
+.settings-center-body > .ui-dialog-backdrop {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  display: flex !important;
+  width: 100% !important;
+  height: 100% !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+.settings-center-body > .ui-dialog-backdrop > * {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+/* 页面自己的标题/关闭与面包屑重复：隐藏；header 里其余操作（刷新等）保留。 */
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header {
+  justify-content: flex-end;
+  padding: 8px 14px 0;
+  border-bottom: none;
+}
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header .settings-shell-title,
+.settings-center-body > .ui-dialog-backdrop > * > .settings-shell-header .settings-shell-close {
+  display: none !important;
+}
+.settings-center-body
+  > .ui-dialog-backdrop
+  > *
+  > .settings-shell-header:not(:has(button:not(.settings-shell-close))) {
+  display: none !important;
+}
+
