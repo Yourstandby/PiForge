@@ -454,13 +454,17 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
       )}
 
       {branchPr && (
-        <a
+        <button
+          type="button"
           {...rowDrop("pr")}
-          href={branchPr.url}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => {
+            window.dispatchEvent(
+              new CustomEvent("piforge:browser-navigate", { detail: { url: branchPr.url } }),
+            );
+            window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: "browser" }));
+          }}
           title={`#${branchPr.number} · ${branchPr.title}`}
-          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
         >
           <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
           <span className="flex w-4 shrink-0 items-center justify-center" style={{ color: pullStateColor(branchPr.state) }}>
@@ -470,7 +474,7 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
           </span>
           <span className="min-w-0 flex-1 truncate">{branchPr.title}</span>
           <span className="shrink-0 font-mono text-[11px] text-[#6E7781]">#{branchPr.number}</span>
-        </a>
+        </button>
       )}
       {!branchPr && prHint && (
         <p {...rowDrop("pr")} className="repo-row flex items-center gap-2 px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
