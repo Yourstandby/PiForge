@@ -8,6 +8,12 @@ import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
 import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
+import { topActiveSkills } from "@/lib/active-skills";
+
+/** /api/skills 的返回里额外带的健康度（只用到这几项）。 */
+type SkillWithHealth = SlashSkill & {
+  health?: { state?: string; usage?: string; lastReadAt?: number };
+};
 import type { ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
@@ -275,7 +281,7 @@ export function Composer({
   const [queueDragArmed, setQueueDragArmed] = useState(false);
   const queueDragArmedRef = useRef(false);
   const [caret, setCaret] = useState(0);
-  const [slashSkills, setSlashSkills] = useState<SlashSkill[]>([]);
+  const [slashSkills, setSlashSkills] = useState<SkillWithHealth[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissedValue, setSlashDismissedValue] = useState<string | null>(null);
 
@@ -341,6 +347,8 @@ export function Composer({
     () => (slashQuery === null ? [] : buildSlashCommandItems(slashQuery, slashSkills)),
     [slashQuery, slashSkills],
   );
+
+  const activeSkills = useMemo(() => topActiveSkills(slashSkills), [slashSkills]);
   const slashMenuOpen =
     slashQuery !== null &&
     slashDismissedValue !== value &&
@@ -352,7 +360,7 @@ export function Composer({
     const controller = new AbortController();
     fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { skills?: Array<SlashSkill & { usage?: string }> }) => {
+      .then((data: { skills?: SkillWithHealth[] }) => {
         setSlashSkills(data.skills ?? []);
       })
       .catch(() => {
@@ -1175,6 +1183,23 @@ export function Composer({
                 )}
                 <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{suggestion.path}</span>
               </button>
+            ))}
+          </div>
+        )}
+        {/* 当前生效的技能：取最近被读过的几个（口径写在 title 里），铺满一行会影响输入。 */}
+        {activeSkills.length > 0 && (
+          <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
+            <span className="shrink-0 text-[10px] text-ink-faint">技能</span>
+            {activeSkills.map((skill) => (
+              <span
+                key={skill.name}
+                className="inline-flex items-center gap-1 rounded border border-[#E7E9EE] bg-white px-1.5 py-0.5 text-[10px] text-ink-muted"
+                title={`最近加载过 ${skill.name}${skill.health?.usage ? ` · 使用 ${skill.health.usage}` : ""}`}
+              >
+                <span className="size-1.5 rounded-full bg-[#693acf]" aria-hidden="true" />
+                {skill.name}
+                {skill.health?.usage && <span className="font-mono text-ink-faint">{skill.health.usage}</span>}
+              </span>
             ))}
           </div>
         )}

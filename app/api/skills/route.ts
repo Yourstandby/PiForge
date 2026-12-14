@@ -52,6 +52,8 @@ interface SkillHealthDto {
   dismissable: boolean;
   /** 用成/读，例如 3/7。 */
   usage: string;
+  /** 上次被读的时间戳；0 = 从没读过。前端按它排「当前生效」。 */
+  lastReadAt: number;
   /** 三条硬准入里能机械判定的部分。applicable=false 表示这条标准不该拿它来判。 */
   admission: { ok: boolean; errors: string[]; applicable: boolean };
 }
@@ -156,6 +158,7 @@ function buildSkillHealth(
     dismissed: dismissable && isDismissed(dismissals, skill.name, contentHashOf(body)),
     dismissable,
     usage: formatUsage(stat),
+    lastReadAt: stat.lastReadAt,
     admission: { ok: admission.ok, errors: admission.errors, applicable },
   };
 }
