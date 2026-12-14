@@ -1625,19 +1625,14 @@ function ThinkingSection({
     setCopiedIndex(index);
     window.setTimeout(() => setCopiedIndex((cur) => (cur === index ? null : cur)), 1200);
   };
-  // 思考中默认展开，结束后默认收起；用户手动点过就记住（跨重挂载恢复）
-  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? live);
-  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
+  // 默认收起（t3 同款）：思考段出现了也不替用户展开，只有他亲手点开过才展开，
+  // 且记在 sticky 里跨重挂载恢复。
+  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? false);
   const toggle = () => {
-    userToggledRef.current = true;
     const next = !open;
     writeStickyOpen(stateKey, next);
     setOpen(next);
   };
-  useEffect(() => {
-    if (userToggledRef.current) return;
-    setOpen(live);
-  }, [live]);
   // 边想边看：容器内自动跟底（不滚动整页）；用户往上翻过就不再抢滚。
   const bodyRef = useRef<HTMLDivElement>(null);
   const textLength = items.reduce((total, item) => total + item.text.length, 0);
@@ -1817,25 +1812,8 @@ function ToolCardStack({
   stateKey?: string;
   onUserInteract?: () => void;
 }) {
-  /**
-   * 并行调用时自动展开的是**最新**那个（数组末尾的未完成项），不是第一个：
-   * 并行派发下第一个往往早就跑完了，一直盯着它反而看不到正在跑的那个。
-   */
-  const lastPendingIndex = (list: typeof items): number => {
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      if (!list[index].block.result) return index;
-    }
-    return -1;
-  };
-  const [openIndex, setOpenIndex] = useState<number | null>(() => {
-    if (!running) return null;
-    const idx = lastPendingIndex(items);
-    return idx >= 0 ? idx : null;
-  });
-  const runningIndex = lastPendingIndex(items);
-  useEffect(() => {
-    if (running && runningIndex >= 0) setOpenIndex(runningIndex);
-  }, [running, runningIndex]);
+  /** 默认全部收起（t3 同款）：跑动中也不替用户展开，要看哪张自己点。 */
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   return (
     <>
