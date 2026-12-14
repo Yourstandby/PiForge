@@ -22,6 +22,7 @@ import {
   readPiCoreAssetMeta,
   isValidPiCoreVersion,
   parseTar,
+  piCoreAssetUrls,
   piCoreTarballUrls,
   readInstalledPiCoreVersion,
   resolvePiCoreTarget,
@@ -107,6 +108,36 @@ test("piCoreTarballUrls 指向 registry tarball（npmjs + npmmirror）", () => {
   assert.equal(urls.length, 2);
   assert.match(urls[0], /^https:\/\/registry\.npmjs\.org\/@earendil-works%2Fpi-coding-agent\/-\/pi-coding-agent-1\.4\.0\.tgz$/);
   assert.match(urls[1], /^https:\/\/registry\.npmmirror\.com\//);
+});
+
+test("piCoreAssetUrls 走 GitHub 直连 + 代理兜底，env 覆盖时只给一条", () => {
+  const urls = piCoreAssetUrls("1.10.0");
+  assert.equal(urls.length, 3);
+  assert.match(urls[0], /^https:\/\/github\.com\/Yourstandby\/PiForge\/releases\/download\/pi-core-v1\.10\.0\/pi-core-1\.10\.0\.tgz$/);
+  assert.match(urls[1], /^https:\/\/gh-proxy\.com\/https:\/\/github\.com\//);
+  assert.match(urls[2], /^https:\/\/ghfast\.top\/https:\/\/github\.com\//);
+  assert.deepEqual(piCoreAssetUrls("1.10.0", { PIFORGE_PI_CORE_URL_BASE: "https://cdn.example/core/" } as unknown as NodeJS.ProcessEnv), [
+    "https://cdn.example/core/pi-core-1.10.0.tgz",
+  ]);
+});
+
+test("installPiCoreAsset 首个地址失败时按顺序尝试镜像", async () => {
+  const { root, targets } = makeAssetTargets();
+  const tarball = makeCoreAsset("1.10.0", PI_CORE_HOST_API);
+  const tried: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    tried.push(String(url));
+    if (tried.length === 1) throw new TypeError("fetch failed");
+    return { ok: true, status: 200, arrayBuffer: async () => tarball };
+  }) as unknown as typeof fetch;
+  try {
+    const result = await installPiCoreAsset({ version: "1.10.0", targets, fetchImpl, env: { NODE_ENV: "test" } });
+    assert.equal(result.ok, true);
+    assert.equal(tried.length, 2);
+    assert.match(tried[1]!, /gh-proxy\.com/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("parseTar 认得 ustar 头与字节尺寸", () => {

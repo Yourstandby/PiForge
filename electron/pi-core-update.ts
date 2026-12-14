@@ -536,15 +536,14 @@ export function piCoreVersionsRoot(targets: PiCoreAssetTargets): string {
   return path.join(targets.userDataDir, "pi-core");
 }
 
-/** 下载地址：默认走 GitHub Release（tag `pi-core-v<core>`），可用 env 覆盖基址（自建/CDN）。 */
+/** 下载地址：默认 GitHub Release（tag `pi-core-v<core>`）+ 国内代理兜底，可用 env 覆盖基址（自建/CDN）。 */
 export function piCoreAssetUrls(version: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const base = (env.PIFORGE_PI_CORE_URL_BASE ?? "").trim();
   if (base) {
     return [`${base.replace(/\/+$/u, "")}/pi-core-${version}.tgz`];
   }
-  return [
-    `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`,
-  ];
+  const github = `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`;
+  return [github, `https://gh-proxy.com/${github}`, `https://ghfast.top/${github}`];
 }
 
 export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {
@@ -683,9 +682,9 @@ export async function installPiCoreAsset(options: InstallPiCoreAssetOptions): Pr
 
   try {
     if (options.force === true || !readPiCoreAssetMeta(versionDir)) {
-      const url = piCoreAssetUrls(version, options.env ?? process.env)[0]!;
+      const urls = piCoreAssetUrls(version, options.env ?? process.env);
       options.onLog?.(`下载核心 ${version} …`);
-      const gz = await downloadCoreAsset(url, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+      const gz = await downloadCoreAsset(urls, options.fetchImpl ?? fetch, options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
       options.onLog?.("校验并解包 …");
       mkdirSync(root, { recursive: true });
       const staging = path.join(root, `.staging-${process.pid}-${Date.now()}`);
@@ -721,15 +720,21 @@ export function readActivePiCoreVersion(targets: PiCoreAssetTargets): string | n
   return readPiCoreAssetMeta(piCoreDirOf(targets))?.core ?? null;
 }
 
-async function downloadCoreAsset(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
-    if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
-    return Buffer.from(await response.arrayBuffer());
-  } finally {
-    clearTimeout(timer);
+async function downloadCoreAsset(urls: string[], fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
+  let lastError: unknown;
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
+      if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
