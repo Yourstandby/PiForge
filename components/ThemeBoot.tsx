@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { applyTheme, readStoredTheme, watchSystemTheme } from "@/lib/theme";
+import { applyAppearancePrefs, readAppearancePrefs } from "@/lib/appearance-prefs";
 
 /**
  * 首屏已在 `app/layout.tsx` 的内联脚本里定过主题（防闪烁）；这里只做两件事：
@@ -12,6 +13,7 @@ export function ThemeBoot() {
   useEffect(() => {
     const preference = readStoredTheme();
     applyTheme(preference);
+    applyAppearancePrefs(readAppearancePrefs());
     return watchSystemTheme(preference, () => applyTheme("system"));
   }, []);
 

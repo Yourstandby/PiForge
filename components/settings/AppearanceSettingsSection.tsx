@@ -13,16 +13,35 @@ import { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale } from "@/lib/ui-
 import { THEME_STYLES, THEME_STYLE_IDS, type ThemeStyleId } from "@/lib/theme-palettes";
 import { applyThemeStyle, readStoredThemeStyle, saveThemeStyle } from "@/lib/theme";
 import {
+  THEME_FILE_FORMAT,
   parseThemeImport,
   readCustomThemes,
   saveCustomThemes,
   serializeThemeFile,
   upsertCustomTheme,
+  validateThemeFile,
   type CustomTheme,
 } from "@/lib/custom-themes";
 import {
+  CHAT_WIDTH_CHOICES,
+  CODE_FONT_SIZE_CHOICES,
+  CONTRAST_CHOICES,
+  INTERFACE_FONT_CHOICES,
+  MONO_FONT_CHOICES,
+  PANEL_ANIM_CHOICES,
+  SOLIDITY_CHOICES,
+  applyAppearancePrefs,
+  readAppearancePrefs,
+  saveAppearancePrefs,
+  type AppearancePrefs,
+  type ChatWidth,
+} from "@/lib/appearance-prefs";
+import {
+  SettingsButton,
+  SettingsRow,
   SettingsSectionTitle as SectionTitle,
   SettingsSegmented as Segmented,
+  SettingsToggle,
 } from "./SettingsPrimitives";
 
 /**
@@ -44,6 +63,28 @@ const LOCALE_OPTIONS: ReadonlyArray<{ labelKey: "language.system" | "language.ch
   { labelKey: "language.chineseSimplified", value: "zh-CN" },
   { labelKey: "language.english", value: "en" },
 ];
+
+/** 「创建主题」草稿：只放两个颜色（背景 + 强调），够用且不会做出难看的主题。 */
+interface ThemeDraft {
+  label: string;
+  lightBg: string;
+  lightAccent: string;
+  darkBg: string;
+  darkAccent: string;
+}
+
+const DRAFT_COLOR_FIELDS = [
+  { key: "lightBg", labelKey: "settings.appearance.lightBg" },
+  { key: "lightAccent", labelKey: "settings.appearance.lightAccent" },
+  { key: "darkBg", labelKey: "settings.appearance.darkBg" },
+  { key: "darkAccent", labelKey: "settings.appearance.darkAccent" },
+] as const satisfies ReadonlyArray<{ key: keyof ThemeDraft; labelKey: "settings.appearance.lightBg" | "settings.appearance.lightAccent" | "settings.appearance.darkBg" | "settings.appearance.darkAccent" }>;
+
+const CHAT_WIDTH_LABEL_KEYS: Record<ChatWidth, "settings.appearance.chatWidthComfortable" | "settings.appearance.chatWidthWide" | "settings.appearance.chatWidthFull"> = {
+  comfortable: "settings.appearance.chatWidthComfortable",
+  wide: "settings.appearance.chatWidthWide",
+  full: "settings.appearance.chatWidthFull",
+};
 
 function ModeCard({
   mode,
@@ -82,6 +123,8 @@ export function AppearanceSettingsSection() {
   const [style, setStyle] = useState<string>(() => readStoredThemeStyle());
   const [customThemes, setCustomThemes] = useState<CustomTheme[]>(() => readCustomThemes());
   const [importError, setImportError] = useState(false);
+  const [prefs, setPrefs] = useState<AppearancePrefs>(() => readAppearancePrefs());
+  const [draft, setDraft] = useState<ThemeDraft | null>(null);
 
   const changeStyle = (value: string) => {
     setStyle(value);
@@ -167,6 +210,52 @@ export function AppearanceSettingsSection() {
     }
   };
 
+  const updatePrefs = (patch: Partial<AppearancePrefs>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    saveAppearancePrefs(next);
+    applyAppearancePrefs(next);
+  };
+
+  /** 以某个主题为底开一份草稿（「创建主题」与卡片上的「复制」共用）。 */
+  const openDraft = (baseId: string) => {
+    const palette =
+      baseId === "default"
+        ? null
+        : (THEME_STYLES[baseId as keyof typeof THEME_STYLES] ??
+          customThemes.find((theme) => theme.id === baseId) ??
+          null);
+    setDraft({
+      label: "",
+      lightBg: palette?.light["--bg"] ?? "#fcfcfa",
+      lightAccent: palette?.light["--accent"] ?? "#3b82f6",
+      darkBg: palette?.dark["--bg"] ?? "#14171c",
+      darkAccent: palette?.dark["--accent"] ?? "#3b82f6",
+    });
+  };
+
+  const saveDraft = () => {
+    if (!draft) return;
+    const id = `custom-${Date.now().toString(36)}`;
+    const result = validateThemeFile({
+      format: THEME_FILE_FORMAT,
+      id,
+      label: draft.label.trim() || t("settings.appearance.createTheme"),
+      light: { "--bg": draft.lightBg, "--accent": draft.lightAccent },
+      dark: { "--bg": draft.darkBg, "--accent": draft.darkAccent },
+    });
+    if (!result.ok) {
+      setImportError(true);
+      return;
+    }
+    const next = upsertCustomTheme(customThemes, result.theme);
+    setCustomThemes(next);
+    saveCustomThemes(next);
+    setImportError(false);
+    setDraft(null);
+    changeStyle(result.theme.id);
+  };
+
   return (
     <>
       <section className="flex flex-col gap-2">
@@ -193,6 +282,9 @@ export function AppearanceSettingsSection() {
                 {t("settings.appearance.themeImportFailed")}
               </span>
             )}
+            <SettingsButton onClick={() => openDraft(style)}>
+              {t("settings.appearance.createTheme")}
+            </SettingsButton>
             <label className="settings-button settings-button--ghost cursor-pointer">
               {t("settings.appearance.addTheme")}
               <input
@@ -224,21 +316,56 @@ export function AppearanceSettingsSection() {
                     </span>
                     <span className="settings-mode-label">{themeLabel(id)}</span>
                   </button>
-                  {custom && (
-                    <div className="settings-theme-actions">
-                      <button type="button" onClick={() => exportTheme(custom)}>
-                        {t("settings.appearance.exportTheme")}
-                      </button>
-                      <button type="button" onClick={() => removeTheme(custom)}>
-                        {t("settings.appearance.deleteTheme")}
-                      </button>
-                    </div>
-                  )}
+                  <div className="settings-theme-actions">
+                    <button type="button" onClick={() => openDraft(id)}>
+                      {t("settings.appearance.duplicateTheme")}
+                    </button>
+                    {custom && (
+                      <>
+                        <button type="button" onClick={() => exportTheme(custom)}>
+                          {t("settings.appearance.exportTheme")}
+                        </button>
+                        <button type="button" onClick={() => removeTheme(custom)}>
+                          {t("settings.appearance.deleteTheme")}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             }
           )}
         </div>
+        {draft && (
+          <div className="settings-group">
+            <SettingsRow label={t("settings.appearance.themeName")}>
+              <input
+                className="settings-input"
+                value={draft.label}
+                maxLength={48}
+                onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+              />
+            </SettingsRow>
+            {DRAFT_COLOR_FIELDS.map((field) => (
+              <SettingsRow key={field.key} label={t(field.labelKey)}>
+                <input
+                  type="color"
+                  aria-label={t(field.labelKey)}
+                  value={draft[field.key]}
+                  onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}
+                />
+              </SettingsRow>
+            ))}
+            <SettingsRow label="">
+              <SettingsButton variant="primary" onClick={saveDraft}>
+                {t("settings.appearance.saveTheme")}
+              </SettingsButton>
+              <SettingsButton onClick={() => setDraft(null)}>
+                {t("settings.appearance.cancel")}
+              </SettingsButton>
+            </SettingsRow>
+          </div>
+        )}
       </section>
 
       <section className="flex flex-col gap-2">
@@ -275,6 +402,102 @@ export function AppearanceSettingsSection() {
               />
             </div>
           </div>
+          <SettingsRow
+            label={t("settings.appearance.contrast")}
+            hint={t("settings.appearance.contrastHint")}
+          >
+            <Segmented
+              value={String(prefs.contrast)}
+              options={CONTRAST_CHOICES.map((value) => ({ label: `${value}%`, value: String(value) }))}
+              onChange={(value) => updatePrefs({ contrast: Number(value) })}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={t("settings.appearance.solidity")}
+            hint={t("settings.appearance.solidityHint")}
+          >
+            <Segmented
+              value={String(prefs.surfaceSolidity)}
+              options={SOLIDITY_CHOICES.map((value) => ({ label: `${value}%`, value: String(value) }))}
+              onChange={(value) => updatePrefs({ surfaceSolidity: Number(value) })}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={t("settings.appearance.panelAnim")}
+            hint={t("settings.appearance.panelAnimHint")}
+          >
+            <Segmented
+              value={String(prefs.panelAnimMs)}
+              options={PANEL_ANIM_CHOICES.map((value) => ({
+                label: value === 0 ? "0" : `${value}ms`,
+                value: String(value),
+              }))}
+              onChange={(value) => updatePrefs({ panelAnimMs: Number(value) })}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={t("settings.appearance.chatWidth")}
+            hint={t("settings.appearance.chatWidthHint")}
+          >
+            <Segmented
+              value={prefs.chatWidth}
+              options={CHAT_WIDTH_CHOICES.map((value) => ({
+                label: t(CHAT_WIDTH_LABEL_KEYS[value]),
+                value,
+              }))}
+              onChange={(value) => updatePrefs({ chatWidth: value })}
+            />
+          </SettingsRow>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <SectionTitle>{t("settings.appearance.typography")}</SectionTitle>
+        <div className="settings-group">
+          <SettingsRow label={t("settings.typography.interfaceFont")}>
+            <Segmented
+              value={prefs.interfaceFont}
+              options={INTERFACE_FONT_CHOICES.map((value) => ({
+                label: value || t("settings.typography.systemDefault"),
+                value,
+              }))}
+              onChange={(value) => updatePrefs({ interfaceFont: value })}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("settings.typography.monoFont")}>
+            <Segmented
+              value={prefs.monoFont}
+              options={MONO_FONT_CHOICES.map((value) => ({
+                label: value || t("settings.typography.systemDefault"),
+                value,
+              }))}
+              onChange={(value) => updatePrefs({ monoFont: value })}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("settings.typography.codeFontSize")}>
+            <Segmented
+              value={String(prefs.codeFontSize)}
+              options={CODE_FONT_SIZE_CHOICES.map((value) => ({
+                label: `${value}px`,
+                value: String(value),
+              }))}
+              onChange={(value) => updatePrefs({ codeFontSize: Number(value) })}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("settings.typography.smoothing")}>
+            <SettingsToggle
+              checked={prefs.fontSmoothing}
+              label={t("settings.typography.smoothing")}
+              onChange={(value) => updatePrefs({ fontSmoothing: value })}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("settings.typography.wrapCode")}>
+            <SettingsToggle
+              checked={prefs.wrapCode}
+              label={t("settings.typography.wrapCode")}
+              onChange={(value) => updatePrefs({ wrapCode: value })}
+            />
+          </SettingsRow>
         </div>
       </section>
     </>

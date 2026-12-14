@@ -3794,3 +3794,43 @@ textarea.settings-input {
 }
 
 /* <<< 主题包样式 */
+
+/* ── 外观偏好（lib/appearance-prefs.ts）的消费点 ──────────────────────────────
+   默认值就是「没在意外观页里配过」时的现状，所以不配 = 与之前逐像素一致。 */
+:root {
+  /* 对比度往哪边推：浅色推黑，深色推白（深色块里覆盖成 #fff）。 */
+  --app-contrast-target: #000;
+}
+:root[data-theme="dark"] {
+  --app-contrast-target: #fff;
+}
+
+.chat-column {
+  max-width: var(--app-chat-width, 48rem);
+}
+
+.markdown-file-preview pre {
+  font-size: var(--app-code-font-size, 13px);
+}
+:root[data-code-wrap="on"] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@layer components {
+  /* 玻璃：默认 100% 不透明、0 额外模糊 → 和原来的纯色一致；调低才会透出下面的内容。 */
+  .material-popover,
+  .ui-dialog-surface {
+    background: color-mix(in srgb, var(--material-popover) var(--app-surface-alpha, 100%), transparent);
+    backdrop-filter: blur(var(--app-surface-blur, 0px));
+    -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+  }
+  .ui-dialog-backdrop {
+    backdrop-filter: blur(calc(6px + var(--app-surface-blur, 0px)));
+    -webkit-backdrop-filter: blur(calc(6px + var(--app-surface-blur, 0px)));
+  }
+  .t-modal,
+  .t-dropdown {
+    animation-duration: var(--app-panel-anim, 160ms);
+  }
+}

@@ -11,6 +11,11 @@
 import { getElectronApi } from "./electron-api.ts";
 import { THEME_STYLES, type ThemeStyleId } from "./theme-palettes.ts";
 import { findCustomTheme } from "./custom-themes.ts";
+import {
+  applyAppearancePrefs,
+  readAppearancePrefs,
+  resetContrastOverrides,
+} from "./appearance-prefs.ts";
 import type { TranslationKey } from "./i18n/index.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
@@ -81,21 +86,24 @@ let appliedCustomVars: string[] = [];
 export function applyThemeStyle(id: ThemeStyleId | string): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
+  // 对比度那层内联 color-mix 得先撤掉，否则它会把上一套主题的颜色当基准读回来。
+  resetContrastOverrides();
   for (const name of appliedCustomVars) root.style.removeProperty(name);
   appliedCustomVars = [];
   if (id === "default") {
     delete root.dataset.style;
+    applyAppearancePrefs(readAppearancePrefs());
     return;
   }
   root.dataset.style = id;
   // 内建主题包的颜色在 globals.css 生成段里；自定义主题没有那段 CSS，只能写内联变量。
   const custom = id in THEME_STYLES ? null : findCustomTheme(id);
-  if (!custom) return;
-  const vars = root.dataset.theme === "dark" ? custom.dark : custom.light;
-  for (const [name, value] of Object.entries(vars)) {
+  const vars = custom ? (root.dataset.theme === "dark" ? custom.dark : custom.light) : null;
+  for (const [name, value] of Object.entries(vars ?? {})) {
     root.style.setProperty(name, value);
     appliedCustomVars.push(name);
   }
+  applyAppearancePrefs(readAppearancePrefs());
 }
 
 export function applyTheme(preference: ThemePreference): ResolvedTheme {
