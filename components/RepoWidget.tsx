@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { GitHubIcon } from "./GitHubIcon";
 import { useI18n } from "./I18nProvider";
 import { Panel, PanelDetail, PanelHeader, PanelRow } from "./Panel";
+import { getElectronApi } from "@/lib/electron-api";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
 import { projectNameFromCwd } from "@/lib/project-name";
 import { pullStateColor, type PullRow } from "@/lib/github/pulls";
@@ -23,6 +24,7 @@ const COLLAPSE_KEY = "pi:repo-widget:collapsed";
 /** 卡片行的可拖动顺序（localStorage 持久化）：未知 id 丢弃，缺的补到末尾。 */
 type RowId =
   | "branch"
+  | "editor"
   | "pr"
   | "push"
   | "changes"
@@ -34,6 +36,7 @@ type RowId =
   | "github";
 const DEFAULT_ROW_ORDER: RowId[] = [
   "branch",
+  "editor",
   "pr",
   "push",
   "changes",
@@ -137,6 +140,8 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
   const [openChanges, setOpenChanges] = useState(false);
   const [openRepos, setOpenRepos] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
+  /** 本机装了的外部编辑器；空数组 = 不渲染这一行（浏览器 dev / 没装 VS Code）。 */
+  const [editors, setEditors] = useState<Array<{ id: string; label: string; command: string }>>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; prUrl?: string; reason?: string } | null>(null);
@@ -144,6 +149,20 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
     if (typeof window === "undefined") return true;
     return window.localStorage.getItem(COLLAPSE_KEY) !== "open";
   });
+
+  useEffect(() => {
+    let alive = true;
+    const pending = getElectronApi()?.detectEditors?.();
+    if (!pending) return;
+    void pending
+      .then((list) => {
+        if (alive && Array.isArray(list)) setEditors(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -408,6 +427,31 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
           </div>
         )}
       </div>
+
+      {editors.length > 0 && (
+        <div {...rowDrop("editor")} className="repo-row">
+          <span className="repo-handle" {...rowDragHandle("editor")} title="拖动排序">⋮</span>
+          <PanelRow
+            icon={
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M10.4 1.6 4.2 7.2 1.7 5.3.8 5.8v4.4l.9.5 2.5-1.9 6.2 5.6 3.8-1.9V3.5zM10.4 4.8v6.4L6.6 8z"
+                  fill="currentColor"
+                />
+              </svg>
+            }
+            onClick={() => {
+              if (!cwd) return;
+              // 失败（权限 / 编辑器刚被卸）静默：探测通过才渲染这一行，剩下的概率不值得弹窗。
+              void getElectronApi()?.openInEditor?.(editors[0]!.id, cwd)?.catch?.(() => {});
+            }}
+          >
+            {editors[0]!.id === "vscode"
+              ? t("repo.openInVscode")
+              : `${t("repo.openInEditor")} ${editors[0]!.label}`}
+          </PanelRow>
+        </div>
+      )}
 
       {branchPr && (
         <a

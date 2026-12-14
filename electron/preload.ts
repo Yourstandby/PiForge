@@ -41,6 +41,11 @@ function syncWindowHidden() {
 
 contextBridge.exposeInMainWorld("electronAPI", {
   selectDirectory: () => ipcRenderer.invoke("select-directory"),
+  /** 已安装的外部编辑器（VS Code / Insiders / Cursor）；没装就是空数组，UI 据此隐藏入口。 */
+  detectEditors: () => ipcRenderer.invoke("editors:detect"),
+  /** 用指定编辑器打开目录；失败返回 { ok: false, error }，不抛。 */
+  openInEditor: (editorId: string, target: string) =>
+    ipcRenderer.invoke("editors:open", editorId, target),
   /** 文件树右键菜单「在资源管理器中显示」；浏览器 dev 版没有这个 bridge。 */
   revealPath: (target: string) => ipcRenderer.invoke("files:reveal", target),
   /** Resolve a drag-dropped File to its absolute filesystem path (Electron only). */

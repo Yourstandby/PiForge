@@ -78,6 +78,10 @@ export interface ElectronApi {
   selectDirectory: () => Promise<string | null>;
   /** Opens `/?cwd=…` in a new window against the shared local server. */
   openWindow?: (path: string) => Promise<{ ok: boolean } | undefined>;
+  /** 本机已安装的外部编辑器（探测结果；没装返回空数组）。 */
+  detectEditors?: () => Promise<Array<{ id: string; label: string; command: string }>>;
+  /** 用外部编辑器打开目录；失败返回 { ok: false, error }。 */
+  openInEditor?: (editorId: string, target: string) => Promise<{ ok: boolean; error?: string }>;
   /** Resolves a drag-dropped File to its absolute filesystem path. */
   getPathForFile?: (file: File) => string;
   /** PNG screenshot of a `<webview>` guest (legacy; browser is Main-owned now). */
