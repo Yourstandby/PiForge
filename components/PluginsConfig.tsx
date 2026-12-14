@@ -95,14 +95,36 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
         )}
           {loading && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("settings.provider.loading")}</div>}
           {!loading && plugins.length === 0 && (
-            <div style={{ padding: 22, textAlign: "center", border: "1px dashed var(--border)", borderRadius: 10, color: "var(--text-muted)", fontSize: 12, lineHeight: 1.8 }}>
-              {t("settings.plugins.empty1")}
-              <code>plugin.json</code>
-              {t("settings.plugins.empty2")}
-              <code>index.js</code>
-              {t("settings.plugins.empty3")}
-              <code>activate(api)</code>
-              {t("settings.plugins.empty4")}
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 10,
+                minHeight: 180,
+                padding: "28px 22px",
+                textAlign: "center",
+                border: "1px dashed var(--border)",
+                borderRadius: 10,
+                color: "var(--text-muted)",
+                fontSize: 12,
+                lineHeight: 1.8,
+              }}
+            >
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.5 }}>
+                <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="3.2" />
+                <path d="M12 8.2v7.6M8.2 12h7.6" />
+              </svg>
+              <p style={{ margin: 0, maxWidth: 420 }}>
+                {t("settings.plugins.empty1")}
+                <code>plugin.json</code>
+                {t("settings.plugins.empty2")}
+                <code>index.js</code>
+                {t("settings.plugins.empty3")}
+                <code>activate(api)</code>
+                {t("settings.plugins.empty4")}
+              </p>
             </div>
           )}
 
