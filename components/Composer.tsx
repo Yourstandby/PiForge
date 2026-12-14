@@ -365,6 +365,17 @@ export function Composer({
     setSlashIndex((index) => (index >= slashItems.length ? 0 : index));
   }, [slashItems.length]);
 
+  /**
+   * 手打的行首 `/技能名`（后面跟空白）也挂成 chip。
+   * 只在名字确实是已知技能时才吞：`/clear`、`/new` 这类命令必须留在正文里。
+   */
+  const absorbSkillToken = (text: string): string =>
+    text.replace(/(^|\n)\/([A-Za-z0-9:_-]+)(\s)/gu, (whole, head: string, name: string) => {
+      if (!slashSkills.some((skill) => skill.name === name)) return whole;
+      setAttachedSkills((prev) => (prev.some((skill) => skill.name === name) ? prev : [...prev, { name }]));
+      return head;
+    });
+
   const applySlashItem = useCallback(
     (item: SlashCommandItem) => {
       /**
@@ -1198,7 +1209,7 @@ export function Composer({
                 return merged;
               });
             }
-            onValueChange(absorbed.text);
+            onValueChange(absorbSkillToken(absorbed.text));
             setSlashDismissedValue(null);
             // Typing leaves history browsing; the edited text becomes the draft.
             setHistoryIndex(null);
