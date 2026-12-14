@@ -121,10 +121,6 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
           {loading && <div className="settings-row-hint">{t("settings.provider.loading")}</div>}
           {!loading && plugins.length === 0 && (
             <div className="settings-empty">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="3.2" />
-                <path d="M12 8.2v7.6M8.2 12h7.6" />
-              </svg>
               <p style={{ margin: 0, maxWidth: 420 }}>
                 {t("settings.plugins.empty1")}
                 <code>plugin.json</code>

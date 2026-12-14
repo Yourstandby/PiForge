@@ -200,7 +200,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
     >
       <div className="settings-shell-header">
         <h3 id="dev-env-title" className="settings-shell-title">
-          <Terminal size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
+          <Terminal size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("settings.dev.title")}
         </h3>
         <button
@@ -226,7 +226,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
             role="tab"
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] transition-colors ${
               tab === item.id
-                ? "bg-[var(--bg-selected)] font-medium text-accent"
+                ? "bg-[var(--bg-selected)] font-medium text-ink"
                 : "text-ink-muted hover:bg-[#F2F3F6] hover:text-ink"
             }`}
           >
@@ -291,7 +291,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
                         <span className="text-[12.5px] font-medium text-ink">{tool.name}</span>
                         <span className="font-mono text-[10px] text-ink-faint">{tool.command}</span>
                         {tool.required && (
-                          <span className="rounded border border-[#D9E5FB] bg-[#F5F9FF] px-1 py-0.5 text-[9.5px] text-accent-strong">
+                          <span className="rounded border border-divider bg-bg-panel px-1 py-0.5 text-[10px] text-ink-muted">
                             {t("settings.dev.required")}
                           </span>
                         )}

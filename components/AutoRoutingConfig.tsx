@@ -181,7 +181,7 @@ export function AutoRoutingConfig({
     >
       <div className="settings-shell-header">
         <h3 id="auto-routing-title" className="settings-shell-title">
-          <Sparkles size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
+          <Sparkles size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("settings.auto.title")}
         </h3>
         <button

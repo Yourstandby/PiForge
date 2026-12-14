@@ -256,7 +256,7 @@ export function ExtensionsConfigModal({
               onClick={() => setActiveTab(t.id)}
               className={`px-3 py-2 text-[12px] font-medium border-b-2 transition-[background-color,border-color,color] duration-150 cursor-pointer flex items-center gap-1.5 ${
                 activeTab === t.id
-                  ? "border-accent text-accent bg-bg"
+                  ? "border-ink text-text"
                   : "border-transparent text-text-muted hover:text-text hover:bg-bg-hover"
               }`}
             >
@@ -265,7 +265,7 @@ export function ExtensionsConfigModal({
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] ${
                     activeTab === t.id
-                      ? "bg-accent/20 text-accent"
+                      ? "bg-bg-hover text-text"
                       : "bg-bg-elevated text-text-dim"
                   }`}
                 >

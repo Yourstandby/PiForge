@@ -2323,7 +2323,7 @@ html[data-window-hidden="true"] *::after {
 /* ── 设置结构层（学 t3code 设置页：分组卡 + 行，组内发丝分隔） ──────
    和上面那套 settings-* 是同一体系：只改类名不增类名，所有设置页自动受益。 */
 .settings-shell {
-  border-radius: 16px;
+  border-radius: 12px;
 }
 .settings-shell-header {
   padding: 12px 16px;
@@ -2334,7 +2334,7 @@ html[data-window-hidden="true"] *::after {
 .settings-shell-close {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 .settings-shell-body {
   gap: 24px;
@@ -2364,10 +2364,9 @@ html[data-window-hidden="true"] *::after {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-panel);
-  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  background: transparent;
 }
 .settings-group > * + * {
   border-top: 1px solid var(--divider);
@@ -2376,10 +2375,6 @@ html[data-window-hidden="true"] *::after {
   align-items: center;
   gap: 32px;
   padding: 12px 16px;
-}
-.settings-group > .settings-row:hover,
-.settings-group > .settings-row:focus-within {
-  background: var(--bg-hover);
 }
 .settings-group > .settings-row > :last-child {
   display: flex;
@@ -2393,7 +2388,7 @@ html[data-window-hidden="true"] *::after {
 .settings-input {
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 13px;
 }
 textarea.settings-input {
@@ -2402,7 +2397,7 @@ textarea.settings-input {
 }
 .settings-segment {
   height: 28px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 13px;
 }
 .settings-segment[aria-pressed="true"] {
@@ -2411,7 +2406,7 @@ textarea.settings-input {
 }
 .settings-button {
   height: 32px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 13px;
 }
 
@@ -2429,15 +2424,15 @@ textarea.settings-input {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: 180px;
-  padding: 28px 22px;
+  gap: 8px;
+  min-height: 140px;
+  padding: 24px 20px;
   text-align: center;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.8;
+  line-height: 1.7;
 }
 
 
@@ -2488,8 +2483,8 @@ textarea.settings-input {
   width: min(1080px, 94vw);
   height: min(780px, 86vh);
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
   background: var(--material-popover, var(--bg-elevated));
   box-shadow: var(--shadow-popover);
 }
@@ -2509,7 +2504,7 @@ textarea.settings-input {
   margin-bottom: 8px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--bg-elevated);
   color: var(--text);
   font-size: 12px;
@@ -2537,7 +2532,7 @@ textarea.settings-input {
   height: 32px;
   padding: 0 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   font-size: 13px;
@@ -2665,7 +2660,7 @@ textarea.settings-input {
   min-width: 160px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--bg-elevated);
   color: var(--text);
   font-size: 13px;

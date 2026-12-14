@@ -214,7 +214,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
     >
       <div className="settings-shell-header">
         <h3 id="aux-models-title" className="settings-shell-title">
-          <Shapes size={14} strokeWidth={1.8} className="text-accent" aria-hidden="true" />
+          <Shapes size={14} strokeWidth={1.8} aria-hidden="true" />
           {t("settings.aux.title")}
         </h3>
         <button
@@ -251,7 +251,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
               onChange={setImage}
               options={catalogue?.image ?? []}
               emptyHint={t("settings.aux.imageEmpty")}
-              icon={<ImagePlus size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
+              icon={<ImagePlus size={12} strokeWidth={1.9} aria-hidden="true" />}
             />
             <ProviderModelPicker
               id="aux-decision-model"
@@ -261,7 +261,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
               onChange={setDecision}
               options={catalogue?.classifier ?? []}
               emptyHint={t("settings.aux.decisionEmpty")}
-              icon={<Shapes size={12} strokeWidth={1.9} className="text-accent" aria-hidden="true" />}
+              icon={<Shapes size={12} strokeWidth={1.9} aria-hidden="true" />}
             />
           </>
         )}
