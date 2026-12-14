@@ -63,7 +63,7 @@ const ChangesGlyph = () => (
   </svg>
 );
 
-export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionLabel?: string | null }) {
+export function RepoWidget({ cwd, sessionLabel, sessionId }: { cwd: string | null; sessionLabel?: string | null; sessionId?: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
@@ -231,7 +231,18 @@ export function RepoWidget({ cwd, sessionLabel }: { cwd: string | null; sessionL
           </>
         }
       >
-        <span title={repoName ?? ""}>{sessionLabel ?? repoName ?? t("repo.title")}</span>
+        {sessionId ? (
+          <button
+            type="button"
+            title={`${sessionId}`}
+            onClick={() => void navigator.clipboard.writeText(sessionId)}
+            className="max-w-full truncate text-left hover:text-[#0969DA]"
+          >
+            {sessionLabel ?? repoName ?? t("repo.title")}
+          </button>
+        ) : (
+          <span title={repoName ?? ""}>{sessionLabel ?? repoName ?? t("repo.title")}</span>
+        )}
       </PanelHeader>
 
       {/* 分支：点开是弹层（t3 同款），卡片高度不变。 */}
