@@ -7,7 +7,10 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, X } from "lucide-react";
+import { ThinkingIcon } from "./ThinkingIcon";
+import { ToolIcon } from "./ToolIcon";
+import { fileAccent, getFileIcon } from "./FileIcons";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -41,9 +44,7 @@ import { resolveNestedToolStatus } from "@/lib/nested-tool-status";
 import {
   groupProcessBlocks,
   isThinkingLive,
-  isToolsExecuting,
   lastBlockIsText,
-  pendingToolCount,
   pickFinalTextIndex,
   type ProcessBlock,
   type RoundProcess,
@@ -66,6 +67,13 @@ const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-ac
 /** Only these schemes may render as real anchors; everything else is plain text. */
 const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
 
+/**
+ * 文件引用 chip（学 t3 的 `FileRefChip`）：图标 + 底色 + 强调色，
+ * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
+ */
+const FILE_REF_CHIP =
+  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 align-middle font-mono text-[15px] font-medium leading-[1.4] transition-colors";
+
 function FilePathButton({
   reference,
   cwd,
@@ -81,13 +89,23 @@ function FilePathButton({
   const resolved = resolveFileReferencePath(reference, cwd);
   if (!resolved || !onOpenFile) return <code className={INLINE_CODE_STATIC}>{children}</code>;
   const line = reference.line;
+  // 文字、描边、底色跟图标同一档类型色（t3 的 chip 就是这么统一的，只给图标上色会花）。
+  const accent = fileAccent(getFileName(resolved));
   return (
     <button
       type="button"
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
-      className={INLINE_CODE_CLICKABLE}
+      className={FILE_REF_CHIP}
+      style={{
+        // 文字往黑里压一档、底色和描边加重：小字上浅底浅字最容易糊。
+        color: `color-mix(in srgb, ${accent} 88%, black)`,
+        borderColor: `color-mix(in srgb, ${accent} 42%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${accent} 13%, transparent)`,
+      }}
     >
+      {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 18)}</span>
       {children}
     </button>
   );
@@ -1296,9 +1314,8 @@ function ToolCallCard({
             className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#22c55e]"
           />
         )}
-        <span className="shrink-0 rounded bg-[#EDF3FD] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
-          {t("transcript.tool")}
-        </span>
+        {/* 工具行的小图标（手写 SVG，按工具名归类）：比"工具"两个字更快认出去干了什么。 */}
+        <ToolIcon name={name} size={14} className="shrink-0 text-accent-strong" />
         {generatedImage && (
           <span className="shrink-0 rounded bg-[#F1ECFE] px-1.5 py-0.5 text-[10px] font-medium text-[#6D56C1]">
             {t("transcript.image")}
@@ -1616,19 +1633,14 @@ function ThinkingSection({
     setCopiedIndex(index);
     window.setTimeout(() => setCopiedIndex((cur) => (cur === index ? null : cur)), 1200);
   };
-  // 思考中默认展开，结束后默认收起；用户手动点过就记住（跨重挂载恢复）
-  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? live);
-  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
+  // 默认收起（t3 同款）：思考段出现了也不替用户展开，只有他亲手点开过才展开，
+  // 且记在 sticky 里跨重挂载恢复。
+  const [open, setOpen] = useState(() => readStickyOpen(stateKey) ?? false);
   const toggle = () => {
-    userToggledRef.current = true;
     const next = !open;
     writeStickyOpen(stateKey, next);
     setOpen(next);
   };
-  useEffect(() => {
-    if (userToggledRef.current) return;
-    setOpen(live);
-  }, [live]);
   // 边想边看：容器内自动跟底（不滚动整页）；用户往上翻过就不再抢滚。
   const bodyRef = useRef<HTMLDivElement>(null);
   const textLength = items.reduce((total, item) => total + item.text.length, 0);
@@ -1655,21 +1667,33 @@ function ThinkingSection({
   );
   const totalMoney = formatMoney(totalUsage.cost, currencySymbol);
 
+  /** 一行摘要：思考正文去掉 markdown 记号、压成一行后截 110 字（和工具行的摘要同一体例）。 */
+  const summary = items
+    .map((item) => item.text)
+    .join(" ")
+    .replace(/[#>*`_~]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
   return (
-    <div className="mt-0.5">
+    <div>
       <button
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[#F7FAFF]"
       >
-        {live ? (
-          <Loader2 size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 animate-spin" />
-        ) : (
-          <BrainCircuit size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
-        )}
-        <span className={live ? "animate-pulse" : undefined}>
-          {live ? t("transcript.thinkingLive") : t("transcript.thinking")} · {t("transcript.thinkingSegments", { count: items.length })}{open ? "" : t("transcript.clickToExpand")}
+        {/* 思考降级成一条普通工作行：14px 图标 + 一行摘要，展开才看全文。 */}
+        <ThinkingIcon
+          size={14}
+          active={live}
+          className={`shrink-0 ${live ? "text-accent-strong" : "text-ink-faint"}`}
+        />
+        <span className={`shrink-0 font-mono text-[11px] text-ink-muted ${live ? "animate-pulse" : ""}`}>
+          · {live ? t("transcript.thinkingLive") : t("transcript.thinking")}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-soft">
+          {summary.length > 110 ? `${summary.slice(0, 107)}…` : summary}
         </span>
         {speed !== null && (
           <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
@@ -1686,7 +1710,7 @@ function ThinkingSection({
           size={11}
           strokeWidth={2}
           aria-hidden="true"
-          className={`ml-auto shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          className={`shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       </button>
       <Collapsible open={open}>
@@ -1796,25 +1820,8 @@ function ToolCardStack({
   stateKey?: string;
   onUserInteract?: () => void;
 }) {
-  /**
-   * 并行调用时自动展开的是**最新**那个（数组末尾的未完成项），不是第一个：
-   * 并行派发下第一个往往早就跑完了，一直盯着它反而看不到正在跑的那个。
-   */
-  const lastPendingIndex = (list: typeof items): number => {
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      if (!list[index].block.result) return index;
-    }
-    return -1;
-  };
-  const [openIndex, setOpenIndex] = useState<number | null>(() => {
-    if (!running) return null;
-    const idx = lastPendingIndex(items);
-    return idx >= 0 ? idx : null;
-  });
-  const runningIndex = lastPendingIndex(items);
-  useEffect(() => {
-    if (running && runningIndex >= 0) setOpenIndex(runningIndex);
-  }, [running, runningIndex]);
+  /** 默认全部收起（t3 同款）：跑动中也不替用户展开，要看哪张自己点。 */
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   return (
     <>
@@ -1848,260 +1855,36 @@ function ToolCardStack({
 }
 
 /**
- * 「工具」一栏：执行期间默认展开（逐个卡片摊开 + 日志跟随 + 速度徽标），
- * 一旦开始输出最终文字就整栏自动收起，只留一行 `已执行 N 个操作 (bash x2)`。
- * 只用于**没有前置思考**的工具调用；挂在思考下的走 ToolCardStack。
+ * "已经干了多久"：每秒重渲染的一小段数字。
+ * 单独成组件，让计时器的 setState 只落在这一行，不带着整轮消息重渲。
  */
-function ToolsSection({
-  items,
-  nestedExecutions,
-  running,
-  tokensPerSecond,
-  currencySymbol,
-  liveOutputs,
-  liveOutputFor,
-  stateKey,
-}: {
-  items: Array<{ block: Extract<TurnBlock, { kind: "tool" }>; usage?: AssistantMessage["usage"] }>;
-  nestedExecutions?: Record<string, NestedExecutionView>;
-  /** 工具还在执行（已经开始写最终回复 / 正文接管时传 false）→ 展开 + 转圈。 */
-  running: boolean;
-  tokensPerSecond?: number;
-  currencySymbol: string;
-  liveOutputs?: Record<string, string>;
-  /** 稳定取值器（父级 ref + useCallback([])）：逐帧读实时输出不会让 memo 失效。 */
-  liveOutputFor?: (toolName: string) => string | undefined;
-  stateKey?: string;
-}) {
-  const { t } = useI18n();
-  /** 真正还在执行的调用数：结果已经落库的不算。 */
-  const pending = pendingToolCount(items);
-  /**
-   * 执行中 = 会话还在跑（`running`）**且**还有调用没拿到结果。
-   * 工具结果一到就停转，不必等模型把最终回复写完。
-   */
-  const executing = isToolsExecuting(running, pending);
-  // 执行中优先"强制展开"，只有非执行态才回落到用户上次的 sticky 选择
-  // （展开与否跟着 `running` 走：一批调用跑完、模型还在想下一批时不要一开一合地闪）
-  const [open, setOpen] = useState(() => (running ? true : readStickyOpen(stateKey) ?? false));
-  /** 用户手动点过就锁住，自动折叠不再覆盖。 */
-  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
-  const toggle = () => {
-    const next = !open;
-    userToggledRef.current = true;
-    writeStickyOpen(stateKey, next);
-    setOpen(next);
-  };
-
-  /** 上一帧是否在跑：用于识别"新一次执行开始"（初始值不用 running，避免初始化顺序问题）。 */
-  const wasRunningRef = useRef(false);
+const ElapsedSince = memo(function ElapsedSince({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    // 新一次执行开始（false → true）：清掉上一轮的手动记忆，强制展开，
-    // 这样开发时一定能看到"正在执行 + 日志滚动"的过程态。
-    if (running && !wasRunningRef.current) {
-      userToggledRef.current = false;
-      setOpen(true);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span className="tabular-nums">{formatDuration(Math.max(0, now - since))}</span>;
+});
+
+/**
+ * 过程小结：步数 + 已知耗时。
+ * 耗时只累加工具卡片自报的 `durationMs`——拿不到就不编数字（"0s" 比不显示更误导）。
+ */
+function summarizeProcess(groups: RoundProcessGroup[]): { steps: number; ms: number | undefined } {
+  let steps = 0;
+  let ms: number | undefined;
+  for (const group of groups) {
+    if (group.thinking) steps += 1;
+    for (const tool of group.tools) {
+      steps += 1;
+      const durationMs = tool.block.result?.durationMs;
+      if (typeof durationMs === "number" && durationMs > 0) ms = (ms ?? 0) + durationMs;
     }
-    wasRunningRef.current = running;
-  }, [running]);
-
-  useEffect(() => {
-    // 执行中展开；开始写最终回复时立刻收起（用户手动干预过则不覆盖）
-    if (userToggledRef.current) return;
-    setOpen(running);
-  }, [running]);
-
-  const counts = items.reduce<Record<string, number>>((acc, item) => {
-    acc[item.block.name] = (acc[item.block.name] ?? 0) + 1;
-    return acc;
-  }, {});
-  const summary = Object.entries(counts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => `${name} x${count}`)
-    .join(", ");
-  const failed = items.filter((item) => item.block.result?.isError).length;
-  /** 只在真正还在跑的时候报速度：跑完（含事件流已报 end）立刻消失。 */
-  const speed = executing && tokensPerSecond && tokensPerSecond > 0 ? tokensPerSecond : null;
-  /** 整个「工具」一栏的合计消耗（只在摘要行右侧安静地显示一次）。 */
-  const totalUsage = items.reduce(
-    (acc, item) => {
-      const usage = blockUsage(
-        `${item.block.name} ${JSON.stringify(item.block.input)} ${
-          item.block.result ? resultText(item.block.result) : ""
-        }`,
-        item.usage,
-      );
-      if (usage) {
-        acc.tokens += usage.tokens;
-        acc.cost += usage.cost;
-      }
-      return acc;
-    },
-    { tokens: 0, cost: 0 },
-  );
-  const totalMoney = formatMoney(totalUsage.cost, currencySymbol);
-
-  return (
-    <div className="mt-0.5">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
-      >
-        {executing ? (
-          <Loader2 size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 animate-spin" />
-        ) : (
-          <Wrench
-            size={12}
-            strokeWidth={1.9}
-            aria-hidden="true"
-            className={`shrink-0 ${failed > 0 ? "text-[#C2554E]" : "text-ink-faint"}`}
-          />
-        )}
-        <span className={`min-w-0 truncate ${executing ? "animate-pulse" : ""}`}>
-          {executing
-            ? t("transcript.opsRunning", { count: pending })
-            : t("transcript.opsDone", { count: items.length })}
-          {executing && (
-            <span className="ml-0.5 animate-pulse text-accent" aria-hidden="true">
-              ▍
-            </span>
-          )}
-          {summary && <span className="ml-1 font-mono text-[10.5px]">({summary})</span>}
-          {failed > 0 && (
-            <span className="ml-1 text-[#C2554E]">{t("transcript.failedCount", { count: failed })}</span>
-          )}
-          {!open && t("transcript.clickToExpand")}
-        </span>
-        {speed !== null && (
-          <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
-            {speed} tokens/s
-          </span>
-        )}
-        {totalUsage.tokens > 0 && (
-          <span className="shrink-0 text-[10px] tabular-nums text-gray-400">
-            {totalUsage.tokens.toLocaleString()} tokens
-            {totalMoney ? ` · ${totalMoney}` : ""}
-          </span>
-        )}
-        <ChevronDown
-          size={11}
-          strokeWidth={2}
-          aria-hidden="true"
-          className={`ml-auto shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      <Collapsible open={open}>
-        <div className="mt-1 divide-y divide-[#F3F5F9] border-l-2 border-[#EDEBE4] pl-2">
-          <ToolCardStack
-            items={items}
-            nestedExecutions={nestedExecutions}
-            running={executing}
-            tokensPerSecond={tokensPerSecond}
-            currencySymbol={currencySymbol}
-            liveOutputs={liveOutputs}
-            liveOutputFor={liveOutputFor}
-            stateKey={stateKey}
-            onUserInteract={() => {
-              userToggledRef.current = true;
-            }}
-          />
-        </div>
-      </Collapsible>
-    </div>
-  );
-}
-
-/**
- * 一组过程：一段思考 + 紧跟其后的工具调用（无思考时只剩工具）。
- * 思考与工具不再各占据一个折叠框，而是按真实因果排在一起：
- * 展开哪段思考，它的工具就在它下面。
- */
-function ProcessGroupRow({
-  group,
-  running,
-  thinkingLive,
-  tokensPerSecond,
-  currencySymbol,
-  nestedExecutions,
-  liveOutputs,
-  liveOutputFor,
-  stateKey,
-  onBranch,
-  onFork,
-  forkingEntryId,
-}: {
-  group: RoundProcessGroup;
-  /** 本轮过程还在跑（工具执行中）；只影响工具卡片，不影响思考标题。 */
-  running: boolean;
-  /** 这段思考还在流式输出：已进入执行/正文阶段的不再显示「思考中…」。 */
-  thinkingLive: boolean;
-  tokensPerSecond?: number;
-  currencySymbol: string;
-  nestedExecutions?: Record<string, NestedExecutionView>;
-  liveOutputs?: Record<string, string>;
-  liveOutputFor?: (toolName: string) => string | undefined;
-  stateKey?: string;
-  onBranch?: (entryId: string) => void | Promise<void>;
-  onFork?: (entryId: string) => void;
-  forkingEntryId?: string | null;
-}) {
-  // 没有前置思考：保持原来的「工具」一栏（一行摘要 `已执行 N 个操作 (bash x2)`）。
-  if (!group.thinking) {
-    return (
-      <ToolsSection
-        items={group.tools}
-        nestedExecutions={nestedExecutions}
-        running={running}
-        tokensPerSecond={tokensPerSecond}
-        currencySymbol={currencySymbol}
-        liveOutputs={liveOutputs}
-        liveOutputFor={liveOutputFor}
-        stateKey={stateKey ? `${stateKey}:tools` : undefined}
-      />
-    );
   }
-
-  const toolStack =
-    group.tools.length > 0 ? (
-      <div className="mt-0.5 divide-y divide-[#F3F5F9] border-l-2 border-[#EDEBE4] pl-3">
-        <ToolCardStack
-          items={group.tools}
-          nestedExecutions={nestedExecutions}
-          running={running}
-          tokensPerSecond={tokensPerSecond}
-          currencySymbol={currencySymbol}
-          liveOutputs={liveOutputs}
-          liveOutputFor={liveOutputFor}
-          stateKey={stateKey ? `${stateKey}:tools` : undefined}
-        />
-      </div>
-    ) : null;
-
-  return (
-    <>
-      <ThinkingSection
-        items={[group.thinking]}
-        live={thinkingLive}
-        tokensPerSecond={tokensPerSecond}
-        currencySymbol={currencySymbol}
-        stateKey={stateKey ? `${stateKey}:think` : undefined}
-        onBranch={onBranch}
-        onFork={onFork}
-        forkingEntryId={forkingEntryId}
-      />
-      {toolStack}
-    </>
-  );
+  return { steps, ms };
 }
 
-/**
- * 一轮回复的渲染：
- *  - 思考 → 「思考链」一栏（默认收起）
- *  - 工具 → 「工具」一栏（执行中展开，开始输出最终文字即自动收起）
- *  - 最终 Markdown → 独立、干净地展示在最下方，右下角给出总消耗
- */
 function AssistantBlocks({
   blocks,
   nestedExecutions,
@@ -2160,6 +1943,21 @@ function AssistantBlocks({
   isRoundFinalText?: boolean;
 }) {
   const { t } = useI18n();
+  /**
+   * 回合折叠（学 t3 的 `Worked for 2m 56s ›`）：整轮的过程收成一行，点开才逐条看。
+   * 默认值按模式走（协作模式折、常规模式展开）；过程还在跑则强制展开——
+   * 否则流式输出被折在里面，等于看不见。
+   */
+  const processStateKey = roundKey !== undefined ? `round:${roundKey}:process` : undefined;
+  const [processOpen, setProcessOpen] = useState<boolean | undefined>(() =>
+    readStickyOpen(processStateKey),
+  );
+  /** 本轮开跑时刻：流式期间算「正在工作多久」，缺时间戳时在这里补一个。 */
+  const [liveStart, setLiveStart] = useState<number | null>(null);
+  // 钩子必须在这里（早于任何 early return）：只记第一次进入流式的时刻。
+  useEffect(() => {
+    if (live && liveStart === null) setLiveStart(Date.now());
+  }, [live, liveStart]);
   if (blocks.length === 0) {
     return (
       <>
@@ -2236,45 +2034,128 @@ function AssistantBlocks({
   const trailingText = lastBlockIsText(blocks);
   /** 过程仍在跑：还 live、还没开始最终回复、正文也没接管。 */
   const processRunning = live && !finalStarted && !trailingText;
+  const processStats = summarizeProcess(groups);
+  const processDuration = processStats.ms === undefined ? null : formatDuration(processStats.ms);
+  /**
+   * 本轮起点：优先用最早那段思考自带的时间戳（重载后也算得准），
+   * 没有就用"第一次看到它在跑"的时刻。
+   */
+  const processStart = (() => {
+    let earliest: number | undefined;
+    for (const group of groups) {
+      const stamp = group.thinking?.timestamp;
+      if (typeof stamp === "number" && (earliest === undefined || stamp < earliest)) earliest = stamp;
+    }
+    return earliest ?? liveStart ?? undefined;
+  })();
+
+  // 默认收起：只留「工作 28s · 9 步」+ 最后一条过程行，点开才看全部明细。
+  // 跑动中同样不铺历史——正在跑的那条就是最后一条，它自己会转圈、报耗时。
+  const processExpanded = processOpen ?? false;
+  // t3 的 buildTurnFolds：过程只有一条时不生成折叠行（折了等于什么都没藏）。
+  const processFoldable = processStats.steps > 1;
+  /**
+   * 收起时只渲染最后一条过程行（思考或工具）——t3 折叠时只留 terminalEntry 的
+   * 同一个用意：长回合不该把几十条历史刷在眼前，此刻有用的只有最新那条。
+   */
+  const collapsedTail: RoundProcessGroup[] = (() => {
+    const last = groups[groups.length - 1];
+    if (!last) return [];
+    if (last.tools.length > 0) return [{ tools: last.tools.slice(-1) }];
+    return [{ ...(last.thinking ? { thinking: last.thinking } : {}), tools: [] }];
+  })();
+  const visibleGroups = processExpanded || !processFoldable ? groups : collapsedTail;
+  const processLabel = processRunning
+    ? t("transcript.working")
+    : processDuration
+      ? t("transcript.workedFor", { duration: processDuration })
+      : t("transcript.steps", { count: processStats.steps });
+  const toggleProcess = () => {
+    const next = !processExpanded;
+    setProcessOpen(next);
+    writeStickyOpen(processStateKey, next);
+  };
   const interimText = blocks.filter(
     (block, index) => block.kind === "text" && index !== finalTextIndex,
   );
 
   return (
     <>
-      {showProcess &&
-        groups.map((group, index) => (
-          <ProcessGroupRow
-            key={`process-${index}`}
-            group={group}
-            running={processRunning}
-            thinkingLive={isThinkingLive({
-              live,
-              finalStarted,
-              trailingText,
-              hasLaterGroup: index < groups.length - 1,
-              hasTools: group.tools.length > 0,
-            })}
-            tokensPerSecond={tokensPerSecond}
-            currencySymbol={currencySymbol}
-            nestedExecutions={nestedExecutions}
-            liveOutputs={liveToolOutputs}
-            liveOutputFor={liveOutputFor}
-            stateKey={roundKey !== undefined ? `round:${roundKey}:item:${index}` : undefined}
-            onBranch={onBranch}
-            onFork={onFork}
-            forkingEntryId={forkingEntryId}
+      {showProcess && hasProcess && processFoldable && (
+        <button
+          type="button"
+          onClick={toggleProcess}
+          aria-expanded={processExpanded}
+          className="my-1 flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-ink-faint transition-colors hover:bg-[#F5F8FD] hover:text-ink-muted"
+        >
+          <ChevronRight
+            size={12}
+            strokeWidth={2.2}
+            className={`shrink-0 transition-transform ${processExpanded ? "rotate-90" : ""}`}
+            aria-hidden="true"
           />
+          <span className="tabular-nums">{processLabel}</span>
+          {/* 正在工作时把「本次跑了多久」摆在标题后面，不用去猜。 */}
+          {processRunning && processStart !== undefined && <ElapsedSince since={processStart} />}
+          {!processRunning && processDuration && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{t("transcript.steps", { count: processStats.steps })}</span>
+            </>
+          )}
+        </button>
+      )}
+
+      {/* 扁平排布（t3 的 WorkLog）：思考与工具按真实发生顺序一条条平铺，
+          不再先分组成"思考栏 + 它的工具堆"。思考降级成普通工作行、工具仍是卡片
+          （卡片自带 tokens/金额/分支，那是我们要保留的能力）。 */}
+      {showProcess &&
+        visibleGroups.map((group, index) => (
+          <Fragment key={`process-${processExpanded ? "all" : "tail"}-${index}`}>
+            {group.thinking && (
+              <ThinkingSection
+                items={[group.thinking]}
+                live={isThinkingLive({
+                  live,
+                  finalStarted,
+                  trailingText,
+                  hasLaterGroup: index < groups.length - 1,
+                  hasTools: group.tools.length > 0,
+                })}
+                tokensPerSecond={tokensPerSecond}
+                currencySymbol={currencySymbol}
+                stateKey={roundKey !== undefined ? `round:${roundKey}:think:${index}` : undefined}
+                onBranch={onBranch}
+                onFork={onFork}
+                forkingEntryId={forkingEntryId}
+              />
+            )}
+            {group.tools.length > 0 && (
+              <ToolCardStack
+                items={group.tools}
+                nestedExecutions={nestedExecutions}
+                running={processRunning}
+                tokensPerSecond={tokensPerSecond}
+                currencySymbol={currencySymbol}
+                liveOutputs={liveToolOutputs}
+                liveOutputFor={liveOutputFor}
+                stateKey={roundKey !== undefined ? `round:${roundKey}:tools:${index}` : undefined}
+              />
+            )}
+          </Fragment>
         ))}
 
       {/* 中间叙述（推导过程）：说明「为什么这么判断」，不是噪音，但也不该和最终回复
           等权重。以前它整段铺在正文里，一段命令之后冒出七八行，读起来像自问自答。
           现在收成一行「N 段推导」，默认收起 —— 想核对判断依据时点开就是全文。 */}
-      <InterimNarration
-        blocks={interimText}
-        components={markdownComponents}
-        stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
-      />
+      {/* 中间叙述跟着整轮折叠走（t3 的 terminalEntry）：收起时只留最后一条正文。 */}
+      {showProcess && (!processFoldable || processExpanded) && (
+        <InterimNarration
+          blocks={interimText}
+          components={markdownComponents}
+          stateKey={roundKey !== undefined ? `round:${roundKey}:interim` : undefined}
+        />
+      )}
 
       {finalTextIndex >= 0 && blocks[finalTextIndex].kind === "text" && (
         <div className="mt-2">
@@ -3106,13 +2987,16 @@ function TurnRowImpl({
 
       <LazyTurnBody pin={live}>
       {turn.role === "user" ? (
-        <div
-          className={
-            turn.systemNote
-              ? "whitespace-pre-wrap break-words rounded-lg border border-dashed border-[#E3E8F2] bg-[#F7F8FA] px-3.5 py-2.5 text-[12.5px] leading-6 text-ink-muted"
-              : "whitespace-pre-wrap break-words rounded-xl border border-[#E7E9EE] border-l-2 border-l-accent/50 bg-blue-50/30 px-4 py-3 text-[14px] leading-7 text-ink"
-          }
-        >
+        // 用户提问靠右成气泡（学 t3 的时间线语义）：左边留白让"我说的话"与
+        // "AI 说的话"一眼分栏。系统提示保持整宽——靠右会看不出它不是人说的。
+        <div className={turn.systemNote ? undefined : "flex justify-end"}>
+          <div
+            className={
+              turn.systemNote
+                ? "whitespace-pre-wrap break-words rounded-lg border border-dashed border-[#E3E8F2] bg-[#F7F8FA] px-3.5 py-2.5 text-[12.5px] leading-6 text-ink-muted"
+                : "max-w-[85%] whitespace-pre-wrap break-words rounded-xl border border-[#E7E9EE] border-r-2 border-r-accent/50 bg-blue-50/30 px-4 py-3 text-[14px] leading-7 text-ink"
+            }
+          >
           {turn.text && <FileLinkText text={turn.text} cwd={cwd} onOpenFile={onOpenFile} />}
           {turn.images.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
@@ -3128,6 +3012,7 @@ function TurnRowImpl({
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : (
         <div className="break-words text-[14px] leading-7 text-ink-soft">
@@ -3160,7 +3045,11 @@ function TurnRowImpl({
         <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
       )}
       {(time || turn.deliveryPending || turn.deliveryFailed) && (
-        <div className="mt-1 flex items-center gap-1.5 text-left text-[10.5px] tabular-nums text-ink-faint">
+        <div
+          className={`mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-ink-faint ${
+            turn.role === "user" ? "justify-end" : "text-left"
+          }`}
+        >
           {time && <span>{time}</span>}
           {turn.deliveryPending && (
             // 「交给宿主」≠「已进会话」：这段空窗里气泡和已送达长得一模一样，

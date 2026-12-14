@@ -316,11 +316,24 @@ export function Workbench() {
     }
   }, []);
 
-  // 右侧面板限定标签：左侧边栏底部的「插件 / Agents」用它打开对应视图。
-  const openPanelTab = useCallback((tab: "plugins" | "agents") => {
+  // 右侧面板标签：左侧边栏底部的「插件 / Agents」与对话里的仓库卡都用它打开对应视图。
+  const openPanelTab = useCallback((tab: "plugins" | "agents" | "files" | "git" | "terminal") => {
     setRightPanelOpen(true);
     window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: tab }));
   }, []);
+
+  /**
+   * 任意组件（比如仓库悬浮卡）想"打开并切到某个面板"时派发这个事件即可，
+   * 免得为了一个按钮把 setRightPanelOpen 从 Workbench 一层层传下去。
+   */
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const tab = (event as CustomEvent<string>).detail;
+      if (tab) openPanelTab(tab as "files" | "git" | "terminal");
+    };
+    window.addEventListener("piforge:panel-open", onOpen);
+    return () => window.removeEventListener("piforge:panel-open", onOpen);
+  }, [openPanelTab]);
 
   const startRightPanelResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1485,6 +1498,8 @@ ${fenced}`
                按钮等于给一个点了没反应的死控件 —— 按钮要展开的东西此刻不在。 */
             rightCollapsed={!rightPanelOpen && !collabSurface}
             onExpandRight={() => setRightPanelOpen(true)}
+            /* 协作模式下右栏不存在，别给一个点了没反应的收起按钮。 */
+            onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
           />
@@ -1519,6 +1534,7 @@ ${fenced}`
                     onActivityChange={handlers.onActivityChange}
                     onInsertCode={handleInsertCode}
                     applyTargetName={openFile && !openFile.diff ? openFile.fileName : null}
+                    rightPanelOpen={rightPanelOpen}
                     onApplyCode={handleApplyCode}
                     onOpenGitDiff={handleOpenGitDiff}
                     onOpenFile={handleOpenChatFile}

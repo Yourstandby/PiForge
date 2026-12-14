@@ -7,6 +7,8 @@ import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
+import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
+import type { ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
 import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/prompt";
@@ -346,23 +348,45 @@ export function Composer({
     !mention;
 
   useEffect(() => {
-    if (slashQuery === null || !cwd) return;
+    if (!cwd) return;
     const controller = new AbortController();
     fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { skills?: SlashSkill[] }) => setSlashSkills(data.skills ?? []))
+      .then((data: { skills?: Array<SlashSkill & { usage?: string }> }) => {
+        setSlashSkills(data.skills ?? []);
+      })
       .catch(() => {
         /* keep built-ins available even if skills fail to load */
       });
     return () => controller.abort();
-  }, [cwd, slashQuery]);
+  }, [cwd]);
 
   useEffect(() => {
     setSlashIndex((index) => (index >= slashItems.length ? 0 : index));
   }, [slashItems.length]);
 
+  /**
+   * 手打的行首 `/技能名`（后面跟空白）也挂成 chip。
+   * 只在名字确实是已知技能时才吞：`/clear`、`/new` 这类命令必须留在正文里。
+   */
+  const absorbSkillToken = (text: string): string =>
+    text.replace(/(^|\n)\/([A-Za-z0-9:_-]+)(\s)/gu, (whole, head: string, name: string) => {
+      if (!slashSkills.some((skill) => skill.name === name)) return whole;
+      setAttachedSkills((prev) => (prev.some((skill) => skill.name === name) ? prev : [...prev, { name }]));
+      return head;
+    });
+
   const applySlashItem = useCallback(
     (item: SlashCommandItem) => {
+      /**
+       * 技能不进正文，直接挂成 chip：正文保持人话，技能名由 chip 持有，
+       * 发送时再拼成 `/技能名`（PiForge 里调用技能的唯一写法）。
+       */
+      if (item.kind === "skill") {
+        setAttachedSkills((prev) => (prev.some((skill) => skill.name === item.label.replace(/^\//u, "")) ? prev : [...prev, { name: item.label.replace(/^\//u, "") }]));
+        setSlashDismissedValue(value);
+        return;
+      }
       const el = textareaRef.current;
       const after = el ? value.slice(el.selectionStart ?? value.length) : "";
       const next = `${item.insertText}${after.replace(/^\S*/, "")}`;
@@ -581,8 +605,20 @@ export function Composer({
     !sending;
   const mentionOpen = mention !== null && suggestions.length > 0;
 
+  /** 已挂上去的上下文 chip（t3 的做法：和正文分开持有，草稿清空也不丢，发完才清）。 */
+  const [contextChips, setContextChips] = useState<ContextChipItem[]>([]);
+  /**
+   * 已挂上的技能（t3 那颗 "ponytail: FULL" 的位置）。
+   * 发消息时拼成 `/技能名` 交给发送链路 —— 这就是 PiForge 里"调用一个技能"的写法，
+   * 所以 chip 不是装饰：删掉它，这一轮就不会用这个技能。
+   */
+  const [attachedSkills, setAttachedSkills] = useState<Array<{ name: string }>>([]);
+
   const clearInput = () => {
     onValueChange("");
+    // chip 跟着消息一起发出去，发完就清空（和附件同一时机）。
+    setContextChips([]);
+    setAttachedSkills([]);
     // 发出去之后附件只会以 base64 进会话，缩略图的 Blob URL 必须立刻回收，
     // 否则每贴一张图就永久漏一份整图内存（贴十几张后输入框会明显变卡）。
     setImages((current) => {
@@ -640,7 +676,10 @@ export function Composer({
     /* 先确认有人接这条消息：落盘是有副作用的，先写盘再发现无处可发就留下孤儿文件。 */
     /* 走哪条通路由 mode 决定，不再由 busy 决定：忙是宿主的状态，它会自己排队。 */
     if (mode === "follow-up" ? !onFollowUp : mode === "steer" ? !onSteer : !onSubmit) return;
-    const typed = value.trim();
+    // chip 里的 `@文件` / `$技能` 发的时候拼回正文开头：chip 只是"看得见的上下文"，
+    // 真正的引用仍然以原文交给发送链路。
+    const chipTokens = [...attachedSkills.map((skill) => `/${skill.name}`), ...contextChips.map((chip) => chip.raw)].join(" ");
+    const typed = `${chipTokens} ${value}`.trim();
     // A bare `/imagine` is an invitation to type a prompt, not a message.
     if (/^\/imagine$/i.test(typed)) {
       onValueChange("/imagine ");
@@ -1139,11 +1178,38 @@ export function Composer({
             ))}
           </div>
         )}
+        {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
+        <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
+        {/* 已挂上的技能：从 $ / 菜单里选中即成 chip，发送时补成 `/技能名`。 */}
+        {attachedSkills.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
+            {attachedSkills.map((skill) => (
+              <ContextChip
+                key={skill.name}
+                kind="skill"
+                label={skill.name}
+                title={`技能 ${skill.name} · 本轮会以 /${skill.name} 调用`}
+                onRemove={() => setAttachedSkills((prev) => prev.filter((item) => item.name !== skill.name))}
+              />
+            ))}
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           value={value}
           onChange={(e) => {
-            onValueChange(e.target.value);
+            // 打完的 @文件 / $技能 立刻变成输入框上方的 chip，正文里只留人话。
+            const absorbed = absorbContextChips(e.target.value);
+            if (absorbed.chips.length > 0) {
+              setContextChips((prev) => {
+                const merged = [...prev];
+                for (const chip of absorbed.chips) {
+                  if (!merged.some((item) => item.raw === chip.raw)) merged.push({ ...chip, index: 0 });
+                }
+                return merged;
+              });
+            }
+            onValueChange(absorbSkillToken(absorbed.text));
             setSlashDismissedValue(null);
             // Typing leaves history browsing; the edited text becomes the draft.
             setHistoryIndex(null);

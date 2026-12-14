@@ -216,6 +216,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     assert.equal(unknown.ok, false);
     assert.equal(unknown.error.code, "E_UNKNOWN_METHOD");
 
+    /**
+     * `/api/agents` 的方法面：`session.list` 必须也在**命名管道**这条 RPC 上。
+     * 它以前只挂在 WebSocket 那道 `onCall` 表面，于是前端每次对账都吃
+     * `Unknown method: session.list`（底部状态条永远"没人在跑"，日志里一屏一屏都是）。
+     */
+    client.send({ kind: "req", id: 95, method: "session.list", params: {} });
+    const sessionList = await client.waitFor((frame) => frame.kind === "res" && frame.id === 95);
+    assert.equal(sessionList.ok, true, JSON.stringify(sessionList.error));
+    assert.deepEqual(sessionList.result.sessions, []);
+
     // ---- watchdog（无进展看门狗：纯程序层、只读）----
     client.send({ kind: "req", id: 91, method: "watchdog.status", params: {} });
     const watchdog = await client.waitFor((frame) => frame.kind === "res" && frame.id === 91);

@@ -139,6 +139,27 @@ function rendererConsoleLines(limit = 20) {
   return [];
 }
 
+/**
+ * Host 侧的证据：`[AgentHost]` 转发行（子进程 crash 的 SyntaxError /
+ * MODULE_NOT_FOUND 都在里面）与主进程的 `Agent Host exited`。
+ *
+ * 为什么必须倒出来：`/api/**` 全 503 时前端完全正常（能 hydrate、chunk 全 200），
+ * 根因只在 Host 子进程的 stderr 里。之前只倒渲染进程的 console，于是 CI 只剩一句
+ * 误导性的“说明 JS 根本没执行”——排障的人白跑一趟前端（0.14.0 的 pi-core
+ * 解析期 SyntaxError 就是这么丢的）。单行可能带整段堆栈，截断到 400 字。
+ */
+function hostLogLines(limit = 20) {
+  for (const candidate of logCandidates) {
+    if (!existsSync(candidate)) continue;
+    return readFileSync(candidate, "utf8")
+      .split("\n")
+      .filter((line) => line.includes("[AgentHost]") || line.includes("Agent Host exited"))
+      .slice(-limit)
+      .map((line) => (line.length > 400 ? `${line.slice(0, 400)}…` : line));
+  }
+  return [];
+}
+
 /** 没拿到结果时把能拿到的一切打出来，否则 CI 又只能报一句“没有回报”。 */
 function dumpNoResultDiagnostics(exitInfo) {
   console.error("  可执行文件：" + exe);
@@ -285,8 +306,15 @@ if (failures.length > 0) {
   if (rendererLines.length > 0) {
     console.error("  渲染进程 console / did-fail-load（最后 " + String(rendererLines.length) + " 条）：");
     for (const line of rendererLines) console.error(`    ${line}`);
+  } else if (result.hydrated === true) {
+    console.error("  渲染进程没有报错，且已 hydrate —— 前端是活的，问题在 Agent Host 侧（见下面的 Host 日志）");
   } else {
-    console.error("  渲染进程没有输出任何 console / did-fail-load（说明 JS 根本没执行）");
+    console.error("  渲染进程没有输出任何 console / did-fail-load，且未 hydrate（说明入口 JS 根本没执行）");
+  }
+  const hostLines = hostLogLines();
+  if (hostLines.length > 0) {
+    console.error("  Agent Host 日志（最后 " + String(hostLines.length) + " 条）：");
+    for (const line of hostLines) console.error(`    ${line}`);
   }
   if (Array.isArray(result.assets) && result.assets.length > 0) {
     console.error("  入口脚本加载情况：");

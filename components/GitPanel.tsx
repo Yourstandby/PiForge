@@ -116,6 +116,11 @@ export function GitPanel({
 
   // null = list view; otherwise the diff for that path.
   const [selected, setSelected] = useState<string | null>(null);
+  /**
+   * 看哪一份改动：`committed` = 分支相对基线（origin/main）已提交的，`working` = 工作区未提交。
+   * 默认已提交 —— 用户问"我这条分支改了什么"时，要的通常是前者。
+   */
+  const [scope, setScope] = useState<"committed" | "working">("committed");
   const [diff, setDiff] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -144,6 +149,22 @@ export function GitPanel({
     }
     setLoading(true);
     try {
+      if (scope === "committed") {
+        const res = await fetch(`/api/git/committed?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
+        const body = (await res.json()) as { files?: { path: string; status: string }[]; base?: string | null };
+        setError(null);
+        setNotGitRepo(false);
+        const next = (body.files ?? []).map((file) => ({
+          path: file.path,
+          status: file.status,
+          index: "",
+          worktree: "",
+        }));
+        setFiles(next);
+        setSelected((current) => (current && next.some((file) => file.path === current) ? current : null));
+        setLoading(false);
+        return;
+      }
       const res = await fetch(`/api/git/status?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
       const body = (await res.json()) as StatusBody;
       if (body.error) {
@@ -164,7 +185,7 @@ export function GitPanel({
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [cwd, scope]);
 
   useEffect(() => {
     void loadStatus();
@@ -208,7 +229,9 @@ export function GitPanel({
     let cancelled = false;
     setDiffLoading(true);
     setDiffError(null);
-    fetch(`/api/git/diff?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(selected)}`, {
+    fetch(
+      `/api/git/diff?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(selected)}${scope === "committed" ? "&scope=committed" : ""}`,
+      {
       cache: "no-store",
     })
       .then((res) => res.json())
@@ -230,7 +253,7 @@ export function GitPanel({
     return () => {
       cancelled = true;
     };
-  }, [cwd, selected, loadStatus]);
+  }, [cwd, selected, loadStatus, scope]);
 
   const groups = useMemo(() => groupByDirectory(files), [files]);
   const parsed = useMemo(() => parseUnifiedDiff(diff), [diff]);
@@ -269,7 +292,9 @@ export function GitPanel({
     }
   }, [cwd, message, committing, loadStatus, showToast]);
 
-  const canCommit = Boolean(cwd) && !committing && message.trim().length > 0 && files.length > 0;
+  // 已提交视图下没有"可提交的东西"：按钮必须灰掉，否则点了只会提交工作区里别的改动。
+  const canCommit =
+    scope === "working" && Boolean(cwd) && !committing && message.trim().length > 0 && files.length > 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -280,6 +305,25 @@ export function GitPanel({
           {branch ?? (notGitRepo ? t("git.notRepo") : "—")}
         </span>
         <span className="shrink-0">· {t("git.changes", { count: files.length })}</span>
+        {/* 已提交 / 未提交：两个口径差很多（0 个改动 vs 32 个文件），必须能切。 */}
+        <div className="ml-1 flex shrink-0 overflow-hidden rounded border border-[#E7E9EE] bg-white">
+          {([
+            ["committed", "git.scopeCommitted"],
+            ["working", "git.scopeWorking"],
+          ] as const).map(([value, labelKey]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setScope(value)}
+              aria-pressed={scope === value}
+              className={`px-1.5 py-px text-[10px] transition-colors ${
+                scope === value ? "bg-[#E8EFFB] text-accent-strong" : "text-ink-faint hover:bg-[#F5F5F7] hover:text-ink"
+              }`}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={() => void loadStatus()}
@@ -448,7 +492,7 @@ export function GitPanel({
         </div>
         <p className="mt-1 flex items-center gap-1 text-[10px] text-ink-faint">
           <FilePlus2 size={9} strokeWidth={2} aria-hidden="true" />
-          {t("git.commitHint")}
+          {scope === "committed" ? t("git.scopeReadonly") : t("git.commitHint")}
         </p>
 
         {toast && (

@@ -1,241 +1,345 @@
-// Flat monochrome file & folder icons — all use currentColor / var(--text-dim)
+// 文件/文件夹图标：与 ThinkingIcon / ToolIcon 同一套笔画语言
+// （16 格画布、1.2 描边、圆头圆角、不填充），颜色学 t3 按类型分档。
+//
+// 规则只有两条：
+//   1. 所有"文档"共用同一个折角纸外形，只换里面的小记号 —— 扫一列时外形不跳，记号才负责区分；
+//   2. 语言类文件用 3px 等宽小字（TS / PY / RS…），结构类文件用形状（# / {} / >_ / 齿轮…）。
+//      语言之间的差异本来就只在名字里，硬画成不同形状只会让它们互相认不出来。
+//
+// 颜色：明暗两档写成 light-dark(浅, 深)，跟着 <html> 的 color-scheme 走（ThemeBoot 维护），
+// 所以切夜晚模式时图标和文字一起换色，不用把 theme 一层层传下来。色值取自 t3 的
+// ICON_COLORS（同一档色相，暗色那档提高亮度，避免深底上发黑）。
 
 interface IconProps {
   size?: number;
 }
 
+/** 中性色：文件夹、兜底文件。 */
 const DIM = "var(--text-dim)";
+const STROKE = 1.2;
 
-// ── Folder ────────────────────────────────────────────────────────────────
+/** t3 的文件类型色板：token → [浅色, 深色]。 */
+const FILE_COLORS: Record<string, readonly [light: string, dark: string]> = {
+  typescript: ["#1a85d4", "#69b1ff"],
+  javascript: ["#d5a910", "#ffd452"],
+  python: ["#1a85d4", "#69b1ff"],
+  go: ["#1ca1c7", "#68cdf2"],
+  rust: ["#d47628", "#ffa359"],
+  ruby: ["#d52c36", "#ff6762"],
+  swift: ["#d47628", "#ffa359"],
+  c: ["#1a85d4", "#69b1ff"],
+  cpp: ["#1a85d4", "#69b1ff"],
+  css: ["#693acf", "#9d6afb"],
+  sass: ["#d32a61", "#ff678d"],
+  html: ["#d47628", "#ffa359"],
+  svg: ["#d47628", "#ffa359"],
+  json: ["#d47628", "#ffa359"],
+  yml: ["#d52c36", "#ff6762"],
+  markdown: ["#199f43", "#5ecc71"],
+  bash: ["#199f43", "#5ecc71"],
+  graphql: ["#d32a61", "#ff678d"],
+  database: ["#a631be", "#d568ea"],
+  terraform: ["#693acf", "#9d6afb"],
+  eslint: ["#693acf", "#9d6afb"],
+  docker: ["#1a85d4", "#69b1ff"],
+  git: ["#ff8c5b", "#d5512f"],
+  text: ["#84848a", "#adadb1"],
+  default: ["#84848a", "#adadb1"],
+};
 
-export function FolderIcon({ size = 14, open = false }: IconProps & { open?: boolean }) {
-  if (open) {
-    return (
-      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-        <path d="M1 4.5A1 1 0 0 1 2 3.5H5.5L7 5h7.5v1H1V4.5Z" fill={DIM} />
-        <path d="M1 6h14.5L14 13H2L1 6Z" stroke={DIM} strokeWidth="1" fill={DIM} fillOpacity="0.12" />
-      </svg>
-    );
-  }
+/** token → 可直接放进 CSS 的颜色。未知类型回落到中性灰。 */
+function tint(token: string | undefined): string {
+  const [light, dark] = FILE_COLORS[token ?? "default"] ?? FILE_COLORS.default!;
+  return `light-dark(${light}, ${dark})`;
+}
+
+/** 折角纸外形：所有文档图标共用，保证一列文件的外轮廓完全一致。 */
+const PAGE = "M4 2.2h4.5l3.4 3.4v8.2H4Z";
+const PAGE_FOLD = "M8.4 2.4v3.4h3.3";
+
+function Frame({ size, color = DIM, children }: IconProps & { color?: string; children?: React.ReactNode }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-      <path d="M1 4.5A1 1 0 0 1 2 3.5H5.5L7 5H14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4.5Z"
-        stroke={DIM} strokeWidth="1" fill={DIM} fillOpacity="0.1" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={STROKE}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ color }}
+    >
+      <path d={PAGE} />
+      <path d={PAGE_FOLD} />
+      {children}
     </svg>
   );
 }
 
-// ── Generic file (fallback) ────────────────────────────────────────────────
-
-function GenericFileIcon({ size = 14 }: IconProps) {
+/**
+ * 语言类：纸形 + 3px 等宽小字。字号与基线固定，换成 PY / RS 也不会错位。
+ * 带 JSX/TSX 变体的语言不写第三个字母（14px 下必糊），改在右下角点一个小实点。
+ */
+function LangIcon({
+  label,
+  token,
+  variant = false,
+  size = 14,
+}: {
+  label: string;
+  token: string;
+  variant?: boolean;
+  size?: number;
+}) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-      <path d="M3 2h7l3 3v9H3V2Z" stroke={DIM} strokeWidth="1" fill={DIM} fillOpacity="0.08" />
-      <path d="M10 2v3h3" stroke={DIM} strokeWidth="1" fill="none" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-// ── File with label text (used for most types) ────────────────────────────
-// Renders the file outline + a short text badge
-
-function LabelFileIcon({ label, size = 14 }: { label: string; size?: number }) {
-  const s = size / 14; // scale factor
-  return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
+    <Frame size={size} color={tint(token)}>
+      {variant && <circle cx="10.2" cy="11" r="0.85" fill="currentColor" stroke="none" />}
       <text
-        x="7" y="9.5"
+        x={variant ? 7.1 : 7.9}
+        y="11.4"
         textAnchor="middle"
-        fontSize={3.4 * s}
+        fontSize="3.3"
         fontFamily="var(--font-mono), monospace"
         fontWeight="600"
-        fill={DIM}
+        fill="currentColor"
+        stroke="none"
         letterSpacing="0"
-      >{label}</text>
+      >
+        {label}
+      </text>
+    </Frame>
+  );
+}
+
+// ── 文件夹 ────────────────────────────────────────────────────────────────
+
+export function FolderIcon({ size = 14, open = false }: IconProps & { open?: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke={DIM}
+      strokeWidth={STROKE}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {open ? (
+        <>
+          <path d="M2 12.6V4.4h3.9l1.3 1.6h5.2v1.6" />
+          <path d="M2 12.6 4.3 7.6h10L12 12.6Z" />
+        </>
+      ) : (
+        <path d="M2 12.6V4.4h3.9l1.3 1.6h6.8v6.6Z" />
+      )}
     </svg>
   );
 }
 
-// ── Specific icons ────────────────────────────────────────────────────────
+// ── 结构类记号（纸形内的小形状） ──────────────────────────────────────────
 
-function TypeScriptIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="TS" size={size} />;
-}
-function TypeScriptReactIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="TSX" size={size} />;
-}
-function JavaScriptIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="JS" size={size} />;
-}
-function JavaScriptReactIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="JSX" size={size} />;
-}
-function PythonIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="PY" size={size} />;
-}
-function JsonIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="{}" size={size} />;
-}
-function CssIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="CSS" size={size} />;
-}
-function ScssIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="SC" size={size} />;
-}
-function HtmlIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="HTM" size={size} />;
-}
-function MarkdownIcon({ size = 14 }: IconProps) {
-  // file outline + M↓ symbol
+/** 样式表：# 号 */
+function StyleIcon({ size = 14, token = "css" }: IconProps & { token?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      {/* M */}
-      <path d="M3.5 9.5V7l1.5 1.5L6.5 7v2.5" stroke={DIM} strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      {/* down arrow */}
-      <path d="M8 7v2.5M7 9l1 1.5 1-1.5" stroke={DIM} strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-    </svg>
+    <Frame size={size} color={tint(token)}>
+      <path d="M6.6 8.6h4.2M6.2 10.9h4.2M8.9 7.7l-.7 4M10.6 7.7l-.7 4" />
+    </Frame>
   );
 }
-function YamlIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="YML" size={size} />;
-}
-function TomlIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="TOM" size={size} />;
-}
-function ShellIcon({ size = 14 }: IconProps) {
-  // file outline + > prompt
+
+/** 数据/配置对象：花括号 */
+function BracesIcon({ size = 14, token = "json" }: IconProps & { token?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <path d="M4 7.5l2 1.5-2 1.5" stroke={DIM} strokeWidth="0.95" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      <path d="M7.5 10.5h2.5" stroke={DIM} strokeWidth="0.95" strokeLinecap="round" />
-    </svg>
+    <Frame size={size} color={tint(token)}>
+      <path d="M7 7.9c-.9 0-1 .5-1 1.1s-.1 1.1-1 1.1M9.2 7.9c.9 0 1 .5 1 1.1s.1 1.1 1 1.1" />
+    </Frame>
   );
 }
-function RustIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="RS" size={size} />;
-}
-function GoIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="GO" size={size} />;
-}
-function SqlIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="SQL" size={size} />;
-}
-function GraphqlIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="GQL" size={size} />;
-}
-function TerraformIcon({ size = 14 }: IconProps) {
-  return <LabelFileIcon label="TF" size={size} />;
-}
-function DockerfileIcon({ size = 14 }: IconProps) {
-  // file outline + container stack
+
+/** 散文：两行正文 */
+function ProseIcon({ size = 14, token = "markdown" }: IconProps & { token?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <rect x="3.5" y="6.5" width="2" height="1.5" rx="0.3" stroke={DIM} strokeWidth="0.8" />
-      <rect x="6" y="6.5" width="2" height="1.5" rx="0.3" stroke={DIM} strokeWidth="0.8" />
-      <rect x="3.5" y="8.5" width="2" height="1.5" rx="0.3" stroke={DIM} strokeWidth="0.8" />
-    </svg>
+    <Frame size={size} color={tint(token)}>
+      <path d="M6 9h4M6 11.2h3" />
+    </Frame>
   );
 }
-function EnvIcon({ size = 14 }: IconProps) {
-  // file outline + key symbol
+
+/** 标记语言：一对尖括号 */
+function TagIcon({ size = 14, token = "html" }: IconProps & { token?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <circle cx="5.5" cy="8.5" r="1.5" stroke={DIM} strokeWidth="0.9" />
-      <path d="M7 8.5h2.5M8.5 8.5v1.5" stroke={DIM} strokeWidth="0.9" strokeLinecap="round" />
-    </svg>
+    <Frame size={size} color={tint(token)}>
+      <path d="M7.2 8 6 9.9l1.2 1.9M9.2 8l1.2 1.9-1.2 1.9" />
+    </Frame>
   );
 }
+
+/** Shell / 脚本：>_ 提示符（和工具行的终端图标同一形状，读起来是同一件事） */
+function ShellIcon({ size = 14, token = "bash" }: IconProps & { token?: string }) {
+  return (
+    <Frame size={size} color={tint(token)}>
+      <path d="M6 8.4 7.6 10 6 11.6M8.8 11.6h1.9" />
+    </Frame>
+  );
+}
+
+/** 纯文本：无记号 */
+function GenericFileIcon({ size = 14 }: IconProps) {
+  return <Frame size={size} />;
+}
+
+// ── 独立形状（不是文档，就不套纸形） ──────────────────────────────────────
+
+/** git 元信息：分支节点 */
 function GitIcon({ size = 14 }: IconProps) {
-  // file outline + git branch lines
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <circle cx="5" cy="6.5" r="1" stroke={DIM} strokeWidth="0.85" />
-      <circle cx="9" cy="6.5" r="1" stroke={DIM} strokeWidth="0.85" />
-      <circle cx="5" cy="10" r="1" stroke={DIM} strokeWidth="0.85" />
-      <path d="M5 7.5V9" stroke={DIM} strokeWidth="0.85" strokeLinecap="round" />
-      <path d="M9 7.5v.5a2 2 0 0 1-2 2H6" stroke={DIM} strokeWidth="0.85" strokeLinecap="round" fill="none" />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round" style={{ color: tint("git") }}>
+      <circle cx="5.2" cy="3.9" r="1.4" />
+      <circle cx="5.2" cy="11.7" r="1.4" />
+      <circle cx="11" cy="3.9" r="1.4" />
+      <path d="M5.2 5.4v4.9M11 5.4c0 2.2-2.2 2.6-4.6 2.9" />
     </svg>
   );
 }
+
+/** 依赖锁：挂锁 */
 function LockFileIcon({ size = 14 }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <rect x="4.5" y="8.5" width="5" height="3" rx="0.6" stroke={DIM} strokeWidth="0.9" />
-      <path d="M5.5 8.5V7.5a1.5 1.5 0 0 1 3 0v1" stroke={DIM} strokeWidth="0.9" strokeLinecap="round" fill="none" />
-    </svg>
-  );
-}
-function ConfigIcon({ size = 14 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 1h6l3 3v9h-9V1Z" stroke={DIM} strokeWidth="0.9" fill={DIM} fillOpacity="0.07" strokeLinejoin="round" />
-      <path d="M8.5 1v3h3" stroke={DIM} strokeWidth="0.9" fill="none" strokeLinejoin="round" />
-      <circle cx="7" cy="8.5" r="1.3" stroke={DIM} strokeWidth="0.9" />
-      <path d="M7 6.5v.7M7 10.3v.7M5 8.5h.7M8.3 8.5H9M5.5 6.9l.5.5M8.5 9.6l-.5-.5M5.5 10.1l.5-.5M8.5 7.4l-.5.5"
-        stroke={DIM} strokeWidth="0.8" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round" style={{ color: tint("default") }}>
+      <rect x="3.4" y="7.2" width="9.2" height="6.2" rx="1.3" />
+      <path d="M5.8 7.2V5.6a2.2 2.2 0 0 1 4.4 0v1.6" />
     </svg>
   );
 }
 
-// ── Main resolver ─────────────────────────────────────────────────────────
+/** 环境变量：两行键值 */
+function EnvIcon({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round" style={{ color: tint("text") }}>
+      <path d="M2.6 5.4h4M8.6 5.4h2.4M2.6 10.6h2.4M6.6 10.6h6.8" />
+      <circle cx="7.6" cy="5.4" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="5.5" cy="10.6" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** 配置：齿轮 */
+function ConfigIcon({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round" style={{ color: tint("eslint") }}>
+      <circle cx="8" cy="8" r="2.3" />
+      <path d="M8 2.4v1.7M8 11.9v1.7M13.6 8h-1.7M4.1 8H2.4M12 4l-1.2 1.2M5.2 10.8 4 12M12 12l-1.2-1.2M5.2 5.2 4 4" />
+    </svg>
+  );
+}
+
+/** 容器镜像：叠起来的层 */
+function DockerfileIcon({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round" style={{ color: tint("docker") }}>
+      <path d="M2.4 8.4h11.2v3.4H2.4zM4.6 8.4V5.9h2.6v2.5M9 8.4V5.9h2.6v2.5" />
+    </svg>
+  );
+}
+
+/** 基础设施即代码：两层盒子 —— 3 个子块叠成的资源图 */
+function TerraformIcon({ size = 14, token = "terraform" }: IconProps & { token?: string }) {
+  return (
+    <Frame size={size} color={tint(token)}>
+      <path d="M6.2 8.4h3M6.2 8.4v3.2M9.2 8.4v3.2M4.6 8.4 6.2 7.3M10.9 8.4 9.2 7.3" />
+    </Frame>
+  );
+}
+
+// ── 解析 ─────────────────────────────────────────────────────────────────
+
+/** 后缀 → 类型色 token。图标和正文 chip 共用这一份映射，避免两处漂移。 */
+const EXT_TOKEN: Record<string, string> = {
+  ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+  py: "python", rs: "rust", go: "go", rb: "ruby", swift: "swift",
+  java: "cpp", kt: "cpp", c: "c", h: "c", cpp: "cpp", hpp: "cpp", cs: "cpp", php: "default",
+  sql: "database", css: "css", less: "css", scss: "sass", sass: "sass",
+  json: "json", jsonl: "json", toml: "json", ini: "json", yaml: "yml", yml: "yml",
+  md: "markdown", mdx: "markdown", txt: "text",
+  html: "html", htm: "html", xml: "html", svg: "svg",
+  sh: "bash", bash: "bash", zsh: "bash", fish: "bash", ps1: "bash",
+  graphql: "graphql", gql: "graphql", tf: "terraform", hcl: "terraform",
+};
+
+/**
+ * 文件的类型色（`light-dark(浅, 深)`）。给正文里的文件 chip 用：
+ * t3 那边文字、图标、底色是同一档颜色，只给图标上色 chip 会花。
+ */
+export function fileAccent(name: string): string {
+  const lower = name.toLowerCase();
+  const ext = lower.split(".").pop() ?? "";
+  if (lower === "dockerfile" || lower.startsWith("dockerfile.")) return tint("docker");
+  if (lower === ".env" || lower.startsWith(".env.")) return tint("text");
+  if (lower === ".gitignore" || lower === ".gitattributes" || lower === ".gitmodules") return tint("git");
+  if (/\.config\.(ts|js|mjs|cjs)$/.test(lower) || lower.startsWith(".eslintrc")) return tint("eslint");
+  return tint(EXT_TOKEN[ext] ?? "default");
+}
 
 export function getFileIcon(name: string, size = 14): React.ReactNode {
   const lower = name.toLowerCase();
   const ext = lower.split(".").pop() ?? "";
+  const token = EXT_TOKEN[ext] ?? "default";
 
   if (lower === "dockerfile" || lower.startsWith("dockerfile.")) return <DockerfileIcon size={size} />;
   if (lower === ".env" || lower.startsWith(".env.")) return <EnvIcon size={size} />;
   if (lower === ".gitignore" || lower === ".gitattributes" || lower === ".gitmodules") return <GitIcon size={size} />;
-  if (lower === "package-lock.json" || lower === "yarn.lock" || lower === "bun.lock" || lower === "pnpm-lock.yaml" || lower === "cargo.lock") return <LockFileIcon size={size} />;
-  if (lower.endsWith(".config.ts") || lower.endsWith(".config.js") || lower.endsWith(".config.mjs") || lower.endsWith(".config.cjs")) return <ConfigIcon size={size} />;
-  if ([".eslintrc", ".eslintrc.js", ".eslintrc.json", ".eslintrc.yml", "eslint.config.mjs", "eslint.config.js"].includes(lower)) return <ConfigIcon size={size} />;
+  if (lower.endsWith(".lock") || /^(package-lock\.json|yarn\.lock|bun\.lock|pnpm-lock\.yaml|cargo\.lock)$/.test(lower)) return <LockFileIcon size={size} />;
+  if (/\.config\.(ts|js|mjs|cjs)$/.test(lower) || lower.startsWith(".eslintrc") || /^eslint\.config\.(mjs|js)$/.test(lower)) return <ConfigIcon size={size} />;
 
   switch (ext) {
-    case "ts":      return <TypeScriptIcon size={size} />;
-    case "tsx":     return <TypeScriptReactIcon size={size} />;
+    case "ts":      return <LangIcon label="TS" token={token} size={size} />;
+    case "tsx":     return <LangIcon label="TS" token={token} variant size={size} />;
     case "js":
     case "mjs":
-    case "cjs":     return <JavaScriptIcon size={size} />;
-    case "jsx":     return <JavaScriptReactIcon size={size} />;
-    case "py":      return <PythonIcon size={size} />;
-    case "json":
-    case "jsonl":   return <JsonIcon size={size} />;
+    case "cjs":     return <LangIcon label="JS" token={token} size={size} />;
+    case "jsx":     return <LangIcon label="JS" token={token} variant size={size} />;
+    case "py":      return <LangIcon label="PY" token={token} size={size} />;
+    case "rs":      return <LangIcon label="RS" token={token} size={size} />;
+    case "go":      return <LangIcon label="GO" token={token} size={size} />;
+    case "rb":      return <LangIcon label="RB" token={token} size={size} />;
+    case "swift":   return <LangIcon label="SW" token={token} size={size} />;
+    case "java":    return <LangIcon label="JV" token={token} size={size} />;
+    case "kt":      return <LangIcon label="KT" token={token} size={size} />;
+    case "c":
+    case "h":       return <LangIcon label="C" token={token} size={size} />;
+    case "cpp":
+    case "hpp":     return <LangIcon label="C+" token={token} size={size} />;
+    case "cs":      return <LangIcon label="C#" token={token} size={size} />;
+    case "php":     return <LangIcon label="PH" token={token} size={size} />;
+    case "sql":     return <LangIcon label="SQL" token={token} size={size} />;
     case "css":
-    case "less":    return <CssIcon size={size} />;
-    case "scss":    return <ScssIcon size={size} />;
-    case "html":
-    case "htm":     return <HtmlIcon size={size} />;
-    case "md":
-    case "mdx":     return <MarkdownIcon size={size} />;
+    case "less":    return <StyleIcon size={size} token={token} />;
+    case "scss":
+    case "sass":    return <StyleIcon size={size} token={token} />;
+    case "json":
+    case "jsonl":
+    case "toml":
+    case "ini":     return <BracesIcon size={size} token={token} />;
     case "yaml":
-    case "yml":     return <YamlIcon size={size} />;
-    case "toml":    return <TomlIcon size={size} />;
+    case "yml":     return <BracesIcon size={size} token={token} />;
+    case "md":
+    case "mdx":     return <ProseIcon size={size} token={token} />;
+    case "txt":     return <ProseIcon size={size} token={token} />;
+    case "html":
+    case "htm":
+    case "xml":     return <TagIcon size={size} token={token} />;
+    case "svg":     return <TagIcon size={size} token={token} />;
     case "sh":
     case "bash":
     case "zsh":
-    case "fish":    return <ShellIcon size={size} />;
-    case "rs":      return <RustIcon size={size} />;
-    case "go":      return <GoIcon size={size} />;
-    case "sql":     return <SqlIcon size={size} />;
+    case "fish":
+    case "ps1":     return <ShellIcon size={size} token={token} />;
     case "graphql":
-    case "gql":     return <GraphqlIcon size={size} />;
+    case "gql":     return <BracesIcon size={size} token={token} />;
     case "tf":
-    case "hcl":     return <TerraformIcon size={size} />;
-    case "lock":    return <LockFileIcon size={size} />;
+    case "hcl":     return <TerraformIcon size={size} token={token} />;
     default:        return <GenericFileIcon size={size} />;
   }
 }

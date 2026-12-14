@@ -2612,6 +2612,18 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         return;
       }
       /**
+       * 活会话清单（`/api/agents` 的快照来源）。
+       *
+       * 必须在这里也开一份：同名的 case 之前只挂在 WebSocket 那道 `onCall`
+       * 表面（插件侧），而 `/api/agents` 走的是**命名管道**这条 RPC —— 于是每次
+       * 前端对账都吃到 `E_UNKNOWN_METHOD / Unknown method: session.list`，
+       * 底部状态条永远"没人在跑"。两处读同一份真相（listRpcSessions）。
+       */
+      case "session.list": {
+        result(state, frame.id, { sessions: listRpcSessions().map((session) => session.sessionId) });
+        return;
+      }
+      /**
        * 工作区健康：会话锁 / 只读态 / 心跳 / 守卫开关 / worker 状态行。
        *
        * 判据必须在这里算：锁的持有者通常就是**本进程**（开会话时抢的锁），
