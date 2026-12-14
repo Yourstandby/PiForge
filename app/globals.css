@@ -2287,6 +2287,26 @@ html[data-window-hidden="true"] *::after {
 }
 .lightbox-root[data-closing="true"] { animation: lightbox-veil-out 120ms ease-in both; pointer-events: none; }
 .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: transform 120ms ease-in; transform: scale(.97); }
+/* 仓库卡的可拖动行：hover 时左侧露出把手（不占位、不拦点击）。 */
+.repo-row {
+  position: relative;
+}
+.repo-row::before {
+  content: "⋮";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  line-height: 1;
+  color: #c0c7d2;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+.repo-row:hover::before {
+  opacity: 1;
+}
 @media (prefers-reduced-motion: reduce) {
   .lightbox-root,
   .lightbox-stage { animation: none; }

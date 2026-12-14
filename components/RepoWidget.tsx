@@ -20,6 +20,24 @@ import { pullStateColor, type PullRow } from "@/lib/github/pulls";
  */
 const COLLAPSE_KEY = "pi:repo-widget:collapsed";
 
+/** 卡片行的可拖动顺序（localStorage 持久化）：未知 id 丢弃，缺的补到末尾。 */
+type RowId = "branch" | "pr" | "push" | "changes" | "script" | "caps" | "repos" | "github";
+const DEFAULT_ROW_ORDER: RowId[] = ["branch", "pr", "push", "changes", "script", "caps", "repos", "github"];
+const ROW_ORDER_KEY = "pi:repo-widget:row-order";
+
+function readRowOrder(): RowId[] {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(ROW_ORDER_KEY) ?? "null");
+    if (Array.isArray(raw)) {
+      const kept = [...new Set(raw.filter((id): id is RowId => DEFAULT_ROW_ORDER.includes(id as RowId)))];
+      return [...kept, ...DEFAULT_ROW_ORDER.filter((id) => !kept.includes(id))];
+    }
+  } catch {
+    /* 坏值就当没存过 */
+  }
+  return DEFAULT_ROW_ORDER;
+}
+
 const Chevron = ({ open }: { open: boolean }) => (
   <svg
     width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -210,6 +228,40 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
   const openSettings = (tab: "skills" | "mcp" | "extensions") =>
     window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab } }));
 
+  const [rowOrder, setRowOrder] = useState<RowId[]>(DEFAULT_ROW_ORDER);
+  const [draggingRow, setDraggingRow] = useState<RowId | null>(null);
+
+  useEffect(() => setRowOrder(readRowOrder()), []);
+
+  /**
+   * 行拖拽：整块 draggable，拖过别行就换位（实时），松手写回 localStorage。
+   * 行里的按钮是整体拖拽中的子元素，正常的点击不受影响（没拖动就是 click）。
+   */
+  const rowDrag = (id: RowId) => ({
+    draggable: true,
+    style: { order: Math.max(0, rowOrder.indexOf(id)), opacity: draggingRow === id ? 0.4 : undefined },
+    onDragStart: () => setDraggingRow(id),
+    onDragOver: (event: { preventDefault(): void }) => {
+      if (!draggingRow || draggingRow === id) return;
+      event.preventDefault();
+      setRowOrder((current) => {
+        const from = current.indexOf(draggingRow);
+        const to = current.indexOf(id);
+        if (from < 0 || to < 0 || from === to) return current;
+        const next = [...current];
+        next.splice(to, 0, next.splice(from, 1)[0]!);
+        return next;
+      });
+    },
+    onDragEnd: () => {
+      setDraggingRow(null);
+      setRowOrder((current) => {
+        window.localStorage.setItem(ROW_ORDER_KEY, JSON.stringify(current));
+        return current;
+      });
+    },
+  });
+
   /* 本会话加载了几个技能：拿来和总数一起显示成 1/36。 */
   useEffect(() => {
     if (!sessionId) return;
@@ -263,7 +315,7 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
   }
 
   return (
-    <Panel className="absolute right-3 top-3 z-30 w-[16.5rem]">
+    <Panel className="absolute right-3 top-3 z-30 flex w-[16.5rem] flex-col">
       <PanelHeader
         trailing={
           <>
@@ -294,7 +346,7 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
       </PanelHeader>
 
       {/* 分支：点开是弹层（t3 同款），卡片高度不变。 */}
-      <div className="relative">
+      <div className="relative repo-row" {...rowDrag("branch")}>
         <PanelRow
           icon={<BranchGlyph />}
           onClick={() => setOpenBranch((value) => !value)}
@@ -327,11 +379,12 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
 
       {branchPr && (
         <a
+          {...rowDrag("pr")}
           href={branchPr.url}
           target="_blank"
           rel="noreferrer"
           title={`#${branchPr.number} · ${branchPr.title}`}
-          className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
         >
           <span className="flex w-4 shrink-0 items-center justify-center" style={{ color: pullStateColor(branchPr.state) }}>
             <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
@@ -343,11 +396,12 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
         </a>
       )}
       {!branchPr && prHint && (
-        <p className="px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
+        <p {...rowDrag("pr")} className="repo-row px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
           {t("repo.prUnavailable")}
         </p>
       )}
 
+      <div {...rowDrag("push")} className="repo-row">
       <PanelRow
         icon={<PushGlyph />}
         onClick={() => setPushOpen((value) => !value)}
@@ -407,8 +461,9 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
           )}
         </div>
       )}
+      </div>
 
-      <div className="relative">
+      <div className="relative repo-row" {...rowDrag("changes")}>
       <PanelRow
         icon={<ChangesGlyph />}
         onClick={() => setOpenChanges((value) => !value)}
@@ -475,13 +530,15 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
       )}
       </div>
 
-      <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
-        {t("repo.addScript")}
-      </PanelRow>
+      <div {...rowDrag("script")} className="repo-row">
+        <PanelRow icon={<PlusGlyph />} onClick={() => openPanel("terminal")}>
+          {t("repo.addScript")}
+        </PanelRow>
+      </div>
 
       {/* 能力清单：这里只报数 + 跳转，增删改留在设置页（那边有确认与校验）。 */}
       {counts && (
-        <>
+        <div {...rowDrag("caps")} className="repo-row flex flex-col">
           <PanelRow
             icon={<SkillGlyph />}
             onClick={() => openSettings("skills")}
@@ -496,11 +553,11 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
           <PanelRow icon={<PluginGlyph />} onClick={() => openSettings("extensions")} trailing={counts.plugins}>
             {t("extension.extensions")}
           </PanelRow>
-        </>
+        </div>
       )}
 
       {otherRepos.length > 0 && (
-        <>
+        <div {...rowDrag("repos")} className="repo-row flex flex-col">
           <PanelRow icon={<PlusGlyph />} onClick={() => setOpenRepos((value) => !value)} trailing={<Chevron open={openRepos} />}>
             {t("repo.otherRepos")}
           </PanelRow>
@@ -513,15 +570,16 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
               ))}
             </PanelDetail>
           )}
-        </>
+        </div>
       )}
 
       {sync.origin && (
         <a
+          {...rowDrag("github")}
           href={sync.origin}
           target="_blank"
           rel="noreferrer"
-          className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
         >
           <span className="flex w-4 shrink-0 items-center justify-center">
             <GitHubIcon size={12} />
