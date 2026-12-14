@@ -1,27 +1,28 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { ChevronRight, Search, X } from "lucide-react";
 import { useI18n } from "../I18nProvider";
-import "./about-settings.css";
 import {
   SettingsButton,
   SettingsRow,
   SettingsSectionTitle as SectionTitle,
 } from "./SettingsPrimitives";
+import "./about-settings.css";
 
-type ThirdPartyLicense = {
+type ThirdPartyPackage = {
   name: string;
   version: string;
   license: string;
   repository?: string;
   licenseText?: string;
 };
-type LicensesPayload = { packages: ThirdPartyLicense[] };
+
+type LicensesPayload = { packages: ThirdPartyPackage[] };
 
 const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "";
 
-/** 设置 › 关于：应用版本 + 法律信息（隐私政策 / 开源许可）。 */
+/** 设置 › 关于：版本 + 隐私政策 + 开源许可。 */
 export function AboutSettingsSection() {
   const { t } = useI18n();
   const [dialog, setDialog] = useState<"privacy" | "licenses" | null>(null);
@@ -30,8 +31,8 @@ export function AboutSettingsSection() {
     <>
       <SectionTitle>{t("settings.about.app")}</SectionTitle>
       <div className="settings-group">
-        <SettingsRow label={t("settings.about.version")} hint={t("settings.about.versionHint")}>
-          <span className="settings-about-version">{APP_VERSION || "—"}</span>
+        <SettingsRow label={t("settings.about.version")}>
+          <span className="about-version">{APP_VERSION || "—"}</span>
         </SettingsRow>
       </div>
 
@@ -39,19 +40,19 @@ export function AboutSettingsSection() {
       <div className="settings-group">
         <SettingsRow label={t("settings.about.privacy")} hint={t("settings.about.privacyHint")}>
           <SettingsButton onClick={() => setDialog("privacy")}>
-            {t("settings.about.viewPolicy")}
+            {t("settings.about.read")}
           </SettingsButton>
         </SettingsRow>
         <SettingsRow label={t("settings.about.licenses")} hint={t("settings.about.licensesHint")}>
           <SettingsButton onClick={() => setDialog("licenses")}>
-            {t("settings.about.viewLicenses")}
+            {t("settings.about.browseLicenses")}
           </SettingsButton>
         </SettingsRow>
       </div>
 
       {dialog === "privacy" && (
         <AboutDialog title={t("settings.about.privacy")} onClose={() => setDialog(null)}>
-          <p className="settings-about-text">{t("settings.about.privacyBody")}</p>
+          <p className="about-paragraph">{t("settings.about.privacyBody")}</p>
         </AboutDialog>
       )}
       {dialog === "licenses" && <LicensesDialog onClose={() => setDialog(null)} />}
@@ -83,25 +84,25 @@ function AboutDialog({
   return (
     <div className="ui-dialog-backdrop" role="presentation" onClick={onClose}>
       <div
-        className="ui-dialog-surface t-modal flex max-h-[min(640px,calc(100vh-4rem))] w-[min(520px,calc(100vw-2rem))] flex-col rounded-[var(--radius-overlay)] p-4"
+        className="about-dialog ui-dialog-surface t-modal"
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">{title}</h3>
+        <header className="about-dialog-head">
+          <h3 className="about-dialog-title">{title}</h3>
           <button
             type="button"
-            className="settings-reset-button"
+            className="about-dialog-close"
             aria-label={t("settings.about.close")}
             title={t("settings.about.close")}
             onClick={onClose}
           >
             <X size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
-        </div>
-        <div className="mt-3 min-h-0 flex-1 overflow-auto">{children}</div>
+        </header>
+        <div className="about-dialog-body">{children}</div>
       </div>
     </div>
   );
@@ -109,13 +110,15 @@ function AboutDialog({
 
 function LicensesDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  const [packages, setPackages] = useState<ThirdPartyLicense[] | null>(null);
+  const [packages, setPackages] = useState<ThirdPartyPackage[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   useEscapeToClose(onClose);
 
   useEffect(() => {
     let alive = true;
+    setFailed(false);
     fetch("/third-party-licenses.json", { cache: "no-store" })
       .then((res) =>
         res.ok ? (res.json() as Promise<LicensesPayload>) : Promise.reject(new Error(String(res.status)))
@@ -129,7 +132,7 @@ function LicensesDialog({ onClose }: { onClose: () => void }) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [attempt]);
 
   const shown = useMemo(() => {
     if (!packages) return [];
@@ -137,77 +140,83 @@ function LicensesDialog({ onClose }: { onClose: () => void }) {
     return needle ? packages.filter((item) => item.name.toLowerCase().includes(needle)) : packages;
   }, [packages, query]);
 
+  const total = packages?.length ?? 0;
+  const filtering = query.trim().length > 0;
+
   return (
-    <div className="ui-dialog-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="ui-dialog-surface t-modal flex max-h-[min(640px,calc(100vh-4rem))] w-[min(560px,calc(100vw-2rem))] flex-col rounded-[var(--radius-overlay)] p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("settings.about.licenses")}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">{t("settings.about.licenses")}</h3>
-          <button
-            type="button"
-            className="settings-reset-button"
-            aria-label={t("settings.about.close")}
-            title={t("settings.about.close")}
-            onClick={onClose}
-          >
-            <X size={14} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        </div>
-        <p className="settings-row-hint mt-1">{t("settings.about.licensesHint")}</p>
-        {packages && packages.length > 0 && (
-          <div className="mt-2 flex items-center gap-2">
-            <input
-              className="settings-input w-full"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("settings.about.licensesSearch")}
-              aria-label={t("settings.about.licensesSearch")}
-            />
-            <span className="shrink-0 text-xs text-ink-faint">
-              {t("settings.about.licensesCount", { count: String(shown.length) })}
-            </span>
-          </div>
-        )}
-        <div className="mt-2 min-h-0 flex-1 overflow-auto">
-          {failed ? (
-            <p className="settings-row-hint">{t("settings.about.licensesFailed")}</p>
-          ) : !packages ? (
-            <p className="settings-row-hint">{t("settings.about.licensesLoading")}</p>
-          ) : (
-            <ul className="settings-about-licenses">
-              {shown.map((item) => (
-                <li key={item.name + "@" + item.version} className="settings-about-license">
-                  <details className="settings-about-license-details">
-                    <summary className="settings-about-license-summary">
-                      <span className="settings-about-license-name">
-                        {item.repository ? (
-                          <a href={item.repository} target="_blank" rel="noreferrer">
-                            {item.name}
-                          </a>
-                        ) : (
-                          item.name
-                        )}
-                        <span className="text-ink-faint"> {item.version}</span>
-                      </span>
-                      <span className="settings-about-license-id">{item.license}</span>
-                    </summary>
-                    {item.licenseText ? (
-                      <pre className="settings-about-license-text">{item.licenseText}</pre>
-                    ) : (
-                      <p className="settings-row-hint">{t("settings.about.licensesNoText")}</p>
-                    )}
-                  </details>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+    <AboutDialog title={t("settings.about.licenses")} onClose={onClose}>
+      <div className="about-licenses-toolbar">
+        <label className="about-search">
+          <Search size={13} strokeWidth={1.75} aria-hidden="true" className="about-search-icon" />
+          <input
+            className="settings-input about-search-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("settings.about.searchPackages")}
+            aria-label={t("settings.about.searchPackages")}
+          />
+        </label>
+        <span className="about-licenses-count" aria-live="polite">
+          {filtering
+            ? t("settings.about.packagesFiltered", {
+                shown: String(shown.length),
+                total: String(total),
+              })
+            : t("settings.about.packagesCount", { count: String(total) })}
+        </span>
       </div>
-    </div>
+
+      {failed ? (
+        <div className="about-empty">
+          <p>{t("settings.about.licensesFailed")}</p>
+          <SettingsButton onClick={() => setAttempt((value) => value + 1)}>
+            {t("settings.about.retry")}
+          </SettingsButton>
+        </div>
+      ) : !packages ? (
+        <ul className="about-licenses" aria-busy="true" aria-label={t("settings.about.licensesLoading")}>
+          {[0, 1, 2, 3, 4].map((row) => (
+            <li key={row} className="about-license about-license-skeleton" />
+          ))}
+        </ul>
+      ) : shown.length === 0 ? (
+        <div className="about-empty">
+          <p>{t("settings.about.packagesEmpty", { query: query.trim() })}</p>
+          <SettingsButton onClick={() => setQuery("")}>{t("settings.about.clearSearch")}</SettingsButton>
+        </div>
+      ) : (
+        <ul className="about-licenses">
+          {shown.map((item) => (
+            <li key={item.name + "@" + item.version}>
+              <details className="about-license">
+                <summary className="about-license-summary">
+                  <ChevronRight
+                    className="about-license-chevron"
+                    size={12}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                  <span className="about-license-name">{item.name}</span>
+                  <span className="about-license-version">{item.version}</span>
+                  <span className="about-license-badge">{item.license}</span>
+                </summary>
+                <div className="about-license-detail">
+                  {item.repository && (
+                    <a className="about-license-link" href={item.repository} target="_blank" rel="noreferrer">
+                      {item.repository.replace(/^https?:\/\//, "")}
+                    </a>
+                  )}
+                  {item.licenseText ? (
+                    <pre className="about-license-text">{item.licenseText}</pre>
+                  ) : (
+                    <p className="about-license-missing">{t("settings.about.noLicenseText")}</p>
+                  )}
+                </div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AboutDialog>
   );
 }
