@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   FileCode,
   GitBranch,
+  GitPullRequest,
   Globe,
   Network,
   PanelRightClose,
@@ -32,11 +33,13 @@ import { FabricPanel } from "./FabricPanel";
 import { PluginPanel } from "./PluginPanel";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { WatchdogPanel, WatchdogTabBadge } from "./watchdog/WatchdogPanel";
+import { PullRequestsPanel } from "./PullRequestsPanel";
 
 
 type PanelTab =
   | "files"
   | "git"
+  | "pulls"
   | "browser"
   | "processes"
   | "terminal"
@@ -53,6 +56,7 @@ type PanelTab =
 const PANEL_TABS = [
   { id: "files" as const, labelKey: "tab.files" as const, Icon: FileCode },
   { id: "git" as const, labelKey: "tab.git" as const, Icon: GitBranch },
+  { id: "pulls" as const, labelKey: "tab.pulls" as const, Icon: GitPullRequest },
   { id: "browser" as const, labelKey: "tab.browser" as const, Icon: Globe },
   { id: "processes" as const, labelKey: "tab.processes" as const, Icon: Terminal },
   { id: "terminal" as const, labelKey: "tab.terminal" as const, Icon: SquareTerminal },
@@ -411,6 +415,11 @@ export function FilePanel({
         {/* Git stays mounted so its list/diff state survives tab switches. */}
         <div className={tab === "git" ? "h-full" : "hidden"}>
           <GitPanel cwd={cwd} active={tab === "git"} refreshKey={explorerRefreshKey} />
+        </div>
+
+        {/* PR 面板同样常驻：切标签回来不用重拉。只读，不碰 token。 */}
+        <div className={tab === "pulls" ? "h-full" : "hidden"}>
+          <PullRequestsPanel cwd={cwd} active={tab === "pulls"} />
         </div>
 
         {/*
