@@ -7,9 +7,10 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, X } from "lucide-react";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ToolIcon } from "./ToolIcon";
+import { getFileIcon } from "./FileIcons";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -95,7 +96,8 @@ function FilePathButton({
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={FILE_REF_CHIP}
     >
-      <FileText size={11} strokeWidth={2.2} className="shrink-0 opacity-70" aria-hidden="true" />
+      {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 12)}</span>
       {children}
     </button>
   );
