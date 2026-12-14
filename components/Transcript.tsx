@@ -72,7 +72,7 @@ const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
  * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
  */
 const FILE_REF_CHIP =
-  "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline font-mono text-[0.92em] transition-colors";
+  "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-[3px] align-baseline font-mono text-[0.98em] transition-colors";
 
 function FilePathButton({
   reference,
@@ -104,7 +104,7 @@ function FilePathButton({
       }}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
-      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 12)}</span>
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 14)}</span>
       {children}
     </button>
   );
