@@ -8,7 +8,8 @@
  * 并通过 modelsVersion 让会话重新拉取模型、把活跃会话也切过去。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, ShieldCheck, ShieldAlert, Sparkles } from "lucide-react";
+import { Loader2, ShieldCheck, ShieldAlert } from "lucide-react";
+import { SettingsRow } from "./settings/SettingsPrimitives";
 import { ModalSurface } from "./ModalSurface";
 import { ErrorNotice } from "./ErrorNotice";
 import type { TranslationKey, TranslationValues } from "@/lib/i18n";
@@ -130,6 +131,17 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
     [data],
   );
 
+  // 下拉按 Provider 分组（同 Auto 路由页的 optgroup），选项里不再逐条重复「云端 ·」前缀。
+  const providerGroups = useMemo(() => {
+    const map = new Map<string, SceneModelOption[]>();
+    for (const model of data?.models ?? []) {
+      const list = map.get(model.provider);
+      if (list) list.push(model);
+      else map.set(model.provider, [model]);
+    }
+    return [...map.entries()];
+  }, [data]);
+
   const profileFromLanes = useCallback((): SceneProfile | null => {
     const profile: SceneProfile = {};
     let any = false;
@@ -230,47 +242,42 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           </p>
         ) : (
           <>
-            <div className="flex items-center gap-2">
-              <span className="text-[12px] text-[var(--text-muted)]">
-                {t("settings.scene.current", {
-                  scene:
-                    active === "private"
-                      ? t("settings.scene.private")
-                      : t("settings.scene.normal"),
-                })}
-              </span>
-              {localProviders.size === 0 && (
-                <span className="text-[11px] text-ink-faint">
-                  {t("settings.scene.noLocalProvider")}
-                </span>
-              )}
-            </div>
+            <p className="text-[12px] text-ink-muted">
+              {t("settings.scene.current", {
+                scene:
+                  active === "private"
+                    ? t("settings.scene.private")
+                    : t("settings.scene.normal"),
+              })}
+              {localProviders.size === 0 && ` · ${t("settings.scene.noLocalProvider")}`}
+            </p>
 
-            <div className="flex flex-col gap-2">
+            <div className="settings-group">
               {SCENE_MODEL_LANES.map((lane) => (
-                <label key={lane} className="flex flex-col gap-1">
-                  <span className="text-[12px] font-medium text-ink">{laneLabel(lane, t)}</span>
+                <SettingsRow key={lane} label={laneLabel(lane, t)}>
                   <select
                     value={lanes[lane]}
+                    aria-label={laneLabel(lane, t)}
                     onChange={(event) =>
                       setLanes((prev) => ({ ...prev, [lane]: event.target.value }))
                     }
-                    className="h-7 rounded-md border border-border bg-[var(--bg-elevated)] px-2 text-[12px] text-ink outline-none focus:border-accent/50"
+                    className="settings-select w-[240px]"
                   >
                     <option value="">{t("settings.scene.laneUnset")}</option>
-                    {(data?.models ?? []).map((model) => (
-                      <option
-                        key={`${model.provider}:${model.id}`}
-                        value={`${model.provider}:${model.id}`}
+                    {providerGroups.map(([provider, models]) => (
+                      <optgroup
+                        key={provider}
+                        label={`${localProviders.has(provider) ? t("settings.scene.localTag") : t("settings.scene.cloudTag")}${provider}`}
                       >
-                        {localProviders.has(model.provider)
-                          ? t("settings.scene.localTag")
-                          : t("settings.scene.cloudTag")}
-                        {model.provider} / {model.name}
-                      </option>
+                        {models.map((model) => (
+                          <option key={`${provider}:${model.id}`} value={`${provider}:${model.id}`}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
-                </label>
+                </SettingsRow>
               ))}
             </div>
 
@@ -281,7 +288,6 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
                 disabled={!data?.draft}
                 className="flex items-center gap-1.5 settings-button settings-button--ghost disabled:opacity-50"
               >
-                <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" />
                 {t("settings.scene.autofill")}
               </button>
               <span className="text-[11px] text-ink-faint">
@@ -290,20 +296,9 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
             </div>
 
             {privateIssues.length > 0 && (
-              <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2">
-                <p className="text-[12px] text-warning">
-                  {t("settings.scene.privateUnavailable", {
-                    count: privateIssues.length,
-                  })}
-                </p>
-                <ul className="mt-1 flex flex-col gap-0.5">
-                  {privateIssues.slice(0, 6).map((issue, index) => (
-                    <li key={`${issue.lane}-${index}`} className="text-[11px] text-warning">
-                      {issueText(issue, t)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <p className="text-[12px] text-warning">
+                {t("settings.scene.privateUnavailable", { count: privateIssues.length })}
+              </p>
             )}
 
             {blocked && blocked.length > 0 && (
