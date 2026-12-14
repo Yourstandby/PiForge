@@ -78,8 +78,10 @@ function Frame({ size, color = DIM, children }: IconProps & { color?: string; ch
 }
 
 /**
- * 语言类：纸形 + 3px 等宽小字。字号与基线固定，换成 PY / RS 也不会错位。
- * 带 JSX/TSX 变体的语言不写第三个字母（14px 下必糊），改在右下角点一个小实点。
+ * 语言类：纸形 + 等宽小字。字号与基线固定，换成 PY / RS 也不会错位。
+ * 两个字母放到 4.6（原来 3.3 在 14~18px 图标上只有 3px 高，读不出 TS/JS）；
+ * 三个字母（SQL / C#）退回 3.8 免得撑出纸面。带 JSX/TSX 变体的不写第三个字母，
+ * 改在右下角点一个小实点。
  */
 function LangIcon({
   label,
@@ -92,14 +94,15 @@ function LangIcon({
   variant?: boolean;
   size?: number;
 }) {
+  const fontSize = label.length >= 3 ? 3.8 : 4.6;
   return (
     <Frame size={size} color={tint(token)}>
-      {variant && <circle cx="10.2" cy="11" r="0.85" fill="currentColor" stroke="none" />}
+      {variant && <circle cx="10.6" cy="11.5" r="0.8" fill="currentColor" stroke="none" />}
       <text
-        x={variant ? 7.1 : 7.9}
-        y="11.4"
+        x={variant ? 6.9 : 7.9}
+        y="11.6"
         textAnchor="middle"
-        fontSize="3.3"
+        fontSize={fontSize}
         fontFamily="var(--font-mono), monospace"
         fontWeight="600"
         fill="currentColor"
