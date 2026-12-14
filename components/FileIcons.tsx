@@ -78,10 +78,12 @@ function Frame({ size, color = DIM, children }: IconProps & { color?: string; ch
 }
 
 /**
- * 语言类：纸形 + 等宽小字。字号与基线固定，换成 PY / RS 也不会错位。
- * 两个字母放到 4.6（原来 3.3 在 14~18px 图标上只有 3px 高，读不出 TS/JS）；
- * 三个字母（SQL / C#）退回 3.8 免得撑出纸面。带 JSX/TSX 变体的不写第三个字母，
- * 改在右下角点一个小实点。
+ * 语言类：整格色块徽标 + 大字（学 VS Code 的 TS/JS 方块）。
+ *
+ * 以前把字塞进折角纸里：16 格画布的纸张只有 8 格宽，字号最大 3~5，
+ * 缩到 14~18px 的图标上字高只有 3~5px，怎么调都读不出来。
+ * 换成不留纸张的整格圆角方块，字母可以占到 8~10 格，才看得清。
+ * TSX / JSX 直接写全三个字母（不再用小圆点区分）。
  */
 function LangIcon({
   label,
@@ -94,24 +96,41 @@ function LangIcon({
   variant?: boolean;
   size?: number;
 }) {
-  const fontSize = label.length >= 3 ? 3.8 : 4.6;
+  const text = variant ? `${label}X` : label;
+  const fontSize = text.length >= 3 ? 6.4 : 8.4;
   return (
-    <Frame size={size} color={tint(token)}>
-      {variant && <circle cx="10.6" cy="11.5" r="0.8" fill="currentColor" stroke="none" />}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      style={{ color: tint(token) }}
+    >
+      <rect
+        x="0.8"
+        y="0.8"
+        width="14.4"
+        height="14.4"
+        rx="3.4"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.1"
+      />
       <text
-        x={variant ? 6.9 : 7.9}
+        x="8"
         y="11.6"
         textAnchor="middle"
         fontSize={fontSize}
         fontFamily="var(--font-mono), monospace"
-        fontWeight="600"
+        fontWeight="700"
         fill="currentColor"
         stroke="none"
-        letterSpacing="0"
+        letterSpacing="-0.2"
       >
-        {label}
+        {text}
       </text>
-    </Frame>
+    </svg>
   );
 }
 
