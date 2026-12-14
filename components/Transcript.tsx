@@ -913,6 +913,11 @@ function assistantBlocks(
 function formatDuration(ms: number | undefined): string | null {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
   if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms >= 60_000) {
+    const m = Math.floor(ms / 60_000);
+    const s = Math.floor((ms % 60_000) / 1000);
+    return `${m} 分 ${String(s).padStart(2, "0")} 秒`;
+  }
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
