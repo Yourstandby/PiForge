@@ -35,8 +35,15 @@ function isolateWorktreeRoot(): { dir: string; restore: () => void } {
   };
 }
 
+// 钩子里跑测试时父进程带着 GIT_DIR 等变量（指向主仓库），子进程会误提交进去。
+const gitEnv = (): NodeJS.ProcessEnv => {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE"]) delete env[key];
+  return env;
+};
+
 const run = (cwd: string, args: string[]): string =>
-  execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-wt-"));
