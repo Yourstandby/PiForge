@@ -26,6 +26,8 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   const [busy, setBusy] = useState(false);
   /** 当前分支对应的 PR（t3 卡片上那行 feat(…): 标题 #118 ✓）。 */
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
+  /** PR 查不到时的原因（没 token、限流、网络不通）——不静默，否则用户以为没 PR。 */
+  const [prHint, setPrHint] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; prUrl?: string; reason?: string } | null>(null);
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -61,11 +63,15 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
     let alive = true;
     fetch(`/api/github/pulls?cwd=${encodeURIComponent(cwd)}&branch=${encodeURIComponent(branch)}`, { cache: "no-store" })
       .then((response) => response.json())
-      .then((data: { pulls?: PullRow[] }) => {
-        if (alive) setBranchPr(data.pulls?.[0] ?? null);
+      .then((data: { pulls?: PullRow[]; ok?: boolean; reason?: string }) => {
+        if (!alive) return;
+        setBranchPr(data.pulls?.[0] ?? null);
+        setPrHint(data.ok === false ? (data.reason ?? "PR 查询失败") : null);
       })
       .catch(() => {
-        if (alive) setBranchPr(null);
+        if (!alive) return;
+        setBranchPr(null);
+        setPrHint("GitHub 请求没通（网络或代理）");
       });
     return () => {
       alive = false;
@@ -172,8 +178,10 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           <span className="text-[#3E8A63]">+{sync.insertions.toLocaleString()}</span>{" "}
           <span className="text-[#B0443C]">−{sync.deletions.toLocaleString()}</span>
         </span>
-        {sync.upstream && (
-          <span className="min-w-0 truncate text-[10px] text-ink-faint">vs {sync.upstream}</span>
+        {(sync.compareBase ?? sync.upstream) && (
+          <span className="min-w-0 truncate text-[10px] text-ink-faint">
+            对比 {sync.compareBase ?? sync.upstream}
+          </span>
         )}
       </div>
 
@@ -194,6 +202,12 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           <span className="min-w-0 flex-1 truncate">{branchPr.title}</span>
           <span className="shrink-0 font-mono text-[10.5px] text-ink-faint">#{branchPr.number}</span>
         </a>
+      )}
+
+      {!branchPr && prHint && (
+        <p className="mb-1 px-1 text-[10px] text-ink-faint" title={prHint}>
+          {t("repo.prUnavailable")}
+        </p>
       )}
 
       {/* 快捷推送：点开才出现表单，避免一直摆着一个"会推代码"的按钮。 */}

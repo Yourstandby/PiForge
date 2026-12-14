@@ -19,6 +19,8 @@ export interface GitSyncSnapshot {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** 「更改」的对比基线（默认分支优先，和 t3 的 "对比 origin/…" 一个意思）。 */
+  compareBase: string | null;
   /** 相对**基线**（上游与本地的 merge-base，含未提交改动）的增删行数。 */
   insertions: number;
   deletions: number;
@@ -67,6 +69,7 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
   const upstream = (await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])) || null;
   let ahead = 0;
   let behind = 0;
+  let compareBase: string | null = null;
   let insertions = 0;
   let deletions = 0;
   let files = 0;
@@ -83,9 +86,15 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
      * 所以工作区里还没提交的改动也算进去 —— 改文件时数字当场就动。
      * 用 `upstream...HEAD` 三点只算已提交，边写代码边看会是"没变化"。
      */
-    const base = await git(cwd, ["merge-base", upstream, "HEAD"]);
-    const numstat = await git(cwd, ["diff", "--numstat", base ? base : `${upstream}...HEAD`]);
+    /**
+     * 基线挑法（和 t3 一致：默认拿远端默认分支当基线 —— 工作分支相对 main 的差距，
+     * 才是"这次一共改了多少"）：origin/HEAD → 上游分支。
+     */
+    const defaultBranch = (await git(cwd, ["rev-parse", "--abbrev-ref", "origin/HEAD"])) || null;
+    compareBase = defaultBranch && defaultBranch !== "origin/HEAD" ? defaultBranch : upstream;
+    const base = await git(cwd, ["merge-base", compareBase, "HEAD"]);
+    const numstat = await git(cwd, ["diff", "--numstat", base ? base : `${compareBase}...HEAD`]);
     if (numstat) ({ insertions, deletions, files } = sumNumstat(numstat));
   }
-  return { origin, branch, upstream, ahead, behind, insertions, deletions, files };
+  return { origin, branch, upstream, ahead, behind, compareBase, insertions, deletions, files };
 }
