@@ -9,12 +9,16 @@
  * 之后由 `components/ThemeBoot.tsx` 挂载时再校正并监听系统主题变化。
  */
 import { getElectronApi } from "./electron-api.ts";
+import { THEME_STYLES, type ThemeStyleId } from "./theme-palettes.ts";
+import { findCustomTheme } from "./custom-themes.ts";
 import type { TranslationKey } from "./i18n/index.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "pi-theme";
+/** 主题包（t3code 的配色集）与明暗偏好分开存：同一套主题包要能跑浅色和深色。 */
+export const THEME_STYLE_STORAGE_KEY = "pi-theme-style";
 
 export const THEME_OPTIONS: ReadonlyArray<{
   labelKey: TranslationKey;
@@ -46,11 +50,60 @@ export function resolveTheme(preference: ThemePreference): ResolvedTheme {
     : "light";
 }
 
+export function readStoredThemeStyle(): ThemeStyleId | string {
+  if (typeof window === "undefined") return "default";
+  try {
+    const raw = window.localStorage.getItem(THEME_STYLE_STORAGE_KEY);
+    if (!raw) return "default";
+    if (raw in THEME_STYLES) return raw as ThemeStyleId;
+    // 自定义主题存在 localStorage 里，被删掉后残留的 id 要退回默认，别留个空 data-style。
+    return findCustomTheme(raw) ? raw : "default";
+  } catch {
+    return "default";
+  }
+}
+
+export function saveThemeStyle(id: ThemeStyleId): void {
+  try {
+    window.localStorage.setItem(THEME_STYLE_STORAGE_KEY, id);
+  } catch {
+    // private mode / restricted storage
+  }
+}
+
+/**
+ * 切主题包：只写 `<html data-style>`，铺色全在 globals.css 生成好的
+ * `:root[data-style="…"]` 块里 —— 明暗仍由 `data-theme` 决定，两者正交。
+ */
+/** 上一次由自定义主题写进 :root 的变量名，换主题时要逐条清掉（内联优先级最高）。 */
+let appliedCustomVars: string[] = [];
+
+export function applyThemeStyle(id: ThemeStyleId | string): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  for (const name of appliedCustomVars) root.style.removeProperty(name);
+  appliedCustomVars = [];
+  if (id === "default") {
+    delete root.dataset.style;
+    return;
+  }
+  root.dataset.style = id;
+  // 内建主题包的颜色在 globals.css 生成段里；自定义主题没有那段 CSS，只能写内联变量。
+  const custom = id in THEME_STYLES ? null : findCustomTheme(id);
+  if (!custom) return;
+  const vars = root.dataset.theme === "dark" ? custom.dark : custom.light;
+  for (const [name, value] of Object.entries(vars)) {
+    root.style.setProperty(name, value);
+    appliedCustomVars.push(name);
+  }
+}
+
 export function applyTheme(preference: ThemePreference): ResolvedTheme {
   const resolved = resolveTheme(preference);
   if (typeof document !== "undefined") {
     const root = document.documentElement;
     root.dataset.theme = resolved;
+    applyThemeStyle(readStoredThemeStyle());
     root.style.colorScheme = resolved;
     // 右上角三个原生窗口按钮由 Electron 画在渲染层之上，颜色只能经 IPC 同步；
     // 否则切到深色后标题栏换成 #1f232a，按钮区还停在启动时那一档。

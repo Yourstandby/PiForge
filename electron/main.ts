@@ -16,6 +16,7 @@ import {
   type CloseAction,
 } from "./close-preference";
 import { waitForNextServerReady } from "./server-wait";
+import { detectEditors, openInEditor } from "./editor-open";
 import { killProcessDescendants, killProcessTree } from "./process-tree";
 import { childProcessEnv } from "./env-filter";
 import { choosePort } from "./port-selection";
@@ -1720,6 +1721,11 @@ function registerIpcHandlers() {
    * 只做定位（showItemInFolder），不接受 shell.openPath —— 那等于给渲染层
    * 一个能执行任意路径的开关。
    */
+  ipcMain.handle("editors:detect", async () => detectEditors());
+  ipcMain.handle("editors:open", async (_event, editorId: unknown, target: unknown) =>
+    openInEditor(editorId, target)
+  );
+
   ipcMain.handle("files:reveal", async (_event, target: unknown) => {
     if (typeof target !== "string" || !target.trim()) {
       return { ok: false, error: "invalid path" };

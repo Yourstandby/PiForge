@@ -20,7 +20,7 @@ import { ThemeBoot } from "@/components/ThemeBoot";
 /** 首屏防闪烁：在 React 之前把夜晚模式写到 <html data-theme>。
  *  偏好存 localStorage 的 `pi-theme`（见 lib/theme.ts），与 I18nProvider 的语言
  *  偏好同一套做法——服务端不参与，所以这里只能是内联脚本。 */
-const THEME_BOOT_SCRIPT = `(function(){try{var p=localStorage.getItem("pi-theme");if(p!=="light"&&p!=="dark")p="system";var d=p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.dataset.theme=d?"dark":"light";r.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
+const THEME_BOOT_SCRIPT = `(function(){try{var p=localStorage.getItem("pi-theme");if(p!=="light"&&p!=="dark")p="system";var d=p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;var s=localStorage.getItem("pi-theme-style");if(s&&/^[a-z0-9-]+$/.test(s))r.dataset.style=s;r.dataset.theme=d?"dark":"light";r.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
 export const metadata: Metadata = {
   title: "PiForge",

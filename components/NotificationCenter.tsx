@@ -38,6 +38,30 @@ interface Props {
  */
 
 const VISIBLE_MAX = 4;
+
+/** 读一次 desktop-settings，并跟随设置页的保存即时切换。 */
+function useInAppNotifications(): boolean {
+  const [enabled, setEnabled] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void fetch("/api/desktop-settings", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { inAppNotifications?: unknown } | null) => {
+        if (alive && typeof data?.inAppNotifications === "boolean") setEnabled(data.inAppNotifications);
+      })
+      .catch(() => {});
+    const onPref = (event: Event) => {
+      const enabledNext = (event as CustomEvent<{ enabled?: unknown }>).detail?.enabled;
+      if (typeof enabledNext === "boolean") setEnabled(enabledNext);
+    };
+    window.addEventListener("piforge:in-app-notifications", onPref);
+    return () => {
+      alive = false;
+      window.removeEventListener("piforge:in-app-notifications", onPref);
+    };
+  }, []);
+  return enabled;
+}
 const DONE_AUTO_HIDE_MS = 12_000;
 const DONE_FADE_MS = 700;
 
@@ -209,7 +233,11 @@ function useNarrowViewport(maxWidth = 900): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
 
-export function NotificationCenter({ doneItems, onOpenDone, onReadDone }: Props) {
+export function NotificationCenter({ doneItems: allDoneItems, onOpenDone, onReadDone }: Props) {
+  // 应用内通知（desktop-settings.inAppNotifications，默认开）：关掉只是不弹完成卡，
+  // 扩展的告警/错误照旧 —— 用户关的是"别的会话跑完了"，不是"出错了"。
+  const inAppEnabled = useInAppNotifications();
+  const doneItems = inAppEnabled ? allDoneItems : [];
   const { t } = useI18n();
   const narrow = useNarrowViewport();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
