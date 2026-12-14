@@ -171,3 +171,44 @@ export function upsertCustomTheme(themes: CustomTheme[], theme: CustomTheme): Cu
   next[index] = theme;
   return next;
 }
+
+/**
+ * 把主题里的颜色（hex / rgb() / oklch()）转成 `<input type="color">` 吃得下的 #rrggbb。
+ * 主题包的值几乎都是 oklch()，原样塞进 color input 只会得到一块黑。
+ */
+export function cssColorToHex(value: string, fallback = "#000000"): string {
+  const raw = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`.toLowerCase();
+  }
+  const rgb = raw.match(/^rgba?\(\s*([0-9.]+)[\s,]+([0-9.]+)[\s,]+([0-9.]+)/i);
+  if (rgb) return toHex(Number(rgb[1]), Number(rgb[2]), Number(rgb[3]));
+  const oklch = raw.match(/^oklch\(\s*([0-9.]+)(%?)[\s,]+([0-9.]+)[\s,]+([0-9.]+)/i);
+  if (!oklch) return fallback;
+  const lightness = Number(oklch[1]) / (oklch[2] ? 100 : 1);
+  const chroma = Number(oklch[3]);
+  const hue = (Number(oklch[4]) * Math.PI) / 180;
+  const a = chroma * Math.cos(hue);
+  const b = chroma * Math.sin(hue);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((v) => {
+    const gamma = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+    return Math.min(255, Math.max(0, Math.round(gamma * 255)));
+  });
+  return toHex(lin[0], lin[1], lin[2]);
+}
+
+function toHex(r: number, g: number, b: number): string {
+  const part = (n: number) =>
+    Math.min(255, Math.max(0, Math.round(Number.isFinite(n) ? n : 0)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${part(r)}${part(g)}${part(b)}`;
+}

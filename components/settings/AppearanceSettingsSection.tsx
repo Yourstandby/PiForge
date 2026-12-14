@@ -17,6 +17,7 @@ import {
   parseThemeImport,
   readCustomThemes,
   saveCustomThemes,
+  cssColorToHex,
   serializeThemeFile,
   upsertCustomTheme,
   validateThemeFile,
@@ -225,12 +226,13 @@ export function AppearanceSettingsSection() {
         : (THEME_STYLES[baseId as keyof typeof THEME_STYLES] ??
           customThemes.find((theme) => theme.id === baseId) ??
           null);
+    // 主题包的颜色多是 oklch()，color input 只认 #rrggbb，不转会全黑。
     setDraft({
       label: "",
-      lightBg: palette?.light["--bg"] ?? "#fcfcfa",
-      lightAccent: palette?.light["--accent"] ?? "#3b82f6",
-      darkBg: palette?.dark["--bg"] ?? "#14171c",
-      darkAccent: palette?.dark["--accent"] ?? "#3b82f6",
+      lightBg: cssColorToHex(palette?.light["--bg"] ?? "", "#fcfcfa"),
+      lightAccent: cssColorToHex(palette?.light["--accent"] ?? "", "#3b82f6"),
+      darkBg: cssColorToHex(palette?.dark["--bg"] ?? "", "#14171c"),
+      darkAccent: cssColorToHex(palette?.dark["--accent"] ?? "", "#3b82f6"),
     });
   };
 
@@ -341,6 +343,7 @@ export function AppearanceSettingsSection() {
             <SettingsRow label={t("settings.appearance.themeName")}>
               <input
                 className="settings-input"
+                placeholder={t("settings.appearance.themeName")}
                 value={draft.label}
                 maxLength={48}
                 onChange={(event) => setDraft({ ...draft, label: event.target.value })}
