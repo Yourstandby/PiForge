@@ -2009,11 +2009,22 @@ function AssistantBlocks({
   const processRunning = live && !finalStarted && !trailingText;
   const processStats = summarizeProcess(groups);
   const processDuration = processStats.ms === undefined ? null : formatDuration(processStats.ms);
-  // 跑完默认收起：整轮结束只留「工作 28s · 9 步」一行，点开才看明细。
-  // 跑动中强制展开（否则流式输出被折起来等于看不见），用户手动点过就按他的记忆走。
-  const processExpanded = processRunning || (processOpen ?? false);
+  // 默认收起：只留「工作 28s · 9 步」+ 最后一条过程行，点开才看全部明细。
+  // 跑动中同样不铺历史——正在跑的那条就是最后一条，它自己会转圈、报耗时。
+  const processExpanded = processOpen ?? false;
   // t3 的 buildTurnFolds：过程只有一条时不生成折叠行（折了等于什么都没藏）。
   const processFoldable = processStats.steps > 1;
+  /**
+   * 收起时只渲染最后一条过程行（思考或工具）——t3 折叠时只留 terminalEntry 的
+   * 同一个用意：长回合不该把几十条历史刷在眼前，此刻有用的只有最新那条。
+   */
+  const collapsedTail: RoundProcessGroup[] = (() => {
+    const last = groups[groups.length - 1];
+    if (!last) return [];
+    if (last.tools.length > 0) return [{ tools: last.tools.slice(-1) }];
+    return [{ ...(last.thinking ? { thinking: last.thinking } : {}), tools: [] }];
+  })();
+  const visibleGroups = processExpanded || !processFoldable ? groups : collapsedTail;
   const processLabel = processRunning
     ? t("transcript.working")
     : processDuration
@@ -2057,9 +2068,8 @@ function AssistantBlocks({
           不再先分组成"思考栏 + 它的工具堆"。思考降级成普通工作行、工具仍是卡片
           （卡片自带 tokens/金额/分支，那是我们要保留的能力）。 */}
       {showProcess &&
-        (!processFoldable || processExpanded) &&
-        groups.map((group, index) => (
-          <Fragment key={`process-${index}`}>
+        visibleGroups.map((group, index) => (
+          <Fragment key={`process-${processExpanded ? "all" : "tail"}-${index}`}>
             {group.thinking && (
               <ThinkingSection
                 items={[group.thinking]}
