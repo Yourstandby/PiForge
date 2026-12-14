@@ -40,6 +40,8 @@ test("回滚文件：只有拍到快照才给入口，并且必须经过确认�
   // 没有快照就别显示按钮：点了什么都不会发生的入口比没有更糟。
   assert.equal(surface.includes("retractNotice.checkpoint &&"), true);
   assert.equal(surface.includes("fetchCheckpointDiff("), true);
+  // leafId 精确匹配会因 system entry 错位，必须带上祖先链兜底。
+  assert.equal(surface.includes("fetchCheckpointForLeaf(sid, plan.leafId, chain)"), true);
   // 真正动文件前必须走 dry-run → 确认框 → apply 三步。
   assert.equal(surface.includes("handleOpenFileRollback"), true);
   assert.equal(surface.includes("handleConfirmFileRollback"), true);

@@ -33,7 +33,7 @@ import { useSessionScope } from "@/hooks/useSessionScope";
 import { useI18n } from "./I18nProvider";
 import { conversationToMarkdown } from "@/lib/conversation-markdown";
 import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-view";
-import { planRetract } from "@/lib/session-retract";
+import { leafChain, planRetract } from "@/lib/session-retract";
 import {
   applyCheckpointRestore,
   captureTurnCheckpoint,
@@ -313,6 +313,8 @@ function ChatSession({
   const [retractNotice, setRetractNotice] = useState<{
     restoreLeafId: string;
     removed: number;
+    /** 撤掉几轮（用户消息数）；removed 是记录数，一轮能展开成几十条。 */
+    turns: number;
     /** 撤回落点（= 被撤消息的父 leaf）：文件回滚按它找快照。 */
     leafId: string | null;
     /** 这一轮拍到的快照；没有就不显示「回滚文件」（点了也没事发生）。 */
@@ -1243,10 +1245,13 @@ function ChatSession({
         // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
         if (!result) return;
         const sid = session?.id;
-        const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId) : null;
+        // 精确 leafId 常对不上（user 消息前多插了 system entry），带上祖先链兜底。
+        const chain = leafChain(chat.branches?.nodes ?? [], plan.leafId);
+        const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId, chain) : null;
         setRetractNotice({
           restoreLeafId: plan.restoreLeafId,
           removed: plan.removed,
+          turns: plan.turns,
           leafId: plan.leafId,
           checkpoint,
           rollbackUndo: null,
@@ -1269,13 +1274,15 @@ function ChatSession({
     const sid = session?.id;
     if (!notice || !sid) return;
     try {
-      const diff = await fetchCheckpointDiff(sid, notice.leafId);
+      // 兜底匹配到的快照挂在祖先 leaf 上，diff/restore 要用它自己的 leafId。
+      const leafId = notice.checkpoint?.leafId ?? notice.leafId;
+      const diff = await fetchCheckpointDiff(sid, leafId);
       if (!diff.checkpoint) return;
       if (diff.restore.length === 0 && diff.remove.length === 0) {
         setCompactToast({ ok: true, info: true, text: t("chat.retractRollbackEmpty") });
         return;
       }
-      setFileRollback({ leafId: notice.leafId, diff });
+      setFileRollback({ leafId, diff });
     } catch (error) {
       setCompactToast({
         ok: false,
@@ -2235,8 +2242,11 @@ function ChatSession({
           className="mb-1 flex max-w-full min-w-0 shrink-0 items-center gap-1.5 self-start rounded-lg border border-[#E7E9EE] bg-[#F7F8FA] px-2 py-1 text-[11.5px] text-ink-muted"
         >
           <Undo2 size={11} strokeWidth={2} className="shrink-0 text-ink-faint" aria-hidden="true" />
-          <span className="min-w-0 truncate" title={t("chat.retracted", { count: retractNotice.removed })}>
-            {t("chat.retracted", { count: retractNotice.removed })}
+          <span
+            className="min-w-0 truncate"
+            title={t("chat.retracted", { turns: retractNotice.turns, count: retractNotice.removed })}
+          >
+            {t("chat.retracted", { turns: retractNotice.turns, count: retractNotice.removed })}
           </span>
           {retractNotice.rollbackUndo && (
             <button
