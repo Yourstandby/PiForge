@@ -11,6 +11,12 @@ import {
 import type { OnDemandSource } from "@/lib/domain-tools";
 import { Settings2, X } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
+import {
+  SettingsRow as Row,
+  SettingsSegmented as Segmented,
+  SettingsSectionTitle as SectionTitle,
+  SettingsToggle as Toggle,
+} from "./settings/SettingsPrimitives";
 import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
@@ -162,77 +168,6 @@ export interface SettingsSnapshot {
 
 /* 下面四个部件与 app/globals.css 的 .settings-* 一一对应。
    以前每个配置页各自拼一套，同一件事有四五种写法；现在只有这一份。 */
-
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <div className="settings-section-title">{children}</div>;
-}
-
-function Row({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="settings-row">
-      <div className="min-w-0">
-        <div className="settings-row-label">{label}</div>
-        {hint && <div className="settings-row-hint">{hint}</div>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  value: T;
-  options: ReadonlyArray<{ label: string; value: T }>;
-  onChange: (value: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="settings-segmented" role="group">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          disabled={disabled}
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-          className="settings-segment"
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="settings-toggle"
-    />
-  );
-}
 
 interface GeneralSettingsModalProps {
   sessionId?: string | null;

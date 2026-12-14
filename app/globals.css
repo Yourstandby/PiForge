@@ -921,20 +921,23 @@ span.linenumber {
   color: var(--text-muted);
 }
 .settings-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 5px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 32px;
+  padding: 10px 0;
 }
 .settings-row-label {
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
   color: var(--text);
 }
 .settings-row-hint {
-  margin-top: 2px;
-  font-size: 11px;
+  margin-top: 4px;
+  font-size: 12px;
   line-height: 1.5;
+  max-width: 42rem;
   color: var(--text-dim);
 }
 /* 字段名：替代原来 10px 全大写 + 字距的写法（中文界面里大写不成立，只剩噪音）。 */
@@ -1015,8 +1018,8 @@ textarea.settings-input {
 /* 开关：滑块用 ::after 画，尺寸与配色只在这里定一次。 */
 .settings-toggle {
   position: relative;
-  width: 38px;
-  height: 22px;
+  width: 32px;
+  height: 18px;
   flex-shrink: 0;
   border: none;
   border-radius: 999px;
@@ -1030,17 +1033,17 @@ textarea.settings-input {
 .settings-toggle::after {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 16px;
-  height: 16px;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
   border-radius: 999px;
   background: #fff;
   box-shadow: 0 1px 2px rgb(17 17 17 / 0.2);
   transition: transform 150ms;
 }
 .settings-toggle[aria-checked="true"]::after {
-  transform: translateX(16px);
+  transform: translateX(14px);
 }
 .settings-toggle:focus-visible {
   outline: 2px solid var(--accent-soft, #93c5fd);
@@ -2334,17 +2337,26 @@ html[data-window-hidden="true"] *::after {
   border-radius: 8px;
 }
 .settings-shell-body {
-  gap: 18px;
-  padding: 16px;
+  gap: 24px;
+  padding: 20px 24px;
 }
 .settings-shell-footer {
   padding: 12px 16px;
 }
 .settings-section-title {
-  font-size: 13px;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
   letter-spacing: 0;
   color: var(--text);
+}
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* 分组卡：一组设置装一张卡，卡内行之间只有一条发丝线。 */
@@ -2362,20 +2374,27 @@ html[data-window-hidden="true"] *::after {
 }
 .settings-group > .settings-row {
   align-items: center;
-  padding: 10px 12px;
+  gap: 32px;
+  padding: 12px 16px;
 }
 .settings-group > .settings-row:hover,
 .settings-group > .settings-row:focus-within {
   background: var(--bg-hover);
 }
 .settings-group > .settings-row > :last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
   flex-shrink: 0;
 }
 
 .settings-input {
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 8px;
+  font-size: 13px;
 }
 textarea.settings-input {
   height: auto;
@@ -2384,14 +2403,16 @@ textarea.settings-input {
 .settings-segment {
   height: 28px;
   border-radius: 8px;
+  font-size: 13px;
 }
 .settings-segment[aria-pressed="true"] {
   background: var(--bg-elevated);
   box-shadow: 0 1px 2px rgb(17 17 17 / 0.08);
 }
 .settings-button {
-  height: 30px;
+  height: 32px;
   border-radius: 8px;
+  font-size: 13px;
 }
 
 .settings-menu-item {
@@ -2476,7 +2497,7 @@ textarea.settings-input {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 208px;
+  width: 220px;
   flex-shrink: 0;
   padding: 12px 10px;
   overflow-y: auto;
@@ -2484,7 +2505,7 @@ textarea.settings-input {
 }
 .settings-center-search {
   width: 100%;
-  height: 30px;
+  height: 32px;
   margin-bottom: 8px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -2511,8 +2532,10 @@ textarea.settings-input {
 .settings-center-nav-item {
   display: flex;
   align-items: center;
+  gap: 8px;
   width: 100%;
-  padding: 7px 9px;
+  height: 32px;
+  padding: 0 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -2599,5 +2622,39 @@ textarea.settings-input {
   > *
   > .settings-shell-header:not(:has(button:not(.settings-shell-close))) {
   display: none !important;
+}
+
+
+/* 行内控件区的显式类（t3 的 settings-row control 列） */
+.settings-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+/* 卡片即容器：窄了就堆叠，和 t3 的 @min-[32rem]/settings-row 一个意思。 */
+.settings-group {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .settings-row-control {
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-center-nav-item,
+  .settings-segment,
+  .settings-toggle,
+  .settings-toggle::after,
+  .settings-button,
+  .settings-shell-close,
+  .settings-input {
+    transition: none;
+  }
 }
 

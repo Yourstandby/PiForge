@@ -1,7 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import {
+  Blocks,
+  Cpu,
+  GitBranch,
+  Layers,
+  Plug,
+  Puzzle,
+  Route,
+  Server,
+  Settings2,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
@@ -41,32 +54,32 @@ interface SettingsCenterProps {
 
 const NAV_GROUPS: Array<{
   titleKey: TranslationKey;
-  items: Array<{ id: SettingsTab; labelKey: TranslationKey }>;
+  items: Array<{ id: SettingsTab; labelKey: TranslationKey; icon: typeof Cpu }>;
 }> = [
   {
     titleKey: "settings.menu.groupModels",
     items: [
-      { id: "models", labelKey: "settings.menu.modelsLabel" },
-      { id: "auto", labelKey: "settings.menu.autoLabel" },
-      { id: "aux", labelKey: "settings.menu.auxLabel" },
-      { id: "scene", labelKey: "settings.menu.sceneLabel" },
-      { id: "providers", labelKey: "settings.menu.providerLabel" },
+      { id: "models", labelKey: "settings.menu.modelsLabel", icon: Cpu },
+      { id: "auto", labelKey: "settings.menu.autoLabel", icon: Route },
+      { id: "aux", labelKey: "settings.menu.auxLabel", icon: GitBranch },
+      { id: "scene", labelKey: "settings.menu.sceneLabel", icon: Layers },
+      { id: "providers", labelKey: "settings.menu.providerLabel", icon: Plug },
     ],
   },
   {
     titleKey: "settings.menu.groupExtensions",
     items: [
-      { id: "plugins", labelKey: "settings.menu.pluginsLabel" },
-      { id: "extensions", labelKey: "settings.menu.extensionsLabel" },
-      { id: "mcp", labelKey: "settings.menu.mcpLabel" },
-      { id: "skills", labelKey: "settings.menu.skillsLabel" },
+      { id: "plugins", labelKey: "settings.menu.pluginsLabel", icon: Puzzle },
+      { id: "extensions", labelKey: "settings.menu.extensionsLabel", icon: Blocks },
+      { id: "mcp", labelKey: "settings.menu.mcpLabel", icon: Server },
+      { id: "skills", labelKey: "settings.menu.skillsLabel", icon: Sparkles },
     ],
   },
   {
     titleKey: "settings.menu.groupApp",
     items: [
-      { id: "general", labelKey: "settings.menu.generalLabel" },
-      { id: "dev", labelKey: "settings.menu.devLabel" },
+      { id: "general", labelKey: "settings.menu.generalLabel", icon: Settings2 },
+      { id: "dev", labelKey: "settings.menu.devLabel", icon: Terminal },
     ],
   },
 ];
@@ -185,6 +198,7 @@ export function SettingsCenter({
                   aria-current={item.id === tab ? "true" : undefined}
                   className="settings-center-nav-item"
                 >
+                  <item.icon size={14} strokeWidth={1.75} aria-hidden="true" />
                   {item.label}
                 </button>
               ))}
