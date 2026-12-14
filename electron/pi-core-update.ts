@@ -524,6 +524,17 @@ export interface PiCoreAssetMeta {
 
 const PI_CORE_ASSET_NAME = "pi-core";
 
+/** GitHub 代理镜像（前缀 + 完整 GitHub URL），按 2025-12 实测下载速度排序。 */
+const PI_CORE_MIRRORS = [
+  "https://gh-proxy.com/",
+  "https://ghproxy.imciel.com/",
+  "https://gh-proxy.org/",
+  "https://ghfast.top/",
+  "https://ghproxy.vip/",
+  "https://cdn.gh-proxy.com/",
+  "https://gh.nxnow.top/",
+];
+
 export function piCoreDirOf(targets: PiCoreAssetTargets): string {
   return path.join(targets.standaloneDir, "agent-host", PI_CORE_ASSET_NAME);
 }
@@ -536,14 +547,14 @@ export function piCoreVersionsRoot(targets: PiCoreAssetTargets): string {
   return path.join(targets.userDataDir, "pi-core");
 }
 
-/** 下载地址：默认 GitHub Release（tag `pi-core-v<core>`）+ 国内代理兜底，可用 env 覆盖基址（自建/CDN）。 */
+/** 下载地址：默认 GitHub Release（tag `pi-core-v<core>`）+ 实测可用的国内代理镜像，可用 env 覆盖基址（自建/CDN）。 */
 export function piCoreAssetUrls(version: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const base = (env.PIFORGE_PI_CORE_URL_BASE ?? "").trim();
   if (base) {
     return [`${base.replace(/\/+$/u, "")}/pi-core-${version}.tgz`];
   }
   const github = `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`;
-  return [github, `https://gh-proxy.com/${github}`, `https://ghfast.top/${github}`];
+  return [github, ...PI_CORE_MIRRORS.map((prefix) => `${prefix}${github}`)];
 }
 
 export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {

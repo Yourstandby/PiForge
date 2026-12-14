@@ -110,15 +110,18 @@ test("piCoreTarballUrls 指向 registry tarball（npmjs + npmmirror）", () => {
   assert.match(urls[1], /^https:\/\/registry\.npmmirror\.com\//);
 });
 
-test("piCoreAssetUrls 走 GitHub 直连 + 代理兜底，env 覆盖时只给一条", () => {
+test("piCoreAssetUrls 走 GitHub 直连 + 镜像兜底，env 覆盖时只给一条", () => {
   const urls = piCoreAssetUrls("1.10.0");
-  assert.equal(urls.length, 3);
-  assert.match(urls[0], /^https:\/\/github\.com\/Yourstandby\/PiForge\/releases\/download\/pi-core-v1\.10\.0\/pi-core-1\.10\.0\.tgz$/);
-  assert.match(urls[1], /^https:\/\/gh-proxy\.com\/https:\/\/github\.com\//);
-  assert.match(urls[2], /^https:\/\/ghfast\.top\/https:\/\/github\.com\//);
-  assert.deepEqual(piCoreAssetUrls("1.10.0", { PIFORGE_PI_CORE_URL_BASE: "https://cdn.example/core/" } as unknown as NodeJS.ProcessEnv), [
-    "https://cdn.example/core/pi-core-1.10.0.tgz",
-  ]);
+  assert.equal(urls.length, 8);
+  assert.equal(urls[0], "https://github.com/Yourstandby/PiForge/releases/download/pi-core-v1.10.0/pi-core-1.10.0.tgz");
+  for (const mirror of urls.slice(1)) {
+    assert.ok(mirror.endsWith(`/${urls[0]}`), `镜像应拼完整 GitHub URL：${mirror}`);
+    assert.ok(!mirror.startsWith("https://github.com/"));
+  }
+  assert.deepEqual(
+    piCoreAssetUrls("1.10.0", { PIFORGE_PI_CORE_URL_BASE: "https://cdn.example/core/" } as unknown as NodeJS.ProcessEnv),
+    ["https://cdn.example/core/pi-core-1.10.0.tgz"],
+  );
 });
 
 test("installPiCoreAsset 首个地址失败时按顺序尝试镜像", async () => {
