@@ -53,8 +53,8 @@ const SHAPES: Record<ContextChipKind, React.ReactNode> = {
 function ChipIcon({ kind }: { kind: ContextChipKind }) {
   return (
     <svg
-      width={14}
-      height={14}
+      width={16}
+      height={16}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -84,7 +84,7 @@ export function ContextChip({
   return (
     <span
       title={title ?? `${KIND_LABEL[kind]} · ${label}`}
-      className="inline-flex max-w-[18rem] items-center gap-1 rounded-md border py-[3px] pl-2 pr-1.5 font-mono text-[12px]"
+      className="inline-flex max-w-[20rem] items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[13px] leading-5"
       style={{
         color,
         borderColor: `color-mix(in srgb, ${color} 32%, transparent)`,
@@ -100,7 +100,7 @@ export function ContextChip({
           aria-label={`移除 ${KIND_LABEL[kind]} ${label}`}
           className="ml-0.5 shrink-0 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
         >
-          <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <svg width={13} height={13} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" />
           </svg>
         </button>
