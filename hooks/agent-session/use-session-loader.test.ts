@@ -26,14 +26,17 @@ test("latestRequestStale returns true once a newer request bumps the ref (M3)", 
 test("同一个会话重取到空上下文时保留已上屏的对话", () => {
   assert.match(source, /const keepShown =\s*sameSession && nextMessages\.length === 0 && shownCountRef\.current > 0/);
   // agent_end 的重载还多一条「让位给事件流刚追加的那一截」（见 transcript-prefix.test.ts）。
-  assert.match(source, /if \(!keepShown && !grewAfterFirstPaint && !keepLiveTail\) \{/);
+  assert.match(source, /if \(!keepShown && !keepLiveTail\) \{/);
 });
 
-// 首开先读文件尾窗口上屏，全量随后补齐；补齐返回更旧/更短的快照时不能覆盖新内容。
-test("首开走 tail 窗口 + 全量补齐，且补齐不覆盖首屏之后新增的消息", () => {
-  assert.match(source, /\{ light: true, tail: 200 \}/);
+// 打开/重载只请求 ?light=1 的尾部窗口，不再后台全量补齐；更早历史按 before 分页。
+test("首开只走 light 尾部窗口，更早历史按 before 分页", () => {
+  assert.match(source, /\{ light: true \}/);
+  assert.doesNotMatch(source, /fetchSession\(sid, includeState\)/);
   assert.match(source, /const firstOpen = !isNew && loadedSidRef\.current !== sid/);
-  assert.match(source, /shownCountRef\.current > firstPaintCount/);
+  assert.match(source, /fetchContext\(sid, activeLeafIdRef\.current, \{ before: historyCursor \}\)/);
+  assert.match(source, /setMessages\(\(prev\) => \[\.\.\.d\.context\.messages, \.\.\.prev\]\)/);
+  assert.doesNotMatch(source, /void loadBranches\(sid, d\.filePath\)/);
 });
 
 test("一次取不到会话（d === null）不清空已上屏的对话", () => {

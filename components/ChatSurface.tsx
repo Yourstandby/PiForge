@@ -2398,10 +2398,20 @@ function ChatSession({
     [onApplyCode, handleApplyCode],
   );
 
+  const loadEarlierHistory = useCallback(
+    () => (session?.id ? chat.loadEarlier(session.id) : undefined),
+    [session?.id, chat.loadEarlier],
+  );
+  const loadBranchesOnOpen = useCallback(() => {
+    if (session?.id) void chat.loadBranches(session.id);
+  }, [session?.id, chat.loadBranches]);
+
   const transcriptNode = useMemo(
     () => (
       <Transcript
         condenseTurns={condenseTurns}
+        hasMoreHistory={chat.hasMoreHistory}
+        onLoadEarlier={loadEarlierHistory}
         revealTurn={pendingJump?.turnIndex ?? null}
         precomputedTurns={visibleTurns}
         liveTurn={chat.agentRunning}
@@ -2434,6 +2444,8 @@ function ChatSession({
     ),
     [
       messageKeys,
+      chat.hasMoreHistory,
+      loadEarlierHistory,
       chat.entryIds,
       chat.agentRunning,
       actionsBlocked,
@@ -2478,6 +2490,7 @@ function ChatSession({
           tree={navigatorTree}
           activeLeafId={chat.branches?.leafId ?? branchLeafId}
           onLeafChange={handleSwitchBranch}
+          onOpen={loadBranchesOnOpen}
           onBranch={() =>
             setBranchModal({ isOpen: true, mode: "branch", targetEntryId: branchLeafId ?? undefined })
           }

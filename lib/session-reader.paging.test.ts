@@ -64,3 +64,23 @@ test("listSessionsPage only reads the requested window and pages by recency", as
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("snapWindowStartToUser 把分页窗口起点拉回本轮的用户消息", async () => {
+  const { snapWindowStartToUser } = await import("./session-reader.ts");
+  const messages = [
+    { role: "system" },
+    { role: "user" },
+    { role: "assistant" },
+    { role: "toolResult" },
+    { role: "assistant" },
+  ];
+  // 切在 4（assistant）：退回 1 的那条用户消息，问句不能丢
+  assert.equal(snapWindowStartToUser(messages, 4), 1);
+  // 本来就落在 user 上：原样
+  assert.equal(snapWindowStartToUser([{ role: "user" }, { role: "assistant" }], 0), 0);
+  // 后面还有别的 user：只退到离 cut 最近的那条
+  assert.equal(
+    snapWindowStartToUser([{ role: "user" }, { role: "assistant" }, { role: "user" }, { role: "assistant" }], 3),
+    2,
+  );
+});

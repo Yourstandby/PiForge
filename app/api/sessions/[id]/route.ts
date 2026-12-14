@@ -1,4 +1,5 @@
 import { NextResponse } from "../../../../lib/next-server-shim.ts";
+import { buildBranchTree } from "../../../../lib/branch-tree.ts";
 import { stat } from "fs/promises";
 import type { Result } from "../../../../contract/methods.ts";
 import {
@@ -10,6 +11,7 @@ import {
   getSessionEntriesTailAsync,
   getLeafId,
   getSessionName,
+  snapWindowStartToUser,
 } from "../../../../lib/session-reader.ts";
 import { lastEntryIdOf, storedSessionLeaf } from "../../../../lib/session-leaf-store.ts";
 import { getAgentHostClient } from "../../../../lib/agent-host-client.ts";
@@ -32,60 +34,6 @@ async function readEntriesTolerant(
     if (!missing || !live) throw error;
     return [];
   }
-}
-
-/** 短预览：分支导航只需一段文本，不把整条消息（含全文）塞进响应。 */
-function previewText(message: unknown): string {
-  const content = (message as { content?: unknown } | undefined)?.content;
-  if (typeof content === "string") return content.replace(/\s+/g, " ").trim().slice(0, 60);
-  if (Array.isArray(content)) {
-    const text = (content.find((b) => (b as { type?: string })?.type === "text") as
-      | { text?: string }
-      | undefined)?.text;
-    return (text ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  }
-  return "";
-}
-
-/**
- * 分支树瘦身：节点只保留 id/parentId/type/role + 预览 label，
- * 不再携带完整 entry（含全部消息正文）。这是单会话响应 ~18MB 的主因之一
- * （tree 与 context.messages 完全重复）。
- */
-function buildBranchTree(entries: Array<Record<string, unknown>>): unknown[] {
-  const labels = new Map<string, string>();
-  for (const e of entries) {
-    if (e.type === "label") {
-      const l = e as { targetId: string; label?: string };
-      if (l.label) labels.set(l.targetId, l.label);
-      else labels.delete(l.targetId);
-    }
-  }
-  type Node = { entry: Record<string, unknown>; children: unknown[]; label: string };
-  const nodes = new Map<string, Node>();
-  for (const e of entries) {
-    const message = e.message as { role?: string; content?: unknown } | undefined;
-    const id = String(e.id);
-    nodes.set(id, {
-      entry: {
-        id: e.id,
-        parentId: e.parentId,
-        type: e.type,
-        timestamp: e.timestamp,
-        ...(message ? { message: { role: message.role } } : {}),
-      },
-      children: [],
-      label: labels.get(id) ?? (message ? previewText(message) : String(e.type)),
-    });
-  }
-  const roots: unknown[] = [];
-  for (const e of entries) {
-    const node = nodes.get(String(e.id))!;
-    const parent = e.parentId ? nodes.get(String(e.parentId)) : undefined;
-    if (parent) parent.children.push(node);
-    else roots.push(node);
-  }
-  return roots;
 }
 
 export async function GET(
@@ -121,15 +69,15 @@ export async function GET(
         // Host down: history is still readable from disk.
       }
     }
-    const entries = light
+    const tailPage = light
       ? await getSessionEntriesTailAsync(filePath, { maxEntries: 220 })
-          .then((page) => page.entries)
           .catch(async (error) => {
             const missing = (error as { code?: string }).code === "ENOENT";
             if (!missing || !hostState.running) throw error;
-            return [];
+            return { entries: [], truncated: false };
           })
-      : await readEntriesTolerant(filePath, hostState.running);
+      : null;
+    const entries = tailPage ? tailPage.entries : await readEntriesTolerant(filePath, hostState.running);
     const tree = light ? [] : buildBranchTree(entries as unknown as Array<Record<string, unknown>>);
     // 撤回/切分支后没追加过新 entry 时，以持久化的 leaf 为准。
     const storedLeaf = storedSessionLeaf(id, lastEntryIdOf(entries));
@@ -138,9 +86,13 @@ export async function GET(
     // ?tail=N：分页首屏只返回最近 N 条消息；不传则全量（向后兼容）。
     // 配套上滚加载：/api/sessions/[id]/context?before=<entryId>。
     const tailParam = Number.parseInt(new URL(req.url).searchParams.get("tail") ?? "", 10);
-    const tail = Number.isFinite(tailParam) && tailParam > 0 ? Math.min(tailParam, 1000) : 0;
+    // ?light=1 默认只给尾部 220 条消息；显式 tail 仍优先（向后兼容）。
+    const tail = Number.isFinite(tailParam) && tailParam > 0 ? Math.min(tailParam, 1000) : light ? 220 : 0;
     const totalMessages = fullContext.messages.length;
-    const cut = tail > 0 && totalMessages > tail ? totalMessages - tail : 0;
+    const cut = snapWindowStartToUser(
+      fullContext.messages,
+      tail > 0 && totalMessages > tail ? totalMessages - tail : 0,
+    );
     const context = cut > 0
       ? {
           ...fullContext,
@@ -148,7 +100,7 @@ export async function GET(
           entryIds: fullContext.entryIds.slice(cut),
         }
       : fullContext;
-    const hasMore = light || cut > 0;
+    const hasMore = Boolean(tailPage?.truncated) || cut > 0;
     const prevCursor = hasMore ? context.entryIds[0] ?? null : null;
     const diskHeader = entries.length > 0 && (entries[0] as unknown as { type: string }).type === "session"
       ? entries[0] as unknown as { id: string; cwd?: string; timestamp: string }
