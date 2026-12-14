@@ -60,7 +60,7 @@ type OpenFileHandler = (filePath: string, fileName: string, line?: number) => vo
  * accent + underline + `cursor-pointer`. Same glyphs must never look the same
  * in both states — that ambiguity is what the transcript got wrong.
  */
-const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[1.1em]";
+const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[1.15em]";
 const INLINE_CODE_STATIC = `${INLINE_CODE_BASE} cursor-text text-ink`;
 const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-[#E8EFFB] hover:decoration-accent`;
 
@@ -72,7 +72,7 @@ const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
  * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
  */
 const FILE_REF_CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 align-middle font-mono text-[16px] font-medium leading-[1.4] transition-colors";
+  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 align-middle font-mono text-[18px] font-medium leading-[1.4] transition-colors";
 
 function FilePathButton({
   reference,
@@ -105,7 +105,7 @@ function FilePathButton({
       }}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
-      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 18)}</span>
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 20)}</span>
       {children}
     </button>
   );
