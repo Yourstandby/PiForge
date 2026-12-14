@@ -5,7 +5,7 @@ import type { SessionInfo } from "@/lib/types";
 import { fetchSessions, invalidateSessions } from "@/lib/sessions-cache";
 import { sessionScope } from "@/lib/session-scope";
 import { parseCwdParam } from "@/lib/project-window";
-import { Bot, CircleHelp, Gauge, Puzzle, Settings } from "lucide-react";
+import { Bot, CircleHelp, Puzzle, Settings } from "lucide-react";
 import { UsageDashboard } from "./UsageDashboard";
 import { getElectronApi } from "@/lib/electron-api";
 import { resolveForkedSession } from "@/lib/fork-session-wait";
@@ -1396,7 +1396,21 @@ ${fenced}`
                   aria-haspopup="dialog"
                   className="sidebar-footer-action"
                 >
-                  <Gauge size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="18" y1="20" x2="18" y2="10" />
+                    <line x1="12" y1="20" x2="12" y2="4" />
+                    <line x1="6" y1="20" x2="6" y2="14" />
+                  </svg>
                 </button>
                 <button
                   type="button"
