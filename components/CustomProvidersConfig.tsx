@@ -215,28 +215,28 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
             {editing && (
               <div style={{ display: "grid", gap: 12 }}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <label style={labelStyle}>Provider ID
-                    <input value={draft.id} onChange={(e) => setDraft({ ...draft, id: e.target.value })} placeholder="ollama-local" style={inputStyle} />
+                  <label className="settings-field">Provider ID
+                    <input value={draft.id} onChange={(e) => setDraft({ ...draft, id: e.target.value })} placeholder="ollama-local" className="settings-input" />
                   </label>
-                  <label style={labelStyle}>{t("settings.provider.displayName")}
-                    <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={t("settings.provider.placeholderName")} style={inputStyle} />
+                  <label className="settings-field">{t("settings.provider.displayName")}
+                    <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={t("settings.provider.placeholderName")} className="settings-input" />
                   </label>
                 </div>
-                <label style={labelStyle}>Base URL
-                  <input value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} placeholder="http://127.0.0.1:11434/v1" style={inputStyle} />
+                <label className="settings-field">Base URL
+                  <input value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} placeholder="http://127.0.0.1:11434/v1" className="settings-input" />
                 </label>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <label style={labelStyle}>{t("settings.provider.apiLabel")}
-                    <select value={draft.api} onChange={(e) => setDraft({ ...draft, api: e.target.value })} style={inputStyle}>
+                  <label className="settings-field">{t("settings.provider.apiLabel")}
+                    <select value={draft.api} onChange={(e) => setDraft({ ...draft, api: e.target.value })} className="settings-input">
                       {API_OPTIONS.map(([value, labelKey]) => <option key={value} value={value}>{t(labelKey)}</option>)}
                     </select>
                   </label>
-                  <label style={labelStyle}>{t("settings.provider.apiKey")}
-                    <input type="password" value={draft.apiKey} onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })} placeholder={t("settings.provider.placeholderKey")} style={inputStyle} autoComplete="off" />
+                  <label className="settings-field">{t("settings.provider.apiKey")}
+                    <input type="password" value={draft.apiKey} onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })} placeholder={t("settings.provider.placeholderKey")} className="settings-input" autoComplete="off" />
                   </label>
                 </div>
-                <label style={labelStyle}>{t("settings.provider.modelsField", { count: modelCount })}
-                  <textarea value={draft.models} onChange={(e) => setDraft({ ...draft, models: e.target.value })} placeholder={"qwen2.5-coder:7b\nllama3.3:70b|Llama 3.3"} rows={8} style={{ ...inputStyle, fontFamily: "var(--font-mono, monospace)", resize: "vertical" }} />
+                <label className="settings-field">{t("settings.provider.modelsField", { count: modelCount })}
+                  <textarea value={draft.models} onChange={(e) => setDraft({ ...draft, models: e.target.value })} placeholder={"qwen2.5-coder:7b\nllama3.3:70b|Llama 3.3"} rows={8} className="settings-input settings-input--mono" />
                 </label>
                 <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.6 }}>
                   {t("settings.provider.keyHint")}
@@ -274,6 +274,4 @@ export function CustomProvidersConfig({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
-
-const labelStyle: React.CSSProperties = { display: "grid", gap: 5, fontSize: 11, fontWeight: 600, color: "var(--text-muted)" };
-const inputStyle: React.CSSProperties = { width: "100%", padding: "8px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-elevated)", color: "var(--text-strong)", fontSize: 12, fontWeight: 400, outline: "none" };
+

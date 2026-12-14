@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
@@ -82,6 +82,17 @@ export function SettingsCenter({
 }: SettingsCenterProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [hits, setHits] = useState<Array<{ label: string; index: number }>>([]);
+
+  /* 记住上一次看的页：下次直接从齿轮打开时回到这里。 */
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("piforge.settings.lastTab", tab);
+    } catch {
+      // 隐私模式下写不了 localStorage，不影响使用。
+    }
+  }, [tab]);
 
   const close = useCallback(() => {
     onModelsChanged?.();
@@ -95,6 +106,31 @@ export function SettingsCenter({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  /* 内容搜索：当前页里 .settings-row-label 的命中项，和导航条目一起出结果。 */
+  useEffect(() => {
+    const needle = query.trim().toLowerCase();
+    const root = bodyRef.current;
+    if (!needle || !root) {
+      setHits([]);
+      return;
+    }
+    const found: Array<{ label: string; index: number }> = [];
+    root.querySelectorAll<HTMLElement>(".settings-row-label").forEach((node, index) => {
+      const label = node.textContent?.trim() ?? "";
+      if (label && label.toLowerCase().includes(needle)) found.push({ label, index });
+    });
+    setHits(found.slice(0, 12));
+  }, [query, tab]);
+
+  const revealHit = useCallback((index: number) => {
+    const node = bodyRef.current?.querySelectorAll<HTMLElement>(".settings-row-label")[index];
+    const row = node?.closest(".settings-row");
+    if (!row) return;
+    row.scrollIntoView({ block: "center" });
+    row.classList.add("settings-row-flash");
+    window.setTimeout(() => row.classList.remove("settings-row-flash"), 1200);
+  }, []);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -174,6 +210,21 @@ export function SettingsCenter({
             placeholder={t("common.search")}
             aria-label={t("common.search")}
           />
+          {hits.length > 0 && (
+            <div>
+              <div className="settings-center-nav-group">{t("settings.inPage")}</div>
+              {hits.map((hit) => (
+                <button
+                  key={hit.index}
+                  type="button"
+                  className="settings-center-nav-item"
+                  onClick={() => revealHit(hit.index)}
+                >
+                  {hit.label}
+                </button>
+              ))}
+            </div>
+          )}
           {groups.map((group) => (
             <div key={group.title}>
               <div className="settings-center-nav-group">{group.title}</div>
@@ -208,7 +259,9 @@ export function SettingsCenter({
               <X size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </header>
-          <div className="settings-center-body">{panel}</div>
+          <div className="settings-center-body" ref={bodyRef}>
+            {panel}
+          </div>
         </div>
       </div>
     </div>

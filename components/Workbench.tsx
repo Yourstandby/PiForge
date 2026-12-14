@@ -45,6 +45,16 @@ function byModifiedDesc(a: SessionInfo, b: SessionInfo): number {
 
 type SettingsModal = SettingsTab | null;
 
+const SETTINGS_LAST_TAB_KEY = "piforge.settings.lastTab";
+/** 上次看的设置页；没有/读不到就返回 null，由调用方兜底。 */
+function lastSettingsTab(): SettingsModal {
+  try {
+    return (window.localStorage.getItem(SETTINGS_LAST_TAB_KEY) as SettingsModal) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const MIN_RIGHT_PANEL_WIDTH = 280;
 const MAX_RIGHT_PANEL_WIDTH = 800;
 /** 左侧会话栏展开时的固定宽度（SessionSidebar w-[260px]）。 */
@@ -249,7 +259,7 @@ export function Workbench() {
   useEffect(() => {
     const open = (event: Event) => {
       const tab = (event as CustomEvent<{ tab?: SettingsModal }>).detail?.tab;
-      setSettingsModal(tab ?? "general");
+      setSettingsModal(tab ?? lastSettingsTab() ?? "general");
     };
     window.addEventListener("piforge:open-settings", open);
     return () => window.removeEventListener("piforge:open-settings", open);
@@ -516,6 +526,12 @@ export function Workbench() {
       if (event.key.toLowerCase() === "b" && !event.shiftKey) {
         event.preventDefault();
         setLeftSidebarOpen((open) => !open);
+        return;
+      }
+      // Ctrl/Cmd+,：桌面软件的「打开设置」约定键
+      if (event.key === "," && !event.shiftKey) {
+        event.preventDefault();
+        setSettingsModal((open) => open ?? lastSettingsTab() ?? "general");
         return;
       }
       if (event.key !== "Tab") return;

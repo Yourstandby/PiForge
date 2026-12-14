@@ -4,7 +4,9 @@
   --font-sans:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Cascadia Mono 排在前面：Windows 自带、x-height 比 Consolas 大一档，
+     行内代码/文件 chip 在 14px 中文旁边才不显小。 */
+  --font-mono: "Cascadia Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Frost Ledger — warm paper surfaces, cool blue accent. */
   --color-accent: #3b82f6;
@@ -78,7 +80,7 @@
   --success: #3e8a63;
   --success-bg: #eef7f1;
   --warning: #a9761f;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: "Cascadia Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --material-popover: #ffffff;
   --scrim: rgb(24 24 20 / 0.32);
@@ -2677,5 +2679,36 @@ textarea.settings-input {
   .settings-select {
     transition: none;
   }
+}
+
+
+/* 搜索命中跳转时的行高亮：背景闪一下即退，不改变布局。 */
+.settings-row-flash {
+  animation: settings-row-flash 1.2s ease-out;
+}
+@keyframes settings-row-flash {
+  0%,
+  30% {
+    background: var(--bg-hover);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-row-flash {
+    animation: none;
+    background: var(--bg-hover);
+  }
+}
+
+
+/* 设置字段标签：字段名 + 控件成组，标签 12px/500 弱化色（原来是 11px/600 全大写味儿）。 */
+.settings-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
