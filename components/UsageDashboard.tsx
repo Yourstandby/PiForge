@@ -217,15 +217,17 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                     {data.projects.slice(0, 6).map((item) => (
                       <li key={item.cwd} className="ud-project">
                         <span className="ud-dot" aria-hidden="true" />
-                        <span className="ud-project-name">{item.project}</span>
+                        <span className="ud-project-name" title={item.project}>
+                          {item.project}
+                        </span>
+                        <span className="ud-project-tokens">{compactCount(item.tokens)}</span>
                         <span className="ud-project-sessions">
                           {t("usage.dash.sessions", { count: String(item.sessions) })}
                         </span>
-                        <span className="ud-project-tokens">{compactCount(item.tokens)}</span>
                         <span className="ud-project-meta">
                           {t("usage.dash.share", {
                             pct: share(item.tokens, item.costUsd).toFixed(1),
-                            cost: costView ? compactCount(item.tokens) : money(item.costUsd),
+                            cost: money(item.costUsd),
                           })}
                         </span>
                       </li>

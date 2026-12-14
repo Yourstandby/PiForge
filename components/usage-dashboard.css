@@ -4,11 +4,11 @@
 .ud-panel {
   display: flex;
   flex-direction: column;
-  width: min(1080px, 96vw);
+  width: min(1120px, 96vw);
   max-height: min(86vh, 820px);
   overflow: hidden;
   border: 1px solid var(--divider);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--material-popover, var(--bg-elevated));
   box-shadow: var(--shadow-popover);
 }
@@ -74,10 +74,15 @@
   color: var(--text-muted);
   font-size: 12px;
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 .ud-range:hover,
 .ud-tab:hover {
   color: var(--text);
+}
+.ud-range:hover:not([aria-pressed="true"]),
+.ud-tab:hover:not([aria-pressed="true"]):not([aria-selected="true"]) {
+  background: color-mix(in oklab, var(--bg-elevated) 55%, transparent);
 }
 .ud-range[aria-pressed="true"],
 .ud-tab[aria-selected="true"],
@@ -104,6 +109,7 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 .ud-icon:hover {
   background: var(--bg-hover);
@@ -121,7 +127,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 22px 22px;
+  padding: 20px 24px 24px;
 }
 .ud-note {
   padding: 28px 4px;
@@ -131,50 +137,78 @@
 .ud-top {
   display: grid;
   grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.6fr);
-  gap: 28px;
+  gap: 32px;
   align-items: start;
 }
 .ud-hero-value {
-  font-size: 30px;
+  font-size: 32px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 .ud-hero-sub {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 6px;
+  font-size: 12.5px;
   color: var(--text-muted);
 }
 .ud-projects {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 14px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
+/* 两行：上行 点 + 项目名 + token，下行 会话数 + 占比·费用；按行对齐。 */
 .ud-project {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 8px;
+  grid-template-rows: auto auto;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 1px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--divider);
   font-size: 12px;
   color: var(--text);
 }
+.ud-project:last-child {
+  border-bottom: none;
+}
+.ud-project .ud-dot {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
 .ud-project-name {
+  grid-column: 2;
+  grid-row: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
 }
 .ud-project-tokens {
+  grid-column: 3;
+  grid-row: 1;
+  text-align: right;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
-.ud-project-sessions,
-.ud-project-meta {
-  grid-column: 2 / -1;
+.ud-project-sessions {
+  grid-column: 2;
+  grid-row: 2;
   font-size: 11px;
+  color: var(--text-muted);
+}
+.ud-project-meta {
+  grid-column: 3;
+  grid-row: 2;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 .ud-dot {
@@ -188,8 +222,9 @@
   position: relative;
 }
 .ud-chart-title {
-  margin-bottom: 6px;
+  margin-bottom: 10px;
   font-size: 12px;
+  font-weight: 500;
   color: var(--text);
 }
 .ud-chart-svg {
@@ -252,12 +287,14 @@
   gap: 6px;
 }
 .ud-section {
-  margin-top: 22px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
 }
 .ud-h {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text);
 }
 .ud-stats {
@@ -271,16 +308,18 @@
   color: var(--text-muted);
 }
 .ud-stat-value {
-  margin: 2px 0 0;
-  font-size: 14px;
+  margin: 3px 0 0;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 .ud-typebar {
   display: flex;
-  height: 6px;
+  height: 8px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--bg-hover);
 }
 .ud-typebar-part {
@@ -406,7 +445,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ud-spin {
+  .ud-spin,
+  .ud-skeleton-block {
     animation: none;
   }
 }
@@ -574,4 +614,9 @@
 }
 .ud-model-link:hover {
   text-decoration: underline;
+}
+.ud-model-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
