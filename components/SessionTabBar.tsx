@@ -83,6 +83,8 @@ export function SessionTabBar({
   onCollaborationChange,
 }: Props) {
   const { t } = useI18n();
+  // onCollapseRight 只在真正的右侧面板开着时才有（协作面板不算），据此判断面板是否展开
+  const rightPanelOpen = !rightCollapsed && Boolean(onCollapseRight);
   const [hovered, setHovered] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /**
@@ -360,15 +362,18 @@ export function SessionTabBar({
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={onNew}
-        title={t("tabs.new")}
-        aria-label={t("tabs.new")}
-        className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
-      >
-        <Plus size={14} strokeWidth={2} aria-hidden="true" />
-      </button>
+      {/* 右侧面板开着时不显示「新建标签」：它紧贴面板边缘，和面板自己的加号按钮抢位置 */}
+      {!rightPanelOpen && (
+        <button
+          type="button"
+          onClick={onNew}
+          title={t("tabs.new")}
+          aria-label={t("tabs.new")}
+          className={`mb-0.5 ml-0.5 self-center ${ICON_BUTTON_CLASS}`}
+        >
+          <Plus size={14} strokeWidth={2} aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }
