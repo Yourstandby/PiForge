@@ -2316,3 +2316,106 @@ html[data-window-hidden="true"] *::after {
   .lightbox-root[data-closing="true"],
   .lightbox-root[data-closing="true"] .lightbox-stage { animation: none; transition: none; transform: none; }
 }
+
+/* ── 设置结构层（学 t3code 设置页：分组卡 + 行，组内发丝分隔） ──────
+   和上面那套 settings-* 是同一体系：只改类名不增类名，所有设置页自动受益。 */
+.settings-shell {
+  border-radius: 16px;
+}
+.settings-shell-header {
+  padding: 12px 16px;
+}
+.settings-shell-title {
+  font-size: 14px;
+}
+.settings-shell-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.settings-shell-body {
+  gap: 18px;
+  padding: 16px;
+}
+.settings-shell-footer {
+  padding: 12px 16px;
+}
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+/* 分组卡：一组设置装一张卡，卡内行之间只有一条发丝线。 */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+}
+.settings-group > * + * {
+  border-top: 1px solid var(--divider);
+}
+.settings-group > .settings-row {
+  align-items: center;
+  padding: 10px 12px;
+}
+.settings-group > .settings-row:hover,
+.settings-group > .settings-row:focus-within {
+  background: var(--bg-hover);
+}
+.settings-group > .settings-row > :last-child {
+  flex-shrink: 0;
+}
+
+.settings-input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+textarea.settings-input {
+  height: auto;
+  padding: 8px 10px;
+}
+.settings-segment {
+  height: 28px;
+  border-radius: 8px;
+}
+.settings-segment[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgb(17 17 17 / 0.08);
+}
+.settings-button {
+  height: 30px;
+  border-radius: 8px;
+}
+
+.settings-menu-item {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.settings-menu-group-title {
+  font-size: 11px;
+}
+
+/* 空态：列表没东西时用同一张虚线卡，别再各写一套内联样式。 */
+.settings-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 180px;
+  padding: 28px 22px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+

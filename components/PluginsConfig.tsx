@@ -6,6 +6,7 @@ import type { PluginView } from "@/contract/domains/plugins";
 import type { HostTransportInfo } from "@/contract/domains/providers";
 import { ErrorNotice } from "./ErrorNotice";
 import { useI18n } from "./I18nProvider";
+import { ModalSurface } from "./ModalSurface";
 
 interface PluginsResponse {
   plugins?: PluginView[];
@@ -65,54 +66,62 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
   }, [load]);
 
   return (
-    <div className="ui-dialog-backdrop" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "var(--scrim)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="settings-shell settings-shell--scroll">
-                <header className="settings-shell-header">
-          <div className="min-w-0">
-            <div className="settings-shell-title">{t("settings.plugins.title")}</div>
-            <div className="settings-row-hint">{t("settings.plugins.subtitle")}</div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={() => void load()} className="settings-button settings-button--ghost" disabled={loading}>{t("common.refresh")}</button>
-            <button type="button" onClick={onClose} aria-label={t("common.close")} title={t("common.close")} className="settings-shell-close">
-              <X size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
+    <ModalSurface
+      panelClassName="t-modal is-open settings-shell settings-shell--narrow"
+      ariaLabelledBy="plugins-settings-title"
+    >
+      <header className="settings-shell-header">
+        <h3 id="plugins-settings-title" className="settings-shell-title">
+          {t("settings.plugins.title")}
+        </h3>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => void load()} className="settings-button settings-button--ghost" disabled={loading}>
+            {t("common.refresh")}
+          </button>
+          <button type="button" onClick={onClose} aria-label={t("common.close")} title={t("common.close")} className="settings-shell-close">
+            <X size={15} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
 
-        <div style={{ padding: 16 }}>
-          <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderRadius: 9, background: "var(--bg-panel)", border: "1px solid var(--border-subtle)", fontSize: 11, color: "var(--text-muted)", marginBottom: 14 }}>
-            <div><strong>{t("settings.plugins.dir")}</strong> · <code>~/.pi/agent/plugins/&lt;id&gt;/plugin.json</code></div>
-            <div style={{ marginLeft: "auto" }}><strong>WS</strong> · {transport?.wsUrl ?? t("settings.provider.notStarted")} · {t("settings.plugins.clients", { count: transport?.wsClients ?? 0 })}</div>
-          </div>
+      <div className="settings-shell-body">
+        <p className="settings-row-hint -mt-1">{t("settings.plugins.subtitle")}</p>
 
-          {error && (
+        <section className="flex flex-col gap-2">
+          <div className="settings-section-title">{t("settings.plugins.dir")}</div>
+          <div className="settings-group">
+            <div className="settings-row">
+              <div className="min-w-0">
+                <div className="settings-row-label">{t("settings.plugins.dir")}</div>
+                <div className="settings-row-hint"><code className="font-mono">~/.pi/agent/plugins/&lt;id&gt;/plugin.json</code></div>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div className="min-w-0">
+                <div className="settings-row-label">WS</div>
+                <div className="settings-row-hint">
+                  {transport?.wsUrl ?? t("settings.provider.notStarted")} · {t("settings.plugins.clients", { count: transport?.wsClients ?? 0 })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {error && (
           <ErrorNotice
             message={error}
-            style={{ display: "block", color: "var(--danger)", fontSize: 12, marginBottom: 12 }}
-            fallback={<span style={{ display: "block", fontSize: 12, color: "var(--text-dim)", marginBottom: 12 }}>{t("settings.plugins.waitingEngine")}</span>}
+            fallback={<div className="settings-row-hint">{t("settings.plugins.waitingEngine")}</div>}
           />
         )}
-          {loading && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("settings.provider.loading")}</div>}
+
+        <section className="flex flex-col gap-2">
+          <div className="settings-section-title">
+            {plugins.length > 0 ? t("settings.plugins.installed", { count: plugins.length }) : t("settings.plugins.title")}
+          </div>
+          {loading && <div className="settings-row-hint">{t("settings.provider.loading")}</div>}
           {!loading && plugins.length === 0 && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 10,
-                minHeight: 180,
-                padding: "28px 22px",
-                textAlign: "center",
-                border: "1px dashed var(--border)",
-                borderRadius: 10,
-                color: "var(--text-muted)",
-                fontSize: 12,
-                lineHeight: 1.8,
-              }}
-            >
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.5 }}>
+            <div className="settings-empty">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="3.2" />
                 <path d="M12 8.2v7.6M8.2 12h7.6" />
               </svg>
@@ -127,24 +136,56 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
               </p>
             </div>
           )}
-
-          <div style={{ display: "grid", gap: 10 }}>
-            {plugins.map((plugin) => {
-              const tone = STATUS_STYLE[plugin.status] ?? STATUS_STYLE.disabled;
-              return (
-                <section key={plugin.id} style={{ border: "1px solid var(--border-subtle)", borderRadius: 10, padding: 13, background: "var(--bg-elevated)" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                        <strong style={{ fontSize: 13, color: "var(--text)" }}>{plugin.name}</strong>
-                        <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "monospace" }}>{plugin.id}@{plugin.version}</span>
-                        <span style={{ fontSize: 9.5, padding: "1px 7px", borderRadius: 999, border: `1px solid ${tone.border}`, background: tone.background, color: tone.color }}>{plugin.status}</span>
-                        {plugin.tools.some((tool) => tool.mcp) && <span style={{ fontSize: 9.5, color: "var(--accent)" }}>{t("settings.plugins.mcpTool")}</span>}
+          {plugins.length > 0 && (
+            <div className="settings-group">
+              {plugins.map((plugin) => {
+                const tone = STATUS_STYLE[plugin.status] ?? STATUS_STYLE.disabled;
+                return (
+                  <div key={plugin.id} className="settings-row">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="settings-row-label font-medium">{plugin.name}</span>
+                        <span className="font-mono text-[10px] text-ink-faint">{plugin.id}@{plugin.version}</span>
+                        <span
+                          style={{ fontSize: 10, padding: "1px 7px", borderRadius: 999, border: `1px solid ${tone.border}`, background: tone.background, color: tone.color }}
+                        >
+                          {plugin.status}
+                        </span>
+                        {plugin.tools.some((tool) => tool.mcp) && <span className="text-[10px] text-accent">{t("settings.plugins.mcpTool")}</span>}
                       </div>
-                      {plugin.description && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>{plugin.description}</div>}
-                      {plugin.error && <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 4 }}>{plugin.error}</div>}
+                      {plugin.description && <div className="settings-row-hint">{plugin.description}</div>}
+                      {plugin.error && <div className="settings-row-hint" style={{ color: "var(--danger)" }}>{plugin.error}</div>}
+                      <div className="settings-row-hint flex flex-wrap gap-3">
+                        <span>{t("settings.plugins.toolCount", { count: plugin.tools.length })}</span>
+                        <span>{t("settings.plugins.promptCount", { count: plugin.prompts })}</span>
+                        <span>{t("settings.plugins.panelCount", { count: plugin.panels.length })}</span>
+                      </div>
+                      {plugin.tools.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {plugin.tools.map((tool) => (
+                            <span
+                              key={tool.name}
+                              title={tool.description}
+                              className="rounded-md px-1.5 py-0.5 font-mono text-[10px]"
+                              style={{ background: tool.mcp ? "var(--bg-selected)" : "var(--bg-panel)", color: tool.mcp ? "var(--accent)" : "var(--text-muted)" }}
+                            >
+                              {tool.name.replace(/^plugin__[^_]+__/, "")}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {plugin.panels.length > 0 && (
+                        <div className="mt-2 grid gap-1">
+                          {plugin.panels.map((panel) => (
+                            <details key={panel.id} className="text-[11px] text-ink-muted">
+                              <summary className="cursor-pointer">{t("settings.plugins.panel", { title: panel.title })}</summary>
+                              <pre className="mt-1.5 whitespace-pre-wrap rounded-md bg-[var(--bg-panel)] p-2 font-mono text-[10.5px]">{panel.body || t("settings.plugins.emptyPanel")}</pre>
+                            </details>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <button onClick={() => void toggle(plugin)} disabled={busy === plugin.id} className={plugin.enabled ? "settings-button settings-button--ghost" : "settings-button settings-button--primary"}>
+                    <button onClick={() => void toggle(plugin)} disabled={busy === plugin.id} className="settings-button settings-button--ghost">
                       {busy === plugin.id
                         ? t("settings.plugins.toggling")
                         : plugin.enabled
@@ -152,47 +193,13 @@ export function PluginsConfig({ onClose }: { onClose: () => void }) {
                           : t("settings.plugins.enable")}
                     </button>
                   </div>
-
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 9, fontSize: 10.5, color: "var(--text-muted)" }}>
-                    <span>{t("settings.plugins.toolCount", { count: plugin.tools.length })}</span>
-                    <span>{t("settings.plugins.promptCount", { count: plugin.prompts })}</span>
-                    <span>{t("settings.plugins.panelCount", { count: plugin.panels.length })}</span>
-                    {plugin.loadedAt && (
-                      <span>
-                        {t("settings.plugins.loadedAt", {
-                          time: new Date(plugin.loadedAt).toLocaleTimeString(),
-                        })}
-                      </span>
-                    )}
-                  </div>
-
-                  {plugin.tools.length > 0 && (
-                    <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 5 }}>
-                      {plugin.tools.map((tool) => (
-                        <span key={tool.name} title={tool.description} style={{ fontSize: 10, padding: "2px 7px", borderRadius: 5, background: tool.mcp ? "var(--bg-selected)" : "var(--bg-panel)", color: tool.mcp ? "var(--accent)" : "var(--text-muted)", fontFamily: "monospace" }}>
-                          {tool.name.replace(/^plugin__[^_]+__/, "")}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {plugin.panels.length > 0 && (
-                    <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
-                      {plugin.panels.map((panel) => (
-                        <details key={panel.id} style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          <summary style={{ cursor: "pointer" }}>{t("settings.plugins.panel", { title: panel.title })}</summary>
-                          <pre style={{ whiteSpace: "pre-wrap", background: "var(--bg-panel)", padding: 8, borderRadius: 6, marginTop: 5, fontFamily: "var(--font-mono, monospace)", fontSize: 10.5 }}>{panel.body || t("settings.plugins.emptyPanel")}</pre>
-                        </details>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-        </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
-    </div>
+    </ModalSurface>
   );
 }
 

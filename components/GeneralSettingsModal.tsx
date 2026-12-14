@@ -646,6 +646,7 @@ export function GeneralSettingsModal({
       <div className="settings-shell-body">
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("language.label")}</SectionTitle>
+            <div className="settings-group">
           <Segmented
             value={preference}
             options={LOCALE_OPTIONS.map((option) => ({
@@ -654,10 +655,12 @@ export function GeneralSettingsModal({
             }))}
             onChange={setPreference}
           />
+          </div>
         </section>
 
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("settings.uiScale.title")}</SectionTitle>
+            <div className="settings-group">
           <Segmented
             value={String(scale)}
             options={UI_SCALE_OPTIONS.map((option) => ({
@@ -667,10 +670,12 @@ export function GeneralSettingsModal({
             onChange={(value) => changeScale(Number(value))}
           />
           <p className="text-[11px] text-ink-faint">{t("settings.uiScale.hint")}</p>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.thinking.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.thinking.defaultLevel")}
             hint={t("settings.thinking.defaultLevelHint")}
@@ -696,10 +701,12 @@ export function GeneralSettingsModal({
               onChange={(value) => void update({ steeringMode: value })}
             />
           </Row>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.display.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.display.theme")}
             hint={t("settings.display.themeHint")}
@@ -743,10 +750,12 @@ export function GeneralSettingsModal({
               onChange={(next) => void update({ showImages: next })}
             />
           </Row>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.runtime.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={t("settings.runtime.compaction")}
             hint={t("settings.runtime.compactionHint")}
@@ -936,10 +945,12 @@ export function GeneralSettingsModal({
           <p className="px-1 text-[11px] leading-4 text-ink-faint">
             {t("settings.runtime.newSessionNote")}
           </p>
+          </div>
         </section>
 
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.core.title")}</SectionTitle>
+            <div className="settings-group">
           <Row
             label={
               !upstream
@@ -980,10 +991,12 @@ export function GeneralSettingsModal({
             // 选版本装包对运行期无效 —— 只能升应用版本。
             packaged={upstream?.packaged ?? false}
           />
+          </div>
         </section>
 
         <section className="flex flex-col gap-2">
           <SectionTitle>{t("settings.hotReload.title")}</SectionTitle>
+            <div className="settings-group">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1004,6 +1017,7 @@ export function GeneralSettingsModal({
           <p className="text-[11px] text-ink-faint">
             {t("settings.hotReload.hint")}
           </p>
+          </div>
         </section>
       </div>
     </ModalSurface>
