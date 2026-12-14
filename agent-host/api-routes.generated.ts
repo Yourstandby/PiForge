@@ -1,6 +1,6 @@
 /**
  * ⚠️ 自动生成，不要手改 —— 由 `node scripts/generate-api-routes.mjs` 产出。
- * 路由数量：99
+ * 路由数量：100
  */
 export interface ApiRouteEntry {
   /** 归一化后的路径模式（`:param` / `*rest`）。 */
@@ -166,6 +166,11 @@ export const API_ROUTES: ApiRouteEntry[] = [
     pattern: "/api/git/commit-push",
     segments: ["git","commit-push"],
     load: () => import("../app/api/git/commit-push/route.ts"),
+  },
+  {
+    pattern: "/api/git/committed",
+    segments: ["git","committed"],
+    load: () => import("../app/api/git/committed/route.ts"),
   },
   {
     pattern: "/api/git/diff",

@@ -2,6 +2,7 @@ import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
 import { authorizeHostPath, hostFileAccessError } from "../../../../lib/host-files.ts";
 import { GitStatusError, readGitDiff } from "../../../../lib/git-status.ts";
+import { readCommittedDiff } from "../../../../lib/git-committed.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,10 @@ export async function GET(req: Request) {
     } catch (error) {
       return hostFileAccessError(req, error, "/api/git/diff", "GET");
     }
-    const diff = await readGitDiff(cwd, target);
+    // scope=committed：看分支相对基线已提交的那份 diff（工作区视角仍走默认分支）。
+    const diff = params.get("scope") === "committed"
+      ? await readCommittedDiff(cwd, target)
+      : await readGitDiff(cwd, target);
     return NextResponse.json({ diff });
   } catch (error) {
     if (error instanceof GitStatusError && error.code === "PATH_OUTSIDE_CWD") {
