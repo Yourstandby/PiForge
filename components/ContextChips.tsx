@@ -1,8 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
-
-import { parseContextChips, removeContextChip, type ContextChipKind } from "@/lib/context-chips";
+import { parseContextChips, removeContextChip, type ContextChipItem, type ContextChipKind } from "@/lib/context-chips";
 
 /**
  * composer 的上下文 chip（学 t3 的 context chip）：把已经写进输入框的
@@ -109,26 +107,43 @@ export function ContextChip({
   );
 }
 
-/** 输入框上方那一条：没有 chip 就整条不渲染（不留空行）。 */
+/**
+ * 输入框上方那一条：chip 由调用方持有（t3 的做法 —— chip 是"挂上去的上下文"，
+ * 和正文是两回事，所以草稿清空了 chip 也还在）。没有 chip 就整条不渲染。
+ */
 export function ContextChipRow({
-  value,
-  onChange,
+  chips,
+  onRemove,
 }: {
-  value: string;
-  onChange: (next: string) => void;
+  chips: ContextChipItem[];
+  onRemove: (chip: ContextChipItem) => void;
 }) {
-  const chips = useMemo(() => parseContextChips(value), [value]);
   if (chips.length === 0) return null;
   return (
     <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
       {chips.map((chip) => (
         <ContextChip
-          key={`${chip.kind}-${chip.index}-${chip.raw}`}
+          key={`${chip.kind}-${chip.raw}`}
           kind={chip.kind}
           label={chip.label}
-          onRemove={() => onChange(removeContextChip(value, chip))}
+          onRemove={() => onRemove(chip)}
         />
       ))}
     </div>
   );
+}
+
+/**
+ * 把"已经写完"的 @文件 / $技能 从草稿里摘出来交给 chip（token 后面要有空白或到结尾，
+ * 打字打到一半不动手）。返回摘干净之后的正文。
+ */
+export function absorbContextChips(next: string): { text: string; chips: ContextChipItem[] } {
+  const done = parseContextChips(next).filter((chip) => {
+    const after = next.slice(chip.index + chip.raw.length);
+    return after.length === 0 || /^\s/u.test(after);
+  });
+  if (done.length === 0) return { text: next, chips: [] };
+  let text = next;
+  for (const chip of [...done].reverse()) text = removeContextChip(text, chip);
+  return { text: text.replace(/[ \t]{2,}/gu, " "), chips: done };
 }

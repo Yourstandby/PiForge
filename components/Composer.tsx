@@ -7,7 +7,8 @@ import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
-import { ContextChipRow } from "./ContextChips";
+import { absorbContextChips, ContextChipRow } from "./ContextChips";
+import type { ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
 import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/prompt";
@@ -582,8 +583,13 @@ export function Composer({
     !sending;
   const mentionOpen = mention !== null && suggestions.length > 0;
 
+  /** 已挂上去的上下文 chip（t3 的做法：和正文分开持有，草稿清空也不丢，发完才清）。 */
+  const [contextChips, setContextChips] = useState<ContextChipItem[]>([]);
+
   const clearInput = () => {
     onValueChange("");
+    // chip 跟着消息一起发出去，发完就清空（和附件同一时机）。
+    setContextChips([]);
     // 发出去之后附件只会以 base64 进会话，缩略图的 Blob URL 必须立刻回收，
     // 否则每贴一张图就永久漏一份整图内存（贴十几张后输入框会明显变卡）。
     setImages((current) => {
@@ -641,7 +647,10 @@ export function Composer({
     /* 先确认有人接这条消息：落盘是有副作用的，先写盘再发现无处可发就留下孤儿文件。 */
     /* 走哪条通路由 mode 决定，不再由 busy 决定：忙是宿主的状态，它会自己排队。 */
     if (mode === "follow-up" ? !onFollowUp : mode === "steer" ? !onSteer : !onSubmit) return;
-    const typed = value.trim();
+    // chip 里的 `@文件` / `$技能` 发的时候拼回正文开头：chip 只是"看得见的上下文"，
+    // 真正的引用仍然以原文交给发送链路。
+    const chipTokens = contextChips.map((chip) => chip.raw).join(" ");
+    const typed = `${chipTokens} ${value}`.trim();
     // A bare `/imagine` is an invitation to type a prompt, not a message.
     if (/^\/imagine$/i.test(typed)) {
       onValueChange("/imagine ");
@@ -1141,12 +1150,23 @@ export function Composer({
           </div>
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
-        <ContextChipRow value={value} onChange={onValueChange} />
+        <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
         <textarea
           ref={textareaRef}
           value={value}
           onChange={(e) => {
-            onValueChange(e.target.value);
+            // 打完的 @文件 / $技能 立刻变成输入框上方的 chip，正文里只留人话。
+            const absorbed = absorbContextChips(e.target.value);
+            if (absorbed.chips.length > 0) {
+              setContextChips((prev) => {
+                const merged = [...prev];
+                for (const chip of absorbed.chips) {
+                  if (!merged.some((item) => item.raw === chip.raw)) merged.push({ ...chip, index: 0 });
+                }
+                return merged;
+              });
+            }
+            onValueChange(absorbed.text);
             setSlashDismissedValue(null);
             // Typing leaves history browsing; the edited text becomes the draft.
             setHistoryIndex(null);
