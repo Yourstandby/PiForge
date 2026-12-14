@@ -2436,3 +2436,21 @@ textarea.settings-input {
   padding: 18px;
 }
 
+
+/* 模型设置等：header 下左列表右详情的两栏体。 */
+.settings-split-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.settings-split-list {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 210px;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
