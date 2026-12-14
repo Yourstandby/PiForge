@@ -75,6 +75,8 @@ export interface GitSyncSnapshot {
   compareBase: string | null;
   /** 分类汇总：代码 / 测试 / 生成文件 / 总计。 */
   groups: DiffGroups;
+  /** 工作区里还没提交的文件数（`git status --porcelain` 的行数）。 */
+  uncommittedFiles: number;
   /** 相对**基线**（上游与本地的 merge-base，含未提交改动）的增删行数。 */
   insertions: number;
   deletions: number;
@@ -119,6 +121,9 @@ export function remoteWebUrl(remote: string | null): string | null {
 
 export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
   const origin = remoteWebUrl(await git(cwd, ["remote", "get-url", "origin"]));
+  // 和上面的 groups 是两个口径：groups 是"相对基线（含已提交）"，这个是"还没提交"。
+  const status = await git(cwd, ["status", "--porcelain"]);
+  const uncommittedFiles = status ? status.split("\n").filter((line) => line.trim().length > 0).length : 0;
   const branch = (await git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])) || null;
   const upstream = (await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])) || null;
   let ahead = 0;
@@ -159,5 +164,5 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
       groups = sumNumstatByKind(numstat);
     }
   }
-  return { origin, branch, upstream, ahead, behind, compareBase, groups, insertions, deletions, files };
+  return { origin, branch, upstream, ahead, behind, compareBase, groups, uncommittedFiles, insertions, deletions, files };
 }

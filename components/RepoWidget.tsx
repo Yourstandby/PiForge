@@ -396,7 +396,11 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
               </div>
             ))}
           </div>
-          <p className="px-1 pt-1 text-[10px] text-[#6E7781]">{t("repo.filesChanged", { count: sync.files })}</p>
+          {/* 两个口径必须分开写：上面是"相对基线（含已提交）"，这里是"还没提交"。
+              合成一个数字会和 Git 面板的"0 个改动"打架。 */}
+          <p className="px-1 pt-1 text-[10px] text-[#6E7781]">
+            {t("repo.filesChanged", { count: sync.files })} · {t("repo.uncommitted", { count: sync.uncommittedFiles })}
+          </p>
           {/* 跳到 Git 面板看这些文件与差异：这段是"去哪儿看"的入口，不是"在这里全摊开"。 */}
           <button
             type="button"
