@@ -4,7 +4,8 @@ import { useI18n } from "./I18nProvider";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { MarkdownBody } from "./MarkdownBody";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Eye, EyeOff, FolderTree, Loader2, Pencil, Save, WrapText, X } from "lucide-react";
 import { syntaxThemeFor } from "@/lib/syntax-theme";
 import { encodeFilePathForApi, getFileName, getRelativeFilePath } from "@/lib/file-paths";
@@ -459,7 +460,7 @@ export function FloatingFileViewer({
             className="markdown-body markdown-file-preview"
             style={{ padding: "16px 18px", maxWidth: 860, margin: "0 auto" }}
           >
-            <MarkdownBody text={data.content} />
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{data.content}</ReactMarkdown>
           </div>
         ) : data ? (
           heavy ? (

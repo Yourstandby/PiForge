@@ -3,7 +3,10 @@
 import type { TranslationKey } from "@/lib/i18n";
 
 import { Children, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Components } from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
@@ -21,16 +24,6 @@ import { isEditToolName, toolDiffPath, toolDiffRows } from "@/lib/tool-diff";
 import { settleToolMs, toolClockFor, type ToolClock } from "@/lib/tool-clock";
 import { ImageLightbox } from "./chat-input/ImageLightbox";
 import { useI18n } from "./I18nProvider";
-import { MarkdownBody } from "./MarkdownBody";
-import { T3CodeBlock } from "./markdown/t3/T3CodeBlock";
-import { T3_CODE_BLOCK_ENABLED } from "@/lib/markdown/t3/code/toggle";
-import { MessageAuthorHeading } from "./markdown/t3/MessageAuthorHeading";
-import { runShellCommand } from "@/lib/markdown/t3/runShellCommand";
-import {
-  formatChatTimestampTooltip,
-  formatDayAwareTimestamp,
-  type TimestampLocale,
-} from "@/lib/markdown/t3/timestampFormat";
 import { useTypedText } from "@/hooks/useSmoothTypewriter";
 import { DiffRows } from "./DiffRows";
 import { getFileName } from "@/lib/file-paths";
@@ -179,6 +172,7 @@ function LinkifiedChildren({
   );
 }
 
+const MARKDOWN_PLUGINS = { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins: [rehypeKatex] };
 
 type InsertCodeHandler = (code: string, language?: string) => void;
 
@@ -188,35 +182,16 @@ function CodeBlock({
   onInsertCode,
   onApply,
   applyTargetName,
-  onRunCommand,
 }: {
   code: string;
   lang: string;
   onInsertCode?: InsertCodeHandler;
   onApply?: (code: string, language?: string) => void;
   applyTargetName?: string | null;
-  /** 有值才出现「在终端运行」：起一个受管进程，输出进终端 / 进程面板。 */
-  onRunCommand?: ((command: string) => void) | undefined;
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   if (lang === "mermaid") return <MermaidBlock code={code} />;
-  /**
-   * 移植的 t3 代码块外壳（`NEXT_PUBLIC_T3_CODE_BLOCK=1` 才启用）。
-   * 下面原有的实现一行没动 —— 这是有意的：两套并存，删掉环境变量就回到原来的观感。
-   */
-  if (T3_CODE_BLOCK_ENABLED) {
-    return (
-      <T3CodeBlock
-        code={code}
-        language={lang}
-        onInsertCode={onInsertCode}
-        onApply={onApply}
-        applyTargetName={applyTargetName}
-        onRunShellCommand={onRunCommand}
-      />
-    );
-  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
@@ -319,7 +294,6 @@ function createMarkdownComponents(
   onApplyCode?: (code: string, language?: string) => void,
   applyTargetName?: string | null,
   t?: (key: TranslationKey, values?: Record<string, string | number>) => string,
-  onRunCommand?: ((command: string) => void) | undefined,
 ): Components {
   const linkify = (children: React.ReactNode) => (
     <LinkifiedChildren cwd={cwd} onOpenFile={onOpenFile}>{children}</LinkifiedChildren>
@@ -398,7 +372,6 @@ function createMarkdownComponents(
         <CodeBlock
           code={String(children).replace(/\n$/, "")}
           lang={lang}
-          onRunCommand={onRunCommand}
           onInsertCode={onInsertCode}
           onApply={onApplyCode}
           applyTargetName={applyTargetName}
@@ -1086,24 +1059,19 @@ export type {
   RoundProcessTool,
 } from "./transcript-process";
 
-/**
- * 消息时间（ms）→ 内容左下角的小标签。
- *
- * 规则换成 t3 的按天感知版（`lib/markdown/t3/timestampFormat.ts`）：当天只给时间，
- * 昨天给「昨天 HH:MM」—— 原来跨天一律 `M/D HH:MM`，隔一天的消息要心算日期。
- */
-function timeLabel(timestamp: number | undefined, locale?: TimestampLocale): string | null {
+/** 消息时间（ms）→ 内容左下角的小标签：当天只给 `HH:MM`，跨天补上 `M/D`。 */
+function timeLabel(timestamp: number | undefined): string | null {
   if (!timestamp || !Number.isFinite(timestamp)) return null;
-  return formatDayAwareTimestamp(timestamp, { locale: locale ?? documentLocale() }) || null;
-}
-
-/**
- * 没显式传语言的调用点（思考链里那些，组件内部没有 locale 变量）按 `<html lang>` 兜底 ——
- * `I18nProvider` 每次切语言都会把它同步成当前 locale。
- */
-function documentLocale(): TimestampLocale {
-  if (typeof document === "undefined") return "zh";
-  return document.documentElement.lang.toLowerCase().startsWith("en") ? "en" : "zh";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return null;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  return sameDay ? clock : `${date.getMonth() + 1}/${date.getDate()} ${clock}`;
 }
 
 /**
@@ -2195,7 +2163,9 @@ function AssistantBlocks({
   if (blocks.length === 0) {
     return (
       <>
-        <MarkdownBody text={normalizeMarkdownSource(turn.text)} components={markdownComponents} />
+        <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
+          {normalizeMarkdownSource(turn.text)}
+        </ReactMarkdown>
       </>
     );
   }
@@ -2238,11 +2208,13 @@ function AssistantBlocks({
               className={`my-2 ${CHAT_IMAGE_SIZE} rounded-lg border border-[#E3E8F2] object-contain`}
             />
           ) : block.kind === "text" ? (
-            <MarkdownBody
+            <ReactMarkdown
               key={`plain-text-${index}`}
-              text={normalizeMarkdownSource(block.text)}
+              {...MARKDOWN_PLUGINS}
               components={markdownComponents}
-            />
+            >
+              {normalizeMarkdownSource(block.text)}
+            </ReactMarkdown>
           ) : null,
         )}
       </>
@@ -2402,11 +2374,13 @@ function InterimNarration({
       {open && (
         <div className="interim-body">
           {segments.map((block, index) => (
-            <MarkdownBody
+            <ReactMarkdown
               key={`interim-${index}`}
-              text={normalizeMarkdownSource(block.text)}
+              {...MARKDOWN_PLUGINS}
               components={components}
-            />
+            >
+              {normalizeMarkdownSource(block.text)}
+            </ReactMarkdown>
           ))}
         </div>
       )}
@@ -2461,7 +2435,9 @@ function FoldableMarkdown({
   return (
     <>
       <div className="turn-fold-body" data-folded={foldable && !open ? "true" : "false"}>
-        <MarkdownBody text={normalizeMarkdownSource(source)} components={components} />
+        <ReactMarkdown {...MARKDOWN_PLUGINS} components={components}>
+          {normalizeMarkdownSource(source)}
+        </ReactMarkdown>
       </div>
       {foldable && (
         <button
@@ -2972,23 +2948,6 @@ function TurnRowImpl({
   isRoundFinalText,
 }: TurnRowProps) {
   const { t } = useI18n();
-  /** 整条消息的根节点：复制时先看里面有没有被选中的文字。 */
-  const articleRef = useRef<HTMLElement | null>(null);
-  /**
-   * 复制按钮：有选区就复制选区，没有就复制整条。
-   *
-   * 用户手动选中一段再点复制，意图显然是「我就要这一段」——以前这里无条件复制整条消息，
-   * 选中白选了。选区必须落在本条 `article` 里才算（避免把别的消息/侧栏的选区带过来）。
-   */
-  const handleCopy = useCallback(() => {
-    const node = articleRef.current;
-    const selection = typeof window === "undefined" ? null : window.getSelection();
-    const selected =
-      node && selection && !selection.isCollapsed && selection.anchorNode && node.contains(selection.anchorNode)
-        ? selection.toString().trim()
-        : "";
-    onCopy(index, selected.length > 0 ? selected : turnCopyText(turn));
-  }, [index, onCopy, turn]);
   /** 开发期渲染计数：直接量化「历史行有没有跟着流式重渲」。 */
   const renderCountRef = useRef(0);
   useEffect(() => {
@@ -3012,18 +2971,13 @@ function TurnRowImpl({
   /** 后面已经有新的轮次 → 本条的思考 / 工具已经结束，过程块立刻收起。 */
   const laterTurnStarted = liveTurn && !live;
   /** 左下角的时间：提问与回答各用自己那条消息的时间。 */
-  const timeLocale: TimestampLocale = locale === "en" ? "en" : "zh";
-  const time = timeLabel(turn.timestamp, timeLocale);
-  /** 悬停时间标签时给出完整日期时间，跨年/跨月时不用猜。 */
-  const timeTooltip = time ? formatChatTimestampTooltip(turn.timestamp, { locale: timeLocale }) : "";
+  const time = timeLabel(turn.timestamp);
 
   return (
     <article
-      ref={articleRef}
       id={`turn-${index}`}
       data-message-index={turn.messageIndex}
       data-turn-role={turn.role}
-      // 作者名只给读屏（sr-only h3）：视觉上没有这行字，读屏用户可以按标题跳消息。
       // 渲染隔离：每条消息自成 layout/paint/style 容器，滚动时互不牵连；
       // 外部留白：AI 回复内部紧凑（mt-0.5 / mt-2），「用户提问」上方用
       // 细分割线 + 大间距划出一轮对话的边界。
@@ -3037,7 +2991,6 @@ function TurnRowImpl({
           : "mt-0.5 mb-3"
       }`}
     >
-      <MessageAuthorHeading>{turn.role === "user" ? t("transcript.you") : "Pi"}</MessageAuthorHeading>
       <div
         className={`flex items-center justify-between gap-2 ${
           turn.role === "user" ? "mb-2" : "mb-0.5"
@@ -3106,7 +3059,7 @@ function TurnRowImpl({
         )}
         <button
           type="button"
-          onClick={handleCopy}
+          onClick={() => onCopy(index, turnCopyText(turn))}
           title={copied ? t("transcript.copied") : t("transcript.copyContent")}
           aria-label={copied ? t("transcript.copied") : t("transcript.copyContent")}
           className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-faint opacity-0 transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink focus:opacity-100 group-hover:opacity-100"
@@ -3208,7 +3161,7 @@ function TurnRowImpl({
       )}
       {(time || turn.deliveryPending || turn.deliveryFailed) && (
         <div className="mt-1 flex items-center gap-1.5 text-left text-[10.5px] tabular-nums text-ink-faint">
-          {time && <span title={timeTooltip}>{time}</span>}
+          {time && <span>{time}</span>}
           {turn.deliveryPending && (
             // 「交给宿主」≠「已进会话」：这段空窗里气泡和已送达长得一模一样，
             // 用户会以为没发出去又按一次（同一秒冒出两条就是这么来的）。
@@ -3395,17 +3348,7 @@ export function Transcript({
   /** 中文界面用人民币符号，其余用美元。 */
   const currencySymbol = locale.startsWith("zh") ? "¥" : "$";
   const markdownComponents = useMemo(
-    () =>
-      createMarkdownComponents(
-        cwd,
-        onOpenFile,
-        onInsertCode,
-        onApplyCode,
-        applyTargetName,
-        t,
-        // 没有 cwd 就没有受管进程的工作目录，宁可不给按钮也不猜一个。
-        cwd ? (command: string) => void runShellCommand({ cwd, command }) : undefined,
-      ),
+    () => createMarkdownComponents(cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t),
     [cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t],
   );
   const [copiedTurn, setCopiedTurn] = useState<number | null>(null);
