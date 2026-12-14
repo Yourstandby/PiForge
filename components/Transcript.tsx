@@ -4,7 +4,7 @@ import type { TranslationKey } from "@/lib/i18n";
 
 import { Children, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Components } from "react-markdown";
-import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
 import { diffStats } from "@/lib/diff-lines";
 import { stripImageDimensionNotes } from "@/lib/image-dimension-note";
@@ -73,6 +73,13 @@ const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-ac
 /** Only these schemes may render as real anchors; everything else is plain text. */
 const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
 
+/**
+ * 文件引用 chip（学 t3 的 `FileRefChip`）：图标 + 底色 + 强调色，
+ * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
+ */
+const FILE_REF_CHIP =
+  "inline-flex max-w-full items-center gap-1 rounded-md border border-[#D9E5FB] bg-[#EDF3FD] px-1.5 py-0.5 align-baseline font-mono text-[0.92em] text-accent-strong transition-colors hover:border-accent/40 hover:bg-[#E8EFFB]";
+
 function FilePathButton({
   reference,
   cwd,
@@ -93,8 +100,9 @@ function FilePathButton({
       type="button"
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
-      className={INLINE_CODE_CLICKABLE}
+      className={FILE_REF_CHIP}
     >
+      <FileText size={11} strokeWidth={2.2} className="shrink-0 opacity-70" aria-hidden="true" />
       {children}
     </button>
   );
@@ -2134,6 +2142,24 @@ function ProcessGroupRow({
  *  - 工具 → 「工具」一栏（执行中展开，开始输出最终文字即自动收起）
  *  - 最终 Markdown → 独立、干净地展示在最下方，右下角给出总消耗
  */
+/**
+ * 过程小结：步数 + 已知耗时。
+ * 耗时只累加工具卡片自报的 `durationMs`——拿不到就不编数字（"0s" 比不显示更误导）。
+ */
+function summarizeProcess(groups: RoundProcessGroup[]): { steps: number; ms: number | undefined } {
+  let steps = 0;
+  let ms: number | undefined;
+  for (const group of groups) {
+    if (group.thinking) steps += 1;
+    for (const tool of group.tools) {
+      steps += 1;
+      const durationMs = tool.block.result?.durationMs;
+      if (typeof durationMs === "number" && durationMs > 0) ms = (ms ?? 0) + durationMs;
+    }
+  }
+  return { steps, ms };
+}
+
 function AssistantBlocks({
   blocks,
   nestedExecutions,
@@ -2192,6 +2218,15 @@ function AssistantBlocks({
   isRoundFinalText?: boolean;
 }) {
   const { t } = useI18n();
+  /**
+   * 回合折叠（学 t3 的 `Worked for 2m 56s ›`）：整轮的过程收成一行，点开才逐条看。
+   * 默认值按模式走（协作模式折、常规模式展开）；过程还在跑则强制展开——
+   * 否则流式输出被折在里面，等于看不见。
+   */
+  const processStateKey = roundKey !== undefined ? `round:${roundKey}:process` : undefined;
+  const [processOpen, setProcessOpen] = useState<boolean | undefined>(() =>
+    readStickyOpen(processStateKey),
+  );
   if (blocks.length === 0) {
     return (
       <>
@@ -2264,13 +2299,50 @@ function AssistantBlocks({
   const trailingText = lastBlockIsText(blocks);
   /** 过程仍在跑：还 live、还没开始最终回复、正文也没接管。 */
   const processRunning = live && !finalStarted && !trailingText;
+  const processStats = summarizeProcess(groups);
+  const processDuration = processStats.ms === undefined ? null : formatDuration(processStats.ms);
+  const processExpanded = processRunning || (processOpen ?? !foldDefault);
+  const processLabel = processRunning
+    ? t("transcript.working")
+    : processDuration
+      ? t("transcript.workedFor", { duration: processDuration })
+      : t("transcript.steps", { count: processStats.steps });
+  const toggleProcess = () => {
+    const next = !processExpanded;
+    setProcessOpen(next);
+    writeStickyOpen(processStateKey, next);
+  };
   const interimText = blocks.filter(
     (block, index) => block.kind === "text" && index !== finalTextIndex,
   );
 
   return (
     <>
+      {showProcess && hasProcess && (
+        <button
+          type="button"
+          onClick={toggleProcess}
+          aria-expanded={processExpanded}
+          className="my-1 flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-ink-faint transition-colors hover:bg-[#F5F8FD] hover:text-ink-muted"
+        >
+          <ChevronRight
+            size={12}
+            strokeWidth={2.2}
+            className={`shrink-0 transition-transform ${processExpanded ? "rotate-90" : ""}`}
+            aria-hidden="true"
+          />
+          <span className="tabular-nums">{processLabel}</span>
+          {!processRunning && processDuration && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{t("transcript.steps", { count: processStats.steps })}</span>
+            </>
+          )}
+        </button>
+      )}
+
       {showProcess &&
+        processExpanded &&
         groups.map((group, index) => (
           <ProcessGroupRow
             key={`process-${index}`}
@@ -3153,13 +3225,16 @@ function TurnRowImpl({
 
       <LazyTurnBody pin={live}>
       {turn.role === "user" ? (
-        <div
-          className={
-            turn.systemNote
-              ? "whitespace-pre-wrap break-words rounded-lg border border-dashed border-[#E3E8F2] bg-[#F7F8FA] px-3.5 py-2.5 text-[12.5px] leading-6 text-ink-muted"
-              : "whitespace-pre-wrap break-words rounded-xl border border-[#E7E9EE] border-l-2 border-l-accent/50 bg-blue-50/30 px-4 py-3 text-[14px] leading-7 text-ink"
-          }
-        >
+        // 用户提问靠右成气泡（学 t3 的时间线语义）：左边留白让"我说的话"与
+        // "AI 说的话"一眼分栏。系统提示保持整宽——靠右会看不出它不是人说的。
+        <div className={turn.systemNote ? undefined : "flex justify-end"}>
+          <div
+            className={
+              turn.systemNote
+                ? "whitespace-pre-wrap break-words rounded-lg border border-dashed border-[#E3E8F2] bg-[#F7F8FA] px-3.5 py-2.5 text-[12.5px] leading-6 text-ink-muted"
+                : "max-w-[85%] whitespace-pre-wrap break-words rounded-xl border border-[#E7E9EE] border-r-2 border-r-accent/50 bg-blue-50/30 px-4 py-3 text-[14px] leading-7 text-ink"
+            }
+          >
           {turn.text && <FileLinkText text={turn.text} cwd={cwd} onOpenFile={onOpenFile} />}
           {turn.images.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
@@ -3175,6 +3250,7 @@ function TurnRowImpl({
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : (
         <div className="break-words text-[14px] leading-7 text-ink-soft">
@@ -3207,7 +3283,11 @@ function TurnRowImpl({
         <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
       )}
       {(time || turn.deliveryPending || turn.deliveryFailed) && (
-        <div className="mt-1 flex items-center gap-1.5 text-left text-[10.5px] tabular-nums text-ink-faint">
+        <div
+          className={`mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-ink-faint ${
+            turn.role === "user" ? "justify-end" : "text-left"
+          }`}
+        >
           {time && <span title={timeTooltip}>{time}</span>}
           {turn.deliveryPending && (
             // 「交给宿主」≠「已进会话」：这段空窗里气泡和已送达长得一模一样，
