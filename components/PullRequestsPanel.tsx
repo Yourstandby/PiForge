@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useI18n } from "./I18nProvider";
+import type { GitSyncSnapshot } from "@/lib/git-sync";
 import type { PullRow, PullState } from "@/lib/github/pulls";
 
 /**
@@ -81,8 +82,37 @@ interface Meta {
 export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; active?: boolean }) {
   const { t, locale } = useI18n();
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  const [editorHint, setEditorHint] = useState<string | null>(null);
+
+  /** 仓库卡：分支 / 上游差距 / 增删行数。只读，和 PR 列表各拉各的（一个失败不影响另一个）。 */
+  const loadSync = useCallback(async () => {
+    if (!cwd) return;
+    try {
+      const response = await fetch(`/api/git/sync?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
+      setSync((await response.json()) as GitSyncSnapshot);
+    } catch {
+      setSync(null);
+    }
+  }, [cwd]);
+
+  const openEditor = useCallback(async () => {
+    if (!cwd) return;
+    setEditorHint(null);
+    try {
+      const response = await fetch("/api/git/open-editor", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      const body = (await response.json()) as { ok?: boolean; reason?: string };
+      if (body.ok !== true) setEditorHint(body.reason ?? t("pulls.noEditor"));
+    } catch {
+      setEditorHint(t("pulls.noEditor"));
+    }
+  }, [cwd, t]);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -102,7 +132,8 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
   useEffect(() => {
     if (!active) return;
     void load();
-  }, [active, load]);
+    void loadSync();
+  }, [active, load, loadSync]);
 
   /**
    * 只在面板可见时轮询：没 token 的话 GitHub 只给 60 次/小时，
@@ -117,9 +148,51 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
 
   const stateLabel = (state: PullState) => t(`pulls.state.${state}` as Parameters<typeof t>[0]);
   const zh = locale !== "en";
+  const repoUrl = meta?.repo ? `https://github.com/${meta.repo}` : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* 仓库卡：分支 + 与上游的差距 + 增删行数 + 打开动作（t3 的 Git 面板同一块信息）。 */}
+      {sync && (
+        <div className="flex flex-col gap-1.5 border-b border-[#EDF1F7] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">{sync.branch ?? "—"}</span>
+            {(sync.ahead > 0 || sync.behind > 0) && (
+              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-faint" title={sync.upstream ?? ""}>
+                ↑{sync.ahead} ↓{sync.behind}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums">
+            <span className="shrink-0">
+              <span className="text-[#3E8A63]">+{sync.insertions.toLocaleString()}</span>{" "}
+              <span className="text-[#B0443C]">−{sync.deletions.toLocaleString()}</span>
+            </span>
+            {sync.upstream && <span className="min-w-0 truncate text-ink-faint">vs {sync.upstream}</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            {repoUrl && (
+              <a
+                href={repoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded px-1.5 py-0.5 text-[11px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
+              >
+                {t("pulls.openGithub")}
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => void openEditor()}
+              className="rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-[#F1F5FD] hover:text-ink"
+            >
+              {t("pulls.openEditor")}
+            </button>
+            {editorHint && <span className="text-[10.5px] text-[#B0443C]">{editorHint}</span>}
+          </div>
+        </div>
+      )}
+
       <header className="flex items-center gap-2 border-b border-[#EDF1F7] px-3 py-2">
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
           {meta?.repo ?? t("pulls.title")}

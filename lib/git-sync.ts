@@ -1,0 +1,73 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+/**
+ * 仓库同步概览：当前分支、和上游的差距、相对上游的增删行数。
+ *
+ * 面板上那张"仓库卡"要的就是这几个数字（t3 的 Git 面板同款信息），
+ * 只读：不 fetch、不 push，读到的是本地已存在的 refs。
+ */
+const run = promisify(execFile);
+
+export interface GitSyncSnapshot {
+  branch: string | null;
+  /** 上游 ref（`origin/main`）；没有上游就是 null。 */
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  insertions: number;
+  deletions: number;
+  /** 相对上游改动的文件数。 */
+  files: number;
+}
+
+/** `--numstat` 的输出：`12\t3\tpath`；二进制是 `-\t-\tpath`。 */
+export function sumNumstat(stdout: string): { insertions: number; deletions: number; files: number } {
+  let insertions = 0;
+  let deletions = 0;
+  let files = 0;
+  for (const line of stdout.split("\n")) {
+    if (line.trim().length === 0) continue;
+    const [added, removed] = line.split("\t");
+    // 二进制文件给的是 "-"，不计行数但算一个文件。
+    if (added && removed && added !== "-" && removed !== "-") {
+      const a = Number(added);
+      const r = Number(removed);
+      if (Number.isFinite(a)) insertions += a;
+      if (Number.isFinite(r)) deletions += r;
+    }
+    files += 1;
+  }
+  return { insertions, deletions, files };
+}
+
+async function git(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await run("git", ["-C", cwd, ...args], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    return stdout.trim();
+  } catch {
+    return null;
+  }
+}
+
+export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
+  const branch = (await git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])) || null;
+  const upstream = (await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])) || null;
+  let ahead = 0;
+  let behind = 0;
+  let insertions = 0;
+  let deletions = 0;
+  let files = 0;
+  if (upstream) {
+    // --left-right --count：左边是上游独有的（behind），右边是本地独有（ahead）。
+    const counts = await git(cwd, ["rev-list", "--left-right", "--count", `${upstream}...HEAD`]);
+    if (counts) {
+      const [left, right] = counts.split(/\s+/u);
+      behind = Number(left) || 0;
+      ahead = Number(right) || 0;
+    }
+    const numstat = await git(cwd, ["diff", "--numstat", `${upstream}...HEAD`]);
+    if (numstat) ({ insertions, deletions, files } = sumNumstat(numstat));
+  }
+  return { branch, upstream, ahead, behind, insertions, deletions, files };
+}
