@@ -100,27 +100,24 @@ export function ThemeEditorDialog({
           />
         </div>
 
-        <div className="settings-group mt-2 min-h-0 flex-1 overflow-y-auto">
+        {/* 不用 .settings-row：那套在 480px 以下会切单列，弹窗只有 420px 宽，会变成标签一行、输入一行。 */}
+        <div className="theme-editor-list mt-2">
           {THEME_EDITOR_ROLES.map((role) => (
-            <div className="settings-row" key={role.name}>
-              <div className="min-w-0">
-                <div className="settings-row-label">{t(role.labelKey)}</div>
-              </div>
-              <div className="settings-row-control flex items-center gap-2">
-                <input
-                  className="settings-input settings-input--mono w-[92px]"
-                  aria-label={t(role.labelKey)}
-                  value={colors[mode][role.name] ?? ""}
-                  spellCheck={false}
-                  onChange={(event) => setColor(role.name, event.target.value)}
-                />
-                <input
-                  type="color"
-                  aria-label={t(role.labelKey)}
-                  value={HEX.test(colors[mode][role.name] ?? "") ? colors[mode][role.name]! : "#000000"}
-                  onChange={(event) => setColor(role.name, event.target.value)}
-                />
-              </div>
+            <div className="theme-editor-row" key={role.name}>
+              <span className="theme-editor-label">{t(role.labelKey)}</span>
+              <input
+                className="settings-input settings-input--mono"
+                aria-label={t(role.labelKey)}
+                value={colors[mode][role.name] ?? ""}
+                spellCheck={false}
+                onChange={(event) => setColor(role.name, event.target.value)}
+              />
+              <input
+                type="color"
+                aria-label={t(role.labelKey)}
+                value={HEX.test(colors[mode][role.name] ?? "") ? colors[mode][role.name]! : "#000000"}
+                onChange={(event) => setColor(role.name, event.target.value)}
+              />
             </div>
           ))}
         </div>

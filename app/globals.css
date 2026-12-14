@@ -3876,3 +3876,37 @@ textarea.settings-input {
   padding: 16px 20px 28px;
   overflow-y: auto;
 }
+
+/* 主题编辑器：一行 = 名字 / hex / 取色器，窄弹窗里也横着放得下。 */
+.theme-editor-list {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow-y: auto;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+}
+.theme-editor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+}
+.theme-editor-row + .theme-editor-row {
+  border-top: 1px solid var(--divider);
+}
+.theme-editor-label {
+  font-size: 13px;
+  color: var(--text);
+}
+.theme-editor-row input[type="color"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
