@@ -19,9 +19,9 @@ export interface GitSyncSnapshot {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** 相对**基线**（上游与本地的 merge-base，含未提交改动）的增删行数。 */
   insertions: number;
   deletions: number;
-  /** 相对上游改动的文件数。 */
   files: number;
 }
 
@@ -71,14 +71,20 @@ export async function readGitSync(cwd: string): Promise<GitSyncSnapshot> {
   let deletions = 0;
   let files = 0;
   if (upstream) {
-    // --left-right --count：左边是上游独有的（behind），右边是本地独有（ahead）。
+    // --left-right --count：左边是上游独有的（behind），右边是本地独有（ahead）。只算已提交。
     const counts = await git(cwd, ["rev-list", "--left-right", "--count", `${upstream}...HEAD`]);
     if (counts) {
       const [left, right] = counts.split(/\s+/u);
       behind = Number(left) || 0;
       ahead = Number(right) || 0;
     }
-    const numstat = await git(cwd, ["diff", "--numstat", `${upstream}...HEAD`]);
+    /**
+     * 「更改」的口径（和 t3 一致）：拿**分叉点**（merge-base）当基线做两点 diff，
+     * 所以工作区里还没提交的改动也算进去 —— 改文件时数字当场就动。
+     * 用 `upstream...HEAD` 三点只算已提交，边写代码边看会是"没变化"。
+     */
+    const base = await git(cwd, ["merge-base", upstream, "HEAD"]);
+    const numstat = await git(cwd, ["diff", "--numstat", base ? base : `${upstream}...HEAD`]);
     if (numstat) ({ insertions, deletions, files } = sumNumstat(numstat));
   }
   return { origin, branch, upstream, ahead, behind, insertions, deletions, files };
