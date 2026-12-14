@@ -1057,14 +1057,8 @@ textarea.settings-input {
 }
 
 .settings-mode-preview {
-  display: flex;
   width: 100%;
-  gap: 4px;
   height: 78px;
-  padding: 6px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #fbfbfd;
 }
 
 .settings-mode-preview-side,
@@ -1149,19 +1143,27 @@ textarea.settings-input {
 .settings-theme-swatches {
   display: flex;
   width: 100%;
-  gap: 6px;
   height: 78px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  background: var(--bg-panel);
+  gap: 10px;
 }
 
-.settings-theme-swatches span {
-  width: 34px;
-  height: 34px;
+/* 双球预览的点击热区：按下（当前主题 + 当前明暗）时套一圈强调色环。 */
+.settings-preview-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.settings-preview-pick:hover {
+  transform: scale(1.06);
+}
+.settings-preview-pick[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .settings-mode-label {
@@ -3851,7 +3853,10 @@ textarea.settings-input {
 
 /* 主题卡：名字左对齐、操作收成右下角的小图标（和 t3 一致）。 */
 .settings-theme-pick .settings-mode-label {
-  padding-right: 56px;
+  padding: 0 56px 2px 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
   text-align: left;
 }
 .settings-theme-actions button {
