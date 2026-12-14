@@ -1103,6 +1103,36 @@ textarea.settings-input {
   background: linear-gradient(105deg, #fff 0 50%, #191920 50% 100%);
 }
 
+.settings-theme-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.settings-theme-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  padding-bottom: 2px;
+}
+
+.settings-theme-actions button {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settings-theme-actions button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .settings-theme-swatches {
   display: flex;
   gap: 6px;

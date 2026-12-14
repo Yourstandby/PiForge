@@ -13,6 +13,14 @@ import { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale } from "@/lib/ui-
 import { THEME_STYLES, THEME_STYLE_IDS, type ThemeStyleId } from "@/lib/theme-palettes";
 import { applyThemeStyle, readStoredThemeStyle, saveThemeStyle } from "@/lib/theme";
 import {
+  parseThemeFile,
+  readCustomThemes,
+  saveCustomThemes,
+  serializeThemeFile,
+  upsertCustomTheme,
+  type CustomTheme,
+} from "@/lib/custom-themes";
+import {
   SettingsSectionTitle as SectionTitle,
   SettingsSegmented as Segmented,
 } from "./SettingsPrimitives";
@@ -71,27 +79,76 @@ export function AppearanceSettingsSection() {
   const [theme, setTheme] = useState<ThemePreference>(() => readStoredTheme());
   const [scale, setScale] = useState(() => readStoredUiScale());
 
-  const [style, setStyle] = useState<ThemeStyleId>(() => readStoredThemeStyle());
+  const [style, setStyle] = useState<string>(() => readStoredThemeStyle());
+  const [customThemes, setCustomThemes] = useState<CustomTheme[]>(() => readCustomThemes());
+  const [importError, setImportError] = useState(false);
 
-  const changeStyle = (value: ThemeStyleId) => {
+  const changeStyle = (value: string) => {
     setStyle(value);
-    saveThemeStyle(value);
+    saveThemeStyle(value as ThemeStyleId);
     applyThemeStyle(value);
   };
 
   /** 主题卡的两个圆：浅色态与深色态各取 bg + accent，和 t3 那两张小球一个意思。 */
-  const swatches = (id: ThemeStyleId) => {
-    if (id === "default") {
+  const swatches = (id: string) => {
+    const palette =
+      id === "default"
+        ? null
+        : (THEME_STYLES[id as keyof typeof THEME_STYLES] ??
+          customThemes.find((theme) => theme.id === id) ??
+          null);
+    if (!palette) {
       return [
         `radial-gradient(circle at 32% 32%, var(--accent), var(--bg) 70%)`,
         `radial-gradient(circle at 32% 32%, var(--accent), var(--bg-elevated) 70%)`,
       ];
     }
-    const palette = THEME_STYLES[id];
+    const light = palette.light["--accent"] ?? palette.light["--bg"];
+    const dark = palette.dark["--accent"] ?? palette.dark["--bg"];
     return [
-      `radial-gradient(circle at 32% 32%, ${palette.light["--accent"]}, ${palette.light["--bg"]} 70%)`,
-      `radial-gradient(circle at 32% 32%, ${palette.dark["--accent"]}, ${palette.dark["--bg"]} 70%)`,
+      `radial-gradient(circle at 32% 32%, ${light}, ${palette.light["--bg"] ?? "transparent"} 70%)`,
+      `radial-gradient(circle at 32% 32%, ${dark}, ${palette.dark["--bg"] ?? "transparent"} 70%)`,
     ];
+  };
+
+  const themeLabel = (id: string) =>
+    id === "default"
+      ? t("settings.appearance.themeDefault")
+      : (THEME_STYLES[id as keyof typeof THEME_STYLES]?.label ??
+        customThemes.find((theme) => theme.id === id)?.label ??
+        id);
+
+  const importTheme = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const result = parseThemeFile(await file.text());
+    if (!result.ok) {
+      setImportError(true);
+      return;
+    }
+    const next = upsertCustomTheme(customThemes, result.theme);
+    setCustomThemes(next);
+    saveCustomThemes(next);
+    setImportError(false);
+    changeStyle(result.theme.id);
+  };
+
+  const exportTheme = (theme: CustomTheme) => {
+    const blob = new Blob([serializeThemeFile(theme)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${theme.id}.piforge-theme.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const removeTheme = (theme: CustomTheme) => {
+    const next = customThemes.filter((entry) => entry.id !== theme.id);
+    setCustomThemes(next);
+    saveCustomThemes(next);
+    if (style === theme.id) changeStyle("default");
   };
 
   const changeTheme = (value: ThemePreference) => {
@@ -128,29 +185,59 @@ export function AppearanceSettingsSection() {
       </section>
 
       <section className="flex flex-col gap-2">
-        <SectionTitle>{t("settings.appearance.theme")}</SectionTitle>
+        <div className="flex items-center justify-between gap-2">
+          <SectionTitle>{t("settings.appearance.theme")}</SectionTitle>
+          <div className="flex items-center gap-2">
+            {importError && (
+              <span className="text-[11px] text-ink-faint">
+                {t("settings.appearance.themeImportFailed")}
+              </span>
+            )}
+            <label className="settings-button settings-button--ghost cursor-pointer">
+              {t("settings.appearance.addTheme")}
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(event) => void importTheme(event)}
+              />
+            </label>
+          </div>
+        </div>
         <div className="settings-mode-grid" role="radiogroup" aria-label={t("settings.appearance.theme")}>
-          {(["default", ...THEME_STYLE_IDS] as ThemeStyleId[]).map((id) => {
-            const [light, dark] = swatches(id);
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={style === id}
-                onClick={() => changeStyle(id)}
-                className={`settings-mode-card${style === id ? " is-active" : ""}`}
-              >
-                <span className="settings-theme-swatches" aria-hidden="true">
-                  <span style={{ background: light }} />
-                  <span style={{ background: dark }} />
-                </span>
-                <span className="settings-mode-label">
-                  {id === "default" ? t("settings.appearance.themeDefault") : THEME_STYLES[id].label}
-                </span>
-              </button>
-            );
-          })}
+          {(["default", ...THEME_STYLE_IDS, ...customThemes.map((theme) => theme.id)] as string[]).map(
+            (id) => {
+              const [light, dark] = swatches(id);
+              const custom = customThemes.find((theme) => theme.id === id);
+              return (
+                <div key={id} className={`settings-mode-card${style === id ? " is-active" : ""}`}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={style === id}
+                    onClick={() => changeStyle(id)}
+                    className="settings-theme-pick"
+                  >
+                    <span className="settings-theme-swatches" aria-hidden="true">
+                      <span style={{ background: light }} />
+                      <span style={{ background: dark }} />
+                    </span>
+                    <span className="settings-mode-label">{themeLabel(id)}</span>
+                  </button>
+                  {custom && (
+                    <div className="settings-theme-actions">
+                      <button type="button" onClick={() => exportTheme(custom)}>
+                        {t("settings.appearance.exportTheme")}
+                      </button>
+                      <button type="button" onClick={() => removeTheme(custom)}>
+                        {t("settings.appearance.deleteTheme")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+          )}
         </div>
       </section>
 
