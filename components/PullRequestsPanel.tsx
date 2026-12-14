@@ -85,7 +85,6 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
-  const [editorHint, setEditorHint] = useState<string | null>(null);
 
   /** 仓库卡：分支 / 上游差距 / 增删行数。只读，和 PR 列表各拉各的（一个失败不影响另一个）。 */
   const loadSync = useCallback(async () => {
@@ -97,22 +96,6 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
       setSync(null);
     }
   }, [cwd]);
-
-  const openEditor = useCallback(async () => {
-    if (!cwd) return;
-    setEditorHint(null);
-    try {
-      const response = await fetch("/api/git/open-editor", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd }),
-      });
-      const body = (await response.json()) as { ok?: boolean; reason?: string };
-      if (body.ok !== true) setEditorHint(body.reason ?? t("pulls.noEditor"));
-    } catch {
-      setEditorHint(t("pulls.noEditor"));
-    }
-  }, [cwd, t]);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -181,14 +164,7 @@ export function PullRequestsPanel({ cwd, active = true }: { cwd: string | null; 
                 {t("pulls.openGithub")}
               </a>
             )}
-            <button
-              type="button"
-              onClick={() => void openEditor()}
-              className="rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-[#F1F5FD] hover:text-ink"
-            >
-              {t("pulls.openEditor")}
-            </button>
-            {editorHint && <span className="text-[10.5px] text-[#B0443C]">{editorHint}</span>}
+
           </div>
         </div>
       )}

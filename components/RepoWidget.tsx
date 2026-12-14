@@ -22,7 +22,6 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
     if (typeof window === "undefined") return true;
     return window.localStorage.getItem(COLLAPSE_KEY) !== "open";
   });
-  const [editorHint, setEditorHint] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -45,22 +44,6 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
       return next;
     });
   };
-
-  const openEditor = useCallback(async () => {
-    if (!cwd) return;
-    setEditorHint(null);
-    try {
-      const response = await fetch("/api/git/open-editor", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd }),
-      });
-      const body = (await response.json()) as { ok?: boolean; reason?: string };
-      if (body.ok !== true) setEditorHint(body.reason ?? t("pulls.noEditor"));
-    } catch {
-      setEditorHint(t("pulls.noEditor"));
-    }
-  }, [cwd, t]);
 
   if (!sync || (!sync.branch && !sync.origin)) return null;
 
@@ -102,18 +85,6 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           </svg>
         </button>
       </div>
-
-      <button
-        type="button"
-        onClick={() => void openEditor()}
-        className="mb-1 flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink"
-      >
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6.2 4 3 8l3.2 4M9.8 4 13 8l-3.2 4" />
-        </svg>
-        {t("pulls.openEditor")}
-      </button>
-      {editorHint && <p className="mb-1 px-1 text-[10.5px] text-[#B0443C]">{editorHint}</p>}
 
       <div className="mb-1 flex items-center gap-1.5 border-t border-[#EDF1F7] pt-1.5">
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-ink-faint">
