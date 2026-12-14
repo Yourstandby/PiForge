@@ -2523,7 +2523,7 @@ function TurnUsage({
 }
 
 /**
- * 两行用量：灰色 = 最后一次请求，蓝色 = 整轮合计（含请求次数）。两行同为计费 tokens
+ * 用量一行：灰色 = 最后一次请求，蓝色 = 整轮合计（含请求次数）。两者同为计费 tokens
  * 口径，相除就是请求次数的倍数。纯渲染计算，不产生任何模型调用。
  */
 function TurnUsagePair({
@@ -2542,7 +2542,7 @@ function TurnUsagePair({
   // 两行共用位数，但只增不减：谁需要更多位就取谁，本轮的钱永远不会被四舍五入变粗。
   const digits = Math.max(moneyDecimals(thisCost), moneyDecimals(totals?.cost ?? 0));
   return (
-    <div className="flex flex-wrap items-center justify-end gap-x-2.5">
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-x-2.5">
       <TurnUsage
         usage={usage}
         currencySymbol={currencySymbol}
@@ -2922,9 +2922,6 @@ function TurnRowImpl({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-        {turn.role !== "user" && (
-          <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
-        )}
         {canRetract && (
           <button
             type="button"
@@ -3048,6 +3045,10 @@ function TurnRowImpl({
         </div>
       )}
       </LazyTurnBody>
+      {/* 用量一行：灰色 = 最后一次请求；蓝色 = 本轮合计（同口径的计费 tokens）。 */}
+      {turn.role !== "user" && (
+        <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
+      )}
       {(time || turn.deliveryPending || turn.deliveryFailed) && (
         <div
           className={`mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-ink-faint ${
