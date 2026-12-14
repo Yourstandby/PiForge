@@ -209,7 +209,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
+      panelClassName="t-modal is-open settings-shell settings-shell--narrow"
       ariaLabelledBy="aux-models-title"
     >
       <div className="settings-shell-header">
@@ -227,7 +227,7 @@ export function AuxModelsConfig({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
-      <div className="flex flex-col gap-4 px-4 py-4">
+      <div className="settings-shell-body">
         <p className="text-[12px] leading-5 text-ink-muted">
           {t("settings.aux.descriptionPrefix")}
           <span className="font-mono text-[11px] text-ink">generate_image</span>

@@ -58,14 +58,20 @@ function ModelSelect({
   }, [models]);
 
   return (
-    <label htmlFor={id} className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-ink">{label}</span>
-      <select
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50"
-      >
+    <div className="settings-row">
+      <div className="min-w-0">
+        <label htmlFor={id} className="settings-row-label">
+          {label}
+        </label>
+        <p className="settings-row-hint">{hint}</p>
+      </div>
+      <div className="settings-row-control">
+        <select
+          id={id}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="settings-select"
+        >
         <option value="">
           {fallback
             ? t("settings.auto.autoSelectWith", {
@@ -83,9 +89,9 @@ function ModelSelect({
             ))}
           </optgroup>
         ))}
-      </select>
-      <span className="text-[11px] leading-4 text-ink-faint">{hint}</span>
-    </label>
+        </select>
+      </div>
+    </div>
   );
 }
 
@@ -170,7 +176,7 @@ export function AutoRoutingConfig({
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-lg flex-col overflow-hidden rounded-[14px]"
+      panelClassName="t-modal is-open settings-shell settings-shell--narrow"
       ariaLabelledBy="auto-routing-title"
     >
       <div className="settings-shell-header">
@@ -188,7 +194,7 @@ export function AutoRoutingConfig({
         </button>
       </div>
 
-      <div className="flex flex-col gap-4 px-4 py-4">
+      <div className="settings-shell-body">
         <p className="text-[12px] leading-5 text-ink-muted">
           {t("settings.auto.descriptionPrefix")}
           <span className="font-medium text-ink">Auto</span>
@@ -201,7 +207,7 @@ export function AutoRoutingConfig({
             {t("settings.auto.loading")}
           </p>
         ) : (
-          <>
+          <div className="settings-group">
             <ModelSelect
               id="auto-fast-model"
               label={t("settings.auto.fast")}
@@ -220,7 +226,7 @@ export function AutoRoutingConfig({
               models={models}
               fallback={suggested.strong}
             />
-          </>
+          </div>
         )}
 
         {error && <ErrorNotice className="block text-[12px] text-danger" message={error} />}

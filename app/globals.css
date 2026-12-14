@@ -2658,3 +2658,29 @@ textarea.settings-input {
   }
 }
 
+
+/* 下拉：行里的 select 与输入框同一套参数，最小宽 160px（t3 的 min-w-40）。 */
+.settings-select {
+  height: 32px;
+  min-width: 160px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 150ms;
+}
+.settings-select:focus {
+  border-color: var(--accent);
+}
+.settings-select:disabled {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-select {
+    transition: none;
+  }
+}
+

@@ -195,7 +195,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalSurface
-      panelClassName="t-modal is-open ui-dialog-surface flex w-full max-w-2xl flex-col overflow-hidden rounded-[14px]"
+      panelClassName="t-modal is-open settings-shell settings-shell--tall"
       ariaLabelledBy="dev-env-title"
     >
       <div className="settings-shell-header">
@@ -236,7 +236,7 @@ export function DevEnvironmentConfig({ onClose }: { onClose: () => void }) {
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+      <div className="settings-shell-body">
         {tab === "environment" ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-start justify-between gap-3">
