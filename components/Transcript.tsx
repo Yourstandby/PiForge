@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownLeft, FileText, GitBranch, GitFork, Loader2, TriangleAlert, Undo2, X } from "lucide-react";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ToolIcon } from "./ToolIcon";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@/lib/types";
@@ -43,9 +43,7 @@ import { resolveNestedToolStatus } from "@/lib/nested-tool-status";
 import {
   groupProcessBlocks,
   isThinkingLive,
-  isToolsExecuting,
   lastBlockIsText,
-  pendingToolCount,
   pickFinalTextIndex,
   type ProcessBlock,
   type RoundProcess,
@@ -1664,20 +1662,33 @@ function ThinkingSection({
   );
   const totalMoney = formatMoney(totalUsage.cost, currencySymbol);
 
+  /** 一行摘要：思考正文去掉 markdown 记号、压成一行后截 110 字（和工具行的摘要同一体例）。 */
+  const summary = items
+    .map((item) => item.text)
+    .join(" ")
+    .replace(/[#>*`_~]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
   return (
-    <div className="mt-0.5">
+    <div>
       <button
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[#F7FAFF]"
       >
-        {/* t3 的图标槽是固定 24px：思考行与工具行的文字因此左对齐成一条竖线。 */}
-        <span className="flex w-6 shrink-0 items-center justify-center">
-          <ThinkingIcon size={16} active={live} className={live ? "text-accent-strong" : undefined} />
+        {/* 思考降级成一条普通工作行：14px 图标 + 一行摘要，展开才看全文。 */}
+        <ThinkingIcon
+          size={14}
+          active={live}
+          className={`shrink-0 ${live ? "text-accent-strong" : "text-ink-faint"}`}
+        />
+        <span className={`shrink-0 font-mono text-[11px] text-ink-muted ${live ? "animate-pulse" : ""}`}>
+          · {live ? t("transcript.thinkingLive") : t("transcript.thinking")}
         </span>
-        <span className={live ? "animate-pulse" : undefined}>
-          {live ? t("transcript.thinkingLive") : t("transcript.thinking")} · {t("transcript.thinkingSegments", { count: items.length })}{open ? "" : t("transcript.clickToExpand")}
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-soft">
+          {summary.length > 110 ? `${summary.slice(0, 107)}…` : summary}
         </span>
         {speed !== null && (
           <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
@@ -1694,7 +1705,7 @@ function ThinkingSection({
           size={11}
           strokeWidth={2}
           aria-hidden="true"
-          className={`ml-auto shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          className={`shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       </button>
       <Collapsible open={open}>
@@ -1855,262 +1866,6 @@ function ToolCardStack({
   );
 }
 
-/**
- * 「工具」一栏：执行期间默认展开（逐个卡片摊开 + 日志跟随 + 速度徽标），
- * 一旦开始输出最终文字就整栏自动收起，只留一行 `已执行 N 个操作 (bash x2)`。
- * 只用于**没有前置思考**的工具调用；挂在思考下的走 ToolCardStack。
- */
-function ToolsSection({
-  items,
-  nestedExecutions,
-  running,
-  tokensPerSecond,
-  currencySymbol,
-  liveOutputs,
-  liveOutputFor,
-  stateKey,
-}: {
-  items: Array<{ block: Extract<TurnBlock, { kind: "tool" }>; usage?: AssistantMessage["usage"] }>;
-  nestedExecutions?: Record<string, NestedExecutionView>;
-  /** 工具还在执行（已经开始写最终回复 / 正文接管时传 false）→ 展开 + 转圈。 */
-  running: boolean;
-  tokensPerSecond?: number;
-  currencySymbol: string;
-  liveOutputs?: Record<string, string>;
-  /** 稳定取值器（父级 ref + useCallback([])）：逐帧读实时输出不会让 memo 失效。 */
-  liveOutputFor?: (toolName: string) => string | undefined;
-  stateKey?: string;
-}) {
-  const { t } = useI18n();
-  /** 真正还在执行的调用数：结果已经落库的不算。 */
-  const pending = pendingToolCount(items);
-  /**
-   * 执行中 = 会话还在跑（`running`）**且**还有调用没拿到结果。
-   * 工具结果一到就停转，不必等模型把最终回复写完。
-   */
-  const executing = isToolsExecuting(running, pending);
-  // 执行中优先"强制展开"，只有非执行态才回落到用户上次的 sticky 选择
-  // （展开与否跟着 `running` 走：一批调用跑完、模型还在想下一批时不要一开一合地闪）
-  const [open, setOpen] = useState(() => (running ? true : readStickyOpen(stateKey) ?? false));
-  /** 用户手动点过就锁住，自动折叠不再覆盖。 */
-  const userToggledRef = useRef(readStickyOpen(stateKey) !== undefined);
-  const toggle = () => {
-    const next = !open;
-    userToggledRef.current = true;
-    writeStickyOpen(stateKey, next);
-    setOpen(next);
-  };
-
-  /** 上一帧是否在跑：用于识别"新一次执行开始"（初始值不用 running，避免初始化顺序问题）。 */
-  const wasRunningRef = useRef(false);
-  useEffect(() => {
-    // 新一次执行开始（false → true）：清掉上一轮的手动记忆，强制展开，
-    // 这样开发时一定能看到"正在执行 + 日志滚动"的过程态。
-    if (running && !wasRunningRef.current) {
-      userToggledRef.current = false;
-      setOpen(true);
-    }
-    wasRunningRef.current = running;
-  }, [running]);
-
-  useEffect(() => {
-    // 执行中展开；开始写最终回复时立刻收起（用户手动干预过则不覆盖）
-    if (userToggledRef.current) return;
-    setOpen(running);
-  }, [running]);
-
-  const counts = items.reduce<Record<string, number>>((acc, item) => {
-    acc[item.block.name] = (acc[item.block.name] ?? 0) + 1;
-    return acc;
-  }, {});
-  const summary = Object.entries(counts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => `${name} x${count}`)
-    .join(", ");
-  const failed = items.filter((item) => item.block.result?.isError).length;
-  /** 只在真正还在跑的时候报速度：跑完（含事件流已报 end）立刻消失。 */
-  const speed = executing && tokensPerSecond && tokensPerSecond > 0 ? tokensPerSecond : null;
-  /** 整个「工具」一栏的合计消耗（只在摘要行右侧安静地显示一次）。 */
-  const totalUsage = items.reduce(
-    (acc, item) => {
-      const usage = blockUsage(
-        `${item.block.name} ${JSON.stringify(item.block.input)} ${
-          item.block.result ? resultText(item.block.result) : ""
-        }`,
-        item.usage,
-      );
-      if (usage) {
-        acc.tokens += usage.tokens;
-        acc.cost += usage.cost;
-      }
-      return acc;
-    },
-    { tokens: 0, cost: 0 },
-  );
-  const totalMoney = formatMoney(totalUsage.cost, currencySymbol);
-
-  return (
-    <div className="mt-0.5">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] text-ink-faint transition-colors hover:text-ink-muted"
-      >
-        {executing ? (
-          <Loader2 size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 animate-spin" />
-        ) : (
-          <Wrench
-            size={12}
-            strokeWidth={1.9}
-            aria-hidden="true"
-            className={`shrink-0 ${failed > 0 ? "text-[#C2554E]" : "text-ink-faint"}`}
-          />
-        )}
-        <span className={`min-w-0 truncate ${executing ? "animate-pulse" : ""}`}>
-          {executing
-            ? t("transcript.opsRunning", { count: pending })
-            : t("transcript.opsDone", { count: items.length })}
-          {executing && (
-            <span className="ml-0.5 animate-pulse text-accent" aria-hidden="true">
-              ▍
-            </span>
-          )}
-          {summary && <span className="ml-1 font-mono text-[10.5px]">({summary})</span>}
-          {failed > 0 && (
-            <span className="ml-1 text-[#C2554E]">{t("transcript.failedCount", { count: failed })}</span>
-          )}
-          {!open && t("transcript.clickToExpand")}
-        </span>
-        {speed !== null && (
-          <span className="shrink-0 rounded bg-[#F1F3F7] px-1 py-px font-mono text-[10px] tabular-nums text-ink-faint">
-            {speed} tokens/s
-          </span>
-        )}
-        {totalUsage.tokens > 0 && (
-          <span className="shrink-0 text-[10px] tabular-nums text-gray-400">
-            {totalUsage.tokens.toLocaleString()} tokens
-            {totalMoney ? ` · ${totalMoney}` : ""}
-          </span>
-        )}
-        <ChevronDown
-          size={11}
-          strokeWidth={2}
-          aria-hidden="true"
-          className={`ml-auto shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      <Collapsible open={open}>
-        <div className="mt-1 divide-y divide-[#F3F5F9] border-l-2 border-[#EDEBE4] pl-2">
-          <ToolCardStack
-            items={items}
-            nestedExecutions={nestedExecutions}
-            running={executing}
-            tokensPerSecond={tokensPerSecond}
-            currencySymbol={currencySymbol}
-            liveOutputs={liveOutputs}
-            liveOutputFor={liveOutputFor}
-            stateKey={stateKey}
-            onUserInteract={() => {
-              userToggledRef.current = true;
-            }}
-          />
-        </div>
-      </Collapsible>
-    </div>
-  );
-}
-
-/**
- * 一组过程：一段思考 + 紧跟其后的工具调用（无思考时只剩工具）。
- * 思考与工具不再各占据一个折叠框，而是按真实因果排在一起：
- * 展开哪段思考，它的工具就在它下面。
- */
-function ProcessGroupRow({
-  group,
-  running,
-  thinkingLive,
-  tokensPerSecond,
-  currencySymbol,
-  nestedExecutions,
-  liveOutputs,
-  liveOutputFor,
-  stateKey,
-  onBranch,
-  onFork,
-  forkingEntryId,
-}: {
-  group: RoundProcessGroup;
-  /** 本轮过程还在跑（工具执行中）；只影响工具卡片，不影响思考标题。 */
-  running: boolean;
-  /** 这段思考还在流式输出：已进入执行/正文阶段的不再显示「思考中…」。 */
-  thinkingLive: boolean;
-  tokensPerSecond?: number;
-  currencySymbol: string;
-  nestedExecutions?: Record<string, NestedExecutionView>;
-  liveOutputs?: Record<string, string>;
-  liveOutputFor?: (toolName: string) => string | undefined;
-  stateKey?: string;
-  onBranch?: (entryId: string) => void | Promise<void>;
-  onFork?: (entryId: string) => void;
-  forkingEntryId?: string | null;
-}) {
-  // 没有前置思考：保持原来的「工具」一栏（一行摘要 `已执行 N 个操作 (bash x2)`）。
-  if (!group.thinking) {
-    return (
-      <ToolsSection
-        items={group.tools}
-        nestedExecutions={nestedExecutions}
-        running={running}
-        tokensPerSecond={tokensPerSecond}
-        currencySymbol={currencySymbol}
-        liveOutputs={liveOutputs}
-        liveOutputFor={liveOutputFor}
-        stateKey={stateKey ? `${stateKey}:tools` : undefined}
-      />
-    );
-  }
-
-  /** t3 的 WorkLog 排布：思考与工具同一条缩进，不再套"卡片堆 + 左侧竖线"。 */
-  const toolStack =
-    group.tools.length > 0 ? (
-      <div className="mt-0.5 ps-4">
-        <ToolCardStack
-          items={group.tools}
-          nestedExecutions={nestedExecutions}
-          running={running}
-          tokensPerSecond={tokensPerSecond}
-          currencySymbol={currencySymbol}
-          liveOutputs={liveOutputs}
-          liveOutputFor={liveOutputFor}
-          stateKey={stateKey ? `${stateKey}:tools` : undefined}
-        />
-      </div>
-    ) : null;
-
-  return (
-    <>
-      <ThinkingSection
-        items={[group.thinking]}
-        live={thinkingLive}
-        tokensPerSecond={tokensPerSecond}
-        currencySymbol={currencySymbol}
-        stateKey={stateKey ? `${stateKey}:think` : undefined}
-        onBranch={onBranch}
-        onFork={onFork}
-        forkingEntryId={forkingEntryId}
-      />
-      {toolStack}
-    </>
-  );
-}
-
-/**
- * 一轮回复的渲染：
- *  - 思考 → 「思考链」一栏（默认收起）
- *  - 工具 → 「工具」一栏（执行中展开，开始输出最终文字即自动收起）
- *  - 最终 Markdown → 独立、干净地展示在最下方，右下角给出总消耗
- */
 /**
  * 过程小结：步数 + 已知耗时。
  * 耗时只累加工具卡片自报的 `durationMs`——拿不到就不编数字（"0s" 比不显示更误导）。
@@ -2316,30 +2071,44 @@ function AssistantBlocks({
         </button>
       )}
 
+      {/* 扁平排布（t3 的 WorkLog）：思考与工具按真实发生顺序一条条平铺，
+          不再先分组成"思考栏 + 它的工具堆"。思考降级成普通工作行、工具仍是卡片
+          （卡片自带 tokens/金额/分支，那是我们要保留的能力）。 */}
       {showProcess &&
         processExpanded &&
         groups.map((group, index) => (
-          <ProcessGroupRow
-            key={`process-${index}`}
-            group={group}
-            running={processRunning}
-            thinkingLive={isThinkingLive({
-              live,
-              finalStarted,
-              trailingText,
-              hasLaterGroup: index < groups.length - 1,
-              hasTools: group.tools.length > 0,
-            })}
-            tokensPerSecond={tokensPerSecond}
-            currencySymbol={currencySymbol}
-            nestedExecutions={nestedExecutions}
-            liveOutputs={liveToolOutputs}
-            liveOutputFor={liveOutputFor}
-            stateKey={roundKey !== undefined ? `round:${roundKey}:item:${index}` : undefined}
-            onBranch={onBranch}
-            onFork={onFork}
-            forkingEntryId={forkingEntryId}
-          />
+          <Fragment key={`process-${index}`}>
+            {group.thinking && (
+              <ThinkingSection
+                items={[group.thinking]}
+                live={isThinkingLive({
+                  live,
+                  finalStarted,
+                  trailingText,
+                  hasLaterGroup: index < groups.length - 1,
+                  hasTools: group.tools.length > 0,
+                })}
+                tokensPerSecond={tokensPerSecond}
+                currencySymbol={currencySymbol}
+                stateKey={roundKey !== undefined ? `round:${roundKey}:think:${index}` : undefined}
+                onBranch={onBranch}
+                onFork={onFork}
+                forkingEntryId={forkingEntryId}
+              />
+            )}
+            {group.tools.length > 0 && (
+              <ToolCardStack
+                items={group.tools}
+                nestedExecutions={nestedExecutions}
+                running={processRunning}
+                tokensPerSecond={tokensPerSecond}
+                currencySymbol={currencySymbol}
+                liveOutputs={liveToolOutputs}
+                liveOutputFor={liveOutputFor}
+                stateKey={roundKey !== undefined ? `round:${roundKey}:tools:${index}` : undefined}
+              />
+            )}
+          </Fragment>
         ))}
 
       {/* 中间叙述（推导过程）：说明「为什么这么判断」，不是噪音，但也不该和最终回复
