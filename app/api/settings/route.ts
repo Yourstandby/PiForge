@@ -1,5 +1,8 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +50,36 @@ function snapshot(manager: SettingsManager): SettingsSnapshot {
   };
 }
 
+/** 整窗「恢复默认设置」请求：只带 reset，不带任何字段。 */
+function isResetRequest(body: unknown): boolean {
+  return typeof body === "object" && body !== null && (body as { reset?: unknown }).reset === true;
+}
+
+/**
+ * 把 pi 的出厂设置写回本机。
+ *
+ * 不在这抄一份默认值：临时建一个空 agent 目录的 SettingsManager，它读不到
+ * settings.json，`snapshot()` 出来的就是出厂值 —— 和界面显示同一个来源。
+ */
+async function applyPiDefaults(manager: SettingsManager): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "piforge-pi-defaults-"));
+  try {
+    const defaults = snapshot(SettingsManager.create(process.cwd(), dir));
+    manager.setDefaultThinkingLevel(defaults.defaultThinkingLevel as never);
+    manager.setSteeringMode(defaults.steeringMode as never);
+    manager.setFollowUpMode(defaults.followUpMode as never);
+    manager.setHideThinkingBlock(defaults.hideThinkingBlock);
+    for (const key of NOTICE_KEYS) manager.setNotice(key, defaults.notices[key]);
+    manager.setCompactionEnabled(defaults.compactionEnabled);
+    manager.setRetryEnabled(defaults.retryEnabled);
+    manager.setCacheWarmingMode(defaults.cacheWarming as never);
+    manager.setShowImages(defaults.showImages);
+    manager.setEnableSkillCommands(defaults.enableSkillCommands);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function GET(req: Request) {
   const requestId = getRequestId(req);
   try {
@@ -66,6 +99,7 @@ export async function PUT(req: Request) {
       showCacheMissNotices?: boolean;
     };
     const manager = SettingsManager.create(process.cwd(), getAgentDir());
+    if (isResetRequest(body)) await applyPiDefaults(manager);
 
     if (body.defaultThinkingLevel !== undefined) {
       if (!THINKING_LEVELS.includes(body.defaultThinkingLevel as (typeof THINKING_LEVELS)[number])) {

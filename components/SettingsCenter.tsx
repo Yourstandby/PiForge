@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Undo2, X } from "lucide-react";
+import { applyUiScale, UI_SCALE_STORAGE_KEY } from "@/lib/ui-scale";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
@@ -81,6 +82,49 @@ export function SettingsCenter({
   onModelsChanged,
 }: SettingsCenterProps) {
   const { t } = useI18n();
+  /**
+   * 整窗「恢复默认设置」（搬自 t3 设置页右上角）：
+   * 只重置**本机偏好**——应用设置 + Pi 设置 + 界面缩放。
+   * 不碰 sidebar-preferences（那是用户加的项目本身，删了等于丢数据）。
+   */
+  const [resetArmed, setResetArmed] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
+  const [panelKey, setPanelKey] = useState(0);
+
+  const restoreDefaults = async () => {
+    if (resetting) return;
+    if (!resetArmed) {
+      setResetArmed(true);
+      return;
+    }
+    setResetArmed(false);
+    setResetting(true);
+    try {
+      await Promise.all([
+        fetch("/api/settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reset: true }),
+        }),
+        fetch("/api/desktop-settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reset: true }),
+        }),
+      ]);
+      window.localStorage.removeItem(UI_SCALE_STORAGE_KEY);
+      applyUiScale(1);
+      window.dispatchEvent(
+        new CustomEvent("piforge:in-app-notifications", { detail: { enabled: true } })
+      );
+      setResetDone(true);
+      // 重挂面板：各页自己重新拉一遍设置，不用手抄刷新逻辑。
+      setPanelKey((key) => key + 1);
+    } finally {
+      setResetting(false);
+    }
+  };
   const [query, setQuery] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
   const [hits, setHits] = useState<Array<{ label: string; index: number }>>([]);
@@ -251,6 +295,20 @@ export function SettingsCenter({
             </div>
             <button
               type="button"
+              onClick={() => void restoreDefaults()}
+              disabled={resetting}
+              title={t("settings.resetAll.hint")}
+              className={`settings-button settings-button--ghost${resetArmed ? " is-armed" : ""}`}
+            >
+              <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
+              {resetArmed
+                ? t("settings.resetAll.confirm")
+                : resetDone
+                  ? t("settings.resetAll.done")
+                  : t("settings.resetAll.label")}
+            </button>
+            <button
+              type="button"
               onClick={close}
               aria-label={t("common.close")}
               title={t("common.close")}
@@ -259,7 +317,7 @@ export function SettingsCenter({
               <X size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </header>
-          <div className="settings-center-body" ref={bodyRef}>
+          <div className="settings-center-body" ref={bodyRef} key={panelKey}>
             {panel}
           </div>
         </div>

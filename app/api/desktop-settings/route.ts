@@ -1,6 +1,7 @@
 import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+  defaultDesktopSettings,
   mergeDesktopSettings,
   readDesktopSettings,
   validateDesktopSettingsBody,
@@ -38,7 +39,13 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   const requestId = getRequestId(req);
   try {
-    const body: unknown = await req.json();
+    const raw: unknown = await req.json();
+    // 整窗「恢复默认设置」：把出厂值当成一次完整 patch 走同一条写入路径，
+    // host 同步（codemode 等）等副作用才和逐项保存一致。
+    const body: unknown =
+      typeof raw === "object" && raw !== null && (raw as { reset?: unknown }).reset === true
+        ? defaultDesktopSettings()
+        : raw;
     const err = validateDesktopSettingsBody(body);
     if (err) {
       return jsonError(req, 400, err);

@@ -144,6 +144,11 @@ export interface DesktopSettings {
    * 关掉后即使传了 taskId 也不校验 —— 只关掉这张闸门，越界红线（check-diff-scope）照旧生效。
    */
   taskContractGateEnabled?: boolean;
+  /**
+   * 右下角「会话完成」卡片（应用内通知，默认开）。
+   * 只关掉完成卡，扩展的告警/错误通知照常弹 —— 那是不能吞掉的。
+   */
+  inAppNotifications?: boolean;
   /** 当前生效的场景档案（默认 normal）。 */
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
@@ -287,6 +292,10 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.bgTaskEnabled === "boolean") {
     result.bgTaskEnabled = obj.bgTaskEnabled;
   }
+  // 默认开：同上，不写就不落字段。
+  if (typeof obj.inAppNotifications === "boolean") {
+    result.inAppNotifications = obj.inAppNotifications;
+  }
   // 默认开：不写就是 undefined，读取侧按 true 处理。
   if (typeof obj.taskContractGateEnabled === "boolean") {
     result.taskContractGateEnabled = obj.taskContractGateEnabled;
@@ -369,6 +378,7 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
     "planProgressEnabled",
     "bgTaskEnabled",
     "taskContractGateEnabled",
+    "inAppNotifications",
   ] as const) {
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       return `${key} must be a boolean`;

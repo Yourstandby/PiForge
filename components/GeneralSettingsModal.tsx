@@ -12,6 +12,7 @@ import type { OnDemandSource } from "@/lib/domain-tools";
 import { Settings2, X } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
 import { FoldedSettingsSection } from "./settings/FoldedSettingsSection";
+import { SidebarSettingsSection } from "./settings/SidebarSettingsSection";
 import {
   SettingsButton,
   SettingsRow as Row,
@@ -955,6 +956,8 @@ export function GeneralSettingsModal({
           />
           </div>
         </section>
+
+        <SidebarSettingsSection />
 
         <FoldedSettingsSection
           title={t("settings.hotReload.title")}
