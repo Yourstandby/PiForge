@@ -15,6 +15,9 @@ type Breakdown = "model" | "day";
 
 const RANGE_DAYS: Record<RangeKey, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 };
 
+/** 面板偏好（范围 / 页签 / 明细切换 / 项目）落本地，下次打开保持上次看的样子。 */
+const PREFS_KEY = "piforge.usage.dashboard";
+
 function money(usd: number): string {
   return "US$" + (usd >= 100 ? usd.toFixed(2) : usd.toFixed(2));
 }
@@ -37,17 +40,47 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [model, setModel] = useState<string | null>(null);
+  const [prefsReady, setPrefsReady] = useState(false);
 
   const load = useCallback(() => setAttempt((value) => value + 1), []);
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<{ range: RangeKey; tab: TabKey; breakdown: Breakdown; project: string }>;
+        if (saved.range && saved.range in RANGE_DAYS) setRange(saved.range);
+        if (saved.tab === "cost" || saved.tab === "tokens" || saved.tab === "limits") setTab(saved.tab);
+        if (saved.breakdown === "model" || saved.breakdown === "day") setBreakdown(saved.breakdown);
+        if (typeof saved.project === "string") setProject(saved.project);
+      }
+    } catch {
+      /* 偏好坏了就退回默认 */
+    }
+    setPrefsReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!prefsReady) return;
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ range, tab, breakdown, project }));
+    } catch {
+      /* 写不进去不影响使用 */
+    }
+  }, [prefsReady, range, tab, breakdown, project]);
+
+  useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        if (model) setModel(null);
+        else onClose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, model]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,6 +107,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   }, [open, range, project, attempt]);
 
   const costView = tab === "cost";
+  const modelItem = model && data ? data.byModel.find((item) => item.model === model) ?? null : null;
   const share = (tokens: number, costUsd: number) => {
     if (!data) return 0;
     const total = costView ? data.totalCostUsd : data.totalTokens;
@@ -168,7 +202,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
           ) : failed ? (
             <p className="ud-note">{t("usage.dash.failed")}</p>
           ) : !data ? (
-            <p className="ud-note">{t("usage.dash.loading")}</p>
+            <UsageSkeleton label={t("usage.dash.loading")} />
           ) : data.totalTokens === 0 ? (
             <p className="ud-note">{t("usage.dash.empty")}</p>
           ) : (
@@ -224,12 +258,10 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                 </dl>
               </section>
 
-              {!costView && (
-                <section className="ud-section">
-                  <h4 className="ud-h">{t("usage.dash.byType")}</h4>
-                  <TypeBar data={data} />
-                </section>
-              )}
+              <section className="ud-section">
+                <h4 className="ud-h">{t("usage.dash.byType")}</h4>
+                <TypeBar data={data} costView={costView} />
+              </section>
 
               <section className="ud-section">
                 <div className="ud-details-head">
@@ -248,11 +280,82 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                     ))}
                   </div>
                 </div>
-                <BreakdownTable data={data} breakdown={breakdown} costView={costView} share={share} />
+                <BreakdownTable
+                  data={data}
+                  breakdown={breakdown}
+                  costView={costView}
+                  share={share}
+                  onModel={setModel}
+                />
               </section>
             </>
           )}
         </div>
+        {modelItem && (
+          <ModelDialog item={modelItem} share={share} onClose={() => setModel(null)} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function UsageSkeleton({ label }: { label: string }) {
+  return (
+    <div className="ud-skeleton" role="status" aria-label={label}>
+      <div className="ud-skeleton-row">
+        <span className="ud-skeleton-block ud-skeleton-hero" />
+        <span className="ud-skeleton-block ud-skeleton-chart" />
+      </div>
+      <span className="ud-skeleton-block ud-skeleton-line" />
+      <span className="ud-skeleton-block ud-skeleton-bar" />
+      <span className="ud-skeleton-block ud-skeleton-table" />
+    </div>
+  );
+}
+
+function ModelDialog({
+  item,
+  share,
+  onClose,
+}: {
+  item: UsageSummary["byModel"][number];
+  share: (tokens: number, costUsd: number) => number;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="ud-model-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="ud-model-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("usage.dash.modelDetail")}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="ud-model-head">
+          <h4 className="ud-model-title">{item.model}</h4>
+          {!item.priced && <span className="ud-model-badge">{t("usage.dash.unpriced")}</span>}
+          <button
+            type="button"
+            className="ud-icon"
+            aria-label={t("usage.dash.close")}
+            onClick={onClose}
+          >
+            <X size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </header>
+        <dl className="ud-stats">
+          <Stat label={t("usage.dash.processed")} value={compactCount(item.tokens)} />
+          <Stat label={t("usage.dash.uncachedInput")} value={compactCount(item.input)} />
+          <Stat label={t("usage.dash.cachedInput")} value={compactCount(item.cacheRead)} />
+          <Stat label={t("usage.dash.output")} value={compactCount(item.output)} />
+          <Stat
+            label={t("usage.dash.colCost")}
+            value={item.priced ? money(item.costUsd) : t("usage.dash.unpriced")}
+          />
+          <Stat label={t("usage.dash.colShare")} value={share(item.tokens, item.costUsd).toFixed(1) + "%"} />
+          <Stat label={t("usage.dash.cacheSavings")} value={money(item.savingsUsd)} />
+        </dl>
       </div>
     </div>
   );
@@ -381,14 +484,20 @@ function DayChart({ data, locale, costView }: { data: UsageSummary; locale: stri
   );
 }
 
-function TypeBar({ data }: { data: UsageSummary }) {
+function TypeBar({ data, costView }: { data: UsageSummary; costView: boolean }) {
   const { t } = useI18n();
-  const total = Math.max(1, data.totals.processed);
-  const parts = [
-    { key: "input", label: t("usage.dash.typeInput"), value: data.totals.uncachedInput, tone: "input" },
-    { key: "cached", label: t("usage.dash.typeCached"), value: data.totals.cachedInput, tone: "cached" },
-    { key: "output", label: t("usage.dash.typeOutput"), value: data.totals.output, tone: "output" },
-  ];
+  const parts = costView
+    ? [
+        { key: "input", label: t("usage.dash.costInput"), value: data.totals.cost.input, tone: "input" },
+        { key: "cached", label: t("usage.dash.costCacheRead"), value: data.totals.cost.cacheRead, tone: "cached" },
+        { key: "output", label: t("usage.dash.costOutput"), value: data.totals.cost.output, tone: "output" },
+      ]
+    : [
+        { key: "input", label: t("usage.dash.typeInput"), value: data.totals.uncachedInput, tone: "input" },
+        { key: "cached", label: t("usage.dash.typeCached"), value: data.totals.cachedInput, tone: "cached" },
+        { key: "output", label: t("usage.dash.typeOutput"), value: data.totals.output, tone: "output" },
+      ];
+  const total = Math.max(1, parts.reduce((sum, part) => sum + part.value, 0));
   return (
     <>
       <div className="ud-typebar">
@@ -404,7 +513,8 @@ function TypeBar({ data }: { data: UsageSummary }) {
         {parts.map((part) => (
           <li key={part.key}>
             <span className={`ud-dot ud-dot-${part.tone}`} aria-hidden="true" />
-            {part.label} <span className="ud-legend-value">{compactCount(part.value)}</span>
+            {part.label}{" "}
+            <span className="ud-legend-value">{costView ? money(part.value) : compactCount(part.value)}</span>
           </li>
         ))}
       </ul>
@@ -417,11 +527,13 @@ function BreakdownTable({
   breakdown,
   costView,
   share,
+  onModel,
 }: {
   data: UsageSummary;
   breakdown: Breakdown;
   costView: boolean;
   share: (tokens: number, costUsd: number) => number;
+  onModel?: (model: string) => void;
 }) {
   const { t, locale } = useI18n();
   const rows =
@@ -464,7 +576,15 @@ function BreakdownTable({
         {rows.map((row, index) => (
           <tr key={row.key} className="ud-row">
             <td className="ud-td-index">{index + 1}</td>
-            <td className="ud-td-label">{row.label}</td>
+            <td className="ud-td-label">
+              {onModel && breakdown === "model" ? (
+                <button type="button" className="ud-model-link" onClick={() => onModel(row.key)}>
+                  {row.label}
+                </button>
+              ) : (
+                row.label
+              )}
+            </td>
             <td className="ud-td-num">{row.priced ? money(row.costUsd) : t("usage.dash.unpriced")}</td>
             <td className="ud-td-num">
               {(() => {

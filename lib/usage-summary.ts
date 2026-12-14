@@ -163,7 +163,17 @@ export interface UsageSummary {
     /** 费用拆分：输入 / 输出 / 缓存读取 / 缓存写入。 */
     cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
   };
-  byModel: Array<{ model: string; tokens: number; costUsd: number; priced: boolean }>;
+  byModel: Array<{
+    model: string;
+    tokens: number;
+    costUsd: number;
+    priced: boolean;
+    /** 未缓存输入（input + cacheWrite）/ 缓存读取 / 输出。 */
+    input: number;
+    cacheRead: number;
+    output: number;
+    savingsUsd: number;
+  }>;
   projects: Array<{ project: string; cwd: string; sessions: number; tokens: number; costUsd: number }>;
 }
 
@@ -180,7 +190,7 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
   const cutoff = now - days * 24 * 60 * 60 * 1000;
 
   const byDayMap = new Map<string, { tokens: number; costUsd: number }>();
-  const byModelMap = new Map<string, { tokens: number; costUsd: number }>();
+  const byModelMap = new Map<string, Omit<UsageSummary["byModel"][number], "priced">>();
   const projectMap = new Map<string, { project: string; sessions: Set<string>; tokens: number; costUsd: number }>();
   const sessionIds = new Set<string>();
   const totals = {
@@ -229,9 +239,15 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
       dayEntry.costUsd += row.costUsd;
       byDayMap.set(day, dayEntry);
 
-      const modelEntry = byModelMap.get(row.model) ?? { tokens: 0, costUsd: 0 };
+      const modelEntry =
+        byModelMap.get(row.model) ??
+        { model: row.model, tokens: 0, costUsd: 0, input: 0, cacheRead: 0, output: 0, savingsUsd: 0 };
       modelEntry.tokens += tokens;
       modelEntry.costUsd += row.costUsd;
+      modelEntry.input += row.input + row.cacheWrite;
+      modelEntry.cacheRead += row.cacheRead;
+      modelEntry.output += row.output;
+      modelEntry.savingsUsd += row.savingsUsd;
       byModelMap.set(row.model, modelEntry);
     }
   }
@@ -250,8 +266,8 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
     sessions: sessionIds.size,
     byDay,
     totals,
-    byModel: [...byModelMap.entries()]
-      .map(([model, value]) => ({ model, tokens: value.tokens, costUsd: value.costUsd, priced: value.costUsd > 0 }))
+    byModel: [...byModelMap.values()]
+      .map((value) => ({ ...value, priced: value.costUsd > 0 }))
       .sort((a, b) => b.tokens - a.tokens),
     projects: [...projectMap.entries()]
       .map(([cwd, value]) => ({

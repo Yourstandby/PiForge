@@ -11,6 +11,7 @@ import {
   getLeafId,
   getSessionName,
 } from "../../../../lib/session-reader.ts";
+import { lastEntryIdOf, storedSessionLeaf } from "../../../../lib/session-leaf-store.ts";
 import { getAgentHostClient } from "../../../../lib/agent-host-client.ts";
 import { jsonAgentHostError } from "../../../../lib/agent-host-http.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
@@ -130,7 +131,9 @@ export async function GET(
           })
       : await readEntriesTolerant(filePath, hostState.running);
     const tree = light ? [] : buildBranchTree(entries as unknown as Array<Record<string, unknown>>);
-    const leafId = getLeafId(entries);
+    // 撤回/切分支后没追加过新 entry 时，以持久化的 leaf 为准。
+    const storedLeaf = storedSessionLeaf(id, lastEntryIdOf(entries));
+    const leafId = storedLeaf ? storedLeaf.leafId : getLeafId(entries);
     const fullContext = buildSessionContext(entries, leafId);
     // ?tail=N：分页首屏只返回最近 N 条消息；不传则全量（向后兼容）。
     // 配套上滚加载：/api/sessions/[id]/context?before=<entryId>。
