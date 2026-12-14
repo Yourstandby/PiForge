@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { GitHubIcon } from "./GitHubIcon";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
+import { pullStateColor, type PullRow } from "@/lib/github/pulls";
 
 /**
  * 浮在对话右上角的仓库小窗（t3 那张悬浮卡的位置）。
@@ -23,6 +24,8 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   const [pushOpen, setPushOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 当前分支对应的 PR（t3 卡片上那行 feat(…): 标题 #118 ✓）。 */
+  const [branchPr, setBranchPr] = useState<PullRow | null>(null);
   const [result, setResult] = useState<{ ok: boolean; prUrl?: string; reason?: string } | null>(null);
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -42,6 +45,27 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 分支已知才查：GitHub 的 head 过滤要求 owner:branch，且 detached HEAD 没有分支。
+  useEffect(() => {
+    const branch = sync?.branch;
+    if (!cwd || !branch || branch === "HEAD") {
+      setBranchPr(null);
+      return;
+    }
+    let alive = true;
+    fetch(`/api/github/pulls?cwd=${encodeURIComponent(cwd)}&branch=${encodeURIComponent(branch)}`, { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data: { pulls?: PullRow[] }) => {
+        if (alive) setBranchPr(data.pulls?.[0] ?? null);
+      })
+      .catch(() => {
+        if (alive) setBranchPr(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cwd, sync?.branch]);
 
   /**
    * 提交 + 推送（可选建 PR）。写操作，所以：必须手写提交信息、按钮上写清目标分支、
@@ -147,6 +171,25 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
           <span className="min-w-0 truncate text-[10px] text-ink-faint">vs {sync.upstream}</span>
         )}
       </div>
+
+      {/* 当前分支的 PR：有就一行（标题 + 编号），点开去 GitHub。 */}
+      {branchPr && (
+        <a
+          href={branchPr.url}
+          target="_blank"
+          rel="noreferrer"
+          title={`#${branchPr.number} · ${branchPr.title}`}
+          className="mb-1 flex items-start gap-1.5 rounded px-1 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink"
+        >
+          <span className="mt-[5px] shrink-0" style={{ color: pullStateColor(branchPr.state) }}>
+            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+              <circle cx="4" cy="4" r="3.4" fill="currentColor" />
+            </svg>
+          </span>
+          <span className="min-w-0 flex-1 truncate">{branchPr.title}</span>
+          <span className="shrink-0 font-mono text-[10.5px] text-ink-faint">#{branchPr.number}</span>
+        </a>
+      )}
 
       {/* 快捷推送：点开才出现表单，避免一直摆着一个"会推代码"的按钮。 */}
       <div className="mt-1 border-t border-[#EDF1F7] pt-1.5">

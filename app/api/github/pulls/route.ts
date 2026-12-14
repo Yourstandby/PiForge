@@ -44,7 +44,8 @@ export async function GET(req: Request) {
     }
     // 只读：token 只从环境读，绝不写进响应体。
     const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? undefined;
-    const result = await fetchPulls(repo, token ? { token } : {});
+    const branch = new URL(req.url).searchParams.get("branch");
+    const result = await fetchPulls(repo, { ...(token ? { token } : {}), ...(branch ? { branch } : {}) });
     return NextResponse.json({
       ok: result.ok,
       repo: repo.fullName,

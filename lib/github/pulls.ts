@@ -28,6 +28,20 @@ export interface PullRow {
   comments: number;
 }
 
+/** 四态的明暗两档色（面板与悬浮卡共用，别各写一份）。 */
+export const PULL_STATE_COLORS: Record<PullState, readonly [light: string, dark: string]> = {
+  open: ["#199f43", "#5ecc71"],
+  draft: ["#84848a", "#adadb1"],
+  merged: ["#a631be", "#d568ea"],
+  closed: ["#d52c36", "#ff6762"],
+};
+
+/** 直接可用的 CSS 颜色，跟着 <html> 的 color-scheme 换档。 */
+export function pullStateColor(state: PullState): string {
+  const [light, dark] = PULL_STATE_COLORS[state];
+  return `light-dark(${light}, ${dark})`;
+}
+
 /** `git@github.com:o/r.git`、`https://github.com/o/r`、`ssh://git@github.com/o/r.git` 都要认。 */
 export function parseGitHubRemote(remote: string): GitHubRepoRef | null {
   const value = remote.trim();
@@ -79,7 +93,7 @@ export interface FetchPullsResult {
 /** 拉一页 PR（默认按最近更新）。token 缺省时 GitHub 只给 60 次/小时。 */
 export async function fetchPulls(
   repo: GitHubRepoRef,
-  options: { token?: string; fetchImpl?: typeof fetch; limit?: number } = {},
+  options: { token?: string; fetchImpl?: typeof fetch; limit?: number; branch?: string } = {},
 ): Promise<FetchPullsResult> {
   const doFetch = options.fetchImpl ?? fetch;
   const limit = options.limit ?? 20;
@@ -89,8 +103,10 @@ export async function fetchPulls(
   };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   try {
+    // branch：只捞这条分支的 PR（GitHub 要求带 owner 前缀），用来在仓库卡上显示"当前分支的 PR"。
+    const head = options.branch ? `&head=${encodeURIComponent(`${repo.owner}:${options.branch}`)}` : "";
     const response = await doFetch(
-      `https://api.github.com/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}`,
+      `https://api.github.com/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`,
       { headers, cache: "no-store" },
     );
     if (!response.ok) {
