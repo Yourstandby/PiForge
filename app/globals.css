@@ -2727,3 +2727,47 @@ textarea.settings-input {
   }
 }
 
+
+/* 行级「恢复默认」：默认不显示，行 hover / 按钮聚焦才出现（搬自 t3code） */
+.settings-row-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.settings-reset-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 120ms,
+    background 120ms,
+    color 120ms;
+}
+.settings-row:hover .settings-reset-button,
+.settings-reset-button:focus-visible {
+  opacity: 1;
+}
+.settings-reset-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-reset-button:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-reset-button {
+    transition: none;
+  }
+}
+

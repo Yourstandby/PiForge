@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Undo2 } from "lucide-react";
 
 /**
  * 设置页结构原语，参数对齐 t3code 设置页：
@@ -12,19 +13,40 @@ export function SettingsSectionTitle({ children }: { children: ReactNode }) {
   return <h2 className="settings-section-title">{children}</h2>;
 }
 
+/** 行级「恢复默认」按钮（搬自 t3code 的 SettingResetButton）：默认藏起来，行 hover/聚焦才出现。 */
+export function SettingsResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="settings-reset-button"
+    >
+      <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function SettingsRow({
   label,
   hint,
+  onReset,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** 传了就在标题旁显示「恢复默认」小按钮。 */
+  onReset?: { label: string; onClick: () => void };
   children?: ReactNode;
 }) {
   return (
     <div className="settings-row">
       <div className="min-w-0">
-        <div className="settings-row-label">{label}</div>
+        <div className="settings-row-title">
+          <div className="settings-row-label">{label}</div>
+          {onReset && <SettingsResetButton label={onReset.label} onClick={onReset.onClick} />}
+        </div>
         {hint && <p className="settings-row-hint">{hint}</p>}
       </div>
       {children !== undefined && <div className="settings-row-control">{children}</div>}

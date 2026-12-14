@@ -616,6 +616,10 @@ export function GeneralSettingsModal({
           <Row
             label={t("settings.thinking.defaultLevel")}
             hint={t("settings.thinking.defaultLevelHint")}
+            onReset={{
+              label: t("settings.resetToDefault"),
+              onClick: () => void update({ defaultThinkingLevel: "medium" }),
+            }}
           >
             <Segmented
               value={settings?.defaultThinkingLevel ?? "medium"}
@@ -627,7 +631,14 @@ export function GeneralSettingsModal({
               onChange={(value) => void update({ defaultThinkingLevel: value })}
             />
           </Row>
-          <Row label={t("settings.enter.label")} hint={t("settings.enter.hint")}>
+          <Row
+            label={t("settings.enter.label")}
+            hint={t("settings.enter.hint")}
+            onReset={{
+              label: t("settings.resetToDefault"),
+              onClick: () => void update({ steeringMode: "one-at-a-time" }),
+            }}
+          >
             <Segmented
               value={settings?.steeringMode ?? "one-at-a-time"}
               options={ENTER_OPTIONS.map((option) => ({
