@@ -108,7 +108,7 @@ function FilePathButton({
 
 /** Link look shared by prose URLs, inline-code URLs and Markdown links. */
 const EXTERNAL_LINK_CLASS =
-  "inline cursor-pointer break-words text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent";
+  "inline cursor-pointer break-words text-accent-strong underline-offset-2 decoration-accent/50 transition-colors hover:underline";
 
 /** Bare URLs in prose open in the system browser (the shell handler allows http/https). */
 function ExternalLink({ url, children }: { url: string; children: React.ReactNode }) {
