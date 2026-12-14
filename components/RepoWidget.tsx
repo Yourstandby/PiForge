@@ -18,6 +18,11 @@ const COLLAPSE_KEY = "pi:repo-widget:collapsed";
 export function RepoWidget({ cwd }: { cwd: string | null }) {
   const { t } = useI18n();
   const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
+  /** 快捷推送：展开一个输入框，明确写提交信息才会动。 */
+  const [pushOpen, setPushOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; prUrl?: string; reason?: string } | null>(null);
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return true;
     return window.localStorage.getItem(COLLAPSE_KEY) !== "open";
@@ -36,6 +41,37 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * 提交 + 推送（可选建 PR）。写操作，所以：必须手写提交信息、按钮上写清目标分支、
+   * 结果原地展示（哪一步成了/败了都摆出来，不吞错）。
+   */
+  const submitPush = useCallback(
+    async (createPullRequest: boolean) => {
+      if (!cwd || message.trim().length === 0 || busy) return;
+      setBusy(true);
+      setResult(null);
+      try {
+        const response = await fetch("/api/git/commit-push", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd, message, createPullRequest }),
+        });
+        const body = (await response.json()) as { ok?: boolean; reason?: string; prUrl?: string };
+        setResult({ ok: body.ok === true, ...(body.prUrl ? { prUrl: body.prUrl } : {}), ...(body.reason ? { reason: body.reason } : {}) });
+        if (body.ok === true) {
+          setMessage("");
+          setPushOpen(false);
+          void load();
+        }
+      } catch {
+        setResult({ ok: false, reason: t("repo.pushFailed") });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, cwd, load, message, t],
+  );
 
   const toggle = () => {
     setCollapsed((current) => {
@@ -108,6 +144,74 @@ export function RepoWidget({ cwd }: { cwd: string | null }) {
         </span>
         {sync.upstream && (
           <span className="min-w-0 truncate text-[10px] text-ink-faint">vs {sync.upstream}</span>
+        )}
+      </div>
+
+      {/* 快捷推送：点开才出现表单，避免一直摆着一个"会推代码"的按钮。 */}
+      <div className="mt-1 border-t border-[#EDF1F7] pt-1.5">
+        {!pushOpen ? (
+          <button
+            type="button"
+            onClick={() => setPushOpen(true)}
+            disabled={!cwd}
+            className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-ink-muted transition-colors hover:bg-[#F5F9FF] hover:text-ink disabled:opacity-40"
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 11.6V3.2M4.8 6.4 8 3.2l3.2 3.2" />
+              <path d="M3.2 12.6h9.6" />
+            </svg>
+            {t("repo.commitPush")}
+          </button>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <textarea
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+              placeholder={t("repo.messagePlaceholder")}
+              rows={2}
+              className="w-full resize-none rounded-md border border-[#E7E9EE] px-1.5 py-1 font-mono text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-accent/50"
+            />
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                disabled={busy || message.trim().length === 0}
+                onClick={() => void submitPush(false)}
+                className="rounded bg-[#EAF2FE] px-1.5 py-0.5 text-[11px] text-accent-strong transition-colors hover:bg-[#DCE9FD] disabled:opacity-40"
+              >
+                {busy ? t("repo.pushing") : t("repo.commitAndPush")}
+              </button>
+              <button
+                type="button"
+                disabled={busy || message.trim().length === 0}
+                onClick={() => void submitPush(true)}
+                className="rounded bg-[#EAF7F0] px-1.5 py-0.5 text-[11px] text-[#2F7A55] transition-colors hover:bg-[#DCF0E4] disabled:opacity-40"
+              >
+                {t("repo.commitPushPr")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPushOpen(false);
+                  setResult(null);
+                }}
+                className="rounded px-1.5 py-0.5 text-[11px] text-ink-faint transition-colors hover:text-ink"
+              >
+                {t("repo.cancel")}
+              </button>
+            </div>
+            <p className="px-0.5 text-[10px] text-ink-faint">{t("repo.pushTarget", { branch: sync.branch ?? "" })}</p>
+          </div>
+        )}
+        {result && (
+          <p className={`mt-1 px-0.5 text-[10.5px] ${result.ok ? "text-[#2F7A55]" : "text-[#B0443C]"}`}>
+            {result.ok ? t("repo.pushDone") : (result.reason ?? t("repo.pushFailed"))}
+            {result.prUrl && (
+              <a href={result.prUrl} target="_blank" rel="noreferrer" className="ml-1 underline">
+                PR
+              </a>
+            )}
+          </p>
         )}
       </div>
 
