@@ -290,9 +290,6 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
               >
                 {t("settings.scene.autofill")}
               </button>
-              <span className="text-[11px] text-ink-faint">
-                {t("settings.scene.autofillHint")}
-              </span>
             </div>
 
             {privateIssues.length > 0 && (
