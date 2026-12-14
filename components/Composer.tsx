@@ -7,6 +7,7 @@ import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
+import { ContextChipRow } from "./ContextChips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
 import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/prompt";
@@ -1139,6 +1140,8 @@ export function Composer({
             ))}
           </div>
         )}
+        {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
+        <ContextChipRow value={value} onChange={onValueChange} />
         <textarea
           ref={textareaRef}
           value={value}

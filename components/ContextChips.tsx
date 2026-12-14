@@ -1,0 +1,134 @@
+"use client";
+
+import { useMemo } from "react";
+
+import { parseContextChips, removeContextChip, type ContextChipKind } from "@/lib/context-chips";
+
+/**
+ * composer 的上下文 chip（学 t3 的 context chip）：把已经写进输入框的
+ * `@文件`、`$技能`、行首 `/命令` 提出来挂在输入框上方，点 × 就从原文里摘掉。
+ *
+ * 只做"看得见 + 能摘掉"：真正的解析仍然由发送链路按原文做，chip 不进消息正文，
+ * 免得同一份引用既在 chip 里又在文字里各说一遍。
+ *
+ * 图标同 ThinkingIcon / ToolIcon 一套笔画：16 格、currentColor、1.3 描边、圆头。
+ * 颜色明暗两档 light-dark(浅, 深)，跟着 <html> 的 color-scheme 走。
+ */
+const KIND_COLORS: Record<ContextChipKind, readonly [light: string, dark: string]> = {
+  file: ["#1a85d4", "#69b1ff"],
+  skill: ["#693acf", "#9d6afb"],
+  command: ["#17a5af", "#64d1db"],
+};
+
+const KIND_LABEL: Record<ContextChipKind, string> = {
+  file: "文件",
+  skill: "技能",
+  command: "命令",
+};
+
+function chipColor(kind: ContextChipKind): string {
+  const [light, dark] = KIND_COLORS[kind];
+  return `light-dark(${light}, ${dark})`;
+}
+
+const SHAPES: Record<ContextChipKind, React.ReactNode> = {
+  // 文件：折角纸（和文件列表同一外形）
+  file: <path d="M4 2.2h4.5l3.4 3.4v8.2H4Zm4.4.2v3.4h3.3" />,
+  // 技能：一颗四角星 + 小点，表示"会一招"
+  skill: (
+    <>
+      <path d="M8 2.6 9.1 6l3.3 1.1-3.3 1.1L8 11.5 6.9 8.2 3.6 7.1 6.9 6z" />
+      <circle cx="12.4" cy="3.6" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  // 命令：行首的 > 提示符（和终端图标同一形状）
+  command: (
+    <>
+      <path d="M4.2 5.4 7.2 8l-3 2.6" />
+      <path d="M8.8 10.9h3.4" />
+    </>
+  ),
+};
+
+function ChipIcon({ kind }: { kind: ContextChipKind }) {
+  return (
+    <svg
+      width={12}
+      height={12}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      {SHAPES[kind]}
+    </svg>
+  );
+}
+
+export function ContextChip({
+  kind,
+  label,
+  onRemove,
+  title,
+}: {
+  kind: ContextChipKind;
+  label: string;
+  onRemove?: () => void;
+  title?: string;
+}) {
+  const color = chipColor(kind);
+  return (
+    <span
+      title={title ?? `${KIND_LABEL[kind]} · ${label}`}
+      className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border py-0.5 pl-1.5 pr-1 font-mono text-[11px]"
+      style={{
+        color,
+        borderColor: `color-mix(in srgb, ${color} 32%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color} 9%, transparent)`,
+      }}
+    >
+      <ChipIcon kind={kind} />
+      <span className="min-w-0 truncate">{label}</span>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`移除 ${KIND_LABEL[kind]} ${label}`}
+          className="ml-0.5 shrink-0 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
+        >
+          <svg width={10} height={10} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 输入框上方那一条：没有 chip 就整条不渲染（不留空行）。 */
+export function ContextChipRow({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const chips = useMemo(() => parseContextChips(value), [value]);
+  if (chips.length === 0) return null;
+  return (
+    <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
+      {chips.map((chip) => (
+        <ContextChip
+          key={`${chip.kind}-${chip.index}-${chip.raw}`}
+          kind={chip.kind}
+          label={chip.label}
+          onRemove={() => onChange(removeContextChip(value, chip))}
+        />
+      ))}
+    </div>
+  );
+}
