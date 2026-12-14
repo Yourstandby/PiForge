@@ -32,6 +32,20 @@ test("缺字段的条目被丢掉，不生成半截行", () => {
   assert.equal(normalizePull({ number: 2 }), null);
 });
 
+test("branch 过滤带 owner:branch，冒号不编码、斜杠保留", async () => {
+  let seen = "";
+  const fetchImpl = async (input: unknown) => {
+    seen = String(input);
+    return new Response("[]", { status: 200 });
+  };
+  const result = await fetchPulls(
+    { owner: "o", repo: "r", fullName: "o/r" },
+    { fetchImpl: fetchImpl as unknown as typeof fetch, branch: "feat/x" },
+  );
+  assert.equal(result.ok, true);
+  assert.match(seen, /[?&]head=o:feat\/x(&|$)/);
+});
+
 test("限流时给出人话原因，而不是抛错", async () => {
   const fetchImpl = async () =>
     new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });

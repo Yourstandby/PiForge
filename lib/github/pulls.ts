@@ -128,8 +128,11 @@ export async function fetchPulls(
   };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   try {
-    // branch：只捞这条分支的 PR（GitHub 要求带 owner 前缀），用来在仓库卡上显示"当前分支的 PR"。
-    const head = options.branch ? `&head=${encodeURIComponent(`${repo.owner}:${options.branch}`)}` : "";
+    // branch：只捞这条分支的 PR（GitHub 要求 owner:branch，冒号不能编码、分支里的 / 保留原样），
+    // 不然 head 过滤查不到东西。用来在仓库卡上显示"当前分支的 PR"。
+    const head = options.branch
+      ? `&head=${encodeURIComponent(repo.owner)}:${encodeURI(options.branch)}`
+      : "";
     const response = await doFetch(
       `${githubApiBase()}/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`,
       { headers, cache: "no-store", ...(await proxyDispatcher()) } as RequestInit,
@@ -140,7 +143,16 @@ export async function fetchPulls(
       return {
         ok: false,
         pulls: [],
-        reason: limitted && remaining === "0" ? "GitHub 限流（没配 token 时只有 60 次/小时）" : `GitHub 返回 ${response.status}`,
+        reason:
+          limitted && remaining === "0"
+            ? "GitHub 限流（没配 token 时只有 60 次/小时）"
+            : response.status === 401
+              ? "GITHUB_TOKEN 无效或已过期"
+              : response.status === 403
+                ? "GitHub 返回 403（token 权限不足或限流）"
+                : response.status === 404
+                  ? "GitHub 返回 404（仓库不存在或 token 无权限）"
+                  : `GitHub 返回 ${response.status}`,
       };
     }
     const list = (await response.json()) as unknown;

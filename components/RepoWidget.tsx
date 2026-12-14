@@ -473,9 +473,9 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
         </a>
       )}
       {!branchPr && prHint && (
-        <p {...rowDrop("pr")} className="repo-row px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
+        <p {...rowDrop("pr")} className="repo-row flex items-center gap-2 px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
           <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
-          {t("repo.prUnavailable")}
+          <span className="min-w-0 flex-1 truncate">{prHint}</span>
         </p>
       )}
 
