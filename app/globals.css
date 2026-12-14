@@ -2685,3 +2685,45 @@ textarea.settings-input {
   display: none !important;
 }
 
+
+/* 可折叠分组（搬自 t3code FoldedSettingsSection）：标题 + chevron 一行，展开是 settings-group。 */
+.settings-fold-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-fold-trigger svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform 150ms;
+}
+.settings-fold-trigger[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.settings-fold-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.settings-fold-trigger:focus-visible {
+  outline: 2px solid var(--accent-soft, #93c5fd);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-fold-trigger svg {
+    transition: none;
+  }
+}
+

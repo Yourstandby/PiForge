@@ -11,7 +11,9 @@ import {
 import type { OnDemandSource } from "@/lib/domain-tools";
 import { Settings2, X } from "lucide-react";
 import { ModalSurface } from "./ModalSurface";
+import { FoldedSettingsSection } from "./settings/FoldedSettingsSection";
 import {
+  SettingsButton,
   SettingsRow as Row,
   SettingsSegmented as Segmented,
   SettingsSectionTitle as SectionTitle,
@@ -929,31 +931,29 @@ export function GeneralSettingsModal({
           </div>
         </section>
 
-        <section className="flex flex-col gap-2">
-          <SectionTitle>{t("settings.hotReload.title")}</SectionTitle>
-            <div className="settings-group">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                void reloadResources();
-              }}
-              disabled={reloading}
-              className="rounded-lg border border-divider px-2.5 py-1.5 text-[12px] text-ink-muted transition-colors hover:bg-[#F5F5F7] hover:text-ink disabled:opacity-60"
-            >
-              {reloading
-                ? t("settings.hotReload.reloading")
-                : t("settings.hotReload.action")}
-            </button>
-            {notice && (
-              <span className="text-[11px] text-ink-faint">{notice}</span>
-            )}
+        <FoldedSettingsSection
+          title={t("settings.hotReload.title")}
+          summary={t("settings.hotReload.hint")}
+        >
+          <div className="settings-row">
+            <div className="min-w-0">
+              <div className="settings-row-label">{t("settings.hotReload.action")}</div>
+              <p className="settings-row-hint">{t("settings.hotReload.hint")}</p>
+            </div>
+            <div className="settings-row-control">
+              <SettingsButton onClick={() => void reloadResources()} disabled={reloading}>
+                {reloading
+                  ? t("settings.hotReload.reloading")
+                  : t("settings.hotReload.action")}
+              </SettingsButton>
+            </div>
           </div>
-          <p className="text-[11px] text-ink-faint">
-            {t("settings.hotReload.hint")}
-          </p>
-          </div>
-        </section>
+          {notice && (
+            <div className="settings-row">
+              <p className="settings-row-hint">{notice}</p>
+            </div>
+          )}
+        </FoldedSettingsSection>
       </div>
     </ModalSurface>
   );
