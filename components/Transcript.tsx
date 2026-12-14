@@ -2497,7 +2497,7 @@ function TurnUsage({
   ].join(" · ");
   return (
     <p
-      className={`text-right text-[11px] leading-snug tabular-nums ${tone === "round" ? "mt-0.5 text-[#2563EB]" : "mt-1.5 first:mt-0 text-gray-400"}`}
+      className={`whitespace-nowrap text-[11px] leading-snug tabular-nums ${tone === "round" ? "text-[#2563EB]" : "text-gray-400"}`}
       title={detail}
     >
       {label ?? t("transcript.usageThis")}
@@ -2542,7 +2542,7 @@ function TurnUsagePair({
   // 两行共用位数，但只增不减：谁需要更多位就取谁，本轮的钱永远不会被四舍五入变粗。
   const digits = Math.max(moneyDecimals(thisCost), moneyDecimals(totals?.cost ?? 0));
   return (
-    <>
+    <div className="flex flex-wrap items-center justify-end gap-x-2.5">
       <TurnUsage
         usage={usage}
         currencySymbol={currencySymbol}
@@ -2570,7 +2570,7 @@ function TurnUsagePair({
           locale={locale}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -2879,7 +2879,7 @@ function TurnRowImpl({
     >
       <div
         className={`flex items-center justify-between gap-2 ${
-          turn.role === "user" ? "mb-2" : "mb-0.5 min-h-[36px]"
+          turn.role === "user" ? "mb-2" : "mb-0.5"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -2923,9 +2923,7 @@ function TurnRowImpl({
         </div>
         <div className="flex shrink-0 items-center gap-1">
         {turn.role !== "user" && (
-          <div className="flex flex-col items-end">
-            <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
-          </div>
+          <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
         )}
         {canRetract && (
           <button
