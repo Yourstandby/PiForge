@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
-import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
+import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, Code2, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
 import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
@@ -271,6 +271,28 @@ export function Composer({
       setCaret(position);
     });
   }, []);
+
+  /** 插入代码块：有选区就把选区包进栅栏，没有就在光标处放一对空栅栏。 */
+  const insertCodeBlock = useCallback(() => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? value.length;
+    const selected = value.slice(start, end);
+    const FENCE = "```";
+    const body = selected ? FENCE + "\n" + selected + "\n" + FENCE : FENCE + "\n\n" + FENCE;
+    const next = `${value.slice(0, start)}${body}${value.slice(end)}`;
+    const caret = selected
+      ? start + body.length
+      : start + 4;
+    onValueChange(next);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(caret, caret);
+      setCaret(caret);
+    });
+  }, [onValueChange, value]);
 
   const [mention, setMention] = useState<MentionToken | null>(null);
   const [suggestions, setSuggestions] = useState<FileSuggestion[]>([]);
@@ -1402,6 +1424,16 @@ export function Composer({
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ImagePlus size={15} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={insertCodeBlock}
+            disabled={disabled}
+            aria-label={t("composer.codeBlock")}
+            title={t("composer.codeBlockHint")}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-[#ECECEF] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Code2 size={15} strokeWidth={1.5} />
           </button>
           {/* 快捷键提示：可伸缩 + 省略号，宽度不够时被截断而不是压住发送按钮 */}
           <span className="hidden min-w-0 flex-1 truncate text-[11px] text-ink-faint sm:block">
