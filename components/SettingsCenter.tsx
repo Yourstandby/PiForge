@@ -7,6 +7,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
 import { AboutSettingsSection } from "./settings/AboutSettingsSection";
+import "./settings/settings-contrast.css";
 import { AppearanceSettingsSection } from "./settings/AppearanceSettingsSection";
 import { SkillsConfig } from "./SkillsConfig";
 import { McpSettingsModal } from "./McpSettingsModal";

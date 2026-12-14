@@ -5,7 +5,7 @@
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 .about-dialog {
@@ -36,7 +36,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text-muted);
   cursor: pointer;
   transition:
     background 150ms ease,
@@ -60,7 +60,7 @@
 .about-paragraph {
   font-size: 12.5px;
   line-height: 1.7;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 .about-licenses-toolbar {
@@ -83,7 +83,7 @@
 .about-search-icon {
   position: absolute;
   left: 8px;
-  color: var(--text-dim);
+  color: var(--text-muted);
   pointer-events: none;
 }
 .about-search-input {
@@ -94,7 +94,7 @@
   flex: none;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 .about-licenses {
@@ -132,7 +132,7 @@
 }
 .about-license-chevron {
   flex: none;
-  color: var(--text-dim);
+  color: var(--text-muted);
   transition: transform 150ms ease;
 }
 .about-license[open] .about-license-chevron {
@@ -148,7 +148,7 @@
   flex: none;
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 .about-license-badge {
   flex: none;
@@ -158,7 +158,7 @@
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 10.5px;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 .about-license-detail {
   display: flex;
@@ -168,7 +168,7 @@
 }
 .about-license-link {
   font-size: 11.5px;
-  color: var(--text-dim);
+  color: var(--text-muted);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -188,11 +188,11 @@
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 .about-license-missing {
   font-size: 11.5px;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 .about-license-skeleton {
@@ -223,7 +223,7 @@
   gap: 10px;
   padding: 20px 4px;
   font-size: 12.5px;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
