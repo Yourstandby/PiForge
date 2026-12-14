@@ -3716,3 +3716,13 @@ textarea.settings-input {
   background: none;
   cursor: pointer;
 }
+
+/* 文件引用 chip 的配色：常态几乎贴近正文，hover/聚焦才有淡底 + 加深。 */
+.file-ref-chip {
+  color: color-mix(in srgb, var(--ref-accent, var(--text)) 32%, var(--text));
+}
+.file-ref-chip:hover,
+.file-ref-chip:focus-visible {
+  background-color: color-mix(in oklab, var(--ref-accent, var(--text)) 12%, transparent);
+  color: color-mix(in srgb, var(--ref-accent, var(--text)) 72%, var(--text));
+}
