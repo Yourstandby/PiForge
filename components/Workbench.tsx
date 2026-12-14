@@ -1439,7 +1439,7 @@ ${fenced}`
                       { label: t("settings.menu.appearanceLabel"), hint: t("settings.menu.appearanceHint"), run: () => setSettingsModal("appearance") },
                       { label: t("settings.menu.generalLabel"), hint: t("settings.menu.generalHint"), run: () => setSettingsModal("general") },
                       { label: t("settings.menu.devLabel"), hint: t("settings.menu.devHint"), run: () => setSettingsModal("dev") },
-                      { label: t("settings.menu.helpLabel"), hint: t("settings.menu.helpHint"), run: () => setHelpOpen(true) },
+                      { label: t("settings.menu.aboutLabel"), hint: t("settings.menu.aboutHint"), run: () => setSettingsModal("about") },
                     ],
                   },
                 ].map((group, groupIndex) => (
