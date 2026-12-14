@@ -976,6 +976,95 @@ textarea.settings-input {
 
 /* 分段选择：无边框、无白底。选中项一层浅底 + 500 字重。
    原来是「每个选项一个描边按钮，选中项蓝边蓝底蓝字」——选项一多就像一排标签牌。 */
+/* 外观页·配色模式卡（对照 t3 的三张预览卡；预览用纯色块画，不引 t3 的截图资源） */
+.settings-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.settings-mode-card:hover {
+  border-color: var(--text-dim);
+}
+
+.settings-mode-card.is-active {
+  border-color: var(--text-dim);
+  box-shadow: inset 0 0 0 1px var(--text-dim);
+}
+
+.settings-mode-preview {
+  display: flex;
+  gap: 4px;
+  height: 78px;
+  padding: 6px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fbfbfd;
+}
+
+.settings-mode-preview-side,
+.settings-mode-preview-main {
+  border-radius: 4px;
+}
+
+.settings-mode-preview-side {
+  width: 30%;
+  background: #ececf0;
+}
+
+.settings-mode-preview-main {
+  flex: 1;
+  background: linear-gradient(#e4e4ea 0 30%, transparent 30% 100%), #fff;
+}
+
+.settings-mode-preview[data-mode="dark"] {
+  background: #131316;
+}
+
+.settings-mode-preview[data-mode="dark"] .settings-mode-preview-side {
+  background: #22222a;
+}
+
+.settings-mode-preview[data-mode="dark"] .settings-mode-preview-main {
+  background: linear-gradient(#2c2c34 0 30%, transparent 30% 100%), #191920;
+}
+
+/* 跟随系统：斜切一半浅一半深。 */
+.settings-mode-preview[data-mode="system"] {
+  background: linear-gradient(105deg, #fbfbfd 0 50%, #131316 50% 100%);
+}
+
+.settings-mode-preview[data-mode="system"] .settings-mode-preview-side {
+  background: linear-gradient(105deg, #ececf0 0 50%, #22222a 50% 100%);
+}
+
+.settings-mode-preview[data-mode="system"] .settings-mode-preview-main {
+  background: linear-gradient(105deg, #fff 0 50%, #191920 50% 100%);
+}
+
+.settings-mode-label {
+  padding: 0 2px 2px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.settings-mode-card.is-active .settings-mode-label {
+  color: var(--text-strong);
+}
+
 .settings-segmented {
   display: flex;
   flex-wrap: wrap;

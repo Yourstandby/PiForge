@@ -24,35 +24,7 @@ import { useI18n } from "./I18nProvider";
 import type { LocalePreference, TranslationKey } from "@/lib/i18n";
 import type { UpstreamVersionStatus } from "@/lib/upstream-version";
 import { PiCoreVersionPicker } from "./PiCoreVersionPicker";
-import {
-  UI_SCALE_STORAGE_KEY,
-  applyUiScale,
-  readStoredUiScale,
-} from "@/lib/ui-scale";
-import {
-  THEME_OPTIONS,
-  applyTheme,
-  readStoredTheme,
-  saveThemePreference,
-  type ThemePreference,
-} from "@/lib/theme";
 
-export { UI_SCALE_STORAGE_KEY, applyUiScale, readStoredUiScale };
-
-const UI_SCALE_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: number }> = [
-  { labelKey: "settings.uiScale.small", value: 0.9 },
-  { labelKey: "settings.uiScale.standard", value: 1 },
-  { labelKey: "settings.uiScale.large", value: 1.1 },
-];
-
-const LOCALE_OPTIONS: ReadonlyArray<{
-  labelKey: TranslationKey;
-  value: LocalePreference;
-}> = [
-  { labelKey: "language.system", value: "system" },
-  { labelKey: "language.chineseSimplified", value: "zh-CN" },
-  { labelKey: "language.english", value: "en" },
-];
 
 const THINKING_OPTIONS: ReadonlyArray<{ labelKey: TranslationKey; value: string }> = [
   { labelKey: "settings.thinking.off", value: "off" },
@@ -183,9 +155,8 @@ export function GeneralSettingsModal({
   cwd,
   onClose,
 }: GeneralSettingsModalProps) {
-  const { t, locale, preference, setPreference } = useI18n();
-  const [scale, setScale] = useState(1);
-  const [theme, setTheme] = useState<ThemePreference>("system");
+  const { t, locale } = useI18n();
+
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
   const [cacheWarming, setCacheWarming] =
     useState<CacheWarmingStatusView | null>(null);
@@ -219,8 +190,6 @@ export function GeneralSettingsModal({
   const [checkingUpstream, setCheckingUpstream] = useState(false);
 
   useEffect(() => {
-    setScale(readStoredUiScale());
-    setTheme(readStoredTheme());
     fetch("/api/settings")
       .then((response) => (response.ok ? response.json() : null))
       .then((data: SettingsSnapshot | null) => {
@@ -493,22 +462,6 @@ export function GeneralSettingsModal({
     }
   }, []);
 
-  function changeScale(value: number) {
-    setScale(value);
-    applyUiScale(value);
-    try {
-      window.localStorage.setItem(UI_SCALE_STORAGE_KEY, String(value));
-    } catch {
-      // private mode / restricted storage
-    }
-  }
-
-  function changeTheme(value: ThemePreference) {
-    setTheme(value);
-    saveThemePreference(value);
-    applyTheme(value);
-  }
-
   async function reloadResources() {
     setReloading(true);
     setNotice(null);
@@ -582,35 +535,6 @@ export function GeneralSettingsModal({
       </div>
 
       <div className="settings-shell-body">
-        <section className="flex flex-col gap-2">
-          <SectionTitle>{t("language.label")}</SectionTitle>
-            <div className="settings-group">
-          <Segmented
-            value={preference}
-            options={LOCALE_OPTIONS.map((option) => ({
-              label: t(option.labelKey),
-              value: option.value,
-            }))}
-            onChange={setPreference}
-          />
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-2">
-          <SectionTitle>{t("settings.uiScale.title")}</SectionTitle>
-            <div className="settings-group">
-          <Segmented
-            value={String(scale)}
-            options={UI_SCALE_OPTIONS.map((option) => ({
-              label: t(option.labelKey),
-              value: String(option.value),
-            }))}
-            onChange={(value) => changeScale(Number(value))}
-          />
-          <p className="text-[11px] text-ink-faint">{t("settings.uiScale.hint")}</p>
-          </div>
-        </section>
-
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.thinking.title")}</SectionTitle>
             <div className="settings-group">
@@ -656,20 +580,6 @@ export function GeneralSettingsModal({
         <section className="flex flex-col gap-1">
           <SectionTitle>{t("settings.display.title")}</SectionTitle>
             <div className="settings-group">
-          <Row
-            label={t("settings.display.theme")}
-            hint={t("settings.display.themeHint")}
-            onReset={{ label: t("settings.resetToDefault"), onClick: () => changeTheme("system") }}
-          >
-            <Segmented
-              value={theme}
-              options={THEME_OPTIONS.map((option) => ({
-                label: t(option.labelKey),
-                value: option.value,
-              }))}
-              onChange={changeTheme}
-            />
-          </Row>
           <Row
             label={t("settings.display.hideThinking")}
             hint={t("settings.display.hideThinkingHint")}

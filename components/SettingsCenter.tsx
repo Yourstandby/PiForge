@@ -6,6 +6,7 @@ import { applyUiScale, UI_SCALE_STORAGE_KEY } from "@/lib/ui-scale";
 import type { TranslationKey } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
 import { GeneralSettingsModal } from "./GeneralSettingsModal";
+import { AppearanceSettingsSection } from "./settings/AppearanceSettingsSection";
 import { SkillsConfig } from "./SkillsConfig";
 import { McpSettingsModal } from "./McpSettingsModal";
 import { ExtensionsConfigModal } from "./ExtensionsConfigModal";
@@ -19,6 +20,7 @@ import { PluginsConfig } from "./PluginsConfig";
 
 export type SettingsTab =
   | "general"
+  | "appearance"
   | "skills"
   | "models"
   | "extensions"
@@ -66,6 +68,7 @@ const NAV_GROUPS: Array<{
   {
     titleKey: "settings.menu.groupApp",
     items: [
+      { id: "appearance", labelKey: "settings.menu.appearanceLabel" },
       { id: "general", labelKey: "settings.menu.generalLabel" },
       { id: "dev", labelKey: "settings.menu.devLabel" },
     ],
@@ -224,6 +227,9 @@ export function SettingsCenter({
   switch (tab) {
     case "general":
       panel = <GeneralSettingsModal sessionId={sessionId} cwd={cwd} onClose={close} />;
+      break;
+    case "appearance":
+      panel = <AppearanceSettingsSection />;
       break;
     case "skills":
       panel = <SkillsConfig cwd={cwd ?? ""} onClose={close} />;
