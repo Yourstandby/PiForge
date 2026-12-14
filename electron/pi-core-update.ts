@@ -524,6 +524,9 @@ export interface PiCoreAssetMeta {
 
 const PI_CORE_ASSET_NAME = "pi-core";
 
+/** 单地址首响应超时：连不上就尽快换下一个镜像。 */
+const CONNECT_TIMEOUT_MS = 15_000;
+
 /** GitHub 代理镜像（前缀 + 完整 GitHub URL），按 2025-12 实测下载速度排序。 */
 const PI_CORE_MIRRORS = [
   "https://gh-proxy.com/",
@@ -554,7 +557,8 @@ export function piCoreAssetUrls(version: string, env: NodeJS.ProcessEnv = proces
     return [`${base.replace(/\/+$/u, "")}/pi-core-${version}.tgz`];
   }
   const github = `https://github.com/Yourstandby/PiForge/releases/download/pi-core-v${version}/pi-core-${version}.tgz`;
-  return [github, ...PI_CORE_MIRRORS.map((prefix) => `${prefix}${github}`)];
+  // 镜像排前面：墙内直连 GitHub 常卡到超时，先走镜像，直连兜底。
+  return [...PI_CORE_MIRRORS.map((prefix) => `${prefix}${github}`), github];
 }
 
 export function readPiCoreAssetMeta(dir: string): PiCoreAssetMeta | null {
@@ -735,15 +739,19 @@ async function downloadCoreAsset(urls: string[], fetchImpl: typeof fetch, timeou
   let lastError: unknown;
   for (const url of urls) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const total = setTimeout(() => controller.abort(), timeoutMs);
+    // 卡死的地址（墙内直连 GitHub 常见）连 15s 都不回就换下一个，别等满总超时
+    const connect = setTimeout(() => controller.abort(), Math.min(CONNECT_TIMEOUT_MS, timeoutMs));
     try {
       const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
+      clearTimeout(connect);
       if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${url}）`);
       return Buffer.from(await response.arrayBuffer());
     } catch (error) {
       lastError = error;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(connect);
+      clearTimeout(total);
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
