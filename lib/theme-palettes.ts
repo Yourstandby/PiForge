@@ -17,7 +17,7 @@ export interface ThemeStyle {
 /** 内置主题包。"default" 不在表里 —— 它就是 globals.css 的 :root，切回默认等于清掉覆盖。 */
 export const THEME_STYLES = {
   "t3-chat": {
-    label: "T3 Chat",
+    label: "Pink",
     light: {
       "--bg": "oklch(0.982446 0.010114 325.653)",
       "--bg-panel": "oklch(0.982446 0.010114 325.653)",

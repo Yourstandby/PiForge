@@ -165,7 +165,7 @@ export function AppearanceSettingsSection() {
 
   const themeLabel = (id: string) =>
     id === "default"
-      ? "T3 Code"
+      ? t("settings.appearance.themeDefault")
       : (THEME_STYLES[id as keyof typeof THEME_STYLES]?.label ??
         customThemes.find((entry) => entry.id === id)?.label ??
         id);
@@ -337,9 +337,7 @@ export function AppearanceSettingsSection() {
                     type="button"
                     className="settings-mode-label"
                     onClick={() => changeStyle(id)}
-                    style={{
-                      color: palette?.[resolvedMode]?.["--accent"] ?? (id === "default" ? "#ec4899" : undefined),
-                    }}
+                    style={{ color: palette?.[resolvedMode]?.["--accent"] }}
                   >
                     {themeLabel(id)}
                   </button>
