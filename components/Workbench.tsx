@@ -316,11 +316,24 @@ export function Workbench() {
     }
   }, []);
 
-  // 右侧面板限定标签：左侧边栏底部的「插件 / Agents」用它打开对应视图。
-  const openPanelTab = useCallback((tab: "plugins" | "agents") => {
+  // 右侧面板标签：左侧边栏底部的「插件 / Agents」与对话里的仓库卡都用它打开对应视图。
+  const openPanelTab = useCallback((tab: "plugins" | "agents" | "files" | "git" | "terminal") => {
     setRightPanelOpen(true);
     window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: tab }));
   }, []);
+
+  /**
+   * 任意组件（比如仓库悬浮卡）想"打开并切到某个面板"时派发这个事件即可，
+   * 免得为了一个按钮把 setRightPanelOpen 从 Workbench 一层层传下去。
+   */
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const tab = (event as CustomEvent<string>).detail;
+      if (tab) openPanelTab(tab as "files" | "git" | "terminal");
+    };
+    window.addEventListener("piforge:panel-open", onOpen);
+    return () => window.removeEventListener("piforge:panel-open", onOpen);
+  }, [openPanelTab]);
 
   const startRightPanelResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {

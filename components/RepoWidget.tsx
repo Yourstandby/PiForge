@@ -182,7 +182,8 @@ export function RepoWidget({ cwd, sessionLabel, sessionId }: { cwd: string | nul
     });
   };
 
-  const openPanel = (tab: string) => window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: tab }));
+  /** 打开并切到某个面板：走 Workbench 的 piforge:panel-open（它会先把右侧面板展开）。 */
+  const openPanel = (tab: string) => window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: tab }));
 
   if (!sync || (!sync.branch && !sync.origin)) return null;
   const repoName = sync.origin?.replace(/^https:\/\/github\.com\//u, "") ?? null;
