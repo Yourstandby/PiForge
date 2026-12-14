@@ -231,7 +231,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <span className="text-[12px] text-[var(--text-muted)]">
                 {t("settings.scene.current", {
                   scene:
                     active === "private"
@@ -255,7 +255,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
                     onChange={(event) =>
                       setLanes((prev) => ({ ...prev, [lane]: event.target.value }))
                     }
-                    className="h-8 rounded-md border border-border bg-white px-2 text-[12px] text-ink outline-none focus:border-accent/50"
+                    className="h-7 rounded-md border border-border bg-[var(--bg-elevated)] px-2 text-[12px] text-ink outline-none focus:border-accent/50"
                   >
                     <option value="">{t("settings.scene.laneUnset")}</option>
                     {(data?.models ?? []).map((model) => (
@@ -290,15 +290,15 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
             </div>
 
             {privateIssues.length > 0 && (
-              <div className="rounded-md border border-[#F0DFC0] bg-[#FDF7EC] px-3 py-2">
-                <p className="text-[11.5px] font-medium text-[#8A6A2F]">
+              <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2">
+                <p className="text-[12px] text-warning">
                   {t("settings.scene.privateUnavailable", {
                     count: privateIssues.length,
                   })}
                 </p>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {privateIssues.slice(0, 6).map((issue, index) => (
-                    <li key={`${issue.lane}-${index}`} className="text-[11px] text-[#8A6A2F]">
+                    <li key={`${issue.lane}-${index}`} className="text-[11px] text-warning">
                       {issueText(issue, t)}
                     </li>
                   ))}
@@ -307,8 +307,8 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
             )}
 
             {blocked && blocked.length > 0 && (
-              <div className="rounded-md border border-[#F0C9C9] bg-[#FDF1F1] px-3 py-2">
-                <p className="text-[11.5px] font-medium text-danger">
+              <div className="rounded-md border border-danger-border bg-danger-bg px-3 py-2">
+                <p className="text-[12px] text-danger">
                   {t("settings.scene.blocked")}
                 </p>
                 <ul className="mt-1 flex flex-col gap-0.5">
@@ -340,7 +340,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
           type="button"
           onClick={() => void applyScene("private")}
           disabled={loading || busy !== null}
-          className="flex items-center gap-1.5 rounded-md bg-[#256B4A] px-4 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="flex items-center gap-1.5 settings-button settings-button--primary disabled:opacity-50"
         >
           {busy === "private" && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
           {t("settings.scene.toPrivate")}
