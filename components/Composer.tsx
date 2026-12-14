@@ -1204,17 +1204,18 @@ export function Composer({
         )}
         {/* 本会话加载的技能：默认三个，点 +N 展开全部。 */}
         {sessionSkills.length > 0 && (
-          <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
-            <span className="shrink-0 text-[10px] text-ink-faint">技能</span>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
             {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
               <button
                 key={name}
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
-                className="inline-flex items-center gap-1 rounded border border-[#E7E9EE] bg-white px-1.5 py-0.5 text-[10px] text-ink-muted transition-colors hover:bg-[#F5F7FA]"
+                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
                 title={`本会话已加载 ${name} · 点开技能页`}
               >
-                <span className="size-1.5 rounded-full bg-[#693acf]" aria-hidden="true" />
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+                </svg>
                 {name}
               </button>
             ))}
@@ -1222,7 +1223,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => setSkillsExpanded((value) => !value)}
-                className="rounded px-1 py-0.5 text-[10px] text-accent-strong transition-colors hover:bg-[#F1F5FD]"
+                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
               >
                 {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
               </button>
