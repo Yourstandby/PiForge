@@ -5,7 +5,7 @@
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .about-dialog {
@@ -21,9 +21,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--divider);
 }
 .about-dialog-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--text);
 }
@@ -31,8 +33,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -54,13 +56,14 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  margin-top: 12px;
+  margin-top: 10px;
   overflow: auto;
 }
 .about-paragraph {
-  font-size: 12.5px;
+  max-width: 62ch;
+  font-size: 13px;
   line-height: 1.7;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .about-licenses-toolbar {
@@ -88,10 +91,12 @@
 }
 .about-search-input {
   width: 100%;
+  min-width: 0;
   padding-left: 26px;
 }
 .about-licenses-count {
   flex: none;
+  white-space: nowrap;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -112,7 +117,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 8px;
   border-radius: 6px;
   font-size: 12.5px;
   color: var(--text);
@@ -157,7 +162,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 .about-license-detail {
@@ -184,11 +189,11 @@
   border-radius: 8px;
   background: var(--code-bg, var(--bg-elevated));
   font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--text-muted);
+  color: var(--text);
 }
 .about-license-missing {
   font-size: 11.5px;
