@@ -83,6 +83,31 @@ export function normalizePull(json: Record<string, unknown>): PullRow | null {
   };
 }
 
+/**
+ * API 基址：默认 api.github.com，可用 `PIFORGE_GITHUB_API`（或通用的 `GITHUB_API_URL`）
+ * 指向自建/企业版反代 —— 这台机器直连 GitHub 是断的，没有可换的基址就只能等网络。
+ */
+export function githubApiBase(): string {
+  const base = process.env.PIFORGE_GITHUB_API ?? process.env.GITHUB_API_URL;
+  return (base && base.trim().length > 0 ? base : "https://api.github.com").replace(/\/$/u, "");
+}
+
+/**
+ * 代理：Node 的 fetch 默认不读 HTTP(S)_PROXY，要显式给 dispatcher。
+ * （t3 的做法是用 undici 的 EnvHttpProxyAgent 统一铺一层；这里只做够用的那份。）
+ */
+async function proxyDispatcher(): Promise<{ dispatcher?: unknown }> {
+  const proxy =
+    process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy;
+  if (!proxy) return {};
+  try {
+    const undici = await import("undici");
+    return { dispatcher: new undici.ProxyAgent(proxy) };
+  } catch {
+    return {};
+  }
+}
+
 export interface FetchPullsResult {
   ok: boolean;
   pulls: PullRow[];
@@ -106,8 +131,8 @@ export async function fetchPulls(
     // branch：只捞这条分支的 PR（GitHub 要求带 owner 前缀），用来在仓库卡上显示"当前分支的 PR"。
     const head = options.branch ? `&head=${encodeURIComponent(`${repo.owner}:${options.branch}`)}` : "";
     const response = await doFetch(
-      `https://api.github.com/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`,
-      { headers, cache: "no-store" },
+      `${githubApiBase()}/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`,
+      { headers, cache: "no-store", ...(await proxyDispatcher()) } as RequestInit,
     );
     if (!response.ok) {
       const remaining = response.headers.get("x-ratelimit-remaining");
