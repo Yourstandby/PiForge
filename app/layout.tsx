@@ -15,15 +15,12 @@ import "./collab-patches.css";
 import "./collab-v2.css";
 import { HydrationMarker } from "@/components/HydrationMarker";
 import { I18nProvider } from "@/components/I18nProvider";
-/* T3 移植层：只在 <div data-t3> 子树内生效，见 scripts/port-t3-theme.mjs。
-   必须排在 globals.css 之后——它给的 [data-t3] 令牌要能盖掉 globals.css 里的同名令牌。 */
-import "./t3.css";
 import { ThemeBoot } from "@/components/ThemeBoot";
 
 /** 首屏防闪烁：在 React 之前把夜晚模式写到 <html data-theme>。
  *  偏好存 localStorage 的 `pi-theme`（见 lib/theme.ts），与 I18nProvider 的语言
  *  偏好同一套做法——服务端不参与，所以这里只能是内联脚本。 */
-const THEME_BOOT_SCRIPT = `(function(){try{var p=localStorage.getItem("pi-theme");if(p!=="light"&&p!=="dark")p="system";var d=p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.dataset.theme=d?"dark":"light";r.style.colorScheme=d?"dark":"light";r.dataset.uiKernel=localStorage.getItem("pi-ui-kernel")==="t3"?"t3":"piforge";}catch(e){}})();`;
+const THEME_BOOT_SCRIPT = `(function(){try{var p=localStorage.getItem("pi-theme");if(p!=="light"&&p!=="dark")p="system";var d=p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.dataset.theme=d?"dark":"light";r.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
 export const metadata: Metadata = {
   title: "PiForge",
