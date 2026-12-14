@@ -78,11 +78,11 @@ function Frame({ size, color = DIM, children }: IconProps & { color?: string; ch
 }
 
 /**
- * 语言类：整格色块徽标 + 大字（学 VS Code 的 TS/JS 方块）。
+ * 语言类：折角纸 + 大字。
  *
- * 以前把字塞进折角纸里：16 格画布的纸张只有 8 格宽，字号最大 3~5，
- * 缩到 14~18px 的图标上字高只有 3~5px，怎么调都读不出来。
- * 换成不留纸张的整格圆角方块，字母可以占到 8~10 格，才看得清。
+ * 纸里能写字的区域只有 x 4.6~11.3 / y 5.6~13.2（折角占掉右上角），
+ * 纯靠 fontSize 上限只有 4 格。所以字号开到纵向能塞满的 7.4，
+ * 再用 textLength 把字形横向压进 6.9 格 —— 高度够了才读得出 TS/TSX。
  * TSX / JSX 直接写全三个字母（不再用小圆点区分）。
  */
 function LangIcon({
@@ -97,40 +97,23 @@ function LangIcon({
   size?: number;
 }) {
   const text = variant ? `${label}X` : label;
-  const fontSize = text.length >= 3 ? 6.4 : 8.4;
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
-      style={{ color: tint(token) }}
-    >
-      <rect
-        x="0.8"
-        y="0.8"
-        width="14.4"
-        height="14.4"
-        rx="3.4"
-        fill="currentColor"
-        fillOpacity="0.16"
-        stroke="currentColor"
-        strokeWidth="1.1"
-      />
+    <Frame size={size} color={tint(token)}>
       <text
-        x="8"
-        y="11.6"
+        x="7.95"
+        y="12.3"
         textAnchor="middle"
-        fontSize={fontSize}
+        fontSize="7.4"
+        textLength={text.length >= 3 ? 7.0 : 6.6}
+        lengthAdjust="spacingAndGlyphs"
         fontFamily="var(--font-mono), monospace"
         fontWeight="700"
         fill="currentColor"
         stroke="none"
-        letterSpacing="-0.2"
       >
         {text}
       </text>
-    </svg>
+    </Frame>
   );
 }
 

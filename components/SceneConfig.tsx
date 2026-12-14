@@ -231,7 +231,7 @@ export function SceneConfig({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[var(--bg-selected)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+              <span className="rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                 {t("settings.scene.current", {
                   scene:
                     active === "private"
