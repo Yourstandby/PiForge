@@ -83,6 +83,8 @@ function Frame({ size, color = DIM, children }: IconProps & { color?: string; ch
  * 纸里能写字的区域只有 x 4.6~11.3 / y 5.6~13.2（折角占掉右上角）。
  * 不用 textLength 硬压字形（压出来又窄又挤，丑），改成按字母数取自然字号：
  * 两字母 6.8、三字母 5.0（再靠 -0.5 的字距贴紧），字形保持等宽字体的原比例。
+ * 带 JSX/TSX 变体的仍写两个字母，左下留位、右下角点一个小实点区分（点 + 字
+ * 总共塞不进纸面，所以变体字号降一档到 5.8）。
  */
 function LangIcon({
   label,
@@ -95,22 +97,22 @@ function LangIcon({
   variant?: boolean;
   size?: number;
 }) {
-  const text = variant ? `${label}X` : label;
-  const three = text.length >= 3;
+  const fontSize = variant ? 5.8 : label.length >= 3 ? 5 : 6.8;
   return (
     <Frame size={size} color={tint(token)}>
+      {variant && <circle cx="10.5" cy="11.5" r="0.75" fill="currentColor" stroke="none" />}
       <text
-        x="7.95"
+        x={variant ? 7 : 7.95}
         y="12.1"
         textAnchor="middle"
-        fontSize={three ? 5 : 6.8}
-        letterSpacing={three ? "-0.5" : "-0.3"}
+        fontSize={fontSize}
+        letterSpacing={label.length >= 3 ? "-0.5" : "-0.3"}
         fontFamily="var(--font-mono), monospace"
         fontWeight="600"
         fill="currentColor"
         stroke="none"
       >
-        {text}
+        {label}
       </text>
     </Frame>
   );
