@@ -117,6 +117,8 @@ interface Props {
   onInsertCode?: (code: string, language?: string) => void;
   /** File currently open in the right panel; empty when nothing is open. */
   applyTargetName?: string | null;
+  /** 右侧面板可见时让位：那张悬浮仓库卡只在面板收起时出现。 */
+  rightPanelOpen?: boolean;
   /** Ask the workbench to apply a code block to that file (shows a confirm dialog). */
   onApplyCode?: (code: string, language?: string) => void;
   /** Open the repository Git Diff pane in the right panel. */
@@ -241,6 +243,7 @@ function ChatSession({
   onNewSession,
   onInsertCode,
   applyTargetName,
+  rightPanelOpen = false,
   onApplyCode,
   onOpenGitDiff,
   onActivityChange,
@@ -2505,7 +2508,7 @@ function ChatSession({
               保证任何浮层都不会溢出到右边的终端/文件面板里去。 */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
           {/* 右上角悬浮仓库卡（t3 那张的位置）：默认收起成一个胶囊，点开才是卡片。 */}
-          <RepoWidget cwd={session?.cwd ?? newSessionCwd ?? null} />
+          {!rightPanelOpen && <RepoWidget cwd={session?.cwd ?? newSessionCwd ?? null} />}
           <div
             ref={scrollRef}
             data-chat-scroll="true"

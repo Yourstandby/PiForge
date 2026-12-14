@@ -1534,6 +1534,7 @@ ${fenced}`
                     onActivityChange={handlers.onActivityChange}
                     onInsertCode={handleInsertCode}
                     applyTargetName={openFile && !openFile.diff ? openFile.fileName : null}
+                    rightPanelOpen={rightPanelOpen}
                     onApplyCode={handleApplyCode}
                     onOpenGitDiff={handleOpenGitDiff}
                     onOpenFile={handleOpenChatFile}
