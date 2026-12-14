@@ -5,7 +5,7 @@
  * 每行 type=message 且 role=assistant 的 usage 就是一轮的账。
  * 每个文件按 (mtime, size) 缓存解析结果，列表刷新只 stat 不重读。
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getSessionsDir } from "./session-reader.ts";
 
@@ -53,10 +53,10 @@ function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-function parseSessionFile(path: string): SessionFile | null {
+async function parseSessionFile(path: string): Promise<SessionFile | null> {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text = await readFile(path, "utf8");
   } catch {
     return null;
   }
@@ -64,7 +64,8 @@ function parseSessionFile(path: string): SessionFile | null {
   let sessionId = basename(path).replace(/\.jsonl$/, "");
   const rows: UsageRow[] = [];
   for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+    // 绝大多数行是 user/toolResult，没有 usage 也没有 session 头，直接跳过省掉整行 JSON.parse。
+    if (!line.includes('"usage"') && !line.includes('"session"')) continue;
     let entry: Record<string, unknown>;
     try {
       entry = JSON.parse(line) as Record<string, unknown>;
@@ -111,40 +112,41 @@ function parseSessionFile(path: string): SessionFile | null {
   return { sessionId, project, cwd, rows };
 }
 
-function readSession(path: string): SessionFile | null {
-  let stat;
+async function readSession(path: string): Promise<SessionFile | null> {
+  let info;
   try {
-    stat = statSync(path);
+    info = await stat(path);
   } catch {
     return null;
   }
   const cached = cache().get(path);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.value;
-  const value = parseSessionFile(path);
-  cache().set(path, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.value;
+  const value = await parseSessionFile(path);
+  cache().set(path, { mtimeMs: info.mtimeMs, size: info.size, value });
   return value;
 }
 
-function listSessionFiles(): string[] {
+async function listSessionFiles(): Promise<string[]> {
   const root = getSessionsDir();
   const files: string[] = [];
   let dirs: string[];
   try {
-    dirs = readdirSync(root, { withFileTypes: true })
+    dirs = (await readdir(root, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
   } catch {
     return files;
   }
-  for (const dir of dirs) {
-    try {
-      for (const name of readdirSync(join(root, dir))) {
-        if (name.endsWith(".jsonl")) files.push(join(root, dir, name));
+  const lists = await Promise.all(
+    dirs.map(async (dir) => {
+      try {
+        return (await readdir(join(root, dir))).filter((name) => name.endsWith(".jsonl")).map((name) => join(root, dir, name));
+      } catch {
+        return []; // 目录被删/无权限就跳过
       }
-    } catch {
-      // 目录被删/无权限就跳过
-    }
-  }
+    }),
+  );
+  for (const list of lists) files.push(...list);
   return files;
 }
 
@@ -184,7 +186,7 @@ function localDay(at: number): string {
   return `${d.getFullYear()}-${month}-${day}`;
 }
 
-export function summarizeUsage(options: { days?: UsageRangeDays; project?: string; now?: number } = {}): UsageSummary {
+export async function summarizeUsage(options: { days?: UsageRangeDays; project?: string; now?: number } = {}): Promise<UsageSummary> {
   const days: UsageRangeDays = options.days ?? 7;
   const now = options.now ?? Date.now();
   const cutoff = now - days * 24 * 60 * 60 * 1000;
@@ -202,8 +204,19 @@ export function summarizeUsage(options: { days?: UsageRangeDays; project?: strin
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
 
-  for (const path of listSessionFiles()) {
-    const file = readSession(path);
+  // 异步分 16 路读盘：同步整目录扫 900+ 会话会卡住事件循环，打开面板时整页都跟着顿。
+  const paths = await listSessionFiles();
+  const files: Array<SessionFile | null> = new Array(paths.length).fill(null);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < paths.length) {
+      const index = cursor++;
+      files[index] = await readSession(paths[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(16, paths.length) }, worker));
+
+  for (const file of files) {
     if (!file) continue;
     const inProject = !options.project || file.cwd === options.project;
     for (const row of file.rows) {

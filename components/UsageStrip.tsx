@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Gauge } from "lucide-react";
 import { useI18n } from "./I18nProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
@@ -159,6 +160,8 @@ export const UsageStrip = React.memo(function UsageStrip({
             : "bg-transparent text-ink-faint hover:bg-bg-hover/60 hover:text-ink-soft"
         }`}
       >
+        {/* 入口图标：整条是六个数字，没有图标看不出可点。 */}
+        <Gauge size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
         {hasSessionData && tks && (
           <span className="flex shrink-0 items-center gap-1">
             <span>{t("usage.strip.cost")}</span>
