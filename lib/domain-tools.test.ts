@@ -77,7 +77,7 @@ test("plan mode allows only read-only actions", () => {
   assert.equal(isPlanAllowedDomainCall("browser", { action: "open" }), false);
   assert.equal(isPlanAllowedDomainCall("fleet", { action: "spawn" }), false);
   assert.equal(isPlanAllowedDomainCall("bash", { action: "read" }), false);
-  assert.deepEqual(planAllowedDomainActions("memory"), ["recall"]);
+  assert.deepEqual(planAllowedDomainActions("memory"), ["recall", "reflect"]);
 });
 
 test("routeForAction ignores non-string actions", () => {

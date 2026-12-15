@@ -187,6 +187,7 @@ export const DOMAIN_ROUTES: Record<DomainToolName, readonly DomainRoute[]> = {
   ],
   memory: [
     { action: "recall", tool: "memory_recall", planAllowed: true },
+    { action: "reflect", tool: "memory_reflect", planAllowed: true },
     { action: "save", tool: "memory_save", planAllowed: false },
     { action: "forget", tool: "memory_forget", planAllowed: false },
   ],
@@ -261,6 +262,7 @@ export function expandDomainToolCall(
  */
 export const PLAN_READONLY_LEGACY_TOOLS: ReadonlySet<string> = new Set([
   "memory_recall",
+  "memory_reflect",
   "process_read",
   "process_wait",
   "browser_read",

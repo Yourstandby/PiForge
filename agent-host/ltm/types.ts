@@ -48,4 +48,17 @@ export interface RecallHit {
   score?: number;
   type?: MemoryType | ObserveKind;
   createdAt: string;
+  /** 证据计数：近义记忆再次写入时沿 supersede 链累加。 */
+  evidenceCount?: number;
+}
+
+export interface ReflectInput {
+  projectId: string;
+  query?: string;
+  limitPerType?: number; // default 5, max 20
+}
+
+export interface ReflectGroup {
+  type: MemoryType;
+  items: RecallHit[];
 }

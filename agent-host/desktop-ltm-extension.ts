@@ -15,6 +15,7 @@ import { getMemoryService } from "./ltm/service.ts";
 export const MEMORY_TOOL_NAMES = [
   "memory_save",
   "memory_recall",
+  "memory_reflect",
   "memory_forget",
 ] as const;
 
@@ -61,6 +62,13 @@ const RecallParams = Type.Object({
   query: Type.String({ description: "Search query for project memory" }),
   limit: Type.Optional(
     Type.Number({ description: "Max hits (1–50, default 10)" })
+  ),
+});
+
+const ReflectParams = Type.Object({
+  query: Type.Optional(Type.String({ description: "Optional topic filter" })),
+  limitPerType: Type.Optional(
+    Type.Number({ description: "Max memories per type (1–20, default 5)" })
   ),
 });
 
@@ -144,10 +152,50 @@ export function createDesktopLtmFactory(
               h.score !== undefined ? ` score=${h.score.toFixed(3)}` : "";
             const kind = h.kind;
             const type = h.type ? ` (${h.type})` : "";
-            return `${i + 1}. [${kind}${type}] ${h.id}${score}\n   ${h.title}\n   ${h.snippet}`;
+            const evidence =
+              h.evidenceCount && h.evidenceCount > 1
+                ? ` x${h.evidenceCount}`
+                : "";
+            return `${i + 1}. [${kind}${type}] ${h.id}${score}${evidence}\n   ${h.title}\n   ${h.snippet}`;
           });
 
           return textResult(lines.join("\n\n"), { hits });
+        } catch (err) {
+          return mapError(err);
+        }
+      },
+    });
+
+    registerDomainAction(pi, "memory", "reflect", {
+      name: "memory_reflect",
+      label: "Memory Reflect",
+      description:
+        "Consolidated view of project memory grouped by type, evidence count first.",
+      promptSnippet: "Consolidated project memory by type",
+      parameters: ReflectParams,
+      async execute(_toolCallId, params) {
+        try {
+          const service = getMemoryService(agentDir);
+          if (!service.isEnabled()) return disabledResult();
+
+          const groups = await service.reflectFromCwd(getCwd(), {
+            query: params.query,
+            limitPerType: params.limitPerType,
+          });
+          if (groups.length === 0) {
+            return textResult("No memories to reflect on.", { groups: [] });
+          }
+          const lines = groups.map((g) => {
+            const items = g.items.map((h, i) => {
+              const evidence =
+                h.evidenceCount && h.evidenceCount > 1
+                  ? ` x${h.evidenceCount}`
+                  : "";
+              return `  ${i + 1}. ${h.id}${evidence} — ${h.title}`;
+            });
+            return `## ${g.type} (${g.items.length})\n${items.join("\n")}`;
+          });
+          return textResult(lines.join("\n\n"), { groups });
         } catch (err) {
           return mapError(err);
         }
