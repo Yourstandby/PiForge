@@ -1011,6 +1011,44 @@ test("a queued follow-up that fails to expedite returns to its original slot", a
   await w.destroy();
 });
 
+test("派发后已回显的消息不再放回队列（重试会在会话里多出第二条「你」）", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const prompts: string[] = [];
+  const inner = makeStubInner({
+    isStreaming: false,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message: string) => {
+      prompts.push(message);
+      // 模拟 pi 已经落盘回显这条 user 消息，随后这一轮才报错。
+      emitInner?.({
+        type: "message_end",
+        message: { role: "user", content: [{ type: "text", text: message }] },
+      });
+      throw new Error("model boom");
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  await w.send({ type: "follow_up", message: "already landed", clientMessageId: "c-landed" });
+  await flushMicrotasks();
+
+  assert.deepEqual(prompts, ["already landed"]);
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(lastQueue?.items?.map((item) => item.message), [], "已回显就不能放回队列");
+  await w.destroy();
+});
+
 test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把消息放回原位", async () => {
   let emitInner: ((event: unknown) => void) | null = null;
   const inner = makeStubInner({

@@ -771,18 +771,32 @@ export class AgentSessionWrapper {
     return snapshot;
   }
 
+  /**
+   * 这句发送是不是已经回显进会话了（= pi 已落盘）。
+   *
+   * 派发时登记的待回显凭据在被 tagUserEcho 认领时摘掉，所以「凭据不在了」等于
+   * 「已经落盘」。落盘后再把消息放回队列，重试会让会话里多出第二条「你」。
+   * shortcut: 凭据 TTL 10 分钟，超时被清理后会误判成已落盘；prompt 拒绝通常远早于此，要等长回合重试再升级成显式回执集合。
+   */
+  private userEchoAlreadyLanded(item: QueuedFollowUp): boolean {
+    if (!item.clientMessageId) return false;
+    return !this.pendingUserEchoes.some((echo) => echo.id === item.clientMessageId);
+  }
+
   private handleQueuedPromptFailure(item: QueuedFollowUp, completedEvent: AgentEvent | null, error: unknown): void {
-    this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
     // completedEvent（上一轮 agent_end）在 dispatchNextFollowUp 里已经发过一次，
     // 这里再发一次会让前端多跑一遍转录重载，把刚回显的排队消息覆盖掉。
-    // 派发时登记的待回显凭据同样要撤：这条没进会话，重试时会重新登记。
-    if (item.clientMessageId) {
-      this.pendingUserEchoes = this.pendingUserEchoes.filter((echo) => echo.id !== item.clientMessageId);
+    if (!this.userEchoAlreadyLanded(item)) {
+      this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
+      // 派发时登记的待回显凭据要撤：这条没进会话，重试时会重新登记。
+      if (item.clientMessageId) {
+        this.pendingUserEchoes = this.pendingUserEchoes.filter((echo) => echo.id !== item.clientMessageId);
+      }
+      // 失败后没人会再唤醒队列（同一轮不会再有 agent_settled），
+      // 不重试的话这条消息会永远停在队列里不发出去。
+      this.scheduleQueuedDispatchRetry();
     }
     this.emitAgentError(error instanceof Error ? error.message : String(error));
-    // 失败后没人会再唤醒队列（同一轮不会再有 agent_settled），
-    // 不重试的话这条消息会永远停在队列里不发出去。
-    this.scheduleQueuedDispatchRetry();
   }
 
   /**
@@ -1671,6 +1685,11 @@ export class AgentSessionWrapper {
               stillStreaming = false;
             }
             if (stillStreaming) {
+              if (item.clientMessageId) {
+                this.pendingUserEchoes = this.pendingUserEchoes.filter(
+                  (echo) => echo.id !== item.clientMessageId,
+                );
+              }
               this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
               throw error;
             }
@@ -1712,6 +1731,13 @@ export class AgentSessionWrapper {
             this.queuedDispatchRetries = 0;
           },
           (error) => {
+            if (this.userEchoAlreadyLanded(item)) {
+              // 已经回显进会话的消息不能再放回队列：那会让会话里多出第二条「你」。
+              this.emitAgentError(
+                `立即发送失败：${error instanceof Error ? error.message : String(error)}`,
+              );
+              return;
+            }
             this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
             if (item.clientMessageId) {
               this.pendingUserEchoes = this.pendingUserEchoes.filter(

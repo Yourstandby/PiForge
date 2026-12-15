@@ -322,13 +322,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingPromptsRef.current = pendingPromptsRef.current.filter(
       (item) => !claimIds.includes(item.id),
     );
-    setMessages((prev) =>
-      prev.filter((item) => {
-        if (item.role !== "user") return true;
-        const id = (item as UserMessage).clientMessageId;
-        return !id || !claimIds.includes(id);
-      }),
-    );
+    // 同步镜像，别用函数式 updater：同一帧里紧跟的 follow_up_dispatched 要看到撤回
+    // 后的 messagesRef，否则它会以为气泡还在而跳过补发，渲染后两边都没了。
+    messagesRef.current = messagesRef.current.filter((item) => {
+      if (item.role !== "user") return true;
+      const id = (item as UserMessage).clientMessageId;
+      return !id || !claimIds.includes(id);
+    });
+    setMessages(messagesRef.current);
   }, [setMessages]);
 
   const handlePendingSteerQueued = useCallback(
