@@ -41,13 +41,12 @@ export function LoopButton({ running, busy, error, outcome, pending, onStart, on
     : running
       ? ("accent" as const)
       : null;
-  const chipStyle = tone
-    ? {
-        background: `color-mix(in srgb, var(--${tone}) 12%, transparent)`,
-        borderColor: `color-mix(in srgb, var(--${tone}) 45%, transparent)`,
-        color: "var(--text)",
-      }
-    : { borderColor: "transparent", color: "var(--text-muted)" };
+  const chipStyle = {
+    borderColor: tone
+      ? `color-mix(in srgb, var(--${tone}) 45%, transparent)`
+      : "#D8DEE8",
+    color: "var(--text)",
+  };
 
   return (
     <span className="relative ml-1 inline-flex self-center">
@@ -58,8 +57,8 @@ export function LoopButton({ running, busy, error, outcome, pending, onStart, on
         aria-pressed={!!running}
         title={title}
         style={chipStyle}
-        className={`mb-0.5 flex h-6 shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 text-[12px] leading-none transition-colors duration-150 disabled:opacity-50 ${
-          tone ? "font-medium" : "font-normal hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+        className={`mb-0.5 flex h-6 shrink-0 items-center gap-1.5 self-center rounded-full border bg-[linear-gradient(120deg,#EEF2F7_0%,#E3F1EE_45%,#E9E4F7_100%)] px-2.5 text-[12px] leading-none transition-colors duration-150 hover:bg-[linear-gradient(120deg,#E4EBF5_0%,#D6EBE6_45%,#DED6F3_100%)] disabled:opacity-50 ${
+          tone ? "font-medium" : "font-normal"
         }`}
       >
         {running && !pending && (
