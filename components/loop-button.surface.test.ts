@@ -92,6 +92,28 @@ test("实验开关默认关：关掉时按钮、面板读数与人审按钮一�
   }
 });
 
+test("ask_user：模型能弹可点选项，跟着 loop 实验开关一起开关", () => {
+  const ask = read("agent-host/desktop-ask-extension.ts");
+  assert.match(ask, /name: ASK_USER_TOOL_NAME/);
+  assert.match(ask, /await ctx\.ui\.select\(question, marked\)/);
+  assert.match(ask, /raw\.length < 2/);
+  assert.match(
+    read("agent-host/rpc-manager.ts"),
+    /desktopAskInlineExtension\(\{ isEnabled: \(\) => desktop\.loopEnabled === true \}\)/,
+  );
+  assert.match(read("lib/loop-prompt.ts"), /ask_user/);
+});
+
+test("选项对话框整行可点、推荐项高亮、数字键直选", () => {
+  const dialog = read("components/ExtensionUiDialog.tsx");
+  assert.match(dialog, /role="listbox"/);
+  assert.match(dialog, /role="option"/);
+  assert.match(dialog, /data-option-index=/);
+  assert.match(dialog, /splitRecommended/);
+  assert.ok(dialog.includes("/^[1-9]$/.exec(event.key)"), "数字键 1–9 直选");
+  assert.match(dialog, /event\.key !== "Escape"/);
+});
+
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
   for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome", "loop.pendingHint", "loop.needGoal", "loop.runningHint"]) {

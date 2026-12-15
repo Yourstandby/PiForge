@@ -12,6 +12,7 @@ export const LOOP_PROMPT = [
   "契约在 .pi/search.json：",
   '{ "metric": "跑评测的命令", "target": 0.92, "editable": ["可改的路径"], "frozen": ["禁止改的路径，含评测脚本与数据"], "timeBoxSec": 120 }',
   "没有这份文件就按上面的目标先写一份（metric 必须是能独立跑出单个分数的命令），写完告诉我再开跑。",
+  "不确定的地方（用哪条评测命令、阈值多少、能改哪些路径）用 ask_user 给我 2–6 个选项、把推荐项填进 recommended，别自己猜。",
   "",
   "每轮：",
   "1) 读 results.tsv 与 git log -5（上次做到哪）",

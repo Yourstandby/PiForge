@@ -1,0 +1,78 @@
+/**
+ * Inline pi extension: ask_user —— 让 agent 用「可点击的选项」问人。
+ *
+ * 为什么要有它：在正文里写「A 还是 B？」人得手动把答案打回输入框，措辞还常常对不上。
+ * 这里把问题转成 ctx.ui.select（extension-ui-bridge 会发成 extension_ui_request，
+ * 界面渲染成选项按钮），点一下就答完，答案原样回给模型。
+ *
+ * 只声明一个工具、说明写死常量：工具 schema 是每轮重复付的钱。
+ */
+import { Type } from "typebox";
+import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
+
+export const ASK_USER_TOOL_NAME = "ask_user";
+
+/** 「推荐」后缀：UI 认它画高亮，模型回读时也能一眼认出。中英各一份。 */
+export const RECOMMENDED_SUFFIX = "（推荐）";
+
+const AskParams = Type.Object({
+  question: Type.String({ description: "要问的一句话（不带选项，选项放在 options 里）" }),
+  options: Type.Array(Type.String(), { description: "2–6 个可选答案，短的放前面" }),
+  recommended: Type.Optional(Type.String({ description: "推荐哪个选项：必须与 options 里某一项完全同名" })),
+});
+
+const MAX_OPTIONS = 6;
+
+export interface DesktopAskOptions {
+  /** 设置项关掉时整个扩展不注册（实验开关跟着 loopEnabled 走）。 */
+  isEnabled?: () => boolean;
+}
+
+function textOf(value: string) {
+  return [{ type: "text" as const, text: value }];
+}
+
+export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionFactory {
+  return (pi: ExtensionAPI) => {
+    if (options?.isEnabled && !options.isEnabled()) return;
+
+    pi.registerTool({
+      name: ASK_USER_TOOL_NAME,
+      label: "问用户（选项）",
+      description: "不确定就问，别猜：把问题给成 2–6 个可点击的选项，用户点一下答完。异步等待回答。",
+      parameters: AskParams,
+      defaultActive: false,
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const question = params.question.trim();
+        const raw = params.options.map((item) => item.trim()).filter((item) => item.length > 0);
+        if (!question || raw.length < 2) {
+          return {
+            content: textOf("ask_user 需要一句问题和至少 2 个选项（问不出选项就说明还没想清楚，先自己查）。"),
+            details: { kind: "ask-user", ok: false, error: "E_ASK_INVALID" },
+          };
+        }
+        const options = raw.slice(0, MAX_OPTIONS);
+        const recommended = params.recommended?.trim();
+        // 推荐项必须真在选项里：否则高亮没有落点，模型会以为人点的是别的。
+        const marked = options.map((item) =>
+          recommended && item === recommended ? item + RECOMMENDED_SUFFIX : item,
+        );
+        const answer = await ctx.ui.select(question, marked);
+        if (!answer) {
+          return {
+            content: textOf("用户取消了提问（没选）。不要替他假设答案，先按现状继续或换一种更小的问题。"),
+            details: { kind: "ask-user", ok: true, cancelled: true },
+          };
+        }
+        return {
+          content: textOf("用户选择：" + answer),
+          details: { kind: "ask-user", ok: true, answer },
+        };
+      },
+    });
+  };
+}
+
+export function desktopAskInlineExtension(options?: DesktopAskOptions): InlineExtension {
+  return { name: "desktop-ask", factory: createDesktopAskFactory(options) };
+}
