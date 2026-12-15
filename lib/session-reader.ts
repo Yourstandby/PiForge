@@ -5,7 +5,7 @@ import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-a
 import { normalizeToolCalls } from "./normalize.ts";
 import { JSONL_WORKER_THRESHOLD_BYTES, parseJsonlFileInWorker } from "./jsonl-worker.ts";
 import { scanSessionDirInWorker } from "./session-scan-worker.ts";
-import { open, readFile, readdir, stat } from "fs/promises";
+import { open, readFile, readdir, stat, writeFile } from "fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createReadStream } from "fs";
@@ -157,7 +157,7 @@ interface SessionIndexState {
 
 const INDEX_TTL_MS = 10_000;
 const INDEX_SCAN_CONCURRENCY = 8;
-const INFO_READ_CONCURRENCY = 4;
+const INFO_READ_CONCURRENCY = 16;
 const INFO_CACHE_LIMIT = 400;
 /** 侧栏首屏一次加载的会话数；后续按批追加（见 SESSION_PAGE_STEP）。 */
 export const SESSION_PAGE_SIZE = 20;
@@ -228,6 +228,7 @@ async function scanSessionFilesInline(root: string): Promise<SessionFileRef[]> {
 
 /** 目录索引（最近修改优先）。并发调用共享同一次扫描。 */
 export async function getSessionIndex(options?: { force?: boolean }): Promise<SessionFileRef[]> {
+  await loadSessionDiskCache();
   const state = getIndexState();
   if (!options?.force && state.files && Date.now() - state.at < INDEX_TTL_MS) return state.files;
   if (state.inflight) return state.inflight;
@@ -235,6 +236,7 @@ export async function getSessionIndex(options?: { force?: boolean }): Promise<Se
     .then((files) => {
       state.files = files;
       state.at = Date.now();
+      scheduleSessionDiskCacheSave();
       return files;
     })
     .finally(() => {
@@ -301,6 +303,8 @@ function extractMessageText(message: unknown): string {
   return parts.join(" ");
 }
 
+const SESSION_INFO_RE = /"type"\s*:\s*"session_info"/;
+
 /** 读一个会话文件，产出侧栏需要的元数据（name / 首条用户消息 / 对话次数）。 */
 interface SessionHeaderLite {
   id?: string;
@@ -315,24 +319,39 @@ async function readSessionInfoFromDisk(ref: SessionFileRef): Promise<SessionInfo
   let firstMessage = "";
   let userMessageCount = 0;
   let leafEntryId: string | undefined;
+  // 只留最后几条带 id 的候选行：leafEntryId 是「最后一条带 id 的条目」，
+  // 不必为此解析每一行（流式里定长窗口，内存恒定）。
+  const idCandidates: string[] = [];
 
   const stream = createReadStream(ref.path, { encoding: "utf8" });
   const reader = createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of reader) {
       if (!line.trim()) continue;
+      if (!header) {
+        let entry: Record<string, unknown>;
+        try {
+          entry = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue; // 半写入的最后一行：跳过
+        }
+        if (entry.type !== "session") return null;
+        header = entry as SessionHeaderLite;
+        continue;
+      }
+      // 字符串里的引号在 JSON 里是转义的，所以未转义的 "id" 只可能出现在结构上。
+      if (line.includes('"id"')) {
+        idCandidates.push(line);
+        if (idCandidates.length > 4) idCandidates.shift();
+      }
+      // 预筛：大文件里绝大多数是助手与工具条目，只有会话名与用户消息要解析。
+      if (!SESSION_INFO_RE.test(line) && !ROLE_USER_RE.test(line)) continue;
       let entry: Record<string, unknown>;
       try {
         entry = JSON.parse(line) as Record<string, unknown>;
       } catch {
         continue; // 半写入的最后一行：跳过
       }
-      if (!header) {
-        if (entry.type !== "session") return null;
-        header = entry as SessionHeaderLite;
-        continue;
-      }
-      if (typeof entry.id === "string") leafEntryId = entry.id;
       if (entry.type === "session_info") {
         const raw = typeof entry.name === "string" ? entry.name.trim() : "";
         name = raw || undefined;
@@ -350,6 +369,15 @@ async function readSessionInfoFromDisk(ref: SessionFileRef): Promise<SessionInfo
   } finally {
     reader.close();
     stream.destroy();
+  }
+
+  for (let index = idCandidates.length - 1; index >= 0 && leafEntryId === undefined; index -= 1) {
+    try {
+      const entry = JSON.parse(idCandidates[index]!) as { id?: unknown };
+      if (typeof entry.id === "string") leafEntryId = entry.id;
+    } catch {
+      // 损坏行：往回找一条
+    }
   }
 
   if (!header || typeof header.id !== "string") return null;
@@ -377,6 +405,7 @@ async function readSessionInfoCached(ref: SessionFileRef): Promise<SessionInfo |
   // 回来，侧栏里只属于它的项目分组就跟着「出现 → 消失」。
   const stable = info ?? hit?.info ?? null;
   cache.set(ref.path, { mtimeMs: ref.mtimeMs, size: ref.size, info: stable });
+  scheduleSessionDiskCacheSave();
   if (cache.size > INFO_CACHE_LIMIT) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
@@ -412,6 +441,90 @@ async function latestPerProject(files: SessionFileRef[], knownPaths: Set<string>
     readSessionInfoCached(file).catch(() => null),
   );
   return infos.filter((info): info is SessionInfo => info !== null && !isScratchSessionCwd(info.cwd));
+}
+
+// ---------------------------------------------------------------------------
+// 跨重启的磁盘缓存
+//
+// 内存缓存只对同一次运行里的第二次请求有效：新开软件时它一定是空的，于是首屏
+// 又要把最近几百个 jsonl 全读一遍。这里把「索引 + 每个会话的元数据」按
+// (path, mtimeMs, size) 落盘，下次启动先读它 —— 文件变了自然失配、重新读盘，
+// 索引仍按 INDEX_TTL_MS 重扫，所以只是省掉重复读文件，不改变列表的结果。
+// ---------------------------------------------------------------------------
+const DISK_CACHE_VERSION = 1;
+const DISK_CACHE_NAME = "piforge-session-cache.json";
+
+interface SessionDiskCacheState {
+  loaded: boolean;
+  loading: Promise<void> | null;
+  saveTimer: ReturnType<typeof setTimeout> | null;
+}
+
+declare global {
+  var __piforgeSessionDiskCacheState: SessionDiskCacheState | undefined;
+}
+
+function getDiskCacheState(): SessionDiskCacheState {
+  if (!globalThis.__piforgeSessionDiskCacheState) {
+    globalThis.__piforgeSessionDiskCacheState = { loaded: false, loading: null, saveTimer: null };
+  }
+  return globalThis.__piforgeSessionDiskCacheState;
+}
+
+function sessionDiskCachePath(): string {
+  return join(getAgentDir(), DISK_CACHE_NAME);
+}
+
+async function loadSessionDiskCache(): Promise<void> {
+  const state = getDiskCacheState();
+  if (state.loaded) return;
+  if (state.loading) return state.loading;
+  state.loading = (async () => {
+    try {
+      const parsed = JSON.parse(await readFile(sessionDiskCachePath(), "utf8")) as {
+        version?: number;
+        files?: unknown;
+        infos?: unknown;
+      };
+      if (parsed.version !== DISK_CACHE_VERSION) return;
+      const index = getIndexState();
+      if (!index.files && Array.isArray(parsed.files) && parsed.files.length > 0) {
+        index.files = parsed.files as SessionFileRef[];
+        // 只当 3 秒内有效：之后照常重扫，新会话与改名不会一直看不见。
+        index.at = Date.now() - INDEX_TTL_MS + 3000;
+      }
+      const cache = getInfoCache();
+      for (const entry of Array.isArray(parsed.infos) ? parsed.infos : []) {
+        if (Array.isArray(entry) && typeof entry[0] === "string" && entry[1]) {
+          cache.set(entry[0], entry[1] as InfoCacheEntry);
+        }
+      }
+    } catch {
+      // 没有缓存 / 损坏：照常扫盘
+    } finally {
+      state.loaded = true;
+      state.loading = null;
+    }
+  })();
+  return state.loading;
+}
+
+function scheduleSessionDiskCacheSave(): void {
+  const state = getDiskCacheState();
+  if (state.saveTimer) return;
+  state.saveTimer = setTimeout(() => {
+    state.saveTimer = null;
+    const files = getIndexState().files;
+    if (!files) return;
+    const payload = JSON.stringify({
+      version: DISK_CACHE_VERSION,
+      files,
+      infos: [...getInfoCache().entries()],
+    });
+    void writeFile(sessionDiskCachePath(), payload, "utf8").catch(() => {});
+  }, 500);
+  // 只是缓存：别为了它把进程留住。
+  (state.saveTimer as { unref?: () => void }).unref?.();
 }
 
 /**
