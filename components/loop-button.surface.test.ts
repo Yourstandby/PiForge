@@ -28,6 +28,12 @@ test("启动指令要求先开迭代，否则指示灯不亮", () => {
   assert.match(read("lib/loop-prompt.ts"), /iteration_start/);
 });
 
+test("启动指令显式要求 tokenCap，别让默认 50 万先触发 budget-exhausted", () => {
+  const prompt = read("lib/loop-prompt.ts");
+  assert.match(prompt, /tokenCap/);
+  assert.match(prompt, /budget-exhausted/);
+});
+
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
   for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome"]) {

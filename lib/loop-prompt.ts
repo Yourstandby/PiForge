@@ -10,6 +10,7 @@ export const LOOP_PROMPT = [
   "",
   "边界：",
   "- 只改必要的文件；不装新依赖；不改评测/测试脚本；不 force push。",
+  "- 调 loop_run 时显式传 tokenCap（默认 50 万太小，会先触发 budget-exhausted 把 loop 停掉）；按需求规模给足，例：tokenCap: 20000000，usdCap 按需。",
   "- 状态写在仓库里（git 提交 + 追加到 results.tsv 的一行），不靠会话记忆。",
   "",
   "每轮：改 → git commit → 跑验证命令并把输出重定向到文件，只读关键行 → 变好就留 commit，变差就 git reset --hard → 往 results.tsv 追加一行。",
