@@ -1251,7 +1251,7 @@ test("set_agent_mode plan 不改工具装载（只读靠执行期拦截）", asy
   const result = await w.send({ type: "set_agent_mode", mode: "plan" }) as { agentMode: string };
   assert.equal(result.agentMode, "plan");
   // 切到 plan 若改了工具数组，整段前缀缓存就作废了 —— 只跟 preset 走。
-  assert.deepEqual(applied.at(-1)?.slice().sort(), ["bash", "edit", "read", "write"]);
+  assert.deepEqual(applied.at(-1)?.slice().sort(), ["ask_user", "bash", "edit", "read", "write"]);
 });
 
 test("get_state includes agentMode", async () => {

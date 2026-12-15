@@ -15,17 +15,33 @@ export const ASK_USER_TOOL_NAME = "ask_user";
 /** 「推荐」后缀：UI 认它画高亮，模型回读时也能一眼认出。中英各一份。 */
 export const RECOMMENDED_SUFFIX = "（推荐）";
 
+const AskOption = Type.Union([
+  Type.String(),
+  Type.Object({
+    label: Type.String({ description: "选项短标题（few words）" }),
+    description: Type.Optional(Type.String({ description: "一句说明：选它的代价/影响" })),
+  }),
+]);
+
 const AskParams = Type.Object({
   question: Type.String({ description: "要问的一句话（不带选项，选项放在 options 里）" }),
-  options: Type.Array(Type.String(), { description: "2–6 个可选答案，短的放前面" }),
-  recommended: Type.Optional(Type.String({ description: "推荐哪个选项：必须与 options 里某一项完全同名" })),
+  options: Type.Array(AskOption, { description: "2–6 个可选答案；说得清影响就写 {label, description}" }),
+  recommended: Type.Optional(Type.String({ description: "推荐哪个选项：必须与某个选项的 label 完全同名" })),
 });
 
 const MAX_OPTIONS = 6;
 
 /** 注入系统提示词的那一句：工具本身不会让模型主动去问，规则才会。 */
 export const ASK_GUIDELINE =
-  "需要用户在几个方案里挑一个时，用 ask_user 给可点击的选项（把推荐项填进 recommended），别在正文里做选择题";
+  "需要用户在几个方案里挑一个时，用 ask_user 给可点击的选项（选项写 {label, description?}，把推荐项的 label 填进 recommended），别在正文里做选择题";
+
+/** 选项统一成「标签\n说明」：桥接只能传字符串数组，说明塞第二行交给界面排版。 */
+function normalizeOption(option: string | { label?: string; description?: string }): { label: string; text: string } | null {
+  const label = (typeof option === "string" ? option : option?.label ?? "").trim();
+  if (!label) return null;
+  const description = typeof option === "string" ? "" : (option.description ?? "").trim();
+  return { label, text: description ? label + "\n" + description : label };
+}
 
 /** 把 guideline 塞进系统提示词：已有的不重复加，前缀缓存不抖。 */
 export function askGuidelines(existing: readonly string[]): string[] {
@@ -62,7 +78,9 @@ export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionF
       defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const question = params.question.trim();
-        const raw = params.options.map((item) => item.trim()).filter((item) => item.length > 0);
+        const raw = params.options
+          .map(normalizeOption)
+          .filter((item): item is { label: string; text: string } => item !== null);
         if (!question || raw.length < 2) {
           return {
             content: textOf("ask_user 需要一句问题和至少 2 个选项（问不出选项就说明还没想清楚，先自己查）。"),
@@ -73,7 +91,7 @@ export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionF
         const recommended = params.recommended?.trim();
         // 推荐项必须真在选项里：否则高亮没有落点，模型会以为人点的是别的。
         const marked = options.map((item) =>
-          recommended && item === recommended ? item + RECOMMENDED_SUFFIX : item,
+          recommended && item.label === recommended ? item.text + RECOMMENDED_SUFFIX : item.text,
         );
         const answer = await ctx.ui.select(question, marked);
         if (!answer) {
@@ -82,9 +100,12 @@ export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionF
             details: { kind: "ask-user", ok: true, cancelled: true },
           };
         }
+        // 界面回传的是带说明/推荐后缀的那一行：换回干净 label，模型拿到的是可引用的小标签。
+        const chosen = options.find((item) => answer === item.text || answer === item.text + RECOMMENDED_SUFFIX);
+        const label = chosen ? chosen.label : answer.split("\n")[0].replace(RECOMMENDED_SUFFIX, "").trim();
         return {
-          content: textOf("用户选择：" + answer),
-          details: { kind: "ask-user", ok: true, answer },
+          content: textOf("用户选择：" + label),
+          details: { kind: "ask-user", ok: true, answer: label },
         };
       },
     });

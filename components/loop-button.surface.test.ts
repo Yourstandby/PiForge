@@ -134,6 +134,21 @@ test("选项对话框整行可点、推荐项高亮、数字键直选", () => {
   assert.match(dialog, /event\.key !== "Escape"/);
 });
 
+test("ask 面板内联在输入框上方（T3 式），不遮罩不抢焦点", () => {
+  const dialog = read("components/ExtensionUiDialog.tsx");
+  assert.match(dialog, /ui-ask-panel/);
+  assert.match(dialog, /item\.description/, "选项带一行说明");
+  assert.match(dialog, /isEditableTarget\(event\.target\) && !event\.altKey/, "输入框里打数字不算选中");
+  // select 面板不能是 aria-modal 弹窗，也不能挂在 backdrop 里
+  const inline = dialog.slice(dialog.indexOf("request.method === \"select\""), dialog.indexOf("aria-modal"));
+  assert.ok(!inline.includes("aria-modal") && !inline.includes("fixed inset-0"), "select 不遮挡正文");
+  const surface = read("components/ChatSurface.tsx");
+  assert.match(surface, /chat\.extensionUiRequest\?\.method === "select" && \(/);
+  assert.match(surface, /chat\.extensionUiRequest\?\.method === "select" \? null : chat\.extensionUiRequest/);
+  // 选项说明走「标签\n说明」：桥接只能传字符串数组
+  assert.match(read("agent-host/desktop-ask-extension.ts"), /label \+ "\\n" \+ description/);
+});
+
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
   for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome", "loop.pendingHint", "loop.needGoal", "loop.runningHint"]) {

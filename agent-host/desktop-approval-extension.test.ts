@@ -186,6 +186,7 @@ test("prefix purity: identical state yields byte-identical tools and prompt", as
   );
   // 第 8 步：中频域 shell 默认按需（未激活时不声明），其余常驻。
   assert.deepEqual(activeTools[0], [
+    "ask_user",
     "bash",
     "browser",
     "edit",

@@ -2339,6 +2339,14 @@ function ChatSession({
           </button>
         </div>
       )}
+      {chat.extensionUiRequest?.method === "select" && (
+        <div className="w-full shrink-0">
+          <ExtensionUiDialog
+            request={chat.extensionUiRequest}
+            onRespond={chat.handleExtensionUiRespond}
+          />
+        </div>
+      )}
       <Composer
         loopSlot={loopButton}
         sessionId={session?.id ?? null}
@@ -2533,8 +2541,9 @@ function ChatSession({
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FCFCFA]">
       {/* Extension UI: an extension awaiting input/select/confirm blocks the
           agent until this dialog answers, so it must render for every view. */}
+      {/* select 走输入框上方的内联面板（见下面 <Composer 上方），这里只留确认/输入类弹窗。 */}
       <ExtensionUiDialog
-        request={chat.extensionUiRequest}
+        request={chat.extensionUiRequest?.method === "select" ? null : chat.extensionUiRequest}
         onRespond={chat.handleExtensionUiRespond}
       />
 
