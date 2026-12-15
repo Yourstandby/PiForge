@@ -97,7 +97,11 @@ export function buildPrefixSnapshot(
   }
   sections.addendum = options.appendSystemPrompt ?? "";
   sections.cwd = options.cwd ?? "";
-  sections.custom_sections = stableJson(options.sections ?? {});
+  // 逐段进快照（而不是打包成一个 custom_sections 摘要）：diff 才能指名道姓
+  // 说出是 codemode / mcp_servers / cwd 哪一段在动。
+  for (const [name, value] of Object.entries(options.sections ?? {})) {
+    sections[`section:${name}`] = value;
+  }
   sections.tool_snippets = stableJson(options.toolSnippets ?? {});
   sections.tool_guidelines = stableJson(options.toolGuidelines ?? {});
   sections.prompt_guidelines = stableJson(options.promptGuidelines ?? []);

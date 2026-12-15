@@ -34,6 +34,11 @@ import {
   type McpSectionLatch,
 } from "./mcp-prefix-section.ts";
 import {
+  CODEMODE_SECTION,
+  stabilizeCodemodeSection,
+  type CodemodeSectionLatch,
+} from "./codemode-prefix-section.ts";
+import {
   TOOL_USE_TOOL_NAME,
   buildToolStubs,
   selectDeclaredTools,
@@ -146,6 +151,12 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
      * 按「服务器名 + 暴露方式」签名锁存：签名不变就沿用旧字节，真改了配置才换一次。
      */
     let latchedMcpSection: McpSectionLatch | null = null;
+    /**
+     * codemode 段字节锁存（同 mcp_servers 的根治）：按需连接的 MCP 命名空间每轮在
+     * `- mcp__x (connecting: …)` 与 `- mcp__x: 描述` 之间翻转，且连接注记长度会改变
+     * 所有命名空间行的截断宽度 → 整段前缀失效。签名不变就沿用首轮字节。
+     */
+    let latchedCodemodeSection: CodemodeSectionLatch | null = null;
     /**
      * 前缀审计：记录上一轮真正发出去的前缀各段内容。
      * 缓存被打破时能直接告诉你是哪一段在动，而不是只给一个哈希。
@@ -307,6 +318,20 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
             event.systemPromptOptions.sections = {
               ...sections,
               [MCP_SERVERS_SECTION]: stabilized.section as string,
+            };
+          }
+        }
+      }
+      {
+        const sections = event.systemPromptOptions.sections;
+        const rendered = sections?.[CODEMODE_SECTION];
+        if (sections && rendered) {
+          const stabilized = stabilizeCodemodeSection(rendered, latchedCodemodeSection);
+          latchedCodemodeSection = stabilized.latch;
+          if (stabilized.section !== rendered) {
+            event.systemPromptOptions.sections = {
+              ...sections,
+              [CODEMODE_SECTION]: stabilized.section as string,
             };
           }
         }
