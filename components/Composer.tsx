@@ -1213,8 +1213,8 @@ export function Composer({
             ))}
           </div>
         )}
-        {/* 本会话加载的技能：默认三个，点 +N 展开全部。 */}
-        {sessionSkills.length > 0 && (
+        {/* 本会话加载的技能：默认三个，点 +N 展开全部。Loop 与技能 chip 同一行居右，队列/附件出现时一起下移。 */}
+        {(sessionSkills.length > 0 || loopSlot) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
             {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
               <button
@@ -1239,6 +1239,7 @@ export function Composer({
                 {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
               </button>
             )}
+            {loopSlot && <div className="ml-auto shrink-0">{loopSlot}</div>}
           </div>
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
@@ -1257,7 +1258,6 @@ export function Composer({
             ))}
           </div>
         )}
-        <div className="flex items-start gap-1">
         <textarea
           ref={textareaRef}
           value={value}
@@ -1383,11 +1383,8 @@ export function Composer({
           placeholder={t("composer.placeholder")}
           title={`${t("composer.shortcut")}\n${t("composer.shortcutQueue")}`}
           aria-label={t("composer.inputLabel")}
-          className="block min-h-6 min-w-0 flex-1 resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
+          className="block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
         />
-        {/* Loop 跟着输入框走：上方有队列/附件时自然下移，不再浮层遮挡。 */}
-        {loopSlot && <div className="mt-0.5 shrink-0">{loopSlot}</div>}
-        </div>
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
