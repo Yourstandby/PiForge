@@ -161,7 +161,13 @@ export function createDesktopToolOutputFactory(): ExtensionFactory {
         `Page through large outputs with offset/limit; the default page is ${HISTORY_DEFAULT_LIMIT} lines and the maximum is ${HISTORY_MAX_LIMIT}.`,
       ],
       parameters: HistoryParams,
+      exposure: "deferred",
       defaultActive: false,
+      namespace: {
+        name: TOOL_HISTORY_TOOL_NAME,
+        description:
+          "Read full output of a truncated tool call by toolCallId (offset/limit; default 200, max 2000)",
+      },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const requestedId = params.toolCallId?.trim();
         if (!requestedId) return failure("toolCallId is required.");

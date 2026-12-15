@@ -47,6 +47,7 @@ import {
 import {
   DOMAIN_TOOL_NAMES,
   enabledOnDemandDomains,
+  isDiscoveryOnlyDomain,
   PLAN_READONLY_LEGACY_TOOLS,
   isPlanAllowedDomainCall,
 } from "../lib/domain-tools.ts";
@@ -195,8 +196,10 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
         // → 进度卡片永远空着。它必须常驻，且各模式都常驻（模式间前缀才能字节一致）。
         ...(registered.some((tool) => tool.name === PLAN_TOOL_NAME) ? [PLAN_TOOL_NAME] : []),
         // 多态工具：没被开关点名的恒常驻；被点名的只在激活后常驻（否则模型刚拿到又失去）。
+        // 按需发现域（browser/fleet/memory/orchestrator）永不进常驻：只在 codemode 段列命名空间。
         ...DOMAIN_TOOL_NAMES.filter(
           (name) =>
+            !isDiscoveryOnlyDomain(name) &&
             registered.some((tool) => tool.name === name) &&
             (!enabledOnDemandDomains().includes(name) || pi.getActiveTools().includes(name))
         ),

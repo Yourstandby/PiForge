@@ -21,6 +21,7 @@ import type { ExtensionAPI, ToolDefinition } from "./sdk-adapter.ts";
 import {
   DOMAIN_ROUTES,
   DOMAIN_TOOL_NAMES,
+  isDiscoveryOnlyDomain,
   isOnDemandDomain,
   planAllowedDomainActions,
   routeForAction,
@@ -297,9 +298,16 @@ ${catalogue}${planNote(domain)}`,
       }),
       // 常驻域：direct + active；按需域：deferred（tool_search 可搜到、可激活），
       // 激活后由 desktop-runtime-tools 在下一轮把它放进声明集合。
-      ...(isOnDemandDomain(domain)
-        ? { exposure: "deferred" as const, defaultActive: false }
-        : { defaultActive: true }),
+      ...(isDiscoveryOnlyDomain(domain)
+        ? {
+            exposure: "deferred" as const,
+            defaultActive: false,
+            // 一行命名空间描述顶上原来的整段声明（api() 仍能取到完整说明）。
+            namespace: { name: domain, description: snippet },
+          }
+        : isOnDemandDomain(domain)
+          ? { exposure: "deferred" as const, defaultActive: false }
+          : { defaultActive: true }),
       async execute(toolCallId, params, signal, onUpdate, ctx) {
         const input = (params ?? {}) as Record<string, unknown>;
         const action = input.action;

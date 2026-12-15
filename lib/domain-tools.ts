@@ -144,6 +144,16 @@ export function isOnDemandDomain(
   return (enabledOnDemandDomains(env) as readonly string[]).includes(name);
 }
 
+/**
+ * 按需发现域：不再进声明集合（只以一行命名空间出现在 codemode 段），
+ * 完整文档经 api("<域>") / tool_search 现取，脚本里 tools.<域>({action}) 照常可调。
+ */
+export const DISCOVERY_ONLY_DOMAINS = ["browser", "fleet", "memory", "orchestrator"] as const;
+
+export function isDiscoveryOnlyDomain(name: string): name is DomainToolName {
+  return (DISCOVERY_ONLY_DOMAINS as readonly string[]).includes(name);
+}
+
 export interface DomainRoute {
   /** 暴露给模型的 action 值。 */
   action: string;
