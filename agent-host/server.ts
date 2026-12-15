@@ -443,6 +443,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       udpPorts: [DISC_ANNOUNCE_PORT, ...(started.discPort ? [started.discPort] : [])],
       log,
       markerPath: path.join(getAgentDir(), "fabric", "firewall-elevated.json"),
+      // 跨设备 Fabric 一直没跑通，先禁掉自动提权弹 UAC：规则已存在仍会识别，缺了就记 needs-admin 等人手动配。
+      elevate: false,
     }).then((result) => {
       if (result.status === "needs-admin" || result.status === "failed") {
         log(`fabric inbound allow ${result.status}: ${result.reason ?? ""} (${result.rules.join(", ")})`);
