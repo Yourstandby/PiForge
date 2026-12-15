@@ -113,6 +113,11 @@ interface Props {
    * running = 正在生成/调用工具；waiting = 需要用户处理；idle = 空闲。
    */
   onActivityChange?: (activity: "idle" | "running" | "waiting", summary?: string) => void;
+  /**
+   * 把「官方发送路径」交给标签栏：Loop 按钮走它发指令，才会有人物气泡、流状态、
+   * 发送失败提示。直连 /api/agent/<id> 会绕过这一整套（气泡不显示、运行态不上报）。
+   */
+  onRegisterSend?: (send: ((text: string) => void) | null) => void;
   /** Insert a rendered Markdown code block into the composer. */
   onInsertCode?: (code: string, language?: string) => void;
   /** File currently open in the right panel; empty when nothing is open. */
@@ -247,6 +252,7 @@ function ChatSession({
   onApplyCode,
   onOpenGitDiff,
   onActivityChange,
+  onRegisterSend,
   active = true,
   onReload,
 }: Props & { onReload: () => void }) {
@@ -355,6 +361,15 @@ function ChatSession({
       }
     },
   });
+
+  /* 订阅方拿到的是稳定引用的转发器：handleSend 每次渲染都换，但转发器不变。 */
+  const handleSendRef = useRef(chat.handleSend);
+  handleSendRef.current = chat.handleSend;
+  useEffect(() => {
+    if (!onRegisterSend) return;
+    onRegisterSend((text: string) => void handleSendRef.current(text));
+    return () => onRegisterSend(null);
+  }, [onRegisterSend]);
 
   const currentModel = chat.displayModel ?? null;
 

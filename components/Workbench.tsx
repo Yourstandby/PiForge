@@ -164,6 +164,8 @@ const RightPanelPane = memo(FilePanel);
 
 interface PaneHandlers {
   onDraftChange: (value: string) => void;
+  /** 面板把自己的发送函数交上来（Loop 按钮走它）。 */
+  onRegisterSend: (send: ((text: string) => void) | null) => void;
   onSessionCreated: (session: SessionInfo) => void;
   onNewSession: () => void;
   onActivityChange: (activity: "idle" | "running" | "waiting", summary?: string) => void;
@@ -837,6 +839,8 @@ ${fenced}`
      灯会一直停在「停止」。改成跟着本会话自己的一轮走（tabActivity.live），
      点过 Loop 的那个标签才认——普通一轮不该显示成 loop。 */
   const [loopKeys, setLoopKeys] = useState<Record<string, boolean>>({});
+  /* 每个标签自己的发送函数（ChatSurface 挂载时登记，卸载时撤销）。 */
+  const tabSendersRef = useRef(new Map<string, (text: string) => void>());
   const [loopOutcome, setLoopOutcome] = useState<string | null>(null);
   const [loopPending, setLoopPending] = useState(0);
   /* 点完按钮立刻读一次，不用等 15s 那一拍：否则用户看到的永远是上一拍的状态。 */
@@ -879,36 +883,18 @@ ${fenced}`
       setLoopError(t("loop.needGoal"));
       return;
     }
-    const active = tabs.find((tab) => tab.key === key) ?? null;
-    let sessionId = active?.session?.id ?? null;
+    /* 走 ChatSurface 自己的发送路径（建会话 / 人物气泡 / 流状态 / 失败提示都在那里）。
+       直连 /api/agent/<id> 会绕过它 —— 消息气泡不显示、运行态也不上报，
+       表现就是「点了 Loop 像是什么都没发生」。 */
+    const send = tabSendersRef.current.get(key);
+    if (!send) {
+      setLoopError(t("loop.notReady"));
+      return;
+    }
     setLoopBusy(true);
     setLoopError(null);
     try {
-      if (!sessionId) {
-        /* 新会话标签还没有 id：先要一个空会话（和协作面板同一条占位通道），
-           否则首条 prompt 得靠 ChatSurface 那份建会话逻辑，这里复制不了。 */
-        const cached = reservedTabsRef.current.get(key);
-        if (cached) {
-          sessionId = cached.sessionId;
-        } else {
-          let target = active?.newSessionCwd ?? activeCwd;
-          if (!target) {
-            // 和「新会话」同一条兜底：Host 记着的默认目录还能用。
-            const res = await fetch("/api/default-cwd", { method: "POST" }).catch(() => null);
-            if (res?.ok) target = ((await res.json()) as { cwd?: string }).cwd ?? null;
-          }
-          if (!target) throw new Error("没有工作区：先在左侧选一个项目文件夹，再点 Loop");
-          const reserved = await reserveSession(target);
-          reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
-          adoptReservedRef.current(key, reservedSessionInfo(reserved));
-          sessionId = reserved.sessionId;
-        }
-      }
-      await sendAgentCommand(sessionId, {
-        type: "prompt",
-        message: buildLoopPrompt(goal),
-        clientMessageId: "loop-" + Date.now(),
-      });
+      send(buildLoopPrompt(goal));
       setDraftForTab(key, "");
       setLoopKeys((prev) => ({ ...prev, [key]: true }));
     } catch (error) {
@@ -917,7 +903,7 @@ ${fenced}`
       setLoopBusy(false);
       refreshLoopStatusRef.current();
     }
-  }, [tabs, activeKey, activeCwd, drafts, setDraftForTab, t]);
+  }, [activeKey, drafts, setDraftForTab, t]);
 
   /* 报错不常驻：几秒后自己收，不然标签栏一直挂着上次失败的提示。 */
   useEffect(() => {
@@ -1279,6 +1265,10 @@ ${fenced}`
         const key = tab.key;
         handlers = {
           onDraftChange: (value) => paneActionsRef.current.setDraftForTab(key, value),
+          onRegisterSend: (send) => {
+            if (send) tabSendersRef.current.set(key, send);
+            else tabSendersRef.current.delete(key);
+          },
           onSessionCreated: (session) => paneActionsRef.current.handleSessionCreated(key, session),
           onNewSession: () => {
             const current = tabsRef.current.find((item) => item.key === key);
@@ -1719,6 +1709,7 @@ ${fenced}`
                     active={tab.key === activeKey}
                     modelsRefreshKey={modelsVersion}
                     onDraftChange={handlers.onDraftChange}
+                    onRegisterSend={handlers.onRegisterSend}
                     onSessionCreated={handlers.onSessionCreated}
                     onSessionRenamed={handleSessionRenamed}
                     onNewSession={handlers.onNewSession}

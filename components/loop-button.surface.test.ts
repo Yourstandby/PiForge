@@ -11,10 +11,13 @@ test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () =>
   const bar = read("components/SessionTabBar.tsx");
   assert.ok(bar.indexOf("CollabModeToggle value={collaboration}") < bar.indexOf("<LoopButton"), "按钮必须在协作开关之后");
   const wb = read("components/Workbench.tsx");
-  assert.match(wb, /type: "prompt",\s*\n\s*message: buildLoopPrompt\(goal\)/);
-  // 新会话标签没有 session：先占一个空会话（协作面板那条通道），再投指令
-  assert.match(wb, /const reserved = await reserveSession\(target\)/);
-  assert.ok(!wb.includes("setDraftForTab(activeKey, LOOP_PROMPT)"), "不能再退化成只填输入框");
+  // 必须走 ChatSurface 的发送路径：直连 API 会绕过乐观气泡与运行态上报
+  assert.match(wb, /const send = tabSendersRef\.current\.get\(key\)/);
+  assert.match(wb, /send\(buildLoopPrompt\(goal\)\)/);
+  assert.ok(!wb.includes("message: buildLoopPrompt(goal)"), "不能直连 /api/agent/<id> 发 prompt");
+  const surface = read("components/ChatSurface.tsx");
+  assert.match(surface, /onRegisterSend\(\(text: string\) => void handleSendRef\.current\(text\)\)/);
+  assert.match(wb, /onRegisterSend=\{handlers\.onRegisterSend\}/);
 });
 
 test("按钮带待批数字，动作后立刻刷新状态（不等 15s）", () => {
