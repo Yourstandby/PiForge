@@ -92,15 +92,20 @@ test("实验开关默认关：关掉时按钮、面板读数与人审按钮一�
   }
 });
 
-test("ask_user：模型能弹可点选项，跟着 loop 实验开关一起开关", () => {
+test("ask_user：模型能弹可点选项，不再绑 loop 实验开关", () => {
   const ask = read("agent-host/desktop-ask-extension.ts");
   assert.match(ask, /name: ASK_USER_TOOL_NAME/);
   assert.match(ask, /await ctx\.ui\.select\(question, marked\)/);
   assert.match(ask, /raw\.length < 2/);
+  // 主对话也要用得上：系统提示词里得有一条规则，否则模型不会主动去问
+  assert.match(ask, /pi\.on\("before_agent_start"/);
+  assert.match(ask, /ASK_GUIDELINE/);
   assert.match(
     read("agent-host/rpc-manager.ts"),
-    /desktopAskInlineExtension\(\{ isEnabled: \(\) => desktop\.loopEnabled === true \}\)/,
+    /desktopAskInlineExtension\(\{ isEnabled: \(\) => desktop\.askUserEnabled !== false \}\)/,
   );
+  assert.match(read("lib/desktop-settings.ts"), /askUserEnabled: true/);
+  assert.match(read("components/GeneralSettingsModal.tsx"), /saveAskUserEnabled/);
   assert.match(read("lib/loop-prompt.ts"), /ask_user/);
 });
 

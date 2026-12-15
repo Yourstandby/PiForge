@@ -182,6 +182,7 @@ export function GeneralSettingsModal({
   // 后台任务工具（默认开）：关掉后新会话不再声明 bg_task / bg_status。
   const [bgTaskEnabled, setBgTaskEnabled] = useState(true);
   const [loopEnabled, setLoopEnabled] = useState(false);
+  const [askUserEnabled, setAskUserEnabled] = useState(true);
   // 任务契约闸门（默认开）：关掉后 spawn 不再校验 .pi/tasks 里的契约，越界检查照旧。
   const [taskContractGateEnabled, setTaskContractGateEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -231,6 +232,7 @@ export function GeneralSettingsModal({
             planProgressEnabled?: boolean;
             bgTaskEnabled?: boolean;
             loopEnabled?: boolean;
+            askUserEnabled?: boolean;
             taskContractGateEnabled?: boolean;
           } | null,
         ) => {
@@ -246,6 +248,9 @@ export function GeneralSettingsModal({
           if (typeof data?.loopEnabled === "boolean") {
             setLoopEnabled(data.loopEnabled);
             setLoopEnabledCache(data.loopEnabled);
+          }
+          if (typeof data?.askUserEnabled === "boolean") {
+            setAskUserEnabled(data.askUserEnabled);
           }
           if (typeof data?.taskContractGateEnabled === "boolean") {
             setTaskContractGateEnabled(data.taskContractGateEnabled);
@@ -343,6 +348,20 @@ export function GeneralSettingsModal({
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ planProgressEnabled: next }),
+      });
+    } catch {
+      /* 乐观更新；下次打开重新读 */
+    }
+  }, []);
+
+  /** 全局：ask_user 工具开关（默认开）。 */
+  const saveAskUserEnabled = useCallback(async (next: boolean) => {
+    setAskUserEnabled(next);
+    try {
+      await fetch("/api/desktop-settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ askUserEnabled: next }),
       });
     } catch {
       /* 乐观更新；下次打开重新读 */
@@ -816,6 +835,15 @@ export function GeneralSettingsModal({
             <Toggle
               checked={planProgressEnabled}
               onChange={(next) => void savePlanProgressEnabled(next)}
+            />
+          </Row>
+          <Row
+            label={t("settings.runtime.askUser")}
+            hint={t("settings.runtime.askUserHint")}
+          >
+            <Toggle
+              checked={askUserEnabled}
+              onChange={(next) => void saveAskUserEnabled(next)}
             />
           </Row>
           <Row

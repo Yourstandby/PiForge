@@ -23,6 +23,15 @@ const AskParams = Type.Object({
 
 const MAX_OPTIONS = 6;
 
+/** 注入系统提示词的那一句：工具本身不会让模型主动去问，规则才会。 */
+export const ASK_GUIDELINE =
+  "需要用户在几个方案里挑一个时，用 ask_user 给可点击的选项（把推荐项填进 recommended），别在正文里做选择题";
+
+/** 把 guideline 塞进系统提示词：已有的不重复加，前缀缓存不抖。 */
+export function askGuidelines(existing: readonly string[]): string[] {
+  return existing.includes(ASK_GUIDELINE) ? [] : [ASK_GUIDELINE];
+}
+
 export interface DesktopAskOptions {
   /** 设置项关掉时整个扩展不注册（实验开关跟着 loopEnabled 走）。 */
   isEnabled?: () => boolean;
@@ -35,6 +44,13 @@ function textOf(value: string) {
 export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     if (options?.isEnabled && !options.isEnabled()) return;
+
+    pi.on("before_agent_start", (event) => {
+      const existing = event.systemPromptOptions.promptGuidelines ?? [];
+      const missing = askGuidelines(existing);
+      if (missing.length === 0) return;
+      event.systemPromptOptions.promptGuidelines = [...existing, ...missing];
+    });
 
     pi.registerTool({
       name: ASK_USER_TOOL_NAME,
