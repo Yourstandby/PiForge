@@ -24,6 +24,7 @@ import {
   referencedPathExists,
   type SkillStat,
 } from "../../../lib/skill-health.ts";
+import { describeSkillSource } from "../../../lib/skill-source.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -90,11 +91,7 @@ function withRealHome<T>(run: () => Promise<T>): Promise<T> {
 function describeSource(skill: RawSkill): { scope: "global" | "project"; origin: SkillDto["origin"] } {
   const info = skill.sourceInfo ?? {};
   const scope = info.scope === "project" ? "project" : "global";
-  const baseDir = (info.baseDir ?? skill.baseDir ?? "").toLowerCase();
-  if (/[\\/]\.agents([\\/]|$)/.test(baseDir)) return { scope, origin: "agents" };
-  if (/[\\/]\.pi([\\/]|$)/.test(baseDir)) return { scope, origin: "pi" };
-  if (info.source === "package" || info.source === "npm") return { scope, origin: "package" };
-  return { scope, origin: "other" };
+  return describeSkillSource(info.baseDir ?? skill.baseDir ?? "", info.source, scope);
 }
 
 /** 读日志只取尾部，避免一个跑了一年的仓库把面板拖慢。 */

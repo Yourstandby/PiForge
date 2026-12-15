@@ -48,12 +48,12 @@ PiForge 把这一整套搬进一个原生窗口：
 | **检查点与 bundle** | `npm run checkpoint` 把工作区（含未跟踪文件）钉到 `refs/piforge/checkpoints/*`，不碰你的 index；`npm run session:bundle` 产出一个 JSON 文件 —— 转录、补丁、环境、复现命令，出口脱敏且逐项 sha256；`npm run grants` 打印那次会话被允许做什么 |
 | **右侧工作区** | 文件树 / 查看器、内置浏览器（含域名权限）、终端、Git 面板（worktree、branch clone）、舰队、编排、插件、MCP 资源 |
 | **原生外壳** | 系统托盘常驻、关闭窗口先问（最小化到托盘 / 退出，可记住选择）、自动更新检查 |
-| **外观与语言** | 浅色 / 深色 / Glacier 三套主题，中文 / English 界面（可跟随系统）；界面上每一处可见文案 —— 对话、面板、设置、看门狗、徽章、Host 侧结论条 —— 都走同一份词典，切语言后不留中文（v0.12.4） |
+| **外观与语言** | 浅色 / 深色 / Glacier 三套主题，中文 / English 界面（可跟随系统）；每一处可见文案都走同一份词典，切语言后不留中文 |
 
 ### 上下文与成本
 
 - **缓存友好的 plan 模式**：工具声明只由工具预设决定，计划段落以尾部 `display:false` 消息注入 ——
-  在 plan 与执行模式之间来回切换，请求前缀字节不变，不会整段重发历史（v0.12.1）。
+  在 plan 与执行模式之间来回切换，请求前缀字节不变，不会整段重发历史。
 - **上下文可视化与压缩**：环形占用量提示 + 四段式摘要，压缩摘要固定中文、默认只接管正文。
 - **Token 账本**：只累计真实 `usage`，按会话隔离；流式阶段没有数字就不显示数字。
   用量按 < 1000 精确、≥ 1000 一位小数缩写（`2.9K` / `69.8K`）。
@@ -75,10 +75,15 @@ PiForge 把这一整套搬进一个原生窗口：
 - **子 Agent**：`spawn_agent` 拉出独立上下文的只读调研者；结果带「有无测试/构建证据」标记，
   未验证的结果不会被当成已验证。
 - **常驻舰队**：`herdr_*` 工具管理多个长期 Agent，各自会话、各自状态。
-- **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。worker **默认没有 shell**，要跑命令必须由 spawn 方显式传 `allowBash`（worktree 只是工作目录，不是沙箱）；`orchestrator_merge_back` / host 的 `orchestrator.merge` 通道把隔离成果合回主干（`--no-ff`、冲突自动回滚、只允许已结束的 worker）。
+- **编排**：并行 worker 在独立 Git worktree 里干活，报告与改动文件回到主会话。worker **默认没有 shell**，
+  要跑命令必须由 spawn 方显式传 `allowBash`（worktree 只是工作目录，不是沙箱）；
+  `orchestrator_merge_back` / host 的 `orchestrator.merge` 通道把隔离成果合回主干
+  （`--no-ff`、冲突自动回滚、只允许已结束的 worker）。
 - **协作面板**：同一个会话里切到「协作」，右侧任务流按 Director / Coder / UI / QA / Ops 展开谁在做什么，
-  Gate 用事实判定能否交付。机制、默认值与黑板协议见下面的 [协作](#协作) 一章。
-- **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。静默断掉的流（无待收尾 `agent_end` 且 90 秒无进展）会被 abort 并重发，不再堵死后续每条消息；被放弃那一轮的增量事件在 3 秒内丢弃，不会拼进新气泡。
+  Gate 用事实判定能否交付。详见下面的 [协作](#协作) 一章。
+- **可观测**：运行中工具徽章、工具调用统计、流健康提示（重连与握手阶段分开表达）。
+  静默断掉的流（无待收尾 `agent_end` 且 90 秒无进展）会被 abort 并重发，不再堵死后续每条消息；
+  被放弃那一轮的增量事件在 3 秒内丢弃，不会拼进新气泡。
 
 ### 扩展生态
 
@@ -103,13 +108,17 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ### 事实来源是一块板，不是聊天
 
-- **一个 `seq`，一个权威**：编号由宿主统一发放。子 Agent 与舰队 Agent 写本地板，宿主进程外的 Agent 走远端通道 —— 两个进程不会各数一套编号把游标弄坏。
-- **作用域折到发起方**：子 Agent 的写入落在派它的那个会话上，同时保留自己的作者身份。没有这一层，四个 worker 各有一块自己的板，谁也没看见谁。
-- **claim 是租约**：占住一段文件，`-` 释放，过期可被接手。授权（`cap:<agentId>:<skill|mcp>:<id>`）在派活时变成真正交出去的能力表 —— 面板与运行时读同一份记录，「已授予」和「能用」不会分叉。
+- **一个 `seq`，一个权威**：编号由宿主统一发放。子 Agent 与舰队 Agent 写本地板，宿主进程外的 Agent 走远端通道 ——
+  两个进程不会各数一套编号把游标弄坏。
+- **作用域折到发起方**：子 Agent 的写入落在派它的那个会话上，同时保留自己的作者身份。
+  没有这一层，四个 worker 各有一块自己的板，谁也没看见谁。
+- **claim 是租约**：占住一段文件，`-` 释放，过期可被接手。授权（`cap:<agentId>:<skill|mcp>:<id>`）
+  在派活时变成真正交出去的能力表 —— 面板与运行时读同一份记录，「已授予」和「能用」不会分叉。
 
 ### 小活用队列，不新开 Agent
 
-`serial-change`（改一行也算）进每席位的串行队列，不必每次付一次 Agent 冷启动。超预算的活被标记 `stalled` 并上报，队列**不会自己开下一单** —— 同一个 checkout 上两个 writer 把文件搅在一起，是回滚不掉的。
+`serial-change`（改一行也算）进每席位的串行队列，不必每次付一次 Agent 冷启动。超预算的活被标记 `stalled` 并上报，
+队列**不会自己开下一单** —— 同一个 checkout 上两个 writer 把文件搅在一起，是回滚不掉的。
 
 ### 闸门用事实判定，默认是「什么都别做」
 
@@ -125,7 +134,9 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ### Loop 无人值守，但要停就停得住
 
-`loop_run` 不碰你的分支 —— 它合到 `integration/<projectId>`。默认 `dryRun`（只调度、只出 trace，什么都不写），只为 `complete`、`awaiting-approval`、`stalled`、`budget-exhausted`、`integration-verify-failed` 停下。`replan --apply` 不动就是预览。
+`loop_run` 不碰你的分支 —— 它合到 `integration/<projectId>`。默认 `dryRun`（只调度、只出 trace，什么都不写），
+只为 `complete`、`awaiting-approval`、`stalled`、`budget-exhausted`、`integration-verify-failed` 停下。
+`replan --apply` 不动就是预览。
 
 ### 工作台只给结论
 
@@ -133,7 +144,8 @@ PiForge 把这一整套搬进一个原生窗口：
 - 左栏把同一 Agent 连续的调用收成一个**回合段**（180 秒窗：首条工具、条数、失败数、耗时），失败默认展开。
 - 计划进度接到输入框上沿（「第 3 步 / 共 7 步 · 正在做什么」），准入检查只列卡住的那几行，协作面所有颜色都来自 token。
 
-**怎么开始**：把会话切到「协作」→ 直接说目标（「把鉴权检查挪进 middleware」）→ 调度员把它派给某个席位，或者你自己在板上写 `assign`。你不写，什么都不会起。
+**怎么开始**：把会话切到「协作」→ 直接说目标（「把鉴权检查挪进 middleware」）→ 调度员把它派给某个席位，
+或者你自己在板上写 `assign`。你不写，什么都不会起。
 
 ---
 
@@ -272,6 +284,15 @@ npm run verify --ci     # 与 CI 完全一致（同一份步骤定义、同一�
 - [docs/releases/](./docs/releases) —— 各版本发布说明与安装提示，每版英文默认 + 中文另存（[索引](./docs/releases/README.md)）
 - [docs/measurements/](./docs/measurements) —— 前缀缓存、增量、启动与内存数据
 - [CONTRIBUTING.md](./CONTRIBUTING.md) / [AGENTS.md](./AGENTS.md) —— 参与开发与给 Agent 的工程约定
+
+## 致谢
+
+- **[Pi Coding Agent](https://github.com/earendil-works/pi)** —— 整个工作台的地基：AgentSession、工具与扩展体系都来自它。
+- **[T3 Code](https://github.com/pingdotgg/t3code) 的 UI** —— 界面上的许多做法直接学自它的设计：文件类型图标的配色分档、
+  设置页的结构原语与折叠分组、输入框上方的上下文 chip、对话右上角的仓库卡、转录里的文件引用 chip 与行内代码样式、
+  思考条目的图标。它把这些细节摊开在开源里，省了我们大量试错。图标与配色只是参照，实现全部由本仓库自己写。
+- **[Next.js](https://nextjs.org/)**、**[Electron](https://www.electronjs.org/)**、**[React](https://react.dev/)**
+  及 `package.json` 里的其余依赖。
 
 ## 许可证
 
