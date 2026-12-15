@@ -18,3 +18,20 @@ export const LOOP_PROMPT = [
   "",
   "不要问我该不该继续，不要停下来汇报进度，直到边界达成或我手动打断。",
 ].join("\n");
+
+/**
+ * 点 Loop 时把用户这次给的目标拼在规则前面。
+ *
+ * 没有目标的 loop 指令会让 agent 自己挑目标跑 loop_run（白烧 token 且必然跑偏），
+ * 所以目标是必填项：调用方拿不到目标就不该发。
+ */
+export function buildLoopPrompt(goal: string): string {
+  return [
+    "目标（用户本次给的，不得替换或扩大）：",
+    goal.trim(),
+    "",
+    "动手前先写三行：目标 / 验证命令 / 判据；写不出来就停下来问我，不要自己挑目标跑 loop_run。",
+    "",
+    LOOP_PROMPT,
+  ].join("\n");
+}

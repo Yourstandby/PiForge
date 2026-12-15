@@ -24,7 +24,7 @@ import { FilePanel } from "./FilePanel";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
-import { LOOP_PROMPT } from "@/lib/loop-prompt";
+import { buildLoopPrompt } from "@/lib/loop-prompt";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { SettingsCenter, type SettingsTab } from "./SettingsCenter";
@@ -870,6 +870,12 @@ ${fenced}`
   const handleLoopStart = useCallback(async () => {
     const key = activeKey;
     if (!key) return;
+    /* 没目标不开跑：LOOP_PROMPT 本身不带任务，发出去 agent 只能自己猜目标白烧 token。 */
+    const goal = (drafts[key] ?? "").trim();
+    if (!goal) {
+      setLoopError(t("loop.needGoal"));
+      return;
+    }
     const active = tabs.find((tab) => tab.key === key) ?? null;
     let sessionId = active?.session?.id ?? null;
     setLoopBusy(true);
@@ -897,16 +903,17 @@ ${fenced}`
       }
       await sendAgentCommand(sessionId, {
         type: "prompt",
-        message: LOOP_PROMPT,
+        message: buildLoopPrompt(goal),
         clientMessageId: "loop-" + Date.now(),
       });
+      setDraftForTab(key, "");
     } catch (error) {
       setLoopError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoopBusy(false);
       refreshLoopStatusRef.current();
     }
-  }, [tabs, activeKey, activeCwd]);
+  }, [tabs, activeKey, activeCwd, drafts, setDraftForTab, t]);
 
   /** 「停止 Loop」= 中断本会话当前这一轮（loop 就是这一轮里的 agent 自己在转）。 */
   const handleLoopStop = useCallback(async () => {
@@ -1642,8 +1649,17 @@ ${fenced}`
             onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
-            onStartLoop={() => void handleLoopStart()}
+            onStartLoop={() => {
+              /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
+              const live = activeKey ? tabActivity[activeKey]?.live : undefined;
+              if (live === "running" || live === "waiting") {
+                setLoopError(t("loop.runningHint"));
+                return;
+              }
+              void handleLoopStart();
+            }}
             onStopLoop={() => void handleLoopStop()}
+            onOpenLoopPending={() => handleCollaborationChange("collab")}
             loopRunning={loopRunning}
             loopBusy={loopBusy}
             loopError={loopError}
