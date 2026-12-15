@@ -12,6 +12,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { HostEventPayloads } from "../contract/events.ts";
+import type { AgentEvent } from "../contract/agent-events.generated.ts";
+import { createAgentEventMapper } from "./agent-event-mapper.ts";
 
 export type StreamEvent = HostEventPayloads["agent.event"]["event"];
 
@@ -19,6 +21,8 @@ interface BufferedEvent {
   seq: number;
   event: StreamEvent;
   size: number;
+  /** 入流时翻译一次的对外事件；重放直接复用，不重算（mapper 有状态）。 */
+  agui: AgentEvent[];
 }
 
 interface SessionStream {
@@ -33,7 +37,7 @@ interface SessionStream {
 }
 
 interface SubscriptionState {
-  deliver: (event: StreamEvent, seq: number) => void;
+  deliver: (event: StreamEvent, seq: number, agui: AgentEvent[]) => void;
   ready: boolean;
   replayEvents: BufferedEvent[];
   pending: BufferedEvent[];
@@ -74,11 +78,11 @@ function deliverTo(
   stream: SessionStream,
   state: SubscriptionState,
   id: string,
-  event: StreamEvent,
-  seq: number,
+  entry: BufferedEvent,
 ): void {
+  const { seq } = entry;
   try {
-    state.deliver(event, seq);
+    state.deliver(entry.event, seq, entry.agui);
     if (seq > stream.lastDeliveredSeq) {
       stream.lastDeliveredSeq = seq;
       stream.lastDeliveredAt = Date.now();
@@ -108,18 +112,19 @@ export function attachSessionStream(source: SessionStreamSource): void {
     unsubscribe: () => {},
   };
   streams.set(source.sessionId, stream);
+  const mapper = createAgentEventMapper(source.sessionId);
 
   stream.unsubscribe = source.onEvent((event) => {
     stream.seq += 1;
     const size = JSON.stringify(event).length;
-    const buffered: BufferedEvent = { seq: stream.seq, event, size };
+    const buffered: BufferedEvent = { seq: stream.seq, event, size, agui: mapper.map(event) };
     stream.buffer.push(buffered);
     stream.bufferBytes += size;
     trimBuffer(stream);
 
     for (const [id, state] of stream.listeners) {
       if (state.ready) {
-        deliverTo(stream, state, id, event, buffered.seq);
+        deliverTo(stream, state, id, buffered);
       } else {
         state.pending.push(buffered);
       }
@@ -168,7 +173,7 @@ export function getSessionStreamState(sessionId: string): SessionStreamState | n
 export function subscribeSessionStream(
   sessionId: string,
   fromSeq: number | undefined,
-  deliver: (event: StreamEvent, seq: number) => void,
+  deliver: (event: StreamEvent, seq: number, agui: AgentEvent[]) => void,
 ): SessionSubscription | null {
   const stream = streams.get(sessionId);
   if (!stream) return null;
@@ -195,7 +200,7 @@ export function subscribeSessionStream(
       const current = stream.listeners.get(id);
       if (!current) return;
       for (const entry of current.replayEvents) {
-        deliverTo(stream, current, id, entry.event, entry.seq);
+        deliverTo(stream, current, id, entry);
         if (!stream.listeners.has(id)) return;
       }
       current.replayEvents = [];
@@ -203,7 +208,7 @@ export function subscribeSessionStream(
       const pending = current.pending.sort((a, b) => a.seq - b.seq);
       current.pending = [];
       for (const entry of pending) {
-        deliverTo(stream, current, id, entry.event, entry.seq);
+        deliverTo(stream, current, id, entry);
         if (!stream.listeners.has(id)) return;
       }
     },

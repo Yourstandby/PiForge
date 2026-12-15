@@ -63,6 +63,7 @@ import {
   type SessionSubscription,
   type StreamEvent,
 } from "./session-events.ts";
+import type { AgentEvent } from "../contract/agent-events.generated.ts";
 import { deleteSession, renameSession } from "./session-admin.ts";
 import { cloneSessionToWorktree, GitWorktreeError } from "./workspace-clone.ts";
 import { getSessionOnlyTrustMap } from "./trust-store.ts";
@@ -579,6 +580,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     subscription: AgentSubscription,
     event: StreamEvent,
     seq: number,
+    agui: AgentEvent[],
   ): void {
     if (agentSubscriptions.get(subscription.id) !== subscription) return;
     const ok = writeFrame(subscription.connection, {
@@ -586,7 +588,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       subscriptionId: subscription.id,
       seq,
       topic: "agent.event",
-      payload: { sessionId: subscription.sessionId, event },
+      payload: { sessionId: subscription.sessionId, event, agui },
     });
     if (ok) return;
     // 投递失败（对端管道半死 / 背压超限）：先摘订阅，再抛错。
@@ -1906,8 +1908,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         const stream = subscribeSessionStream(
           sessionId,
           typeof fromSeq === "number" ? fromSeq : undefined,
-          (event, seq) => {
-            if (subscription) sendAgentEvent(subscription, event, seq);
+          (event, seq, agui) => {
+            if (subscription) sendAgentEvent(subscription, event, seq, agui);
           },
         );
         if (!stream) {
