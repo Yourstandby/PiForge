@@ -24,6 +24,8 @@ import { FilePanel } from "./FilePanel";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
+import { LOOP_PROMPT } from "@/lib/loop-prompt";
+import { sendAgentCommand } from "@/lib/agent-client";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { SettingsCenter, type SettingsTab } from "./SettingsCenter";
 import { ApplyCodeModal } from "./ApplyCodeModal";
@@ -821,6 +823,36 @@ ${fenced}`
    * `electronAPI.openWindow`); the browser dev build falls back to the
    * server-side Windows picker plus a new tab.
    */
+  /**
+   * 「Loop」按钮：往当前会话投一条固定指令（边界 + 判据见 lib/loop-prompt）。
+   * 新会话标签还没有 session，指令先落进输入框 —— 首条 prompt 的建会话流程
+   * 在 ChatSurface 手里，这里不复制一份。
+   */
+  const [loopBusy, setLoopBusy] = useState(false);
+  const [loopError, setLoopError] = useState<string | null>(null);
+  const handleLoopStart = useCallback(async () => {
+    const active = tabs.find((tab) => tab.key === activeKey) ?? null;
+    const sessionId = active?.session?.id ?? null;
+    if (!activeKey) return;
+    if (!sessionId) {
+      setDraftForTab(activeKey, LOOP_PROMPT);
+      return;
+    }
+    setLoopBusy(true);
+    setLoopError(null);
+    try {
+      await sendAgentCommand(sessionId, {
+        type: "prompt",
+        message: LOOP_PROMPT,
+        clientMessageId: "loop-" + Date.now(),
+      });
+    } catch (error) {
+      setLoopError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoopBusy(false);
+    }
+  }, [tabs, activeKey, setDraftForTab]);
+
   const handleAddProject = useCallback(async () => {
     setProjectError(null);
     const api = getElectronApi();
@@ -1538,6 +1570,9 @@ ${fenced}`
             onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
+            onLoop={() => void handleLoopStart()}
+            loopBusy={loopBusy}
+            loopError={loopError}
           />
 
           <div className="relative flex min-h-0 min-w-0 flex-1">

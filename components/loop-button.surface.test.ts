@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = join(import.meta.dirname, "..");
+const read = (p: string) => readFileSync(join(root, p), "utf8");
+
+test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () => {
+  const bar = read("components/SessionTabBar.tsx");
+  assert.ok(bar.indexOf("CollabModeToggle value={collaboration}") < bar.indexOf("<LoopButton"), "按钮必须在协作开关之后");
+  const wb = read("components/Workbench.tsx");
+  assert.match(wb, /type: "prompt",\s*\n\s*message: LOOP_PROMPT/);
+  // 新会话标签没有 session：指令落进输入框，而不是静默丢掉
+  assert.match(wb, /setDraftForTab\(activeKey, LOOP_PROMPT\)/);
+});
+
+test("Loop 的两条 i18n key 中英都有", () => {
+  const dict = read("lib/i18n/dictionaries.ts");
+  for (const key of ["loop.start", "loop.busy", "loop.startHint"]) {
+    assert.equal(dict.split(`"${key}":`).length - 1, 2, key);
+  }
+});

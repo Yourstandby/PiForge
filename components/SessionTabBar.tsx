@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightClose, PanelRightOp
 import { projectNameFromCwd } from "@/lib/project-name";
 import { projectTintStyle } from "@/lib/project-color";
 import { CollabModeToggle, type CollaborationMode } from "./CollabModeToggle";
+import { LoopButton } from "./LoopButton";
 import { TabStatusLight } from "./watchdog/StatusDot";
 import { dropSideFor, orderTabsByProject, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 
@@ -62,6 +63,10 @@ interface Props {
   /** 当前标签的「单 Agent / 协作」选择；省略时不渲染分段开关。 */
   collaboration?: CollaborationMode;
   onCollaborationChange?: (next: CollaborationMode) => void;
+  /** 点「Loop」启动自动 loop；省略时不渲染该按钮。 */
+  onLoop?: () => void;
+  loopBusy?: boolean;
+  loopError?: string | null;
 }
 
 const ICON_BUTTON_CLASS =
@@ -81,6 +86,9 @@ export function SessionTabBar({
   onCollapseRight,
   collaboration,
   onCollaborationChange,
+  onLoop,
+  loopBusy,
+  loopError,
 }: Props) {
   const { t } = useI18n();
   // onCollapseRight 只在真正的右侧面板开着时才有（协作面板不算），据此判断面板是否展开
@@ -342,6 +350,11 @@ export function SessionTabBar({
         <div className="mb-0.5 ml-1 self-center">
           <CollabModeToggle value={collaboration} onChange={onCollaborationChange} />
         </div>
+      )}
+
+      {/* Loop：紧跟协作开关右边；它是动作不是模式，所以不做成第三段。 */}
+      {onLoop && (
+        <LoopButton onClick={onLoop} busy={loopBusy} error={loopError} />
       )}
 
       {/* 右侧面板开着时隐藏：面板自己的图标栏里已有收起按钮，避免重复 */}
