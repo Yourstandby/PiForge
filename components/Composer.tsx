@@ -897,7 +897,7 @@ export function Composer({
         }}
       />
       {(images.length > 0 || pendingImages.length > 0) && (
-        <div className="px-1 pb-1.5">
+        <div className={`pb-1.5 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}>
           {images.length > 0 && (
             <AttachmentPreview
               attachedImages={images}
@@ -929,7 +929,7 @@ export function Composer({
         </div>
       )}
       {fileAttachments.length > 0 && (
-        <div className="mb-1 flex flex-wrap gap-1 px-1">
+        <div className={`mb-1 flex flex-wrap gap-1 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}>
           {fileAttachments.map((file) => (
             <span
               key={file.id}
@@ -960,7 +960,10 @@ export function Composer({
         </p>
       )}
       {queuedFollowUps.length > 0 && (
-        <div className="mb-1 flex flex-col gap-1 px-1" aria-label={t("composer.followUps")}>
+        <div
+          className={`mb-1 flex flex-col gap-1 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}
+          aria-label={t("composer.followUps")}
+        >
           {queuedFollowUps.map((item, index) => (
             <div
               key={item.id}
