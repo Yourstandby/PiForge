@@ -65,6 +65,25 @@ function readRowOrder(): RowId[] {
   return DEFAULT_ROW_ORDER;
 }
 
+/** 能力计数 / 其他仓库 / 本机编辑器按 cwd 缓存：再次打开卡片时同步出值，不等网络。 */
+type Aux = {
+  counts: { skills: number; mcp: number; plugins: number } | null;
+  otherRepos: string[];
+  editors: Array<{ id: string; label: string; command: string }>;
+};
+const auxKey = (cwd: string) => `pi:repo-widget:aux:${cwd}`;
+const EMPTY_AUX: Aux = { counts: null, otherRepos: [], editors: [] };
+function readAux(cwd: string | null): Aux {
+  if (!cwd || typeof window === "undefined") return EMPTY_AUX;
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(auxKey(cwd)) ?? "null") as Partial<Aux> | null;
+    if (!raw) return EMPTY_AUX;
+    return { counts: raw.counts ?? null, otherRepos: raw.otherRepos ?? [], editors: raw.editors ?? [] };
+  } catch {
+    return EMPTY_AUX;
+  }
+}
+
 const Chevron = ({ open }: { open: boolean }) => (
   <svg
     width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -133,17 +152,17 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
   const { t } = useI18n();
   // 首屏先用上次缓存的快照（分支名立即上屏），随后 /api/git/sync 后台刷新。
   const [sync, setSync] = useState<GitSyncSnapshot | null>(() => readCachedGitSync<GitSyncSnapshot>(cwd));
-  const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(null);
+  const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(() => readAux(cwd).counts);
   const [loadedSkills, setLoadedSkills] = useState<number | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
   const [prHint, setPrHint] = useState<string | null>(null);
-  const [otherRepos, setOtherRepos] = useState<string[]>([]);
+  const [otherRepos, setOtherRepos] = useState<string[]>(() => readAux(cwd).otherRepos);
   const [openBranch, setOpenBranch] = useState(false);
   const [openChanges, setOpenChanges] = useState(false);
   const [openRepos, setOpenRepos] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
   /** 本机装了的外部编辑器；空数组 = 不渲染这一行（浏览器 dev / 没装 VS Code）。 */
-  const [editors, setEditors] = useState<Array<{ id: string; label: string; command: string }>>([]);
+  const [editors, setEditors] = useState<Array<{ id: string; label: string; command: string }>>(() => readAux(cwd).editors);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; prUrl?: string; reason?: string } | null>(null);
@@ -349,9 +368,18 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
     return () => controller.abort();
   }, [cwd]);
 
-  if (!sync || (!sync.branch && !sync.origin)) return null;
-  const repoName = sync.origin?.replace(/^https:\/\/github\.com\//u, "") ?? null;
+  useEffect(() => {
+    if (!cwd || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(auxKey(cwd), JSON.stringify({ counts, otherRepos, editors }));
+    } catch {
+      /* 写不进去就算了 */
+    }
+  }, [cwd, counts, otherRepos, editors]);
 
+  const repoName = sync?.origin?.replace(/^https:\/\/github\.com\//u, "") ?? null;
+
+  // 收起态不等 /api/git/sync：没有缓存时也先出胶囊（分支显示 —），数据回来再替换。
   if (collapsed) {
     return (
       <button
@@ -363,10 +391,12 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
         <span className="text-[#6E7781]">
           <BranchGlyph />
         </span>
-        <span className="max-w-[8rem] truncate font-mono">{sync.branch ?? "—"}</span>
+        <span className="max-w-[8rem] truncate font-mono">{sync?.branch ?? "—"}</span>
       </button>
     );
   }
+
+  if (!sync || (!sync.branch && !sync.origin)) return null;
 
   return (
     <Panel className="absolute right-3 top-3 z-30 flex w-[16.5rem] flex-col">
