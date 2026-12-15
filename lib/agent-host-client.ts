@@ -90,7 +90,11 @@ interface TopicHub {
   pending: Promise<void> | null;
 }
 
-type AgentListener = (event: HostEventPayloads["agent.event"]["event"], seq: number) => void;
+type AgentListener = (
+  event: HostEventPayloads["agent.event"]["event"],
+  seq: number,
+  agui?: HostEventPayloads["agent.event"]["agui"],
+) => void;
 
 interface AgentHub {
   listeners: Set<AgentListener>;
@@ -628,9 +632,14 @@ class PipeAgentHostClient implements AgentHostClient {
           return;
         }
         if (hostSubscription?.kind === "agent") {
-          const payload = frame.payload as { sessionId?: unknown; event?: unknown } | null;
+          const payload = frame.payload as
+            | { sessionId?: unknown; event?: unknown; agui?: unknown }
+            | null;
           if (payload && typeof payload === "object" && isStreamEvent(payload.event)) {
-            this.dispatchAgent(hostSubscription.sessionId, payload.event, frame.seq);
+            const agui = Array.isArray(payload.agui)
+              ? (payload.agui as HostEventPayloads["agent.event"]["agui"])
+              : undefined;
+            this.dispatchAgent(hostSubscription.sessionId, payload.event, frame.seq, agui);
           }
           return;
         }
@@ -666,6 +675,7 @@ class PipeAgentHostClient implements AgentHostClient {
     sessionId: string,
     event: HostEventPayloads["agent.event"]["event"],
     seq: number,
+    agui?: HostEventPayloads["agent.event"]["agui"],
   ): void {
     const hub = this.agentHubs.get(sessionId);
     if (!hub) return;
@@ -678,7 +688,7 @@ class PipeAgentHostClient implements AgentHostClient {
     }
     for (const listener of listeners) {
       try {
-        listener(event, seq);
+        listener(event, seq, agui);
       } catch (error) {
         console.error("agent-host agent listener failed:", error);
       }

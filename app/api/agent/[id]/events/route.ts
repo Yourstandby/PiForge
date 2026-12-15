@@ -128,6 +128,10 @@ export async function GET(
       const sendData = (data: unknown) => send(`data: ${JSON.stringify(data)}\n\n`);
       const sendEvent = (seq: number, event: unknown) =>
         send(`id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`);
+      /** 对外承诺的那层事件走 SSE 命名事件，默认 message 留给原有的 pi 原始事件。 */
+      const sendAgui = (agui: readonly unknown[] | undefined) => {
+        if (agui && agui.length > 0) send(`event: agui\ndata: ${JSON.stringify(agui)}\n\n`);
+      };
 
       // 先挂 abort：浏览器在建立订阅的 await 期间取消 SSE 时也必须把 closed 置位，
       // 否则那条 agent.subscribe 会变成一个没人消费的孤儿订阅（事件照发、界面收
@@ -139,7 +143,10 @@ export async function GET(
       try {
         subscription = await client.subscribeAgent(
           id,
-          (event, seq) => sendEvent(seq, event),
+          (event, seq, agui) => {
+            sendEvent(seq, event);
+            sendAgui(agui);
+          },
           fromSeq !== undefined ? { fromSeq } : {},
         );
       } catch {
