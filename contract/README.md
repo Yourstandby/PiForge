@@ -12,6 +12,7 @@ TypeScript contract shared by the Next.js server (client) and the Agent Host
 - `client.ts` — `AgentHostClient` interface implemented by every transport.
 - `agent-events.schema.json` — 回合流事件的 JSON Schema（唯一来源）。
 - `agent-events.generated.ts` — 由上面那份 schema 生成的 TS 类型（勿手改）。
+  对外怎么接、帧长什么样见 `docs/agui-protocol.md`。
 
 ## Rules
 
