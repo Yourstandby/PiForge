@@ -23,9 +23,13 @@ test("loop 在跑时按钮变成停止，点它中断本会话这一轮", () => 
   assert.match(btn, /onClick=\{running \? onStop : onStart\}/);
 });
 
+test("启动指令要求先开迭代，否则指示灯不亮", () => {
+  assert.match(read("lib/loop-prompt.ts"), /iteration_start/);
+});
+
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
-  for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint"]) {
+  for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome"]) {
     assert.equal(dict.split(`"${key}":`).length - 1, 2, key);
   }
 });

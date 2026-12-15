@@ -70,6 +70,8 @@ interface Props {
   loopRunning?: boolean;
   loopBusy?: boolean;
   loopError?: string | null;
+  /** 上一条迭代的结局，作为按钮 tooltip。 */
+  loopOutcome?: string | null;
 }
 
 const ICON_BUTTON_CLASS =
@@ -94,6 +96,7 @@ export function SessionTabBar({
   loopRunning,
   loopBusy,
   loopError,
+  loopOutcome,
 }: Props) {
   const { t } = useI18n();
   // onCollapseRight 只在真正的右侧面板开着时才有（协作面板不算），据此判断面板是否展开
@@ -363,6 +366,7 @@ export function SessionTabBar({
           running={loopRunning}
           busy={loopBusy}
           error={loopError}
+          outcome={loopOutcome}
           onStart={onStartLoop}
           onStop={onStopLoop}
         />

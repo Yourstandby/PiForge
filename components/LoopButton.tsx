@@ -12,19 +12,22 @@ interface Props {
   running?: boolean;
   busy?: boolean;
   error?: string | null;
+  /** 上一条迭代的结局（complete / stalled / budget-exhausted …），只在跑完时显示。 */
+  outcome?: string | null;
   onStart: () => void;
   onStop: () => void;
 }
 
-export function LoopButton({ running, busy, error, onStart, onStop }: Props) {
+export function LoopButton({ running, busy, error, outcome, onStart, onStop }: Props) {
   const { t } = useI18n();
+  const title = error ?? (running ? t("loop.stopHint") : outcome ? t("loop.lastOutcome") + "：" + outcome : t("loop.startHint"));
   return (
     <button
       type="button"
       onClick={running ? onStop : onStart}
       disabled={busy}
       aria-pressed={!!running}
-      title={error ?? t(running ? "loop.stopHint" : "loop.startHint")}
+      title={title}
       className={`mb-0.5 ml-1 flex h-6 shrink-0 items-center gap-1 self-center rounded-[6px] px-2 text-[12px] leading-none transition-colors duration-150 disabled:opacity-50 ${
         error
           ? "text-[var(--danger,#e5484d)]"

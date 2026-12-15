@@ -6,6 +6,7 @@
  */
 export const LOOP_PROMPT = [
   "启动自动 loop（用 loop_run），并一直跑到下面的边界达成为止。",
+  "开跑前先调 iteration_start 把这一轮记进 .pi/iterations.json —— 标签栏的 Loop 指示灯只认这本账。",
   "",
   "边界：",
   "- 只改必要的文件；不装新依赖；不改评测/测试脚本；不 force push。",

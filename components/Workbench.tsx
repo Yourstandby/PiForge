@@ -833,6 +833,7 @@ ${fenced}`
   /* 迭代账本里 current.finishedAt 还是 null = 有 loop 正在跑（见 /api/loop/status）。
      15s 轮询与协作面板的迭代条同一口径，按钮不是高频读数。 */
   const [loopRunning, setLoopRunning] = useState(false);
+  const [loopOutcome, setLoopOutcome] = useState<string | null>(null);
   useEffect(() => {
     if (!activeCwd) return;
     let alive = true;
@@ -844,7 +845,10 @@ ${fenced}`
           iteration?: { current?: { finishedAt?: number | null; outcome?: string | null } | null };
         };
         const current = data.iteration?.current ?? null;
-        if (alive) setLoopRunning(!!current && current.finishedAt == null && !current.outcome);
+        if (alive) {
+          setLoopRunning(!!current && current.finishedAt == null && !current.outcome);
+          setLoopOutcome(current?.finishedAt != null ? (current.outcome ?? null) : null);
+        }
       } catch {
         // 读数失败不报警：下一轮轮询会自己恢复。
       }
@@ -1617,6 +1621,7 @@ ${fenced}`
             loopRunning={loopRunning}
             loopBusy={loopBusy}
             loopError={loopError}
+            loopOutcome={loopOutcome}
           />
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
