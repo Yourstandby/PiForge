@@ -833,9 +833,10 @@ ${fenced}`
   const loopEnabled = useLoopEnabled();
   const [loopBusy, setLoopBusy] = useState(false);
   const [loopError, setLoopError] = useState<string | null>(null);
-  /* 迭代账本里 current.finishedAt 还是 null = 有 loop 正在跑（见 /api/loop/status）。
-     15s 轮询与协作面板的迭代条同一口径，按钮不是高频读数。 */
-  const [loopRunning, setLoopRunning] = useState(false);
+  /* 跑没跑不读账本：搜索循环不调 iteration_finish，账本的 finishedAt 永远是 null，
+     灯会一直停在「停止」。改成跟着本会话自己的一轮走（tabActivity.live），
+     点过 Loop 的那个标签才认——普通一轮不该显示成 loop。 */
+  const [loopKeys, setLoopKeys] = useState<Record<string, boolean>>({});
   const [loopOutcome, setLoopOutcome] = useState<string | null>(null);
   const [loopPending, setLoopPending] = useState(0);
   /* 点完按钮立刻读一次，不用等 15s 那一拍：否则用户看到的永远是上一拍的状态。 */
@@ -853,7 +854,6 @@ ${fenced}`
         };
         const current = data.iteration?.current ?? null;
         if (alive) {
-          setLoopRunning(!!current && current.finishedAt == null && !current.outcome);
           setLoopOutcome(current?.finishedAt != null ? (current.outcome ?? null) : null);
           setLoopPending(data.pendingApprovals?.length ?? 0);
         }
@@ -910,6 +910,7 @@ ${fenced}`
         clientMessageId: "loop-" + Date.now(),
       });
       setDraftForTab(key, "");
+      setLoopKeys((prev) => ({ ...prev, [key]: true }));
     } catch (error) {
       setLoopError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -917,6 +918,13 @@ ${fenced}`
       refreshLoopStatusRef.current();
     }
   }, [tabs, activeKey, activeCwd, drafts, setDraftForTab, t]);
+
+  /* 报错不常驻：几秒后自己收，不然标签栏一直挂着上次失败的提示。 */
+  useEffect(() => {
+    if (!loopError) return;
+    const timer = setTimeout(() => setLoopError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [loopError]);
 
   /** 「停止 Loop」= 中断本会话当前这一轮（loop 就是这一轮里的 agent 自己在转）。 */
   const handleLoopStop = useCallback(async () => {
@@ -926,6 +934,7 @@ ${fenced}`
     setLoopError(null);
     try {
       if (sessionId) await sendAgentCommand(sessionId, { type: "abort" });
+      if (activeKey) setLoopKeys((prev) => ({ ...prev, [activeKey]: false }));
       /* 只 abort 会话不动账本：这一轮的 finishedAt 还是 null，按钮永远停在「停止 Loop」。 */
       if (activeCwd) {
         await fetch("/api/loop/abort", {
@@ -1675,7 +1684,11 @@ ${fenced}`
             onStopLoop={loopEnabled ? () => void handleLoopStop() : undefined}
             /* 开关关掉时 button 根本不会渲染（另两个 handler 是 undefined），这里保持字面回调。 */
             onOpenLoopPending={() => handleCollaborationChange("collab")}
-            loopRunning={loopRunning}
+            loopRunning={
+              !!activeKey &&
+              !!loopKeys[activeKey] &&
+              (tabActivity[activeKey]?.live === "running" || tabActivity[activeKey]?.live === "waiting")
+            }
             loopBusy={loopBusy}
             loopError={loopError}
             loopOutcome={loopOutcome}

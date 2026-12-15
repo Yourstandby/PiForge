@@ -32,7 +32,10 @@ test("有待批时点按钮 = 去批准入口（不是又开一轮 loop）", () 
 test("loop 在跑时按钮变成停止，点它中断本会话这一轮", () => {
   const wb = read("components/Workbench.tsx");
   assert.match(wb, /\{ type: "abort" \}/);
-  assert.match(wb, /setLoopRunning\(!!current && current\.finishedAt == null && !current\.outcome\)/);
+  // 跑没跑跟会话自己的一轮走（账本的 finishedAt 搜索循环不会写，会永远停在「停止」）
+  assert.match(wb, /!!loopKeys\[activeKey\]/);
+  assert.match(wb, /tabActivity\[activeKey\]\?\.live === "running"/);
+  assert.ok(!wb.includes("setLoopRunning("), "不能再靠 iteration.finishedAt 判运行态");
   const btn = read("components/LoopButton.tsx");
   assert.match(btn, /onClick=\{pending \? onOpenPending : running \? onStop : onStart\}/);
 });
