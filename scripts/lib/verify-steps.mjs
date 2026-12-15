@@ -28,6 +28,13 @@ export const STEPS = {
     script: "check:sdk-imports",
     groups: ["*"],
   },
+  // 生成物必须跟 schema 一致：改 contract/ 或 scripts/ 时必跑，CI 每档都跑。
+  "agent-events": {
+    title: "agent-events 生成物不过期",
+    kind: "npm-script",
+    script: "check:agent-events",
+    groups: ["contract", "scripts"],
+  },
   test: { title: "node --test (全量)", kind: "test", groups: ["*"] },
   "test-processes": { title: "node --test (进程类, 串行)", kind: "test-serial", groups: ["*"] },
   "test-changed": { title: "node --test (改动相关)", kind: "test-changed", groups: ["*"] },
@@ -82,7 +89,7 @@ export const STEPS = {
 /** 档位：id → 步骤顺序 + 一句话说明。 */
 export const PROFILES = {
   changed: {
-    steps: ["node-env", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "sdk-imports", "test-changed", "agent-host-if-dirty"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "sdk-imports", "agent-events", "test-changed", "agent-host-if-dirty"],
     desc: "默认：只跑改动相关（几秒到几十秒）",
   },
   fast: {
@@ -94,11 +101,11 @@ export const PROFILES = {
     desc: "提交前 / 合并前：全量测试 + agent-host 构建 + 冒烟",
   },
   precommit: {
-    steps: ["node-env", "scope", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "test-changed"],
+    steps: ["node-env", "scope", "agents-budget", "fabric-budget", "lint-changed", "typecheck", "agent-events", "test-changed"],
     desc: "并行会话提交前：越界检查 + 快速验证",
   },
   ci: {
-    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "test", "test-processes"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "sdk-imports", "agent-events", "test", "test-processes"],
     desc: "与 CI 一致的确定性档",
   },
   "ci-full": {
@@ -109,6 +116,7 @@ export const PROFILES = {
       "lint",
       "typecheck",
       "sdk-imports",
+      "agent-events",
       "test",
       "test-processes",
       "agent-host",
@@ -121,7 +129,7 @@ export const PROFILES = {
     desc: "CI token-guards：agent-host 打包 + token 护栏 + 真实会话（无 secret 自动跳过）",
   },
   prod: {
-    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "test", "test-processes", "agent-host", "build-static"],
+    steps: ["node-env", "agents-budget", "fabric-budget", "lint", "typecheck", "agent-events", "test", "test-processes", "agent-host", "build-static"],
     desc: "本地出包前：全量验证 + 静态构建自检",
   },
 };
