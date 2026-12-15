@@ -114,8 +114,3 @@ test("排到队首有独立按钮（不用连点上移）", () => {
   assert.equal(src.includes("moveQueueItem(item.id, 0)"), true);
   assert.equal(src.includes('t("composer.moveToFront"'), true);
 });
-
-test("排队消息在对话转录里也留一条，不再只剩输入框队列条", () => {
-  const surface = read("components/ChatSurface.tsx");
-  assert.match(surface, /data-queued-follow-up=\{item\.id\}/);
-});

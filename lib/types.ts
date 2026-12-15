@@ -52,7 +52,7 @@ export interface UserMessage {
   timestamp?: number;
   /** Client-only delivery metadata; never persisted to the session JSONL. */
   clientMessageId?: string;
-  deliveryState?: "pending" | "failed";
+  deliveryState?: "pending" | "failed" | "queued";
 }
 
 export interface AssistantMessage {

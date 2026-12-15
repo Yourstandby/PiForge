@@ -301,34 +301,65 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     followUpQueueRef.current = snapshot;
     setFollowUpQueue(snapshot);
     /**
-     * 快照里出现了「我这条发送」：它已经排进队列，转录里那条乐观气泡该让位了。
+     * 队列是「还没发出去」的唯一真相：队列里每一项都要在转录里有一条 queued 气泡。
+     * 以前这里把乐观气泡撤掉、只留输入框那条队列条，排队的消息就从对话里消失了。
      *
-     * 冷启动窗口宿主只回 `{queued:true}`、没有快照，气泡那次必须留着（撤掉就是
-     * 界面上一条消息都不剩），由这里按 clientMessageId 精确认领。
+     * 对账规则：
+     * - 已有同 id 气泡且还在 pending：转 queued 并撤待回显凭据（排队期间不该被 TTL 判未送达）；
+     * - 已有 queued 气泡：文案跟着队列项（原地编辑）走；
+     * - 已送达 / 已失败：不动（迟到的旧快照不能把上屏的「你」改坏）；
+     * - 转录里没有的队列项：补一条 queued 气泡（重载后也靠它回来）；
+     * - 队列项消失：气泡不在这里删 —— 派发由 follow_up_dispatched 转「投递中」，
+     *   显式删除由 handleRemoveFollowUp 删。
      */
-    const queuedIds = snapshot.items
-      .map((item) => item.clientMessageId ?? item.id)
-      .filter((id): id is string => Boolean(id));
-    if (queuedIds.length === 0) return;
-    /**
-     * 只认领「还挂着等投递」的那条乐观气泡（待回显凭据还在 = 还没被回显认领）。
-     * 回显过的消息也带同一个 clientMessageId（宿主打上的），按 id 无条件过滤的话，
-     * 一份迟到的旧快照（agent_end 触发的 fetchAgentState 读到的是派发前的队列）
-     * 会把刚上屏的「你」删掉 —— 排队的消息发出去就看不见，刷新才回来。
-     */
+    const entries = snapshot.items
+      .map((item) => ({ id: item.clientMessageId ?? item.id, message: item.message }))
+      .filter((entry): entry is { id: string; message: string } => Boolean(entry.id));
+    const byId = new Map(entries.map((entry) => [entry.id, entry] as const));
     const awaiting = new Set(pendingPromptsRef.current.map((item) => item.id));
-    const claimIds = queuedIds.filter((id) => awaiting.has(id));
-    if (claimIds.length === 0) return;
-    pendingPromptsRef.current = pendingPromptsRef.current.filter(
-      (item) => !claimIds.includes(item.id),
-    );
-    // 同步镜像，别用函数式 updater：同一帧里紧跟的 follow_up_dispatched 要看到撤回
-    // 后的 messagesRef，否则它会以为气泡还在而跳过补发，渲染后两边都没了。
-    messagesRef.current = messagesRef.current.filter((item) => {
-      if (item.role !== "user") return true;
-      const id = (item as UserMessage).clientMessageId;
-      return !id || !claimIds.includes(id);
+    const present = new Set<string>();
+    const claimed: string[] = [];
+    let changed = false;
+    const next = messagesRef.current.map((message) => {
+      if (message.role !== "user") return message;
+      const user = message as UserMessage;
+      const id = user.clientMessageId;
+      if (!id) return message;
+      present.add(id);
+      const queued = byId.get(id);
+      if (!queued) return message;
+      if (user.deliveryState === "pending" && awaiting.has(id)) {
+        claimed.push(id);
+        changed = true;
+        return { ...user, deliveryState: "queued" as const };
+      }
+      if (
+        user.deliveryState === "queued" &&
+        typeof user.content === "string" &&
+        user.content !== queued.message
+      ) {
+        changed = true;
+        return { ...user, content: queued.message };
+      }
+      return message;
     });
+    const additions: AgentMessage[] = entries
+      .filter((entry) => !present.has(entry.id))
+      .map((entry) => ({
+        role: "user" as const,
+        content: entry.message,
+        timestamp: Date.now(),
+        clientMessageId: entry.id,
+        deliveryState: "queued" as const,
+      }));
+    if (claimed.length > 0) {
+      pendingPromptsRef.current = pendingPromptsRef.current.filter(
+        (item) => !claimed.includes(item.id),
+      );
+    }
+    if (!changed && additions.length === 0) return;
+    // 同步镜像，别用函数式 updater：同一帧里紧跟的 follow_up_dispatched 要看到同步后的 messagesRef。
+    messagesRef.current = [...next, ...additions];
     setMessages(messagesRef.current);
   }, [setMessages]);
 
@@ -354,11 +385,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     (item: { id: string; message: string; clientMessageId?: string; createdAt?: number }) => {
       const id = item.clientMessageId ?? item.id;
       const current = messagesRef.current;
-      if (
-        current.some(
-          (message) => message.role === "user" && (message as UserMessage).clientMessageId === id
-        )
-      ) {
+      const existing = current.find(
+        (message) => message.role === "user" && (message as UserMessage).clientMessageId === id
+      );
+      if (existing) {
+        // 排队气泡转「投递中」；已送达 / 已失败不动。待回显凭据照旧登记（失败才有回滚依据）。
+        if ((existing as UserMessage).deliveryState === "queued") {
+          messagesRef.current = current.map((message) =>
+            message === existing
+              ? ({ ...(message as UserMessage), deliveryState: "pending" } as UserMessage)
+              : message
+          );
+          setMessages(messagesRef.current);
+        }
+        if (!pendingPromptsRef.current.some((entry) => entry.id === id)) {
+          pendingPromptsRef.current = addPendingUserEcho(pendingPromptsRef.current, {
+            id,
+            message: item.message,
+          });
+        }
         return;
       }
       const bubble = {
@@ -1169,6 +1214,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       followUpQueueRef.current = optimistic;
       setFollowUpQueue(optimistic);
+      const removedBubbleId =
+        previous.items.find((item) => item.id === id)?.clientMessageId ?? id;
+      messagesRef.current = messagesRef.current.filter(
+        (message) =>
+          message.role !== "user" ||
+          (message as UserMessage).deliveryState !== "queued" ||
+          (message as UserMessage).clientMessageId !== removedBubbleId
+      );
+      setMessages(messagesRef.current);
       const sid = sessionIdRef.current;
       if (!sid) return;
       setFollowUpQueueBusy(true);
@@ -1186,7 +1240,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setFollowUpQueueBusy(false);
       }
     },
-    [acceptFollowUpQueue, followUpQueueBusy, resyncFollowUpQueue, sessionIdRef],
+    [acceptFollowUpQueue, followUpQueueBusy, resyncFollowUpQueue, sessionIdRef, setMessages],
   );
 
   /**
@@ -1206,6 +1260,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       followUpQueueRef.current = optimistic;
       setFollowUpQueue(optimistic);
+      const bubbleId = target.clientMessageId ?? target.id;
+      messagesRef.current = messagesRef.current.map((message) =>
+        message.role === "user" &&
+        (message as UserMessage).deliveryState === "queued" &&
+        (message as UserMessage).clientMessageId === bubbleId
+          ? { ...(message as UserMessage), content: text }
+          : message
+      );
+      setMessages(messagesRef.current);
       const sid = sessionIdRef.current;
       if (!sid) return;
       setFollowUpQueueBusy(true);
@@ -1224,7 +1287,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setFollowUpQueueBusy(false);
       }
     },
-    [acceptFollowUpQueue, followUpQueueBusy, resyncFollowUpQueue, sessionIdRef],
+    [acceptFollowUpQueue, followUpQueueBusy, resyncFollowUpQueue, sessionIdRef, setMessages],
   );
 
   /**
