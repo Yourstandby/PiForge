@@ -10,6 +10,8 @@ TypeScript contract shared by the Next.js server (client) and the Agent Host
 - `events.ts` — event topics and payloads.
 - `guards.ts` — runtime frame validation used at the host boundary.
 - `client.ts` — `AgentHostClient` interface implemented by every transport.
+- `agent-events.schema.json` — 回合流事件的 JSON Schema（唯一来源）。
+- `agent-events.generated.ts` — 由上面那份 schema 生成的 TS 类型（勿手改）。
 
 ## Rules
 
@@ -20,7 +22,10 @@ TypeScript contract shared by the Next.js server (client) and the Agent Host
    (`rewriteRelativeImportExtensions`).
 3. Methods are named `<domain>.<verb>`. Parameters and results are objects;
    never add positional arguments.
-4. Every new method must be added to `AgentHostMethods` **and** to
+4. 会话回合流的事件形状改 `agent-events.schema.json`，然后跑
+   `npm run gen:agent-events`；生成物和 schema 由
+   `scripts/generate-agent-events.test.mjs` 卡住，别手改生成物。
+5. Every new method must be added to `AgentHostMethods` **and** to
    `IMPLEMENTED_HOST_METHODS` once the host actually handles it.
 5. The host validates every inbound frame with `guards.ts`; the client-side
    validation performed by Next.js route handlers is not trusted.
