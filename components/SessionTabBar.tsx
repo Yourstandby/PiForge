@@ -67,6 +67,8 @@ interface Props {
   onStartLoop?: () => void;
   /** loop 正在跑时按钮变成「停止 Loop」，点它中断本会话。 */
   onStopLoop?: () => void;
+  /** 有待批任务时点按钮：切到批准入口所在的面板。 */
+  onOpenLoopPending?: () => void;
   loopRunning?: boolean;
   loopBusy?: boolean;
   loopError?: string | null;
@@ -95,6 +97,7 @@ export function SessionTabBar({
   onCollaborationChange,
   onStartLoop,
   onStopLoop,
+  onOpenLoopPending,
   loopRunning,
   loopBusy,
   loopError,
@@ -364,7 +367,7 @@ export function SessionTabBar({
       )}
 
       {/* Loop：紧跟协作开关右边；它是动作不是模式，所以不做成第三段。 */}
-      {onStartLoop && onStopLoop && (
+      {onStartLoop && onStopLoop && onOpenLoopPending && (
         <LoopButton
           running={loopRunning}
           busy={loopBusy}
@@ -373,6 +376,7 @@ export function SessionTabBar({
           pending={loopPending}
           onStart={onStartLoop}
           onStop={onStopLoop}
+          onOpenPending={onOpenLoopPending}
         />
       )}
 

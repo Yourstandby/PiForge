@@ -9,11 +9,14 @@
  * 打回必须写理由：没有理由的打回等于让 worker 再猜一次，而它已经猜过一轮了。
  */
 import { useState } from "react";
+import { useLoopEnabled } from "@/hooks/useLoopEnabled";
 
 export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; taskId: string; sessionId?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* 实验开关关掉时整块收起：不留一个点了没反应的批复入口。 */
+  const loopEnabled = useLoopEnabled();
 
   const decide = async (decision: "approve" | "reject", feedback?: string) => {
     setBusy(true);
@@ -34,6 +37,7 @@ export function LoopApprovalActions({ cwd, taskId, sessionId }: { cwd: string; t
     }
   };
 
+  if (!loopEnabled) return null;
   if (done) {
     return (
       <p className="mt-1 text-[11px] leading-4 text-[#6B7280]">

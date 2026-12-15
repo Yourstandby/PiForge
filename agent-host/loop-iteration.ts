@@ -221,6 +221,22 @@ export function ensureOpenIteration(cwd: string, requirement: string): Iteration
   return record;
 }
 
+/**
+ * 手动「停止 Loop」用：只关掉还开着的那一轮，已经结束的不改写。
+ *
+ * 会话 abort 只会停 agent，不会碰账本 —— 之前账本一直 finishedAt=null，Loop
+ * 按钮就永远停在「停止 Loop」，点它也没任何变化。
+ */
+export function abortIteration(cwd: string): IterationRecord | null {
+  const ledger = readIterations(cwd);
+  if (!ledger.current || ledger.current.finishedAt !== null) return ledger.current;
+  return finishIteration(cwd, {
+    outcome: "aborted",
+    verified: ledger.current.verified,
+    total: ledger.current.total,
+  });
+}
+
 export function finishIteration(
   cwd: string,
   input: { outcome: string; verified: number; total: number; now?: number },

@@ -32,6 +32,7 @@ import { collectSessionHealth, type SessionHealth } from "../lib/collab/session-
 import { MERGE_AUTHORITIES, TASK_DELIVERY_MODES } from "../lib/collab/task-brief.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { readLoopStatus } from "./loop-status.ts";
+import { abortIteration } from "./loop-iteration.ts";
 import type { HostHealth } from "../contract/methods.ts";
 import type { McpConnectionConfig } from "../contract/domains/mcp.ts";
 import type { DecisionQuestion } from "../contract/domains/aux-models.ts";
@@ -2476,6 +2477,17 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           }
         }
         result(state, frame.id, { ok: true, text: decided.text, taskId, decision, wasPending: decided.wasPending });
+        return;
+      }
+      /** 关掉账本里开着的那一轮：手动「停止 Loop」时和会话 abort 一起调。 */
+      case "loop.abort": {
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        abortIteration(cwd);
+        result(state, frame.id, { ok: true });
         return;
       }
       /**

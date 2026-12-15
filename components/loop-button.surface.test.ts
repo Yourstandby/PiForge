@@ -41,10 +41,13 @@ test("启动指令要求先开迭代，否则指示灯不亮", () => {
   assert.match(read("lib/loop-prompt.ts"), /iteration_start/);
 });
 
-test("启动指令显式要求 tokenCap，别让默认 50 万先触发 budget-exhausted", () => {
+test("启动指令是搜索循环：读 .pi/search.json，按分数留或回滚", () => {
   const prompt = read("lib/loop-prompt.ts");
-  assert.match(prompt, /tokenCap/);
-  assert.match(prompt, /budget-exhausted/);
+  assert.match(prompt, /\.pi\/search\.json/);
+  assert.match(prompt, /results\.tsv/);
+  assert.match(prompt, /git reset --hard/);
+  assert.match(prompt, /frozen/);
+  assert.ok(!prompt.includes("loop_run"), "搜索循环不该再让 agent 去调 DAG 调度器");
 });
 
 test("没目标不发 loop 指令；这一轮还在跑也不再往队列里堆", () => {
@@ -55,12 +58,38 @@ test("没目标不发 loop 指令；这一轮还在跑也不再往队列里堆",
   assert.match(wb, /setLoopError\(t\("loop\.runningHint"\)\)/);
 });
 
+test("点停止同时关掉迭代账本，按钮才不会永远停在「停止 Loop」", () => {
+  const wb = read("components/Workbench.tsx");
+  assert.match(wb, /fetch\("\/api\/loop\/abort"[\s\S]{0,120}JSON\.stringify\(\{ cwd: activeCwd \}\)/);
+  assert.ok(read("app/api/loop/abort/route.ts").includes('.call("loop.abort"'));
+  assert.ok(read("contract/methods.ts").includes('"loop.abort"'));
+});
+
+test("被拦下的原因要看得见（不是只藏在 title 里）", () => {
+  assert.match(read("components/LoopButton.tsx"), /role="alert"/);
+});
+
 test("buildLoopPrompt 把目标放最前并要求先写目标/验证命令/判据", () => {
   const prompt = buildLoopPrompt("把 p95 降到 50ms 以内");
   assert.ok(prompt.startsWith("目标"));
   assert.ok(prompt.includes("把 p95 降到 50ms 以内"));
   assert.ok(prompt.includes("验证命令"));
   assert.ok(prompt.includes(LOOP_PROMPT));
+});
+
+test("实验开关默认关：关掉时按钮、面板读数与人审按钮一起收起", () => {
+  assert.match(read("lib/desktop-settings.ts"), /loopEnabled: false/);
+  assert.match(
+    read("agent-host/rpc-manager.ts"),
+    /desktopLoopInlineExtension\(\{ isEnabled: \(\) => desktop\.loopEnabled === true \}\)/,
+  );
+  assert.match(read("components/Workbench.tsx"), /onStartLoop=\{\s*loopEnabled/);
+  assert.match(read("components/collab/CollabSurface.tsx"), /\{loopEnabled && <LoopIterationBar/);
+  assert.match(read("components/collab/LoopApprovalActions.tsx"), /if \(!loopEnabled\) return null/);
+  const dict = read("lib/i18n/dictionaries.ts");
+  for (const key of ["settings.runtime.loop", "settings.runtime.loopHint"]) {
+    assert.equal(dict.split(`"${key}":`).length - 1, 2, key);
+  }
 });
 
 test("Loop 的 i18n key 中英都有", () => {

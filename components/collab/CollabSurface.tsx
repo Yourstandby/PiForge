@@ -15,6 +15,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import type { BoardAttachment, BoardKind } from "@contract/domains/board";
 import { useCollabWorkspace } from "@/hooks/useCollabWorkspace";
 import { LoopIterationBar } from "./LoopIterationBar";
+import { useLoopEnabled } from "@/hooks/useLoopEnabled";
 import { displayName } from "@/lib/collab/seats.ts";
 import { gateFixDraft } from "@/lib/collab/gate-fix";
 import {
@@ -239,6 +240,8 @@ function SurfaceLive({
   memoryKey?: string | null;
 }) {
   const { t } = useI18n();
+  /* 实验开关（设置里 loopEnabled，默认关）：关着时迭代条整块收起。 */
+  const loopEnabled = useLoopEnabled();
   /** 开发期探针：面板提交到首帧的真实耗时（生产构建里不跑）。 */
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
@@ -1305,7 +1308,7 @@ function SurfaceLive({
             {/* 席位名固定为 Director，会话身份跟在后面：多个对话并排时一眼认出是哪一个。 */}
             <span className="crumb">{displayName(parent, { scoped: true })}</span>
           </nav>
-          <LoopIterationBar cwd={cwd} />
+          {loopEnabled && <LoopIterationBar cwd={cwd} />}
           {/* 模式（工具集）开关收进「能力」面板底栏：它换的是工具集而不是视图，
               常驻在工具栏上时和标签栏那对「单 Agent / 协作」长得一模一样，读起来就是重复。
               唯一的例外是跟随失败 —— 没切成必须当场说出来：面板开着时由面板里的

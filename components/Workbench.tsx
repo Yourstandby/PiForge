@@ -25,6 +25,7 @@ import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
 import { buildLoopPrompt } from "@/lib/loop-prompt";
+import { useLoopEnabled } from "@/hooks/useLoopEnabled";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { SettingsCenter, type SettingsTab } from "./SettingsCenter";
@@ -828,6 +829,8 @@ ${fenced}`
    * 新会话标签还没有 session，指令先落进输入框 —— 首条 prompt 的建会话流程
    * 在 ChatSurface 手里，这里不复制一份。
    */
+  /* 实验开关：关着时按钮/轮询/停止一起收起（设置里 loopEnabled，默认关）。 */
+  const loopEnabled = useLoopEnabled();
   const [loopBusy, setLoopBusy] = useState(false);
   const [loopError, setLoopError] = useState<string | null>(null);
   /* 迭代账本里 current.finishedAt 还是 null = 有 loop 正在跑（见 /api/loop/status）。
@@ -838,7 +841,7 @@ ${fenced}`
   /* 点完按钮立刻读一次，不用等 15s 那一拍：否则用户看到的永远是上一拍的状态。 */
   const refreshLoopStatusRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    if (!activeCwd) return;
+    if (!activeCwd || !loopEnabled) return;
     let alive = true;
     const load = async () => {
       try {
@@ -866,7 +869,7 @@ ${fenced}`
       refreshLoopStatusRef.current = () => undefined;
       clearInterval(timer);
     };
-  }, [activeCwd]);
+  }, [activeCwd, loopEnabled]);
   const handleLoopStart = useCallback(async () => {
     const key = activeKey;
     if (!key) return;
@@ -919,18 +922,25 @@ ${fenced}`
   const handleLoopStop = useCallback(async () => {
     const active = tabs.find((tab) => tab.key === activeKey) ?? null;
     const sessionId = active?.session?.id ?? null;
-    if (!sessionId) return;
     setLoopBusy(true);
     setLoopError(null);
     try {
-      await sendAgentCommand(sessionId, { type: "abort" });
+      if (sessionId) await sendAgentCommand(sessionId, { type: "abort" });
+      /* 只 abort 会话不动账本：这一轮的 finishedAt 还是 null，按钮永远停在「停止 Loop」。 */
+      if (activeCwd) {
+        await fetch("/api/loop/abort", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd: activeCwd }),
+        });
+      }
     } catch (error) {
       setLoopError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoopBusy(false);
       refreshLoopStatusRef.current();
     }
-  }, [tabs, activeKey]);
+  }, [tabs, activeKey, activeCwd]);
 
   const handleAddProject = useCallback(async () => {
     setProjectError(null);
@@ -1649,16 +1659,21 @@ ${fenced}`
             onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
-            onStartLoop={() => {
-              /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
-              const live = activeKey ? tabActivity[activeKey]?.live : undefined;
-              if (live === "running" || live === "waiting") {
-                setLoopError(t("loop.runningHint"));
-                return;
-              }
-              void handleLoopStart();
-            }}
-            onStopLoop={() => void handleLoopStop()}
+            onStartLoop={
+              loopEnabled
+                ? () => {
+                    /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
+                    const live = activeKey ? tabActivity[activeKey]?.live : undefined;
+                    if (live === "running" || live === "waiting") {
+                      setLoopError(t("loop.runningHint"));
+                      return;
+                    }
+                    void handleLoopStart();
+                  }
+                : undefined
+            }
+            onStopLoop={loopEnabled ? () => void handleLoopStop() : undefined}
+            /* 开关关掉时 button 根本不会渲染（另两个 handler 是 undefined），这里保持字面回调。 */
             onOpenLoopPending={() => handleCollaborationChange("collab")}
             loopRunning={loopRunning}
             loopBusy={loopBusy}

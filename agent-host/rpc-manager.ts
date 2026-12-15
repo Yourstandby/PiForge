@@ -2244,7 +2244,8 @@ export async function startRpcSession(
           enabled: () => desktop.planProgressEnabled !== false,
         }),
         // 自动 loop：默认 dryRun（只跑调度不派活），要真跑得显式传 dryRun: false。
-        desktopLoopInlineExtension(),
+        // 实验功能：设置里 loopEnabled 打开才注册（工具 + 提示词一起消失）。
+        desktopLoopInlineExtension({ isEnabled: () => desktop.loopEnabled === true }),
         desktopLtmInlineExtension({ getCwd: () => cwd }),
         // 归属会话：进程终态唤醒要用它（PIFORGE_PROCESS_WAKE=1 才真叫醒，见 auto-resume.ts）。
         desktopProcessInlineExtension({ getCwd: () => cwd, getSessionId: () => sessionId }),
