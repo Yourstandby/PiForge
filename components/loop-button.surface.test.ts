@@ -149,6 +149,17 @@ test("ask 面板内联在输入框上方（T3 式），不遮罩不抢焦点", (
   assert.match(read("agent-host/desktop-ask-extension.ts"), /label \+ "\\n" \+ description/);
 });
 
+test("「自己输入」项换成统一铅笔图标并展开输入框（不吃 emoji）", () => {
+  const dialog = read("components/ExtensionUiDialog.tsx");
+  assert.match(dialog, /CUSTOM_LABEL/, "识别 自己输入/Other 这类选项");
+  assert.match(dialog, /<Pencil size=\{9\}/, "用 lucide 铅笔图标代替 emoji");
+  assert.match(dialog, /customOpen && \(/, "选中后原地展开输入框");
+  // 自定义答案不该被选项映射截断成第一行
+  assert.match(read("agent-host/desktop-ask-extension.ts"), /chosen \? chosen\.label : answer\.trim\(\)/);
+  const dict = read("lib/i18n/dictionaries.ts");
+  assert.equal(dict.split('"dialog.customAnswer":').length - 1, 2);
+});
+
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
   for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome", "loop.pendingHint", "loop.needGoal", "loop.runningHint"]) {

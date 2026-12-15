@@ -3,6 +3,7 @@
 import { useI18n } from "./I18nProvider";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import type { ExtensionUiRequestEvent } from "@/hooks/agent-session/agent-events-manager";
 
 export type ExtensionUiResponsePayload = {
@@ -29,8 +30,15 @@ type ParsedOption = {
   label: string;
   description: string;
   recommended: boolean;
+  custom: boolean;
   value: string;
 };
+
+/**
+ * 「自己输入」项：模型常写成 "✏️ 自己输入…" / "Other"。识别出来换成统一图标，
+ * 并展开输入框（选中后收键盘输入），不让一枚 emoji 决定观感。
+ */
+const CUSTOM_LABEL = /^(?:[\u270F\u270E\uD83D\uDCDD]\uFE0F?\s*)?(自己输入|自定义输入|自定义|其他|other|type something)[\s.…。]*$/i;
 
 /**
  * 桥接（ctx.ui.select）只能传字符串数组：选项写成「标签\n说明」，第二行起是说明文字。
@@ -39,7 +47,14 @@ type ParsedOption = {
 function parseOption(raw: string): ParsedOption {
   const [first, ...rest] = raw.split("\n");
   const { label, recommended } = splitRecommended(first.trim());
-  return { label, description: rest.join("\n").trim(), recommended, value: raw };
+  const custom = CUSTOM_LABEL.test(label);
+  return {
+    label: custom ? label.replace(/^[\u270F\u270E\uD83D\uDCDD]\uFE0F?\s*/u, "").trim() : label,
+    description: rest.join("\n").trim(),
+    recommended,
+    custom,
+    value: raw,
+  };
 }
 
 /** 焦点在可编辑元素里时，裸数字/方向键属于输入，不能当快捷键用。 */
@@ -66,8 +81,11 @@ function SelectOptions({
   options: string[];
   onPick: (value: string) => void;
 }) {
+  const { t } = useI18n();
   const items = useMemo(() => options.map(parseOption), [options]);
   const [active, setActive] = useState(0);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customText, setCustomText] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -110,23 +128,35 @@ function SelectOptions({
             data-recommended={item.recommended ? "true" : undefined}
             onMouseEnter={() => setActive(index)}
             onFocus={() => setActive(index)}
-            onClick={() => onPick(item.value)}
+            onClick={() => (item.custom ? setCustomOpen(true) : onPick(item.value))}
+            aria-expanded={item.custom ? customOpen : undefined}
             className={`group flex w-full items-start gap-2.5 rounded-xl px-2 py-1.5 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/40 ${
               item.recommended ? "bg-accent/[0.05]" : focused ? "bg-bg-subtle/70" : "hover:bg-bg-subtle/50"
             }`}
           >
-            <span
-              aria-hidden="true"
-              className={`mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                focused ? "border-accent" : "border-border"
-              }`}
-            >
+            {item.custom ? (
               <span
-                className={`h-1.5 w-1.5 rounded-full bg-accent transition-opacity ${
-                  focused ? "opacity-100" : "opacity-0"
+                aria-hidden="true"
+                className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                  customOpen ? "border-accent bg-accent/[0.08] text-accent-strong" : "border-border text-ink-faint"
                 }`}
-              />
-            </span>
+              >
+                <Pencil size={9} strokeWidth={2.2} />
+              </span>
+            ) : (
+              <span
+                aria-hidden="true"
+                className={`mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                  focused ? "border-accent" : "border-border"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full bg-accent transition-opacity ${
+                    focused ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              </span>
+            )}
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-medium leading-[1.45] text-ink">{item.label}</span>
               {item.description && (
@@ -144,6 +174,32 @@ function SelectOptions({
           </button>
         );
       })}
+      {customOpen && (
+        <div className="mt-1 flex items-center gap-1.5 rounded-xl border border-border bg-white p-1.5">
+          <input
+            autoFocus
+            value={customText}
+            onChange={(event) => setCustomText(event.target.value)}
+            placeholder={t("dialog.customAnswer")}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              const value = customText.trim();
+              if (!value) return;
+              event.preventDefault();
+              onPick(value);
+            }}
+            className="h-8 min-w-0 flex-1 rounded-lg bg-transparent px-2 text-[13px] text-ink outline-none placeholder:text-ink-faint"
+          />
+          <button
+            type="button"
+            disabled={!customText.trim()}
+            onClick={() => onPick(customText.trim())}
+            className={`inline-flex h-7 shrink-0 items-center rounded-lg bg-accent px-2.5 text-[12px] font-semibold leading-none text-[var(--accent-contrast,#fff)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40`}
+          >
+            {t("dialog.ok")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -102,7 +102,8 @@ export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionF
         }
         // 界面回传的是带说明/推荐后缀的那一行：换回干净 label，模型拿到的是可引用的小标签。
         const chosen = options.find((item) => answer === item.text || answer === item.text + RECOMMENDED_SUFFIX);
-        const label = chosen ? chosen.label : answer.split("\n")[0].replace(RECOMMENDED_SUFFIX, "").trim();
+        // 没匹配到选项 = 用户在「自己输入」里写了别的：原样回给模型。
+        const label = chosen ? chosen.label : answer.trim();
         return {
           content: textOf("用户选择：" + label),
           details: { kind: "ask-user", ok: true, answer: label },
