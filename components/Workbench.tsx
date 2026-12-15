@@ -861,16 +861,28 @@ ${fenced}`
     };
   }, [activeCwd]);
   const handleLoopStart = useCallback(async () => {
-    const active = tabs.find((tab) => tab.key === activeKey) ?? null;
-    const sessionId = active?.session?.id ?? null;
-    if (!activeKey) return;
-    if (!sessionId) {
-      setDraftForTab(activeKey, LOOP_PROMPT);
-      return;
-    }
+    const key = activeKey;
+    if (!key) return;
+    const active = tabs.find((tab) => tab.key === key) ?? null;
+    let sessionId = active?.session?.id ?? null;
     setLoopBusy(true);
     setLoopError(null);
     try {
+      if (!sessionId) {
+        /* 新会话标签还没有 id：先要一个空会话（和协作面板同一条占位通道），
+           否则首条 prompt 得靠 ChatSurface 那份建会话逻辑，这里复制不了。 */
+        const cached = reservedTabsRef.current.get(key);
+        if (cached) {
+          sessionId = cached.sessionId;
+        } else {
+          const target = active?.newSessionCwd ?? activeCwd;
+          if (!target) throw new Error("没有工作区：先选一个项目文件夹");
+          const reserved = await reserveSession(target);
+          reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
+          adoptReservedRef.current(key, reservedSessionInfo(reserved));
+          sessionId = reserved.sessionId;
+        }
+      }
       await sendAgentCommand(sessionId, {
         type: "prompt",
         message: LOOP_PROMPT,
@@ -881,7 +893,7 @@ ${fenced}`
     } finally {
       setLoopBusy(false);
     }
-  }, [tabs, activeKey, setDraftForTab]);
+  }, [tabs, activeKey, activeCwd]);
 
   /** 「停止 Loop」= 中断本会话当前这一轮（loop 就是这一轮里的 agent 自己在转）。 */
   const handleLoopStop = useCallback(async () => {

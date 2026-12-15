@@ -11,8 +11,9 @@ test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () =>
   assert.ok(bar.indexOf("CollabModeToggle value={collaboration}") < bar.indexOf("<LoopButton"), "按钮必须在协作开关之后");
   const wb = read("components/Workbench.tsx");
   assert.match(wb, /type: "prompt",\s*\n\s*message: LOOP_PROMPT/);
-  // 新会话标签没有 session：指令落进输入框，而不是静默丢掉
-  assert.match(wb, /setDraftForTab\(activeKey, LOOP_PROMPT\)/);
+  // 新会话标签没有 session：先占一个空会话（协作面板那条通道），再投指令
+  assert.match(wb, /const reserved = await reserveSession\(target\)/);
+  assert.ok(!wb.includes("setDraftForTab(activeKey, LOOP_PROMPT)"), "不能再退化成只填输入框");
 });
 
 test("loop 在跑时按钮变成停止，点它中断本会话这一轮", () => {
