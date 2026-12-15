@@ -6,6 +6,7 @@ import { GitHubIcon } from "./GitHubIcon";
 import { useI18n } from "./I18nProvider";
 import { Panel, PanelDetail, PanelHeader, PanelRow } from "./Panel";
 import { getElectronApi } from "@/lib/electron-api";
+import { readCachedGitSync, writeCachedGitSync } from "@/lib/repo-sync-cache";
 import type { GitSyncSnapshot } from "@/lib/git-sync";
 import { projectNameFromCwd } from "@/lib/project-name";
 import { pullStateColor, type PullRow } from "@/lib/github/pulls";
@@ -130,7 +131,8 @@ const PluginGlyph = () => (
 
 export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?: string | null }) {
   const { t } = useI18n();
-  const [sync, setSync] = useState<GitSyncSnapshot | null>(null);
+  // 首屏先用上次缓存的快照（分支名立即上屏），随后 /api/git/sync 后台刷新。
+  const [sync, setSync] = useState<GitSyncSnapshot | null>(() => readCachedGitSync<GitSyncSnapshot>(cwd));
   const [counts, setCounts] = useState<{ skills: number; mcp: number; plugins: number } | null>(null);
   const [loadedSkills, setLoadedSkills] = useState<number | null>(null);
   const [branchPr, setBranchPr] = useState<PullRow | null>(null);
@@ -168,7 +170,9 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
     if (!cwd) return;
     try {
       const response = await fetch(`/api/git/sync?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
-      setSync((await response.json()) as GitSyncSnapshot);
+      const snapshot = (await response.json()) as GitSyncSnapshot;
+      writeCachedGitSync(cwd, snapshot);
+      setSync(snapshot);
     } catch {
       setSync(null);
     }
