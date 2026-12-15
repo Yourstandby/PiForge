@@ -12,9 +12,9 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.10.0-111)](https://github.com/earendil-works/pi)
 
-v0.14.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.15.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -90,7 +90,7 @@ PiForge 把这一整套搬进一个原生窗口：
 - **MCP**：全局 `~/.pi/agent/mcp.json` 与项目 `<cwd>/.pi/mcp.json` 两级配置，可视化增删与资源浏览。
 - **Skills / Extensions / Plugins**：统一 UI 管理启用、诊断与安装。
 - **模型与供应商**：多模型随时切换、辅助模型（小模型干杂活）、自动路由、自定义 OpenAI 兼容 provider。
-- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.8.0，界面内可查询与切换版本。
+- **Pi 核心可换**：三个 `@earendil-works/pi-*` 包精确锁定 1.10.0，界面内可查询与切换版本。
 
 ---
 
@@ -149,20 +149,17 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ---
 
-## 最新版本 v0.14.0
+## 最新版本 v0.15.0
 
-主题：**一个会话可以是一支队伍 —— 席位、一块黑板，以及用事实判定的闸门。** 全部可选：不进协作模式的会话，行为与上一版完全一致。
+主题：**Pi 核心 1.10.0、冷启动更快、撤回更安全。**
 
-- **席位**：Director / Coder / UI / QA / Ops，每席一张可配置工卡、自己的会话与状态徽章；`serial-change` 进每席位串行队列消化，卡住的活标记 `stalled` 而不是被顶掉。
-- **黑板是唯一事实来源**：append-only 的 `note / claim / question / answer / artifact / task / grant`，`seq` 只有宿主一个权威，子 Agent 的写入折到发起会话，claim 是租约，授权就是派活时真正交出去的能力表。
-- **派活确定且幂等**：`assign` 变成真 Agent，判定在宿主侧（面板关掉也照跑），按 `(seq, 席位)` 幂等。
-- **五类闸门**：准入、产物、命令、派活（默认关，`solo:<理由>` 放行）与人审（落盘持久化，不是内存里的暂停键）。
-- **无人值守 loop**：默认 `dryRun`，合到 `integration/<id>`，只为五个理由停下。
-- **只给结论**：每轮折到首段（失败与流式中的轮次不折），左栏回合段，计划进度接在输入框上沿。
-- **发送通路合并成一条**、「未送达」取代永远转圈、冷启动回执改叫 `dispatched`、设置统一一套外壳、裸色值收进 token。
+- **Pi 核心 1.10.0**：三个 `@earendil-works/pi-*` 包一起从 1.8.0 升到 1.10.0；上游唯一的破坏性变更（codemode `reachesTools`）不影响 PiForge。
+- **冷路径更快**：会话列表首屏走磁盘缓存、跨重启命中（1021ms → 7ms）；用量面板先画本地缓存；会话分页窗口起点拉回本轮用户消息。
+- **撤回更安全**：checkpoint 撤回按写盘归属只反打本会话这一轮的 hunk，保留其他未提交改动。
+- **GitHub 与仓库卡**：「在 GitHub 打开」与 PR 行改在内置浏览器右栏；无 token 直连失败自动退到公共镜像；修分支 PR 的 `head` 编码。
+- **界面与技能**：文件引用 chip 与行内代码按 t3 风格；轮次开始/结束重拉技能；`~/.pi/agent/npm` 下的 npm 包技能不再误判为项目级。
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.14.0.md](./docs/releases/v0.14.0.md)
-
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.0.md](./docs/releases/v0.15.0.md)
 ---
 
 ## 安装

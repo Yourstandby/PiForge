@@ -4,6 +4,27 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## v0.15.0 — Pi core 1.10.0, faster cold paths, safer undo
+
+Theme: **upgrade the bundled Pi core, keep cold paths fast, and make undo touch only your own writes.**
+
+### What changed
+
+- **Pi core 1.8.0 → 1.10.0**: `@earendil-works/pi-ai`, `pi-coding-agent` and `pi-mcp` move together. The only upstream breaking change (codemode `reachesTools` no longer returns tools) does not affect PiForge.
+- **Session list first paint cached on disk**: survives restarts, cold read 1021 ms → 7 ms; unrelated session lines are pre-filtered before parsing.
+- **Usage panel paints local cache first**: opens with content and warms up in the background instead of blocking on a disk scan.
+- **Checkpoint undo with write ownership**: reverses only this session's hunk for the turn, preserving uncommitted edits from other tools/sessions.
+- **Session paging keeps the current turn's user message**: the light window starts at that user message.
+- **Composer refreshes skills at turn start/end**: skills loaded mid-turn get a chip without duplicate toasts.
+- **Skills installed via npm under `~/.pi/agent/npm`** are recognized as package/node_modules first and no longer misclassified as project-level.
+- **Repo card and GitHub links**: "Open on GitHub" and the PR row open in the embedded browser's right pane; no-token direct API failures fall back to the public mirror (with a token the mirror must be explicit); branch PR `head` encoding no longer mangles `:` / `/`.
+- **Transcript styling**: file-reference chips and inline code follow the t3 style (tinted background + accent).
+- **Third-party licenses regenerated** for the 1.10.0 dependency tree.
+
+### Did any default change
+
+No. The Pi core version default moves to 1.10.0 as the newly bundled version; all behaviour switches keep their previous defaults.
+
 ## v0.14.0 — Collaboration: seats, a blackboard, and gates
 
 Theme: **a session can be a crew, and the crew stays aligned through a board rather than through conversation.** Every default is "do nothing unless asked": collab mode must be switched on, the loop stays in `dryRun`, the delegate gate stays off.

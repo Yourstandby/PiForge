@@ -12,9 +12,9 @@
 [![Release](https://img.shields.io/github/v/release/Yourstandby/PiForge?sort=semver)](https://github.com/Yourstandby/PiForge/releases)
 [![CI](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml/badge.svg)](https://github.com/Yourstandby/PiForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.8.0-111)](https://github.com/earendil-works/pi)
+[![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.10.0-111)](https://github.com/earendil-works/pi)
 
-v0.14.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.15.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -79,7 +79,7 @@ The main agent writes code; sub-agents research read-only and audit, each with i
 - **MCP**: global `~/.pi/agent/mcp.json` plus project `<cwd>/.pi/mcp.json`, with visual add/remove and resource browsing.
 - **Skills / Extensions / Plugins**: one UI for enabling, diagnosing and installing.
 - **Models and providers**: switch models any time, helper models for small chores, automatic routing, custom OpenAI-compatible providers.
-- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to 1.8.0; versions can be queried and switched in the UI.
+- **Swappable Pi core**: the three `@earendil-works/pi-*` packages are pinned to 1.10.0; versions can be queried and switched in the UI.
 
 ---
 
@@ -131,20 +131,17 @@ The human gate is a **recoverable state**, not a pause button: after a restart, 
 
 ---
 
-## Latest release v0.14.0
+## Latest release v0.15.0
 
-Theme: **a session can be a team — seats, a blackboard, and gates that decide from facts.** All optional: sessions that do not enter collaboration mode behave exactly as before.
+Theme: **Pi core 1.10.0, faster cold paths, and safer undo.**
 
-- **Seats**: Director / Coder / UI / QA / Ops, each with a configurable card, its own session and status badge; `serial-change` is drained through each seat's serial queue, and stuck work is marked `stalled` instead of being overwritten.
-- **The board is the single source of truth**: append-only `note / claim / question / answer / artifact / task / grant`, one `seq` authority (the host), sub-agent writes folded to the originating session, claims as leases, authorization as the capability table actually handed over at dispatch.
-- **Dispatch is deterministic and idempotent**: `assign` becomes a real agent, decided host-side (it runs with the panel closed), idempotent per `(seq, seat)`.
-- **Five gates**: admission, artifact, command, dispatch (off by default, `solo:<reason>` passes) and human approval (persisted, not an in-memory pause).
-- **Unattended loop**: `dryRun` by default, merges into `integration/<id>`, stops for five reasons only.
-- **Conclusions only**: turns fold to the first paragraph (failures and streaming turns do not), left-column turn segments, plan progress on the input box.
-- **One send path**, "not delivered" instead of spinning forever, cold-start receipt renamed to `dispatched`, one shell for all settings, raw colours moved into tokens.
+- **Pi core 1.10.0**: the three `@earendil-works/pi-*` packages move together from 1.8.0 to 1.10.0; the one upstream breaking change (codemode `reachesTools`) does not touch PiForge.
+- **Faster cold paths**: session list first paint cached on disk across restarts (1021 ms → 7 ms); the usage panel paints local cache first; session paging keeps the current turn's user message.
+- **Safer undo**: checkpoint undo records write ownership and reverses only this session's hunk for the turn, preserving other uncommitted edits.
+- **GitHub and repo cards**: "Open on GitHub" and the PR row open in the embedded browser's right pane; no-token API failures fall back to the public mirror; branch PR `head` encoding fixed.
+- **UI and skills**: transcript file-reference chips and inline code follow the t3 style; skills refresh at turn start/end; npm-installed skills under `~/.pi/agent/npm` are no longer misclassified as project-level.
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.14.0.md](./docs/releases/v0.14.0.md)
-
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.0.md](./docs/releases/v0.15.0.md)
 ---
 
 ## Install
