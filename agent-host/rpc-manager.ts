@@ -148,6 +148,7 @@ import { attachSessionStream, publishAgentSignal } from "./session-events.ts";
 import { mirrorTurnAnswer } from "./board-mirror.ts";
 import { mirrorUserPrompt } from "./board-task.ts";
 import {
+  endWatchSession,
   observeAgentEvent,
   registerWatchSession,
   forgetWatchSession,
@@ -984,6 +985,7 @@ export class AgentSessionWrapper {
     }
     // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
     this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。");
+    endWatchSession(this.sessionId);
     this.openLateEventWindow();
     if (await this.waitForStreamingStop(AgentSessionWrapper.stuckAbortWaitMs)) {
       console.warn("[agent-host] stuck stream recovered", this.sessionId);
@@ -1441,7 +1443,10 @@ export class AgentSessionWrapper {
         const { controlWorker } = await import("../lib/collab/control-plane.ts");
         return controlWorker(action, {
           post: async (payload) => {
-            if (payload.type === "abort") await this.inner.abort();
+            if (payload.type === "abort") {
+              await this.inner.abort();
+              endWatchSession(this.sessionId);
+            }
           },
         });
       }
@@ -1452,6 +1457,7 @@ export class AgentSessionWrapper {
           await this.inner.abort();
           // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
           this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。");
+          endWatchSession(this.sessionId);
           this.openLateEventWindow();
           return null;
         } catch (error) {

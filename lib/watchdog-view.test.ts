@@ -67,15 +67,19 @@ function notice(overrides: Partial<StatusNotice> = {}): StatusNotice {
   };
 }
 
-test("pickSessionTask prefers the active task, then the newest", () => {
-  const active = task({ taskId: "s~1", sessionId: "s", startedAt: 1 });
+test("pickSessionTask takes the newest started task (stale active must not hide a finished turn)", () => {
+  const staleActive = task({ taskId: "s~1", sessionId: "s", startedAt: 1 });
   const finished = task({ taskId: "s~2", sessionId: "s", status: "completed", startedAt: 99 });
   const other = task({ taskId: "x~1", sessionId: "x", startedAt: 100 });
-  assert.equal(pickSessionTask([finished, active, other], "s")?.taskId, "s~1");
+  assert.equal(pickSessionTask([finished, staleActive, other], "s")?.taskId, "s~2");
   assert.equal(pickSessionTask([finished, other], "s")?.taskId, "s~2");
   assert.equal(pickSessionTask([other], "s"), null);
   assert.equal(pickSessionTask(undefined, "s"), null);
-  assert.equal(pickSessionTask([active], null), null);
+  assert.equal(pickSessionTask([staleActive], null), null);
+  // 同一时间戳才让活跃的优先
+  const sameTimeDone = task({ taskId: "s~3", sessionId: "s", status: "completed", startedAt: 5 });
+  const sameTimeActive = task({ taskId: "s~4", sessionId: "s", status: "running", startedAt: 5 });
+  assert.equal(pickSessionTask([sameTimeDone, sameTimeActive], "s")?.taskId, "s~4");
 });
 
 test("describeStall only fires past the threshold and escalates when marked stalled", () => {

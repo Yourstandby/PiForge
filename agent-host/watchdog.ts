@@ -289,6 +289,12 @@ export function forgetWatchSession(sessionId: string): void {
   sessionCwd.delete(sessionId);
 }
 
+/** 本轮被放弃（用户点结束 / 宿主强杀僵尸流）：立刻收尾，别让红灯挂到下次 agent_start。 */
+export function endWatchSession(sessionId: string): void {
+  if (!config.enabled || !sessionId) return;
+  tracker.endTask(sessionId, "completed");
+}
+
 /**
  * 观测一条 pi 事件。**唯一的写入口**，同步、O(1)、无 IO：
  * 调用方（rpc-manager）在转发事件前顺手调一下即可，不会影响事件流本身。

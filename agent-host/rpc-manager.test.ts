@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AgentSessionWrapper, getRpcSessionRegistry, startRpcSession } from "./rpc-manager.ts";
 import { PLAN_TOOLS } from "../lib/approval-policy.ts";
+import { getWatchdogSnapshot, resetWatchdogForTest } from "./watchdog.ts";
 
 type SubscribeFn = (cb: (event: unknown) => void) => () => void;
 
@@ -1193,6 +1194,35 @@ test("上一轮的 agent_end 还没收尾时，立即发送把消息提到队首
   );
 
   await w.destroy();
+});
+
+test("abort 后看门狗任务立刻收尾（不给会话留红灯）", async () => {
+  resetWatchdogForTest({ enabled: true });
+  try {
+    let emitInner: ((event: unknown) => void) | null = null;
+    const inner = makeStubInner({
+      isStreaming: true,
+      sessionManager: {
+        getBranch: () => [],
+        getHeader: () => ({ cwd: "D:/project" }),
+      },
+      subscribe: (cb) => {
+        emitInner = cb;
+        return () => {};
+      },
+    });
+    const w = new AgentSessionWrapper(inner);
+    w.start();
+    emitInner!({ type: "agent_start" });
+    const running = getWatchdogSnapshot().tasks.find((task) => task.status === "running");
+    assert.ok(running, "agent_start 后应有活跃任务");
+    await w.send({ type: "abort" });
+    const after = getWatchdogSnapshot().tasks.find((task) => task.taskId === running.taskId);
+    assert.equal(after?.status, "completed", "用户结束这一轮后看门狗任务要收尾");
+    await w.destroy();
+  } finally {
+    resetWatchdogForTest();
+  }
 });
 
 test("abort 之后再排队：settled 依然会派发这条消息（不留死队列）", async () => {
