@@ -386,7 +386,7 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
         type="button"
         onClick={toggle}
         title={repoName ?? t("repo.title")}
-        className="absolute right-3 top-3 z-30 flex h-7 items-center gap-1.5 rounded-full border border-[#E7E9EE] bg-white px-2.5 text-[11px] text-[#3D444D] shadow-[0_1px_2px_rgba(16,24,40,0.06)] transition-colors hover:bg-[#F5F7FA]"
+        className="absolute right-3 top-3 z-30 flex h-7 items-center gap-1.5 rounded-full border border-[#D8DEE8] bg-[linear-gradient(120deg,#EEF2F7_0%,#E3F1EE_45%,#E9E4F7_100%)] px-2.5 text-[11px] text-[#3D444D] shadow-[0_1px_2px_rgba(16,24,40,0.06)] hover:bg-[linear-gradient(120deg,#E4EBF5_0%,#D6EBE6_45%,#DED6F3_100%)]"
       >
         <span className="text-[#6E7781]">
           <BranchGlyph />
