@@ -9,6 +9,9 @@ import {
   readLocalPiVersion,
 } from "./upstream-version.ts";
 
+// 宿主进程会设当前生效核心版本，覆盖掉构建注入 / 磁盘兜底；测试只关心后者。
+delete process.env.PIFORGE_PI_CORE_ACTIVE_VERSION;
+
 test("compareVersions orders semver cores", () => {
   assert.ok(compareVersions("1.3.0", "1.1.0") > 0);
   assert.ok(compareVersions("1.1.0", "1.3.0") < 0);
