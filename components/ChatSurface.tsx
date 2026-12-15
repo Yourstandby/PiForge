@@ -1236,15 +1236,20 @@ function ChatSession({
   const handleRetract = useCallback(
     async (entryId: string) => {
       if (actionsBlocked) return;
-      const plan = planRetract(chat.branches?.nodes ?? [], entryId);
-      // 本地乐观气泡还没有 entry id（没进会话），没有可移动的锚点。
-      if (!plan) return;
+      const sid = session?.id;
       setRetractingEntryId(entryId);
       try {
+        // 分支树是懒加载的（只在打开分支导航/切换后取过），不现取一次的话
+        // 新消息不在 chat.branches 里，planRetract 找不到锚点直接放弃 —— 点了毫无反应。
+        const nodes =
+          (sid ? await chat.loadBranches(sid) : null)?.nodes ?? chat.branches?.nodes ?? [];
+        const plan = planRetract(nodes, entryId);
+        // 本地乐观气泡还没有 entry id（没进会话），没有可移动的锚点。
+        if (!plan) return;
         const result = await handleSwitchBranch(plan.leafId);
         // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
         if (!result) return;
-        const sid = session?.id;
+        if (sid) void chat.loadBranches(sid);
         // 精确 leafId 常对不上（user 消息前多插了 system entry），带上祖先链兜底。
         const chain = leafChain(chat.branches?.nodes ?? [], plan.leafId);
         const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId, chain) : null;
@@ -1261,7 +1266,7 @@ function ChatSession({
         setRetractingEntryId(null);
       }
     },
-    [actionsBlocked, chat.branches, handleSwitchBranch, resumeFollow, session?.id],
+    [actionsBlocked, chat, handleSwitchBranch, resumeFollow, session?.id],
   );
 
   /**

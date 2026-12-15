@@ -28,7 +28,9 @@ test("撤回按钮只挂在用户消息上，并且跑着的时候禁用", () =>
 });
 
 test("撤回 = 移 leaf（不删文件），并且提供撤销落点", () => {
-  assert.equal(surface.includes("planRetract(chat.branches?.nodes ?? [], entryId)"), true);
+  // 分支树懒加载：撤回前必须现取一次，不能拿可能为空/过期的 chat.branches 去算计划。
+  assert.equal(surface.includes("planRetract(nodes, entryId)"), true);
+  assert.equal(surface.includes("await chat.loadBranches(sid)"), true);
   assert.equal(surface.includes("restoreLeafId"), true);
   assert.equal(surface.includes("handleUndoRetract"), true);
   assert.equal(surface.includes('data-retract-notice="true"'), true);
