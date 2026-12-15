@@ -38,7 +38,7 @@ import {
   resolveHrefFileReference,
   type FileReference,
 } from "@/lib/file-links";
-import { useToolStall } from "@/hooks/useWatchdogStatus";
+import { requestIntervention, useToolStall } from "@/hooks/useWatchdogStatus";
 import { useWatchdogSessionId } from "./watchdog/WatchdogProvider";
 import { resolveNestedToolStatus } from "@/lib/nested-tool-status";
 import {
@@ -1270,6 +1270,23 @@ function ToolCallCard({
     (toolCallId
       ? stall.stuckToolCallIds.includes(toolCallId)
       : stall.pendingTool === name);
+  // 卡住就地解决：不必先去右侧「系统监控」面板找按钮。
+  const [intervenePending, setIntervenePending] = useState<"" | "skip" | "ask_brief">("");
+  const intervene = useCallback(
+    async (actionType: "skip" | "ask_brief") => {
+      if (!watchdogSessionId || intervenePending) return;
+      setIntervenePending(actionType);
+      try {
+        const outcome = await requestIntervention(watchdogSessionId, actionType);
+        if (!outcome.ok) console.error("watchdog intervention rejected:", outcome.detail);
+      } catch (error) {
+        console.error("watchdog intervention failed:", error);
+      } finally {
+        setIntervenePending("");
+      }
+    },
+    [intervenePending, watchdogSessionId],
+  );
   const nested = result?.nestedCalls;
   const tree = nested?.calls.length ? buildNestedTree(nested.calls) : null;
   const output = result ? resultText(result).trim() : "";
@@ -1395,6 +1412,26 @@ function ToolCallCard({
           </span>
         )}
       </button>
+      {stalledRow && watchdogSessionId && (
+        <div className="flex items-center gap-1.5 border-t border-[#F0D5D2] bg-[#FDF7F7] px-2 py-1.5">
+          <button
+            type="button"
+            onClick={() => void intervene("skip")}
+            disabled={intervenePending !== ""}
+            className="rounded-md bg-[#C2554E] px-2 py-0.5 text-[11px] text-white hover:bg-[#AE4943] disabled:opacity-45"
+          >
+            {intervenePending === "skip" ? t("watchdog.sending") : t("watchdog.actionSkip")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void intervene("ask_brief")}
+            disabled={intervenePending !== ""}
+            className="rounded-md border border-border bg-white px-2 py-0.5 text-[11px] text-ink-muted hover:bg-[#F7FAFF] disabled:opacity-45"
+          >
+            {intervenePending === "ask_brief" ? t("watchdog.sending") : t("watchdog.actionAskBrief")}
+          </button>
+        </div>
+      )}
       {name === "spawn_agent" && (
         <div className="border-t border-[#EDF1F7] bg-[#F7FBFF] px-3 py-1.5 text-[11px]">
           {spawnPending ? (

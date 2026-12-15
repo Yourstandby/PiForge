@@ -149,6 +149,7 @@ import { mirrorTurnAnswer } from "./board-mirror.ts";
 import { mirrorUserPrompt } from "./board-task.ts";
 import {
   endWatchSession,
+  noteUserWaiting,
   observeAgentEvent,
   registerWatchSession,
   forgetWatchSession,
@@ -2444,6 +2445,8 @@ export async function startRpcSession(
       },
       // 审批/提问对话框同时对外发 interrupt/resume（走会话事件流）。
       (signal) => publishAgentSignal(inner.sessionId as string, [signal]),
+      // 对话框挂起 = 在等用户：看门狗别把这当成卡顿。
+      (count) => noteUserWaiting(inner.sessionId as string, count > 0),
     );
     wrapper.attachUiBridge(bridge);
     attachSessionStream(wrapper);

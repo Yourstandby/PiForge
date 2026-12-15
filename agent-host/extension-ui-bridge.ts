@@ -97,11 +97,25 @@ export class ExtensionUiBridge {
   private pendingEvents = new Map<string, ExtensionUiRequestEvent>();
   private destroyed = false;
   private emit: ExtensionUiEmit;
+  private onPendingChange?: (count: number) => void;
 
-  constructor(emit: ExtensionUiEmit, onSignal?: (event: AgentEvent) => void) {
+  constructor(
+    emit: ExtensionUiEmit,
+    onSignal?: (event: AgentEvent) => void,
+    onPendingChange?: (count: number) => void,
+  ) {
     this.emit = emit;
     this.onSignal = onSignal;
+    this.onPendingChange = onPendingChange;
     exposeUIOnInstance(this);
+  }
+
+  private notifyPending(): void {
+    try {
+      this.onPendingChange?.(this.pending.size);
+    } catch (err) {
+      console.error("extension_ui pending signal failed:", err);
+    }
   }
 
   /** 信号是附赠的：它出错不能反过来打断对话框。 */
@@ -136,6 +150,7 @@ export class ExtensionUiBridge {
     }
     this.pending.clear();
     this.pendingEvents.clear();
+    this.notifyPending();
   }
 
   /**
@@ -160,6 +175,7 @@ export class ExtensionUiBridge {
     if (d.timer) clearTimeout(d.timer);
     this.pending.delete(response.id);
     this.pendingEvents.delete(response.id);
+    this.notifyPending();
 
     if (response.cancelled) {
       d.resolve(d.method === "confirm" ? false : undefined);
@@ -204,6 +220,7 @@ export class ExtensionUiBridge {
           if (!this.pending.has(id)) return;
           this.pending.delete(id);
           this.pendingEvents.delete(id);
+          this.notifyPending();
           resolve((method === "confirm" ? false : undefined) as T);
         }, opts.timeout);
       }
@@ -213,6 +230,7 @@ export class ExtensionUiBridge {
           if (deferred.timer) clearTimeout(deferred.timer);
           this.pending.delete(id);
           this.pendingEvents.delete(id);
+          this.notifyPending();
           resolve((method === "confirm" ? false : undefined) as T);
         };
         if (opts.signal.aborted) {
@@ -223,6 +241,7 @@ export class ExtensionUiBridge {
       }
       this.pending.set(id, deferred);
       this.pendingEvents.set(id, event);
+      this.notifyPending();
       try {
         this.emit(event);
         this.emitSignal({
@@ -235,6 +254,7 @@ export class ExtensionUiBridge {
         if (deferred.timer) clearTimeout(deferred.timer);
         this.pending.delete(id);
         this.pendingEvents.delete(id);
+        this.notifyPending();
         resolve((method === "confirm" ? false : undefined) as T);
         console.error("extension_ui emit failed:", err);
       }

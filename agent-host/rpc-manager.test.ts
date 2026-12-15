@@ -1196,6 +1196,13 @@ test("上一轮的 agent_end 还没收尾时，立即发送把消息提到队首
   await w.destroy();
 });
 
+test("扩展 UI 对话框挂起会通知看门狗进入等用户状态", () => {
+  assert.match(source, /noteUserWaiting\(inner\.sessionId as string, count > 0\)/);
+  const bridge = readFileSync(new URL("./extension-ui-bridge.ts", import.meta.url), "utf8");
+  assert.match(bridge, /onPendingChange/);
+  assert.match(bridge, /notifyPending\(\)/);
+});
+
 test("abort 后看门狗任务立刻收尾（不给会话留红灯）", async () => {
   resetWatchdogForTest({ enabled: true });
   try {

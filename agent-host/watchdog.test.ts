@@ -12,6 +12,7 @@ import {
   getWatchdogSnapshot,
   performIntervention,
   isWatchdogEnabled,
+  noteUserWaiting,
   observeAgentEvent,
   registerWatchSession,
   resetWatchdogForTest,
@@ -61,7 +62,7 @@ function toolFail(toolCallId: string, toolName: string, args: unknown, error: st
 // A. ProgressTracker：只有「有效进展」刷 lastActivityAt
 // ---------------------------------------------------------------------------
 
-test("successful tool call is progress, failure and duplicate are not", () => {
+test("tool end refreshes activity (success, failure, empty or duplicate); only success counts a step", () => {
   const clock = fixedClock();
   const tracker = new ProgressTracker(clock.now);
   tracker.beginTask(SESSION, "/repo");
@@ -78,7 +79,7 @@ test("successful tool call is progress, failure and duplicate are not", () => {
   clock.advance(5_000);
   tracker.observe(SESSION, toolFail("2", "bash", { command: "npm test" }, "ENOENT"));
   task = tracker.taskOf(SESSION)!;
-  assert.equal(task.lastActivityAt, 1_001_000, "失败不刷有效活动时间");
+  assert.equal(task.lastActivityAt, clock.now(), "工具结束（哪怕失败）也算系统在推进");
   assert.equal(task.lastAttemptAt, clock.now());
   assert.equal(task.failedAttempts, 1);
   assert.equal(task.completedSteps, 1);
@@ -87,7 +88,7 @@ test("successful tool call is progress, failure and duplicate are not", () => {
   clock.advance(5_000);
   tracker.observe(SESSION, toolOk("3", "read", { path: "a.ts" }));
   task = tracker.taskOf(SESSION)!;
-  assert.equal(task.lastActivityAt, 1_001_000, "重复调用不算进展");
+  assert.equal(task.lastActivityAt, clock.now(), "重复调用的结束同样刷新活动时间");
   assert.equal(task.duplicateAttempts, 1);
   assert.equal(task.completedSteps, 1);
 
@@ -99,11 +100,10 @@ test("successful tool call is progress, failure and duplicate are not", () => {
   assert.equal(task.completedSteps, 2);
 });
 
-test("empty tool result is neither progress nor success", () => {
+test("empty tool result is not a success but still counts as activity", () => {
   const clock = fixedClock();
   const tracker = new ProgressTracker(clock.now);
   tracker.beginTask(SESSION);
-  const before = tracker.taskOf(SESSION)!.lastActivityAt;
   clock.advance(2_000);
   tracker.observe(SESSION, {
     type: "tool_execution_end",
@@ -114,7 +114,7 @@ test("empty tool result is neither progress nor success", () => {
     result: { content: [{ type: "text", text: "   " }] },
   });
   const task = tracker.taskOf(SESSION)!;
-  assert.equal(task.lastActivityAt, before);
+  assert.equal(task.lastActivityAt, clock.now());
   assert.equal(task.completedSteps, 0);
   assert.equal(task.duplicateAttempts, 1);
 });
@@ -181,6 +181,44 @@ test("suspected blocker names the pending tool and the failing tool", () => {
 // ---------------------------------------------------------------------------
 // B. Watchdog：升级 / 退避 / 失败 / 恢复
 // ---------------------------------------------------------------------------
+
+test("waiting for a user response is a legal wait: no stall, verdict says you", () => {
+  const clock = fixedClock();
+  resetWatchdogForTest({ stallMs: 20_000, stallScans: 2, backoffMs: [30_000, 60_000, 120_000] });
+  setWatchdogClockForTest(clock.now);
+  observeAgentEvent(SESSION, { type: "agent_start" });
+  noteUserWaiting(SESSION, true);
+  clock.advance(60_000);
+  assert.equal(runWatchdogTick(clock.now()).length, 0, "等用户时不计停滞也不发通知");
+  const view = getWatchdogSnapshot(clock.now()).tasks[0]!;
+  assert.equal(view.status, "running");
+  assert.equal(view.awaiting, "user");
+  assert.equal(view.verdict.decision, "you");
+  noteUserWaiting(SESSION, false);
+  clock.advance(20_000);
+  runWatchdogTick(clock.now());
+  runWatchdogTick(clock.now());
+  assert.equal(getWatchdogSnapshot(clock.now()).tasks[0]?.status, "running");
+  clock.advance(5_000);
+  runWatchdogTick(clock.now());
+  runWatchdogTick(clock.now());
+  assert.equal(getWatchdogSnapshot(clock.now()).tasks[0]?.status, "stalled");
+});
+
+test("a failed task expires to completed after a long quiet period", () => {
+  const clock = fixedClock();
+  resetWatchdogForTest({ stallMs: 1_000, stallScans: 1, backoffMs: [] });
+  setWatchdogClockForTest(clock.now);
+  observeAgentEvent(SESSION, { type: "agent_start" });
+  clock.advance(2_000);
+  runWatchdogTick(clock.now());
+  clock.advance(1_000);
+  runWatchdogTick(clock.now());
+  assert.equal(getWatchdogSnapshot(clock.now()).tasks[0]?.status, "failed");
+  clock.advance(10 * 60_000);
+  runWatchdogTick(clock.now());
+  assert.equal(getWatchdogSnapshot(clock.now()).tasks[0]?.status, "completed");
+});
 
 test("switch off: no timer, empty snapshot, no tracking", () => {
   resetWatchdogForTest({ enabled: false });
@@ -341,7 +379,7 @@ function fakeSession() {
   };
 }
 
-test("intervening on a stalled task injects the skip instruction and resets to running", async () => {
+test("intervening on a stalled task injects the skip instruction without faking recovery", async () => {
   const clock = fixedClock();
   resetWatchdogForTest({ stallMs: 90_000, stallScans: 1, backoffMs: [30_000, 60_000, 120_000] });
   setWatchdogClockForTest(clock.now);
@@ -359,19 +397,17 @@ test("intervening on a stalled task injects the skip instruction and resets to r
   assert.equal(outcome.actionType, "skip");
   // 「队列收到了提示词」：就是 SKIP_INSTRUCTION 本身
   assert.deepEqual(session.delivered, [SKIP_INSTRUCTION]);
-  // 状态被重置：红灯 → 绿灯，计数清零
-  assert.equal(outcome.task?.status, "running");
+  // 介入不假装恢复：模型真动之前保持 stalled，但会重新给一个观察窗口
+  assert.equal(outcome.task?.status, "stalled");
   assert.equal(outcome.task?.interventionCount, 1);
   const snapshot = getWatchdogSnapshot();
-  assert.equal(snapshot.tasks[0].status, "running");
-  assert.equal(snapshot.tasks[0].idleSeconds, 0);
+  assert.equal(snapshot.tasks[0].status, "stalled");
+  assert.equal(snapshot.tasks[0].idleSeconds, 0, "介入后重新计时");
   const last = snapshot.notices[snapshot.notices.length - 1];
-  assert.equal(last.type, "recovered");
-  assert.match(last.message, /人工介入（强制跳过）/);
-  // 重置后 90s 内不会被再次判 stalled
+  assert.equal(last.type, "stalled", "不再伪造 recovered 通知");
   clock.advance(80_000);
   assert.equal(runWatchdogTick(clock.now()).length, 0);
-  assert.equal(getWatchdogSnapshot().tasks[0].status, "running");
+  assert.equal(getWatchdogSnapshot().tasks[0].status, "stalled");
 });
 
 test("ask uses the last successful action in the injected message", async () => {
@@ -387,10 +423,10 @@ test("ask uses the last successful action in the injected message", async () => 
   const outcome = await performIntervention({ sessionId: SESSION, actionType: "ask", session, now: clock.now() });
   assert.equal(outcome.ok, true);
   assert.match(session.delivered[0], /你之前在 bash 之后似乎卡住了/);
-  assert.equal(getWatchdogSnapshot().tasks[0].status, "running");
+  assert.equal(getWatchdogSnapshot().tasks[0].status, "stalled");
 });
 
-test("brief ask injects the minimal no-tool prompt and resets to running", async () => {
+test("brief ask injects the minimal no-tool prompt without faking recovery", async () => {
   const clock = fixedClock();
   resetWatchdogForTest({ stallMs: 90_000, stallScans: 1 });
   setWatchdogClockForTest(clock.now);
@@ -413,11 +449,13 @@ test("brief ask injects the minimal no-tool prompt and resets to running", async
   assert.deepEqual(session.delivered, [BRIEF_ASK_INSTRUCTION]);
   assert.equal(outcome.message.includes("新的执行方案"), false);
   assert.equal(outcome.message.includes("分析原因"), false);
-  assert.equal(outcome.task?.status, "running");
-  // 审计文案能区分极简询问与深度诊断（排查 Token 花在哪）。
+  assert.equal(outcome.task?.status, "stalled");
   const snapshot = getWatchdogSnapshot();
-  const last = snapshot.notices[snapshot.notices.length - 1];
-  assert.match(last.message, /极简询问/);
+  assert.equal(
+    snapshot.notices.some((notice) => notice.type === "recovered" && /极简询问/.test(notice.message)),
+    false,
+    "不伪造「已恢复」通知",
+  );
 });
 
 test("duplicate clicks are rejected host-side and never reach the queue twice", async () => {

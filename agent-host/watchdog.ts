@@ -43,7 +43,6 @@ import {
   normalizeWatchdogLocale,
   watchdogText,
   type WatchdogLocale,
-  type WatchdogTextId,
 } from "./watchdog-text.ts";
 
 export interface WatchdogConfig {
@@ -70,6 +69,9 @@ export const DEFAULT_WATCHDOG_CONFIG: WatchdogConfig = {
   backoffMs: [30_000, 60_000, 120_000],
   noticeLimit: 50,
 };
+
+/** failed 只是界面标记：这么久没有新事件就自动收尾，不让红灯一直挂着。 */
+const FAILED_EXPIRE_MS = 10 * 60_000;
 
 function readBooleanFlag(raw: string | undefined): boolean | null {
   if (raw === undefined) return null;
@@ -212,12 +214,23 @@ function pushNotice(
 export function runWatchdogTick(now: number = clock()): StatusNotice[] {
   if (!config.enabled) return [];
   const emitted: StatusNotice[] = [];
+  for (const task of tracker.allTasks()) {
+    if (task.status === "failed" && now - task.lastActivityAt >= FAILED_EXPIRE_MS) {
+      task.status = "completed";
+      task.nextNoticeAt = null;
+    }
+  }
   for (const task of tracker.activeTasks()) {
-    const idle = now - task.lastActivityAt;
     // 并发：只要有一个工具超阈，就算「卡住」。
     const blockedTool = ProgressTracker.hasBlockedTool(task, now, config.stallMs);
     if (task.status === "running") {
-      if (!blockedTool && idle <= config.stallMs) {
+      // 等用户确认/审批是合法等待：不计停滞，也不发告警。
+      if (task.awaitingUser) {
+        task.staleScans = 0;
+        continue;
+      }
+      // 跟面板结论（deriveVerdict）走同一套判据，避免「面板说正常、这边亮红灯」。
+      if (deriveVerdict(task, now, config).decision !== "intervene") {
         task.staleScans = 0;
         continue;
       }
@@ -307,8 +320,15 @@ export function observeAgentEvent(sessionId: string, event: ProgressEvent): void
   if (observed.recovered) pushNotice("recovered", observed.task, clock(), 0);
 }
 
+/** 扩展 UI 对话框（确认/审批/提问）挂起 = 在等用户，不算卡顿。 */
+export function noteUserWaiting(sessionId: string, waiting: boolean): void {
+  if (!config.enabled || !sessionId) return;
+  tracker.markUserWaiting(sessionId, waiting);
+}
+
 /** 现在在等谁：有工具在跑就是等工具，否则就是等模型出 token。 */
 export function deriveAwaiting(task: TaskProgress): WatchdogAwaiting {
+  if (task.awaitingUser) return "user";
   return task.runningTools.length > 0 ? "tool" : "model";
 }
 
@@ -352,6 +372,13 @@ export function deriveVerdict(
   }
 
   // 沉默最久的那个工具决定「卡在哪个工具」。
+  if (task.awaitingUser) {
+    return {
+      decision: "you",
+      headline: watchdogText(locale, "verdict.waitingUser"),
+      evidence: [watchdogText(locale, "verdict.lastSuccess", { action: lastSuccess })],
+    };
+  }
   const pending = [...task.runningTools].sort((a, b) => a.lastOutputAt - b.lastOutputAt)[0] ?? null;
 
   if (!pending) {
@@ -544,13 +571,6 @@ export function interventionMessage(
   return buildInterventionMessage(actionType, task?.lastSuccessAction ?? null);
 }
 
-/** 介入审计文案：三种动作各自说清楚注入了什么，便于排查 Token 花在哪。 */
-const INTERVENTION_NOTICE: Record<InterventionAction, WatchdogTextId> = {
-  skip: "audit.skip",
-  ask_brief: "audit.ask_brief",
-  ask: "audit.ask",
-};
-
 /**
  * 守卫拒绝原因的本地化文案：`checkIntervention` 只回 reason code + 中文兜底，
  * 措辞在这里按当前语言重新出句（Host 是唯一出句方，UI 不做二次翻译）。
@@ -579,11 +599,7 @@ export function resetWatchdogAfterIntervention(
 ): WatchdogTaskView | null {
   if (!config.enabled) return null;
   const task = tracker.markIntervened(sessionId, actionType, now);
-  if (!task) return null;
-  pushNotice("recovered", task, now, 0, {
-    message: watchdogText(locale, INTERVENTION_NOTICE[actionType]),
-  });
-  return toView(task, now);
+  return task ? toView(task, now) : null;
 }
 
 /** 单测 / 调试用：整体重置（定时器、队列、任务）。 */

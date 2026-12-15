@@ -138,10 +138,10 @@ test("stuckToolCallIds 只包含超阈值的工具，别的行不被连坐", () 
   assert.deepEqual(describeStall(task({ status: "stalled" }), { streaming: false, now: 200_000 })?.stuckToolCallIds, []);
 });
 
-test("sessionStatusDot only lights up for active tasks", () => {
+test("sessionStatusDot only lights up when a task is stuck or failed", () => {
   assert.equal(sessionStatusDot(null, zh), null);
   assert.equal(sessionStatusDot(task({ status: "completed" }), zh), null);
-  assert.equal(sessionStatusDot(task(), zh)?.tone, "running");
+  assert.equal(sessionStatusDot(task(), zh), null, "正常运行不挂灯");
   assert.equal(sessionStatusDot(task({ status: "stalled" }), zh)?.tone, "stalled");
   assert.equal(sessionStatusDot(task({ status: "failed" }), zh)?.tone, "failed");
 });
@@ -150,8 +150,8 @@ test("stalled dot carries an actionable tooltip with the idle seconds", () => {
   const dot = sessionStatusDot(task({ status: "stalled", idleSeconds: 62 }), zh);
   assert.equal(dot?.tooltip, "系统检测到该任务已停滞 62 秒");
   const failed = sessionStatusDot(task({ status: "failed", idleSeconds: 120 }), zh);
-  assert.equal(failed?.tooltip, "系统检测到该任务已失败（停滞 120 秒）");
-  assert.match(sessionStatusDot(task({ status: "running", idleSeconds: 4 }), zh)?.tooltip ?? "", /执行中/);
+  assert.equal(failed?.tooltip, "已 120 秒没有进展");
+  assert.equal(sessionStatusDot(task({ status: "running", idleSeconds: 4 }), zh), null);
 });
 
 test("latestNoticeForSession returns the newest notice for that session/task", () => {
@@ -255,9 +255,9 @@ test("multi-session: A stalled while B runs — each surface reads only its own 
   const runningB = task({ taskId: "B~1", sessionId: "B", status: "running", idleSeconds: 3 });
   const tasks = [stalledA, runningB];
 
-  // 左栏：A 红（stalled），B 蓝（running），各自独立。
+  // 左栏：A 红（stalled），B 正常运行不挂灯，各自独立。
   assert.equal(sessionStatusDot(pickSessionTask(tasks, "A"), zh)?.tone, "stalled");
-  assert.equal(sessionStatusDot(pickSessionTask(tasks, "B"), zh)?.tone, "running");
+  assert.equal(sessionStatusDot(pickSessionTask(tasks, "B"), zh), null);
   assert.equal(sessionStatusDot(null, zh), null);
 
   // 右侧面板：停在 B 时显示 B 正常，切回 A 才变红（面板只读当前会话）。

@@ -246,12 +246,7 @@ export function sessionStatusDot(
       tooltip: t("watchdog.dot.failedTooltip", { seconds: task.idleSeconds }),
     };
   }
-  if (task.status === "running") {
-    const label = t("watchdog.dot.running", {
-      idle: formatIdleSeconds(task.idleSeconds, t),
-    });
-    return { tone: "running", label, tooltip: label };
-  }
+  // 正常运行不挂灯：只有真卡住 / 失败才提醒，避免每个会话都亮一个蓝点。
   return null;
 }
 
