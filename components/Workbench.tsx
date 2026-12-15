@@ -830,6 +830,32 @@ ${fenced}`
    */
   const [loopBusy, setLoopBusy] = useState(false);
   const [loopError, setLoopError] = useState<string | null>(null);
+  /* 迭代账本里 current.finishedAt 还是 null = 有 loop 正在跑（见 /api/loop/status）。
+     15s 轮询与协作面板的迭代条同一口径，按钮不是高频读数。 */
+  const [loopRunning, setLoopRunning] = useState(false);
+  useEffect(() => {
+    if (!activeCwd) return;
+    let alive = true;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/loop/status?cwd=" + encodeURIComponent(activeCwd));
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          iteration?: { current?: { finishedAt?: number | null; outcome?: string | null } | null };
+        };
+        const current = data.iteration?.current ?? null;
+        if (alive) setLoopRunning(!!current && current.finishedAt == null && !current.outcome);
+      } catch {
+        // 读数失败不报警：下一轮轮询会自己恢复。
+      }
+    };
+    void load();
+    const timer = setInterval(load, 15_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [activeCwd]);
   const handleLoopStart = useCallback(async () => {
     const active = tabs.find((tab) => tab.key === activeKey) ?? null;
     const sessionId = active?.session?.id ?? null;
@@ -852,6 +878,22 @@ ${fenced}`
       setLoopBusy(false);
     }
   }, [tabs, activeKey, setDraftForTab]);
+
+  /** 「停止 Loop」= 中断本会话当前这一轮（loop 就是这一轮里的 agent 自己在转）。 */
+  const handleLoopStop = useCallback(async () => {
+    const active = tabs.find((tab) => tab.key === activeKey) ?? null;
+    const sessionId = active?.session?.id ?? null;
+    if (!sessionId) return;
+    setLoopBusy(true);
+    setLoopError(null);
+    try {
+      await sendAgentCommand(sessionId, { type: "abort" });
+    } catch (error) {
+      setLoopError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoopBusy(false);
+    }
+  }, [tabs, activeKey]);
 
   const handleAddProject = useCallback(async () => {
     setProjectError(null);
@@ -1570,7 +1612,9 @@ ${fenced}`
             onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
-            onLoop={() => void handleLoopStart()}
+            onStartLoop={() => void handleLoopStart()}
+            onStopLoop={() => void handleLoopStop()}
+            loopRunning={loopRunning}
             loopBusy={loopBusy}
             loopError={loopError}
           />

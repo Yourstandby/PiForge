@@ -15,9 +15,17 @@ test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () =>
   assert.match(wb, /setDraftForTab\(activeKey, LOOP_PROMPT\)/);
 });
 
-test("Loop 的两条 i18n key 中英都有", () => {
+test("loop 在跑时按钮变成停止，点它中断本会话这一轮", () => {
+  const wb = read("components/Workbench.tsx");
+  assert.match(wb, /\{ type: "abort" \}/);
+  assert.match(wb, /setLoopRunning\(!!current && current\.finishedAt == null && !current\.outcome\)/);
+  const btn = read("components/LoopButton.tsx");
+  assert.match(btn, /onClick=\{running \? onStop : onStart\}/);
+});
+
+test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
-  for (const key of ["loop.start", "loop.busy", "loop.startHint"]) {
+  for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint"]) {
     assert.equal(dict.split(`"${key}":`).length - 1, 2, key);
   }
 });

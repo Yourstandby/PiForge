@@ -64,7 +64,10 @@ interface Props {
   collaboration?: CollaborationMode;
   onCollaborationChange?: (next: CollaborationMode) => void;
   /** 点「Loop」启动自动 loop；省略时不渲染该按钮。 */
-  onLoop?: () => void;
+  onStartLoop?: () => void;
+  /** loop 正在跑时按钮变成「停止 Loop」，点它中断本会话。 */
+  onStopLoop?: () => void;
+  loopRunning?: boolean;
   loopBusy?: boolean;
   loopError?: string | null;
 }
@@ -86,7 +89,9 @@ export function SessionTabBar({
   onCollapseRight,
   collaboration,
   onCollaborationChange,
-  onLoop,
+  onStartLoop,
+  onStopLoop,
+  loopRunning,
   loopBusy,
   loopError,
 }: Props) {
@@ -353,8 +358,14 @@ export function SessionTabBar({
       )}
 
       {/* Loop：紧跟协作开关右边；它是动作不是模式，所以不做成第三段。 */}
-      {onLoop && (
-        <LoopButton onClick={onLoop} busy={loopBusy} error={loopError} />
+      {onStartLoop && onStopLoop && (
+        <LoopButton
+          running={loopRunning}
+          busy={loopBusy}
+          error={loopError}
+          onStart={onStartLoop}
+          onStop={onStopLoop}
+        />
       )}
 
       {/* 右侧面板开着时隐藏：面板自己的图标栏里已有收起按钮，避免重复 */}
