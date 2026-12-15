@@ -307,7 +307,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
      * 界面上一条消息都不剩），由这里按 clientMessageId 精确认领。
      */
     const queuedIds = snapshot.items
-      .map((item) => item.clientMessageId)
+      .map((item) => item.clientMessageId ?? item.id)
       .filter((id): id is string => Boolean(id));
     if (queuedIds.length === 0) return;
     /**
@@ -352,7 +352,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleFollowUpDispatched = useCallback(
     (item: { id: string; message: string; clientMessageId?: string; createdAt?: number }) => {
       const id = item.clientMessageId ?? item.id;
-      const tracked = Boolean(item.clientMessageId);
       const current = messagesRef.current;
       if (
         current.some(
@@ -364,14 +363,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const bubble = {
         role: "user",
         content: item.message,
-        // 未登记回显的（无 clientMessageId）只能靠「同文本 + 5 分钟内」兜底对账，时间用当下。
-        timestamp: tracked ? (item.createdAt ?? Date.now()) : Date.now(),
+        // 未登记 clientMessageId 的只能靠「同文本 + 5 分钟内」兜底对账，时间用当下。
+        timestamp: item.createdAt ?? Date.now(),
         clientMessageId: id,
-        ...(tracked ? { deliveryState: "pending" as const } : {}),
+        deliveryState: "pending" as const,
       } satisfies UserMessage;
       messagesRef.current = [...current, bubble as AgentMessage];
       setMessages(messagesRef.current);
-      if (tracked && !pendingPromptsRef.current.some((entry) => entry.id === id)) {
+      if (!pendingPromptsRef.current.some((entry) => entry.id === id)) {
         pendingPromptsRef.current = addPendingUserEcho(pendingPromptsRef.current, {
           id,
           message: item.message,

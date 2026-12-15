@@ -863,6 +863,20 @@ export class AgentSessionWrapper {
     return { queued: true, followUpQueue: this.followUpQueue.snapshot() };
   }
 
+  /**
+   * 告诉前端「这条排队消息真的发出去了」，前端据此立刻补「你」的占位气泡。
+   * 删除队列项 / 派发失败回滚都不发这个事件，界面不会误显示。
+   */
+  private emitFollowUpDispatched(item: QueuedFollowUp): void {
+    this.emitEvent({
+      type: "follow_up_dispatched",
+      id: item.id,
+      message: item.message,
+      createdAt: item.createdAt,
+      ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+    });
+  }
+
   private dispatchNextFollowUp(completedEvent: AgentEvent | null): FollowUpQueueSnapshot {
     // 真的派发了：兜底重排的定时器必须收掉，否则它稍后再跑一遍会重复开轮。
     this.clearQueuedDispatchRetry();
@@ -880,15 +894,7 @@ export class AgentSessionWrapper {
     if (item.clientMessageId) {
       this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
     }
-    // 派发是宿主亲口说的：前端据此立刻补回「你」的气泡（入队时乐观气泡已撤掉）。
-    // 删除队列项 / 派发失败回滚都不发这个事件，界面不会误显示。
-    this.emitEvent({
-      type: "follow_up_dispatched",
-      id: item.id,
-      message: item.message,
-      createdAt: item.createdAt,
-      ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
-    });
+    this.emitFollowUpDispatched(item);
     this.runStartedAt = Date.now();
     try {
       const run = () => this.inner.prompt(item.message, item.images?.length ? { images: item.images } : undefined);
@@ -1653,6 +1659,7 @@ export class AgentSessionWrapper {
             }
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
             this.queuedDispatchRetries = 0;
+            this.emitFollowUpDispatched(item);
             return this.followUpQueue.snapshot();
           } catch (error) {
             // steer 失败多半是循环刚好收尾；只有**确实空闲**才落到下面开新一轮，
@@ -1693,6 +1700,10 @@ export class AgentSessionWrapper {
         }
         this.suppressQueuedDispatchOnSettled = false;
         this.runStartedAt = Date.now();
+        if (item.clientMessageId) {
+          this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+        }
+        this.emitFollowUpDispatched(item);
         // prompt 是后台跑的（不能 await 到整轮结束才回命令响应），
         // 但它**拒绝**了就说明这一轮根本没起来：按原位置放回队列 + 明确报错 +
         // 有限重试，别让用户的这条消息在队列里无声地待到天荒地老。
@@ -1702,6 +1713,11 @@ export class AgentSessionWrapper {
           },
           (error) => {
             this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
+            if (item.clientMessageId) {
+              this.pendingUserEchoes = this.pendingUserEchoes.filter(
+                (echo) => echo.id !== item.clientMessageId,
+              );
+            }
             this.emitAgentError(
               `立即发送失败：${error instanceof Error ? error.message : String(error)}（消息已放回队列）`,
             );

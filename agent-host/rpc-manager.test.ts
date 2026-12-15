@@ -921,11 +921,12 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
     },
   });
   const w = new AgentSessionWrapper(inner);
-  w.onEvent(() => {});
+  const events: Array<{ type?: string; message?: string; clientMessageId?: string }> = [];
+  w.onEvent((event) => { events.push(event as (typeof events)[number]); });
   w.start();
   assert.ok(emitInner);
 
-  const first = await w.send({ type: "follow_up", message: "skip ahead" }) as {
+  const first = await w.send({ type: "follow_up", message: "skip ahead", clientMessageId: "c-skip" }) as {
     revision: number;
     items: Array<{ id: string }>;
   };
@@ -939,6 +940,12 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
   assert.deepEqual(steered, ["skip ahead"]);
   assert.deepEqual(prompts, [], "流式中走 steer，不再另开一轮");
   assert.deepEqual(snapshot.items, [], "立刻发送的那条必须从队列里出队");
+
+  // 立即发送也要通知前端补气泡，否则只能等回显（迟到/被重载覆盖就整条消失）。
+  const dispatched = events.filter((event) => event.type === "follow_up_dispatched");
+  assert.equal(dispatched.length, 1, "steer 成功一次只发一条派发通知");
+  assert.equal(dispatched[0].message, "skip ahead");
+  assert.equal(dispatched[0].clientMessageId, "c-skip");
 
   await w.destroy();
 });
@@ -990,6 +997,15 @@ test("a queued follow-up that fails to expedite returns to its original slot", a
     lastQueueEvent?.items?.map((item) => item.message),
     ["keep me", "send me now"],
     "开新一轮失败要把消息按原位置放回队列",
+  );
+  // 空闲路径的 prompt 失败是异步才知道的：先发派发通知，失败后靠恢复原位的队列快照撤回气泡。
+  const dispatched = events.find((event) => event.type === "follow_up_dispatched") as unknown as
+    | { id?: string }
+    | undefined;
+  assert.ok(dispatched?.id, "派发通知要先发，前端立刻补气泡");
+  assert.ok(
+    lastQueueEvent?.items?.some((item) => (item as { id?: string }).id === dispatched.id),
+    "失败回滚的队列快照要带回同一条 id，前端才能把刚补的气泡撤掉"
   );
 
   await w.destroy();
