@@ -163,11 +163,6 @@ function SelectOptions({
                 <span className="mt-0.5 block text-[12px] leading-[1.5] text-ink-soft">{item.description}</span>
               )}
             </span>
-            {item.recommended && (
-              <span className="mt-0.5 shrink-0 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-accent-strong">
-                推荐
-              </span>
-            )}
             <kbd className="mt-0.5 shrink-0 rounded border border-border px-1 font-mono text-[10.5px] leading-4 text-ink-faint">
               {index + 1}
             </kbd>

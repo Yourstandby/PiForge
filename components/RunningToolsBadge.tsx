@@ -3,7 +3,6 @@
 import { useI18n } from "./I18nProvider";
 
 import { useMemo } from "react";
-import { toolTone } from "./tool-tone";
 
 type RunningTool = { id?: string; name: string };
 
@@ -51,32 +50,21 @@ export function RunningToolsBadge({
       {shown.map((name) => (
         <RunningToolChip key={name} name={name} />
       ))}      {rest > 0 && (
-        <span className="shrink-0 rounded-md bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-          +{rest}
-        </span>
+        <span className="shrink-0 px-1 font-mono text-[10px] text-ink-faint">+{rest}</span>
       )}
     </div>
   );
 }
 
 function RunningToolChip({ name }: { name: string }) {
-  const tone = toolTone(name);
   return (
     <div
       role="status"
       aria-label={`running: ${name}`}
-      className={`flex min-w-0 shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] ${tone.badge} ${tone.text}`}
+      className="flex min-w-0 shrink items-center gap-1 px-1 text-[10px] leading-4 text-ink-faint"
     >
-      <span className="flex h-2.5 shrink-0 items-end gap-[2px]" aria-hidden="true">
-        {[0, 1, 2].map((index) => (
-          <span
-            key={index}
-            className={`beat-bar w-[2px] rounded-sm ${tone.bar}`}
-            style={{ height: "10px", animationDelay: `${index * 0.15}s` }}
-          />
-        ))}
-      </span>
-      <span className="min-w-0 max-w-[160px] flex-1 truncate font-mono">running: {name}</span>
+      <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-current animate-pulse" />
+      <span className="min-w-0 max-w-[160px] truncate">{name}</span>
     </div>
   );
 }

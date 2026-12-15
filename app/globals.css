@@ -66,9 +66,6 @@
   --bg-hover: #ececef;
   --bg-selected: #e8effb;
   --border: #e5e7eb;
-  --mobius-capsule: linear-gradient(120deg, #eef2f7 0%, #e3f1ee 45%, #e9e4f7 100%);
-  --mobius-capsule-hover: linear-gradient(120deg, #e4ebf5 0%, #d6ebe6 45%, #ded6f3 100%);
-  --mobius-capsule-border: #d8dee8;
   --divider: #ebedf1;
   --text: #1f2937;
   --text-strong: #111827;
@@ -2032,9 +2029,6 @@ html[data-window-hidden="true"] *::after {
   --bg-selected: #1e2c45;
   --bg-subtle: #22262d;
   --border: #2b3038;
-  --mobius-capsule: linear-gradient(120deg, #1e2530 0%, #16302e 45%, #241e38 100%);
-  --mobius-capsule-hover: linear-gradient(120deg, #252e3b 0%, #1b3a37 45%, #2c2545 100%);
-  --mobius-capsule-border: #2e3742;
   --border-subtle: #23272e;
   --divider: #262a31;
   --text: #d7dbe2;
