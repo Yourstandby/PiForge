@@ -32,8 +32,10 @@ export const ASK_CONFIRM_TOOLS: readonly string[] = [
 ];
 
 export const PRESET_NONE: readonly string[] = [];
-export const PRESET_DEFAULT: readonly string[] = ["read", "bash", "edit", "write"];
-export const PRESET_FULL: readonly string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
+// ask_user 必须在预设名单里：setActiveToolsByName 只认这份名单，
+// 不在名单里的工具即便扩展注册了也会被摘出模型工具列表。
+export const PRESET_DEFAULT: readonly string[] = ["read", "bash", "edit", "write", "ask_user"];
+export const PRESET_FULL: readonly string[] = ["bash", "read", "edit", "write", "grep", "find", "ls", "ask_user"];
 
 export const DEFAULT_AGENT_MODE: AgentMode = "full";
 export const DEFAULT_TOOL_PRESET: ToolPreset = "default";

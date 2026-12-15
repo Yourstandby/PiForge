@@ -110,6 +110,8 @@ test("ask_user：模型能弹可点选项，不再绑 loop 实验开关", () => 
   assert.match(ask, /raw\.length < 2/);
   // defaultActive:false 会把工具从模型的工具列表摘掉 —— 模型看不到就没有选择框
   assert.match(ask, /defaultActive: true/);
+  // 工具预设名单才是最终闸门：不在 PRESET_DEFAULT/FULL 里照样被 setActiveToolsByName 摘掉
+  assert.match(read("lib/approval-policy.ts"), /"ask_user"/);
   // 主对话也要用得上：系统提示词里得有一条规则，否则模型不会主动去问
   assert.match(ask, /pi\.on\("before_agent_start"/);
   assert.match(ask, /ASK_GUIDELINE/);
