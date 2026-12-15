@@ -884,6 +884,8 @@ export function Composer({
           {t("composer.dropHint")}
         </div>
       )}
+      {/* Loop 浮在卡片右上角：不占行，对话框就不会被撑高。 */}
+      {loopSlot && <div className="absolute right-2.5 top-2.5 z-20 flex">{loopSlot}</div>}
       <input
         ref={fileInputRef}
         type="file"
@@ -1244,8 +1246,8 @@ export function Composer({
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
         <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
         {/* 已挂上的技能：从 $ / 菜单里选中即成 chip，发送时补成 `/技能名`。 */}
-        {(attachedSkills.length > 0 || loopSlot) && (
-          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
+        {attachedSkills.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2 pr-16">
             {attachedSkills.map((skill) => (
               <ContextChip
                 key={skill.name}
@@ -1255,7 +1257,6 @@ export function Composer({
                 onRemove={() => setAttachedSkills((prev) => prev.filter((item) => item.name !== skill.name))}
               />
             ))}
-            {loopSlot && <span className="ml-auto">{loopSlot}</span>}
           </div>
         )}
         <textarea
@@ -1383,7 +1384,7 @@ export function Composer({
           placeholder={t("composer.placeholder")}
           title={`${t("composer.shortcut")}\n${t("composer.shortcutQueue")}`}
           aria-label={t("composer.inputLabel")}
-          className="block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
+          className={`block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint${loopSlot ? " pr-20" : ""}`}
         />
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">

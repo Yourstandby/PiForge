@@ -11,7 +11,9 @@ test("Loop 按钮挂在对话栏右上角，且按当前会话投 prompt", () =>
   const surface = read("components/ChatSurface.tsx");
   assert.match(surface, /<LoopButton/, "按钮必须由对话栏渲染");
   assert.match(surface, /loopSlot=\{loopButton\}/);
-  assert.match(read("components/Composer.tsx"), /\{loopSlot && <span className="ml-auto">\{loopSlot\}<\/span>\}/);
+  // 浮在卡片右上角（absolute），不占行，不能把对话框撑高
+  assert.match(read("components/Composer.tsx"), /\{loopSlot && <div className="absolute right-2\.5 top-2\.5 z-20 flex">\{loopSlot\}<\/div>\}/);
+  assert.ok(!/\{attachedSkills\.length > 0 \|\| loopSlot\}/.test(read("components/Composer.tsx")));
   assert.ok(!read("components/SessionTabBar.tsx").includes("LoopButton"), "不能再挂在标签栏");
   const wb = read("components/Workbench.tsx");
   // 必须走 ChatSurface 的发送路径：直连 API 会绕过乐观气泡与运行态上报
