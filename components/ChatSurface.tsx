@@ -52,6 +52,7 @@ import { collectRunningTools } from "@/lib/running-tools";
 import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
+import { LoopButton } from "./LoopButton";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
 import { ModalSurface } from "./ModalSurface";
@@ -124,6 +125,15 @@ interface Props {
   applyTargetName?: string | null;
   /** 右侧面板可见时让位：那张悬浮仓库卡只在面板收起时出现。 */
   rightPanelOpen?: boolean;
+  /** 对话栏右上角的「Loop」按钮；省略 onStartLoop 时不渲染。 */
+  onStartLoop?: () => void;
+  onStopLoop?: () => void;
+  onOpenLoopPending?: () => void;
+  loopRunning?: boolean;
+  loopBusy?: boolean;
+  loopError?: string | null;
+  loopOutcome?: string | null;
+  loopPending?: number;
   /** Ask the workbench to apply a code block to that file (shows a confirm dialog). */
   onApplyCode?: (code: string, language?: string) => void;
   /** Open the repository Git Diff pane in the right panel. */
@@ -255,6 +265,14 @@ function ChatSession({
   onRegisterSend,
   active = true,
   onReload,
+  onStartLoop,
+  onStopLoop,
+  onOpenLoopPending,
+  loopRunning,
+  loopBusy,
+  loopError,
+  loopOutcome,
+  loopPending,
 }: Props & { onReload: () => void }) {
   const { soundEnabled, onSoundToggle, playDoneSound } = useAudio();
 
@@ -2027,6 +2045,20 @@ function ChatSession({
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
   const ledger = agentsFrame?.usage.find((item) => item.sessionId === session?.id) ?? null;
 
+  /* 开关关掉时三个 handler 都是 undefined，按钮干脆不渲染。 */
+  const loopButton =
+    onStartLoop && onStopLoop && onOpenLoopPending ? (
+      <LoopButton
+        running={loopRunning}
+        busy={loopBusy}
+        error={loopError}
+        outcome={loopOutcome}
+        pending={loopPending}
+        onStart={onStartLoop}
+        onStop={onStopLoop}
+        onOpenPending={onOpenLoopPending}
+      />
+    ) : null;
   const composer = (
     <div className="flex flex-col gap-2">
       {/* 模型连接失败 / 自动重试：pi 的 auto_retry_start 自带原因，之前这条链路没有渲染出口 */}
@@ -2308,6 +2340,7 @@ function ChatSession({
         </div>
       )}
       <Composer
+        loopSlot={loopButton}
         sessionId={session?.id ?? null}
         value={draft}
         onValueChange={onDraftChange}

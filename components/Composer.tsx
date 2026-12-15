@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useI18n } from "./I18nProvider";
 import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
 import type { AttachedImage } from "./chat-input/types";
@@ -195,6 +196,7 @@ export function Composer({
   onRemoveFollowUp,
   onEditFollowUp,
   onExpediteFollowUp,
+  loopSlot,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -208,6 +210,8 @@ export function Composer({
   disabled?: boolean;
   /** Project root used by the `@` file mention menu. */
   cwd?: string | null;
+  /** 对话栏右上角的插槽（Loop 按钮）：和已挂技能同一行，靠右。 */
+  loopSlot?: ReactNode;
   /** 当前会话 id：用来问「本会话加载了哪些技能」。 */
   sessionId?: string | null;
   queuedFollowUps?: Array<{ id: string; message: string; attachmentCount?: number }>;
@@ -1240,7 +1244,7 @@ export function Composer({
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
         <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
         {/* 已挂上的技能：从 $ / 菜单里选中即成 chip，发送时补成 `/技能名`。 */}
-        {attachedSkills.length > 0 && (
+        {(attachedSkills.length > 0 || loopSlot) && (
           <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
             {attachedSkills.map((skill) => (
               <ContextChip
@@ -1251,6 +1255,7 @@ export function Composer({
                 onRemove={() => setAttachedSkills((prev) => prev.filter((item) => item.name !== skill.name))}
               />
             ))}
+            {loopSlot && <span className="ml-auto">{loopSlot}</span>}
           </div>
         )}
         <textarea

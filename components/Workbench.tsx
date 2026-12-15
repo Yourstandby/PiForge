@@ -1658,31 +1658,6 @@ ${fenced}`
             onCollapseRight={collabSurface ? undefined : handleRightPanelCollapse}
             collaboration={collabMode}
             onCollaborationChange={handleCollaborationChange}
-            onStartLoop={
-              loopEnabled
-                ? () => {
-                    /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
-                    const live = activeKey ? tabActivity[activeKey]?.live : undefined;
-                    if (live === "running" || live === "waiting") {
-                      setLoopError(t("loop.runningHint"));
-                      return;
-                    }
-                    void handleLoopStart();
-                  }
-                : undefined
-            }
-            onStopLoop={loopEnabled ? () => void handleLoopStop() : undefined}
-            /* 开关关掉时 button 根本不会渲染（另两个 handler 是 undefined），这里保持字面回调。 */
-            onOpenLoopPending={() => handleCollaborationChange("collab")}
-            loopRunning={
-              !!activeKey &&
-              !!loopKeys[activeKey] &&
-              (tabActivity[activeKey]?.live === "running" || tabActivity[activeKey]?.live === "waiting")
-            }
-            loopBusy={loopBusy}
-            loopError={loopError}
-            loopOutcome={loopOutcome}
-            loopPending={loopPending}
           />
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -1721,6 +1696,31 @@ ${fenced}`
                     onOpenGitDiff={handleOpenGitDiff}
                     onOpenFile={handleOpenChatFile}
                     onSessionForked={handleSessionForked}
+                    onStartLoop={
+                      loopEnabled
+                        ? () => {
+                            /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
+                            const live = activeKey ? tabActivity[activeKey]?.live : undefined;
+                            if (live === "running" || live === "waiting") {
+                              setLoopError(t("loop.runningHint"));
+                              return;
+                            }
+                            void handleLoopStart();
+                          }
+                        : undefined
+                    }
+                    onStopLoop={loopEnabled ? () => void handleLoopStop() : undefined}
+                    /* 开关关掉时 button 根本不会渲染（另两个 handler 是 undefined），这里保持字面回调。 */
+                    onOpenLoopPending={() => handleCollaborationChange("collab")}
+                    loopRunning={
+                      !!activeKey &&
+                      !!loopKeys[activeKey] &&
+                      (tabActivity[activeKey]?.live === "running" || tabActivity[activeKey]?.live === "waiting")
+                    }
+                    loopBusy={loopBusy}
+                    loopError={loopError}
+                    loopOutcome={loopOutcome}
+                    loopPending={loopPending}
                     /* 协作模式：中间栏与右侧任务流展示同一批内容，这一栏只承担结论。 */
                     condenseTurns={collabSurface}
                   />
