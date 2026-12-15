@@ -9,6 +9,8 @@ import type {
   ObserveInput,
   RecallHit,
   RecallInput,
+  ReflectGroup,
+  ReflectInput,
   RememberInput,
 } from "./types.ts";
 
@@ -19,6 +21,23 @@ const TITLE_MAX = 80;
 const NARRATIVE_MAX = 4000;
 const CONTENT_MAX = 8000;
 const OBSERVE_DEDUP_WINDOW_MS = 60_000;
+// recall 排序 = bm25 分 × 时效衰减（90 天半衰，下限 0.5）× 类型权重。
+const RECENCY_HALF_LIFE_DAYS = 90;
+const RECENCY_FLOOR = 0.5;
+const TYPE_WEIGHT: Record<MemoryType, number> = {
+  bug: 1.2, architecture: 1.2, pattern: 1.15, workflow: 1.1, preference: 1.1, fact: 1,
+};
+// shortcut: reflect 只做 SQL 聚合（不调 LLM），语义归纳留给 agent 读结果；要模型归纳再接。
+const REFLECT_DEFAULT_PER_TYPE = 5;
+const REFLECT_MAX_PER_TYPE = 20;
+
+function boostedScore(base: number, createdAt: string, type?: string): number {
+  const ts = Date.parse(createdAt);
+  const ageDays = Number.isFinite(ts) ? Math.max(0, (Date.now() - ts) / 86_400_000) : 0;
+  const decay = Math.max(RECENCY_FLOOR, 0.5 ** (ageDays / RECENCY_HALF_LIFE_DAYS));
+  const weight = (type && TYPE_WEIGHT[type as MemoryType]) || 1;
+  return base * decay * weight;
+}
 
 /** Strip FTS5 operators; return space-joined quoted tokens for safe MATCH. */
 export function sanitizeFtsQuery(q: string): string {
@@ -279,6 +298,7 @@ export class SqliteBackend implements MemoryBackend {
         source_observation_ids_json TEXT,
         is_latest INTEGER NOT NULL,
         parent_id TEXT,
+        evidence_count INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -302,6 +322,11 @@ export class SqliteBackend implements MemoryBackend {
       );
     `);
     this.migrateFtsIfNeeded();
+    // 旧库没有 evidence_count 列：CREATE TABLE IF NOT EXISTS 不会补列。
+    const cols = this.db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "evidence_count")) {
+      this.db.exec("ALTER TABLE memories ADD COLUMN evidence_count INTEGER NOT NULL DEFAULT 1;");
+    }
   }
 
   /**
@@ -381,16 +406,23 @@ export class SqliteBackend implements MemoryBackend {
     this.db.exec("BEGIN");
     try {
       let parentId: string | null = null;
+      // 证据沿 supersede 链累加：近义重写不再丢掉此前的证据计数。
+      let evidenceCount = 1;
       const latest = this.db
         .prepare(
-          `SELECT id, content FROM memories
+          `SELECT id, content, evidence_count FROM memories
            WHERE project_id = ? AND is_latest = 1`
         )
-        .all(input.projectId) as Array<{ id: string; content: string }>;
+        .all(input.projectId) as Array<{
+        id: string;
+        content: string;
+        evidence_count: number;
+      }>;
 
       for (const row of latest) {
         if (isNearDuplicate(content, row.content)) {
           parentId = row.id;
+          evidenceCount = (row.evidence_count ?? 1) + 1;
           this.db
             .prepare(
               `UPDATE memories SET is_latest = 0, updated_at = ? WHERE id = ?`
@@ -406,8 +438,8 @@ export class SqliteBackend implements MemoryBackend {
           `INSERT INTO memories (
             id, project_id, type, title, content,
             concepts_json, files_json, source_observation_ids_json,
-            is_latest, parent_id, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+            is_latest, parent_id, evidence_count, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -421,6 +453,7 @@ export class SqliteBackend implements MemoryBackend {
             ? JSON.stringify(input.sourceObservationIds)
             : null,
           parentId,
+          evidenceCount,
           now,
           now
         );
@@ -469,6 +502,7 @@ export class SqliteBackend implements MemoryBackend {
       const rows = this.db
         .prepare(
           `SELECT m.id, m.title, m.content, m.type, m.created_at,
+                  m.updated_at, m.evidence_count,
                   bm25(memories_fts) AS rank
            FROM memories_fts
            JOIN memories m ON m.id = memories_fts.id
@@ -484,6 +518,8 @@ export class SqliteBackend implements MemoryBackend {
         content: string;
         type: MemoryType;
         created_at: string;
+        updated_at: string;
+        evidence_count: number;
         rank: number;
       }>;
 
@@ -493,9 +529,10 @@ export class SqliteBackend implements MemoryBackend {
           id: r.id,
           title: r.title,
           snippet: snippetOf(r.content),
-          score: -r.rank,
+          score: boostedScore(-r.rank, r.updated_at, r.type),
           type: r.type,
           createdAt: r.created_at,
+          evidenceCount: r.evidence_count,
         });
       }
     }
@@ -527,7 +564,7 @@ export class SqliteBackend implements MemoryBackend {
           id: r.id,
           title: r.title,
           snippet: snippetOf(r.narrative),
-          score: -r.rank,
+          score: boostedScore(-r.rank, r.created_at),
           type: r.kind as RecallHit["type"],
           createdAt: r.created_at,
         });
@@ -546,7 +583,7 @@ export class SqliteBackend implements MemoryBackend {
         for (const tok of shortToks) {
           const rows = this.db
             .prepare(
-              `SELECT id, title, content, type, created_at FROM memories
+              `SELECT id, title, content, type, created_at, evidence_count FROM memories
                WHERE project_id = ? AND is_latest = 1
                  AND (title LIKE ? OR content LIKE ?)
                LIMIT ?`
@@ -562,6 +599,7 @@ export class SqliteBackend implements MemoryBackend {
             content: string;
             type: MemoryType;
             created_at: string;
+            evidence_count: number;
           }>;
           for (const r of rows) {
             if (seen.has(r.id)) continue;
@@ -574,6 +612,7 @@ export class SqliteBackend implements MemoryBackend {
               score: 0,
               type: r.type,
               createdAt: r.created_at,
+              evidenceCount: r.evidence_count,
             });
           }
         }
@@ -698,6 +737,64 @@ export class SqliteBackend implements MemoryBackend {
     }
 
     return { observationId: id };
+  }
+
+  async reflect(input: ReflectInput): Promise<ReflectGroup[]> {
+    return withBusyRetry(() => this.reflectOnce(input), this.busyRetry);
+  }
+
+  /** 按类型聚合最新记忆（证据数优先），供 agent 做归纳，不经 LLM。 */
+  private reflectOnce(input: ReflectInput): ReflectGroup[] {
+    const requested = Math.floor(input.limitPerType ?? REFLECT_DEFAULT_PER_TYPE);
+    const perType = Number.isFinite(requested)
+      ? Math.min(REFLECT_MAX_PER_TYPE, Math.max(1, requested))
+      : REFLECT_DEFAULT_PER_TYPE;
+    const match = input.query ? sanitizeFtsQuery(input.query) : "";
+    type Row = {
+      id: string;
+      title: string;
+      content: string;
+      type: MemoryType;
+      created_at: string;
+      evidence_count: number;
+    };
+    const rows = (
+      match
+        ? this.db
+            .prepare(
+              `SELECT m.id, m.title, m.content, m.type, m.created_at, m.evidence_count
+               FROM memories_fts
+               JOIN memories m ON m.id = memories_fts.id
+               WHERE memories_fts MATCH ? AND m.project_id = ? AND m.is_latest = 1
+               ORDER BY m.evidence_count DESC, m.updated_at DESC`
+            )
+            .all(match, input.projectId)
+        : this.db
+            .prepare(
+              `SELECT id, title, content, type, created_at, evidence_count
+               FROM memories
+               WHERE project_id = ? AND is_latest = 1
+               ORDER BY evidence_count DESC, updated_at DESC`
+            )
+            .all(input.projectId)
+    ) as Row[];
+
+    const groups = new Map<MemoryType, RecallHit[]>();
+    for (const r of rows) {
+      const items = groups.get(r.type) ?? [];
+      if (items.length >= perType) continue;
+      items.push({
+        kind: "memory",
+        id: r.id,
+        title: r.title,
+        snippet: snippetOf(r.content),
+        type: r.type,
+        createdAt: r.created_at,
+        evidenceCount: r.evidence_count,
+      });
+      groups.set(r.type, items);
+    }
+    return [...groups.entries()].map(([type, items]) => ({ type, items }));
   }
 
   async forget(input: ForgetInput): Promise<{ deleted: number }> {

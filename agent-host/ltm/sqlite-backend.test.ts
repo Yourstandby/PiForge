@@ -878,3 +878,82 @@ test("constructor retries pragma/schema init while a connection holds the write 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("evidence count accumulates across supersede chain", async () => {
+  await withTempBackend(async (backend) => {
+    const first = await backend.remember({
+      projectId: "p_ev",
+      content: "长期记忆用 SQLite FTS5 做中文检索，必须启用 trigram tokenizer",
+      type: "architecture",
+    });
+    const second = await backend.remember({
+      projectId: "p_ev",
+      content: "长期记忆用 SQLite FTS5 做中文检索，必须启用 trigram tokenizer 才对",
+      type: "architecture",
+    });
+    assert.notEqual(second.id, first.id);
+    const hits = await backend.recall({
+      projectId: "p_ev",
+      query: "trigram tokenizer",
+      limit: 5,
+    });
+    const latest = hits.find((h) => h.id === second.id);
+    assert.equal(latest?.evidenceCount, 2);
+    // 旧版本仍留在库里（链上可回溯），只是不再出现在 recall。
+    assert.equal(hits.some((h) => h.id === first.id), false);
+  });
+});
+
+test("reflect groups latest memories by type, evidence first", async () => {
+  await withTempBackend(async (backend) => {
+    for (let i = 0; i < 3; i++) {
+      await backend.remember({
+        projectId: "p_ref",
+        content: `sqlite wal 模式必须开 busy_timeout，第 ${i} 次踩到锁`,
+        type: "bug",
+      });
+    }
+    await backend.remember({
+      projectId: "p_ref",
+      content: "项目偏好用 pnpm 而不是 npm",
+      type: "preference",
+    });
+    const groups = await backend.reflect({ projectId: "p_ref", limitPerType: 5 });
+    const types = groups.map((g) => g.type);
+    assert.deepEqual(types, ["bug", "preference"]);
+    assert.equal(groups[0].items[0].evidenceCount, 3);
+  });
+});
+
+test("recall prefers recent memories over stale ones", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ltm-"));
+  const dbPath = join(dir, "t.sqlite");
+  const backend = new SqliteBackend(dbPath);
+  try {
+    const old = await backend.remember({
+      projectId: "p_age",
+      content: "session root cleanup script lives in scripts/cleanup-roots.mjs",
+      type: "fact",
+    });
+    const fresh = await backend.remember({
+      projectId: "p_age",
+      content: "session root cleanup runbook updated for release",
+      type: "fact",
+    });
+    const other = new DatabaseSync(dbPath);
+    other
+      .prepare("UPDATE memories SET updated_at = ? WHERE id = ?")
+      .run("2020-01-01T00:00:00.000Z", old.id);
+    other.close();
+    const hits = await backend.recall({
+      projectId: "p_age",
+      query: "session root cleanup",
+      limit: 5,
+    });
+    const ids = hits.map((h) => h.id);
+    assert.ok(ids.indexOf(fresh.id) < ids.indexOf(old.id));
+  } finally {
+    await backend.close?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

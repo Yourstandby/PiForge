@@ -194,6 +194,49 @@ export function startIteration(cwd: string, input: StartIterationInput): StartIt
 }
 
 /** 一轮结束时记结果。失败不抛：账本是观测面，不该反过来影响 loop 的结论。 */
+/**
+ * 直接 `loop_run` 开跑（没走 iteration_start）时补一条"开着"的轮次记录。
+ *
+ * 和 startIteration 的区别只有一条：**只写账本，不归档也不删计划**。归档是给
+ * "真开新一轮"用的，这里只是让正在跑的这一轮在 .pi/iterations.json 里有 id ——
+ * 标签栏的 Loop 指示灯与面板迭代条都读这本账，没它灯永远不亮。
+ */
+export function ensureOpenIteration(cwd: string, requirement: string): IterationRecord {
+  const ledger = readIterations(cwd);
+  if (ledger.current && ledger.current.finishedAt === null) return ledger.current;
+  const record: IterationRecord = {
+    id: nextIterationId(ledger),
+    requirement: requirement.trim() || "loop_run",
+    startedAt: Date.now(),
+    finishedAt: null,
+    outcome: null,
+    verified: 0,
+    total: 0,
+    inheritance: "partial",
+  };
+  const history = ledger.current
+    ? [...ledger.history, ledger.current].slice(-MAX_ITERATION_HISTORY)
+    : ledger.history;
+  writeIterations(cwd, { version: 1, current: record, history });
+  return record;
+}
+
+/**
+ * 手动「停止 Loop」用：只关掉还开着的那一轮，已经结束的不改写。
+ *
+ * 会话 abort 只会停 agent，不会碰账本 —— 之前账本一直 finishedAt=null，Loop
+ * 按钮就永远停在「停止 Loop」，点它也没任何变化。
+ */
+export function abortIteration(cwd: string): IterationRecord | null {
+  const ledger = readIterations(cwd);
+  if (!ledger.current || ledger.current.finishedAt !== null) return ledger.current;
+  return finishIteration(cwd, {
+    outcome: "aborted",
+    verified: ledger.current.verified,
+    total: ledger.current.total,
+  });
+}
+
 export function finishIteration(
   cwd: string,
   input: { outcome: string; verified: number; total: number; now?: number },

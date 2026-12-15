@@ -108,6 +108,7 @@ import {
 } from "../lib/domain-tools.ts";
 import { desktopOutputStyleInlineExtension } from "./desktop-output-style-extension.ts";
 import { desktopLoopInlineExtension } from "./desktop-loop-extension.ts";
+import { desktopAskInlineExtension } from "./desktop-ask-extension.ts";
 import { desktopPlanInlineExtension } from "./desktop-plan-extension.ts";
 import { desktopBrowserInlineExtension } from "./desktop-browser-extension.ts";
 import { desktopTerminalInlineExtension } from "./desktop-terminal-extension.ts";
@@ -2244,7 +2245,10 @@ export async function startRpcSession(
           enabled: () => desktop.planProgressEnabled !== false,
         }),
         // 自动 loop：默认 dryRun（只跑调度不派活），要真跑得显式传 dryRun: false。
-        desktopLoopInlineExtension(),
+        // 实验功能：设置里 loopEnabled 打开才注册（工具 + 提示词一起消失）。
+        desktopLoopInlineExtension({ isEnabled: () => desktop.loopEnabled === true }),
+        // ask_user 是通用能力（默认开），不再跟 loop 那个实验开关走。
+        desktopAskInlineExtension({ isEnabled: () => desktop.askUserEnabled !== false }),
         desktopLtmInlineExtension({ getCwd: () => cwd }),
         // 归属会话：进程终态唤醒要用它（PIFORGE_PROCESS_WAKE=1 才真叫醒，见 auto-resume.ts）。
         desktopProcessInlineExtension({ getCwd: () => cwd, getSessionId: () => sessionId }),

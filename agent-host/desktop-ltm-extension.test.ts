@@ -11,10 +11,11 @@ import {
 import { resetMemoryServiceForTests } from "./ltm/service.ts";
 import { PLAN_TOOLS } from "../lib/approval-policy.ts";
 
-test("MEMORY_TOOL_NAMES lists save/recall/forget", () => {
+test("MEMORY_TOOL_NAMES lists save/recall/reflect/forget", () => {
   assert.deepEqual([...MEMORY_TOOL_NAMES].sort(), [
     "memory_forget",
     "memory_recall",
+    "memory_reflect",
     "memory_save",
   ]);
 });

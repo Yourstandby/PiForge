@@ -10,6 +10,8 @@ import type {
   ObserveInput,
   RecallHit,
   RecallInput,
+  ReflectGroup,
+  ReflectInput,
   RememberInput,
 } from "./types.ts";
 
@@ -21,6 +23,7 @@ export type RememberFromCwdInput = Omit<RememberInput, "projectId">;
 export type RecallFromCwdInput = Omit<RecallInput, "projectId">;
 export type ObserveFromCwdInput = Omit<ObserveInput, "projectId">;
 export type ForgetFromCwdInput = Omit<ForgetInput, "projectId">;
+export type ReflectFromCwdInput = Omit<ReflectInput, "projectId">;
 
 type LtmServiceGlobal = {
   __piforgeLtmService?: MemoryService;
@@ -51,6 +54,10 @@ class NoopMemoryBackend implements MemoryBackend {
   async forget(input: ForgetInput): Promise<{ deleted: number }> {
     void input;
     throw new Error(LTM_DISABLED);
+  }
+  async reflect(input: ReflectInput): Promise<ReflectGroup[]> {
+    void input;
+    return [];
   }
   async health(): Promise<{ ok: boolean; backend: string; detail?: string }> {
     return { ok: false, backend: "disabled", detail: LTM_DISABLED };
@@ -123,6 +130,17 @@ export class MemoryService {
   ): Promise<RecallHit[]> {
     this.assertEnabled();
     return this.backend.recall({
+      ...input,
+      projectId: projectIdFromCwd(cwd),
+    });
+  }
+
+  async reflectFromCwd(
+    cwd: string,
+    input: ReflectFromCwdInput
+  ): Promise<ReflectGroup[]> {
+    this.assertEnabled();
+    return this.backend.reflect({
       ...input,
       projectId: projectIdFromCwd(cwd),
     });

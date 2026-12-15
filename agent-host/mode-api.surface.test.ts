@@ -76,7 +76,7 @@ test("wrapper set_agent_mode + extension_ui_response path", async () => {
   w.initPolicy("ask", "default");
   await w.send({ type: "set_agent_mode", mode: "plan" });
   // 切到 plan 不改工具装载（否则整段前缀缓存作废）；只读靠执行期拦截。
-  assert.deepEqual(tools.at(-1)?.slice().sort(), ["bash", "edit", "read", "write"]);
+  assert.deepEqual(tools.at(-1)?.slice().sort(), ["ask_user", "bash", "edit", "read", "write"]);
 
   const bridge = new ExtensionUiBridge(() => {});
   w.attachUiBridge(bridge);

@@ -149,6 +149,16 @@ export interface DesktopSettings {
    * 只关掉完成卡，扩展的告警/错误通知照常弹 —— 那是不能吞掉的。
    */
   inAppNotifications?: boolean;
+  /**
+   * ask_user 工具（默认开）：模型需要用户在几个方案里挑一个时，弹可点击的选项。
+   * 关掉后普通对话与 loop 里都不再声明这个工具（schema + 提示词一起消失）。
+   */
+  askUserEnabled?: boolean;
+  /**
+   * 自动 loop（**实验，默认关**）：标签栏 Loop 按钮、协作面板的迭代条与人审按钮、
+   * 以及 loop_run / iteration_start 那整套工具都跟着它。关 = 与做这功能之前一致。
+   */
+  loopEnabled?: boolean;
   /** 当前生效的场景档案（默认 normal）。 */
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
@@ -176,6 +186,10 @@ export function defaultDesktopSettings(): DesktopSettings {
     // `on` 15 轮、墙钟同量级（`docs/measurements/rounds-ab.md`）。轮次来自「一次搜索
     // 一条命令」和「一个 edit 一轮」，改的是 `prompts/` 里的规则与工具输出额度。
     codemodeMode: "only",
+    // 通用能力，默认开；关掉时工具与提示词一起消失。
+    askUserEnabled: true,
+    // 实验：默认关，UI 与工具一起收起来。
+    loopEnabled: false,
     // Browser capabilities are explicit opt-ins for the agent.
     browserReadEnabled: false,
     browserInteractEnabled: false,
@@ -292,6 +306,14 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.bgTaskEnabled === "boolean") {
     result.bgTaskEnabled = obj.bgTaskEnabled;
   }
+  // 默认关（实验）：不写就是 undefined，读取侧按 false 处理。
+  if (typeof obj.loopEnabled === "boolean") {
+    result.loopEnabled = obj.loopEnabled;
+  }
+  // 默认开：不写就是 undefined，读取侧按 true 处理。
+  if (typeof obj.askUserEnabled === "boolean") {
+    result.askUserEnabled = obj.askUserEnabled;
+  }
   // 默认开：同上，不写就不落字段。
   if (typeof obj.inAppNotifications === "boolean") {
     result.inAppNotifications = obj.inAppNotifications;
@@ -379,6 +401,8 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
     "bgTaskEnabled",
     "taskContractGateEnabled",
     "inAppNotifications",
+    "loopEnabled",
+    "askUserEnabled",
   ] as const) {
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       return `${key} must be a boolean`;

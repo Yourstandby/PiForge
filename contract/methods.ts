@@ -649,6 +649,12 @@ export interface AgentHostMethods {
     result: { ok: boolean; text: string; taskId: string; decision: string; wasPending: boolean };
   };
 
+  /** 关掉账本里开着的那一轮（手动停止 Loop）。 */
+  "loop.abort": {
+    params: { cwd: string };
+    result: { ok: boolean };
+  };
+
   // ---- fleet agent profiles (persistent, manually managed) ----
   "fleet.list": {
     params: Record<string, never>;
@@ -961,6 +967,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "board.read",
   "board.post",
   "loop.decide",
+  "loop.abort",
   "loop.status",
   "fleet.list",
   "fleet.save",

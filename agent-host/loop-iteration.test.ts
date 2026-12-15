@@ -4,7 +4,7 @@ import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyPlan, saveProjectPlan } from "./project-plan.ts";
-import { finishIteration, readIterations, startIteration } from "./loop-iteration.ts";
+import { abortIteration, finishIteration, readIterations, startIteration } from "./loop-iteration.ts";
 import { loadKnowledge } from "./loop-knowledge.ts";
 
 function workspace(): string {
@@ -87,6 +87,23 @@ test("空需求直接拒绝", () => {
     const started = startIteration(dir, { requirement: "   " });
     assert.equal(started.ok, false);
     assert.ok(existsSync(join(dir, ".pi", "project.json")), "拒绝时不能动当前计划");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("手动停止 Loop 关掉开着的那一轮，不覆盖已结束的结局", () => {
+  const dir = workspace();
+  try {
+    const started = startIteration(dir, { requirement: "跑一轮", inheritance: "none" });
+    assert.equal(started.ok, true);
+    const aborted = abortIteration(dir);
+    assert.equal(aborted?.outcome, "aborted");
+    assert.notEqual(aborted?.finishedAt, null);
+    const second = startIteration(dir, { requirement: "第二轮", inheritance: "none" });
+    assert.equal(second.ok, true);
+    finishIteration(dir, { outcome: "complete", verified: 1, total: 1 });
+    assert.equal(abortIteration(dir)?.outcome, "complete");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

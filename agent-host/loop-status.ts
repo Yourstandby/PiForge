@@ -8,6 +8,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readIterations, type IterationLedger } from "./loop-iteration.ts";
+import { pendingApprovalTaskIds } from "./approval-gate.ts";
 import { readSession, type SessionRecord } from "./loop-session-log.ts";
 
 export interface TaskRoundSummary {
@@ -23,6 +24,8 @@ export interface TaskRoundSummary {
 export interface LoopStatus {
   iteration: IterationLedger;
   tasks: TaskRoundSummary[];
+  /** 挂着人审门、在等人批的任务 id（标签栏的 Loop 按钮靠它提示"有你的事"）。 */
+  pendingApprovals: string[];
 }
 
 const TASK_DIR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -62,5 +65,5 @@ export function readTaskSummaries(cwd: string, limit = 3): TaskRoundSummary[] {
 }
 
 export function readLoopStatus(cwd: string): LoopStatus {
-  return { iteration: readIterations(cwd), tasks: readTaskSummaries(cwd) };
+  return { iteration: readIterations(cwd), tasks: readTaskSummaries(cwd), pendingApprovals: pendingApprovalTaskIds(cwd) };
 }

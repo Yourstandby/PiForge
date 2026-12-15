@@ -52,6 +52,7 @@ import { collectRunningTools } from "@/lib/running-tools";
 import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
+import { LoopButton } from "./LoopButton";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
 import { ModalSurface } from "./ModalSurface";
@@ -113,12 +114,26 @@ interface Props {
    * running = 正在生成/调用工具；waiting = 需要用户处理；idle = 空闲。
    */
   onActivityChange?: (activity: "idle" | "running" | "waiting", summary?: string) => void;
+  /**
+   * 把「官方发送路径」交给标签栏：Loop 按钮走它发指令，才会有人物气泡、流状态、
+   * 发送失败提示。直连 /api/agent/<id> 会绕过这一整套（气泡不显示、运行态不上报）。
+   */
+  onRegisterSend?: (send: ((text: string) => void) | null) => void;
   /** Insert a rendered Markdown code block into the composer. */
   onInsertCode?: (code: string, language?: string) => void;
   /** File currently open in the right panel; empty when nothing is open. */
   applyTargetName?: string | null;
-  /** 右侧面板可见时让位：那张悬浮仓库卡只在面板收起时出现。 */
+  /** 已弃用：仓库卡始终显示，打开右栏不再隐藏它。保留字段兼容既有调用方。 */
   rightPanelOpen?: boolean;
+  /** 对话栏右上角的「Loop」按钮；省略 onStartLoop 时不渲染。 */
+  onStartLoop?: () => void;
+  onStopLoop?: () => void;
+  onOpenLoopPending?: () => void;
+  loopRunning?: boolean;
+  loopBusy?: boolean;
+  loopError?: string | null;
+  loopOutcome?: string | null;
+  loopPending?: number;
   /** Ask the workbench to apply a code block to that file (shows a confirm dialog). */
   onApplyCode?: (code: string, language?: string) => void;
   /** Open the repository Git Diff pane in the right panel. */
@@ -243,12 +258,20 @@ function ChatSession({
   onNewSession,
   onInsertCode,
   applyTargetName,
-  rightPanelOpen = false,
   onApplyCode,
   onOpenGitDiff,
   onActivityChange,
+  onRegisterSend,
   active = true,
   onReload,
+  onStartLoop,
+  onStopLoop,
+  onOpenLoopPending,
+  loopRunning,
+  loopBusy,
+  loopError,
+  loopOutcome,
+  loopPending,
 }: Props & { onReload: () => void }) {
   const { soundEnabled, onSoundToggle, playDoneSound } = useAudio();
 
@@ -355,6 +378,15 @@ function ChatSession({
       }
     },
   });
+
+  /* 订阅方拿到的是稳定引用的转发器：handleSend 每次渲染都换，但转发器不变。 */
+  const handleSendRef = useRef(chat.handleSend);
+  handleSendRef.current = chat.handleSend;
+  useEffect(() => {
+    if (!onRegisterSend) return;
+    onRegisterSend((text: string) => void handleSendRef.current(text));
+    return () => onRegisterSend(null);
+  }, [onRegisterSend]);
 
   const currentModel = chat.displayModel ?? null;
 
@@ -2012,6 +2044,20 @@ function ChatSession({
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
   const ledger = agentsFrame?.usage.find((item) => item.sessionId === session?.id) ?? null;
 
+  /* 开关关掉时三个 handler 都是 undefined，按钮干脆不渲染。 */
+  const loopButton =
+    onStartLoop && onStopLoop && onOpenLoopPending ? (
+      <LoopButton
+        running={loopRunning}
+        busy={loopBusy}
+        error={loopError}
+        outcome={loopOutcome}
+        pending={loopPending}
+        onStart={onStartLoop}
+        onStop={onStopLoop}
+        onOpenPending={onOpenLoopPending}
+      />
+    ) : null;
   const composer = (
     <div className="flex flex-col gap-2">
       {/* 模型连接失败 / 自动重试：pi 的 auto_retry_start 自带原因，之前这条链路没有渲染出口 */}
@@ -2292,7 +2338,16 @@ function ChatSession({
           </button>
         </div>
       )}
+      {chat.extensionUiRequest?.method === "select" && (
+        <div className="w-full shrink-0">
+          <ExtensionUiDialog
+            request={chat.extensionUiRequest}
+            onRespond={chat.handleExtensionUiRespond}
+          />
+        </div>
+      )}
       <Composer
+        loopSlot={loopButton}
         sessionId={session?.id ?? null}
         value={draft}
         onValueChange={onDraftChange}
@@ -2485,8 +2540,9 @@ function ChatSession({
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FCFCFA]">
       {/* Extension UI: an extension awaiting input/select/confirm blocks the
           agent until this dialog answers, so it must render for every view. */}
+      {/* select 走输入框上方的内联面板（见下面 <Composer 上方），这里只留确认/输入类弹窗。 */}
       <ExtensionUiDialog
-        request={chat.extensionUiRequest}
+        request={chat.extensionUiRequest?.method === "select" ? null : chat.extensionUiRequest}
         onRespond={chat.handleExtensionUiRespond}
       />
 
@@ -2537,7 +2593,7 @@ function ChatSession({
               保证任何浮层都不会溢出到右边的终端/文件面板里去。 */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
           {/* 右上角悬浮仓库卡（t3 那张的位置）：默认收起成一个胶囊，点开才是卡片。 */}
-          {!rightPanelOpen && <RepoWidget key={session?.cwd ?? newSessionCwd ?? ""} cwd={session?.cwd ?? newSessionCwd ?? null} sessionId={session?.id ?? null} />}
+          <RepoWidget key={session?.cwd ?? newSessionCwd ?? ""} cwd={session?.cwd ?? newSessionCwd ?? null} sessionId={session?.id ?? null} />
           <div
             ref={scrollRef}
             data-chat-scroll="true"

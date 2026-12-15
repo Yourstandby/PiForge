@@ -194,6 +194,7 @@ const ACTION_TEXT: Record<DomainToolName, Record<string, string>> = {
   },
   memory: {
     recall: "Search stored memories and observations by query.",
+    reflect: "Consolidated view of stored memories grouped by type.",
     save: "Store a durable memory: preference, architecture note, bug, fact, workflow or pattern.",
     forget: "Delete memories by id.",
   },

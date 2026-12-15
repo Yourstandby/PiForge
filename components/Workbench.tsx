@@ -24,6 +24,9 @@ import { FilePanel } from "./FilePanel";
 import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
+import { buildLoopPrompt } from "@/lib/loop-prompt";
+import { useLoopEnabled } from "@/hooks/useLoopEnabled";
+import { sendAgentCommand } from "@/lib/agent-client";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
 import { SettingsCenter, type SettingsTab } from "./SettingsCenter";
 import { ApplyCodeModal } from "./ApplyCodeModal";
@@ -161,6 +164,8 @@ const RightPanelPane = memo(FilePanel);
 
 interface PaneHandlers {
   onDraftChange: (value: string) => void;
+  /** 面板把自己的发送函数交上来（Loop 按钮走它）。 */
+  onRegisterSend: (send: ((text: string) => void) | null) => void;
   onSessionCreated: (session: SessionInfo) => void;
   onNewSession: () => void;
   onActivityChange: (activity: "idle" | "running" | "waiting", summary?: string) => void;
@@ -821,6 +826,117 @@ ${fenced}`
    * `electronAPI.openWindow`); the browser dev build falls back to the
    * server-side Windows picker plus a new tab.
    */
+  /**
+   * 「Loop」按钮：往当前会话投一条固定指令（边界 + 判据见 lib/loop-prompt）。
+   * 新会话标签还没有 session，指令先落进输入框 —— 首条 prompt 的建会话流程
+   * 在 ChatSurface 手里，这里不复制一份。
+   */
+  /* 实验开关：关着时按钮/轮询/停止一起收起（设置里 loopEnabled，默认关）。 */
+  const loopEnabled = useLoopEnabled();
+  const [loopBusy, setLoopBusy] = useState(false);
+  const [loopError, setLoopError] = useState<string | null>(null);
+  /* 跑没跑不读账本：搜索循环不调 iteration_finish，账本的 finishedAt 永远是 null，
+     灯会一直停在「停止」。改成跟着本会话自己的一轮走（tabActivity.live），
+     点过 Loop 的那个标签才认——普通一轮不该显示成 loop。 */
+  const [loopKeys, setLoopKeys] = useState<Record<string, boolean>>({});
+  /* 每个标签自己的发送函数（ChatSurface 挂载时登记，卸载时撤销）。 */
+  const tabSendersRef = useRef(new Map<string, (text: string) => void>());
+  const [loopOutcome, setLoopOutcome] = useState<string | null>(null);
+  const [loopPending, setLoopPending] = useState(0);
+  /* 点完按钮立刻读一次，不用等 15s 那一拍：否则用户看到的永远是上一拍的状态。 */
+  const refreshLoopStatusRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!activeCwd || !loopEnabled) return;
+    let alive = true;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/loop/status?cwd=" + encodeURIComponent(activeCwd));
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          iteration?: { current?: { finishedAt?: number | null; outcome?: string | null } | null };
+          pendingApprovals?: string[];
+        };
+        const current = data.iteration?.current ?? null;
+        if (alive) {
+          setLoopOutcome(current?.finishedAt != null ? (current.outcome ?? null) : null);
+          setLoopPending(data.pendingApprovals?.length ?? 0);
+        }
+      } catch {
+        // 读数失败不报警：下一轮轮询会自己恢复。
+      }
+    };
+    refreshLoopStatusRef.current = () => void load();
+    void load();
+    const timer = setInterval(load, 15_000);
+    return () => {
+      alive = false;
+      refreshLoopStatusRef.current = () => undefined;
+      clearInterval(timer);
+    };
+  }, [activeCwd, loopEnabled]);
+  const handleLoopStart = useCallback(async () => {
+    const key = activeKey;
+    if (!key) return;
+    /* 没目标不开跑：LOOP_PROMPT 本身不带任务，发出去 agent 只能自己猜目标白烧 token。 */
+    const goal = (drafts[key] ?? "").trim();
+    if (!goal) {
+      setLoopError(t("loop.needGoal"));
+      return;
+    }
+    /* 走 ChatSurface 自己的发送路径（建会话 / 人物气泡 / 流状态 / 失败提示都在那里）。
+       直连 /api/agent/<id> 会绕过它 —— 消息气泡不显示、运行态也不上报，
+       表现就是「点了 Loop 像是什么都没发生」。 */
+    const send = tabSendersRef.current.get(key);
+    if (!send) {
+      setLoopError(t("loop.notReady"));
+      return;
+    }
+    setLoopBusy(true);
+    setLoopError(null);
+    try {
+      send(buildLoopPrompt(goal));
+      setDraftForTab(key, "");
+      setLoopKeys((prev) => ({ ...prev, [key]: true }));
+    } catch (error) {
+      setLoopError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoopBusy(false);
+      refreshLoopStatusRef.current();
+    }
+  }, [activeKey, drafts, setDraftForTab, t]);
+
+  /* 报错不常驻：几秒后自己收，不然标签栏一直挂着上次失败的提示。 */
+  useEffect(() => {
+    if (!loopError) return;
+    const timer = setTimeout(() => setLoopError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [loopError]);
+
+  /** 「停止 Loop」= 中断本会话当前这一轮（loop 就是这一轮里的 agent 自己在转）。 */
+  const handleLoopStop = useCallback(async () => {
+    const active = tabs.find((tab) => tab.key === activeKey) ?? null;
+    const sessionId = active?.session?.id ?? null;
+    setLoopBusy(true);
+    setLoopError(null);
+    try {
+      if (sessionId) await sendAgentCommand(sessionId, { type: "abort" });
+      if (activeKey) setLoopKeys((prev) => ({ ...prev, [activeKey]: false }));
+      /* 只 abort 会话不动账本：这一轮的 finishedAt 还是 null，按钮永远停在「停止 Loop」。 */
+      if (activeCwd) {
+        await fetch("/api/loop/abort", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd: activeCwd }),
+        });
+      }
+    } catch (error) {
+      setLoopError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoopBusy(false);
+      refreshLoopStatusRef.current();
+    }
+  }, [tabs, activeKey, activeCwd]);
+
   const handleAddProject = useCallback(async () => {
     setProjectError(null);
     const api = getElectronApi();
@@ -1149,6 +1265,10 @@ ${fenced}`
         const key = tab.key;
         handlers = {
           onDraftChange: (value) => paneActionsRef.current.setDraftForTab(key, value),
+          onRegisterSend: (send) => {
+            if (send) tabSendersRef.current.set(key, send);
+            else tabSendersRef.current.delete(key);
+          },
           onSessionCreated: (session) => paneActionsRef.current.handleSessionCreated(key, session),
           onNewSession: () => {
             const current = tabsRef.current.find((item) => item.key === key);
@@ -1564,6 +1684,7 @@ ${fenced}`
                     active={tab.key === activeKey}
                     modelsRefreshKey={modelsVersion}
                     onDraftChange={handlers.onDraftChange}
+                    onRegisterSend={handlers.onRegisterSend}
                     onSessionCreated={handlers.onSessionCreated}
                     onSessionRenamed={handleSessionRenamed}
                     onNewSession={handlers.onNewSession}
@@ -1575,6 +1696,31 @@ ${fenced}`
                     onOpenGitDiff={handleOpenGitDiff}
                     onOpenFile={handleOpenChatFile}
                     onSessionForked={handleSessionForked}
+                    onStartLoop={
+                      loopEnabled
+                        ? () => {
+                            /* 这一轮还在跑（含 queue 排队场景）：再发只会又进队列，之前点 4 次排了 4 条。 */
+                            const live = activeKey ? tabActivity[activeKey]?.live : undefined;
+                            if (live === "running" || live === "waiting") {
+                              setLoopError(t("loop.runningHint"));
+                              return;
+                            }
+                            void handleLoopStart();
+                          }
+                        : undefined
+                    }
+                    onStopLoop={loopEnabled ? () => void handleLoopStop() : undefined}
+                    /* 开关关掉时 button 根本不会渲染（另两个 handler 是 undefined），这里保持字面回调。 */
+                    onOpenLoopPending={() => handleCollaborationChange("collab")}
+                    loopRunning={
+                      !!activeKey &&
+                      !!loopKeys[activeKey] &&
+                      (tabActivity[activeKey]?.live === "running" || tabActivity[activeKey]?.live === "waiting")
+                    }
+                    loopBusy={loopBusy}
+                    loopError={loopError}
+                    loopOutcome={loopOutcome}
+                    loopPending={loopPending}
                     /* 协作模式：中间栏与右侧任务流展示同一批内容，这一栏只承担结论。 */
                     condenseTurns={collabSurface}
                   />
