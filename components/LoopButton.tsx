@@ -14,13 +14,23 @@ interface Props {
   error?: string | null;
   /** 上一条迭代的结局（complete / stalled / budget-exhausted …），只在跑完时显示。 */
   outcome?: string | null;
+  /** 有几个任务挂着人审门在等人批。 */
+  pending?: number;
   onStart: () => void;
   onStop: () => void;
 }
 
-export function LoopButton({ running, busy, error, outcome, onStart, onStop }: Props) {
+export function LoopButton({ running, busy, error, outcome, pending, onStart, onStop }: Props) {
   const { t } = useI18n();
-  const title = error ?? (running ? t("loop.stopHint") : outcome ? t("loop.lastOutcome") + "：" + outcome : t("loop.startHint"));
+  const title =
+    error ??
+    (pending
+      ? t("loop.pendingHint") + "：" + pending
+      : running
+        ? t("loop.stopHint")
+        : outcome
+          ? t("loop.lastOutcome") + "：" + outcome
+          : t("loop.startHint"));
   return (
     <button
       type="button"
@@ -36,8 +46,10 @@ export function LoopButton({ running, busy, error, outcome, onStart, onStop }: P
             : "font-normal text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
       }`}
     >
-      {running && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />}
+      {running && !pending && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />}
+      {!!pending && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warning" />}
       {busy ? t("loop.busy") : t(running ? "loop.stop" : "loop.start")}
+      {!!pending && <span className="font-mono text-[11px]">{pending}</span>}
     </button>
   );
 }

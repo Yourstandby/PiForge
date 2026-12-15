@@ -834,6 +834,9 @@ ${fenced}`
      15s 轮询与协作面板的迭代条同一口径，按钮不是高频读数。 */
   const [loopRunning, setLoopRunning] = useState(false);
   const [loopOutcome, setLoopOutcome] = useState<string | null>(null);
+  const [loopPending, setLoopPending] = useState(0);
+  /* 点完按钮立刻读一次，不用等 15s 那一拍：否则用户看到的永远是上一拍的状态。 */
+  const refreshLoopStatusRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!activeCwd) return;
     let alive = true;
@@ -843,20 +846,24 @@ ${fenced}`
         if (!response.ok) return;
         const data = (await response.json()) as {
           iteration?: { current?: { finishedAt?: number | null; outcome?: string | null } | null };
+          pendingApprovals?: string[];
         };
         const current = data.iteration?.current ?? null;
         if (alive) {
           setLoopRunning(!!current && current.finishedAt == null && !current.outcome);
           setLoopOutcome(current?.finishedAt != null ? (current.outcome ?? null) : null);
+          setLoopPending(data.pendingApprovals?.length ?? 0);
         }
       } catch {
         // 读数失败不报警：下一轮轮询会自己恢复。
       }
     };
+    refreshLoopStatusRef.current = () => void load();
     void load();
     const timer = setInterval(load, 15_000);
     return () => {
       alive = false;
+      refreshLoopStatusRef.current = () => undefined;
       clearInterval(timer);
     };
   }, [activeCwd]);
@@ -875,8 +882,13 @@ ${fenced}`
         if (cached) {
           sessionId = cached.sessionId;
         } else {
-          const target = active?.newSessionCwd ?? activeCwd;
-          if (!target) throw new Error("没有工作区：先选一个项目文件夹");
+          let target = active?.newSessionCwd ?? activeCwd;
+          if (!target) {
+            // 和「新会话」同一条兜底：Host 记着的默认目录还能用。
+            const res = await fetch("/api/default-cwd", { method: "POST" }).catch(() => null);
+            if (res?.ok) target = ((await res.json()) as { cwd?: string }).cwd ?? null;
+          }
+          if (!target) throw new Error("没有工作区：先在左侧选一个项目文件夹，再点 Loop");
           const reserved = await reserveSession(target);
           reservedTabsRef.current.set(key, { sessionId: reserved.sessionId });
           adoptReservedRef.current(key, reservedSessionInfo(reserved));
@@ -892,6 +904,7 @@ ${fenced}`
       setLoopError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoopBusy(false);
+      refreshLoopStatusRef.current();
     }
   }, [tabs, activeKey, activeCwd]);
 
@@ -908,6 +921,7 @@ ${fenced}`
       setLoopError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoopBusy(false);
+      refreshLoopStatusRef.current();
     }
   }, [tabs, activeKey]);
 
@@ -1634,6 +1648,7 @@ ${fenced}`
             loopBusy={loopBusy}
             loopError={loopError}
             loopOutcome={loopOutcome}
+            loopPending={loopPending}
           />
 
           <div className="relative flex min-h-0 min-w-0 flex-1">

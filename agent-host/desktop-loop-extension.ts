@@ -17,7 +17,7 @@ import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adap
 import { loadProjectPlan } from "./project-plan.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { runHooks, hookPointForEvent } from "./loop-hooks.ts";
-import { finishIteration, startIteration } from "./loop-iteration.ts";
+import { ensureOpenIteration, finishIteration, startIteration } from "./loop-iteration.ts";
 import { classifyLoopIntent, renderIntent } from "./loop-intent.ts";
 import { getCollabBoard } from "./collab-board.ts";
 import { resolveBoardScope } from "./board-scope.ts";
@@ -255,6 +255,9 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
             details: { kind: "loop", ok: true, ...summary },
           };
         }
+
+        // 真跑之前先保证账本里有这一轮：没走 iteration_start 也要能读出"正在跑"。
+        ensureOpenIteration(ctx.cwd, plan.requirement);
 
         // 阶段 hook 排队：loop 不等非阻塞 hook，但退出前一定把结果收齐。
         const hookQueue: Array<Promise<unknown>> = [];

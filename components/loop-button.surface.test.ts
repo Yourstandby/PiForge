@@ -16,6 +16,13 @@ test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () =>
   assert.ok(!wb.includes("setDraftForTab(activeKey, LOOP_PROMPT)"), "不能再退化成只填输入框");
 });
 
+test("按钮带待批数字，动作后立刻刷新状态（不等 15s）", () => {
+  const wb = read("components/Workbench.tsx");
+  assert.ok(wb.includes("refreshLoopStatusRef.current()"), "start/stop 收尾都要刷一次");
+  assert.match(wb, /setLoopPending\(data\.pendingApprovals\?\.length \?\? 0\)/);
+  assert.match(read("components/LoopButton.tsx"), /\{!!pending && <span className="font-mono/);
+});
+
 test("loop 在跑时按钮变成停止，点它中断本会话这一轮", () => {
   const wb = read("components/Workbench.tsx");
   assert.match(wb, /\{ type: "abort" \}/);
@@ -36,7 +43,7 @@ test("启动指令显式要求 tokenCap，别让默认 50 万先触发 budget-ex
 
 test("Loop 的 i18n key 中英都有", () => {
   const dict = read("lib/i18n/dictionaries.ts");
-  for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome"]) {
+  for (const key of ["loop.start", "loop.busy", "loop.startHint", "loop.stop", "loop.stopHint", "loop.lastOutcome", "loop.pendingHint"]) {
     assert.equal(dict.split(`"${key}":`).length - 1, 2, key);
   }
 });

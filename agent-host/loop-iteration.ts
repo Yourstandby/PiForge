@@ -194,6 +194,33 @@ export function startIteration(cwd: string, input: StartIterationInput): StartIt
 }
 
 /** 一轮结束时记结果。失败不抛：账本是观测面，不该反过来影响 loop 的结论。 */
+/**
+ * 直接 `loop_run` 开跑（没走 iteration_start）时补一条"开着"的轮次记录。
+ *
+ * 和 startIteration 的区别只有一条：**只写账本，不归档也不删计划**。归档是给
+ * "真开新一轮"用的，这里只是让正在跑的这一轮在 .pi/iterations.json 里有 id ——
+ * 标签栏的 Loop 指示灯与面板迭代条都读这本账，没它灯永远不亮。
+ */
+export function ensureOpenIteration(cwd: string, requirement: string): IterationRecord {
+  const ledger = readIterations(cwd);
+  if (ledger.current && ledger.current.finishedAt === null) return ledger.current;
+  const record: IterationRecord = {
+    id: nextIterationId(ledger),
+    requirement: requirement.trim() || "loop_run",
+    startedAt: Date.now(),
+    finishedAt: null,
+    outcome: null,
+    verified: 0,
+    total: 0,
+    inheritance: "partial",
+  };
+  const history = ledger.current
+    ? [...ledger.history, ledger.current].slice(-MAX_ITERATION_HISTORY)
+    : ledger.history;
+  writeIterations(cwd, { version: 1, current: record, history });
+  return record;
+}
+
 export function finishIteration(
   cwd: string,
   input: { outcome: string; verified: number; total: number; now?: number },
