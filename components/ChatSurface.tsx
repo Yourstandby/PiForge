@@ -2607,6 +2607,22 @@ function ChatSession({
                 transcriptNode
               )}
 
+              {/* 排队消息也在对话里留一条：否则排完只剩输入框里的队列条，看起来像从对话消失。派发后由 follow_up_dispatched 补真实气泡。 */}
+              {chat.followUpQueue.items.map((item, index) => (
+                <div
+                  key={item.id}
+                  data-queued-follow-up={item.id}
+                  className="mt-4 flex flex-col items-end"
+                >
+                  <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-[#F2F3F5] px-3.5 py-2 text-[13px] leading-relaxed text-ink">
+                    {item.message}
+                  </div>
+                  <span className="mt-1 text-[10.5px] text-ink-faint">
+                    {t("composer.queueIndex", { index: index + 1 })} · {t("composer.followUps")}
+                  </span>
+                </div>
+              ))}
+
               {/* 运行中却一条历史都没有：说清原因并给出重试出口，不留静默空白。 */}
               {chat.agentRunning && messages.length === 0 && (
                 <div
