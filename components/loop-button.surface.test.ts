@@ -7,15 +7,17 @@ import { buildLoopPrompt, LOOP_PROMPT } from "../lib/loop-prompt.ts";
 const root = join(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
-test("Loop 按钮挂在协作开关右边，且按当前会话投 prompt", () => {
-  const bar = read("components/SessionTabBar.tsx");
-  assert.ok(bar.indexOf("CollabModeToggle value={collaboration}") < bar.indexOf("<LoopButton"), "按钮必须在协作开关之后");
+test("Loop 按钮挂在对话栏右上角，且按当前会话投 prompt", () => {
+  const surface = read("components/ChatSurface.tsx");
+  assert.match(surface, /<LoopButton/, "按钮必须由对话栏渲染");
+  assert.match(surface, /loopSlot=\{loopButton\}/);
+  assert.match(read("components/Composer.tsx"), /\{loopSlot && <span className="ml-auto">\{loopSlot\}<\/span>\}/);
+  assert.ok(!read("components/SessionTabBar.tsx").includes("LoopButton"), "不能再挂在标签栏");
   const wb = read("components/Workbench.tsx");
   // 必须走 ChatSurface 的发送路径：直连 API 会绕过乐观气泡与运行态上报
   assert.match(wb, /const send = tabSendersRef\.current\.get\(key\)/);
   assert.match(wb, /send\(buildLoopPrompt\(goal\)\)/);
   assert.ok(!wb.includes("message: buildLoopPrompt(goal)"), "不能直连 /api/agent/<id> 发 prompt");
-  const surface = read("components/ChatSurface.tsx");
   assert.match(surface, /onRegisterSend\(\(text: string\) => void handleSendRef\.current\(text\)\)/);
   assert.match(wb, /onRegisterSend=\{handlers\.onRegisterSend\}/);
 });
@@ -104,6 +106,8 @@ test("ask_user：模型能弹可点选项，不再绑 loop 实验开关", () => 
   assert.match(ask, /name: ASK_USER_TOOL_NAME/);
   assert.match(ask, /await ctx\.ui\.select\(question, marked\)/);
   assert.match(ask, /raw\.length < 2/);
+  // defaultActive:false 会把工具从模型的工具列表摘掉 —— 模型看不到就没有选择框
+  assert.match(ask, /defaultActive: true/);
   // 主对话也要用得上：系统提示词里得有一条规则，否则模型不会主动去问
   assert.match(ask, /pi\.on\("before_agent_start"/);
   assert.match(ask, /ASK_GUIDELINE/);

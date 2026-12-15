@@ -57,7 +57,9 @@ export function createDesktopAskFactory(options?: DesktopAskOptions): ExtensionF
       label: "问用户（选项）",
       description: "不确定就问，别猜：把问题给成 2–6 个可点击的选项，用户点一下答完。异步等待回答。",
       parameters: AskParams,
-      defaultActive: false,
+      // 必须默认激活：defaultActive:false 会把工具从模型的工具列表里摘掉，
+      // 模型看不到 ask_user 就永远不会弹选项（用户只剩打字这一条路）。
+      defaultActive: true,
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const question = params.question.trim();
         const raw = params.options.map((item) => item.trim()).filter((item) => item.length > 0);
