@@ -221,7 +221,10 @@ let ignoreEventsUntil = 0;
 
 function isWatchedHostFile(absolutePath) {
   const rel = path.relative(repoRoot, absolutePath).split(path.sep).join("/");
-  if (!rel.startsWith("agent-host/") || rel.startsWith("..")) return false;
+  // lib/ 与 contract/ 被 agent-host 直接 import 并编进 dist：只监听 agent-host/ 的话，
+  // 改 lib 就要手动 build 才生效（api 层与 host 用的是两份产物，容易以为改了没用）。
+  const inScope = rel.startsWith("agent-host/") || rel.startsWith("lib/") || rel.startsWith("contract/");
+  if (!inScope || rel.startsWith("..")) return false;
   if (/(^|\/)dist(-[^/]*)?\//.test(rel)) return false;
   if (rel.includes("/node_modules/")) return false;
   if (rel.endsWith(".test.ts")) return false;
@@ -305,13 +308,16 @@ async function rebuildHost(reason) {
 }
 
 function startHostWatcher() {
-  const watchRoot = path.join(repoRoot, "agent-host");
-  if (!existsSync(watchRoot)) {
-    console.warn(`[dev] 找不到 ${watchRoot}，跳过 agent-host 热重建`);
+  const watchRoots = ["agent-host", "lib", "contract"]
+    .map((dir) => path.join(repoRoot, dir))
+    .filter((dir) => existsSync(dir));
+  if (watchRoots.length === 0) {
+    console.warn(`[dev] 找不到 agent-host/ lib/ contract/，跳过 agent-host 热重建`);
     return;
   }
   try {
-    const watcher = watch(watchRoot, { recursive: true }, (_event, file) => {
+    for (const watchRoot of watchRoots) {
+      const watcher = watch(watchRoot, { recursive: true }, (_event, file) => {
       if (!file) return;
       const absolute = path.resolve(watchRoot, file.toString());
       if (!isWatchedHostFile(absolute)) return;
@@ -321,6 +327,7 @@ function startHostWatcher() {
       console.warn("[dev] agent-host 监听中断（保存仍需手动 npm run build:agent-host）", error);
     });
     watcher.unref();
+    }
 
     // api-router 的路由表由这个脚本生成：它自己变了也要重建。
     const generateScript = path.join(repoRoot, "scripts", "generate-api-routes.mjs");
@@ -331,7 +338,7 @@ function startHostWatcher() {
       generateWatcher.on("error", () => {});
       generateWatcher.unref();
     }
-    console.log("[dev] 监听 agent-host/：改 .ts 自动重建 dist 并重启 Host（PIFORGE_DEV_WATCH=0 关闭）");
+    console.log("[dev] 监听 agent-host/ lib/ contract/：改 .ts 自动重建 dist 并重启 Host（PIFORGE_DEV_WATCH=0 关闭）");
   } catch (error) {
     // Linux 上 recursive 监听在个别内核/FUSE 挂载会抛 ENOSYS：降级成「不热重启」而不是崩掉 dev。
     console.warn("[dev] 无法递归监听 agent-host/，本次不启用热重建", error);
