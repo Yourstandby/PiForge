@@ -61,13 +61,10 @@ function RunningToolChip({ name }: { name: string }) {
     <div
       role="status"
       aria-label={`running: ${name}`}
-      className="flex min-w-0 shrink items-center gap-1.5 rounded-full border border-accent/15 bg-accent/[0.06] py-[2px] pl-1.5 pr-2 text-[10px] leading-[14px] text-accent-strong"
+      className="flex min-w-0 shrink items-center gap-1 px-1 text-[10px] leading-4 text-ink-faint"
     >
-      <span aria-hidden="true" className="relative flex h-1.5 w-1.5 shrink-0">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />
-        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
-      </span>
-      <span className="min-w-0 max-w-[160px] truncate font-mono">{name}</span>
+      <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-current animate-pulse" />
+      <span className="min-w-0 max-w-[160px] truncate">{name}</span>
     </div>
   );
 }
