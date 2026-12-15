@@ -219,10 +219,22 @@ function waitForSmokeResult(timeoutMs) {
     for (const candidate of logCandidates) {
       if (!existsSync(candidate)) continue;
       const text = readFileSync(candidate, "utf8");
+      // main.log 每行是一条 JSON；detail.bodyHtmlHead 里可能带不配对的大括号字符串，
+      // 所以先按 JSON 行解析，解析不到再退回老的括号配对（stdout 的 util.inspect 格式）。
+      for (const line of text.split(/\r?\n/).reverse()) {
+        if (!line.includes("Static UI smoke")) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.message === "Static UI smoke" && parsed.detail && typeof parsed.detail === "object") {
+            return JSON.stringify(parsed.detail);
+          }
+        } catch {
+          // fall through to brace scan
+        }
+      }
       const index = text.lastIndexOf("Static UI smoke");
       if (index !== -1) {
         const tail = text.slice(index);
-        // 结果对象跨多行：取到第一个平衡的 `}` 为止（简单计数即可，值里没有嵌套大括号）。
         const open = tail.indexOf("{");
         let depth = 0;
         for (let i = open; i < tail.length; i += 1) {
