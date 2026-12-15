@@ -229,6 +229,12 @@ export class AgentSessionWrapper {
    * 两个气泡」的根因修复，不再依赖文本规范化或重载时序。
    */
   private pendingUserEchoes: PendingUserEcho[] = [];
+  /**
+   * 派发出去的排队消息「是否已经等到 user 回显」：按 clientMessageId 记，这一轮的
+   * prompt 落定（成功或失败）就删。显式跟踪而不是靠待回显队列是否还在 —— 那条队列
+   * 有 10 分钟 TTL，长回合失败时会被清掉，误判成「已落盘」就会丢消息。
+   */
+  private echoLandingWatches = new Map<string, { landed: boolean }>();
   private queuedDispatchRetries = 0;
   /** 队列兜底重排的定时器（同一时刻只留一个）。 */
   private queuedDispatchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -346,12 +352,19 @@ export class AgentSessionWrapper {
     if (event.type !== "message_end") return event;
     const message = event.message as { role?: unknown; content?: unknown } | undefined;
     if (!message || message.role !== "user") return event;
-    this.pendingUserEchoes = prunePendingUserEchoes(this.pendingUserEchoes);
+    // 正在等回显的派发（还挂着 echoLandingWatches）不吃 TTL：长回合跑到 10 分钟后
+    // 回显才来也照样要认领，否则会被误判成「没落盘」而重复入队。
+    const alive = new Set(prunePendingUserEchoes(this.pendingUserEchoes).map((echo) => echo.id));
+    this.pendingUserEchoes = this.pendingUserEchoes.filter(
+      (echo) => alive.has(echo.id) || this.echoLandingWatches.has(echo.id),
+    );
     const hit = matchPendingUserEcho(this.pendingUserEchoes, {
       text: userContentText(message.content),
     });
     if (hit.index === -1 || !hit.id) return event;
     this.pendingUserEchoes.splice(hit.index, 1);
+    const watch = this.echoLandingWatches.get(hit.id);
+    if (watch) watch.landed = true;
     return { ...event, message: { ...message, clientMessageId: hit.id } };
   }
 
@@ -382,7 +395,12 @@ export class AgentSessionWrapper {
   private sweepUndeliveredEchoes(streaming: boolean): void {
     if (!this.pendingUserEchoes.length) return;
     const running = streaming || Boolean(this.pendingAgentEnd);
-    const lost = undeliveredEchoes(this.pendingUserEchoes, { now: Date.now(), running });
+    // 还挂着 echoLandingWatches 的派发由 prompt 落定负责收尾，不按等待时长判死：
+    // 判死后凭据被清，迟到的回显就认领不上，失败回滚会把已落盘的消息再发一遍。
+    const lost = undeliveredEchoes(
+      this.pendingUserEchoes.filter((echo) => !this.echoLandingWatches.has(echo.id)),
+      { now: Date.now(), running },
+    );
     if (!lost.length) return;
     const lostIds = new Set(lost.map((entry) => entry.id));
     this.pendingUserEchoes = this.pendingUserEchoes.filter((entry) => !lostIds.has(entry.id));
@@ -771,22 +789,16 @@ export class AgentSessionWrapper {
     return snapshot;
   }
 
-  /**
-   * 这句发送是不是已经回显进会话了（= pi 已落盘）。
-   *
-   * 派发时登记的待回显凭据在被 tagUserEcho 认领时摘掉，所以「凭据不在了」等于
-   * 「已经落盘」。落盘后再把消息放回队列，重试会让会话里多出第二条「你」。
-   * shortcut: 凭据 TTL 10 分钟，超时被清理后会误判成已落盘；prompt 拒绝通常远早于此，要等长回合重试再升级成显式回执集合。
-   */
-  private userEchoAlreadyLanded(item: QueuedFollowUp): boolean {
-    if (!item.clientMessageId) return false;
-    return !this.pendingUserEchoes.some((echo) => echo.id === item.clientMessageId);
-  }
-
-  private handleQueuedPromptFailure(item: QueuedFollowUp, completedEvent: AgentEvent | null, error: unknown): void {
+  private handleQueuedPromptFailure(
+    item: QueuedFollowUp,
+    completedEvent: AgentEvent | null,
+    error: unknown,
+    echoLanded: boolean,
+  ): void {
     // completedEvent（上一轮 agent_end）在 dispatchNextFollowUp 里已经发过一次，
     // 这里再发一次会让前端多跑一遍转录重载，把刚回显的排队消息覆盖掉。
-    if (!this.userEchoAlreadyLanded(item)) {
+    // 已回显（= 已落盘）就不能再放回队列：重试会让会话里多出第二条「你」。
+    if (!echoLanded) {
       this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
       // 派发时登记的待回显凭据要撤：这条没进会话，重试时会重新登记。
       if (item.clientMessageId) {
@@ -905,9 +917,14 @@ export class AgentSessionWrapper {
     const { item } = claimed;
     // 队列里的发送也带着界面的 clientMessageId：派发的这一刻才登记「等回显」，
     // 回显回来才能认领同一句发送（早登记会跟「还没派发」混淆）。
-    if (item.clientMessageId) {
+    const watch = item.clientMessageId ? { landed: false } : null;
+    if (item.clientMessageId && watch) {
       this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+      this.echoLandingWatches.set(item.clientMessageId, watch);
     }
+    const settleWatch = () => {
+      if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
+    };
     this.emitFollowUpDispatched(item);
     this.runStartedAt = Date.now();
     try {
@@ -916,11 +933,18 @@ export class AgentSessionWrapper {
       void prompt.then(
         () => {
           this.queuedDispatchRetries = 0;
+          settleWatch();
         },
-        (error) => this.handleQueuedPromptFailure(item, completedEvent, error),
+        (error) => {
+          const landed = watch?.landed ?? false;
+          settleWatch();
+          this.handleQueuedPromptFailure(item, completedEvent, error, landed);
+        },
       );
     } catch (error) {
-      this.handleQueuedPromptFailure(item, completedEvent, error);
+      const landed = watch?.landed ?? false;
+      settleWatch();
+      this.handleQueuedPromptFailure(item, completedEvent, error, landed);
     }
     return snapshot;
   }
@@ -1719,8 +1743,10 @@ export class AgentSessionWrapper {
         }
         this.suppressQueuedDispatchOnSettled = false;
         this.runStartedAt = Date.now();
-        if (item.clientMessageId) {
+        const watch = item.clientMessageId ? { landed: false } : null;
+        if (item.clientMessageId && watch) {
           this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+          this.echoLandingWatches.set(item.clientMessageId, watch);
         }
         this.emitFollowUpDispatched(item);
         // prompt 是后台跑的（不能 await 到整轮结束才回命令响应），
@@ -1729,9 +1755,12 @@ export class AgentSessionWrapper {
         void this.inner.prompt(item.message, images).then(
           () => {
             this.queuedDispatchRetries = 0;
+            if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
           },
           (error) => {
-            if (this.userEchoAlreadyLanded(item)) {
+            const landed = watch?.landed ?? false;
+            if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
+            if (landed) {
               // 已经回显进会话的消息不能再放回队列：那会让会话里多出第二条「你」。
               this.emitAgentError(
                 `立即发送失败：${error instanceof Error ? error.message : String(error)}`,

@@ -1049,6 +1049,51 @@ test("派发后已回显的消息不再放回队列（重试会在会话里多�
   await w.destroy();
 });
 
+test("长回合（超过待回显 TTL）后回显才到也不会被误判没落盘", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const inner = makeStubInner({
+    isStreaming: false,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message: string) => {
+      // 模拟这一轮跑了 11 分钟（待回显凭据 TTL 10 分钟）后才回显并报错。
+      emitInner?.({
+        type: "message_end",
+        message: { role: "user", content: [{ type: "text", text: message }] },
+      });
+      throw new Error("model boom");
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60_000;
+    await w.send({ type: "follow_up", message: "slow turn", clientMessageId: "c-slow" });
+    await flushMicrotasks();
+  } finally {
+    Date.now = realNow;
+  }
+
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(
+    lastQueue?.items?.map((item) => item.message),
+    [],
+    "回显认领不能被 TTL 抢跑：已落盘的消息不能再放回队列",
+  );
+  await w.destroy();
+});
+
 test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把消息放回原位", async () => {
   let emitInner: ((event: unknown) => void) | null = null;
   const inner = makeStubInner({
