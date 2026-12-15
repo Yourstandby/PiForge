@@ -57,9 +57,7 @@ export function LoopButton({ running, busy, error, outcome, pending, onStart, on
         aria-pressed={!!running}
         title={title}
         style={chipStyle}
-        className={`mb-0.5 flex h-[30px] shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 text-[12px] leading-none transition-colors duration-150 [background-image:var(--mobius-capsule)] hover:[background-image:var(--mobius-capsule-hover)] disabled:opacity-50 ${
-          tone ? "font-medium" : "font-normal"
-        }`}
+        className="mb-0.5 flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2 py-1 font-mono text-[14px] font-medium leading-5 transition-colors duration-150 [background-image:var(--mobius-capsule)] hover:[background-image:var(--mobius-capsule-hover)] disabled:opacity-50"
       >
         {running && !pending && (
           <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
