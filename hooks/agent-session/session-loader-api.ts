@@ -1,5 +1,5 @@
 import type { SessionData } from "./use-session-loader";
-import type { AgentMessage } from "@/lib/types";
+import type { AgentMessage, SessionTreeNode } from "@/lib/types";
 import type { SessionBranches, SessionBranchSwitchResult } from "@contract/domains/sessions";
 
 /** A hung Host/pipe must not leave the transcript spinner forever. */
@@ -94,14 +94,25 @@ export async function fetchSession(
 export async function fetchContext(
   sid: string,
   leafId: string | null,
-  options: { timeoutMs?: number } = {},
-): Promise<{ context: { messages: AgentMessage[]; entryIds: string[] } }> {
-  const url = leafId
-    ? `/api/sessions/${encodeURIComponent(sid)}/context?leafId=${encodeURIComponent(leafId)}`
-    : `/api/sessions/${encodeURIComponent(sid)}/context`;
+  options: { timeoutMs?: number; before?: string | null } = {},
+): Promise<{
+  context: { messages: AgentMessage[]; entryIds: string[] };
+  hasMore?: boolean;
+  prevCursor?: string | null;
+  tree?: SessionTreeNode[];
+}> {
+  const query: string[] = [];
+  if (leafId) query.push("leafId=" + encodeURIComponent(leafId));
+  if (options.before) query.push("before=" + encodeURIComponent(options.before));
+  const url = `/api/sessions/${encodeURIComponent(sid)}/context` + (query.length > 0 ? "?" + query.join("&") : "");
   const body = await fetchJsonWithDeadline(url, options.timeoutMs ?? SESSION_LOAD_DEADLINE_MS);
   if (body === null) throw new SessionLoadHttpError(404);
-  return body as { context: { messages: AgentMessage[]; entryIds: string[] } };
+  return body as {
+    context: { messages: AgentMessage[]; entryIds: string[] };
+    hasMore?: boolean;
+    prevCursor?: string | null;
+    tree?: SessionTreeNode[];
+  };
 }
 
 export async function fetchBranches(

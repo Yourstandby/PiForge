@@ -26,6 +26,9 @@ export interface SessionData {
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
   };
+  /** ?light=1 首屏是否还有更早历史；配合 prevCursor 调 /context?before=。 */
+  hasMore?: boolean;
+  prevCursor?: string | null;
 }
 
 export interface LoadedAgentState {
@@ -67,12 +70,16 @@ export function useSessionLoader(isNew: boolean) {
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [entryIds, setEntryIds] = useState<Array<string | undefined>>([]);
   const [branches, setBranches] = useState<SessionBranches | null>(null);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
 
   // Latest-request-wins guard (M3): when sessions switch quickly, a stale
   // response must not overwrite newer state. The caller's `cancelled` flag
   // only guards its outer .then, not these setState calls.
   const loadReqIdRef = useRef(0);
   const loadContextReqIdRef = useRef(0);
+  const loadEarlierReqIdRef = useRef(0);
+  const loadingEarlierRef = useRef(false);
   const branchReqIdRef = useRef(0);
   /**
    * 上一次成功上屏的会话 id + 当前对话条数。
@@ -92,6 +99,10 @@ export function useSessionLoader(isNew: boolean) {
    */
   const liveMessagesRef = useRef<AgentMessage[]>(messages);
   liveMessagesRef.current = messages;
+  const liveEntryIdsRef = useRef<Array<string | undefined>>(entryIds);
+  liveEntryIdsRef.current = entryIds;
+  const activeLeafIdRef = useRef<string | null>(activeLeafId);
+  activeLeafIdRef.current = activeLeafId;
 
   const loadBranches = useCallback(async (sid: string, filePath?: string | null) => {
     const requestId = ++branchReqIdRef.current;
@@ -117,30 +128,12 @@ export function useSessionLoader(isNew: boolean) {
     try {
       if (showLoading) setLoading(true);
       /**
-       * 首开：先拿尾部窗口上屏（只读文件尾 ≤2MB，成本与文件大小无关），
-       * 再把全量补齐。全量返回时如果界面比首屏又多出了消息（用户刚发/事件追加），
-       * 就不覆盖，避免把正在看的内容抹回旧快照。
+       * 打开/重载只取尾部窗口（?light=1，默认尾部 220 条），成本与文件总大小无关；
+       * 更早历史由 /context?before= 上滚按需补，分支树由 /branches 按需取。
        */
       const firstOpen = !isNew && loadedSidRef.current !== sid;
-      let firstPaintCount: number | null = null;
-      if (firstOpen) {
-        const head = await fetchSession(sid, includeState, { light: true, tail: 200 }) as
-          | (SessionData & { agentState?: LoadedAgentState })
-          | null;
-        if (stale()) return null;
-        if (head) {
-          loadedSidRef.current = sid;
-          firstPaintCount = head.context.messages.length;
-          setData(head);
-          setActiveLeafId(head.leafId);
-          setMessages(head.context.messages);
-          setEntryIds(head.context.entryIds ?? []);
-          setError(null);
-          /* 内容已经上屏就撤掉「加载会话…」遮罩：不能等全量解析完，否则首屏白等。 */
-          setLoading(false);
-        }
-      }
-      const d = await fetchSession(sid, includeState) as SessionData & { agentState?: LoadedAgentState } | null;
+      if (firstOpen) setBranches(null);
+      const d = await fetchSession(sid, includeState, { light: true }) as SessionData & { agentState?: LoadedAgentState } | null;
       if (stale()) return null;
       if (d === null) {
         if (showLoading) {
@@ -149,6 +142,8 @@ export function useSessionLoader(isNew: boolean) {
           setData(null);
           setActiveLeafId(null);
           setBranches(null);
+          setHasMoreHistory(false);
+          setHistoryCursor(null);
           setError(null);
         }
         return null;
@@ -156,13 +151,20 @@ export function useSessionLoader(isNew: boolean) {
       const nextMessages = d.context.messages;
       const sameSession = loadedSidRef.current === sid;
       loadedSidRef.current = sid;
+      /* 已上滚加载过的更早历史在下一次 light 重载里补回前缀，不让尾部窗口把它丢掉。 */
+      let mergedMessages = nextMessages;
+      let mergedEntryIds: Array<string | undefined> = d.context.entryIds ?? [];
+      if (sameSession && nextMessages.length > 0 && mergedEntryIds[0]) {
+        const prefixEnd = liveEntryIdsRef.current.indexOf(mergedEntryIds[0]);
+        if (prefixEnd > 0) {
+          mergedMessages = [...liveMessagesRef.current.slice(0, prefixEnd), ...nextMessages];
+          mergedEntryIds = [...liveEntryIdsRef.current.slice(0, prefixEnd), ...(d.context.entryIds ?? [])];
+        }
+      }
       // 同一个会话、这次拿到空上下文、而界面本来有内容 → 典型的「宿主正在写盘」
       // 竞态。保留已有对话，别把整段历史抹成空白。
       const keepShown =
         sameSession && nextMessages.length === 0 && shownCountRef.current > 0;
-      /* 首屏之后界面又长出新消息（用户刚发 / 事件追加）且全量还没追上 → 先别覆盖。 */
-      const grewAfterFirstPaint =
-        firstPaintCount !== null && shownCountRef.current > firstPaintCount && nextMessages.length < shownCountRef.current;
       /**
        * 快照只是「屏幕上这段对话的旧前缀」→ 这是一次读盘早于写盘的旧账。
        * 保留屏幕上的内容（磁盘那次没读到的新尾巴），下一个 agent_end 重载再补齐
@@ -176,13 +178,13 @@ export function useSessionLoader(isNew: boolean) {
         isTranscriptPrefix(liveTail, nextMessages);
       setData(d);
       setActiveLeafId(d.leafId);
-      if (!keepShown && !grewAfterFirstPaint && !keepLiveTail) {
-        setMessages(nextMessages);
-        setEntryIds(d.context.entryIds ?? []);
+      setHasMoreHistory(Boolean(d.hasMore));
+      setHistoryCursor(d.prevCursor ?? null);
+      if (!keepShown && !keepLiveTail) {
+        setMessages(mergedMessages);
+        setEntryIds(mergedEntryIds);
       }
       setError(null);
-      // Fire-and-forget: the tree powers the inline 1/2 switchers.
-      void loadBranches(sid, d.filePath);
       return { agentState: d.agentState ?? null, contextThinkingLevel: d.context.thinkingLevel };
     } catch (e) {
       if (stale()) return null;
@@ -194,7 +196,7 @@ export function useSessionLoader(isNew: boolean) {
       // never set loading true — skipping the reset here would wedge it).
       if (!stale()) setLoading(false);
     }
-  }, [isNew, loadBranches]);
+  }, [isNew]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     const stale = latestRequestStale(loadContextReqIdRef);
@@ -203,11 +205,33 @@ export function useSessionLoader(isNew: boolean) {
       if (stale()) return;
       setMessages(d.context.messages);
       setEntryIds(d.context.entryIds ?? []);
+      setHasMoreHistory(false);
+      setHistoryCursor(null);
     } catch (e) {
       if (stale()) return;
       console.error("Failed to load context:", e);
     }
   }, []);
+
+  /** 上滚按需加载更早历史：/api/sessions/[id]/context?before=<cursor>，按页前插。 */
+  const loadEarlier = useCallback(async (sid: string) => {
+    if (loadingEarlierRef.current || !historyCursor) return;
+    const stale = latestRequestStale(loadEarlierReqIdRef);
+    loadingEarlierRef.current = true;
+    try {
+      const d = await fetchContext(sid, activeLeafIdRef.current, { before: historyCursor });
+      if (stale() || loadedSidRef.current !== sid) return;
+      setMessages((prev) => [...d.context.messages, ...prev]);
+      setEntryIds((prev) => [...(d.context.entryIds ?? []), ...prev]);
+      setHasMoreHistory(Boolean(d.hasMore));
+      setHistoryCursor(d.prevCursor ?? null);
+      if (d.tree) setData((prev) => (prev ? { ...prev, tree: d.tree! } : prev));
+    } catch (e) {
+      if (!stale()) console.error("Failed to load earlier history:", e);
+    } finally {
+      loadingEarlierRef.current = false;
+    }
+  }, [historyCursor]);
 
   return {
     data,
@@ -222,8 +246,10 @@ export function useSessionLoader(isNew: boolean) {
     setEntryIds,
     branches,
     setBranches,
+    hasMoreHistory,
     loadSession,
     loadContext,
+    loadEarlier,
     loadBranches,
   };
 }

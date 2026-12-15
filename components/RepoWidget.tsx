@@ -454,13 +454,17 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
       )}
 
       {branchPr && (
-        <a
+        <button
+          type="button"
           {...rowDrop("pr")}
-          href={branchPr.url}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => {
+            window.dispatchEvent(
+              new CustomEvent("piforge:browser-navigate", { detail: { url: branchPr.url } }),
+            );
+            window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: "browser" }));
+          }}
           title={`#${branchPr.number} · ${branchPr.title}`}
-          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
+          className="repo-row flex h-7 w-full cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-2 text-left text-[12px] text-[#3D444D] transition-colors hover:bg-[#F5F7FA]"
         >
           <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
           <span className="flex w-4 shrink-0 items-center justify-center" style={{ color: pullStateColor(branchPr.state) }}>
@@ -470,12 +474,12 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
           </span>
           <span className="min-w-0 flex-1 truncate">{branchPr.title}</span>
           <span className="shrink-0 font-mono text-[11px] text-[#6E7781]">#{branchPr.number}</span>
-        </a>
+        </button>
       )}
       {!branchPr && prHint && (
-        <p {...rowDrop("pr")} className="repo-row px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
+        <p {...rowDrop("pr")} className="repo-row flex items-center gap-2 px-2 pb-1 text-[10px] text-[#6E7781]" title={prHint}>
           <span className="repo-handle" {...rowDragHandle("pr")} title="拖动排序">⋮</span>
-          {t("repo.prUnavailable")}
+          <span className="min-w-0 flex-1 truncate">{prHint}</span>
         </p>
       )}
 
@@ -665,19 +669,24 @@ export function RepoWidget({ cwd, sessionId }: { cwd: string | null; sessionId?:
       )}
 
       {sync.origin && (
-        <a
+        <button
+          type="button"
           {...rowDrop("github")}
-          href={sync.origin}
-          target="_blank"
-          rel="noreferrer"
-          className="repo-row flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
+          onClick={() => {
+            // 在内置浏览器的右栏打开，不把用户甩到系统浏览器。
+            window.dispatchEvent(
+              new CustomEvent("piforge:browser-navigate", { detail: { url: sync.origin } }),
+            );
+            window.dispatchEvent(new CustomEvent("piforge:panel-open", { detail: "browser" }));
+          }}
+          className="repo-row flex h-7 w-full cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-2 text-left text-[12px] text-[#1A5FB4] transition-colors hover:bg-[#F5F7FA]"
         >
           <span className="repo-handle" {...rowDragHandle("github")} title="拖动排序">⋮</span>
           <span className="flex w-4 shrink-0 items-center justify-center">
             <GitHubIcon size={12} />
           </span>
           <span className="min-w-0 flex-1 truncate">{t("pulls.openGithub")}</span>
-        </a>
+        </button>
       )}
     </Panel>
   );

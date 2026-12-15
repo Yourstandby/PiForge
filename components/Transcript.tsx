@@ -60,19 +60,19 @@ type OpenFileHandler = (filePath: string, fileName: string, line?: number) => vo
  * accent + underline + `cursor-pointer`. Same glyphs must never look the same
  * in both states — that ambiguity is what the transcript got wrong.
  */
-const INLINE_CODE_BASE = "rounded px-1 font-mono text-[0.92em]";
+const INLINE_CODE_BASE = "rounded bg-[#EDF3FD] px-1 py-0.5 font-mono text-[0.92em]";
 const INLINE_CODE_STATIC = `${INLINE_CODE_BASE} cursor-text text-ink`;
-const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline-offset-2 transition-colors hover:bg-[color-mix(in_oklab,var(--accent)_10%,transparent)] hover:underline`;
+const INLINE_CODE_CLICKABLE = `${INLINE_CODE_BASE} inline cursor-pointer text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-[#E8EFFB] hover:decoration-accent`;
 
 /** Only these schemes may render as real anchors; everything else is plain text. */
 const SAFE_HREF_SCHEME = /^(https?:|mailto:|tel:)/i;
 
 /**
- * 文件引用 chip：常态安静（无边框/无底色/和正文同一基线），hover 才浮出淡底。
- * 字号固定 0.92em、align-baseline —— 之前 15px + align-middle 会把行高顶起来。
+ * 文件引用 chip（学 t3 的 `FileRefChip`）：图标 + 底色 + 强调色，
+ * 和"行内代码"一眼分得开——否则读者要点一下才知道这串等宽字能不能跳。
  */
 const FILE_REF_CHIP =
-  "file-ref-chip inline-flex max-w-full items-center gap-1 rounded-[4px] px-1 font-mono text-[0.92em] font-medium leading-[inherit] align-baseline transition-colors";
+  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5 align-middle font-mono text-[15px] font-medium leading-[1.4] transition-colors";
 
 function FilePathButton({
   reference,
@@ -97,10 +97,15 @@ function FilePathButton({
       onClick={() => onOpenFile(resolved, getFileName(resolved), line)}
       title={`${t("transcript.open")} ${resolved}${line ? `:${line}` : ""}`}
       className={FILE_REF_CHIP}
-      style={{ "--ref-accent": accent } as React.CSSProperties}
+      style={{
+        // 文字往黑里压一档、底色和描边加重：小字上浅底浅字最容易糊。
+        color: `color-mix(in srgb, ${accent} 88%, black)`,
+        borderColor: `color-mix(in srgb, ${accent} 42%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${accent} 13%, transparent)`,
+      }}
     >
       {/* 自己画的那套文件图标（形状 + 类型色），不用图标包的通用纸片。 */}
-      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 14)}</span>
+      <span className="flex shrink-0 items-center">{getFileIcon(getFileName(resolved), 18)}</span>
       {children}
     </button>
   );
@@ -108,7 +113,7 @@ function FilePathButton({
 
 /** Link look shared by prose URLs, inline-code URLs and Markdown links. */
 const EXTERNAL_LINK_CLASS =
-  "inline cursor-pointer break-words text-accent-strong underline-offset-2 decoration-accent/50 transition-colors hover:underline";
+  "inline cursor-pointer break-words text-accent-strong underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent";
 
 /** Bare URLs in prose open in the system browser (the shell handler allows http/https). */
 function ExternalLink({ url, children }: { url: string; children: React.ReactNode }) {
@@ -3157,6 +3162,8 @@ export function Transcript({
   planCardInComposer,
   planCardsEnabled,
   condenseTurns = false,
+  hasMoreHistory = false,
+  onLoadEarlier,
 }: {
   messages: AgentMessage[];
   /** 1:1 with `messages`：React 渲染用的稳定 key（下标会随插入平移，不能当下标用）。 */
@@ -3231,6 +3238,9 @@ export function Transcript({
    * 流式输出、任一工具 result.isError、非协作模式这三类永不折叠，见 FoldableMarkdown 的 fold。
    */
   condenseTurns?: boolean;
+  /** light 首屏之后服务端还有更早历史，滚到顶部时按需拉 /context?before=。 */
+  hasMoreHistory?: boolean;
+  onLoadEarlier?: () => void | Promise<void>;
 }) {
   const { locale, t } = useI18n();
   /* 协作模式默认折叠：只影响「回答正文」，用户提问、工具失败、流式输出永不折叠。 */
@@ -3363,11 +3373,20 @@ export function Transcript({
   }, []);
 
   const loadEarlier = useCallback(() => {
-    if (loadingEarlierRef.current || startRef.current <= 0) return;
+    if (loadingEarlierRef.current) return;
+    if (startRef.current > 0) {
+      captureAnchor();
+      loadingEarlierRef.current = true;
+      setExtraEarlier((value) => value + TURN_BATCH);
+      return;
+    }
+    if (!hasMoreHistory || !onLoadEarlier) return;
     captureAnchor();
     loadingEarlierRef.current = true;
-    setExtraEarlier((value) => value + TURN_BATCH);
-  }, [captureAnchor]);
+    void Promise.resolve(onLoadEarlier()).finally(() => {
+      loadingEarlierRef.current = false;
+    });
+  }, [captureAnchor, hasMoreHistory, onLoadEarlier]);
 
   /* 提交后立即对齐（绘制前），随后再补两帧残差。 */
   useLayoutEffect(() => {
@@ -3401,7 +3420,7 @@ export function Transcript({
     };
     sync();
     return () => cancelAnimationFrame(raf);
-  }, [extraEarlier]);
+  }, [extraEarlier, turns.length]);
 
   /* 冷却：避免一次滚动里连环触发多个批次（每批都已锚定，不会移动视线）。 */
   useEffect(() => {
@@ -3424,7 +3443,8 @@ export function Transcript({
     scrollParentRef.current = root;
 
     const check = () => {
-      if (loadingEarlierRef.current || startRef.current <= 0) return;
+      if (loadingEarlierRef.current) return;
+      if (startRef.current <= 0 && (!hasMoreHistory || !onLoadEarlier)) return;
       // 非活动标签被 display:none 隐藏时 clientHeight 为 0：此时补历史没有任何
       // 视觉意义，只会把整段历史白挂到 DOM 上（切回来还停在最开头）。
       if (root.clientHeight === 0) return;
@@ -3463,7 +3483,7 @@ export function Transcript({
       scrollParentRef.current = null;
       loadingEarlierRef.current = false;
     };
-  }, [loadEarlier, hasTurns]);
+  }, [loadEarlier, hasTurns, hasMoreHistory, onLoadEarlier]);
 
   /**
    * 首屏贴底的兜底：Transcript 自己知道"内容第一次真的有高度"的时刻。

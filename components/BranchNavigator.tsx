@@ -33,6 +33,8 @@ interface Props {
   open?: boolean;
   /** Called when the button is clicked in inline mode */
   onToggle?: () => void;
+  /** 面板首次展开时按需拉分支树（light 首屏不再预取） */
+  onOpen?: () => void;
   /** Whether a session is currently active (used to show appropriate empty reason) */
   hasSession?: boolean;
 }
@@ -258,12 +260,16 @@ function TreeNodeView({ node, activePathIds, depth, isLast, parentLines, onSelec
   );
 }
 
-export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, onClone, inline, containerRef, open: openProp, onToggle, hasSession }: Props) {
+export function BranchNavigator({ tree, activeLeafId, onLeafChange, onBranch, onClone, inline, containerRef, open: openProp, onToggle, onOpen, hasSession }: Props) {
   const { t } = useI18n();
   const [openInternal, setOpenInternal] = useState(false);
   const open = openProp !== undefined ? openProp : openInternal;
   const btnRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open, onOpen]);
 
   /**
    * 开合的唯一入口：受控（`open` + `onToggle`）时通知父组件，非受控时自己切。

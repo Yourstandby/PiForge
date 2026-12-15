@@ -127,20 +127,58 @@ export async function fetchPulls(
     "user-agent": "PiForge",
   };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
+  // branch：只捞这条分支的 PR（GitHub 要求 owner:branch，冒号不能编码、分支里的 / 保留原样），
+  // 不然 head 过滤查不到东西。用来在仓库卡上显示"当前分支的 PR"。
+  const head = options.branch
+    ? `&head=${encodeURIComponent(repo.owner)}:${encodeURI(options.branch)}`
+    : "";
+  const path = `/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`;
+  const primary = githubApiBase();
+  // 直连 api.github.com 不通时（国内网络）退到公共镜像；只有没带 token 才敢走第三方，
+  // 有 token 时必须显式设 PIFORGE_GITHUB_API 自己指定可信镜像，不能偷偷把凭据发出去。
+  const bases = [primary];
+  if (!options.token && primary === "https://api.github.com") {
+    bases.push("https://gh-proxy.com/https://api.github.com");
+  }
+  let lastError: unknown = null;
   try {
-    // branch：只捞这条分支的 PR（GitHub 要求带 owner 前缀），用来在仓库卡上显示"当前分支的 PR"。
-    const head = options.branch ? `&head=${encodeURIComponent(`${repo.owner}:${options.branch}`)}` : "";
-    const response = await doFetch(
-      `${githubApiBase()}/repos/${repo.fullName}/pulls?state=all&sort=updated&direction=desc&per_page=${limit}${head}`,
-      { headers, cache: "no-store", ...(await proxyDispatcher()) } as RequestInit,
-    );
+    let response: Response | null = null;
+    for (const base of bases) {
+      try {
+        response = await doFetch(`${base}${path}`, {
+          headers,
+          cache: "no-store",
+          ...(await proxyDispatcher()),
+        } as RequestInit);
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!response) {
+      const message = lastError instanceof Error ? lastError.message : "请求失败";
+      return {
+        ok: false,
+        pulls: [],
+        reason: `GitHub 请求没通（${message}）；可设 PIFORGE_GITHUB_API 走镜像`,
+      };
+    }
     if (!response.ok) {
       const remaining = response.headers.get("x-ratelimit-remaining");
       const limitted = response.status === 403 || response.status === 429;
       return {
         ok: false,
         pulls: [],
-        reason: limitted && remaining === "0" ? "GitHub 限流（没配 token 时只有 60 次/小时）" : `GitHub 返回 ${response.status}`,
+        reason:
+          limitted && remaining === "0"
+            ? "GitHub 限流（没配 token 时只有 60 次/小时）"
+            : response.status === 401
+              ? "GITHUB_TOKEN 无效或已过期"
+              : response.status === 403
+                ? "GitHub 返回 403（token 权限不足或限流）"
+                : response.status === 404
+                  ? "GitHub 返回 404（仓库不存在或 token 无权限）"
+                  : `GitHub 返回 ${response.status}`,
       };
     }
     const list = (await response.json()) as unknown;

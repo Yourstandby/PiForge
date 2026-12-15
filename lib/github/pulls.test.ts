@@ -32,6 +32,51 @@ test("缺字段的条目被丢掉，不生成半截行", () => {
   assert.equal(normalizePull({ number: 2 }), null);
 });
 
+test("branch 过滤带 owner:branch，冒号不编码、斜杠保留", async () => {
+  let seen = "";
+  const fetchImpl = async (input: unknown) => {
+    seen = String(input);
+    return new Response("[]", { status: 200 });
+  };
+  const result = await fetchPulls(
+    { owner: "o", repo: "r", fullName: "o/r" },
+    { fetchImpl: fetchImpl as unknown as typeof fetch, branch: "feat/x" },
+  );
+  assert.equal(result.ok, true);
+  assert.match(seen, /[?&]head=o:feat\/x(&|$)/);
+});
+
+test("直连不通且没 token 时自动退到公共镜像", async () => {
+  const seen: string[] = [];
+  const fetchImpl = async (input: unknown) => {
+    seen.push(String(input));
+    if (seen.length === 1) throw new TypeError("fetch failed");
+    return new Response("[]", { status: 200 });
+  };
+  const result = await fetchPulls(
+    { owner: "o", repo: "r", fullName: "o/r" },
+    { fetchImpl: fetchImpl as unknown as typeof fetch },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(seen.length, 2);
+  assert.match(seen[1]!, /^https:\/\/gh-proxy\.com\/https:\/\/api\.github\.com\/repos\/o\/r\/pulls/);
+});
+
+test("带 token 时不自动走公共镜像", async () => {
+  const seen: string[] = [];
+  const fetchImpl = async (input: unknown) => {
+    seen.push(String(input));
+    throw new TypeError("fetch failed");
+  };
+  const result = await fetchPulls(
+    { owner: "o", repo: "r", fullName: "o/r" },
+    { fetchImpl: fetchImpl as unknown as typeof fetch, token: "t" },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(seen.length, 1);
+  assert.match(result.reason ?? "", /PIFORGE_GITHUB_API/);
+});
+
 test("限流时给出人话原因，而不是抛错", async () => {
   const fetchImpl = async () =>
     new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });

@@ -774,6 +774,22 @@ function projectDisplayEntry(entry: PiSessionEntry, edit: PiSessionEntry | undef
   });
 }
 
+/**
+ * 分页窗口的起点要落在「用户消息」上。切在 assistant / toolResult 中间，屏幕就会
+ * 从一轮的中途开始——本轮的问句整段消失，而内容不够高还滚不动，上滚加载永远不触发。
+ */
+export function snapWindowStartToUser(
+  messages: readonly { role?: string }[],
+  start: number,
+): number {
+  if (start <= 0) return 0;
+  if (messages[start]?.role === "user") return start;
+  for (let i = start - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === "user") return i;
+  }
+  return start;
+}
+
 export function getLeafId(entries: SessionEntry[]): string | null {
   if (entries.length === 0) return null;
   return entries[entries.length - 1].id;

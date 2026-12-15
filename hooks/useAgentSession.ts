@@ -181,8 +181,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     entryIds,
     setEntryIds,
     branches,
+    hasMoreHistory,
     loadSession: loadSessionFromApi,
     loadContext,
+    loadEarlier,
+    loadBranches,
   } = useSessionLoader(isNew);
 
   const [streamState, dispatch] = useReducer(
@@ -1422,6 +1425,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     /** 当前会话的底座与已接通能力：UI 按它降级，而不是每处写特判。 */
     entryIds,
     branches,
+    hasMoreHistory,
     streamState,
     agentRunning,
     modelNames,
@@ -1457,6 +1461,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionActivity,
     /** 手动重试会话加载（错误卡片上的「重试」按钮）。 */
     loadSession,
+    loadEarlier,
+    loadBranches,
     agentPhase,
     toolEndTick,
     followUpQueue,

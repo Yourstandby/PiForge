@@ -322,7 +322,7 @@ export function Workbench() {
   }, []);
 
   // 右侧面板标签：左侧边栏底部的「插件 / Agents」与对话里的仓库卡都用它打开对应视图。
-  const openPanelTab = useCallback((tab: "plugins" | "agents" | "files" | "git" | "terminal") => {
+  const openPanelTab = useCallback((tab: "plugins" | "agents" | "files" | "git" | "terminal" | "browser") => {
     setRightPanelOpen(true);
     window.dispatchEvent(new CustomEvent("piforge:panel-tab", { detail: tab }));
   }, []);
@@ -334,7 +334,7 @@ export function Workbench() {
   useEffect(() => {
     const onOpen = (event: Event) => {
       const tab = (event as CustomEvent<string>).detail;
-      if (tab) openPanelTab(tab as "files" | "git" | "terminal");
+      if (tab) openPanelTab(tab as "files" | "git" | "terminal" | "browser");
     };
     window.addEventListener("piforge:panel-open", onOpen);
     return () => window.removeEventListener("piforge:panel-open", onOpen);

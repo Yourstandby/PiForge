@@ -157,6 +157,20 @@ describe("session-loader-api", () => {
     assert.deepEqual(result, dummyContext);
   });
 
+  test("fetchContext sends before cursor for older history pages", async () => {
+    const dummy = { context: { messages: [], entryIds: [] }, hasMore: false, prevCursor: null };
+    mockResponse = { status: 200, ok: true, json: async () => dummy };
+    const result = await fetchContext("123", null, { before: "entry-1" });
+    assert.equal(fetchCalls[0].url, "/api/sessions/123/context?before=entry-1");
+    assert.deepEqual(result, dummy);
+  });
+
+  test("fetchSession sends light=1 on open", async () => {
+    mockResponse = { status: 200, ok: true, json: async () => ({ sessionId: "light" }) };
+    await fetchSession("123", false, { light: true });
+    assert.equal(fetchCalls[0].url, "/api/sessions/123?light=1");
+  });
+
   test("fetchContext throws error on non-ok response", async () => {
     mockResponse = {
       status: 400,
