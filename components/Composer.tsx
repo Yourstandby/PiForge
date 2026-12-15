@@ -894,6 +894,35 @@ export function Composer({
           e.target.value = "";
         }}
       />
+        {/* 本会话加载的技能：默认三个，点 +N 展开全部。Loop 默认在输入框右上角；技能 badge 出现时与它们同一行居右，不被附件/队列挤下。 */}
+        {(sessionSkills.length > 0 || loopSlot) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
+                title={`本会话已加载 ${name} · 点开技能页`}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+                </svg>
+                {name}
+              </button>
+            ))}
+            {sessionSkills.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setSkillsExpanded((value) => !value)}
+                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
+              >
+                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
+              </button>
+            )}
+            {loopSlot && <div className="ml-auto shrink-0">{loopSlot}</div>}
+          </div>
+        )}
       {(images.length > 0 || pendingImages.length > 0) && (
         <div className="px-1 pb-1.5">
           {images.length > 0 && (
@@ -1211,35 +1240,6 @@ export function Composer({
                 <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{suggestion.path}</span>
               </button>
             ))}
-          </div>
-        )}
-        {/* 本会话加载的技能：默认三个，点 +N 展开全部。Loop 与技能 chip 同一行居右，队列/附件出现时一起下移。 */}
-        {(sessionSkills.length > 0 || loopSlot) && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
-            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
-                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
-                title={`本会话已加载 ${name} · 点开技能页`}
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
-                </svg>
-                {name}
-              </button>
-            ))}
-            {sessionSkills.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setSkillsExpanded((value) => !value)}
-                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
-              >
-                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
-              </button>
-            )}
-            {loopSlot && <div className="ml-auto shrink-0">{loopSlot}</div>}
           </div>
         )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
