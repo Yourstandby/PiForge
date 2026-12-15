@@ -143,7 +143,7 @@ import {
   safeLtmPreCompactObserve,
 } from "./ltm/observe-hooks.ts";
 import { FollowUpQueue, type FollowUpQueueSnapshot, type QueuedFollowUp } from "./follow-up-queue.ts";
-import { attachSessionStream } from "./session-events.ts";
+import { attachSessionStream, publishAgentSignal } from "./session-events.ts";
 import { mirrorTurnAnswer } from "./board-mirror.ts";
 import { mirrorUserPrompt } from "./board-task.ts";
 import {
@@ -2348,9 +2348,13 @@ export async function startRpcSession(
     wrapper.initPolicy(agentMode, toolPreset, desktop.codemodeEnabled ?? false);
     wrapper.attachCodemodeOptions(codemodeOptions);
 
-    const bridge = new ExtensionUiBridge((event) => {
-      wrapper.emitEvent(event);
-    });
+    const bridge = new ExtensionUiBridge(
+      (event) => {
+        wrapper.emitEvent(event);
+      },
+      // 审批/提问对话框同时对外发 interrupt/resume（走会话事件流）。
+      (signal) => publishAgentSignal(inner.sessionId as string, [signal]),
+    );
     wrapper.attachUiBridge(bridge);
     attachSessionStream(wrapper);
     // 看门狗登记必须在 start() 之前：session_start 阶段就可能已有事件到达。

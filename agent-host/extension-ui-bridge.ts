@@ -3,6 +3,7 @@
  * HTTP `extension_ui_response` commands to resolve dialogs.
  */
 import { randomUUID } from "crypto";
+import type { AgentEvent } from "../contract/agent-events.generated.ts";
 
 export type ExtensionUiMethod = "confirm" | "select" | "input" | "editor";
 
@@ -87,14 +88,30 @@ function exposeUIOnInstance(target: object): void {
  */
 export class ExtensionUiBridge {
   private pending = new Map<string, Deferred>();
+  /**
+   * 对话框的对外信号：弹窗 = interrupt，答复 = resume。
+   * 掉线/超时/销毁时只有 interrupt 没 resume —— 与 AG-UI 的语义一致：没答复就是没答复。
+   */
+  private onSignal?: (event: AgentEvent) => void;
   /** Request payloads kept so a late SSE subscriber can still render the dialog. */
   private pendingEvents = new Map<string, ExtensionUiRequestEvent>();
   private destroyed = false;
   private emit: ExtensionUiEmit;
 
-  constructor(emit: ExtensionUiEmit) {
+  constructor(emit: ExtensionUiEmit, onSignal?: (event: AgentEvent) => void) {
     this.emit = emit;
+    this.onSignal = onSignal;
     exposeUIOnInstance(this);
+  }
+
+  /** 信号是附赠的：它出错不能反过来打断对话框。 */
+  private emitSignal(event: AgentEvent): void {
+    if (!this.onSignal) return;
+    try {
+      this.onSignal(event);
+    } catch (err) {
+      console.error("extension_ui signal failed:", err);
+    }
   }
 
   get pendingCount(): number {
@@ -128,6 +145,18 @@ export class ExtensionUiBridge {
   respond(response: ExtensionUiResponse): string | null {
     const d = this.pending.get(response.id);
     if (!d) return "Unknown or expired UI request";
+    this.emitSignal({
+      type: "resume",
+      id: response.id,
+      decision: response.cancelled
+        ? "reject"
+        : d.method === "confirm"
+          ? response.confirmed === true
+            ? "approve"
+            : "reject"
+          : "approve",
+      ...(response.cancelled ? { note: "cancelled" } : {}),
+    });
     if (d.timer) clearTimeout(d.timer);
     this.pending.delete(response.id);
     this.pendingEvents.delete(response.id);
@@ -196,6 +225,12 @@ export class ExtensionUiBridge {
       this.pendingEvents.set(id, event);
       try {
         this.emit(event);
+        this.emitSignal({
+          type: "interrupt",
+          id,
+          kind: method === "confirm" ? "approval" : "question",
+          payload: { method, ...payload },
+        });
       } catch (err) {
         if (deferred.timer) clearTimeout(deferred.timer);
         this.pending.delete(id);

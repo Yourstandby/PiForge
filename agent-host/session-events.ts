@@ -97,6 +97,35 @@ function deliverTo(
   }
 }
 
+/** 入流：编号、入缓冲、发给订阅者（含未 activate 的）。 */
+function ingestEvent(stream: SessionStream, event: StreamEvent, agui: AgentEvent[]): void {
+  stream.seq += 1;
+  const size = JSON.stringify(event).length;
+  const buffered: BufferedEvent = { seq: stream.seq, event, size, agui };
+  stream.buffer.push(buffered);
+  stream.bufferBytes += size;
+  trimBuffer(stream);
+
+  for (const [id, state] of stream.listeners) {
+    if (state.ready) {
+      deliverTo(stream, state, id, buffered);
+    } else {
+      state.pending.push(buffered);
+    }
+  }
+}
+
+/**
+ * 补一条宿主自己产生的对外事件（不是 pi 发来的），例如审批对话框的 interrupt/resume。
+ * 走同一条 seq 与订阅路径，重连补发照旧；pi 侧 event 用占位形状 `host.agui`，
+ * 界面按不认识的 type 忽略，外部客户端读 agui 字段。
+ */
+export function publishAgentSignal(sessionId: string, agui: AgentEvent[]): void {
+  const stream = streams.get(sessionId);
+  if (!stream || agui.length === 0) return;
+  ingestEvent(stream, { type: "host.agui" } as unknown as StreamEvent, agui);
+}
+
 /** Attach a wrapper exactly once. Idempotent for an already attached id. */
 export function attachSessionStream(source: SessionStreamSource): void {
   if (streams.has(source.sessionId)) return;
@@ -115,20 +144,7 @@ export function attachSessionStream(source: SessionStreamSource): void {
   const mapper = createAgentEventMapper(source.sessionId);
 
   stream.unsubscribe = source.onEvent((event) => {
-    stream.seq += 1;
-    const size = JSON.stringify(event).length;
-    const buffered: BufferedEvent = { seq: stream.seq, event, size, agui: mapper.map(event) };
-    stream.buffer.push(buffered);
-    stream.bufferBytes += size;
-    trimBuffer(stream);
-
-    for (const [id, state] of stream.listeners) {
-      if (state.ready) {
-        deliverTo(stream, state, id, buffered);
-      } else {
-        state.pending.push(buffered);
-      }
-    }
+    ingestEvent(stream, event, mapper.map(event));
   });
 
   source.onDestroy(() => {
