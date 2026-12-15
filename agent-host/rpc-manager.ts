@@ -880,6 +880,15 @@ export class AgentSessionWrapper {
     if (item.clientMessageId) {
       this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
     }
+    // 派发是宿主亲口说的：前端据此立刻补回「你」的气泡（入队时乐观气泡已撤掉）。
+    // 删除队列项 / 派发失败回滚都不发这个事件，界面不会误显示。
+    this.emitEvent({
+      type: "follow_up_dispatched",
+      id: item.id,
+      message: item.message,
+      createdAt: item.createdAt,
+      ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+    });
     this.runStartedAt = Date.now();
     try {
       const run = () => this.inner.prompt(item.message, item.images?.length ? { images: item.images } : undefined);

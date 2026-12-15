@@ -341,6 +341,46 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [],
   );
 
+  /**
+   * 排队的消息被宿主真正派发（取队 → 开新一轮）：立刻补回「你」的占位气泡。
+   *
+   * 入队时那条乐观气泡已被 acceptFollowUpQueue 撤掉（只剩队列条），不补就得等
+   * pi 的 message_end 回显才上屏 —— 回显迟到或被 agent_end 的读盘重载覆盖，这条
+   * 消息就「发了但不显示」。派发由宿主亲口通知（删除队列项 / 派发失败回滚都不发），
+   * 不会误显示；回显一到按 clientMessageId（缺 id 时按同文本）原地替换，不出两条。
+   */
+  const handleFollowUpDispatched = useCallback(
+    (item: { id: string; message: string; clientMessageId?: string; createdAt?: number }) => {
+      const id = item.clientMessageId ?? item.id;
+      const tracked = Boolean(item.clientMessageId);
+      const current = messagesRef.current;
+      if (
+        current.some(
+          (message) => message.role === "user" && (message as UserMessage).clientMessageId === id
+        )
+      ) {
+        return;
+      }
+      const bubble = {
+        role: "user",
+        content: item.message,
+        // 未登记回显的（无 clientMessageId）只能靠「同文本 + 5 分钟内」兜底对账，时间用当下。
+        timestamp: tracked ? (item.createdAt ?? Date.now()) : Date.now(),
+        clientMessageId: id,
+        ...(tracked ? { deliveryState: "pending" as const } : {}),
+      } satisfies UserMessage;
+      messagesRef.current = [...current, bubble as AgentMessage];
+      setMessages(messagesRef.current);
+      if (tracked && !pendingPromptsRef.current.some((entry) => entry.id === id)) {
+        pendingPromptsRef.current = addPendingUserEcho(pendingPromptsRef.current, {
+          id,
+          message: item.message,
+        });
+      }
+    },
+    [setMessages],
+  );
+
   const handlePendingSteerFailed = useCallback(
     (id: string) => {
       pendingSteersRef.current = pendingSteersRef.current.filter(
@@ -720,6 +760,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     (event: Parameters<typeof applyAgentEvent>[0]) => {
       if (event.type === "follow_up_queue_update") {
         acceptFollowUpQueue({ revision: event.revision, items: event.items });
+      } else if (event.type === "follow_up_dispatched") {
+        handleFollowUpDispatched(event);
       } else if (event.type === "queue_update") {
         reconcileSteeringQueue(event.steering);
       } else if (event.type === "delivery_state") {
@@ -939,6 +981,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [
       acceptFollowUpQueue,
       handleDeliveryLost,
+      handleFollowUpDispatched,
       loadSession,
       onAgentEnd,
       onAgentEndEvent,

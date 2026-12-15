@@ -88,6 +88,17 @@ export type AgentEvent =
     }
   | {
       /**
+       * 宿主把一条排队消息取走、真要开新一轮了（删除队列项 / 失败回滚不发这个）。
+       * 前端据此立刻补回「你」的占位气泡，不再等 message_end 回显。
+       */
+      type: "follow_up_dispatched";
+      id: string;
+      message: string;
+      createdAt?: number;
+      clientMessageId?: string;
+    }
+  | {
+      /**
        * 「这条发送没进会话」的回执。
        *
        * 宿主等不到 pi 的 user 回显（abort 会把 steering 队列整队丢掉，卡死的那一轮

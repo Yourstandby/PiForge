@@ -600,7 +600,27 @@ test("follow_up dispatches immediately when the final settled event already pass
   assert.deepEqual(prompts, ["hi"]);
   assert.deepEqual(snapshot.items, []);
   assert.equal(events.filter((event) => event.type === "follow_up_queue_update").length, 2);
-  assert.deepEqual(events.at(-1)?.items, []);
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(lastQueue?.items, []);
+  await w.destroy();
+});
+
+test("queued follow-up dispatch names the message so the UI can show it before echo", async () => {
+  const events: Array<{ type?: string; [key: string]: unknown }> = [];
+  const inner = makeStubInner({ isStreaming: false, prompt: async () => {} });
+  const w = new AgentSessionWrapper(inner);
+  w.onEvent((event) => { events.push(event); });
+  w.start();
+
+  await w.send({ type: "follow_up", message: "later", clientMessageId: "c-1" });
+
+  const dispatched = events.find((event) => event.type === "follow_up_dispatched");
+  assert.equal(dispatched?.message, "later");
+  assert.equal(dispatched?.clientMessageId, "c-1");
+  assert.ok(typeof dispatched?.id === "string" && dispatched.id.length > 0, "要带上队列项 id");
+  const queueIdx = events.findLastIndex((event) => event.type === "follow_up_queue_update");
+  const dispatchedIdx = events.findIndex((event) => event.type === "follow_up_dispatched");
+  assert.ok(queueIdx !== -1 && queueIdx < dispatchedIdx, "队列快照先到、派发通知后到");
   await w.destroy();
 });
 
