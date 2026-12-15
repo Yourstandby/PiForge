@@ -884,8 +884,6 @@ export function Composer({
           {t("composer.dropHint")}
         </div>
       )}
-      {/* Loop 浮在卡片右上角：不占行，对话框就不会被撑高。 */}
-      {loopSlot && <div className="absolute right-2.5 top-2.5 z-20 flex">{loopSlot}</div>}
       <input
         ref={fileInputRef}
         type="file"
@@ -897,7 +895,7 @@ export function Composer({
         }}
       />
       {(images.length > 0 || pendingImages.length > 0) && (
-        <div className={`pb-1.5 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}>
+        <div className="px-1 pb-1.5">
           {images.length > 0 && (
             <AttachmentPreview
               attachedImages={images}
@@ -929,7 +927,7 @@ export function Composer({
         </div>
       )}
       {fileAttachments.length > 0 && (
-        <div className={`mb-1 flex flex-wrap gap-1 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}>
+        <div className="mb-1 flex flex-wrap gap-1 px-1">
           {fileAttachments.map((file) => (
             <span
               key={file.id}
@@ -960,10 +958,7 @@ export function Composer({
         </p>
       )}
       {queuedFollowUps.length > 0 && (
-        <div
-          className={`mb-1 flex flex-col gap-1 ${loopSlot ? "pl-1 pr-20" : "px-1"}`}
-          aria-label={t("composer.followUps")}
-        >
+        <div className="mb-1 flex flex-col gap-1 px-1" aria-label={t("composer.followUps")}>
           {queuedFollowUps.map((item, index) => (
             <div
               key={item.id}
@@ -1250,7 +1245,7 @@ export function Composer({
         <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
         {/* 已挂上的技能：从 $ / 菜单里选中即成 chip，发送时补成 `/技能名`。 */}
         {attachedSkills.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2 pr-16">
+          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
             {attachedSkills.map((skill) => (
               <ContextChip
                 key={skill.name}
@@ -1262,6 +1257,7 @@ export function Composer({
             ))}
           </div>
         )}
+        <div className="flex items-start gap-1">
         <textarea
           ref={textareaRef}
           value={value}
@@ -1387,8 +1383,11 @@ export function Composer({
           placeholder={t("composer.placeholder")}
           title={`${t("composer.shortcut")}\n${t("composer.shortcutQueue")}`}
           aria-label={t("composer.inputLabel")}
-          className={`block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint${loopSlot ? " pr-20" : ""}`}
+          className="block min-h-6 min-w-0 flex-1 resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
         />
+        {/* Loop 跟着输入框走：上方有队列/附件时自然下移，不再浮层遮挡。 */}
+        {loopSlot && <div className="mt-0.5 shrink-0">{loopSlot}</div>}
+        </div>
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
