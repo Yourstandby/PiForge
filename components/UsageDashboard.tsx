@@ -19,6 +19,30 @@ const RANGE_DAYS: Record<RangeKey, number> = { "24h": 1, "7d": 7, "30d": 30, "90
 /** 面板偏好（范围 / 页签 / 明细切换 / 项目）落本地，下次打开保持上次看的样子。 */
 const PREFS_KEY = "piforge.usage.dashboard";
 
+/** 上次汇总结果落本地：面板一开就先画上次的数，网络回来再覆盖，不用等整目录扫盘。 */
+const SUMMARY_CACHE_KEY = "piforge.usage.summary";
+const SUMMARY_CACHE_MAX = 8;
+
+function readSummaryCache(): Record<string, UsageSummary> {
+  try {
+    return JSON.parse(localStorage.getItem(SUMMARY_CACHE_KEY) ?? "{}") as Record<string, UsageSummary>;
+  } catch {
+    return {};
+  }
+}
+
+function writeSummaryCache(key: string, data: UsageSummary) {
+  try {
+    const all = readSummaryCache();
+    all[key] = data;
+    const keys = Object.keys(all);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - SUMMARY_CACHE_MAX))) delete all[stale];
+    localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify(all));
+  } catch {
+    /* 存不下不影响使用 */
+  }
+}
+
 export interface UsageDashboardProps {
   open: boolean;
   onClose: () => void;
@@ -94,20 +118,26 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   }, [projectOpen]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!prefsReady) return;
     let alive = true;
-    setLoading(true);
-    setFailed(false);
     const query = new URLSearchParams({ days: String(RANGE_DAYS[range]) });
     if (project) query.set("project", project);
-    fetch("/api/usage/summary?" + query.toString(), { cache: "no-store" })
+    const cacheKey = query.toString();
+    // 先画本地缓存，再后台拉新的；关着面板也拉一次，打开时服务端缓存已经是热的。
+    const cached = readSummaryCache()[cacheKey];
+    if (cached) setData(cached);
+    if (open) {
+      setLoading(true);
+      setFailed(false);
+    }
+    fetch("/api/usage/summary?" + cacheKey, { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<UsageSummary>) : Promise.reject(new Error(String(res.status)))))
       .then((next) => {
-        if (!alive) return;
-        setData(next);
+        writeSummaryCache(cacheKey, next);
+        if (alive) setData(next);
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive && open) setFailed(true);
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -115,7 +145,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
     return () => {
       alive = false;
     };
-  }, [open, range, project, attempt]);
+  }, [prefsReady, open, range, project, attempt]);
 
   const costView = tab === "cost";
   const modelItem = model && data ? data.byModel.find((item) => item.model === model) ?? null : null;
