@@ -49,7 +49,12 @@ export interface AgentHostClient {
   /** Subscribe to one agent session's event stream (raw pi events). */
   subscribeAgent(
     sessionId: string,
-    handler: (event: HostEventPayloads["agent.event"]["event"], seq: number) => void,
+    handler: (
+      event: HostEventPayloads["agent.event"]["event"],
+      seq: number,
+      /** 同一事件按 contract/agent-events.schema.json 翻译出来的形状；老 Host 不给。 */
+      agui?: HostEventPayloads["agent.event"]["agui"],
+    ) => void,
     options?: { fromSeq?: number },
   ): Promise<AgentEventSubscription>;
 

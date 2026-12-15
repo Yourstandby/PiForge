@@ -6,6 +6,34 @@ import {
   type ExtensionUiRequestEvent,
 } from "./extension-ui-bridge.ts";
 
+test("对话框对外信号：弹窗发 interrupt，答复发 resume", async () => {
+  const signals: Array<Record<string, unknown>> = [];
+  const bridge = new ExtensionUiBridge(
+    () => {},
+    (event) => signals.push(event as unknown as Record<string, unknown>),
+  );
+  void bridge.confirm("Allow?", "rm -rf /");
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].type, "interrupt");
+  assert.equal(signals[0].kind, "approval");
+  assert.equal((signals[0].payload as Record<string, unknown>).method, "confirm");
+  const id = signals[0].id as string;
+  assert.equal(bridge.respond({ id, confirmed: true }), null);
+  assert.deepEqual(signals[1], { type: "resume", id, decision: "approve" });
+});
+
+test("取消答复发 reject", async () => {
+  const signals: Array<Record<string, unknown>> = [];
+  const bridge = new ExtensionUiBridge(
+    () => {},
+    (event) => signals.push(event as unknown as Record<string, unknown>),
+  );
+  void bridge.confirm("Allow?", "detail");
+  const id = signals[0].id as string;
+  assert.equal(bridge.respond({ id, cancelled: true }), null);
+  assert.deepEqual(signals[1], { type: "resume", id, decision: "reject", note: "cancelled" });
+});
+
 test("confirm resolves true/false from respond", async () => {
   const events: ExtensionUiRequestEvent[] = [];
   const bridge = new ExtensionUiBridge((e) => {

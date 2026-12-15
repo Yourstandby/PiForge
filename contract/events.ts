@@ -9,6 +9,7 @@ import type { TerminalBlock } from "./domains/terminal.ts";
 import type { SubagentSnapshot } from "./domains/subagents.ts";
 import type { HerdrAgentView } from "./domains/herdr.ts";
 import type { SessionActivityView, SessionUsageView } from "./domains/session-activity.ts";
+import type { AgentEvent } from "./agent-events.generated.ts";
 
 /** Topics that a client can subscribe to for the whole host lifetime. */
 export type GlobalTopic = "processes" | "terminal" | "subagents" | "fleet" | "fabric" | "agents";
@@ -70,7 +71,13 @@ export interface HostEventPayloads {
   };
   "agent.event": {
     sessionId: string;
+    /** pi 的原始事件（形状随 pi 变，界面目前读的就是它）。 */
     event: Record<string, unknown>;
+    /**
+     * 同一事件按 contract/agent-events.schema.json 翻译出来的对外形状。
+     * 老 Host 不带这个字段，订阅方按「没有」处理。
+     */
+    agui?: AgentEvent[];
   };
   "agent.lagged": {
     sessionId: string;

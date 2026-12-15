@@ -2,6 +2,16 @@
 
 本仓库的部分**设计判据**来自下列开源项目。按各自许可证要求在此说明。
 
+## ag-ui-protocol/ag-ui
+
+- 出处：https://github.com/ag-ui-protocol/ag-ui
+- 许可证：MIT License
+- 许可证全文：见该仓库 LICENSE
+
+借用范围（**只借事件契约的形状，不逐行搬运代码**）：`contract/agent-events.schema.json` 的事件分层
+（run 生命周期 / 文本与思考增量 / 工具调用 / 状态快照与补丁 / 人机中断与恢复）参考它的事件分类；
+schema 与生成脚本均为本仓库自己写的。
+
 ## firstmate
 
 - 出处：https://github.com/kunchenguid/firstmate

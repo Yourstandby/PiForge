@@ -63,7 +63,9 @@ import {
   type SessionSubscription,
   type StreamEvent,
 } from "./session-events.ts";
+import type { AgentEvent } from "../contract/agent-events.generated.ts";
 import { deleteSession, renameSession } from "./session-admin.ts";
+import { removeDiscovery, writeDiscovery } from "./client-discovery.ts";
 import { cloneSessionToWorktree, GitWorktreeError } from "./workspace-clone.ts";
 import { getSessionOnlyTrustMap } from "./trust-store.ts";
 import {
@@ -579,6 +581,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     subscription: AgentSubscription,
     event: StreamEvent,
     seq: number,
+    agui: AgentEvent[],
   ): void {
     if (agentSubscriptions.get(subscription.id) !== subscription) return;
     const ok = writeFrame(subscription.connection, {
@@ -586,7 +589,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       subscriptionId: subscription.id,
       seq,
       topic: "agent.event",
-      payload: { sessionId: subscription.sessionId, event },
+      payload: { sessionId: subscription.sessionId, event, agui },
     });
     if (ok) return;
     // 投递失败（对端管道半死 / 背压超限）：先摘订阅，再抛错。
@@ -1906,8 +1909,8 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         const stream = subscribeSessionStream(
           sessionId,
           typeof fromSeq === "number" ? fromSeq : undefined,
-          (event, seq) => {
-            if (subscription) sendAgentEvent(subscription, event, seq);
+          (event, seq, agui) => {
+            if (subscription) sendAgentEvent(subscription, event, seq, agui);
           },
         );
         if (!stream) {
@@ -3182,6 +3185,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (closing) return closing;
     closing = (async () => {
       listenersDetached = true;
+      removeDiscovery(process.pid);
       offHerdrChange();
       offSessionsChange();
       offSessionActivity();
@@ -3374,6 +3378,14 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       log(`plugin manager failed to initialize: ${errorText(error)}`);
     }
     hostPhase("plugins.init");
+
+    // 桌面端不监听 HTTP：外部客户端（scripts/agui-tail.ts）靠这份文件找到管道与 token。
+    writeDiscovery({
+      endpoint: options.endpoint,
+      token: options.token,
+      pid: process.pid,
+      startedAt: Date.now(),
+    });
 
     options.onReady?.(options.endpoint);
 

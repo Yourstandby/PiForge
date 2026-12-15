@@ -1,0 +1,399 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://piforge.local/contract/agent-events.schema.json",
+  "title": "PiForge agent event stream",
+  "description": "Agent 回合流的事件契约（语义对齐 AG-UI：run 生命周期 / 文本增量 / 工具调用 / 状态补丁 / 人机中断）。唯一来源：本文件。TS 类型由 scripts/generate-agent-events.mjs 生成，勿手改生成物。",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RunStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/RunFinishedEvent"
+    },
+    {
+      "$ref": "#/$defs/RunErrorEvent"
+    },
+    {
+      "$ref": "#/$defs/TextDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/ThinkingDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolStartEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolResultEvent"
+    },
+    {
+      "$ref": "#/$defs/StateSnapshotEvent"
+    },
+    {
+      "$ref": "#/$defs/StateDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/InterruptEvent"
+    },
+    {
+      "$ref": "#/$defs/ResumeEvent"
+    }
+  ],
+  "$defs": {
+    "RunStartedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "runId",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "run.started"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number"
+        }
+      },
+      "examples": [
+        {
+          "type": "run.started",
+          "runId": "r1",
+          "sessionId": "s1",
+          "at": 1730000000000
+        }
+      ]
+    },
+    "RunFinishedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "runId",
+        "reason"
+      ],
+      "properties": {
+        "type": {
+          "const": "run.finished"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "completed",
+            "cancelled"
+          ]
+        }
+      },
+      "examples": [
+        {
+          "type": "run.finished",
+          "runId": "r1",
+          "reason": "completed"
+        }
+      ]
+    },
+    "RunErrorEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "message"
+      ],
+      "properties": {
+        "type": {
+          "const": "run.error"
+        },
+        "message": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "type": "run.error",
+          "message": "provider 401",
+          "code": "auth"
+        }
+      ]
+    },
+    "TextDeltaEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "messageId",
+        "delta"
+      ],
+      "properties": {
+        "type": {
+          "const": "text.delta"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "delta": {
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "type": "text.delta",
+          "messageId": "m1",
+          "delta": "hello"
+        }
+      ]
+    },
+    "ThinkingDeltaEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "messageId",
+        "delta"
+      ],
+      "properties": {
+        "type": {
+          "const": "thinking.delta"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "delta": {
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "type": "thinking.delta",
+          "messageId": "m1",
+          "delta": "weighing options"
+        }
+      ]
+    },
+    "ToolStartEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "toolCallId",
+        "toolName",
+        "args"
+      ],
+      "properties": {
+        "type": {
+          "const": "tool.start"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object"
+        }
+      },
+      "examples": [
+        {
+          "type": "tool.start",
+          "toolCallId": "c1",
+          "toolName": "read",
+          "args": {
+            "path": "a.ts"
+          }
+        }
+      ]
+    },
+    "ToolResultEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "toolCallId",
+        "ok"
+      ],
+      "properties": {
+        "type": {
+          "const": "tool.result"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "output": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "type": "tool.result",
+          "toolCallId": "c1",
+          "ok": true,
+          "output": "done"
+        }
+      ]
+    },
+    "StateSnapshotEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "state"
+      ],
+      "properties": {
+        "type": {
+          "const": "state.snapshot"
+        },
+        "state": {
+          "type": "object"
+        }
+      },
+      "examples": [
+        {
+          "type": "state.snapshot",
+          "state": {
+            "seats": []
+          }
+        }
+      ]
+    },
+    "StateDeltaEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "patch"
+      ],
+      "properties": {
+        "type": {
+          "const": "state.delta"
+        },
+        "patch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "add",
+                  "remove",
+                  "replace",
+                  "move",
+                  "copy",
+                  "test"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "value": {}
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "type": "state.delta",
+          "patch": [
+            {
+              "op": "replace",
+              "path": "/seats/0/state",
+              "value": "busy"
+            }
+          ]
+        }
+      ]
+    },
+    "InterruptEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id",
+        "kind",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "interrupt"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "approval",
+            "question",
+            "artifact"
+          ]
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "examples": [
+        {
+          "type": "interrupt",
+          "id": "i1",
+          "kind": "approval",
+          "payload": {
+            "tool": "bash"
+          }
+        }
+      ]
+    },
+    "ResumeEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id",
+        "decision"
+      ],
+      "properties": {
+        "type": {
+          "const": "resume"
+        },
+        "id": {
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "type": "resume",
+          "id": "i1",
+          "decision": "approve"
+        }
+      ]
+    }
+  }
+}

@@ -12,6 +12,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { HostEventPayloads } from "../contract/events.ts";
+import type { AgentEvent } from "../contract/agent-events.generated.ts";
+import { createAgentEventMapper } from "./agent-event-mapper.ts";
 
 export type StreamEvent = HostEventPayloads["agent.event"]["event"];
 
@@ -19,6 +21,8 @@ interface BufferedEvent {
   seq: number;
   event: StreamEvent;
   size: number;
+  /** 入流时翻译一次的对外事件；重放直接复用，不重算（mapper 有状态）。 */
+  agui: AgentEvent[];
 }
 
 interface SessionStream {
@@ -33,7 +37,7 @@ interface SessionStream {
 }
 
 interface SubscriptionState {
-  deliver: (event: StreamEvent, seq: number) => void;
+  deliver: (event: StreamEvent, seq: number, agui: AgentEvent[]) => void;
   ready: boolean;
   replayEvents: BufferedEvent[];
   pending: BufferedEvent[];
@@ -74,11 +78,11 @@ function deliverTo(
   stream: SessionStream,
   state: SubscriptionState,
   id: string,
-  event: StreamEvent,
-  seq: number,
+  entry: BufferedEvent,
 ): void {
+  const { seq } = entry;
   try {
-    state.deliver(event, seq);
+    state.deliver(entry.event, seq, entry.agui);
     if (seq > stream.lastDeliveredSeq) {
       stream.lastDeliveredSeq = seq;
       stream.lastDeliveredAt = Date.now();
@@ -91,6 +95,35 @@ function deliverTo(
     // socket from poisoning `lastDeliveredSeq`.
     stream.listeners.delete(id);
   }
+}
+
+/** 入流：编号、入缓冲、发给订阅者（含未 activate 的）。 */
+function ingestEvent(stream: SessionStream, event: StreamEvent, agui: AgentEvent[]): void {
+  stream.seq += 1;
+  const size = JSON.stringify(event).length;
+  const buffered: BufferedEvent = { seq: stream.seq, event, size, agui };
+  stream.buffer.push(buffered);
+  stream.bufferBytes += size;
+  trimBuffer(stream);
+
+  for (const [id, state] of stream.listeners) {
+    if (state.ready) {
+      deliverTo(stream, state, id, buffered);
+    } else {
+      state.pending.push(buffered);
+    }
+  }
+}
+
+/**
+ * 补一条宿主自己产生的对外事件（不是 pi 发来的），例如审批对话框的 interrupt/resume。
+ * 走同一条 seq 与订阅路径，重连补发照旧；pi 侧 event 用占位形状 `host.agui`，
+ * 界面按不认识的 type 忽略，外部客户端读 agui 字段。
+ */
+export function publishAgentSignal(sessionId: string, agui: AgentEvent[]): void {
+  const stream = streams.get(sessionId);
+  if (!stream || agui.length === 0) return;
+  ingestEvent(stream, { type: "host.agui" } as unknown as StreamEvent, agui);
 }
 
 /** Attach a wrapper exactly once. Idempotent for an already attached id. */
@@ -108,22 +141,10 @@ export function attachSessionStream(source: SessionStreamSource): void {
     unsubscribe: () => {},
   };
   streams.set(source.sessionId, stream);
+  const mapper = createAgentEventMapper(source.sessionId);
 
   stream.unsubscribe = source.onEvent((event) => {
-    stream.seq += 1;
-    const size = JSON.stringify(event).length;
-    const buffered: BufferedEvent = { seq: stream.seq, event, size };
-    stream.buffer.push(buffered);
-    stream.bufferBytes += size;
-    trimBuffer(stream);
-
-    for (const [id, state] of stream.listeners) {
-      if (state.ready) {
-        deliverTo(stream, state, id, event, buffered.seq);
-      } else {
-        state.pending.push(buffered);
-      }
-    }
+    ingestEvent(stream, event, mapper.map(event));
   });
 
   source.onDestroy(() => {
@@ -168,7 +189,7 @@ export function getSessionStreamState(sessionId: string): SessionStreamState | n
 export function subscribeSessionStream(
   sessionId: string,
   fromSeq: number | undefined,
-  deliver: (event: StreamEvent, seq: number) => void,
+  deliver: (event: StreamEvent, seq: number, agui: AgentEvent[]) => void,
 ): SessionSubscription | null {
   const stream = streams.get(sessionId);
   if (!stream) return null;
@@ -195,7 +216,7 @@ export function subscribeSessionStream(
       const current = stream.listeners.get(id);
       if (!current) return;
       for (const entry of current.replayEvents) {
-        deliverTo(stream, current, id, entry.event, entry.seq);
+        deliverTo(stream, current, id, entry);
         if (!stream.listeners.has(id)) return;
       }
       current.replayEvents = [];
@@ -203,7 +224,7 @@ export function subscribeSessionStream(
       const pending = current.pending.sort((a, b) => a.seq - b.seq);
       current.pending = [];
       for (const entry of pending) {
-        deliverTo(stream, current, id, entry.event, entry.seq);
+        deliverTo(stream, current, id, entry);
         if (!stream.listeners.has(id)) return;
       }
     },
