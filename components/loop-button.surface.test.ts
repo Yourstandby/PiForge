@@ -75,12 +75,13 @@ test("被拦下的原因要看得见（不是只藏在 title 里）", () => {
   assert.match(read("components/LoopButton.tsx"), /role="alert"/);
 });
 
-test("buildLoopPrompt 把目标放最前并要求先写目标/验证命令/判据", () => {
+test("buildLoopPrompt 把目标放最前，后面接契约与循环步骤", () => {
   const prompt = buildLoopPrompt("把 p95 降到 50ms 以内");
   assert.ok(prompt.startsWith("目标"));
   assert.ok(prompt.includes("把 p95 降到 50ms 以内"));
-  assert.ok(prompt.includes("验证命令"));
   assert.ok(prompt.includes(LOOP_PROMPT));
+  const body = prompt.slice(prompt.indexOf(LOOP_PROMPT));
+  assert.ok(!body.includes("三行"), "目标已由用户给，不再让模型先写三行");
 });
 
 test("实验开关默认关：关掉时按钮、面板读数与人审按钮一起收起", () => {
