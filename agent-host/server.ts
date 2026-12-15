@@ -65,6 +65,7 @@ import {
 } from "./session-events.ts";
 import type { AgentEvent } from "../contract/agent-events.generated.ts";
 import { deleteSession, renameSession } from "./session-admin.ts";
+import { removeDiscovery, writeDiscovery } from "./client-discovery.ts";
 import { cloneSessionToWorktree, GitWorktreeError } from "./workspace-clone.ts";
 import { getSessionOnlyTrustMap } from "./trust-store.ts";
 import {
@@ -3184,6 +3185,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (closing) return closing;
     closing = (async () => {
       listenersDetached = true;
+      removeDiscovery(process.pid);
       offHerdrChange();
       offSessionsChange();
       offSessionActivity();
@@ -3376,6 +3378,14 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       log(`plugin manager failed to initialize: ${errorText(error)}`);
     }
     hostPhase("plugins.init");
+
+    // 桌面端不监听 HTTP：外部客户端（scripts/agui-tail.ts）靠这份文件找到管道与 token。
+    writeDiscovery({
+      endpoint: options.endpoint,
+      token: options.token,
+      pid: process.pid,
+      startedAt: Date.now(),
+    });
 
     options.onReady?.(options.endpoint);
 

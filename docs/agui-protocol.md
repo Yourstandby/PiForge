@@ -18,6 +18,23 @@ Accept: text/event-stream
 鉴权现状：只有 middleware 的 Origin 检查（挡浏览器跨源 / DNS rebinding），
 **没有 token**。也就是说本机任意进程都能读会话事件流。别把这个端口暴露到非回环地址。
 
+## 桌面端：CLI（不开端口）
+
+桌面端（Electron）**没有 HTTP 端点**，也永远不新开监听端口。外部客户端的入口是
+`scripts/agui-tail.mjs`，走的是同一条命名管道 / Unix socket：
+
+```bash
+npm run agui:tail -- --session <sessionId> [--fromSeq <n>]
+```
+
+stdout 是 NDJSON，一行一个协议事件（`run.started`、`text.delta`、`interrupt`…）。
+非 JS 的客户端开子进程读它的 stdout 即可。
+
+它怎么找到 host：宿主启动时把 endpoint 与 launch token 写到
+`~/.piforge/host-<pid>.json`（目录 0700 / 文件 0600，与管道同用户边界；多实例各写各的，
+CLI 挑 pid 还活着且 `startedAt` 最新的那个，pid 已死的残留文件顺手清掉）。
+`PIFORGE_DISCOVERY_DIR` 可以把这份目录指到别处。
+
 ## 帧
 
 ```
