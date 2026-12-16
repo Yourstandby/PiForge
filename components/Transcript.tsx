@@ -3833,13 +3833,15 @@ export function Transcript({
         /** 整轮最后一段文字落在这条消息上：只有它可能是「最终回复」。 */
         const isRoundFinalText =
           roundKey >= 0 && roundInfo.lastTextOfRound.get(roundKey) === index;
-        // 同一轮里除最后一条 assistant 消息外，如果不含文字就没有内容可渲染
-        // （它们的思考/工具已经聚合到本轮最后一个过程块里），直接跳过避免巨大留白。
-        if (
-          turn.role !== "user" &&
-          !isLastOfRound &&
-          !turn.blocks.some((block) => block.kind === "text" || block.kind === "image")
-        ) {
+        // 同一轮里过程只在末条渲染（思考/工具已聚合到它）；其余消息只有承载
+        // 「整轮最后一段文字」、纯文本 custom、或图片时才有正文可渲染。
+        // 中间那些只有推导文字的消息若不跳过，就会留下孤零零的 PIFORGE 角标。
+        const hasBody =
+          isLastOfRound ||
+          isRoundFinalText ||
+          turn.blocks.length === 0 ||
+          turn.blocks.some((block) => block.kind === "image");
+        if (turn.role !== "user" && !hasBody) {
           return null;
         }
         const messageIndex = turn.messageIndex;
