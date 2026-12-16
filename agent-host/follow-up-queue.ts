@@ -36,6 +36,8 @@ export type FollowUpQueueItem = {
 export type FollowUpQueueSnapshot = {
   revision: number;
   items: FollowUpQueueItem[];
+  /** 宿主在事件 / 响应里附带的归属会话；纯队列类本身不填。 */
+  sessionId?: string;
 };
 
 export class FollowUpQueue {

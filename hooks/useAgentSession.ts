@@ -65,6 +65,7 @@ import { describeContextBudget } from "@/lib/context-budget";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { applyTrustDecision } from "@/lib/trust-fetch";
 import { planCanonicalUserMessage } from "./agent-session/user-message-reconciliation";
+import { reconcileFollowUpQueue } from "./agent-session/follow-up-reconcile";
 import {
   addPendingUserEcho,
   isEchoUndelivered,
@@ -278,6 +279,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [liveToolOutput, setLiveToolOutput] = useState<Record<string, string>>({});
   const followUpQueueRef = useRef(followUpQueue);
   followUpQueueRef.current = followUpQueue;
+  /** 队列快照归属的会话：切会话后旧会话迟到的快照/响应直接丢弃。 */
+  const followUpQueueSidRef = useRef<string | null>(session?.id ?? null);
   const pendingSteersRef = useRef<Array<PendingUserEcho & { glowing: boolean }>>(
     [],
   );
@@ -296,72 +299,36 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const agentModeRef = useRef(agentMode);
   agentModeRef.current = agentMode;
 
-  const acceptFollowUpQueue = useCallback((snapshot: FollowUpQueueSnapshot) => {
-    if (snapshot.revision < followUpQueueRef.current.revision) return;
-    followUpQueueRef.current = snapshot;
-    setFollowUpQueue(snapshot);
-    /**
-     * 队列是「还没发出去」的唯一真相：队列里每一项都要在转录里有一条 queued 气泡。
-     * 以前这里把乐观气泡撤掉、只留输入框那条队列条，排队的消息就从对话里消失了。
-     *
-     * 对账规则：
-     * - 已有同 id 气泡且还在 pending：转 queued 并撤待回显凭据（排队期间不该被 TTL 判未送达）；
-     * - 已有 queued 气泡：文案跟着队列项（原地编辑）走；
-     * - 已送达 / 已失败：不动（迟到的旧快照不能把上屏的「你」改坏）；
-     * - 转录里没有的队列项：补一条 queued 气泡（重载后也靠它回来）；
-     * - 队列项消失：气泡不在这里删 —— 派发由 follow_up_dispatched 转「投递中」，
-     *   显式删除由 handleRemoveFollowUp 删。
-     */
-    const entries = snapshot.items
-      .map((item) => ({ id: item.clientMessageId ?? item.id, message: item.message }))
-      .filter((entry): entry is { id: string; message: string } => Boolean(entry.id));
-    const byId = new Map(entries.map((entry) => [entry.id, entry] as const));
-    const awaiting = new Set(pendingPromptsRef.current.map((item) => item.id));
-    const present = new Set<string>();
-    const claimed: string[] = [];
-    let changed = false;
-    const next = messagesRef.current.map((message) => {
-      if (message.role !== "user") return message;
-      const user = message as UserMessage;
-      const id = user.clientMessageId;
-      if (!id) return message;
-      present.add(id);
-      const queued = byId.get(id);
-      if (!queued) return message;
-      if (user.deliveryState === "pending" && awaiting.has(id)) {
-        claimed.push(id);
-        changed = true;
-        return { ...user, deliveryState: "queued" as const };
-      }
+  const acceptFollowUpQueue = useCallback(
+    (snapshot: FollowUpQueueSnapshot) => {
       if (
-        user.deliveryState === "queued" &&
-        typeof user.content === "string" &&
-        user.content !== queued.message
+        snapshot.sessionId &&
+        followUpQueueSidRef.current &&
+        snapshot.sessionId !== followUpQueueSidRef.current &&
+        snapshot.sessionId !== adoptedSessionIdRef.current
       ) {
-        changed = true;
-        return { ...user, content: queued.message };
+        return;
       }
-      return message;
-    });
-    const additions: AgentMessage[] = entries
-      .filter((entry) => !present.has(entry.id))
-      .map((entry) => ({
-        role: "user" as const,
-        content: entry.message,
-        timestamp: Date.now(),
-        clientMessageId: entry.id,
-        deliveryState: "queued" as const,
-      }));
-    if (claimed.length > 0) {
-      pendingPromptsRef.current = pendingPromptsRef.current.filter(
-        (item) => !claimed.includes(item.id),
-      );
-    }
-    if (!changed && additions.length === 0) return;
-    // 同步镜像，别用函数式 updater：同一帧里紧跟的 follow_up_dispatched 要看到同步后的 messagesRef。
-    messagesRef.current = [...next, ...additions];
-    setMessages(messagesRef.current);
-  }, [setMessages]);
+      if (snapshot.revision < followUpQueueRef.current.revision) return;
+      followUpQueueRef.current = snapshot;
+      setFollowUpQueue(snapshot);
+      /**
+       * 队列是「还没发出去」的唯一真相：对账交给纯函数，事件先后顺序不影响结果。
+       * 队列快照认领到 id 后，待回显凭据一律撤掉（排队期间不该被 TTL 判未送达）。
+       */
+      const result = reconcileFollowUpQueue(messagesRef.current, snapshot);
+      if (result.claimedIds.length > 0) {
+        const claimed = new Set(result.claimedIds);
+        pendingPromptsRef.current = pendingPromptsRef.current.filter(
+          (item) => !claimed.has(item.id),
+        );
+      }
+      if (!result.changed) return;
+      messagesRef.current = result.messages;
+      setMessages(messagesRef.current);
+    },
+    [setMessages],
+  );
 
   const handlePendingSteerQueued = useCallback(
     (item: { id: string; message: string }) => {
@@ -1345,6 +1312,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!session) return;
     const sid = session.id;
     sessionIdRef.current = sid;
+    followUpQueueSidRef.current = sid;
     let cancelled = false;
 
     // 自己刚建出来的会话：只登记，不重置（见 shouldResetForSessionChange）。

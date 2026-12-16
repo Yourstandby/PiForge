@@ -85,6 +85,7 @@ export type AgentEvent =
       type: "follow_up_queue_update";
       revision: number;
       items: Array<{ id: string; message: string; attachmentCount: number; createdAt: number }>;
+      sessionId?: string;
     }
   | {
       /**
