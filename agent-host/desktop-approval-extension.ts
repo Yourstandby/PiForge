@@ -199,7 +199,7 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
         // 按需发现域（browser/fleet/memory/orchestrator）永不进常驻：只在 codemode 段列命名空间。
         ...DOMAIN_TOOL_NAMES.filter(
           (name) =>
-            !isDiscoveryOnlyDomain(name) &&
+            !((modeRef.codemodeEnabled ?? false) && isDiscoveryOnlyDomain(name)) &&
             registered.some((tool) => tool.name === name) &&
             (!enabledOnDemandDomains().includes(name) || pi.getActiveTools().includes(name))
         ),

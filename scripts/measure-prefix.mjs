@@ -772,13 +772,27 @@ async function main() {
         )
       );
       const messages = Array.isArray(body.messages) ? body.messages : [];
+      // 方案 B：按需发现工具不进 tools 声明，而是以 `- <name>: <desc>` 一行列在
+      // system prompt 的 codemode 段里 —— 模型照样能在脚本里调它，算「可用」。
+      const systemText = messages
+        .filter((message) => message?.role === "system")
+        .map((message) =>
+          typeof message.content === "string"
+            ? message.content
+            : Array.isArray(message.content)
+              ? message.content.map((block) => (typeof block?.text === "string" ? block.text : "")).join("\n")
+              : ""
+        )
+        .join("\n");
+      const listedInPrompt = (name) =>
+        new RegExp(`^- ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[\\s(:]|$)`, "m").test(systemText);
       for (const message of messages) {
         if (message?.role !== "tool") continue;
         const text = typeof message.content === "string" ? message.content : "";
         if (!/^Loaded \d+ tool/m.test(text.trim())) continue;
         const names = [...text.matchAll(/^- ([A-Za-z0-9_.:-]+):/gm)].map((match) => match[1]);
         for (const name of names) {
-          if (!declared.has(name)) mismatches.push({ name, declared: [...declared] });
+          if (!declared.has(name) && !listedInPrompt(name)) mismatches.push({ name, declared: [...declared] });
         }
       }
     }

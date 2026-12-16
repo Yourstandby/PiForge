@@ -231,16 +231,38 @@ const shellActivation = await run([
 ]);
 if (shellActivation !== 0) process.exit(shellActivation);
 
+// 方案 B：memory / orchestrator 属按需发现域（codemode 段一行命名空间），
+// tool_search 能搜到但永不进声明集合。
 const activation = await run(
-  ["--mode", "host", "--turns", "3", "--codemode", "off", "--probe-search", "memory"],
+  [
+    "--mode",
+    "host",
+    "--turns",
+    "3",
+    "--codemode",
+    "off",
+    "--probe-search",
+    "memory",
+    "--assert-undeclared",
+    "memory",
+  ],
   { PIFORGE_ON_DEMAND_DOMAINS: "1" }
 );
 if (activation !== 0) process.exit(activation);
 
-const orchestrator = await run(
-  ["--mode", "host", "--turns", "3", "--codemode", "off", "--probe-search", "orchestrator"],
-  { PIFORGE_ON_DEMAND_DOMAINS: "1" }
-);
+// codemode 关闭时按需发现域退回直接声明 —— 断言 orchestrator 在声明集合里。
+const orchestrator = await run([
+  "--mode",
+  "host",
+  "--turns",
+  "3",
+  "--codemode",
+  "off",
+  "--probe-search",
+  "orchestrator",
+  "--assert-declared",
+  "orchestrator",
+]);
 
 // 收尾：要么把实测值写回 baseline，要么在 CI 上提示「前缀哈希变了」。
 if (updateBaseline) {

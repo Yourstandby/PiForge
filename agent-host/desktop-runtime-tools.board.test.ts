@@ -12,13 +12,18 @@ const REGISTERED = [
   { name: "board", description: "" },
 ];
 
-test("board 注册后也不进声明集合（按需发现）", () => {
+test("codemode 开启时 board 注册后也不进声明集合（按需发现）", () => {
   for (const preset of ["default", "full"] as const) {
-    const tools = desktopRuntimeTools("full", preset, false, REGISTERED);
+    const tools = desktopRuntimeTools("full", preset, true, REGISTERED);
     assert.equal(tools.includes("board"), false, preset + " 预设不应声明 board");
   }
-  const activated = desktopRuntimeTools("full", "default", false, REGISTERED, ["board"]);
+  const activated = desktopRuntimeTools("full", "default", true, REGISTERED, ["board"]);
   assert.equal(activated.includes("board"), false, "tool_search 激活后也不再声明");
+});
+
+test("codemode 关闭时退回直接声明 board（否则模型没有任何入口）", () => {
+  const tools = desktopRuntimeTools("full", "default", false, REGISTERED);
+  assert.ok(tools.includes("board"), "codemode off 时 board 必须回到声明集合");
 });
 
 test("没有注册就不声明（没装就是没装，不制造工具不存在的假名字）", () => {

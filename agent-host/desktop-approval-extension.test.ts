@@ -114,6 +114,8 @@ function setupPrefix(options: {
   const modeRef = {
     current: options.mode ?? "full",
     toolPreset: "default" as const,
+    // 方案 B 的按需发现只在 codemode 开启时生效（默认生产形态）。
+    codemodeEnabled: true,
     ...(options.cwd ? { getCwd: () => options.cwd } : {}),
   };
   createDesktopApprovalFactory(modeRef)(pi);

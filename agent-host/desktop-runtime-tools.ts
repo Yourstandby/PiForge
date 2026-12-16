@@ -1,7 +1,8 @@
 import type { ToolInfo } from "../lib/pi-types.ts";
 import { effectiveToolsForMode, type AgentMode, type ToolPreset } from "../lib/approval-policy.ts";
 import { DOMAIN_TOOL_NAMES, enabledOnDemandDomains, isDiscoveryOnlyDomain } from "../lib/domain-tools.ts";
-import { CLASSIFY_DECISION_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME } from "./aux-tool-names.ts";
+import { BOARD_TOOL_NAME, CLASSIFY_DECISION_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME } from "./aux-tool-names.ts";
+import { TOOL_HISTORY_TOOL_NAME } from "./tool-outputs.ts";
 import { PLAN_TOOL_NAME } from "../lib/plan-progress.ts";
 import { TOOL_USE_TOOL_NAME } from "./tool-stubs.ts";
 
@@ -43,11 +44,16 @@ export function desktopRuntimeTools(mode: AgentMode, preset: ToolPreset, codemod
     if (!registered.some((tool) => tool.name === domain)) continue;
     // 按需发现域永不进声明集合：codemode 段只列一行命名空间，脚本 tools.<域> 照常可调，
     // 文档走 api("<域>") / tool_search —— 省下每轮的整段工具声明。
-    if (isDiscoveryOnlyDomain(domain)) continue;
+    if (codemode && isDiscoveryOnlyDomain(domain)) continue;
     if (onDemand.includes(domain) && !active.includes(domain)) continue;
     names.push(domain);
   }
   // tool_history_get 与 board 同属按需发现：deferred + namespace，只出现在 codemode 段。
+  // codemode 关闭时没有 codemode 段可放命名空间行 → 退回直接声明，功能不丢。
+  if (!codemode) {
+    if (registered.some((tool) => tool.name === TOOL_HISTORY_TOOL_NAME)) names.push(TOOL_HISTORY_TOOL_NAME);
+    if (registered.some((tool) => tool.name === BOARD_TOOL_NAME)) names.push(BOARD_TOOL_NAME);
+  }
   // 计划进度：注册即声明。设置项关掉时扩展根本不注册，这里自然拿不到名字 ——
   // 关闭是「整条链路消失」，不是「声明了但不用」。
   if (registered.some((tool) => tool.name === PLAN_TOOL_NAME)) names.push(PLAN_TOOL_NAME);
