@@ -114,6 +114,8 @@ function setupPrefix(options: {
   const modeRef = {
     current: options.mode ?? "full",
     toolPreset: "default" as const,
+    // 方案 B 的按需发现只在 codemode 开启时生效（默认生产形态）。
+    codemodeEnabled: true,
     ...(options.cwd ? { getCwd: () => options.cwd } : {}),
   };
   createDesktopApprovalFactory(modeRef)(pi);
@@ -184,17 +186,13 @@ test("prefix purity: identical state yields byte-identical tools and prompt", as
     second.systemPromptOptions,
     "同一状态两次请求的提示词输入必须完全相等",
   );
-  // 第 8 步：中频域 shell 默认按需（未激活时不声明），其余常驻。
+  // 方案 B：中频域 shell 按需；browser/fleet/memory/orchestrator/tool_history_get 按需发现，
+  // 都不进声明集合（codemode 段只列一行命名空间）。
   assert.deepEqual(activeTools[0], [
     "ask_user",
     "bash",
-    "browser",
     "edit",
-    "fleet",
-    "memory",
-    "orchestrator",
     "read",
-    "tool_history_get",
     "tool_search",
     "write",
   ]);
@@ -371,9 +369,9 @@ test("plan mode also reports the prefix diff only when it changes", async () => 
   });
 });
 
-test("activated on-demand domains join the declaration and stay latched (PIFORGE_ON_DEMAND_DOMAINS=1)", async () => {
+test("activated on-demand domains join the declaration and stay latched (PIFORGE_ON_DEMAND_DOMAINS=shell)", async () => {
   const previousEnv = process.env.PIFORGE_ON_DEMAND_DOMAINS;
-  process.env.PIFORGE_ON_DEMAND_DOMAINS = "1";
+  process.env.PIFORGE_ON_DEMAND_DOMAINS = "shell";
   try {
   const registered: RegisteredTool[] = [
     { name: "browser", description: "Browser actions" },
@@ -386,17 +384,21 @@ test("activated on-demand domains join the declaration and stay latched (PIFORGE
   const { handlers, activeTools, activate } = setupPrefix({ registered, cwd: "/repo" });
 
   await handlers.get("before_agent_start")?.(prefixEvent());
-  assert.ok(!activeTools[0].includes("memory"), "默认不声明按需域");
+  assert.ok(!activeTools[0].includes("shell"), "默认不声明按需域");
 
-  // tool_search 激活 memory 之后（SDK 调 setActiveTools 把它写进 active），下一轮必须声明它。
+  // tool_search 激活 shell 之后（SDK 调 setActiveTools 把它写进 active），下一轮必须声明它。
+  activate("shell");
+  await handlers.get("before_agent_start")?.(prefixEvent());
+  assert.ok(activeTools[1].includes("shell"), "激活后必须进入声明集合");
+  // 方案 B：按需发现域（memory）激活也不进声明集合。
   activate("memory");
   await handlers.get("before_agent_start")?.(prefixEvent());
-  assert.ok(activeTools[1].includes("memory"), "激活后必须进入声明集合");
+  assert.ok(!activeTools[2].includes("memory"), "按需发现域永不声明");
 
   // 之后保持声明（前缀只变这一次）。
   await handlers.get("before_agent_start")?.(prefixEvent());
-  assert.ok(activeTools[2].includes("memory"));
-  assert.deepEqual(activeTools[1], activeTools[2], "激活后前缀字节稳定");
+  assert.ok(activeTools[3].includes("shell"));
+  assert.deepEqual(activeTools[2], activeTools[3], "激活后前缀字节稳定");
   } finally {
     if (previousEnv === undefined) delete process.env.PIFORGE_ON_DEMAND_DOMAINS;
     else process.env.PIFORGE_ON_DEMAND_DOMAINS = previousEnv;

@@ -78,7 +78,13 @@ export function createDesktopBoardFactory(): ExtensionFactory {
         "Act as director: delegate via `assign` (seat/task/files) on the first turn instead of doing it yourself.",
       ],
       parameters: BoardParams,
-      defaultActive: true,
+      // 按需发现：只以一行命名空间进 codemode 段，文档 api("board") / tool_search 现取。
+      exposure: "deferred",
+      defaultActive: false,
+      namespace: {
+        name: BOARD_TOOL_NAME,
+        description: "Collab board: claim files, assign, post summary/report, read siblings",
+      },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const sessionId = ctx.sessionManager.getSessionId();
         /**

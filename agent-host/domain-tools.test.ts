@@ -277,9 +277,10 @@ test("on-demand memory is registered deferred; orchestrator stays resident (pinn
   assert.equal(byName.get("shell")?.defaultActive, true);
   assert.equal(byName.get("memory")?.exposure, "deferred");
   assert.equal(byName.get("memory")?.defaultActive, false);
-  // 编排通道是 PINNED_RESIDENT_DOMAINS：即使 =1 也常驻声明。
-  assert.equal(byName.get("orchestrator")?.exposure, undefined);
-  assert.equal(byName.get("orchestrator")?.defaultActive, true);
+  // 方案 B：orchestrator 属按需发现域（deferred + namespace），不再常驻声明。
+  assert.equal(byName.get("orchestrator")?.exposure, "deferred");
+  assert.equal(byName.get("orchestrator")?.defaultActive, false);
+  assert.equal(byName.get("orchestrator")?.namespace?.name, "orchestrator");
     // tool_search 只回显 description 的第一行：第一行必须是「域: 动作列表」。
     assert.match(byName.get("memory")?.description ?? "", /^Memory: recall\./);
   } finally {

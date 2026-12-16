@@ -2,7 +2,7 @@
 
 import type { TranslationKey } from "@/lib/i18n";
 
-import { Children, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Children, Fragment, memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -38,7 +38,7 @@ import {
   resolveHrefFileReference,
   type FileReference,
 } from "@/lib/file-links";
-import { useToolStall } from "@/hooks/useWatchdogStatus";
+import { requestIntervention, useToolStall } from "@/hooks/useWatchdogStatus";
 import { useWatchdogSessionId } from "./watchdog/WatchdogProvider";
 import { resolveNestedToolStatus } from "@/lib/nested-tool-status";
 import {
@@ -190,7 +190,35 @@ function LinkifiedChildren({
   );
 }
 
-const MARKDOWN_PLUGINS = { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins: [rehypeKatex] };
+type MarkdownPluginProps = Pick<
+  NonNullable<Parameters<typeof ReactMarkdown>[0]>,
+  "remarkPlugins" | "rehypePlugins"
+>;
+const MARKDOWN_PLUGINS_GFM: MarkdownPluginProps = { remarkPlugins: [remarkGfm], rehypePlugins: [] };
+const MARKDOWN_PLUGINS_MATH: MarkdownPluginProps = {
+  remarkPlugins: [remarkGfm, remarkMath],
+  rehypePlugins: [rehypeKatex],
+};
+
+/**
+ * 单条 markdown 的渲染入口：文本没变就不重新跑 unified/katex（React.memo），
+ * 文本里没有 `$` 就不挂 remarkMath/rehypeKatex（没有公式时它们是纯开销）。
+ * 打开历史会话的耗时大头就在这里。
+ */
+const MarkdownBody = memo(function MarkdownBody({
+  source,
+  components,
+}: {
+  source: string;
+  components: Components;
+}) {
+  const plugins = source.includes("$") ? MARKDOWN_PLUGINS_MATH : MARKDOWN_PLUGINS_GFM;
+  return (
+    <ReactMarkdown {...plugins} components={components}>
+      {source}
+    </ReactMarkdown>
+  );
+});
 
 type InsertCodeHandler = (code: string, language?: string) => void;
 
@@ -1270,6 +1298,23 @@ function ToolCallCard({
     (toolCallId
       ? stall.stuckToolCallIds.includes(toolCallId)
       : stall.pendingTool === name);
+  // 卡住就地解决：不必先去右侧「系统监控」面板找按钮。
+  const [intervenePending, setIntervenePending] = useState<"" | "skip" | "ask_brief">("");
+  const intervene = useCallback(
+    async (actionType: "skip" | "ask_brief") => {
+      if (!watchdogSessionId || intervenePending) return;
+      setIntervenePending(actionType);
+      try {
+        const outcome = await requestIntervention(watchdogSessionId, actionType);
+        if (!outcome.ok) console.error("watchdog intervention rejected:", outcome.detail);
+      } catch (error) {
+        console.error("watchdog intervention failed:", error);
+      } finally {
+        setIntervenePending("");
+      }
+    },
+    [intervenePending, watchdogSessionId],
+  );
   const nested = result?.nestedCalls;
   const tree = nested?.calls.length ? buildNestedTree(nested.calls) : null;
   const output = result ? resultText(result).trim() : "";
@@ -1395,6 +1440,26 @@ function ToolCallCard({
           </span>
         )}
       </button>
+      {stalledRow && watchdogSessionId && (
+        <div className="flex items-center gap-1.5 border-t border-[#F0D5D2] bg-[#FDF7F7] px-2 py-1.5">
+          <button
+            type="button"
+            onClick={() => void intervene("skip")}
+            disabled={intervenePending !== ""}
+            className="rounded-md bg-[#C2554E] px-2 py-0.5 text-[11px] text-white hover:bg-[#AE4943] disabled:opacity-45"
+          >
+            {intervenePending === "skip" ? t("watchdog.sending") : t("watchdog.actionSkip")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void intervene("ask_brief")}
+            disabled={intervenePending !== ""}
+            className="rounded-md border border-border bg-white px-2 py-0.5 text-[11px] text-ink-muted hover:bg-[#F7FAFF] disabled:opacity-45"
+          >
+            {intervenePending === "ask_brief" ? t("watchdog.sending") : t("watchdog.actionAskBrief")}
+          </button>
+        </div>
+      )}
       {name === "spawn_agent" && (
         <div className="border-t border-[#EDF1F7] bg-[#F7FBFF] px-3 py-1.5 text-[11px]">
           {spawnPending ? (
@@ -1966,9 +2031,7 @@ function AssistantBlocks({
   if (blocks.length === 0) {
     return (
       <>
-        <ReactMarkdown {...MARKDOWN_PLUGINS} components={markdownComponents}>
-          {normalizeMarkdownSource(turn.text)}
-        </ReactMarkdown>
+        <MarkdownBody source={normalizeMarkdownSource(turn.text)} components={markdownComponents} />
       </>
     );
   }
@@ -2011,13 +2074,11 @@ function AssistantBlocks({
               className={`my-2 ${CHAT_IMAGE_SIZE} rounded-lg border border-[#E3E8F2] object-contain`}
             />
           ) : block.kind === "text" ? (
-            <ReactMarkdown
+            <MarkdownBody
               key={`plain-text-${index}`}
-              {...MARKDOWN_PLUGINS}
+              source={normalizeMarkdownSource(block.text)}
               components={markdownComponents}
-            >
-              {normalizeMarkdownSource(block.text)}
-            </ReactMarkdown>
+            />
           ) : null,
         )}
       </>
@@ -2260,13 +2321,11 @@ function InterimNarration({
       {open && (
         <div className="interim-body">
           {segments.map((block, index) => (
-            <ReactMarkdown
+            <MarkdownBody
               key={`interim-${index}`}
-              {...MARKDOWN_PLUGINS}
+              source={normalizeMarkdownSource(block.text)}
               components={components}
-            >
-              {normalizeMarkdownSource(block.text)}
-            </ReactMarkdown>
+            />
           ))}
         </div>
       )}
@@ -2321,9 +2380,7 @@ function FoldableMarkdown({
   return (
     <>
       <div className="turn-fold-body" data-folded={foldable && !open ? "true" : "false"}>
-        <ReactMarkdown {...MARKDOWN_PLUGINS} components={components}>
-          {normalizeMarkdownSource(source)}
-        </ReactMarkdown>
+        <MarkdownBody source={normalizeMarkdownSource(source)} components={components} />
       </div>
       {foldable && (
         <button
@@ -2577,6 +2634,9 @@ function TurnUsagePair({
 /** 首屏只挂载最近这么多轮；更早的历史按需展开（长会话切换不再卡顿）。 */
 const INITIAL_TURNS = 20;
 const TURN_BATCH = 20;
+/** 首帧只挂最后这几十条里的一屏：其余轮次在空闲帧里补（每帧 RAMP_TURNS 轮）。 */
+const FIRST_PAINT_TURNS = 3;
+const RAMP_TURNS = 6;
 
 /** 稳定的空引用：缺省的实时工具输出用它，避免每帧 new 一个 `{}`。 */
 const EMPTY_TOOL_OUTPUTS: Record<string, string> = {};
@@ -2608,6 +2668,8 @@ export interface TranscriptTurnView {
   deliveryPending?: boolean;
   /** 宿主明确拒收（会话忙 / 正在重载 / 连接断了）：这条消息根本没进会话。 */
   deliveryFailed?: boolean;
+  /** 还排在 follow-up 队列里等这一轮结束：气泡留在对话里，标「排队中」。 */
+  deliveryQueued?: boolean;
 }
 
 /**
@@ -2679,6 +2741,7 @@ function buildTranscriptTurn(
     const deliveryState = (message as { deliveryState?: string }).deliveryState;
     const deliveryPending = deliveryState === "pending";
     const deliveryFailed = deliveryState === "failed";
+    const deliveryQueued = deliveryState === "queued";
     return text || images.length > 0
       ? {
           role: "user",
@@ -2690,6 +2753,7 @@ function buildTranscriptTurn(
           systemNote,
           deliveryPending,
           deliveryFailed,
+          deliveryQueued,
         }
       : null;
   }
@@ -3049,7 +3113,7 @@ function TurnRowImpl({
       {turn.role !== "user" && (
         <TurnUsagePair usage={usage} totals={usageTotals} currencySymbol={currencySymbol} locale={locale} />
       )}
-      {(time || turn.deliveryPending || turn.deliveryFailed) && (
+      {(time || turn.deliveryPending || turn.deliveryFailed || turn.deliveryQueued) && (
         <div
           className={`mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-ink-faint ${
             turn.role === "user" ? "justify-end" : "text-left"
@@ -3065,6 +3129,14 @@ function TurnRowImpl({
             >
               <Loader2 size={9} strokeWidth={2.2} className="animate-spin" aria-hidden="true" />
               {t("transcript.delivering")}
+            </span>
+          )}
+          {turn.deliveryQueued && (
+            <span
+              className="flex items-center gap-1 rounded bg-[#FFF6E8] px-1.5 py-0.5 text-[#8A5A00]"
+              title={t("transcript.queuedTitle")}
+            >
+              {t("transcript.queued")}
             </span>
           )}
           {turn.deliveryFailed && (
@@ -3322,14 +3394,37 @@ export function Transcript({
      会话刚打开时只渲染尾部窗口，避免一次性 parse/render 上千轮 markdown。
      头部起点在「首次超过窗口」时冻结，流式新增不会把已显示的轮次挤掉。 */
   const [extraEarlier, setExtraEarlier] = useState(0);
-  const tailStart = Math.max(0, turns.length - (INITIAL_TURNS + extraEarlier));
-  const [frozenStart, setFrozenStart] = useState<number | null>(null);
+  /* 首帧只挂最后一屏（FIRST_PAINT_TURNS 轮），剩下的窗口在空闲帧里分批补上：
+     一次性把 20 轮 markdown 塞进首帧是点击后卡几百 ms 的主因。 */
+  const [initialWindow, setInitialWindow] = useState(() =>
+    turns.length <= INITIAL_TURNS ? Math.max(1, turns.length) : FIRST_PAINT_TURNS,
+  );
   useEffect(() => {
-    if (frozenStart === null && turns.length > INITIAL_TURNS + extraEarlier) {
-      setFrozenStart(turns.length - INITIAL_TURNS - extraEarlier);
+    if (initialWindow >= INITIAL_TURNS) return;
+    const ric = (globalThis as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    });
+    let id: number;
+    let timer: number | undefined;
+    const pump = () => startTransition(() => setInitialWindow((value) => Math.min(INITIAL_TURNS, value + RAMP_TURNS)));
+    if (typeof ric.requestIdleCallback === "function") {
+      id = ric.requestIdleCallback(pump, { timeout: 120 });
+    } else {
+      timer = window.setTimeout(pump, 0);
     }
-  }, [turns.length, extraEarlier, frozenStart]);
-  const start = Math.max(0, (frozenStart ?? tailStart) - extraEarlier);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      else ric.cancelIdleCallback?.(id);
+    };
+  }, [initialWindow]);
+  /* 起点：首次超出窗口时冻结「末尾下标」，之后新增轮次只往末尾长，不把已显示的轮次挤掉。 */
+  const [frozenEnd, setFrozenEnd] = useState<number | null>(null);
+  useEffect(() => {
+    if (frozenEnd === null && turns.length > initialWindow + extraEarlier) setFrozenEnd(turns.length);
+  }, [turns.length, initialWindow, extraEarlier, frozenEnd]);
+  const end = frozenEnd ?? turns.length;
+  const start = Math.max(0, end - (initialWindow + extraEarlier));
 
   /* 导航跳到更早的轮次时，先把目标轮次拉进渲染窗口（最多两轮收敛）。 */
   useEffect(() => {
@@ -3374,6 +3469,8 @@ export function Transcript({
 
   const loadEarlier = useCallback(() => {
     if (loadingEarlierRef.current) return;
+    // 首屏窗口还在空闲帧里补（见 initialWindow）：此时再补一整批会把首帧重新撑爆。
+    if (initialWindow < INITIAL_TURNS) return;
     if (startRef.current > 0) {
       captureAnchor();
       loadingEarlierRef.current = true;
@@ -3386,7 +3483,7 @@ export function Transcript({
     void Promise.resolve(onLoadEarlier()).finally(() => {
       loadingEarlierRef.current = false;
     });
-  }, [captureAnchor, hasMoreHistory, onLoadEarlier]);
+  }, [captureAnchor, hasMoreHistory, onLoadEarlier, initialWindow]);
 
   /* 提交后立即对齐（绘制前），随后再补两帧残差。 */
   useLayoutEffect(() => {

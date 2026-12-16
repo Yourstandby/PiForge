@@ -1,6 +1,6 @@
 import type { ToolInfo } from "../lib/pi-types.ts";
 import { effectiveToolsForMode, type AgentMode, type ToolPreset } from "../lib/approval-policy.ts";
-import { DOMAIN_TOOL_NAMES, enabledOnDemandDomains } from "../lib/domain-tools.ts";
+import { DOMAIN_TOOL_NAMES, enabledOnDemandDomains, isDiscoveryOnlyDomain } from "../lib/domain-tools.ts";
 import { BOARD_TOOL_NAME, CLASSIFY_DECISION_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME } from "./aux-tool-names.ts";
 import { TOOL_HISTORY_TOOL_NAME } from "./tool-outputs.ts";
 import { PLAN_TOOL_NAME } from "../lib/plan-progress.ts";
@@ -42,20 +42,18 @@ export function desktopRuntimeTools(mode: AgentMode, preset: ToolPreset, codemod
   const onDemand = enabledOnDemandDomains();
   for (const domain of DOMAIN_TOOL_NAMES) {
     if (!registered.some((tool) => tool.name === domain)) continue;
+    // 按需发现域永不进声明集合：codemode 段只列一行命名空间，脚本 tools.<域> 照常可调，
+    // 文档走 api("<域>") / tool_search —— 省下每轮的整段工具声明。
+    if (codemode && isDiscoveryOnlyDomain(domain)) continue;
     if (onDemand.includes(domain) && !active.includes(domain)) continue;
     names.push(domain);
   }
-  // Oversized tool outputs are persisted; the agent reads them back by page.
-  if (registered.some((tool) => tool.name === TOOL_HISTORY_TOOL_NAME)) names.push(TOOL_HISTORY_TOOL_NAME);
-  /**
-   * 协作黑板：注册即声明。
-   *
-   * 扩展里 defaultActive 管不到这里 —— applyAgentMode 会用 setActiveToolsByName
-   * 把 active 集合整体换成这份名单，名单里没有 board 就等于会话里没有这个工具。
-   * 结果是派发指令让主 Agent「用 board post 回一条 answer」，它却根本没有这个工具：
-   * 回答只留在自己的 transcript 里，协作面板永远空白（人看到的就是"发了没反应"）。
-   */
-  if (registered.some((tool) => tool.name === BOARD_TOOL_NAME)) names.push(BOARD_TOOL_NAME);
+  // tool_history_get 与 board 同属按需发现：deferred + namespace，只出现在 codemode 段。
+  // codemode 关闭时没有 codemode 段可放命名空间行 → 退回直接声明，功能不丢。
+  if (!codemode) {
+    if (registered.some((tool) => tool.name === TOOL_HISTORY_TOOL_NAME)) names.push(TOOL_HISTORY_TOOL_NAME);
+    if (registered.some((tool) => tool.name === BOARD_TOOL_NAME)) names.push(BOARD_TOOL_NAME);
+  }
   // 计划进度：注册即声明。设置项关掉时扩展根本不注册，这里自然拿不到名字 ——
   // 关闭是「整条链路消失」，不是「声明了但不用」。
   if (registered.some((tool) => tool.name === PLAN_TOOL_NAME)) names.push(PLAN_TOOL_NAME);

@@ -87,6 +87,8 @@ export interface TaskProgress {
   lastAttemptAt: number;
   /** 最后一个「活的迹象」（进展 / 工具启动 / 工具输出）：心跳展示用。 */
   lastLivenessAt: number;
+  /** 正在等用户确认 / 审批 / 回答问题：合法等待，不计停滞。 */
+  awaitingUser: boolean;
   lastSuccessAction: string | null;
   lastError: string | null;
   completedSteps: number;
@@ -130,6 +132,7 @@ function emptyTask(sessionId: string, now: number, cwd?: string): TaskProgress {
     lastActivityAt: now,
     lastAttemptAt: now,
     lastLivenessAt: now,
+    awaitingUser: false,
     lastSuccessAction: null,
     lastError: null,
     completedSteps: 0,
@@ -379,6 +382,20 @@ export class ProgressTracker {
    * 人工介入后的强制重置：状态回到 running、所有停滞计数清零、
    * 活动时间重新计一整个 stallMs 窗口。
    */
+  /** 等用户（确认 / 审批 / 回答）：进入时停表，回答后重新给一轮完整的观察窗口。 */
+  markUserWaiting(sessionId: string, waiting: boolean): void {
+    const task = this.taskOf(sessionId);
+    if (!task || task.status === "completed" || task.status === "failed") return;
+    task.awaitingUser = waiting;
+    task.staleScans = 0;
+    task.repeats = 0;
+    task.nextNoticeAt = null;
+    if (!waiting) {
+      task.lastActivityAt = this.now();
+      task.lastLivenessAt = this.now();
+    }
+  }
+
   markIntervened(
     sessionId: string,
     action: "skip" | "ask" | "ask_brief",
@@ -386,7 +403,7 @@ export class ProgressTracker {
   ): TaskProgress | undefined {
     const task = this.taskOf(sessionId);
     if (!task) return undefined;
-    task.status = "running";
+    // 不把状态改回 running：介入只是发了一条提示，模型真动起来（下一个进展事件）才摘红灯。
     task.lastActivityAt = now;
     task.lastAttemptAt = now;
     task.lastLivenessAt = now;
@@ -524,6 +541,8 @@ export class ProgressTracker {
       case "tool_execution_end": {
         task.lastAttemptAt = now;
         touchLiveness();
+        // 工具结束（成功/失败/空输出/重复）都说明系统在推进，别因后续思考被判无进展。
+        markActivity();
         const tool = typeof event.toolName === "string" && event.toolName ? event.toolName : "tool";
         const endedId = typeof event.toolCallId === "string" ? event.toolCallId : null;
         // 只移除这一个工具；其他并发工具继续跟踪。

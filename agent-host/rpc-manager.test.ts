@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AgentSessionWrapper, getRpcSessionRegistry, startRpcSession } from "./rpc-manager.ts";
 import { PLAN_TOOLS } from "../lib/approval-policy.ts";
+import { getWatchdogSnapshot, resetWatchdogForTest } from "./watchdog.ts";
 
 type SubscribeFn = (cb: (event: unknown) => void) => () => void;
 
@@ -600,7 +601,27 @@ test("follow_up dispatches immediately when the final settled event already pass
   assert.deepEqual(prompts, ["hi"]);
   assert.deepEqual(snapshot.items, []);
   assert.equal(events.filter((event) => event.type === "follow_up_queue_update").length, 2);
-  assert.deepEqual(events.at(-1)?.items, []);
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(lastQueue?.items, []);
+  await w.destroy();
+});
+
+test("queued follow-up dispatch names the message so the UI can show it before echo", async () => {
+  const events: Array<{ type?: string; [key: string]: unknown }> = [];
+  const inner = makeStubInner({ isStreaming: false, prompt: async () => {} });
+  const w = new AgentSessionWrapper(inner);
+  w.onEvent((event) => { events.push(event); });
+  w.start();
+
+  await w.send({ type: "follow_up", message: "later", clientMessageId: "c-1" });
+
+  const dispatched = events.find((event) => event.type === "follow_up_dispatched");
+  assert.equal(dispatched?.message, "later");
+  assert.equal(dispatched?.clientMessageId, "c-1");
+  assert.ok(typeof dispatched?.id === "string" && dispatched.id.length > 0, "要带上队列项 id");
+  const queueIdx = events.findLastIndex((event) => event.type === "follow_up_queue_update");
+  const dispatchedIdx = events.findIndex((event) => event.type === "follow_up_dispatched");
+  assert.ok(queueIdx !== -1 && queueIdx < dispatchedIdx, "队列快照先到、派发通知后到");
   await w.destroy();
 });
 
@@ -901,11 +922,12 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
     },
   });
   const w = new AgentSessionWrapper(inner);
-  w.onEvent(() => {});
+  const events: Array<{ type?: string; message?: string; clientMessageId?: string }> = [];
+  w.onEvent((event) => { events.push(event as (typeof events)[number]); });
   w.start();
   assert.ok(emitInner);
 
-  const first = await w.send({ type: "follow_up", message: "skip ahead" }) as {
+  const first = await w.send({ type: "follow_up", message: "skip ahead", clientMessageId: "c-skip" }) as {
     revision: number;
     items: Array<{ id: string }>;
   };
@@ -919,6 +941,12 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
   assert.deepEqual(steered, ["skip ahead"]);
   assert.deepEqual(prompts, [], "流式中走 steer，不再另开一轮");
   assert.deepEqual(snapshot.items, [], "立刻发送的那条必须从队列里出队");
+
+  // 立即发送也要通知前端补气泡，否则只能等回显（迟到/被重载覆盖就整条消失）。
+  const dispatched = events.filter((event) => event.type === "follow_up_dispatched");
+  assert.equal(dispatched.length, 1, "steer 成功一次只发一条派发通知");
+  assert.equal(dispatched[0].message, "skip ahead");
+  assert.equal(dispatched[0].clientMessageId, "c-skip");
 
   await w.destroy();
 });
@@ -971,7 +999,99 @@ test("a queued follow-up that fails to expedite returns to its original slot", a
     ["keep me", "send me now"],
     "开新一轮失败要把消息按原位置放回队列",
   );
+  // 空闲路径的 prompt 失败是异步才知道的：先发派发通知，失败后靠恢复原位的队列快照撤回气泡。
+  const dispatched = events.find((event) => event.type === "follow_up_dispatched") as unknown as
+    | { id?: string }
+    | undefined;
+  assert.ok(dispatched?.id, "派发通知要先发，前端立刻补气泡");
+  assert.ok(
+    lastQueueEvent?.items?.some((item) => (item as { id?: string }).id === dispatched.id),
+    "失败回滚的队列快照要带回同一条 id，前端才能把刚补的气泡撤掉"
+  );
 
+  await w.destroy();
+});
+
+test("派发后已回显的消息不再放回队列（重试会在会话里多出第二条「你」）", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const prompts: string[] = [];
+  const inner = makeStubInner({
+    isStreaming: false,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message: string) => {
+      prompts.push(message);
+      // 模拟 pi 已经落盘回显这条 user 消息，随后这一轮才报错。
+      emitInner?.({
+        type: "message_end",
+        message: { role: "user", content: [{ type: "text", text: message }] },
+      });
+      throw new Error("model boom");
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  await w.send({ type: "follow_up", message: "already landed", clientMessageId: "c-landed" });
+  await flushMicrotasks();
+
+  assert.deepEqual(prompts, ["already landed"]);
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(lastQueue?.items?.map((item) => item.message), [], "已回显就不能放回队列");
+  await w.destroy();
+});
+
+test("长回合（超过待回显 TTL）后回显才到也不会被误判没落盘", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const inner = makeStubInner({
+    isStreaming: false,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message: string) => {
+      // 模拟这一轮跑了 11 分钟（待回显凭据 TTL 10 分钟）后才回显并报错。
+      emitInner?.({
+        type: "message_end",
+        message: { role: "user", content: [{ type: "text", text: message }] },
+      });
+      throw new Error("model boom");
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  const events: Array<{ type?: string; items?: Array<{ message: string }> }> = [];
+  w.onEvent((event) => events.push(event as (typeof events)[number]));
+  w.start();
+  assert.ok(emitInner);
+
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60_000;
+    await w.send({ type: "follow_up", message: "slow turn", clientMessageId: "c-slow" });
+    await flushMicrotasks();
+  } finally {
+    Date.now = realNow;
+  }
+
+  const lastQueue = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
+  assert.deepEqual(
+    lastQueue?.items?.map((item) => item.message),
+    [],
+    "回显认领不能被 TTL 抢跑：已落盘的消息不能再放回队列",
+  );
   await w.destroy();
 });
 
@@ -1074,6 +1194,42 @@ test("上一轮的 agent_end 还没收尾时，立即发送把消息提到队首
   );
 
   await w.destroy();
+});
+
+test("扩展 UI 对话框挂起会通知看门狗进入等用户状态", () => {
+  assert.match(source, /noteUserWaiting\(inner\.sessionId as string, count > 0\)/);
+  const bridge = readFileSync(new URL("./extension-ui-bridge.ts", import.meta.url), "utf8");
+  assert.match(bridge, /onPendingChange/);
+  assert.match(bridge, /notifyPending\(\)/);
+});
+
+test("abort 后看门狗任务立刻收尾（不给会话留红灯）", async () => {
+  resetWatchdogForTest({ enabled: true });
+  try {
+    let emitInner: ((event: unknown) => void) | null = null;
+    const inner = makeStubInner({
+      isStreaming: true,
+      sessionManager: {
+        getBranch: () => [],
+        getHeader: () => ({ cwd: "D:/project" }),
+      },
+      subscribe: (cb) => {
+        emitInner = cb;
+        return () => {};
+      },
+    });
+    const w = new AgentSessionWrapper(inner);
+    w.start();
+    emitInner!({ type: "agent_start" });
+    const running = getWatchdogSnapshot().tasks.find((task) => task.status === "running");
+    assert.ok(running, "agent_start 后应有活跃任务");
+    await w.send({ type: "abort" });
+    const after = getWatchdogSnapshot().tasks.find((task) => task.taskId === running.taskId);
+    assert.equal(after?.status, "completed", "用户结束这一轮后看门狗任务要收尾");
+    await w.destroy();
+  } finally {
+    resetWatchdogForTest();
+  }
 });
 
 test("abort 之后再排队：settled 依然会派发这条消息（不留死队列）", async () => {

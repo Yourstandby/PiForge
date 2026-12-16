@@ -60,8 +60,23 @@ test("queue snapshot only claims bubbles still awaiting delivery", () => {
     source.indexOf("const handlePendingSteerQueued")
   );
   assert.match(block, /const awaiting = new Set\(pendingPromptsRef\.current\.map/);
-  assert.match(block, /const claimIds = queuedIds\.filter\(\(id\) => awaiting\.has\(id\)\)/);
-  assert.match(block, /if \(claimIds\.length === 0\) return;/);
+  assert.match(block, /if \(user\.deliveryState === "pending" && awaiting\.has\(id\)\)/);
+  assert.match(block, /claimed\.push\(id\)/);
+  assert.match(block, /if \(claimed\.length > 0\)/);
+});
+
+// 排队消息被宿主派发时必须立刻补一条「你」的占位气泡：只靠 message_end 回显的话，
+// 回显迟到或被 agent_end 的读盘重载覆盖，消息就「发了但不显示」。
+test("dispatched queued message gets a user bubble before its echo", () => {
+  const block = source.slice(
+    source.indexOf("const handleFollowUpDispatched"),
+    source.indexOf("const handlePendingSteerFailed")
+  );
+  assert.match(block, /role: "user"/);
+  assert.match(block, /clientMessageId: id/);
+  assert.match(block, /addPendingUserEcho\(pendingPromptsRef\.current/);
+  assert.ok(source.includes('event.type === "follow_up_dispatched"'), "事件要接进 applyAgentEventNow");
+  assert.ok(source.includes("handleFollowUpDispatched,"), "hook 依赖要补上");
 });
 
 test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {

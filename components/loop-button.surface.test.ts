@@ -11,9 +11,13 @@ test("Loop 按钮挂在对话栏右上角，且按当前会话投 prompt", () =>
   const surface = read("components/ChatSurface.tsx");
   assert.match(surface, /<LoopButton/, "按钮必须由对话栏渲染");
   assert.match(surface, /loopSlot=\{loopButton\}/);
-  // 浮在卡片右上角（absolute），不占行，不能把对话框撑高
-  assert.match(read("components/Composer.tsx"), /\{loopSlot && <div className="absolute right-2\.5 top-2\.5 z-20 flex">\{loopSlot\}<\/div>\}/);
-  assert.ok(!/\{attachedSkills\.length > 0 \|\| loopSlot\}/.test(read("components/Composer.tsx")));
+  // 默认在输入框右上角；技能 badge 出现时同一行居右，必须排在附件/队列之前
+  const composer = read("components/Composer.tsx");
+  assert.ok(!composer.includes('className="absolute right-2.5 top-2.5 z-20 flex"'), "不能再用 absolute 浮层");
+  assert.match(composer, /\{loopSlot && <div className="ml-auto shrink-0">\{loopSlot\}<\/div>\}/);
+  assert.match(composer, /\(sessionSkills\.length > 0 \|\| loopSlot\) &&/);
+  const loopRow = composer.indexOf('className="mb-2 flex flex-wrap items-center gap-1.5 px-1"');
+  assert.ok(loopRow > 0 && loopRow < composer.indexOf("{(images.length > 0 || pendingImages.length > 0) && ("), "Loop 行必须在附件/队列之前，默认落在右上角");
   assert.ok(!read("components/SessionTabBar.tsx").includes("LoopButton"), "不能再挂在标签栏");
   const wb = read("components/Workbench.tsx");
   // 必须走 ChatSurface 的发送路径：直连 API 会绕过乐观气泡与运行态上报

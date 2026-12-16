@@ -45,7 +45,11 @@ export const DEFAULT_STALL_MS = 90_000;
 
 const ACTIVE_STATUSES = new Set<WatchdogTaskView["status"]>(["running", "stalled"]);
 
-/** 取某个会话「最值得展示」的任务：优先活跃的，其次最新开始的。 */
+/**
+ * 取某个会话「当前这一轮」的任务：按最晚开始时间。
+ * 不能让一条没收到收尾事件的陈旧活跃任务压过之后已完成的新任务 ——
+ * 否则会话早就结束了，左栏还一直挂着红灯。
+ */
 export function pickSessionTask(
   tasks: readonly WatchdogTaskView[] | undefined,
   sessionId: string | null | undefined,
@@ -58,10 +62,13 @@ export function pickSessionTask(
       best = task;
       continue;
     }
-    const bestActive = ACTIVE_STATUSES.has(best.status);
-    const active = ACTIVE_STATUSES.has(task.status);
-    if (active && !bestActive) best = task;
-    else if (active === bestActive && task.startedAt >= best.startedAt) best = task;
+    if (task.startedAt > best.startedAt) best = task;
+    else if (
+      task.startedAt === best.startedAt &&
+      ACTIVE_STATUSES.has(task.status) &&
+      !ACTIVE_STATUSES.has(best.status)
+    )
+      best = task;
   }
   return best;
 }
@@ -239,12 +246,7 @@ export function sessionStatusDot(
       tooltip: t("watchdog.dot.failedTooltip", { seconds: task.idleSeconds }),
     };
   }
-  if (task.status === "running") {
-    const label = t("watchdog.dot.running", {
-      idle: formatIdleSeconds(task.idleSeconds, t),
-    });
-    return { tone: "running", label, tooltip: label };
-  }
+  // 正常运行不挂灯：只有真卡住 / 失败才提醒，避免每个会话都亮一个蓝点。
   return null;
 }
 

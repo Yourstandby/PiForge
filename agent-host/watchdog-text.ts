@@ -88,6 +88,11 @@ const MESSAGES = {
     zh: "{tool} 已 {silent}s，还能再等 {left}s",
   },
 
+  "verdict.waitingUser": {
+    en: "Waiting for your confirmation or input",
+    zh: "在等你确认或操作（不算卡住）",
+  },
+
   "status.running": { en: "Running", zh: "执行中" },
   "status.stalled": { en: "Stalled", zh: "无进展" },
   "status.failed": { en: "Failed", zh: "已失败" },

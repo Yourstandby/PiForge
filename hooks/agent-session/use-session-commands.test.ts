@@ -25,29 +25,24 @@ test("handleSend acquires a synchronous dispatch gate before starting a request"
   assert.match(block, /finishPromptDispatch\(promptDispatchStateRef\.current\)/);
 });
 
-// 「宿主只回了 queued、没带队列快照」= 冷启动窗口的投递回执。那时撤掉气泡
-// 就是让这条消息在界面上凭空消失（气泡没了、队列条也不来）。撤气泡只准发生在
-// 拿到快照的分支里。
-test("queued without a queue snapshot keeps the bubble (message must not vanish)", () => {
+// 排队不撤气泡：消息必须留在对话里（标「排队中」），不能只剩输入框那条队列条。
+test("queued 不撤气泡：消息留在对话里，交给队列快照转「排队中」", () => {
   const start = source.indexOf("if (result?.queued)");
   assert.ok(start >= 0, "expected the queued branch");
   const block = source.slice(start, source.indexOf("} catch (e) {", start));
-  const guardIdx = block.indexOf("if (result.followUpQueue) {");
-  const filterIdx = block.indexOf("setMessages(");
-  assert.ok(guardIdx >= 0, "bubble removal must be gated by a real snapshot");
-  assert.ok(filterIdx > guardIdx, "setMessages must sit inside the snapshot branch");
+  assert.ok(!block.includes("setMessages("), "不能再删气泡");
+  assert.ok(!block.includes("onPendingPromptFailed("), "不能把排队消息标成未送达");
   assert.ok(block.includes("onFollowUpQueueSnapshot(result.followUpQueue)"));
 });
 
-// 反面：快照真的回来了，前端要按 clientMessageId 认领并撤掉那条气泡。
-test("队列快照带回自己的 clientMessageId 时，乐观气泡按 id 撤掉", () => {
+// 快照回来：乐观气泡原地转 queued，并撤掉待回显凭据（排队期间不该被 TTL 判未送达）。
+test("队列快照把乐观气泡转「排队中」并撤待回显凭据", () => {
   const hookSource = readFileSync(new URL("../useAgentSession.ts", import.meta.url), "utf8");
   const start = hookSource.indexOf("const acceptFollowUpQueue");
   const block = hookSource.slice(start, hookSource.indexOf("const handlePendingSteerQueued"));
-  assert.match(block, /item.clientMessageId/);
-  assert.ok(block.includes("claimIds.includes(id)"), "气泡撤除必须按 id 精确匹配");
-  assert.match(block, /const claimIds = queuedIds\.filter\(\(id\) => awaiting\.has\(id\)\)/);
+  assert.match(block, /deliveryState: "queued"/);
   assert.match(block, /pendingPromptsRef\.current = pendingPromptsRef\.current\.filter/);
+  assert.ok(!block.includes("claimIds"), "不再按 claimIds 删掉乐观气泡");
 });
 
 // P2: handleAgentModeChange optimistically flips agentMode; a failed server

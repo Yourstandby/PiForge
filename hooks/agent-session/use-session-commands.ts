@@ -472,26 +472,14 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           );
           if (result?.queued) {
             /**
-             * 宿主把这句话排进了队列。撤气泡**只在拿到队列快照时**做 ——
-             * 没有快照就没法保证队列条真的会出现，那时撤掉气泡等于让这条消息
-             * 在界面上凭空消失（冷启动窗口的 `{queued:true}` 就是这种回执）。
+             * 宿主把这句话排进了队列。
              *
-             * 有快照：气泡撤掉、回执凭据一并撤（它还没进会话，真正派发时宿主
-             * 会重新登记 clientMessageId），交给队列条显示，同一句话不会两处出现。
-             * 没快照：气泡留着当「投递中」，等 follow_up_queue_update 按
-             * clientMessageId 认领后再撤（见 useAgentSession.acceptFollowUpQueue）。
+             * 气泡一律不撤：有快照时 acceptFollowUpQueue 把这条乐观气泡转成
+             * 「排队中」并撤掉待回显凭据；没快照（冷启动窗口只回 `{queued:true}`）
+             * 就留着当「投递中」，等 follow_up_queue_update 按 clientMessageId 转「排队中」。
+             * 以前这里把气泡删掉，排队的消息就从对话里消失了。
              */
-            if (result.followUpQueue) {
-              setMessages((prev) =>
-                prev.filter(
-                  (item) =>
-                    item.role !== "user" ||
-                    (item as UserMessage).clientMessageId !== clientMessageId,
-                ),
-              );
-              onPendingPromptFailed(clientMessageId);
-              onFollowUpQueueSnapshot(result.followUpQueue);
-            }
+            if (result.followUpQueue) onFollowUpQueueSnapshot(result.followUpQueue);
             return;
           }
         }

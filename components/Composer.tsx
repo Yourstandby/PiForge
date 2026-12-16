@@ -884,8 +884,6 @@ export function Composer({
           {t("composer.dropHint")}
         </div>
       )}
-      {/* Loop 浮在卡片右上角：不占行，对话框就不会被撑高。 */}
-      {loopSlot && <div className="absolute right-2.5 top-2.5 z-20 flex">{loopSlot}</div>}
       <input
         ref={fileInputRef}
         type="file"
@@ -896,6 +894,35 @@ export function Composer({
           e.target.value = "";
         }}
       />
+        {/* 本会话加载的技能：默认三个，点 +N 展开全部。Loop 默认在输入框右上角；技能 badge 出现时与它们同一行居右，不被附件/队列挤下。 */}
+        {(sessionSkills.length > 0 || loopSlot) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
+                title={`本会话已加载 ${name} · 点开技能页`}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
+                </svg>
+                {name}
+              </button>
+            ))}
+            {sessionSkills.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setSkillsExpanded((value) => !value)}
+                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
+              >
+                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
+              </button>
+            )}
+            {loopSlot && <div className="ml-auto shrink-0">{loopSlot}</div>}
+          </div>
+        )}
       {(images.length > 0 || pendingImages.length > 0) && (
         <div className="px-1 pb-1.5">
           {images.length > 0 && (
@@ -1215,39 +1242,11 @@ export function Composer({
             ))}
           </div>
         )}
-        {/* 本会话加载的技能：默认三个，点 +N 展开全部。 */}
-        {sessionSkills.length > 0 && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
-            {(skillsExpanded ? sessionSkills : sessionSkills.slice(0, 3)).map((name) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent("piforge:open-settings", { detail: { tab: "skills" } }))}
-                className="inline-flex items-center gap-1 rounded-full border border-[#E4DAF7] bg-[#F7F3FF] px-2 py-0.5 text-[11px] font-medium text-[#5B33B5] transition-colors hover:border-[#CDBBF0] hover:bg-[#EFE8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#693acf]/40"
-                title={`本会话已加载 ${name} · 点开技能页`}
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 2.6 9.4 6.6 13.4 8 9.4 9.4 8 13.4 6.6 9.4 2.6 8 6.6 6.6z" />
-                </svg>
-                {name}
-              </button>
-            ))}
-            {sessionSkills.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setSkillsExpanded((value) => !value)}
-                className="rounded-full px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-[#F5F7FA] hover:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A5FB4]/40"
-              >
-                {skillsExpanded ? "收起" : `+${sessionSkills.length - 3}`}
-              </button>
-            )}
-          </div>
-        )}
         {/* 已写进草稿的 `@文件` / `$技能` / 行首 `/命令`：提到输入框上方，点 × 从原文摘掉。 */}
         <ContextChipRow chips={contextChips} onRemove={(chip) => setContextChips((prev) => prev.filter((item) => item.raw !== chip.raw))} />
         {/* 已挂上的技能：从 $ / 菜单里选中即成 chip，发送时补成 `/技能名`。 */}
         {attachedSkills.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2 pr-16">
+          <div className="mb-1.5 flex flex-wrap items-center gap-1 px-2">
             {attachedSkills.map((skill) => (
               <ContextChip
                 key={skill.name}
@@ -1384,7 +1383,7 @@ export function Composer({
           placeholder={t("composer.placeholder")}
           title={`${t("composer.shortcut")}\n${t("composer.shortcutQueue")}`}
           aria-label={t("composer.inputLabel")}
-          className={`block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint${loopSlot ? " pr-20" : ""}`}
+          className="block min-h-6 w-full resize-none bg-transparent px-2 pt-1 text-[15px] leading-6 text-ink caret-accent outline-none placeholder:text-ink-faint"
         />
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">

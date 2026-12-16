@@ -34,6 +34,11 @@ import {
   type McpSectionLatch,
 } from "./mcp-prefix-section.ts";
 import {
+  CODEMODE_SECTION,
+  stabilizeCodemodeSection,
+  type CodemodeSectionLatch,
+} from "./codemode-prefix-section.ts";
+import {
   TOOL_USE_TOOL_NAME,
   buildToolStubs,
   selectDeclaredTools,
@@ -42,6 +47,7 @@ import {
 import {
   DOMAIN_TOOL_NAMES,
   enabledOnDemandDomains,
+  isDiscoveryOnlyDomain,
   PLAN_READONLY_LEGACY_TOOLS,
   isPlanAllowedDomainCall,
 } from "../lib/domain-tools.ts";
@@ -147,6 +153,12 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
      */
     let latchedMcpSection: McpSectionLatch | null = null;
     /**
+     * codemode 段字节锁存（同 mcp_servers 的根治）：按需连接的 MCP 命名空间每轮在
+     * `- mcp__x (connecting: …)` 与 `- mcp__x: 描述` 之间翻转，且连接注记长度会改变
+     * 所有命名空间行的截断宽度 → 整段前缀失效。签名不变就沿用首轮字节。
+     */
+    let latchedCodemodeSection: CodemodeSectionLatch | null = null;
+    /**
      * 前缀审计：记录上一轮真正发出去的前缀各段内容。
      * 缓存被打破时能直接告诉你是哪一段在动，而不是只给一个哈希。
      *   PIFORGE_DEBUG_PREFIX=1 npm run dev:electron
@@ -184,8 +196,10 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
         // → 进度卡片永远空着。它必须常驻，且各模式都常驻（模式间前缀才能字节一致）。
         ...(registered.some((tool) => tool.name === PLAN_TOOL_NAME) ? [PLAN_TOOL_NAME] : []),
         // 多态工具：没被开关点名的恒常驻；被点名的只在激活后常驻（否则模型刚拿到又失去）。
+        // 按需发现域（browser/fleet/memory/orchestrator）永不进常驻：只在 codemode 段列命名空间。
         ...DOMAIN_TOOL_NAMES.filter(
           (name) =>
+            !((modeRef.codemodeEnabled ?? false) && isDiscoveryOnlyDomain(name)) &&
             registered.some((tool) => tool.name === name) &&
             (!enabledOnDemandDomains().includes(name) || pi.getActiveTools().includes(name))
         ),
@@ -307,6 +321,20 @@ export function createDesktopApprovalFactory(modeRef: AgentModeRef): ExtensionFa
             event.systemPromptOptions.sections = {
               ...sections,
               [MCP_SERVERS_SECTION]: stabilized.section as string,
+            };
+          }
+        }
+      }
+      {
+        const sections = event.systemPromptOptions.sections;
+        const rendered = sections?.[CODEMODE_SECTION];
+        if (sections && rendered) {
+          const stabilized = stabilizeCodemodeSection(rendered, latchedCodemodeSection);
+          latchedCodemodeSection = stabilized.latch;
+          if (stabilized.section !== rendered) {
+            event.systemPromptOptions.sections = {
+              ...sections,
+              [CODEMODE_SECTION]: stabilized.section as string,
             };
           }
         }

@@ -93,6 +93,7 @@ let started = false;
 let hostDisabled = false;
 let inFlight = false;
 let failures = 0;
+let stallAppliedOnce = false;
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -100,10 +101,15 @@ function emit(): void {
 
 function signatureOf(state: WatchdogStoreState): string {
   const tasks = state.tasks
-    .map(
-      (task) =>
-        `${task.taskId}:${task.status}:${task.lastActivityAt}:${task.completedSteps}:${task.failedAttempts}:${task.attempts}:${task.pendingTool ?? ""}`,
-    )
+    .map((task) => {
+      const tools = task.tools
+        .map(
+          (tool) =>
+            `${tool.toolCallId}:${tool.runningSeconds}:${tool.idleSeconds}:${tool.overThreshold ? 1 : 0}:${tool.hasOutput ? 1 : 0}`,
+        )
+        .join(",");
+      return `${task.taskId}:${task.status}:${task.lastActivityAt}:${task.awaiting}:${task.verdict?.decision ?? ""}:${task.interventionCount}:${task.completedSteps}:${task.failedAttempts}:${task.attempts}:${task.pendingTool ?? ""}:${tools}`;
+    })
     .join("|");
   const lastNotice = state.notices.length ? state.notices[state.notices.length - 1].seq : 0;
   return `${state.ready}:${state.enabled}:${tasks}#${lastNotice}`;
@@ -156,6 +162,12 @@ async function pollOnce(): Promise<void> {
       hostDisabled = true;
       stopPolling();
       return;
+    }
+    // 阈值持久化不依赖监控面板是否打开：首次拿到快照就把上次选的阈值写回 Host。
+    if (!stallAppliedOnce && next.config) {
+      stallAppliedOnce = true;
+      const stored = readStoredStallMs();
+      if (stored !== null && stored !== next.config.stallMs) void configureStallMs(stored);
     }
     schedule(hasActiveTask(next) ? ACTIVE_MS : IDLE_MS);
   } catch {

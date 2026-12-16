@@ -4,8 +4,8 @@ import { desktopRuntimeTools } from "./desktop-runtime-tools.ts";
 import {
   ALWAYS_DECLARED_DOMAINS,
   DEFAULT_ON_DEMAND_DOMAINS,
+  DISCOVERY_ONLY_DOMAINS,
   ON_DEMAND_DOMAINS,
-  PINNED_RESIDENT_DOMAINS,
   enabledOnDemandDomains,
 } from "../lib/domain-tools.ts";
 
@@ -32,7 +32,7 @@ function withEnvValue<T>(value: string | undefined, fn: () => T): T {
   }
 }
 
-test("defaults: shell is on-demand (step 8 A/B), low-frequency domains stay declared", () => {
+test("defaults: shell is on-demand (step 8 A/B)", () => {
   assert.deepEqual(enabledOnDemandDomains({}), [...DEFAULT_ON_DEMAND_DOMAINS]);
   assert.deepEqual([...DEFAULT_ON_DEMAND_DOMAINS], ["shell"]);
   assert.deepEqual(enabledOnDemandDomains({ PIFORGE_ON_DEMAND_DOMAINS: "0" }), []);
@@ -43,88 +43,90 @@ test("defaults: shell is on-demand (step 8 A/B), low-frequency domains stay decl
   ]);
 });
 
-test("with the default switch, only shell waits for tool_search", () => {
+test("方案 B：按需发现域（browser/fleet/memory/orchestrator）永不进声明集合", () => {
   withEnvValue(undefined, () => {
-    const declared = desktopRuntimeTools("full", "default", false, REGISTERED, []);
+    const declared = desktopRuntimeTools("full", "default", true, REGISTERED, []);
     assert.ok(!declared.includes("shell"), "shell waits for tool_search by default");
-    for (const domain of ON_DEMAND_DOMAINS) {
-      assert.ok(declared.includes(domain), `${domain} is declared by default`);
+    for (const domain of DISCOVERY_ONLY_DOMAINS) {
+      assert.ok(!declared.includes(domain), `${domain} must stay out of declarations`);
+    }
+    // tool_search 就算把它们激活，也不回到声明集合（codemode 段的一行命名空间够用）。
+    const activated = desktopRuntimeTools("full", "default", true, REGISTERED, [
+      ...DISCOVERY_ONLY_DOMAINS,
+    ]);
+    for (const domain of DISCOVERY_ONLY_DOMAINS) {
+      assert.ok(!activated.includes(domain), `${domain} must not be declared after activation`);
     }
     for (const domain of ALWAYS_DECLARED_DOMAINS) {
-      if (DEFAULT_ON_DEMAND_DOMAINS.includes(domain)) continue;
+      if (DEFAULT_ON_DEMAND_DOMAINS.includes(domain) || (DISCOVERY_ONLY_DOMAINS as readonly string[]).includes(domain)) continue;
       assert.ok(declared.includes(domain), `${domain} must be declared by default`);
     }
   });
 });
 
-test("PIFORGE_ON_DEMAND_DOMAINS=0 declares everything (A group of the A/B)", () => {
+test("PIFORGE_ON_DEMAND_DOMAINS=0 也不放开按需发现域，只放开 shell", () => {
   withEnvValue("0", () => {
-    const declared = desktopRuntimeTools("full", "default", false, REGISTERED, []);
+    const declared = desktopRuntimeTools("full", "default", true, REGISTERED, []);
     for (const domain of [...ALWAYS_DECLARED_DOMAINS, ...ON_DEMAND_DOMAINS]) {
+      if ((DISCOVERY_ONLY_DOMAINS as readonly string[]).includes(domain)) {
+        assert.ok(!declared.includes(domain), `${domain} stays discovery-only`);
+        continue;
+      }
       assert.ok(declared.includes(domain), `${domain} must be declared with =0`);
     }
   });
 });
 
-test("PIFORGE_ON_DEMAND_DOMAINS=1 folds only memory behind tool_search", () => {
+test("PIFORGE_ON_DEMAND_DOMAINS=1 下 memory 按需、按需发现域照旧不声明", () => {
   withEnvValue("1", () => {
-    const declared = desktopRuntimeTools("full", "default", false, REGISTERED, []);
+    const declared = desktopRuntimeTools("full", "default", true, REGISTERED, []);
     for (const domain of ON_DEMAND_DOMAINS) {
       assert.ok(!declared.includes(domain), `${domain} must stay undeclared until activated`);
     }
-    // 编排通道永不折叠：=1 也不再收起 fleet / orchestrator。
-    for (const domain of PINNED_RESIDENT_DOMAINS) {
-      assert.ok(declared.includes(domain), `${domain} must stay declared (pinned resident)`);
+    for (const domain of DISCOVERY_ONLY_DOMAINS) {
+      assert.ok(!declared.includes(domain), `${domain} stays discovery-only`);
     }
-    const activated = desktopRuntimeTools("full", "default", false, REGISTERED, ["memory"]);
-    assert.ok(activated.includes("memory"), "activated on-demand domain must be declared next turn");
-    assert.ok(activated.includes("orchestrator"), "pinned domain stays declared after activation");
   });
 });
 
-test("显式点名 orchestrator / fleet 也不会被收起（PINNED_RESIDENT_DOMAINS）", () => {
+test("显式点名 discovery-only 域也不会被声明", () => {
   withEnvValue("shell,memory,orchestrator,fleet", () => {
     assert.deepEqual([...enabledOnDemandDomains()], ["shell", "memory"]);
-    const declared = desktopRuntimeTools("full", "default", false, REGISTERED, []);
-    assert.ok(declared.includes("orchestrator"), "orchestrator must stay declared");
-    assert.ok(declared.includes("fleet"), "fleet must stay declared");
+    const declared = desktopRuntimeTools("full", "default", true, REGISTERED, []);
+    for (const domain of DISCOVERY_ONLY_DOMAINS) {
+      assert.ok(!declared.includes(domain), `${domain} must stay undeclared`);
+    }
   });
 });
 
 test("plan mode 与 full 声明同一份工具（切换不破前缀）", () => {
-  const plan = desktopRuntimeTools("plan", "default", false, REGISTERED, []);
-  const full = desktopRuntimeTools("full", "default", false, REGISTERED, []);
+  const plan = desktopRuntimeTools("plan", "default", true, REGISTERED, []);
+  const full = desktopRuntimeTools("full", "default", true, REGISTERED, []);
   assert.deepEqual(plan.slice().sort(), full.slice().sort());
 });
 
-/**
- * 激活尖峰回归护栏（P2-6 的前提）。
- *
- * 历史上把 memory/orchestrator 收成按需时，激活那一轮前缀重写 + 1 次
- * tool_search 往返，30 轮实测多烧 11.6k tok（前缀 7.8k–14.5k 的尖峰）。
- * 这里的断言把“允许的变化”钉死：**每次激活只多一个工具名，且绝不撤销已激活的域**
- * —— 满足它，前缀最多重写一次，历史缓存之后即可整段复用。
- */
-test("多个域按需时：每次激活只加 1 个工具，且不会撤销已激活的域", () => {
+test("激活尖峰回归护栏：shell 激活只加 1 个工具，且不会撤销已激活的域", () => {
   withEnvValue("shell,memory", () => {
     const addedBetween = (previous: string[], next: string[]) => next.filter((n) => !previous.includes(n));
     const removedBetween = (previous: string[], next: string[]) => previous.filter((n) => !next.includes(n));
 
-    const step0 = desktopRuntimeTools("full", "default", false, REGISTERED, []);
-    for (const domain of ["shell", "memory"]) {
-      assert.ok(!step0.includes(domain), `${domain} must wait for tool_search`);
-    }
+    const step0 = desktopRuntimeTools("full", "default", true, REGISTERED, []);
+    assert.ok(!step0.includes("shell"), "shell must wait for tool_search");
 
-    const step1 = desktopRuntimeTools("full", "default", false, REGISTERED, ["shell"]);
+    const step1 = desktopRuntimeTools("full", "default", true, REGISTERED, ["shell"]);
     assert.deepEqual(addedBetween(step0, step1), ["shell"]);
     assert.deepEqual(removedBetween(step0, step1), []);
 
-    const step2 = desktopRuntimeTools("full", "default", false, REGISTERED, ["shell", "memory"]);
-    assert.deepEqual(addedBetween(step1, step2), ["memory"]);
-    assert.deepEqual(removedBetween(step1, step2), [], "已激活的域必须保持声明（latched）");
-
-    // 同一份激活集合必须序稳定（否则缓存失效于"顺序抖动"而不是"新增"）。
-    const repeat = desktopRuntimeTools("full", "default", false, REGISTERED, ["memory", "shell"]);
-    assert.deepEqual(repeat, step2);
+    // memory 属按需发现域：激活也不进声明集合。
+    const step2 = desktopRuntimeTools("full", "default", true, REGISTERED, ["shell", "memory"]);
+    assert.deepEqual(addedBetween(step1, step2), []);
+    assert.deepEqual(removedBetween(step1, step2), []);
   });
+});
+
+test("codemode 关闭时按需发现域退回直接声明（功能不丢）", () => {
+  const declared = desktopRuntimeTools("full", "default", false, REGISTERED, []);
+  for (const domain of DISCOVERY_ONLY_DOMAINS) {
+    assert.ok(declared.includes(domain), `${domain} must fall back to declared when codemode off`);
+  }
 });
