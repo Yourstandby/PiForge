@@ -20,7 +20,9 @@ import { isInterventionText } from "@/contract/intervention-marker";
 import { PLAN_TOOL_NAME, planByRound } from "@/lib/plan-progress";
 import { PlanProgressCard } from "./PlanProgressCard";
 import { estimateTokens } from "@/lib/live-usage";
-import { billableTokens, inputUnitPrice } from "@/lib/usage-billing";
+import { billableTokens, convertCostAmount, inputUnitPrice } from "@/lib/usage-billing";
+import { useCurrency } from "@/hooks/useCurrency";
+import { usageCostBuckets } from "@/hooks/agent-session/session-stats";
 import { formatTokenCount } from "@/lib/token-format";
 import type { BranchSwitchInfo } from "@/lib/session-branches-view";
 import { isEditToolName, toolDiffPath, toolDiffRows } from "@/lib/tool-diff";
@@ -1125,6 +1127,17 @@ function timeLabel(timestamp: number | undefined): string | null {
   return sameDay ? clock : `${date.getMonth() + 1}/${date.getDate()} ${clock}`;
 }
 
+type TranscriptUsage = NonNullable<AssistantMessage["usage"]>;
+
+/** usage 的显示币种金额（与计费弹窗同口径：USD 桶×实时汇率、CNY 桶原样）。 */
+function useUsageCost(
+  provider?: string | null,
+  model?: string | null,
+): (usage: TranscriptUsage | null | undefined) => number {
+  const { currency, rate } = useCurrency();
+  return (usage) => convertCostAmount(usageCostBuckets(usage, provider, model), currency, rate);
+}
+
 /**
  * 金额格式化：消耗常常小到 1e-6 级别，固定 4 位小数会全变成 0.0000。
  * - < 0.0001：显示 `<¥0.0001`（避免假零）
@@ -1645,7 +1658,11 @@ function Collapsible({ open, children }: { open: boolean; children: React.ReactN
 }
 
 /** 把一个块的文本按 message 级 usage 的比例折算成 tokens / 价格。 */
-function blockUsage(text: string, messageUsage?: AssistantMessage["usage"]): BlockUsage | null {
+function blockUsage(
+  text: string,
+  messageUsage: AssistantMessage["usage"] | undefined,
+  costOf: (usage: AssistantMessage["usage"] | undefined) => number,
+): BlockUsage | null {
   const tokens = estimateTokens(text);
   if (tokens <= 0) return null;
   const totalTokens =
@@ -1653,7 +1670,7 @@ function blockUsage(text: string, messageUsage?: AssistantMessage["usage"]): Blo
     (messageUsage?.output ?? 0) +
     (messageUsage?.cacheRead ?? 0) +
     (messageUsage?.cacheWrite ?? 0);
-  const totalCost = messageUsage?.cost?.total ?? 0;
+  const totalCost = costOf(messageUsage);
   const cost = totalTokens > 0 && totalCost > 0 ? (tokens / totalTokens) * totalCost : 0;
   return { tokens, cost };
 }
@@ -1723,10 +1740,11 @@ function ThinkingSection({
     el.scrollTop = el.scrollHeight;
   }, [live, open, textLength]);
   const speed = live && tokensPerSecond && tokensPerSecond > 0 ? tokensPerSecond : null;
+  const costOf = useUsageCost();
   /** 「思考」一栏的合计消耗（折叠行右侧安静地显示一次）。 */
   const totalUsage = items.reduce(
     (acc, item) => {
-      const usage = blockUsage(item.text, item.usage);
+      const usage = blockUsage(item.text, item.usage, costOf);
       if (usage) {
         acc.tokens += usage.tokens;
         acc.cost += usage.cost;
@@ -1789,7 +1807,7 @@ function ThinkingSection({
           className="mt-1 max-h-[240px] space-y-1.5 overflow-y-auto border-l-2 border-[#EDEBE4] pl-3"
         >
           {items.map((item, index) => {
-            const usage = blockUsage(item.text, item.usage);
+            const usage = blockUsage(item.text, item.usage, costOf);
             const money = usage ? formatMoney(usage.cost, currencySymbol) : null;
             const entryId = item.entryId;
             const itemTime = timeLabel(item.timestamp);
@@ -1892,6 +1910,7 @@ function ToolCardStack({
 }) {
   /** 默认全部收起（t3 同款）：跑动中也不替用户展开，要看哪张自己点。 */
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const costOf = useUsageCost();
 
   return (
     <>
@@ -1913,6 +1932,7 @@ function ToolCardStack({
               item.block.result ? resultText(item.block.result) : ""
             }`,
             item.usage,
+            costOf,
           )}
           currencySymbol={currencySymbol}
           liveOutput={liveOutputFor ? liveOutputFor(item.block.name) : liveOutputs?.[item.block.name]}
@@ -2519,7 +2539,8 @@ function TurnUsage({
   /** 悬浮里给出全量口径（含缓存 / 历史上下文）。 */
   const total = tokensOverride ?? added + parts.cacheRead + parts.cacheWrite;
   if (added <= 0 && total <= 0) return null;
-  const cost = costOverride ?? usage?.cost?.total ?? 0;
+  const rawCost = usage?.cost?.total ?? 0;
+  const cost = costOverride ?? rawCost;
   const money = decimals === undefined ? formatMoney(cost, currencySymbol) : formatMoneyFixed(cost, currencySymbol, decimals);
   const cache = parts.cacheRead + parts.cacheWrite;
   const scope =
@@ -2532,7 +2553,9 @@ function TurnUsage({
    * 只显示计费量时用户会拿它和「本会话累计原始 tokens」对比，然后以为数字错了。
    */
   const showRawPair = tone === "round" && billed !== null && total > billed;
-  const unit = inputUnitPrice(usage);
+  const unitRaw = inputUnitPrice(usage);
+  // 单价跟着金额一起换到显示币种，否则悬浮里的 ¥ 金额配 $ 单价。
+  const unit = unitRaw === null ? null : rawCost > 0 && cost > 0 ? unitRaw * (cost / rawCost) : unitRaw;
   const detail = [
     t("transcript.usageBilled", {
       billed: billed === null ? t("transcript.unavailable") : fmt(billed),
@@ -2595,7 +2618,8 @@ function TurnUsagePair({
   locale: string;
 }) {
   const { t } = useI18n();
-  const thisCost = usage?.cost?.total ?? 0;
+  const costOf = useUsageCost();
+  const thisCost = costOf(usage);
   // 两行共用位数，但只增不减：谁需要更多位就取谁，本轮的钱永远不会被四舍五入变粗。
   const digits = Math.max(moneyDecimals(thisCost), moneyDecimals(totals?.cost ?? 0));
   return (
@@ -2603,6 +2627,7 @@ function TurnUsagePair({
       <TurnUsage
         usage={usage}
         currencySymbol={currencySymbol}
+        cost={thisCost}
         billable={billableTokens(usage)}
         decimals={digits}
         locale={locale}
@@ -3316,8 +3341,8 @@ export function Transcript({
 }) {
   const { locale, t } = useI18n();
   /* 协作模式默认折叠：只影响「回答正文」，用户提问、工具失败、流式输出永不折叠。 */
-  /** 中文界面用人民币符号，其余用美元。 */
-  const currencySymbol = locale.startsWith("zh") ? "¥" : "$";
+  /** 显示币种与符号走统一入口：USD 桶×实时汇率、CNY 桶原样，离线回落美元。 */
+  const { currency: costCurrency, rate: fxRate, symbol: currencySymbol } = useCurrency();
   const markdownComponents = useMemo(
     () => createMarkdownComponents(cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t),
     [cwd, onOpenFile, onInsertCode, onApplyCode, applyTargetName, t],
@@ -3663,7 +3688,7 @@ export function Transcript({
     processes: Map<number, { turns: TranscriptTurnView[]; value: RoundProcess }>;
     totals: Map<
       number,
-      { from: number; to: number; last: AgentMessage | undefined; value: RoundTotals }
+      { from: number; to: number; last: AgentMessage | undefined; fx: string; value: RoundTotals }
     >;
   }>({ processes: new Map(), totals: new Map() });
 
@@ -3749,12 +3774,19 @@ export function Transcript({
     const totals = new Map<number, RoundTotals>();
     const nextTotalsCache = new Map<
       number,
-      { from: number; to: number; last: AgentMessage | undefined; value: RoundTotals }
+      { from: number; to: number; last: AgentMessage | undefined; fx: string; value: RoundTotals }
     >();
+    const fxKey = costCurrency + ":" + String(fxRate);
     for (const range of ranges) {
       const last = messages[range.to - 1];
       const cached = cache.totals.get(range.key);
-      if (cached && cached.from === range.from && cached.to === range.to && cached.last === last) {
+      if (
+        cached &&
+        cached.from === range.from &&
+        cached.to === range.to &&
+        cached.last === last &&
+        cached.fx === fxKey
+      ) {
         totals.set(range.key, cached.value);
         nextTotalsCache.set(range.key, cached);
         continue;
@@ -3772,7 +3804,7 @@ export function Transcript({
       const usages: NonNullable<AssistantMessage["usage"]>[] = [];
       for (let messageIndex = range.from; messageIndex < range.to; messageIndex += 1) {
         const message = messages[messageIndex] as
-          | { role?: string; usage?: AssistantMessage["usage"] }
+          | { role?: string; usage?: AssistantMessage["usage"]; provider?: string; model?: string }
           | undefined;
         const usage = message?.usage;
         if (!usage || message?.role !== "assistant") continue;
@@ -3782,7 +3814,11 @@ export function Transcript({
         value.cacheWrite += usage.cacheWrite ?? 0;
         value.tokens +=
           (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
-        value.cost += usage.cost?.total ?? 0;
+        value.cost += convertCostAmount(
+          usageCostBuckets(usage, message?.provider, message?.model),
+          costCurrency,
+          fxRate,
+        );
         usages.push(usage);
       }
       value.requests = usages.length;
@@ -3793,12 +3829,12 @@ export function Transcript({
         value.billable += billableTokens(usage, fallbackUnit) ?? 0;
       }
       totals.set(range.key, value);
-      nextTotalsCache.set(range.key, { from: range.from, to: range.to, last, value });
+      nextTotalsCache.set(range.key, { from: range.from, to: range.to, last, fx: fxKey, value });
     }
     cache.totals = nextTotalsCache;
 
     return { roundKeyOf, processes, lastAssistantOfRound, lastTextOfRound, totals };
-  }, [turns, messages, entryIds]);
+  }, [turns, messages, entryIds, costCurrency, fxRate]);
 
   /**
    * 开发期渲染基线：每帧 / 每次 turns 变化打一行，配合 `TurnRow` 内部的

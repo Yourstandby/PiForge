@@ -49,6 +49,20 @@ export function addCost(buckets: CostBuckets, amount: number, currency: CostCurr
     : { usd: buckets.usd + amount, cny: buckets.cny };
 }
 
+/** 单条 usage 的费用分桶：币种取 usage.cost.currency，其次模型注册表，兜底 USD。 */
+export function usageCostBuckets(
+  usage: AssistantMessage["usage"] | null | undefined,
+  provider?: string | null,
+  model?: string | null,
+): CostBuckets {
+  const amount = usage?.cost?.total ?? 0;
+  if (!Number.isFinite(amount) || amount <= 0) return { usd: 0, cny: 0 };
+  const currency = usage?.cost?.currency
+    ? normalizeCurrency(usage.cost.currency)
+    : modelCurrency(provider, model);
+  return addCost({ usd: 0, cny: 0 }, amount, currency);
+}
+
 export interface SessionStats {
   tokens: {
     input: number;
@@ -103,13 +117,12 @@ export function calculateSessionStats(messages: AgentMessage[]): SessionStats | 
     tokens.cacheRead += usage.cacheRead ?? 0;
     tokens.cacheWrite += usage.cacheWrite ?? 0;
     reasoning += usage.reasoning ?? 0;
-    costBuckets = addCost(
-      costBuckets,
-      usage.cost?.total ?? 0,
-      usage.cost?.currency
-        ? normalizeCurrency(usage.cost.currency)
-        : modelCurrency((msg as AssistantMessage).provider, (msg as AssistantMessage).model),
+    const bucket = usageCostBuckets(
+      usage,
+      (msg as AssistantMessage).provider,
+      (msg as AssistantMessage).model,
     );
+    costBuckets = { usd: costBuckets.usd + bucket.usd, cny: costBuckets.cny + bucket.cny };
   }
 
   const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentMessage } from "../../lib/types.ts";
-import { calculateSessionActivity, calculateSessionStats } from "./session-stats.ts";
+import { calculateSessionActivity, calculateSessionStats, usageCostBuckets } from "./session-stats.ts";
 
 test("returns null when there are no usage values", () => {
   const messages: AgentMessage[] = [
@@ -181,4 +181,24 @@ test("usage.cost.currency wins over the model registry", () => {
   ];
   assert.equal(calculateSessionStats(messages)?.costCny, 2);
   assert.equal(calculateSessionStats(messages)?.costUsd, 0);
+});
+
+test("usageCostBuckets：Transcript 与计费弹窗共用同一分桶（USD 进 usd、CNY 进 cny）", () => {
+  registerModelCurrencies({ "deepseek/deepseek-flash": "CNY" });
+  const usd = {
+    input: 1000,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: { input: 0.3, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.3 },
+  };
+  const cny = {
+    ...usd,
+    cost: { ...usd.cost, total: 1.5, currency: "CNY" as const },
+  };
+  assert.deepEqual(usageCostBuckets(usd), { usd: 0.3, cny: 0 });
+  assert.deepEqual(usageCostBuckets(usd, "deepseek", "deepseek-flash"), { usd: 0, cny: 0.3 });
+  assert.deepEqual(usageCostBuckets(cny, "deepseek", "deepseek-flash"), { usd: 0, cny: 1.5 });
+  assert.deepEqual(usageCostBuckets(undefined), { usd: 0, cny: 0 });
+  registerModelCurrencies(null);
 });

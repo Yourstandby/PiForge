@@ -16,6 +16,19 @@
  */
 import type { AssistantMessage } from "./types";
 
+/** 分币种费用桶 → 显示币种金额（USD 桶按实盘汇率折算，CNY 桶原样）。 */
+export function convertCostAmount(
+  buckets: { usd?: number; cny?: number },
+  currency: "CNY" | "USD",
+  rate: number | null,
+): number {
+  const safeUsd = Number.isFinite(buckets.usd) ? (buckets.usd as number) : 0;
+  const safeCny = Number.isFinite(buckets.cny) ? (buckets.cny as number) : 0;
+  if (currency === "CNY" && rate !== null) return safeUsd * rate + safeCny;
+  if (currency === "USD" && rate !== null) return safeUsd + safeCny / rate;
+  return safeUsd + safeCny;
+}
+
 type Usage = NonNullable<AssistantMessage["usage"]>;
 
 /** 该请求的未缓存输入单价（金额 / token）；`usage.input` 为 0 或免费模型返回 null。 */

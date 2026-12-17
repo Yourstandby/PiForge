@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/components/I18nProvider";
+import { convertCostAmount } from "@/lib/usage-billing";
 
 /**
  * Session costs are reported in USD by the agent runtime. Chinese UI shows CNY
@@ -74,13 +75,8 @@ export function useCurrency() {
    * USD 桶按实盘汇率折算；CNY 桶原样计入（模型按人民币报价时 pi 算出的数字
    * 本来就是人民币，再乘一次汇率就是重复换算）。
    */
-  const toDisplayAmount = (usd: number, cny = 0): number => {
-    const safeUsd = Number.isFinite(usd) ? usd : 0;
-    const safeCny = Number.isFinite(cny) ? cny : 0;
-    if (currency === "CNY" && rate !== null) return safeUsd * rate + safeCny;
-    if (currency === "USD" && rate !== null) return safeUsd + safeCny / rate;
-    return safeUsd + safeCny;
-  };
+  const toDisplayAmount = (usd: number, cny = 0): number =>
+    convertCostAmount({ usd, cny }, currency, rate);
 
   /** 会话成本（分币种分桶）的展示口径：不做 <0.01 截断，固定小数位。 */
   const formatCost = (cost: { usd?: number; cny?: number } | number, digits = 4): string => {
