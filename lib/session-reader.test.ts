@@ -81,6 +81,47 @@ test("尾巴读取：按字节回读时从完整行开始，半个 JSON 不会�
   }
 });
 
+test("尾巴读取：alignToUser 把窗口拉回最近一条 user 消息，整屏不会只剩半轮", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "piforge-tail-"));
+  try {
+    const file = join(dir, "s.jsonl");
+    const lines = [JSON.stringify({ type: "session", id: "s", timestamp: "2026-01-01T00:00:00.000Z" })];
+    lines.push(JSON.stringify({ type: "message", id: "u0", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "ask" } }));
+    for (let i = 0; i < 20; i += 1) {
+      lines.push(JSON.stringify({ type: "message", id: "a" + i, parentId: i ? "a" + (i - 1) : "u0", timestamp: "2026-01-01", message: { role: i % 2 ? "toolResult" : "assistant", content: "row " + i } }));
+    }
+    writeFileSync(file, lines.join("\n") + "\n", "utf8");
+    const plain = await getSessionEntriesTailAsync(file, { maxEntries: 3 });
+    assert.equal(plain.entries.some((entry) => (entry as { message?: { role?: string } }).message?.role === "user"), false);
+    const aligned = await getSessionEntriesTailAsync(file, { maxEntries: 3, alignToUser: true });
+    assert.equal(aligned.entries[0]!.id, "u0");
+    assert.equal(aligned.entries[aligned.entries.length - 1]!.id, "a19");
+    // 会话头在 u0 之前，没进窗口 → 仍标记 truncated（与按 maxEntries 截断口径一致）
+    assert.equal(aligned.truncated, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("尾巴读取：alignToUser 在默认字节窗口外时会扩大回读直到找到 user", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "piforge-tail-"));
+  try {
+    const file = join(dir, "s.jsonl");
+    const lines = [JSON.stringify({ type: "session", id: "s", timestamp: "2026-01-01T00:00:00.000Z" })];
+    lines.push(JSON.stringify({ type: "message", id: "u0", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "ask" } }));
+    for (let i = 0; i < 400; i += 1) {
+      lines.push(JSON.stringify({ type: "message", id: "a" + i, parentId: i ? "a" + (i - 1) : "u0", timestamp: "2026-01-01", message: { role: "assistant", content: "row " + i + " " + "x".repeat(200) } }));
+    }
+    writeFileSync(file, lines.join("\n") + "\n", "utf8");
+    // 默认 2MB 字节窗口放得下全部；强行给 64KB 窗口验证扩窗逻辑
+    const aligned = await getSessionEntriesTailAsync(file, { maxEntries: 10, maxBytes: 64_000, alignToUser: true });
+    assert.equal(aligned.entries[0]!.id, "u0");
+    assert.equal(aligned.entries[aligned.entries.length - 1]!.id, "a399");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("尾巴读取：文件比窗口小的时候返回全量且 truncated=false", async () => {
   const dir = mkdtempSync(join(tmpdir(), "piforge-tail-"));
   try {

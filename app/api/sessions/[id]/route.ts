@@ -70,7 +70,7 @@ export async function GET(
       }
     }
     const tailPage = light
-      ? await getSessionEntriesTailAsync(filePath, { maxEntries: 220 })
+      ? await getSessionEntriesTailAsync(filePath, { maxEntries: 220, alignToUser: true })
           .catch(async (error) => {
             const missing = (error as { code?: string }).code === "ENOENT";
             if (!missing || !hostState.running) throw error;

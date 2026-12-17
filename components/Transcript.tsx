@@ -3836,11 +3836,16 @@ export function Transcript({
         // 同一轮里过程只在末条渲染（思考/工具已聚合到它）；其余消息只有承载
         // 「整轮最后一段文字」、纯文本 custom、或图片时才有正文可渲染。
         // 中间那些只有推导文字的消息若不跳过，就会留下孤零零的 PIFORGE 角标。
+        // 窗口里没有 user 消息时（roundKey < 0，例如超长单轮只截到半轮），没有
+        // 轮次可依，退回按消息自身内容判断，否则会把整屏 assistant 全滤成空白。
         const hasBody =
-          isLastOfRound ||
-          isRoundFinalText ||
-          turn.blocks.length === 0 ||
-          turn.blocks.some((block) => block.kind === "image");
+          roundKey < 0
+            ? turn.blocks.length === 0 ||
+              turn.blocks.some((block) => block.kind === "text" || block.kind === "image")
+            : isLastOfRound ||
+              isRoundFinalText ||
+              turn.blocks.length === 0 ||
+              turn.blocks.some((block) => block.kind === "image");
         if (turn.role !== "user" && !hasBody) {
           return null;
         }
