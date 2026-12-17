@@ -17,6 +17,7 @@
  *      之后只读缓存。人查「这场花了多少」看到的是一个定值，不会每次打开都跳。
  */
 import { readFileSync, statSync } from "fs";
+import { providerDefaultCurrency } from "../lib/model-currency.ts";
 
 /** 静置多久算「这场已经结束」。 */
 export const SEAL_MS = 30 * 60_000;
@@ -104,7 +105,7 @@ const cache = new Map<string, Cache>();
  * 一条 usage → 总数。四项都算钱，不能只取 input；
  * 缺 totalTokens 时自己加（老记录可能没有这个字段）。
  */
-export function tokensOf(usage: unknown): Amount | null {
+export function tokensOf(usage: unknown, provider?: string | null): Amount | null {
   if (!usage || typeof usage !== "object") return null;
   const row = usage as {
     input?: number;
@@ -120,7 +121,12 @@ export function tokensOf(usage: unknown): Amount | null {
   const tokens = typeof row.totalTokens === "number" && row.totalTokens > 0 ? row.totalTokens : summed;
   const rawCost = typeof row.cost === "number" ? row.cost : row.cost?.total;
   const amount = num(rawCost);
-  const currency = typeof row.cost === "object" && row.cost?.currency === "CNY" ? "CNY" : "USD";
+  const declared = typeof row.cost === "object" ? row.cost?.currency : undefined;
+  const currency = declared
+    ? String(declared).trim().toUpperCase() === "CNY"
+      ? "CNY"
+      : "USD"
+    : (providerDefaultCurrency(provider) ?? "USD");
   const costUsd = currency === "USD" ? amount : 0;
   const costCny = currency === "CNY" ? amount : 0;
   if (tokens === 0 && amount === 0) return null;
@@ -143,12 +149,17 @@ export function tokensOf(usage: unknown): Amount | null {
 
 /** 从一行日志里挖出 usage（兼容两种形状：{type:"message",message:{...}} 与裸 assistant 记录）。 */
 export function usageOfRecord(record: unknown): Amount | null {
-  const typed = record as { type?: string; message?: { role?: string; usage?: unknown }; usage?: unknown };
+  const typed = record as {
+    type?: string;
+    message?: { role?: string; usage?: unknown; provider?: string };
+    usage?: unknown;
+  };
   if (typed?.type !== "message" && typed?.type !== "assistant") return null;
   const message = typed.message ?? (typed as { message?: unknown }).message;
   const role = (message as { role?: string } | undefined)?.role;
   if (role && role !== "assistant") return null;
-  return tokensOf((message as { usage?: unknown } | undefined)?.usage ?? typed.usage);
+  const provider = (message as { provider?: string } | undefined)?.provider;
+  return tokensOf((message as { usage?: unknown } | undefined)?.usage ?? typed.usage, provider);
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { AgentMessage, AssistantMessage } from "../../lib/types";
+import { providerDefaultCurrency } from "../../lib/model-currency.ts";
 
 /**
  * 模型计价方案（per-model pricing）
@@ -39,7 +40,31 @@ export function registerModelCurrencies(map: Record<string, unknown> | null | un
 
 export function modelCurrency(provider?: string | null, model?: string | null): CostCurrency {
   const key = (provider ?? "").trim().toLowerCase() + "/" + (model ?? "").trim();
-  return currencyByModel.get(key) ?? "USD";
+  return currencyByModel.get(key) ?? providerDefaultCurrency(provider) ?? "USD";
+}
+
+/**
+ * 给缺 currency 的 usage 盖上模型计价币种（显式 > 模型注册表 > provider 默认）。
+ * 只盖一次，让 Transcript / 分桶 / 弹窗都读同一个字段，不各自兜底 USD。
+ */
+const stampCache = new WeakMap<object, unknown>();
+
+export function stampUsageCurrency<T extends { role?: string; provider?: string; model?: string; usage?: unknown }>(
+  messages: T[],
+): T[] {
+  return messages.map((message) => {
+    const usage = message?.usage as AssistantMessage["usage"] | undefined;
+    const cost = usage?.cost;
+    if (message?.role !== "assistant" || !usage || !cost || cost.currency) return message;
+    const currency = modelCurrency(message.provider, message.model);
+    // 复用已盖过的副本，保持对象引用稳定（Transcript 的历史冻结靠它）。
+    const cached = stampCache.get(message) as T | undefined;
+    const cachedCurrency = (cached?.usage as AssistantMessage["usage"] | undefined)?.cost?.currency;
+    if (cached && cachedCurrency === currency) return cached;
+    const next = { ...message, usage: { ...usage, cost: { ...cost, currency } } };
+    stampCache.set(message, next);
+    return next;
+  });
 }
 
 export function addCost(buckets: CostBuckets, amount: number, currency: CostCurrency): CostBuckets {

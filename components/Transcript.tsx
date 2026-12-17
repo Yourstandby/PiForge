@@ -22,7 +22,7 @@ import { PlanProgressCard } from "./PlanProgressCard";
 import { estimateTokens } from "@/lib/live-usage";
 import { billableTokens, convertCostAmount, inputUnitPrice } from "@/lib/usage-billing";
 import { useCurrency } from "@/hooks/useCurrency";
-import { usageCostBuckets } from "@/hooks/agent-session/session-stats";
+import { stampUsageCurrency, usageCostBuckets } from "@/hooks/agent-session/session-stats";
 import { formatTokenCount } from "@/lib/token-format";
 import type { BranchSwitchInfo } from "@/lib/session-branches-view";
 import { isEditToolName, toolDiffPath, toolDiffRows } from "@/lib/tool-diff";
@@ -3233,7 +3233,7 @@ function areTurnRowPropsEqual(prev: TurnRowProps, next: TurnRowProps): boolean {
 const TurnRow = memo(TurnRowImpl, areTurnRowPropsEqual);
 
 export function Transcript({
-  messages,
+  messages: rawMessages,
   messageKeys,
   entryIds,
   onFork,
@@ -3340,6 +3340,9 @@ export function Transcript({
   onLoadEarlier?: () => void | Promise<void>;
 }) {
   const { locale, t } = useI18n();
+  /* 模型没写 cost.currency 时补上（显式 > 注册表 > provider 默认），
+     否则分桶会按 USD 把人民币金额再乘一次汇率。 */
+  const messages = useMemo(() => stampUsageCurrency(rawMessages), [rawMessages]);
   /* 协作模式默认折叠：只影响「回答正文」，用户提问、工具失败、流式输出永不折叠。 */
   /** 显示币种与符号走统一入口：USD 桶×实时汇率、CNY 桶原样，离线回落美元。 */
   const { currency: costCurrency, rate: fxRate, symbol: currencySymbol } = useCurrency();
