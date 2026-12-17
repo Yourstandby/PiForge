@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useDismissOnOutsideClick } from "@/hooks/useDismissOnOutsideClick";
-import { UsagePopover } from "./UsagePopover";
+import { UsagePopover, type UsageLedgerView } from "./UsagePopover";
 import { UsageDashboard } from "./UsageDashboard";
 
 import type { ContextUsage, SessionActivity, SessionStats } from "./usage-types";
@@ -30,7 +30,7 @@ export interface UsageStripProps {
    * 会明显偏小，和协作底栏（同一份 lib/collab/session-meters 口径）对不上。
    * 上下文占比、缓存命中仍来自 sessionStats：那两格描述「现在」，不是账。
    */
-  ledger?: { tokens: number; costUsd: number } | null;
+  ledger?: UsageLedgerView | null;
 }
 
 /**
@@ -65,8 +65,11 @@ export const UsageStrip = React.memo(function UsageStrip({
   // 会话成本按币种分桶：USD 桶按实盘汇率折算，CNY 桶原样计入。
   const branchCostUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
   /* 累计真账优先：被淘汰的支线也是真花掉的钱。 */
-  const costUsd = (ledger?.costUsd ?? 0) > 0 ? ledger!.costUsd : branchCostUsd;
-  const costCny = sessionStats?.costCny ?? 0;
+  /* 两个币种桶必须同源：用整份日志就都用日志的，别拿当前分支的 CNY 补。 */
+  const ledgerCost =
+    (ledger?.costUsd ?? 0) > 0 || (ledger?.costCny ?? 0) > 0;
+  const costUsd = ledgerCost ? (ledger?.costUsd ?? 0) : branchCostUsd;
+  const costCny = ledgerCost ? (ledger?.costCny ?? 0) : (sessionStats?.costCny ?? 0);
 
   /**
    * 汇率格式化函数每次渲染都是新引用：放进 ref，避免 effect 在流式期间
@@ -234,6 +237,7 @@ export const UsageStrip = React.memo(function UsageStrip({
         onClose={close}
         anchorRect={anchorRect}
         sessionStats={sessionStats}
+        ledger={ledger}
         contextUsage={contextUsage}
         activity={activity}
         upstreamUsage={upstreamUsage}

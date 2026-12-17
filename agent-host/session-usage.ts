@@ -33,6 +33,8 @@ export interface SessionUsageRound {
   at: number;
   tokens: number;
   costUsd: number;
+  /** CNY 桶：日志里 usage.cost.currency=CNY 的模型，金额原样进这里（不再乘汇率）。 */
+  costCny: number;
   /** 这一轮里发起的工具调用数（重试重复调出去的照数）。 */
   toolCalls: number;
   /**
@@ -48,10 +50,18 @@ export interface SessionUsageRound {
 export interface Amount {
   tokens: number;
   costUsd: number;
+  /** CNY 桶：usage.cost.currency=CNY 的金额，原样保留。 */
+  costCny: number;
   /** 命中缓存的输入 token（折扣价）。 */
   cacheTokens: number;
   /** 全价的那些：input + cacheWrite + output。 */
   realTokens: number;
+  /** 分项：计费弹窗按它印「输入 / 输出 / 思考 / 缓存读写」。 */
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
 }
 
 /** 只留最近这么多轮：面板要的是可见的历史，不是整份审计。 */
@@ -63,6 +73,15 @@ export interface SessionUsage {
   turns: number;
   tokens: number;
   costUsd: number;
+  costCny: number;
+  /** 整份日志的分项合计，与成本同口径（弹窗不再退回当前分支）。 */
+  tokensBreakdown: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    reasoning: number;
+  };
   /** 工具调用次数：assistant 消息里的 toolCall 块，重试重复调出去的也算。 */
   toolCalls: number;
   /** true = 这场已冻结，之后不再重算。 */
@@ -92,19 +111,34 @@ export function tokensOf(usage: unknown): Amount | null {
     cacheRead?: number;
     cacheWrite?: number;
     output?: number;
+    reasoning?: number;
     totalTokens?: number;
-    cost?: { total?: number } | number;
+    cost?: { total?: number; currency?: string } | number;
   };
   const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
   const summed = num(row.input) + num(row.cacheRead) + num(row.cacheWrite) + num(row.output);
   const tokens = typeof row.totalTokens === "number" && row.totalTokens > 0 ? row.totalTokens : summed;
-  const cost = typeof row.cost === "number" ? row.cost : row.cost?.total;
-  const costUsd = num(cost);
-  if (tokens === 0 && costUsd === 0) return null;
+  const rawCost = typeof row.cost === "number" ? row.cost : row.cost?.total;
+  const amount = num(rawCost);
+  const currency = typeof row.cost === "object" && row.cost?.currency === "CNY" ? "CNY" : "USD";
+  const costUsd = currency === "USD" ? amount : 0;
+  const costCny = currency === "CNY" ? amount : 0;
+  if (tokens === 0 && amount === 0) return null;
   /* 拆账：缓存 = 命中缓存的输入（折扣价）；实际 = 全价那几项。两者相加不改变 tokens 口径。 */
   const cacheTokens = num(row.cacheRead);
   const realTokens = num(row.input) + num(row.cacheWrite) + num(row.output);
-  return { tokens, costUsd, cacheTokens, realTokens };
+  return {
+    tokens,
+    costUsd,
+    costCny,
+    cacheTokens,
+    realTokens,
+    input: num(row.input),
+    output: num(row.output),
+    cacheRead: cacheTokens,
+    cacheWrite: num(row.cacheWrite),
+    reasoning: num(row.reasoning),
+  };
 }
 
 /** 从一行日志里挖出 usage（兼容两种形状：{type:"message",message:{...}} 与裸 assistant 记录）。 */
@@ -162,8 +196,10 @@ export function atOfRecord(record: unknown): number {
 export function computeUsage(sessionId: string, lines: readonly string[]): SessionUsage {
   let tokens = 0;
   let costUsd = 0;
+  let costCny = 0;
   let turns = 0;
   let toolCalls = 0;
+  const tokensBreakdown = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
   const rounds: SessionUsageRound[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -180,11 +216,18 @@ export function computeUsage(sessionId: string, lines: readonly string[]): Sessi
     if (!amount) continue;
     tokens += amount.tokens;
     costUsd += amount.costUsd;
+    costCny += amount.costCny;
+    tokensBreakdown.input += amount.input;
+    tokensBreakdown.output += amount.output;
+    tokensBreakdown.cacheRead += amount.cacheRead;
+    tokensBreakdown.cacheWrite += amount.cacheWrite;
+    tokensBreakdown.reasoning += amount.reasoning;
     turns += 1;
     rounds.push({
       at: atOfRecord(record),
       tokens: amount.tokens,
       costUsd: amount.costUsd,
+      costCny: amount.costCny,
       toolCalls: calls,
       cacheTokens: amount.cacheTokens,
       realTokens: amount.realTokens,
@@ -195,6 +238,8 @@ export function computeUsage(sessionId: string, lines: readonly string[]): Sessi
     turns,
     tokens,
     costUsd,
+    costCny,
+    tokensBreakdown,
     toolCalls,
     sealed: false,
     sealedAt: 0,

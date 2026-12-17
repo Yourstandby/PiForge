@@ -27,14 +27,47 @@ test("四项 token 全算，缺 totalTokens 时自己加，只取 cost.total", (
   // 熔断只看 realTokens，面板两个数都展示；相加仍等于 tokens。
   assert.deepEqual(
     tokensOf({ input: 100, output: 20, cacheRead: 30, cacheWrite: 5, cost: { total: 0.01 } }),
-    { tokens: 155, costUsd: 0.01, cacheTokens: 30, realTokens: 125 },
+    {
+      tokens: 155,
+      costUsd: 0.01,
+      costCny: 0,
+      cacheTokens: 30,
+      realTokens: 125,
+      input: 100,
+      output: 20,
+      cacheRead: 30,
+      cacheWrite: 5,
+      reasoning: 0,
+    },
   );
   assert.deepEqual(tokensOf({ input: 1, output: 1, totalTokens: 7843, cost: 0.002 }), {
     tokens: 7843,
     costUsd: 0.002,
+    costCny: 0,
     cacheTokens: 0,
     realTokens: 2,
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
   });
+  // CNY 报价的模型：金额进 CNY 桶，不再被当成美元再乘一次汇率。
+  assert.deepEqual(
+    tokensOf({ input: 10, output: 5, cost: { total: 0.42, currency: "CNY" } }),
+    {
+      tokens: 15,
+      costUsd: 0,
+      costCny: 0.42,
+      cacheTokens: 0,
+      realTokens: 15,
+      input: 10,
+      output: 5,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 0,
+    },
+  );
   assert.equal(tokensOf(null), null);
   assert.equal(tokensOf({}), null);
 });
@@ -56,6 +89,15 @@ test("整场合计：每轮累加，重试的轮次也算钱", () => {
   assert.equal(usage.turns, 3);
   assert.equal(usage.tokens, 710);
   assert.ok(Math.abs(usage.costUsd - 0.06) < 1e-9);
+  assert.equal(usage.costCny, 0);
+  /* 分项合计与 tokens 同源，供计费弹窗直接展示整场账。 */
+  assert.deepEqual(usage.tokensBreakdown, {
+    input: 600,
+    output: 60,
+    cacheRead: 50,
+    cacheWrite: 0,
+    reasoning: 0,
+  });
   assert.equal(usage.sealed, false, "刚写到一半的日志不该被冻结");
 });
 

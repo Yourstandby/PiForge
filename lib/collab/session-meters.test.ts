@@ -54,6 +54,25 @@ test("累计真账优先：有 usage 就用整份日志的数，不退回当前�
   assert.equal(meters.cacheHit, null, "这条 stats 没有分项也没有 cacheHitRate");
 });
 
+test("USD 与 CNY 两个桶同源：用整份日志时不拿当前分支的 CNY 来补", () => {
+  const meters = stripMeters({
+    stats: { tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.1, costCny: 9.9 },
+    usage: {
+      sessionId: "s",
+      turns: 1,
+      tokens: 15,
+      costUsd: 0.2,
+      costCny: 0,
+      toolCalls: 1,
+      sealed: false,
+      sealedAt: 0,
+      rounds: [],
+    },
+  });
+  assert.equal(meters.costUsd, 0.2);
+  assert.equal(meters.costCny, 0, "分支的 CNY 桶不能混进整场日志的账");
+});
+
 test("上下文占比只有真实窗口才算，缺分母就给 null 而不是 0%", () => {
   assert.equal(stripMeters({ stats }).ctxPercent, null);
   const withBudget = stripMeters({

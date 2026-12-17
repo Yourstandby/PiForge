@@ -58,10 +58,12 @@ export function stripMeters(input: {
    */
   const ledgerTokens = input.usage?.tokens ?? 0;
   const tokens = ledgerTokens > 0 ? ledgerTokens : sessionTokens;
-  const costUsd = (input.usage?.costUsd ?? 0) > 0
+  /* USD 与 CNY 两个桶必须同源：用整份日志就都用日志的，别拿当前分支的 CNY 补。 */
+  const ledgerCost = (input.usage?.costUsd ?? 0) > 0 || (input.usage?.costCny ?? 0) > 0;
+  const costUsd = ledgerCost
     ? (input.usage?.costUsd ?? 0)
     : (stats?.costUsd ?? stats?.cost ?? 0);
-  const costCny = stats?.costCny ?? 0;
+  const costCny = ledgerCost ? (input.usage?.costCny ?? 0) : (stats?.costCny ?? 0);
   /* 工具次数优先取日志口径：没上报 usage 的会话也得显示它调过几次。 */
   const tools = input.usage?.toolCalls ?? 0;
   const budget = input.budget ?? null;
