@@ -27,6 +27,11 @@ test("磁盘快照只是屏幕上对话的旧前缀 → 认出来", () => {
   assert.equal(isTranscriptPrefix(live, snapshot), true);
 });
 
+test("时间戳对不上（客户端发出 vs 宿主落盘 / 排队延迟）仍认同一条", () => {
+  assert.equal(sameTranscriptEntry(user("排队的那条", 1000), user("排队的那条", 9000)), true);
+  assert.equal(sameTranscriptEntry(user("这条", 1000), user("另一条", 9000)), false);
+});
+
 test("前缀逐条对不上（压缩 / 切分支）→ 不认，仍以磁盘为准", () => {
   const live = [user("第一条", 100), assistant("答", 200)];
   const compacted = [user("压缩摘要", 900), assistant("答", 200)];
