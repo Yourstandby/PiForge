@@ -2,6 +2,7 @@ import { NextResponse } from "../../../../lib/next-server-shim.ts";
 import { existsSync, mkdirSync, statSync } from "fs";
 import { isAbsolute, join, relative, resolve } from "path";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../../lib/api-error.ts";
+import { registerHostAllowedRoot } from "../../../../lib/host-files.ts";
 
 /**
  * POST /api/projects/create
@@ -45,9 +46,11 @@ export async function POST(req: Request) {
       if (!statSync(target).isDirectory()) {
         return jsonError(req, 409, "A file with that name already exists");
       }
+      await registerHostAllowedRoot(target);
       return NextResponse.json({ path: target, existed: true });
     }
     mkdirSync(target, { recursive: false });
+    await registerHostAllowedRoot(target);
 
     return NextResponse.json({ path: target, existed: false });
   } catch (error) {

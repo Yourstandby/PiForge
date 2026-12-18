@@ -52,17 +52,17 @@ test("新提示词一发出就清掉上一轮的 livePlan", () => {
   assert.match(block, /setLivePlan\(null\);/);
 });
 
-// 迟到的队列快照（派发前读到的那份）不能把已经回显上屏的「你」删掉：
-// 只认领待回显凭据还在的乐观气泡，排队的消息才不会发出去就消失。
-test("queue snapshot only claims bubbles still awaiting delivery", () => {
+// 队列快照必须把仍在 pending 的乐观气泡认领成 queued，不能被事件先后顺序卡住。
+test("queue snapshot reconciles through the pure helper", () => {
   const block = source.slice(
     source.indexOf("const acceptFollowUpQueue"),
     source.indexOf("const handlePendingSteerQueued")
   );
-  assert.match(block, /const awaiting = new Set\(pendingPromptsRef\.current\.map/);
-  assert.match(block, /if \(user\.deliveryState === "pending" && awaiting\.has\(id\)\)/);
-  assert.match(block, /claimed\.push\(id\)/);
-  assert.match(block, /if \(claimed\.length > 0\)/);
+  assert.match(block, /snapshot\.sessionId !== followUpQueueSidRef\.current/);
+  assert.match(block, /reconcileFollowUpQueue\(messagesRef\.current, snapshot\)/);
+  assert.match(block, /result\.claimedIds/);
+  assert.ok(!block.includes("awaiting.has(id)"), "不再依赖 pendingPromptsRef 的登记先后");
+  assert.match(block, /pendingPromptsRef\.current = pendingPromptsRef\.current\.filter/);
 });
 
 // 排队消息被宿主派发时必须立刻补一条「你」的占位气泡：只靠 message_end 回显的话，

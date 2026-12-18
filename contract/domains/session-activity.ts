@@ -18,6 +18,8 @@ export interface SessionUsageRoundView {
   at: number;
   tokens: number;
   costUsd: number;
+  /** CNY 桶（usage.cost.currency=CNY），老 Host 不推，缺省 0。 */
+  costCny?: number;
   toolCalls: number;
 }
 
@@ -27,6 +29,16 @@ export interface SessionUsageView {
   turns: number;
   tokens: number;
   costUsd: number;
+  /** CNY 桶（usage.cost.currency=CNY），老 Host 不推，缺省 0。 */
+  costCny?: number;
+  /** 分项合计（与成本同口径）；老 Host 不推。 */
+  tokensBreakdown?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    reasoning?: number;
+  };
   /** 工具调用次数（与 token 同一份日志口径，零用量会话里也有值）。 */
   toolCalls: number;
   /** true = 这场已收尾，数字不再变动。 */

@@ -786,9 +786,14 @@ export class AgentSessionWrapper {
     this.stuckWatchdog = null;
   }
 
+  private withSession(snapshot: FollowUpQueueSnapshot): FollowUpQueueSnapshot {
+    return { ...snapshot, sessionId: this.sessionId };
+  }
+
   private emitFollowUpQueue(snapshot = this.followUpQueue.snapshot()): FollowUpQueueSnapshot {
-    this.emitEvent({ type: "follow_up_queue_update", ...snapshot });
-    return snapshot;
+    const tagged = this.withSession(snapshot);
+    this.emitEvent({ type: "follow_up_queue_update", ...tagged });
+    return tagged;
   }
 
   private handleQueuedPromptFailure(
@@ -887,8 +892,8 @@ export class AgentSessionWrapper {
     this.suppressQueuedDispatchOnSettled = false;
     this.queuedDispatchRetries = 0;
     this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
-    this.emitFollowUpQueue();
-    return { queued: true, followUpQueue: this.followUpQueue.snapshot() };
+    const snapshot = this.emitFollowUpQueue();
+    return { queued: true, followUpQueue: snapshot };
   }
 
   /**
@@ -913,7 +918,7 @@ export class AgentSessionWrapper {
     // 以前只在「队列为空」时才 emit，于是一旦队列非空，agent_end 就永久丢失：
     // UI 一直停在 agentRunning，排队的消息看起来「发不出去」。
     if (completedEvent) this.emitEvent(completedEvent);
-    if (!claimed) return this.followUpQueue.snapshot();
+    if (!claimed) return this.withSession(this.followUpQueue.snapshot());
 
     const snapshot = this.emitFollowUpQueue(claimed.snapshot);
     const { item } = claimed;
@@ -1305,7 +1310,7 @@ export class AgentSessionWrapper {
     });
     const sessionStats = this.inner.getSessionStats?.();
     const reasoningTokens = this.sumReasoningTokens();
-    const followUpQueue = this.followUpQueue.snapshot();
+    const followUpQueue = this.withSession(this.followUpQueue.snapshot());
     return {
       sessionId: this.inner.sessionId,
       sessionFile: this.inner.sessionFile ?? "",
@@ -1650,7 +1655,7 @@ export class AgentSessionWrapper {
         if (!this.inner.isStreaming && !this.pendingAgentEnd) {
           return this.dispatchNextFollowUp(null);
         }
-        return snapshot;
+        return this.withSession(snapshot);
       }
 
       case "reorder_follow_ups": {
@@ -1705,7 +1710,7 @@ export class AgentSessionWrapper {
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
             this.queuedDispatchRetries = 0;
             this.emitFollowUpDispatched(item);
-            return this.followUpQueue.snapshot();
+            return this.withSession(this.followUpQueue.snapshot());
           } catch (error) {
             // steer 失败多半是循环刚好收尾；只有**确实空闲**才落到下面开新一轮，
             // 还在跑就把失败明说出来，不能塞回队列装作没发生。
@@ -1715,12 +1720,12 @@ export class AgentSessionWrapper {
             } catch {
               stillStreaming = false;
             }
+            if (item.clientMessageId) {
+              this.pendingUserEchoes = this.pendingUserEchoes.filter(
+                (echo) => echo.id !== item.clientMessageId,
+              );
+            }
             if (stillStreaming) {
-              if (item.clientMessageId) {
-                this.pendingUserEchoes = this.pendingUserEchoes.filter(
-                  (echo) => echo.id !== item.clientMessageId,
-                );
-              }
               this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
               throw error;
             }
@@ -1730,8 +1735,7 @@ export class AgentSessionWrapper {
         // 把它提到队首 = 收尾后立刻发，既不跟收尾抢 runStartedAt，也不会让
         // 消息永远停在队列里（以前这里直接开 prompt，被拒收后就成了死队列）。
         if (this.pendingAgentEnd) {
-          const front = this.followUpQueue.restoreFront(item);
-          this.emitFollowUpQueue(front);
+          const front = this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
           this.queuedDispatchRetries = 0;
           return front;
         }
@@ -1759,34 +1763,43 @@ export class AgentSessionWrapper {
         // prompt 是后台跑的（不能 await 到整轮结束才回命令响应），
         // 但它**拒绝**了就说明这一轮根本没起来：按原位置放回队列 + 明确报错 +
         // 有限重试，别让用户的这条消息在队列里无声地待到天荒地老。
-        void this.inner.prompt(item.message, images).then(
-          () => {
-            this.queuedDispatchRetries = 0;
-            if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
-          },
-          (error) => {
-            const landed = watch?.landed ?? false;
-            if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
-            if (landed) {
-              // 已经回显进会话的消息不能再放回队列：那会让会话里多出第二条「你」。
-              this.emitAgentError(
-                `立即发送失败：${error instanceof Error ? error.message : String(error)}`,
-              );
-              return;
-            }
-            this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
-            if (item.clientMessageId) {
-              this.pendingUserEchoes = this.pendingUserEchoes.filter(
-                (echo) => echo.id !== item.clientMessageId,
-              );
-            }
+        const failed = (error: unknown) => {
+          const landed = watch?.landed ?? false;
+          if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
+          if (landed) {
+            // 已经回显进会话的消息不能再放回队列：那会让会话里多出第二条「你」。
             this.emitAgentError(
-              `立即发送失败：${error instanceof Error ? error.message : String(error)}（消息已放回队列）`,
+              "立即发送失败：" + (error instanceof Error ? error.message : String(error)),
             );
-            this.scheduleQueuedDispatchRetry();
-          },
-        );
-        return this.followUpQueue.snapshot();
+            return;
+          }
+          this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
+          if (item.clientMessageId) {
+            this.pendingUserEchoes = this.pendingUserEchoes.filter(
+              (echo) => echo.id !== item.clientMessageId,
+            );
+          }
+          this.emitAgentError(
+            "立即发送失败：" +
+              (error instanceof Error ? error.message : String(error)) +
+              "（消息已放回队列）",
+          );
+          this.scheduleQueuedDispatchRetry();
+        };
+        try {
+          this.startStuckWatchdog();
+          void this.inner.prompt(item.message, images).then(
+            () => {
+              this.queuedDispatchRetries = 0;
+              if (item.clientMessageId) this.echoLandingWatches.delete(item.clientMessageId);
+            },
+            failed,
+          );
+        } catch (error) {
+          // prompt 同步抛出也必须走同一条回滚：消息不能弄丢。
+          failed(error);
+        }
+        return this.withSession(this.followUpQueue.snapshot());
       }
 
       case "get_tools": {

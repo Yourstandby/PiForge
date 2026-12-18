@@ -979,40 +979,69 @@ function getEntriesCache(): Map<string, EntriesCacheEntry> {
  * 这里从文件末尾按字节回读（默认 ≤2MB / ≤300 条），从第一个完整行开始解析，
  * 于是首屏成本与文件总大小无关。返回 truncated 让调用方知道历史还没到齐。
  */
+function isUserMessageEntry(entry: SessionEntry): boolean {
+  return (
+    entry.type === "message" &&
+    (entry as { message?: { role?: string } }).message?.role === "user"
+  );
+}
+
 export async function getSessionEntriesTailAsync(
   filePath: string,
-  options?: { maxEntries?: number; maxBytes?: number },
+  options?: { maxEntries?: number; maxBytes?: number; alignToUser?: boolean },
 ): Promise<{ entries: SessionEntry[]; truncated: boolean }> {
-  const maxBytes = Math.max(64_000, options?.maxBytes ?? 2_000_000);
   const maxEntries = Math.max(1, options?.maxEntries ?? 300);
+  const alignToUser = options?.alignToUser === true;
+  let maxBytes = Math.max(64_000, options?.maxBytes ?? 2_000_000);
   const handle = await open(filePath, "r");
   try {
     const st = await handle.stat();
-    const start = Math.max(0, st.size - maxBytes);
-    const length = Number(st.size - start);
-    const buffer = Buffer.alloc(length);
-    if (length > 0) await handle.read(buffer, 0, length, start);
-    let text = buffer.toString("utf8");
-    let truncated = start > 0;
-    if (truncated) {
-      const newline = text.indexOf("\n");
-      if (newline >= 0) text = text.slice(newline + 1);
-      else {
-        text = "";
-        truncated = false;
+    for (;;) {
+      const start = Math.max(0, st.size - maxBytes);
+      const length = Number(st.size - start);
+      const buffer = Buffer.alloc(length);
+      if (length > 0) await handle.read(buffer, 0, length, start);
+      let text = buffer.toString("utf8");
+      let truncated = start > 0;
+      if (truncated) {
+        const newline = text.indexOf("\n");
+        if (newline >= 0) text = text.slice(newline + 1);
+        else {
+          text = "";
+          truncated = false;
+        }
       }
-    }
-    const entries: SessionEntry[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        entries.push(JSON.parse(line) as SessionEntry);
-      } catch {
-        /* 尾部可能正在写：坏行直接跳过，全量加载会补齐 */
+      const entries: SessionEntry[] = [];
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          entries.push(JSON.parse(line) as SessionEntry);
+        } catch {
+          /* 尾部可能正在写：坏行直接跳过，全量加载会补齐 */
+        }
       }
+      let from = Math.max(0, entries.length - maxEntries);
+      if (alignToUser) {
+        /**
+         * 尾部窗口必须带上最近一条 user 消息：轮次按 user 切分，窗口若从
+         * 半轮开始，前端会把整屏 assistant 当成无轮次消息全部滤掉（空白）。
+         */
+        let lastUser = -1;
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          if (isUserMessageEntry(entries[i])) {
+            lastUser = i;
+            break;
+          }
+        }
+        if (lastUser >= 0 && lastUser < from) from = lastUser;
+        else if (lastUser < 0 && start > 0) {
+          maxBytes *= 2;
+          continue;
+        }
+      }
+      const tail = from > 0 ? entries.slice(from) : entries;
+      return { entries: tail, truncated: truncated || tail.length < entries.length };
     }
-    const tail = entries.length > maxEntries ? entries.slice(-maxEntries) : entries;
-    return { entries: tail, truncated: truncated || tail.length < entries.length };
   } finally {
     await handle.close();
   }

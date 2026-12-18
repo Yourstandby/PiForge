@@ -814,6 +814,11 @@ export interface AgentHostMethods {
     params: { path: string; op: "read" | "write" | "list"; scope?: string };
     result: { realPath: string };
   };
+  /** 登记一个允许根（新建/加入侧栏的项目）；立即清掉 roots 缓存。 */
+  "files.addRoot": {
+    params: { cwd: string };
+    result: { cwd: string };
+  };
   /** 上报「当前项目」：项目隔离（默认关）开启时它就是唯一放行的目录。 */
   "files.setScope": {
     params: { cwd: string | null };
@@ -1000,6 +1005,7 @@ export const IMPLEMENTED_HOST_METHODS = [
   "sessions.rename",
   "sessions.delete",
   "files.allowedRoots",
+  "files.addRoot",
   "files.authorize",
   "files.setScope",
   "files.applyCode",

@@ -11,11 +11,26 @@ import type { SessionActivity, SessionStats, ContextUsage } from "./usage-types"
 export type SessionStatsProps = SessionStats;
 export type ContextUsageProps = ContextUsage;
 
+/** 整场账（日志口径）：与状态条同一份数字，弹窗优先用它。 */
+export interface UsageLedgerView {
+  tokens: number;
+  costUsd: number;
+  costCny?: number;
+  tokensBreakdown?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    reasoning?: number;
+  };
+}
+
 export interface UsagePopoverProps {
   open: boolean;
   onClose: () => void;
   anchorRect: DOMRect | null;
   sessionStats?: SessionStats | null;
+  ledger?: UsageLedgerView | null;
   contextUsage?: ContextUsage | null;
   /** 回合数 / 工具调用汇总；由 transcript 推导，可为空。 */
   activity?: SessionActivity | null;
@@ -32,6 +47,7 @@ export function UsagePopover({
   onClose,
   anchorRect,
   sessionStats = null,
+  ledger = null,
   contextUsage = null,
   activity = null,
   upstreamUsage = null,
@@ -60,16 +76,29 @@ export function UsagePopover({
   const right = Math.max(12, window.innerWidth - anchorRect.right);
   const maxH = Math.min(520, Math.max(160, anchorRect.top - 18));
 
-  const tks = sessionStats?.tokens;
+  // 整场账优先：弹窗和状态条必须是同一个数（分支统计只在没有日志时兜底）。
+  const ledgerCostUsd = ledger?.costUsd ?? 0;
+  const ledgerCostCny = ledger?.costCny ?? 0;
+  const hasLedgerCost = ledgerCostUsd > 0 || ledgerCostCny > 0;
+  const tks = ledger?.tokensBreakdown
+    ? {
+        input: ledger.tokensBreakdown.input,
+        output: ledger.tokensBreakdown.output,
+        cacheRead: ledger.tokensBreakdown.cacheRead,
+        cacheWrite: ledger.tokensBreakdown.cacheWrite,
+        reasoning: ledger.tokensBreakdown.reasoning,
+      }
+    : sessionStats?.tokens;
   // 分币种：USD 桶按汇率折算，CNY 桶原样计入（币种来自模型 cost.currency）。
-  const costUsd = sessionStats?.costUsd ?? sessionStats?.cost ?? 0;
-  const costCny = sessionStats?.costCny ?? 0;
+  const costUsd = hasLedgerCost ? ledgerCostUsd : (sessionStats?.costUsd ?? sessionStats?.cost ?? 0);
+  const costCny = hasLedgerCost ? ledgerCostCny : (sessionStats?.costCny ?? 0);
   const costStr = formatCost({ usd: costUsd, cny: costCny });
+  const promptTokens = tks ? tks.input + tks.cacheRead + tks.cacheWrite : 0;
   const hitRate =
-    sessionStats?.cacheHitRate != null && Number.isFinite(sessionStats.cacheHitRate)
+    (ledger?.tokensBreakdown || sessionStats?.cacheHitRate == null) && promptTokens > 0
+      ? `${((tks!.cacheRead / promptTokens) * 100).toFixed(1)}%`
+      : sessionStats?.cacheHitRate != null && Number.isFinite(sessionStats.cacheHitRate)
       ? `${sessionStats.cacheHitRate.toFixed(1)}%`
-      : tks && (tks.input + tks.cacheRead + tks.cacheWrite > 0)
-      ? `${((tks.cacheRead / (tks.input + tks.cacheRead + tks.cacheWrite)) * 100).toFixed(1)}%`
       : "-";
 
   const ctxPct = contextUsage?.percent;

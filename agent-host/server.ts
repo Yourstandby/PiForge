@@ -2881,6 +2881,17 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       // ---------------------------------------------------------------------
       // File access policy (Next performs the IO on the returned path)
       // ---------------------------------------------------------------------
+      case "files.addRoot": {
+        // 新建/新加入侧栏的项目：立刻登记为允许根并清缓存，不等第一场会话落盘。
+        const cwd = readString(params, "cwd");
+        if (!cwd) {
+          fail(state, frame.id, "E_INVALID_PARAMS", "cwd is required");
+          return;
+        }
+        addAllowedRoot(cwd);
+        result(state, frame.id, { cwd });
+        return;
+      }
       case "files.allowedRoots": {
         void getAllowedRoots()
           .then((roots) => result(state, frame.id, { roots: [...roots] }))

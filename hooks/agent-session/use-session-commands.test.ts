@@ -35,12 +35,12 @@ test("queued 不撤气泡：消息留在对话里，交给队列快照转「排�
   assert.ok(block.includes("onFollowUpQueueSnapshot(result.followUpQueue)"));
 });
 
-// 快照回来：乐观气泡原地转 queued，并撤掉待回显凭据（排队期间不该被 TTL 判未送达）。
-test("队列快照把乐观气泡转「排队中」并撤待回显凭据", () => {
+// 快照回来：交给纯对账函数把乐观气泡转 queued，并撤掉待回显凭据（排队期间不该被 TTL 判未送达）。
+test("队列快照走纯对账函数并撤待回显凭据", () => {
   const hookSource = readFileSync(new URL("../useAgentSession.ts", import.meta.url), "utf8");
   const start = hookSource.indexOf("const acceptFollowUpQueue");
   const block = hookSource.slice(start, hookSource.indexOf("const handlePendingSteerQueued"));
-  assert.match(block, /deliveryState: "queued"/);
+  assert.match(block, /reconcileFollowUpQueue\(messagesRef\.current, snapshot\)/);
   assert.match(block, /pendingPromptsRef\.current = pendingPromptsRef\.current\.filter/);
   assert.ok(!block.includes("claimIds"), "不再按 claimIds 删掉乐观气泡");
 });

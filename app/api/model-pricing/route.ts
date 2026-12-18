@@ -2,6 +2,7 @@ import { NextResponse } from "../../../lib/next-server-shim.ts";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { providerDefaultCurrency } from "../../../lib/model-currency.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -38,11 +39,13 @@ function collect(target: Record<string, "USD" | "CNY">, data: unknown): void {
     if (!Array.isArray(models)) continue;
     for (const model of models) {
       const raw = model?.cost?.currency;
-      if (typeof raw !== "string" || !raw.trim()) continue;
+      const declared = typeof raw === "string" && raw.trim() ? raw.trim().toUpperCase() : null;
+      /* 没显式声明币种时，按 provider 默认（DeepSeek 官方按人民币报价）。 */
+      const currency = declared ?? providerDefaultCurrency(providerKey);
+      if (!currency) continue;
       const id = typeof model.id === "string" ? model.id.trim() : "";
       if (!id) continue;
-      target[(providerKey + "/" + id).toLowerCase()] =
-        raw.trim().toUpperCase() === "CNY" ? "CNY" : "USD";
+      target[(providerKey + "/" + id).toLowerCase()] = currency === "CNY" ? "CNY" : "USD";
     }
   }
 }

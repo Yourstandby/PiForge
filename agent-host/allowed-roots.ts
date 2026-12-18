@@ -16,6 +16,7 @@ import path from "node:path";
 import { getAgentDir } from "./agent-dir.ts";
 import { listSessionCwds } from "./session-cwds.ts";
 import { readDesktopSettings } from "../lib/desktop-settings.ts";
+import { readSidebarPreferences } from "../lib/sidebar-preferences-store.ts";
 import { validateAgentCwd, validateWritablePath } from "../lib/path-policy.ts";
 import { isWindowsAbsolutePath } from "../lib/path-text.ts";
 
@@ -121,6 +122,16 @@ async function computeAllowedRoots(): Promise<Set<string>> {
   }
 
   for (const root of extraRoots) rawRoots.add(root);
+  try {
+    // 侧栏里用户显式添加的项目（含刚建好、还没会话的空项目）也要是允许根，
+    // 否则 host 一重启、会话头还没落盘时，右侧文件面板就报「无权访问」。
+    // 不做 validateAgentCwd 过滤：那是拦会话头的脏数据，而这里是用户亲手选的目录
+    // （/var/www、macOS 临时目录等合法项目会被系统目录黑名单误杀）。
+    for (const cwd of readSidebarPreferences(getAgentDir())?.paths ?? []) {
+      if (cwd.trim()) rawRoots.add(cwd.trim());
+    }
+  } catch {
+  }
 
   try {
     const home = homedir();

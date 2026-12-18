@@ -2415,7 +2415,16 @@ function ChatSession({
         contextUsage={chat.contextUsage}
         contextBudget={chat.contextBudget}
         activity={chat.sessionActivity}
-        ledger={ledger ? { tokens: ledger.tokens, costUsd: ledger.costUsd } : null}
+        ledger={
+          ledger
+            ? {
+                tokens: ledger.tokens,
+                costUsd: ledger.costUsd,
+                costCny: ledger.costCny,
+                tokensBreakdown: ledger.tokensBreakdown,
+              }
+            : null
+        }
         upstreamUsage={upstreamUsage.currentUsage}
         allUsages={upstreamUsage.usages}
         loading={upstreamUsage.loading}
