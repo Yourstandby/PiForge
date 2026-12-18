@@ -14,6 +14,7 @@ import {
   writeSidebarPreferences,
 } from "../../../lib/sidebar-preferences-store.ts";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
+import { registerHostAllowedRoot } from "../../../lib/host-files.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +82,15 @@ export async function GET(req: Request) {
   }
 }
 
+/** 新加入侧栏的项目目录立刻登记为 Host 允许根（否则第一次点开右侧就 403）。 */
+async function registerAddedPaths(
+  before: SidebarPreferences,
+  after: SidebarPreferences,
+): Promise<void> {
+  const added = after.paths.filter((path) => !before.paths.includes(path));
+  await Promise.all(added.map((path) => registerHostAllowedRoot(path)));
+}
+
 export async function PUT(req: Request) {
   const requestId = getRequestId(req);
   try {
@@ -103,6 +113,7 @@ export async function PUT(req: Request) {
       let preferences = stored;
       for (const cwd of addPaths as string[]) preferences = addProjectPathToPreferences(preferences, cwd);
       const saved = preferences === stored ? stored : writeSidebarPreferences(agentDir, preferences);
+      await registerAddedPaths(stored, saved);
       return NextResponse.json(
         { preferences: saved, source: "disk", removedPaths: [] },
         { headers: { "x-request-id": requestId } },
@@ -122,6 +133,7 @@ export async function PUT(req: Request) {
 
     const merged: SidebarPreferences = mergeSidebarPreferencePatch(stored, base, patch ?? {});
     const saved = writeSidebarPreferences(agentDir, merged);
+    await registerAddedPaths(stored, saved);
     return NextResponse.json(
       { preferences: saved, source: "disk", removedPaths: [] },
       { headers: { "x-request-id": requestId } },

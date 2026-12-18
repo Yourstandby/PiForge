@@ -115,6 +115,16 @@ export async function setHostActiveScope(cwd: string | null): Promise<boolean> {
   }
 }
 
+/** 新建/加入侧栏的项目目录：让 Host 立刻把它算进允许根。失败不抛，最多退回按会话扫描。 */
+export async function registerHostAllowedRoot(cwd: string): Promise<boolean> {
+  try {
+    await filesHostClient().call("files.addRoot", { cwd });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Map a host authorization failure onto the HTTP error contract. */
 export function hostFileAccessError(
   req: Request,
