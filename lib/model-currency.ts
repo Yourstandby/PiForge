@@ -17,3 +17,11 @@ export function providerDefaultCurrency(provider?: string | null): CostCurrencyN
   const key = (provider ?? "").trim().toLowerCase();
   return key ? (PROVIDER_DEFAULT_CURRENCY[key] ?? null) : null;
 }
+
+/** 一条 usage 的计价币种：显式声明 > provider 默认 > USD。 */
+export function resolveCostCurrency(provider?: string | null, declared?: unknown): CostCurrencyName {
+  const raw = typeof declared === "string" ? declared.trim().toUpperCase() : "";
+  if (raw === "CNY") return "CNY";
+  if (raw === "USD") return "USD";
+  return providerDefaultCurrency(provider) ?? "USD";
+}
