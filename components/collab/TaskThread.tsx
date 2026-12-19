@@ -1490,7 +1490,7 @@ export function TaskThread({
                           ) : (
                             <span className="mm-part">{formatTokenCount(meterForThisSegment.tokens)}</span>
                           )}
-                          <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd }, 4)}</span>
+                          <span className="mm-part">{formatCost({ usd: meterForThisSegment.costUsd, cny: meterForThisSegment.costCny }, 4)}</span>
                         </>
                       )}
                     </span>

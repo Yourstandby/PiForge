@@ -8,7 +8,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getSessionsDir } from "./session-reader.ts";
-import { resolveCostCurrency } from "./model-currency.ts";
+import { loadModelCurrencies, resolveModelCostCurrency } from "./model-currency-server.ts";
 
 export type UsageRangeDays = 1 | 7 | 30 | 90;
 
@@ -60,7 +60,10 @@ function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-async function parseSessionFile(path: string): Promise<SessionFile | null> {
+async function parseSessionFile(
+  path: string,
+  modelCurrencies: Record<string, "USD" | "CNY">,
+): Promise<SessionFile | null> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -101,9 +104,11 @@ async function parseSessionFile(path: string): Promise<SessionFile | null> {
     const cachePrice = cacheRead > 0 ? num(cost?.cacheRead) / cacheRead : 0;
     const savings = inputPrice > cachePrice ? cacheRead * (inputPrice - cachePrice) : 0;
     // pi 的 usage.cost 是裸数字：DeepSeek 等按人民币报价的模型不能当 USD 桶。
-    const currency = resolveCostCurrency(
+    const currency = resolveModelCostCurrency(
       typeof message.provider === "string" ? message.provider : null,
+      typeof message.model === "string" ? message.model : null,
       cost?.currency,
+      modelCurrencies,
     );
     const isCny = currency === "CNY";
     rows.push({
@@ -131,7 +136,10 @@ async function parseSessionFile(path: string): Promise<SessionFile | null> {
   return { sessionId, project, cwd, rows };
 }
 
-async function readSession(path: string): Promise<SessionFile | null> {
+async function readSession(
+  path: string,
+  modelCurrencies: Record<string, "USD" | "CNY">,
+): Promise<SessionFile | null> {
   let info;
   try {
     info = await stat(path);
@@ -140,7 +148,7 @@ async function readSession(path: string): Promise<SessionFile | null> {
   }
   const cached = cache().get(path);
   if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.value;
-  const value = await parseSessionFile(path);
+  const value = await parseSessionFile(path, modelCurrencies);
   cache().set(path, { mtimeMs: info.mtimeMs, size: info.size, value });
   return value;
 }
@@ -235,13 +243,14 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
   };
 
   // 异步分 16 路读盘：同步整目录扫 900+ 会话会卡住事件循环，打开面板时整页都跟着顿。
+  const modelCurrencies = loadModelCurrencies(join(getSessionsDir(), ".."));
   const paths = await listSessionFiles();
   const files: Array<SessionFile | null> = new Array(paths.length).fill(null);
   let cursor = 0;
   const worker = async () => {
     while (cursor < paths.length) {
       const index = cursor++;
-      files[index] = await readSession(paths[index]);
+      files[index] = await readSession(paths[index], modelCurrencies);
     }
   };
   await Promise.all(Array.from({ length: Math.min(16, paths.length) }, worker));

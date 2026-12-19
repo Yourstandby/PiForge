@@ -61,8 +61,10 @@ export interface SubagentUsageView {
   input: number;
   cacheRead: number;
   output: number;
-  /** 美元成本合计；没定价时可缺。 */
+  /** 按 costCurrency 计价的成本合计；没定价时可缺。缺省视为 USD。 */
   cost?: number;
+  /** 计价币种：由 usage 声明 / 模型目录 / provider 默认推导。 */
+  costCurrency?: "USD" | "CNY";
 }
 
 /** Host-side check of the child's final report for test/build evidence. */

@@ -168,7 +168,7 @@ export interface CollabStreamItem {
    *
    * 少了它，同一列流水里工具行都带时长、思考行不带，读下来像"时间在这里断了"。
    */
-  thought?: { thinking: string; tokens?: number; cost?: number; turn?: number; ms?: number };
+  thought?: { thinking: string; tokens?: number; cost?: number; costCurrency?: "USD" | "CNY"; turn?: number; ms?: number };
   /** 工具耗时（毫秒）：有 startedAt/endedAt 才有，运行中向上长。 */
   durationMs?: number;
   /**
@@ -967,7 +967,9 @@ function thoughtItem(agent: CollabAgent, thought: SubagentThoughtView): CollabSt
       turn: thought.turn,
       ...(typeof thought.ms === "number" && thought.ms > 0 ? { ms: thought.ms } : {}),
       ...(typeof tokens === "number" ? { tokens } : {}),
-      ...(typeof usage?.cost === "number" ? { cost: usage.cost } : {}),
+      ...(typeof usage?.cost === "number"
+        ? { cost: usage.cost, ...(usage.costCurrency ? { costCurrency: usage.costCurrency } : {}) }
+        : {}),
     },
     tone: "info",
   };

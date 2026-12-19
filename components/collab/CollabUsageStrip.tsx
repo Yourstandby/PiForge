@@ -39,7 +39,7 @@ export function CollabUsageStrip({
   onOpenSeat?: (agentId: string) => void;
 }) {
   const { t } = useI18n();
-  const { formatCost } = useCurrency();
+  const { formatCost, toDisplayAmount } = useCurrency();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -61,7 +61,11 @@ export function CollabUsageStrip({
       ? [{ agentId: "", name: parentName, amount: summary.parent, isParent: true }]
       : []),
     ...Object.entries(summary.bySeat)
-      .sort((left, right) => right[1].costUsd - left[1].costUsd)
+      .sort(
+        (left, right) =>
+          toDisplayAmount(right[1].costUsd, right[1].costCny) -
+          toDisplayAmount(left[1].costUsd, left[1].costCny),
+      )
       .map(([agentId, amount]) => ({
         agentId,
         name: agents.find((agent) => agent.id === agentId)?.name ?? agentId,
@@ -186,7 +190,7 @@ export function CollabUsageStrip({
                   >
                     {seat.name}
                   </button>
-                  <span className="cu-seat-cost">{formatCost({ usd: seat.amount.costUsd }, 4)}</span>
+                  <span className="cu-seat-cost">{formatCost({ usd: seat.amount.costUsd, cny: seat.amount.costCny }, 4)}</span>
                   <span className="cu-seat-tokens">{formatTokenCount(seat.amount.tokens)}</span>
                 </li>
               ))}
@@ -204,7 +208,7 @@ export function CollabUsageStrip({
                   <span className="cu-turn-n">{t("collab.usage.turnShort", { count: String(row.turn) })}</span>
                   <span className="cu-turn-seat">{row.agentName}</span>
                   <span className="cu-turn-tokens">{formatTokenCount(row.tokens)}</span>
-                  <span className="cu-turn-cost">{formatCost({ usd: row.costUsd }, 4)}</span>
+                  <span className="cu-turn-cost">{formatCost({ usd: row.costUsd, cny: row.costCny }, 4)}</span>
                 </li>
               ))}
             </ul>
