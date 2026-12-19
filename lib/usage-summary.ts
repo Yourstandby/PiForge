@@ -8,6 +8,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getSessionsDir } from "./session-reader.ts";
+import { loadModelCurrencies, resolveModelCostCurrency } from "./model-currency-server.ts";
 
 export type UsageRangeDays = 1 | 7 | 30 | 90;
 
@@ -19,12 +20,18 @@ export interface UsageRow {
   cacheRead: number;
   cacheWrite: number;
   costUsd: number;
+  costCny: number;
   costInputUsd: number;
+  costInputCny: number;
   costOutputUsd: number;
+  costOutputCny: number;
   costCacheReadUsd: number;
+  costCacheReadCny: number;
   costCacheWriteUsd: number;
-  /** 这一轮的缓存节省（USD）：cacheRead 的 token 按 input 与 cacheRead 的差价算。 */
+  costCacheWriteCny: number;
+  /** 这一轮的缓存节省：按计价币种分桶，cacheRead 的 token 按 input 与 cacheRead 差价算。 */
   savingsUsd: number;
+  savingsCny: number;
 }
 
 interface SessionFile {
@@ -53,7 +60,10 @@ function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-async function parseSessionFile(path: string): Promise<SessionFile | null> {
+async function parseSessionFile(
+  path: string,
+  modelCurrencies: Record<string, "USD" | "CNY">,
+): Promise<SessionFile | null> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -92,7 +102,15 @@ async function parseSessionFile(path: string): Promise<SessionFile | null> {
     // 缓存节省：同一轮的 input 单价与 cacheRead 单价之差 × cacheRead token 数。
     const inputPrice = input > 0 ? num(cost?.input) / input : 0;
     const cachePrice = cacheRead > 0 ? num(cost?.cacheRead) / cacheRead : 0;
-    const savingsUsd = inputPrice > cachePrice ? cacheRead * (inputPrice - cachePrice) : 0;
+    const savings = inputPrice > cachePrice ? cacheRead * (inputPrice - cachePrice) : 0;
+    // pi 的 usage.cost 是裸数字：DeepSeek 等按人民币报价的模型不能当 USD 桶。
+    const currency = resolveModelCostCurrency(
+      typeof message.provider === "string" ? message.provider : null,
+      typeof message.model === "string" ? message.model : null,
+      cost?.currency,
+      modelCurrencies,
+    );
+    const isCny = currency === "CNY";
     rows.push({
       at,
       model: String(message.model ?? "unknown"),
@@ -100,19 +118,28 @@ async function parseSessionFile(path: string): Promise<SessionFile | null> {
       output,
       cacheRead,
       cacheWrite,
-      costUsd: num(cost?.total),
-      costInputUsd: num(cost?.input),
-      costOutputUsd: num(cost?.output),
-      costCacheReadUsd: num(cost?.cacheRead),
-      costCacheWriteUsd: num(cost?.cacheWrite),
-      savingsUsd,
+      costUsd: isCny ? 0 : num(cost?.total),
+      costCny: isCny ? num(cost?.total) : 0,
+      costInputUsd: isCny ? 0 : num(cost?.input),
+      costInputCny: isCny ? num(cost?.input) : 0,
+      costOutputUsd: isCny ? 0 : num(cost?.output),
+      costOutputCny: isCny ? num(cost?.output) : 0,
+      costCacheReadUsd: isCny ? 0 : num(cost?.cacheRead),
+      costCacheReadCny: isCny ? num(cost?.cacheRead) : 0,
+      costCacheWriteUsd: isCny ? 0 : num(cost?.cacheWrite),
+      costCacheWriteCny: isCny ? num(cost?.cacheWrite) : 0,
+      savingsUsd: isCny ? 0 : savings,
+      savingsCny: isCny ? savings : 0,
     });
   }
   const project = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd : "—";
   return { sessionId, project, cwd, rows };
 }
 
-async function readSession(path: string): Promise<SessionFile | null> {
+async function readSession(
+  path: string,
+  modelCurrencies: Record<string, "USD" | "CNY">,
+): Promise<SessionFile | null> {
   let info;
   try {
     info = await stat(path);
@@ -121,7 +148,7 @@ async function readSession(path: string): Promise<SessionFile | null> {
   }
   const cached = cache().get(path);
   if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.value;
-  const value = await parseSessionFile(path);
+  const value = await parseSessionFile(path, modelCurrencies);
   cache().set(path, { mtimeMs: info.mtimeMs, size: info.size, value });
   return value;
 }
@@ -154,29 +181,35 @@ export interface UsageSummary {
   days: number;
   totalTokens: number;
   totalCostUsd: number;
+  totalCostCny: number;
   sessions: number;
-  byDay: Array<{ day: string; tokens: number; costUsd: number }>;
+  byDay: Array<{ day: string; tokens: number; costUsd: number; costCny: number }>;
   totals: {
     processed: number;
     cachedInput: number;
     uncachedInput: number;
     output: number;
     cacheSavingsUsd: number;
-    /** 费用拆分：输入 / 输出 / 缓存读取 / 缓存写入。 */
+    cacheSavingsCny: number;
+    /** 费用拆分：输入 / 输出 / 缓存读取 / 缓存写入（USD 桶）。 */
     cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+    /** 费用拆分（CNY 桶）。 */
+    costCny: { input: number; output: number; cacheRead: number; cacheWrite: number };
   };
   byModel: Array<{
     model: string;
     tokens: number;
     costUsd: number;
+    costCny: number;
     priced: boolean;
     /** 未缓存输入（input + cacheWrite）/ 缓存读取 / 输出。 */
     input: number;
     cacheRead: number;
     output: number;
     savingsUsd: number;
+    savingsCny: number;
   }>;
-  projects: Array<{ project: string; cwd: string; sessions: number; tokens: number; costUsd: number }>;
+  projects: Array<{ project: string; cwd: string; sessions: number; tokens: number; costUsd: number; costCny: number }>;
 }
 
 function localDay(at: number): string {
@@ -191,9 +224,12 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
   const now = options.now ?? Date.now();
   const cutoff = now - days * 24 * 60 * 60 * 1000;
 
-  const byDayMap = new Map<string, { tokens: number; costUsd: number }>();
+  const byDayMap = new Map<string, { tokens: number; costUsd: number; costCny: number }>();
   const byModelMap = new Map<string, Omit<UsageSummary["byModel"][number], "priced">>();
-  const projectMap = new Map<string, { project: string; sessions: Set<string>; tokens: number; costUsd: number }>();
+  const projectMap = new Map<
+    string,
+    { project: string; sessions: Set<string>; tokens: number; costUsd: number; costCny: number }
+  >();
   const sessionIds = new Set<string>();
   const totals = {
     processed: 0,
@@ -201,17 +237,20 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
     uncachedInput: 0,
     output: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsCny: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    costCny: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
 
   // 异步分 16 路读盘：同步整目录扫 900+ 会话会卡住事件循环，打开面板时整页都跟着顿。
+  const modelCurrencies = loadModelCurrencies(join(getSessionsDir(), ".."));
   const paths = await listSessionFiles();
   const files: Array<SessionFile | null> = new Array(paths.length).fill(null);
   let cursor = 0;
   const worker = async () => {
     while (cursor < paths.length) {
       const index = cursor++;
-      files[index] = await readSession(paths[index]);
+      files[index] = await readSession(paths[index], modelCurrencies);
     }
   };
   await Promise.all(Array.from({ length: Math.min(16, paths.length) }, worker));
@@ -226,11 +265,12 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
       // 项目列表始终给全量（不随筛选变空，否则下拉选完就再也切不回去）。
       const projectEntry =
         projectMap.get(file.cwd) ??
-        { project: file.project, sessions: new Set<string>(), tokens: 0, costUsd: 0 };
+        { project: file.project, sessions: new Set<string>(), tokens: 0, costUsd: 0, costCny: 0 };
       if (inProject) {
         projectEntry.sessions.add(file.sessionId);
         projectEntry.tokens += tokens;
         projectEntry.costUsd += row.costUsd;
+        projectEntry.costCny += row.costCny;
         projectMap.set(file.cwd, projectEntry);
       }
 
@@ -240,27 +280,35 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
       totals.uncachedInput += row.input + row.cacheWrite;
       totals.output += row.output;
       totals.cacheSavingsUsd += row.savingsUsd;
+      totals.cacheSavingsCny += row.savingsCny;
       totals.cost.input += row.costInputUsd;
       totals.cost.output += row.costOutputUsd;
       totals.cost.cacheRead += row.costCacheReadUsd;
       totals.cost.cacheWrite += row.costCacheWriteUsd;
+      totals.costCny.input += row.costInputCny;
+      totals.costCny.output += row.costOutputCny;
+      totals.costCny.cacheRead += row.costCacheReadCny;
+      totals.costCny.cacheWrite += row.costCacheWriteCny;
       sessionIds.add(file.sessionId);
 
       const day = localDay(row.at);
-      const dayEntry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0 };
+      const dayEntry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0, costCny: 0 };
       dayEntry.tokens += tokens;
       dayEntry.costUsd += row.costUsd;
+      dayEntry.costCny += row.costCny;
       byDayMap.set(day, dayEntry);
 
       const modelEntry =
         byModelMap.get(row.model) ??
-        { model: row.model, tokens: 0, costUsd: 0, input: 0, cacheRead: 0, output: 0, savingsUsd: 0 };
+        { model: row.model, tokens: 0, costUsd: 0, costCny: 0, input: 0, cacheRead: 0, output: 0, savingsUsd: 0, savingsCny: 0 };
       modelEntry.tokens += tokens;
       modelEntry.costUsd += row.costUsd;
+      modelEntry.costCny += row.costCny;
       modelEntry.input += row.input + row.cacheWrite;
       modelEntry.cacheRead += row.cacheRead;
       modelEntry.output += row.output;
       modelEntry.savingsUsd += row.savingsUsd;
+      modelEntry.savingsCny += row.savingsCny;
       byModelMap.set(row.model, modelEntry);
     }
   }
@@ -274,8 +322,8 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
   dayEnd.setHours(0, 0, 0, 0);
   while (dayCursor.getTime() <= dayEnd.getTime()) {
     const day = localDay(dayCursor.getTime());
-    const entry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0 };
-    byDay.push({ day, tokens: entry.tokens, costUsd: entry.costUsd });
+    const entry = byDayMap.get(day) ?? { tokens: 0, costUsd: 0, costCny: 0 };
+    byDay.push({ day, tokens: entry.tokens, costUsd: entry.costUsd, costCny: entry.costCny });
     dayCursor.setDate(dayCursor.getDate() + 1);
   }
 
@@ -283,11 +331,12 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
     days,
     totalTokens: totals.processed,
     totalCostUsd: [...byModelMap.values()].reduce((sum, item) => sum + item.costUsd, 0),
+    totalCostCny: [...byModelMap.values()].reduce((sum, item) => sum + item.costCny, 0),
     sessions: sessionIds.size,
     byDay,
     totals,
     byModel: [...byModelMap.values()]
-      .map((value) => ({ ...value, priced: value.costUsd > 0 }))
+      .map((value) => ({ ...value, priced: value.costUsd > 0 || value.costCny > 0 }))
       .sort((a, b) => b.tokens - a.tokens),
     projects: [...projectMap.entries()]
       .map(([cwd, value]) => ({
@@ -296,6 +345,7 @@ export async function summarizeUsage(options: { days?: UsageRangeDays; project?:
         sessions: value.sessions.size,
         tokens: value.tokens,
         costUsd: value.costUsd,
+        costCny: value.costCny,
       }))
       .sort((a, b) => b.tokens - a.tokens),
   };

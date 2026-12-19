@@ -7,7 +7,7 @@ function thought(
   authorId: string,
   turn: number,
   at: number,
-  usage: { tokens?: number; cost?: number } | null,
+  usage: { tokens?: number; cost?: number; costCurrency?: "USD" | "CNY" } | null,
   authorName = authorId,
 ): CollabStreamItem {
   return {
@@ -25,7 +25,9 @@ function thought(
             thinking: "…",
             turn,
             ...(typeof usage.tokens === "number" ? { tokens: usage.tokens } : {}),
-            ...(typeof usage.cost === "number" ? { cost: usage.cost } : {}),
+            ...(typeof usage.cost === "number"
+              ? { cost: usage.cost, ...(usage.costCurrency ? { costCurrency: usage.costCurrency } : {}) }
+              : {}),
           },
         }
       : {}),
@@ -260,4 +262,26 @@ test("消息头取自己那一轮：同一段里的第 1、2 轮各自独立，�
   assert.equal(byTurn["a#2"]!.tokens, 300);
   assert.equal(byTurn["a#2"]!.tools, 1);
   assert.ok(Math.abs(byTurn["a#1"]!.costUsd - 0.06) < 1e-9);
+});
+
+test("按人民币计价的思考费用进 CNY 桶，不污染 USD 桶", () => {
+  const items = [
+    thought("a", 1, 10, { tokens: 100, cost: 0.02, costCurrency: "CNY" }),
+    thought("a", 2, 20, { tokens: 100, cost: 0.03 }),
+  ];
+  const summary = aggregateUsage(items);
+  assert.ok(Math.abs(summary.total.costCny - 0.02) < 1e-9);
+  assert.ok(Math.abs(summary.total.costUsd - 0.03) < 1e-9);
+  assert.ok(Math.abs(summary.turns.find((t) => t.turn === 1)!.costCny - 0.02) < 1e-9);
+  const byTurn = meterByTurn(items);
+  assert.ok(Math.abs(byTurn["a#1"].costCny - 0.02) < 1e-9);
+  assert.equal(byTurn["a#1"].costUsd, 0);
+  assert.ok(Math.abs(meterForItems(items).costCny - 0.02) < 1e-9);
+  const meter = meterFromRounds(
+    [{ at: 100, tokens: 10, costUsd: 0, costCny: 0.05, toolCalls: 1 }],
+    0,
+    200,
+  )!;
+  assert.ok(Math.abs(meter.costCny - 0.05) < 1e-9);
+  assert.equal(meter.reported, true);
 });

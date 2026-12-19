@@ -30,13 +30,18 @@ export function sameTranscriptEntry(a: AgentMessage | undefined, b: AgentMessage
   if (a.role !== b.role) return false;
   const at = (a as { timestamp?: unknown }).timestamp;
   const bt = (b as { timestamp?: unknown }).timestamp;
-  if (typeof at === "number" && typeof bt === "number") return at === bt;
+  if (typeof at === "number" && typeof bt === "number" && at === bt) return true;
+  /**
+   * 不能要求时间戳相等：用户气泡留的是浏览器发出时刻，磁盘里是宿主落盘时刻，
+   * 排队消息甚至能差出整段排队时长。同一条消息只认正文与身份。
+   */
   return fingerprint(a) === fingerprint(b);
 }
 
 function fingerprint(message: AgentMessage): string {
+  const m = message as { content?: unknown; toolCallId?: string; customType?: string };
   try {
-    return JSON.stringify(message).slice(0, 400);
+    return JSON.stringify([m.content ?? null, m.toolCallId ?? null, m.customType ?? null]);
   } catch {
     return "";
   }

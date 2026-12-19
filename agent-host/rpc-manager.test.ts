@@ -1332,6 +1332,55 @@ test("兜底重排撞上仍在流式只重新排队，空闲后照样派发（�
   }
 });
 
+test("派发连续失败也不静默放弃排队消息", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    let emitInner: ((event: unknown) => void) | null = null;
+    const prompts: string[] = [];
+    let attempts = 0;
+    const inner = makeStubInner({
+      isStreaming: false,
+      sessionManager: {
+        getBranch: () => [],
+        getHeader: () => ({ cwd: "D:/project" }),
+      },
+      subscribe: (cb) => {
+        emitInner = cb;
+        return () => {};
+      },
+      prompt: async (message) => {
+        attempts += 1;
+        if (attempts <= 3) throw new Error("boom");
+        prompts.push(message);
+      },
+    });
+    const w = new AgentSessionWrapper(inner);
+    w.onEvent(() => {});
+    w.start();
+    const emit = (event: unknown) => {
+      const listener = emitInner as ((value: unknown) => void) | null;
+      assert.ok(listener);
+      listener(event);
+    };
+
+    emit({ type: "agent_end", messages: [] });
+    await w.send({ type: "follow_up", message: "keep me" });
+    emit({ type: "agent_settled" });
+    await flushMicrotasks();
+    assert.equal(attempts, 1);
+
+    for (let i = 0; i < 3; i += 1) {
+      mock.timers.tick(AgentSessionWrapper.maxQueuedDispatchRetryDelayMs);
+      await flushMicrotasks();
+    }
+
+    assert.deepEqual(prompts, ["keep me"], "失败三次之后仍要继续重试，直到真的派发出去");
+    await w.destroy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test("agent_error reaches every listener even if an earlier listener throws", async () => {
   const events: unknown[] = [];
   const inner = makeStubInner({

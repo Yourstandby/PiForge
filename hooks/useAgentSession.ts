@@ -771,7 +771,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const applyAgentEventNow = useCallback(
     (event: Parameters<typeof applyAgentEvent>[0]) => {
       if (event.type === "follow_up_queue_update") {
-        acceptFollowUpQueue({ revision: event.revision, items: event.items });
+        acceptFollowUpQueue({
+          revision: event.revision,
+          items: event.items,
+          sessionId: event.sessionId,
+        });
       } else if (event.type === "follow_up_dispatched") {
         handleFollowUpDispatched(event);
       } else if (event.type === "queue_update") {

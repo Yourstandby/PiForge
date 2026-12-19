@@ -1,0 +1,26 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resolveCostCurrency } from "./model-currency.ts";
+import { collectModelCurrencies, resolveModelCostCurrency } from "./model-currency-server.ts";
+
+test("计价币种：显式声明 > provider 默认 > USD", () => {
+  assert.equal(resolveCostCurrency("deepseek", undefined), "CNY");
+  assert.equal(resolveCostCurrency("openai", undefined), "USD");
+  assert.equal(resolveCostCurrency("deepseek", "USD"), "USD");
+  assert.equal(resolveCostCurrency("openai", "cny"), "CNY");
+});
+
+test("模型目录声明的币种优先于 provider 默认", () => {
+  const map: Record<string, "USD" | "CNY"> = {};
+  collectModelCurrencies(map, {
+    providers: {
+      custom: { models: [{ id: "glm-4", cost: { currency: "CNY" } }] },
+      other: { models: [{ id: "m1" }] },
+    },
+  });
+  assert.equal(map["custom/glm-4"], "CNY");
+  assert.equal(map["other/m1"], undefined);
+  assert.equal(resolveModelCostCurrency("custom", "glm-4", undefined, map), "CNY");
+  assert.equal(resolveModelCostCurrency("custom", "glm-4", "USD", map), "USD");
+  assert.equal(resolveModelCostCurrency("deepseek", "deepseek-flash", undefined, map), "CNY");
+});

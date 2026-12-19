@@ -17,7 +17,8 @@
  *      之后只读缓存。人查「这场花了多少」看到的是一个定值，不会每次打开都跳。
  */
 import { readFileSync, statSync } from "fs";
-import { providerDefaultCurrency } from "../lib/model-currency.ts";
+import { loadModelCurrencies, resolveModelCostCurrency } from "../lib/model-currency-server.ts";
+import { getAgentDir } from "./agent-dir.ts";
 
 /** 静置多久算「这场已经结束」。 */
 export const SEAL_MS = 30 * 60_000;
@@ -105,7 +106,12 @@ const cache = new Map<string, Cache>();
  * 一条 usage → 总数。四项都算钱，不能只取 input；
  * 缺 totalTokens 时自己加（老记录可能没有这个字段）。
  */
-export function tokensOf(usage: unknown, provider?: string | null): Amount | null {
+export function tokensOf(
+  usage: unknown,
+  provider?: string | null,
+  model?: string | null,
+  modelCurrencies?: Record<string, "USD" | "CNY"> | null,
+): Amount | null {
   if (!usage || typeof usage !== "object") return null;
   const row = usage as {
     input?: number;
@@ -122,11 +128,7 @@ export function tokensOf(usage: unknown, provider?: string | null): Amount | nul
   const rawCost = typeof row.cost === "number" ? row.cost : row.cost?.total;
   const amount = num(rawCost);
   const declared = typeof row.cost === "object" ? row.cost?.currency : undefined;
-  const currency = declared
-    ? String(declared).trim().toUpperCase() === "CNY"
-      ? "CNY"
-      : "USD"
-    : (providerDefaultCurrency(provider) ?? "USD");
+  const currency = resolveModelCostCurrency(provider, model, declared, modelCurrencies);
   const costUsd = currency === "USD" ? amount : 0;
   const costCny = currency === "CNY" ? amount : 0;
   if (tokens === 0 && amount === 0) return null;
@@ -148,10 +150,13 @@ export function tokensOf(usage: unknown, provider?: string | null): Amount | nul
 }
 
 /** 从一行日志里挖出 usage（兼容两种形状：{type:"message",message:{...}} 与裸 assistant 记录）。 */
-export function usageOfRecord(record: unknown): Amount | null {
+export function usageOfRecord(
+  record: unknown,
+  modelCurrencies?: Record<string, "USD" | "CNY"> | null,
+): Amount | null {
   const typed = record as {
     type?: string;
-    message?: { role?: string; usage?: unknown; provider?: string };
+    message?: { role?: string; usage?: unknown; provider?: string; model?: string };
     usage?: unknown;
   };
   if (typed?.type !== "message" && typed?.type !== "assistant") return null;
@@ -159,7 +164,13 @@ export function usageOfRecord(record: unknown): Amount | null {
   const role = (message as { role?: string } | undefined)?.role;
   if (role && role !== "assistant") return null;
   const provider = (message as { provider?: string } | undefined)?.provider;
-  return tokensOf((message as { usage?: unknown } | undefined)?.usage ?? typed.usage, provider);
+  const model = (message as { model?: string } | undefined)?.model;
+  return tokensOf(
+    (message as { usage?: unknown } | undefined)?.usage ?? typed.usage,
+    provider,
+    model,
+    modelCurrencies,
+  );
 }
 
 /**
@@ -204,7 +215,11 @@ export function atOfRecord(record: unknown): number {
   return 0;
 }
 
-export function computeUsage(sessionId: string, lines: readonly string[]): SessionUsage {
+export function computeUsage(
+  sessionId: string,
+  lines: readonly string[],
+  modelCurrencies?: Record<string, "USD" | "CNY"> | null,
+): SessionUsage {
   let tokens = 0;
   let costUsd = 0;
   let costCny = 0;
@@ -223,7 +238,7 @@ export function computeUsage(sessionId: string, lines: readonly string[]): Sessi
     /* 工具次数先算：没上报 usage 的轮次照样可能调过工具（本地模型 / 自建网关）。 */
     const calls = toolCallsOfRecord(record);
     toolCalls += calls;
-    const amount = usageOfRecord(record);
+    const amount = usageOfRecord(record, modelCurrencies);
     if (!amount) continue;
     tokens += amount.tokens;
     costUsd += amount.costUsd;
@@ -295,7 +310,7 @@ export function readSessionUsage(sessionId: string, sessionFile: string, now = D
   } catch {
     return cached?.usage ?? null;
   }
-  const usage = computeUsage(sessionId, text.split("\n"));
+  const usage = computeUsage(sessionId, text.split("\n"), loadModelCurrencies(getAgentDir()));
   /* 首次读到就已经很旧：直接冻上，省得下次再全量解析一遍。 */
   const frozen = now - mtimeMs > SEAL_MS ? { ...usage, sealed: true, sealedAt: now } : usage;
   cache.set(sessionId, { usage: frozen, mtimeMs, size });

@@ -825,11 +825,10 @@ export class AgentSessionWrapper {
    * 永久罢手 —— 排队的消息于是无限期停在队列里，界面上就是「发出去了，没有后续」。
    * 现在两种情形分开算：
    *   - 忙（还在跑 / 等收尾）不算失败，只重新排一次队等它空闲（指数退避）；
-   *   - 真的派发失败才计次（最多 2 次），避免压住消息又不成死循环。
+   *   - 真的派发失败照样按指数退避重试（封顶最大间隔），绝不静默放弃排队消息。
    */
   private scheduleQueuedDispatchRetry(): void {
     if (this.queuedDispatchTimer) return;
-    if (this.queuedDispatchRetries >= 2) return;
     const timer = setTimeout(() => {
       this.queuedDispatchTimer = null;
       if (!this._alive) return;
@@ -851,8 +850,11 @@ export class AgentSessionWrapper {
         this.scheduleQueuedDispatchRetry();
         return;
       }
-      this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
       this.queuedDispatchRetries += 1;
+      this.queuedDispatchRetryDelayMs = Math.min(
+        AgentSessionWrapper.maxQueuedDispatchRetryDelayMs,
+        this.queuedDispatchRetryDelayMs * 2,
+      );
       this.dispatchNextFollowUp(null);
     }, this.queuedDispatchRetryDelayMs);
     (timer as { unref?: () => void }).unref?.();
@@ -940,6 +942,7 @@ export class AgentSessionWrapper {
       void prompt.then(
         () => {
           this.queuedDispatchRetries = 0;
+          this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
           settleWatch();
         },
         (error) => {

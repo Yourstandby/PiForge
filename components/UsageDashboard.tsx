@@ -43,6 +43,21 @@ function writeSummaryCache(key: string, data: UsageSummary) {
   }
 }
 
+/**
+ * 汇总数据是 USD / CNY 双桶：先折成当前显示币种数值再参与占比/排序/图表，
+ * 展示时只格式化、不再乘一次汇率（DeepSeek 等人民币报价模型否则会贵约 7 倍）。
+ */
+function useMoney() {
+  const { toDisplayAmount, symbol } = useCurrency();
+  const amount = (usd: number, cny = 0) => toDisplayAmount(usd, cny);
+  const textOf = (value: number) => {
+    if (!Number.isFinite(value)) return symbol + "0.00";
+    return value >= 0.01 ? symbol + value.toFixed(2) : "<" + symbol + "0.01";
+  };
+  const text = (usd: number, cny = 0) => textOf(amount(usd, cny));
+  return { amount, text, textOf };
+}
+
 export interface UsageDashboardProps {
   open: boolean;
   onClose: () => void;
@@ -53,7 +68,7 @@ export interface UsageDashboardProps {
 
 export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstream }: UsageDashboardProps) {
   const { t, locale } = useI18n();
-  const { format: money } = useCurrency();
+  const { amount: toAmount, text: money } = useMoney();
   const [range, setRange] = useState<RangeKey>("7d");
   const [tab, setTab] = useState<TabKey>("tokens");
   const [breakdown, setBreakdown] = useState<Breakdown>("model");
@@ -158,10 +173,10 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
   const visibleProjects = projectQuery.trim()
     ? projects.filter((item) => item.project.toLowerCase().includes(projectQuery.trim().toLowerCase()))
     : projects;
-  const share = (tokens: number, costUsd: number) => {
+  const share = (tokens: number, costUsd: number, costCny = 0) => {
     if (!data) return 0;
-    const total = costView ? data.totalCostUsd : data.totalTokens;
-    const value = costView ? costUsd : tokens;
+    const total = costView ? toAmount(data.totalCostUsd, data.totalCostCny ?? 0) : data.totalTokens;
+    const value = costView ? toAmount(costUsd, costCny) : tokens;
     return total > 0 ? (value / total) * 100 : data.totalTokens > 0 ? (tokens / data.totalTokens) * 100 : 0;
   };
 
@@ -315,7 +330,7 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
               <section className="ud-top">
                 <div className="ud-hero">
                   <div className="ud-hero-value">
-                    {costView ? money(data.totalCostUsd) : compactCount(data.totalTokens)}
+                    {costView ? money(data.totalCostUsd, data.totalCostCny ?? 0) : compactCount(data.totalTokens)}
                   </div>
                   <div className="ud-hero-sub">{t("usage.dash.sessions", { count: String(data.sessions) })}</div>
                   <ul className="ud-projects">
@@ -331,8 +346,8 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                         </span>
                         <span className="ud-project-meta">
                           {t("usage.dash.share", {
-                            pct: share(item.tokens, item.costUsd).toFixed(1),
-                            cost: money(item.costUsd),
+                            pct: share(item.tokens, item.costUsd, item.costCny ?? 0).toFixed(1),
+                            cost: money(item.costUsd, item.costCny ?? 0),
                           })}
                         </span>
                       </li>
@@ -347,11 +362,11 @@ export function UsageDashboard({ open, onClose, allUsages = [], onRefreshUpstrea
                 <dl className="ud-stats">
                   {costView ? (
                     <>
-                      <Stat label={t("usage.dash.costInput")} value={money(data.totals.cost.input)} />
-                      <Stat label={t("usage.dash.costOutput")} value={money(data.totals.cost.output)} />
-                      <Stat label={t("usage.dash.costCacheRead")} value={money(data.totals.cost.cacheRead)} />
-                      <Stat label={t("usage.dash.costCacheWrite")} value={money(data.totals.cost.cacheWrite)} />
-                      <Stat label={t("usage.dash.cacheSavings")} value={money(data.totals.cacheSavingsUsd)} />
+                      <Stat label={t("usage.dash.costInput")} value={money(data.totals.cost.input, data.totals.costCny?.input ?? 0)} />
+                      <Stat label={t("usage.dash.costOutput")} value={money(data.totals.cost.output, data.totals.costCny?.output ?? 0)} />
+                      <Stat label={t("usage.dash.costCacheRead")} value={money(data.totals.cost.cacheRead, data.totals.costCny?.cacheRead ?? 0)} />
+                      <Stat label={t("usage.dash.costCacheWrite")} value={money(data.totals.cost.cacheWrite, data.totals.costCny?.cacheWrite ?? 0)} />
+                      <Stat label={t("usage.dash.cacheSavings")} value={money(data.totals.cacheSavingsUsd, data.totals.cacheSavingsCny ?? 0)} />
                     </>
                   ) : (
                     <>
@@ -426,11 +441,11 @@ function ModelDialog({
   onClose,
 }: {
   item: UsageSummary["byModel"][number];
-  share: (tokens: number, costUsd: number) => number;
+  share: (tokens: number, costUsd: number, costCny?: number) => number;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { format: money } = useCurrency();
+  const { text: money } = useMoney();
   return (
     <div className="ud-model-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -459,10 +474,10 @@ function ModelDialog({
           <Stat label={t("usage.dash.output")} value={compactCount(item.output)} />
           <Stat
             label={t("usage.dash.colCost")}
-            value={item.priced ? money(item.costUsd) : t("usage.dash.unpriced")}
+            value={item.priced ? money(item.costUsd, item.costCny ?? 0) : t("usage.dash.unpriced")}
           />
-          <Stat label={t("usage.dash.colShare")} value={share(item.tokens, item.costUsd).toFixed(1) + "%"} />
-          <Stat label={t("usage.dash.cacheSavings")} value={money(item.savingsUsd)} />
+          <Stat label={t("usage.dash.colShare")} value={share(item.tokens, item.costUsd, item.costCny ?? 0).toFixed(1) + "%"} />
+          <Stat label={t("usage.dash.cacheSavings")} value={money(item.savingsUsd, item.savingsCny ?? 0)} />
         </dl>
       </div>
     </div>
@@ -480,13 +495,14 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function DayChart({ data, locale, costView }: { data: UsageSummary; locale: string; costView: boolean }) {
   const { t } = useI18n();
-  const { format: money } = useCurrency();
+  const { amount, text, textOf } = useMoney();
   const [hover, setHover] = useState<number | null>(null);
   // 换范围/项目后数据换了，旧悬停下标会指到别的日子上，清掉。
   useEffect(() => setHover(null), [data]);
-  const valueOf = (item: { tokens: number; costUsd: number }) => (costView ? item.costUsd : item.tokens);
+  const valueOf = (item: { tokens: number; costUsd: number; costCny?: number }) =>
+    costView ? amount(item.costUsd, item.costCny ?? 0) : item.tokens;
   const max = Math.max(1e-9, ...data.byDay.map((item) => valueOf(item)));
-  const tickText = (value: number) => (costView ? money(value) : compactCount(value));
+  const tickText = (value: number) => (costView ? textOf(value) : compactCount(value));
   const width = 520;
   const height = 168;
   const padX = 34;
@@ -587,7 +603,7 @@ function DayChart({ data, locale, costView }: { data: UsageSummary; locale: stri
           <div className="ud-tooltip-row">
             <span className="ud-dot" aria-hidden="true" />
             <span>{t("usage.dash.tooltipTotal")}</span>
-            <b>{costView ? money(hovered.costUsd) : compactCount(hovered.tokens)}</b>
+            <b>{costView ? text(hovered.costUsd, hovered.costCny ?? 0) : compactCount(hovered.tokens)}</b>
           </div>
         </div>
       )}
@@ -597,12 +613,12 @@ function DayChart({ data, locale, costView }: { data: UsageSummary; locale: stri
 
 function TypeBar({ data, costView }: { data: UsageSummary; costView: boolean }) {
   const { t } = useI18n();
-  const { format: money } = useCurrency();
+  const { amount, textOf } = useMoney();
   const parts = costView
     ? [
-        { key: "input", label: t("usage.dash.costInput"), value: data.totals.cost.input, tone: "input" },
-        { key: "cached", label: t("usage.dash.costCacheRead"), value: data.totals.cost.cacheRead, tone: "cached" },
-        { key: "output", label: t("usage.dash.costOutput"), value: data.totals.cost.output, tone: "output" },
+        { key: "input", label: t("usage.dash.costInput"), value: amount(data.totals.cost.input, data.totals.costCny?.input ?? 0), tone: "input" },
+        { key: "cached", label: t("usage.dash.costCacheRead"), value: amount(data.totals.cost.cacheRead, data.totals.costCny?.cacheRead ?? 0), tone: "cached" },
+        { key: "output", label: t("usage.dash.costOutput"), value: amount(data.totals.cost.output, data.totals.costCny?.output ?? 0), tone: "output" },
       ]
     : [
         { key: "input", label: t("usage.dash.typeInput"), value: data.totals.uncachedInput, tone: "input" },
@@ -626,7 +642,7 @@ function TypeBar({ data, costView }: { data: UsageSummary; costView: boolean }) 
           <li key={part.key}>
             <span className={`ud-dot ud-dot-${part.tone}`} aria-hidden="true" />
             {part.label}{" "}
-            <span className="ud-legend-value">{costView ? money(part.value) : compactCount(part.value)}</span>
+            <span className="ud-legend-value">{costView ? textOf(part.value) : compactCount(part.value)}</span>
           </li>
         ))}
       </ul>
@@ -644,17 +660,18 @@ function BreakdownTable({
   data: UsageSummary;
   breakdown: Breakdown;
   costView: boolean;
-  share: (tokens: number, costUsd: number) => number;
+  share: (tokens: number, costUsd: number, costCny?: number) => number;
   onModel?: (model: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { format: money } = useCurrency();
+  const { amount, text: money } = useMoney();
   const rows =
     breakdown === "model"
       ? data.byModel.map((item) => ({
           key: item.model,
           label: item.model,
           costUsd: item.costUsd,
+          costCny: item.costCny ?? 0,
           priced: item.priced,
           tokens: item.tokens,
         }))
@@ -668,11 +685,13 @@ function BreakdownTable({
               day: "numeric",
             }).format(new Date(item.day + "T00:00:00")),
             costUsd: item.costUsd,
-            priced: item.costUsd > 0,
+            costCny: item.costCny ?? 0,
+            priced: item.costUsd > 0 || (item.costCny ?? 0) > 0,
             tokens: item.tokens,
           }));
 
-  if (breakdown === "model" && costView) rows.sort((a, b) => b.costUsd - a.costUsd);
+  if (breakdown === "model" && costView)
+    rows.sort((a, b) => amount(b.costUsd, b.costCny) - amount(a.costUsd, a.costCny));
 
   return (
     <table className="ud-table">
@@ -698,10 +717,10 @@ function BreakdownTable({
                 row.label
               )}
             </td>
-            <td className="ud-td-num">{row.priced ? money(row.costUsd) : t("usage.dash.unpriced")}</td>
+            <td className="ud-td-num">{row.priced ? money(row.costUsd, row.costCny) : t("usage.dash.unpriced")}</td>
             <td className="ud-td-num">
               {(() => {
-                const pct = share(row.tokens, row.costUsd);
+                const pct = share(row.tokens, row.costUsd, row.costCny);
                 return (pct < 0.1 && row.tokens > 0 ? "<0.1" : pct.toFixed(1)) + "%";
               })()}
             </td>
