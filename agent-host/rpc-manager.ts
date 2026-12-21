@@ -33,6 +33,8 @@ import { laneFor, switchLane } from "./collab-lane.ts";
 import { closeSeatQueue } from "./board-dispatch.ts";
 import { finishSoloLane } from "./collab-solo.ts";
 import type { RunnerExec } from "./neutral-runner.ts";
+import { readSessionUsage } from "./session-usage.ts";
+import { resolveModelCostCurrency } from "../lib/model-currency-server.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -1312,6 +1314,11 @@ export class AgentSessionWrapper {
       contextWindow: contextUsage?.contextWindow ?? 0,
     });
     const sessionStats = this.inner.getSessionStats?.();
+    /* 分桶币种不能丢：只给裸 cost，前端会把它当 USD 再乘一次汇率（DeepSeek 金额贵 ~7 倍）。 */
+    const ledger = readSessionUsage(this.inner.sessionId, this.inner.sessionFile ?? "");
+    const fallbackCurrency = resolveModelCostCurrency(model?.provider, model?.id, undefined);
+    const costUsd = ledger ? ledger.costUsd : fallbackCurrency === "USD" ? sessionStats?.cost ?? 0 : 0;
+    const costCny = ledger ? ledger.costCny : fallbackCurrency === "CNY" ? sessionStats?.cost ?? 0 : 0;
     const reasoningTokens = this.sumReasoningTokens();
     const followUpQueue = this.withSession(this.followUpQueue.snapshot());
     return {
@@ -1352,6 +1359,8 @@ export class AgentSessionWrapper {
               ...(reasoningTokens > 0 ? { reasoning: reasoningTokens } : {}),
             },
             cost: sessionStats.cost,
+            costUsd,
+            costCny,
             cacheHitRate:
               sessionStats.tokens.input + sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite > 0
                 ? (sessionStats.tokens.cacheRead /

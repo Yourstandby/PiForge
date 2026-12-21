@@ -283,8 +283,8 @@ export function computeUsage(
 export function readSessionUsage(sessionId: string, sessionFile: string, now = Date.now()): SessionUsage | null {
   if (!sessionFile) return null;
   const cached = cache.get(sessionId);
-  if (cached?.usage.sealed) return cached.usage;
 
+  /* 先看文件有没有再长：静置冻结的是「这次读到的快照」，会话恢复后追加了新记录就必须解冻重算。 */
   let mtimeMs = 0;
   let size = 0;
   try {

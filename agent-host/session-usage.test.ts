@@ -129,11 +129,15 @@ test("文件没再变动且静置超过 SEAL_MS：冻结，之后数字不再变
     const later = readSessionUsage("s1", file, Date.now() + SEAL_MS + 1_000);
     assert.equal(later?.sealed, true, "静置够久就该冻上");
 
-    /* 冻结后再往文件里追加，读到的仍是旧数字 —— 这正是「已完成不再变动」。 */
+    /* 文件没变时继续返回冻结值；会话恢复后又追加记录就必须解冻重算。 */
+    const same = readSessionUsage("s1", file, Date.now() + SEAL_MS + 5_000);
+    assert.equal(same?.tokens, 10);
+    assert.equal(same?.sealed, true);
+
     writeFileSync(file, [line({ input: 10, cost: { total: 0.001 } }), line({ input: 999, cost: { total: 1 } })].join("\n"), "utf8");
-    const after = readSessionUsage("s1", file, Date.now() + SEAL_MS + 5_000);
-    assert.equal(after?.tokens, 10);
-    assert.equal(after?.sealed, true);
+    const after = readSessionUsage("s1", file, Date.now());
+    assert.equal(after?.tokens, 1009, "追加记录后不能再拿冻结的旧账");
+    assert.equal(after?.sealed, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
