@@ -4,6 +4,7 @@ import AnthropicIcon from "@lobehub/icons/es/Anthropic/components/Mono";
 import OpenAIIcon from "@lobehub/icons/es/OpenAI/components/Mono";
 
 import GoogleColorIcon from "@lobehub/icons/es/Google/components/Color";
+import MetaColorIcon from "@lobehub/icons/es/Meta/components/Color";
 import DeepSeekColorIcon from "@lobehub/icons/es/DeepSeek/components/Color";
 import GroqIcon from "@lobehub/icons/es/Groq/components/Mono";
 import MistralColorIcon from "@lobehub/icons/es/Mistral/components/Color";
@@ -41,9 +42,11 @@ export const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boo
   "openai-codex":           { Icon: OpenAIIcon,           hasColor: false },
   "google":                 { Icon: GoogleColorIcon,      hasColor: true },
   "google-vertex":          { Icon: GoogleColorIcon,      hasColor: true },
+  "google-ai-ultra":        { Icon: GoogleColorIcon,      hasColor: true },
   "deepseek":               { Icon: DeepSeekColorIcon,    hasColor: true },
   "groq":                   { Icon: GroqIcon,             hasColor: false },
   "mistral":                { Icon: MistralColorIcon,     hasColor: true },
+  "meta":                   { Icon: MetaColorIcon,        hasColor: true },
   "moonshotai":             { Icon: MoonshotIcon,         hasColor: false },
   "moonshotai-cn":          { Icon: MoonshotIcon,         hasColor: false },
   "moonshot":               { Icon: MoonshotIcon,         hasColor: false },
@@ -69,6 +72,7 @@ export const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boo
   "qwen-token-plan":        { Icon: QwenColorIcon,        hasColor: true },
   "qwen-token-plan-cn":     { Icon: QwenColorIcon,        hasColor: true },
   "qwen-token-plan-individual": { Icon: QwenColorIcon,    hasColor: true },
+  "qwen-token-plan-individual-cn": { Icon: QwenColorIcon,  hasColor: true },
   "zai":                    { Icon: ZhipuColorIcon,       hasColor: true },
   "zai-coding-cn":          { Icon: ZaiIcon,              hasColor: false },
   "cohere":                 { Icon: CohereColorIcon,      hasColor: true },
