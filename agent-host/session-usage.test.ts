@@ -72,18 +72,21 @@ test("四项 token 全算，缺 totalTokens 时自己加，只取 cost.total", (
   assert.equal(tokensOf({}), null);
 });
 
-test("DeepSeek 未标 currency 时按 CNY 桶入账（官方按人民币计价）", () => {
+test("未标 currency 时统一按 USD 桶入账（pi 目录是美元报价），显式 CNY 才进 CNY 桶", () => {
   const usage = { input: 100, output: 50, cost: { total: 0.09 } };
   const bare = tokensOf(usage);
-  assert.equal(bare?.costUsd, 0.09, "没有 provider 时仍按 USD 兜底");
+  assert.equal(bare?.costUsd, 0.09);
   const ds = tokensOf(usage, "deepseek");
-  assert.equal(ds?.costUsd, 0);
-  assert.equal(ds?.costCny, 0.09);
+  assert.equal(ds?.costUsd, 0.09);
+  assert.equal(ds?.costCny, 0);
   const record = JSON.stringify({
     type: "message",
     message: { role: "assistant", provider: "deepseek", model: "deepseek-flash", content: [], usage },
   });
-  assert.equal(usageOfRecord(JSON.parse(record))?.costCny, 0.09);
+  assert.equal(usageOfRecord(JSON.parse(record))?.costUsd, 0.09);
+  const cny = tokensOf({ ...usage, cost: { total: 0.09, currency: "CNY" } }, "deepseek");
+  assert.equal(cny?.costCny, 0.09);
+  assert.equal(cny?.costUsd, 0);
 });
 
 test("只认 role=assistant 的记录：用户消息带 usage 也不算", () => {

@@ -1,5 +1,4 @@
 import type { AgentMessage, AssistantMessage } from "../../lib/types";
-import { providerDefaultCurrency } from "../../lib/model-currency.ts";
 
 /**
  * 模型计价方案（per-model pricing）
@@ -9,7 +8,7 @@ import { providerDefaultCurrency } from "../../lib/model-currency.ts";
  * 国内厂商的官方报价常常直接填人民币——界面若再乘一次汇率，金额会被放大
  * ~7 倍，看起来就像「token 数对不上价格」。所以币种必须跟着模型走：
  *
- *  - 未声明             → USD（保持历史行为，内置目录不受影响）
+ *  - 未声明             → USD（pi 内置/同步目录统一 USD 报价）
  *  - cost.currency=CNY  → 该模型的数字按人民币解释，显示时不再乘汇率
  *
  * 分档计价（cost.tiers：单次请求输入超过阈值后整单改用另一档单价）与缓存读写
@@ -39,8 +38,8 @@ export function registerModelCurrencies(map: Record<string, unknown> | null | un
 }
 
 export function modelCurrency(provider?: string | null, model?: string | null): CostCurrency {
-  const key = (provider ?? "").trim().toLowerCase() + "/" + (model ?? "").trim();
-  return currencyByModel.get(key) ?? providerDefaultCurrency(provider) ?? "USD";
+  const key = (provider ?? "").trim().toLowerCase() + "/" + (model ?? "").trim().toLowerCase();
+  return currencyByModel.get(key) ?? "USD";
 }
 
 /**

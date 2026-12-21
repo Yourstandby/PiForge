@@ -103,7 +103,7 @@ async function parseSessionFile(
     const inputPrice = input > 0 ? num(cost?.input) / input : 0;
     const cachePrice = cacheRead > 0 ? num(cost?.cacheRead) / cacheRead : 0;
     const savings = inputPrice > cachePrice ? cacheRead * (inputPrice - cachePrice) : 0;
-    // pi 的 usage.cost 是裸数字：DeepSeek 等按人民币报价的模型不能当 USD 桶。
+    // pi 的 usage.cost 是裸数字：显式声明 CNY 的模型不能当 USD 桶。
     const currency = resolveModelCostCurrency(
       typeof message.provider === "string" ? message.provider : null,
       typeof message.model === "string" ? message.model : null,

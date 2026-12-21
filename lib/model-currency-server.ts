@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { CostCurrencyName } from "./model-currency.ts";
-import { providerDefaultCurrency, resolveCostCurrency } from "./model-currency.ts";
+import { resolveCostCurrency } from "./model-currency.ts";
 
 type CatalogProvider = {
   models?: Array<{ id?: string; cost?: { currency?: unknown } }>;
@@ -22,12 +22,11 @@ export function collectModelCurrencies(
     for (const model of models) {
       const raw = model?.cost?.currency;
       const declared = typeof raw === "string" && raw.trim() ? raw.trim().toUpperCase() : null;
-      /* 没显式声明币种时，按 provider 默认（DeepSeek 官方按人民币报价）。 */
-      const currency = declared ?? providerDefaultCurrency(providerKey);
-      if (!currency) continue;
+      /* 只有显式声明 cost.currency 的模型才进表，其余按 USD 兜底。 */
+      if (!declared) continue;
       const id = typeof model.id === "string" ? model.id.trim() : "";
       if (!id) continue;
-      target[(providerKey + "/" + id).toLowerCase()] = currency === "CNY" ? "CNY" : "USD";
+      target[(providerKey + "/" + id).toLowerCase()] = declared === "CNY" ? "CNY" : "USD";
     }
   }
 }

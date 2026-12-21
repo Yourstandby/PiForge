@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarizeUsage } from "./usage-summary.ts";
 
-test("用量汇总按计价币种分桶：DeepSeek 的人民币金额不再算进 USD 桶", async () => {
+test("用量汇总按计价币种分桶：显式 CNY 的金额不进 USD 桶", async () => {
   const dir = mkdtempSync(join(tmpdir(), "piforge-usage-"));
   const old = process.env.PI_CODING_AGENT_DIR;
   try {
@@ -27,7 +27,7 @@ test("用量汇总按计价币种分桶：DeepSeek 的人民币金额不再算�
             output: 500,
             cacheRead: 2000,
             cacheWrite: 0,
-            cost: { input: 0.0003, output: 0.0006, cacheRead: 0.000012, cacheWrite: 0, total: 0.000912 },
+            cost: { input: 0.0003, output: 0.0006, cacheRead: 0.000012, cacheWrite: 0, total: 0.000912, currency: "CNY" },
           },
         },
       },
