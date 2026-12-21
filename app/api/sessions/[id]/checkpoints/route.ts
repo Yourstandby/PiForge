@@ -56,15 +56,22 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   const requestId = getRequestId(req);
   try {
-    const leafParam = new URL(req.url).searchParams.get("leafId");
+    const params = new URL(req.url).searchParams;
+    const leafParam = params.get("leafId");
     const leafId = leafParam === null || leafParam === "root" ? null : leafParam;
+    const chain = (params.get("chain") ?? "").split(",").map((item) => item.trim()).filter(Boolean);
     const store = readCheckpointStore(id);
-    const match = findCheckpointForLeaf(store, leafId);
+    const match = findCheckpointForLeaf(store, leafId, chain);
+    const target = await resolveCwd(id);
+    const attributed = target
+      ? findAttributedRollback({ sessionId: id, leafId, cwd: target.cwd, chain })
+      : null;
     return NextResponse.json(
       {
         cwd: store.cwd,
         checkpoints: store.entries.map(publicEntry),
         forLeaf: match ? publicEntry(match) : null,
+        rollbackAvailable: Boolean(match || attributed),
       },
       { headers: { "x-request-id": requestId } },
     );
@@ -92,6 +99,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       action?: string;
       leafId?: string | null;
       checkpointId?: string;
+      chain?: unknown;
     };
     const action = body?.action;
     if (
@@ -107,6 +115,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         ? null
         : String(body.leafId);
     if (leafId !== null && !leafId.trim()) return jsonError(req, 400, "leafId must be a string or null");
+    const chain = Array.isArray(body.chain)
+      ? body.chain.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : [];
 
     const target = await resolveCwd(id);
     if (!target) return jsonError(req, 404, "Session not found");
@@ -146,26 +157,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
-    const checkpoint = findCheckpointForLeaf(store, leafId);
-    if (!checkpoint) {
-      return NextResponse.json(
-        { checkpoint: null, restore: [], remove: [] },
-        { headers: { "x-request-id": requestId } },
-      );
-    }
-
+    const checkpoint = findCheckpointForLeaf(store, leafId, chain);
     /**
      * 优先走归属日志：只反打本会话这一轮的 hunk，同项目别的会话的未提交改动原样保留。
-     * 没有归属记录（bash 写盘 / 老会话）才退回 git 快照那份整文件回滚。
+     * 非 git 仓库 / 工作区无快照时，归属日志是唯一能回滚的来源，所以不再要求必须有快照。
      */
     const attributed = findAttributedRollback({
       sessionId: id,
-      leafId: checkpoint.leafId ?? null,
+      leafId: checkpoint?.leafId ?? leafId,
       cwd: target.cwd,
+      chain,
     });
+    if (!checkpoint && !attributed) {
+      return NextResponse.json(
+        { checkpoint: null, restore: [], remove: [], available: false },
+        { headers: { "x-request-id": requestId } },
+      );
+    }
     const root = resolve(target.cwd);
     const shownPath = (path: string) => relative(root, path) || path;
-    const plan = attributed ? null : await planRestore(target.cwd, checkpoint.commit);
+    const plan = attributed || !checkpoint ? null : await planRestore(target.cwd, checkpoint.commit);
     const planRestorePaths = attributed
       ? attributed.filter((entry) => entry.before !== null).map((entry) => shownPath(entry.path))
       : plan!.restore;
@@ -175,9 +186,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (action === "diff") {
       return NextResponse.json(
         {
-          checkpoint: publicEntry(checkpoint),
+          checkpoint: checkpoint ? publicEntry(checkpoint) : null,
           restore: planRestorePaths,
           remove: planRemovePaths,
+          available: planRestorePaths.length + planRemovePaths.length > 0,
           truncated:
             planRestorePaths.length + planRemovePaths.length > PATH_SAMPLE_LIMIT
               ? PATH_SAMPLE_LIMIT
@@ -194,14 +206,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       cwd: target.cwd,
       leafId,
       kind: "pre-restore",
-      forCheckpoint: checkpoint.commit,
+      ...(checkpoint ? { forCheckpoint: checkpoint.commit } : {}),
     });
 
     if (attributed) {
       const result = await applyAttributedRollback(target.cwd, attributed);
       return NextResponse.json(
         {
-          checkpoint: publicEntry(checkpoint),
+          checkpoint: checkpoint ? publicEntry(checkpoint) : null,
           restored: result.restored.slice(0, PATH_SAMPLE_LIMIT),
           removed: result.removed.slice(0, PATH_SAMPLE_LIMIT),
           failed: result.skipped.map((item) => `${item.path} (${item.reason})`).slice(0, PATH_SAMPLE_LIMIT),
@@ -213,7 +225,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const result = await applyRestore(target.cwd, plan!);
     return NextResponse.json(
       {
-        checkpoint: publicEntry(checkpoint),
+        checkpoint: checkpoint ? publicEntry(checkpoint) : null,
         restored: result.restored.slice(0, PATH_SAMPLE_LIMIT),
         removed: result.removed.slice(0, PATH_SAMPLE_LIMIT),
         failed: result.failed.slice(0, PATH_SAMPLE_LIMIT),

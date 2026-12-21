@@ -17,6 +17,12 @@ export interface CheckpointDiff {
   checkpoint: SessionCheckpointInfo | null;
   restore: string[];
   remove: string[];
+  available?: boolean;
+}
+
+export interface RollbackAvailability {
+  checkpoint: SessionCheckpointInfo | null;
+  available: boolean;
 }
 
 export interface CheckpointRestoreResult {
@@ -53,34 +59,49 @@ export async function captureTurnCheckpoint(sessionId: string, leafId: string | 
  * 发送时记的快照 leafId 来自客户端分支状态，会话树里 user 消息前面常多插一层
  * system entry，于是 parentId ≠ 快照 leafId，只认精确匹配会永远看不到按钮。
  */
+export async function fetchRollbackForLeaf(
+  sessionId: string,
+  leafId: string | null,
+  chain: readonly string[] = [],
+): Promise<RollbackAvailability> {
+  if (!sessionId) return { checkpoint: null, available: false };
+  try {
+    const query = `leafId=${encodeURIComponent(leafParam(leafId))}&chain=${encodeURIComponent(chain.join(","))}`;
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints?${query}`);
+    if (!res.ok) return { checkpoint: null, available: false };
+    const body = (await res.json()) as {
+      forLeaf?: SessionCheckpointInfo | null;
+      checkpoints?: SessionCheckpointInfo[];
+      rollbackAvailable?: boolean;
+    };
+    let checkpoint: SessionCheckpointInfo | null = body.forLeaf ?? null;
+    if (!checkpoint) {
+      const entries = body.checkpoints ?? [];
+      for (const id of [leafId, ...chain]) {
+        if (!id) continue;
+        // 同一 leaf 取最新一张，且不认 pre-restore（那是「撤销回滚」用的现场）。
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          const entry = entries[index];
+          if (entry.leafId === id && (entry.kind ?? "turn") === "turn") {
+            checkpoint = entry;
+            break;
+          }
+        }
+        if (checkpoint) break;
+      }
+    }
+    return { checkpoint, available: Boolean(body.rollbackAvailable || checkpoint) };
+  } catch {
+    return { checkpoint: null, available: false };
+  }
+}
+
 export async function fetchCheckpointForLeaf(
   sessionId: string,
   leafId: string | null,
   chain: readonly string[] = [],
 ): Promise<SessionCheckpointInfo | null> {
-  if (!sessionId) return null;
-  try {
-    const res = await fetch(
-      `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints?leafId=${encodeURIComponent(leafParam(leafId))}`,
-    );
-    if (!res.ok) return null;
-    const body = (await res.json()) as {
-      forLeaf?: SessionCheckpointInfo | null;
-      checkpoints?: SessionCheckpointInfo[];
-    };
-    if (body.forLeaf) return body.forLeaf;
-    const entries = body.checkpoints ?? [];
-    for (const id of chain) {
-      // 同一 leaf 取最新一张，且不认 pre-restore（那是「撤销回滚」用的现场）。
-      for (let index = entries.length - 1; index >= 0; index -= 1) {
-        const entry = entries[index];
-        if (entry.leafId === id && (entry.kind ?? "turn") === "turn") return entry;
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return (await fetchRollbackForLeaf(sessionId, leafId, chain)).checkpoint;
 }
 
 async function post<T>(sessionId: string, payload: Record<string, unknown>): Promise<T> {
@@ -95,15 +116,20 @@ async function post<T>(sessionId: string, payload: Record<string, unknown>): Pro
 }
 
 /** 回滚前先看清楚会写回 / 删除哪些文件。 */
-export function fetchCheckpointDiff(sessionId: string, leafId: string | null): Promise<CheckpointDiff> {
-  return post<CheckpointDiff>(sessionId, { action: "diff", leafId });
+export function fetchCheckpointDiff(
+  sessionId: string,
+  leafId: string | null,
+  chain: readonly string[] = [],
+): Promise<CheckpointDiff> {
+  return post<CheckpointDiff>(sessionId, { action: "diff", leafId, chain });
 }
 
 export function applyCheckpointRestore(
   sessionId: string,
   leafId: string | null,
+  chain: readonly string[] = [],
 ): Promise<CheckpointRestoreResult> {
-  return post<CheckpointRestoreResult>(sessionId, { action: "restore", leafId });
+  return post<CheckpointRestoreResult>(sessionId, { action: "restore", leafId, chain });
 }
 
 /** 撤销回滚：把工作区写回「上一次回滚之前」的现场快照。 */

@@ -245,10 +245,16 @@ export function checkpointKind(entry: SessionCheckpoint): CheckpointKind {
 export function findCheckpointForLeaf(
   store: CheckpointStore,
   leafId: string | null,
+  chain: readonly string[] = [],
 ): SessionCheckpoint | null {
+  const ids = new Set<string>();
+  if (leafId !== null) ids.add(leafId);
+  for (const id of chain) if (id) ids.add(id);
   for (let index = store.entries.length - 1; index >= 0; index -= 1) {
     const entry = store.entries[index];
-    if (entry.leafId === leafId && checkpointKind(entry) === "turn") return entry;
+    if (checkpointKind(entry) !== "turn") continue;
+    if (entry.leafId === leafId) return entry;
+    if (entry.leafId !== null && ids.has(entry.leafId)) return entry;
   }
   return null;
 }

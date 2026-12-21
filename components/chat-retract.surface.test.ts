@@ -39,17 +39,20 @@ test("撤回 = 移 leaf（不删文件），并且提供撤销落点", () => {
 });
 
 test("回滚文件：只有拍到快照才给入口，并且必须经过确认框", () => {
-  // 没有快照就别显示按钮：点了什么都不会发生的入口比没有更糟。
-  assert.equal(surface.includes("retractNotice.checkpoint &&"), true);
+  // 没有可回滚来源就别显示按钮：点了什么都不会发生的入口比没有更糟。
+  assert.equal(surface.includes("retractNotice.canRollback &&"), true);
   assert.equal(surface.includes("fetchCheckpointDiff("), true);
   // leafId 精确匹配会因 system entry 错位，必须带上祖先链兜底。
-  assert.equal(surface.includes("fetchCheckpointForLeaf(sid, plan.leafId, chain)"), true);
+  assert.equal(surface.includes("fetchRollbackForLeaf(sid, plan.leafId, chain)"), true);
   // 真正动文件前必须走 dry-run → 确认框 → apply 三步。
   assert.equal(surface.includes("handleOpenFileRollback"), true);
   assert.equal(surface.includes("handleConfirmFileRollback"), true);
   assert.equal(surface.includes('ariaLabelledBy="file-rollback-title"'), true);
-  // 发送时拍快照（fire-and-forget），否则撤回时没有可回到的文件状态。
-  assert.equal(surface.includes("void captureTurnCheckpoint("), true);
+  // 快照改由宿主在 before_agent_start 用权威 leaf 拍，不再依赖客户端懒加载的分支状态。
+  assert.equal(
+    readFileSync(join(process.cwd(), "agent-host/desktop-file-write-extension.ts"), "utf8").includes("before_agent_start"),
+    true,
+  );
 });
 
 test("回滚可撤销：回滚前先拍现场，提示条上给「撤销回滚」", () => {
