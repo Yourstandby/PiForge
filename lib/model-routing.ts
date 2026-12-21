@@ -36,6 +36,10 @@ const FAST_HINTS = [
   "qwen-turbo",
   "deepseek-chat",
   "gpt-4.1-nano",
+  "ember",
+  "contributor",
+  "tiny",
+  "highspeed",
 ];
 
 /** Strong/reasoning model name hints, strongest first. */
@@ -54,6 +58,8 @@ const STRONG_HINTS = [
   "gemini-2.5-pro",
   "composer",
   "k2",
+  "k3",
+  "wonder",
   "deepseek-reasoner",
 ];
 
