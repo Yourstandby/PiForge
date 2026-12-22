@@ -157,8 +157,9 @@ export interface CollabWorkspaceData {
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false, cwd?: string): CollabWorkspaceData {
-  const subagents =
-    useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null) ?? EMPTY_SUBAGENTS;
+  const subagentsSnapshot =
+    useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null);
+  const subagents = subagentsSnapshot?.agents ?? EMPTY_SUBAGENTS;
   const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
   const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
   /**
@@ -337,6 +338,8 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
    * 一条流覆盖所有会话，前端零轮询。推送还没到时才用兜底探活。
    */
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  /** 场预算优先取 agents 流（带主 Agent 活动，更新更及时），缺了回退 subagents 流。 */
+  const collabPool = agentsFrame?.pools?.[sessionId] ?? subagentsSnapshot?.pools?.[sessionId] ?? null;
   /**
    * 主 Agent 的活动（工具行/思考）：右栏 Director 的状态、进度与左栏的工具行都吃它。
    * 与黑板是两条腿：黑板是"说完了什么"，这里是"正在干什么"。
@@ -610,6 +613,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
         buildView({
           sessionId,
           ...(sessionTitle ? { sessionTitle } : {}),
+          ...(collabPool ? { pool: collabPool } : {}),
           subagents,
           fleet,
           board,
@@ -630,7 +634,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
      * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
      */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats, collabPool],
   );
 
   return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm };

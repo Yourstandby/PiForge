@@ -63,6 +63,12 @@ const SpawnAgentParams = Type.Object({
         "Task shape: impl (default) | diff (reviewing a large change) | sweep (repo-wide scan). diff/sweep get a bigger window and more turns.",
     }),
   ),
+  requestSeq: Type.Optional(
+    Type.Number({
+      description:
+        "When this spawn answers a `request:people` entry on the board, pass that entry's seq. The host then uses the entry's `budget:` as the child's context budget (an explicit contextTokens still wins).",
+    }),
+  ),
   contextTokens: Type.Optional(
     Type.Number({
       description:
@@ -144,6 +150,7 @@ export function createDesktopSubagentFactory(): ExtensionFactory {
             ...(params.tools && params.tools.length > 0 ? { tools: [...params.tools] } : {}),
             ...(grantedCapabilities.length > 0 ? { grantedCapabilities } : {}),
             ...(params.isolate ? { isolate: params.isolate } : {}),
+            ...(params.requestSeq ? { requestSeq: params.requestSeq } : {}),
             ...(params.contextTokens ? { contextBudgetTokens: params.contextTokens } : {}),
             ...(params.maxTurns ? { maxTurns: params.maxTurns } : {}),
             ...(params.keepWorktree ? { keepWorktree: true } : {}),

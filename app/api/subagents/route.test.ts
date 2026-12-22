@@ -101,6 +101,19 @@ test("POST /api/subagents pins and unpins a child", async () => {
   }
 });
 
+test("GET /api/subagents 透传各协作场账本快照", async () => {
+  const pools = { s1: { cap: 400_000, spent: 1_000, reserved: 0, remaining: 399_000 } };
+  const stub = stubClient(() => ({ agents: [], pools }));
+  try {
+    const res = await GET(new Request("http://localhost/api/subagents"));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.pools, pools);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("POST /api/subagents stops a child and validates input", async () => {
   const stub = stubClient(() => ({ ok: true }));
   try {

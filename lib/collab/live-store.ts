@@ -12,7 +12,7 @@
  */
 import type { BoardEntry } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
-import type { SubagentView } from "@contract/domains/subagents";
+import type { SubagentPoolBudget, SubagentView } from "@contract/domains/subagents";
 import type { SessionActivityView, SessionUsageView } from "@contract/domains/session-activity";
 
 export interface LiveFeed<T> {
@@ -166,10 +166,21 @@ function listOf<T>(value: unknown, key: string): T[] | null {
   return Array.isArray(inner) ? (inner as T[]) : null;
 }
 
-export const subagentsFeed = createLiveFeed<SubagentView[]>("/api/subagents/events", (value) => {
-  const data = value as { type?: string; agents?: SubagentView[] } | null;
-  return data?.type === "subagents" && Array.isArray(data.agents) ? data.agents : null;
-}, async () => listOf<SubagentView>(await getJson("/api/subagents"), "agents"));
+export interface SubagentsFeedSnapshot {
+  agents: SubagentView[];
+  pools: Record<string, SubagentPoolBudget>;
+}
+
+export function subagentsSnapshotOf(value: unknown): SubagentsFeedSnapshot | null {
+  const data = value as { agents?: SubagentView[]; pools?: Record<string, SubagentPoolBudget> } | null;
+  if (!Array.isArray(data?.agents)) return null;
+  return { agents: data.agents, pools: data.pools ?? {} };
+}
+
+export const subagentsFeed = createLiveFeed<SubagentsFeedSnapshot>("/api/subagents/events", (value) => {
+  const data = value as { type?: string } | null;
+  return data?.type === "subagents" ? subagentsSnapshotOf(value) : null;
+}, async () => subagentsSnapshotOf(await getJson("/api/subagents")));
 
 export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (value) => {
   const data = value as { type?: string; agents?: HerdrAgentView[] } | null;
@@ -186,6 +197,8 @@ export interface AgentsFrame {
    * activity 只活在内存里，进程一重启历史消息的账就没了 —— 这份才是历史的来源。
    */
   usage: SessionUsageView[];
+  /** 协作场账本快照（按 parentSessionId）：场预算用它保持实时，不用等子 Agent 事件。 */
+  pools?: Record<string, SubagentPoolBudget>;
 }
 
 /** 快照端点只给 sessions，activity 缺省保留上一帧（见 createLiveFeed 的 merge）。 */
@@ -193,45 +206,59 @@ async function loadAgentsFrame(): Promise<AgentsFrame | null> {
   const data = await getJson("/api/agents");
   const sessions = listOf<string>(data, "sessions");
   if (!sessions) return null;
-  return { sessions, activity: [], usage: [] };
+  return { sessions, activity: [], usage: [], pools: {} };
+}
+
+export function parseAgentsFrame(value: unknown): AgentsFrame | null {
+  const data = value as {
+    type?: string;
+    sessions?: string[];
+    activity?: SessionActivityView[];
+    usage?: SessionUsageView[];
+    pools?: Record<string, SubagentPoolBudget>;
+  } | null;
+  if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
+  return {
+    sessions: data.sessions,
+    activity: Array.isArray(data.activity) ? data.activity : [],
+    usage: Array.isArray(data.usage) ? data.usage : [],
+    pools: data.pools ?? {},
+  };
+}
+
+/**
+ * 推送帧：activity 是权威的 —— 空数组就是"没人跑了"，必须清空（否则面板永远
+ * 显示「1 个在跑」）。usage 相反：它是累计账，空只可能是"这一帧没带"（订阅首帧
+ * 与心跳帧都带 usage: []），清掉就等于计费条变空。pools 同 usage 口径。
+ */
+export function mergeAgentsPush(previous: AgentsFrame | null, next: AgentsFrame): AgentsFrame {
+  return {
+    sessions: next.sessions,
+    activity: next.activity,
+    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+    pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
+  };
+}
+
+/**
+ * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
+ * 空字段一律保留上一帧。
+ */
+export function mergeAgentsLoad(previous: AgentsFrame | null, next: AgentsFrame): AgentsFrame {
+  return {
+    sessions: next.sessions,
+    activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
+    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+    pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
+  };
 }
 
 export const agentsFeed = createLiveFeed<AgentsFrame>(
   "/api/agents/events",
-  (value) => {
-    const data = value as {
-      type?: string;
-      sessions?: string[];
-      activity?: SessionActivityView[];
-      usage?: SessionUsageView[];
-    } | null;
-    if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
-    return {
-      sessions: data.sessions,
-      activity: Array.isArray(data.activity) ? data.activity : [],
-      usage: Array.isArray(data.usage) ? data.usage : [],
-    };
-  },
+  parseAgentsFrame,
   loadAgentsFrame,
-  /**
-   * 推送帧：activity 是权威的 —— 空数组就是"没人跑了"，必须清空（否则面板永远
-   * 显示「1 个在跑」）。usage 相反：它是累计账，空只可能是"这一帧没带"（订阅首帧
-   * 与心跳帧都带 usage: []），清掉就等于计费条变空。
-   */
-  (previous, next) => ({
-    sessions: next.sessions,
-    activity: next.activity,
-    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
-  }),
-  /**
-   * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
-   * 空字段一律保留上一帧。
-   */
-  (previous, next) => ({
-    sessions: next.sessions,
-    activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
-    usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
-  }),
+  mergeAgentsPush,
+  mergeAgentsLoad,
 );
 
 /** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */

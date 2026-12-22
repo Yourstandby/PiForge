@@ -14,8 +14,10 @@ export type FollowUpReconcileResult = {
  * 幂等：同一份快照反复跑结果一致，事件先后顺序不再影响结果。
  * 规则保持与原实现相同的可见语义：
  * - 队列里有、气泡是 pending → 原地转 queued（不再要求凭据先登记）；
+ * - 气泡是 failed（abort/请求失败竞态误标）但宿主队列确实有这条 → 原地转 queued
+ *   （宿主快照是唯一真相，误标的红条要能自愈）；
  * - 气泡已是 queued → 文案跟随队列项（原地编辑）；
- * - 已送达 / 未送达不动（迟到快照不能把上屏的「你」改坏）；
+ * - 已送达不动（迟到快照不能把上屏的「你」改坏）；
  * - 转录里没有的队列项 → 补一条 queued 气泡；
  * - 队列项消失不在这里删气泡（派发 / 显式删除各走自己的事件）；
  * - 同一 id 多余的 queued / pending 气泡只留第一条，避免重复气泡。
@@ -48,14 +50,16 @@ export function reconcileFollowUpQueue(
     }
     if (
       present.has(id) &&
-      (user.deliveryState === "queued" || user.deliveryState === "pending")
+      (user.deliveryState === "queued" ||
+        user.deliveryState === "pending" ||
+        user.deliveryState === "failed")
     ) {
       changed = true;
       continue;
     }
     present.add(id);
     const queued = byId.get(id)!;
-    if (user.deliveryState === "pending") {
+    if (user.deliveryState === "pending" || user.deliveryState === "failed") {
       changed = true;
       next.push({ ...user, deliveryState: "queued" as const });
       continue;

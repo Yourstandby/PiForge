@@ -357,7 +357,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       );
       if (existing) {
         // 排队气泡转「投递中」；已送达 / 已失败不动。待回显凭据照旧登记（失败才有回滚依据）。
-        if ((existing as UserMessage).deliveryState === "queued") {
+        const existingState = (existing as UserMessage).deliveryState;
+        if (existingState === "queued" || existingState === "failed") {
           messagesRef.current = current.map((message) =>
             message === existing
               ? ({ ...(message as UserMessage), deliveryState: "pending" } as UserMessage)

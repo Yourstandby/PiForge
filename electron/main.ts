@@ -1786,6 +1786,34 @@ function registerIpcHandlers() {
     return window ? getBrowserManager(window).getState() : null;
   });
 
+  ipcMain.handle("browser:tab-open", async (event, url: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return { ok: false, error: "no window" };
+    const manager = getBrowserManager(window);
+    try {
+      manager.createTab(typeof url === "string" && url ? url : undefined);
+      return { ok: true, state: manager.getState() };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle("browser:tab-activate", (event, id: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || typeof id !== "string") return { ok: false, error: "tab id is required" };
+    const manager = getBrowserManager(window);
+    const ok = manager.activateTab(id);
+    return ok ? { ok: true, state: manager.getState() } : { ok: false, error: "unknown tab" };
+  });
+
+  ipcMain.handle("browser:tab-close", (event, id: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || typeof id !== "string") return { ok: false, error: "tab id is required" };
+    const manager = getBrowserManager(window);
+    const ok = manager.closeTab(id);
+    return ok ? { ok: true, state: manager.getState() } : { ok: false, error: "unknown tab" };
+  });
+
   ipcMain.handle("capture-webview", async (_event, contentsId: unknown) => {
     if (typeof contentsId !== "number" || !Number.isFinite(contentsId)) return null;
     const guest = webContents.fromId(contentsId);

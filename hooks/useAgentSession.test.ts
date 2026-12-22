@@ -4,6 +4,17 @@ import { readFileSync } from "node:fs";
 
 const source = readFileSync(new URL("./useAgentSession.ts", import.meta.url), "utf8");
 
+test("排队的立即发送：乐观出队、失败回拉宿主队列并把错误抛回界面", () => {
+  const start = source.indexOf("const handleExpediteFollowUp");
+  const block = source.slice(start, start + 2600);
+  assert.match(block, /type: "expedite_follow_up"/);
+  assert.match(block, /expectedRevision: previous\.revision/);
+  assert.match(block, /followUpQueueBusy/);
+  assert.match(block, /await resyncFollowUpQueue\(sid, previous\)/);
+  assert.match(block, /acceptFollowUpQueue\(snapshot\)/);
+  assert.match(block, /throw error/);
+});
+
 // P2: the setMessages updater must stay pure. React StrictMode double-invokes
 // updaters during render, and a nested setCanExecutePlan inside the updater is
 // both a side effect in a pure function and a nested setState during render.
@@ -77,6 +88,14 @@ test("dispatched queued message gets a user bubble before its echo", () => {
   assert.match(block, /addPendingUserEcho\(pendingPromptsRef\.current/);
   assert.ok(source.includes('event.type === "follow_up_dispatched"'), "事件要接进 applyAgentEventNow");
   assert.ok(source.includes("handleFollowUpDispatched,"), "hook 依赖要补上");
+});
+
+test("派发时把被 abort 竞态标成 failed 的气泡恢复成 pending", () => {
+  const block = source.slice(
+    source.indexOf("const handleFollowUpDispatched"),
+    source.indexOf("const handlePendingSteerFailed")
+  );
+  assert.match(block, /existingState === "queued" \|\| existingState === "failed"/);
 });
 
 test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {

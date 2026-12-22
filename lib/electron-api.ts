@@ -5,6 +5,17 @@
  * caller has to tolerate the bridge being absent.
  */
 
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  ready: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  active: boolean;
+}
+
 export interface BrowserState {
   url: string;
   title: string;
@@ -12,6 +23,9 @@ export interface BrowserState {
   canGoBack: boolean;
   canGoForward: boolean;
   visible: boolean;
+  /** 多标签：老主进程不推这两个字段，缺省当没有标签。 */
+  tabs?: BrowserTabInfo[];
+  activeTabId?: string | null;
 }
 
 /**
@@ -91,6 +105,9 @@ export interface ElectronApi {
   browserNavigate?: (url: string) => Promise<{ ok: boolean; error?: string; state?: BrowserState }>;
   browserAction?: (action: "back" | "forward" | "reload" | "stop") => Promise<{ ok: boolean; error?: string; state?: BrowserState }>;
   browserGetState?: () => Promise<BrowserState | null>;
+  browserOpenTab?: (url?: string) => Promise<{ ok: boolean; error?: string; state?: BrowserState }>;
+  browserActivateTab?: (id: string) => Promise<{ ok: boolean; error?: string; state?: BrowserState }>;
+  browserCloseTab?: (id: string) => Promise<{ ok: boolean; error?: string; state?: BrowserState }>;
   onBrowserState?: (callback: (state: BrowserState) => void) => () => void;
   onBrowserAgentOpen?: (callback: () => void) => () => void;
   setTheme?: (theme: "light" | "dark" | "glacier") => void;

@@ -3,7 +3,6 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { errorMessage, getRequestId, jsonError, logApiError } from "../../../lib/api-error.ts";
-import { missingCostCurrencyModels } from "../../../lib/model-currency-server.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -36,10 +35,6 @@ export async function PUT(req: Request) {
   const requestId = getRequestId(req);
   try {
     const body = await req.json() as Record<string, unknown>;
-    const missing = missingCostCurrencyModels(body);
-    if (missing.length > 0) {
-      return jsonError(req, 400, `Model cost requires cost.currency (USD or CNY): ${missing.join(", ")}`);
-    }
     writeModelsJson(body);
     // Model registry refreshes on each /api/models request (no local cache to invalidate)
     return NextResponse.json({ success: true });

@@ -19,7 +19,7 @@ import type {
 } from "./domains/browser.ts";
 import type { DevEnvironmentReport } from "./domains/dev-environment.ts";
 import type { SessionBranches, SessionBranchSwitchResult } from "./domains/sessions.ts";
-import type { SubagentView } from "./domains/subagents.ts";
+import type { SubagentPoolBudget, SubagentView } from "./domains/subagents.ts";
 import type { FleetAgentProfile } from "./domains/fleet.ts";
 import type { ToolOutputPageDto } from "./domains/tool-outputs.ts";
 import type {
@@ -413,7 +413,7 @@ export interface AgentHostMethods {
   // ---- sub-agents ----
   "subagents.list": {
     params: Record<string, never>;
-    result: { agents: SubagentView[] };
+    result: { agents: SubagentView[]; pools?: Record<string, SubagentPoolBudget> };
   };
   "subagents.stop": {
     params: { id: string };

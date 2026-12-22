@@ -6,7 +6,7 @@
  */
 import type { ManagedProcessView } from "./domains/processes.ts";
 import type { TerminalBlock } from "./domains/terminal.ts";
-import type { SubagentSnapshot } from "./domains/subagents.ts";
+import type { SubagentPoolBudget, SubagentSnapshot } from "./domains/subagents.ts";
 import type { HerdrAgentView } from "./domains/herdr.ts";
 import type { SessionActivityView, SessionUsageView } from "./domains/session-activity.ts";
 import type { AgentEvent } from "./agent-events.generated.ts";
@@ -54,6 +54,8 @@ export interface HostEventPayloads {
    */
   "agents.changed": {
     sessions: string[];
+    /** 协作场账本快照（按 parentSessionId）：面板画场预算，随主 Agent 活动一起更新。 */
+    pools?: Record<string, SubagentPoolBudget>;
     /**
      * 主 Agent 的活动快照（可选）：老 Host 不推这个字段，面板按空处理。
      * 放在同一条主题里而不是新开一条流：活会话集合与它的活动天然同频，

@@ -35,9 +35,9 @@ export const MAX_DISCUSSION_TURNS = DEFAULT_SUBAGENT_MAX_TURNS;
 /**
  * 单个 Agent 单轮上下文上限（token）。超过就熔断。
  *
- * 10k → 24k：一个 600 行的 TS 文件约 8k tokens，10k 意味着「读一个文件就没」，
+ * 10k → 24k → 64k：一个 600 行的 TS 文件约 8k tokens，10k 意味着「读一个文件就没」，
  * 实测派活时子 Agent 常常在读第二个文件时整轮报废 —— 那是把推理质量按件贱卖。
- * 24k 约等于 3–4 个中等文件 + 一次测试输出，仍能挡住跑飞的那种。
+ * 64k 约等于 8 个中等文件 + 一次测试输出，仍能挡住跑飞的那种。
  */
 export const CONTEXT_BREAKER_TOKENS = 64_000;
 

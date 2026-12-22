@@ -42,3 +42,20 @@ export function parseContextChips(text: string): ContextChipItem[] {
 export function removeContextChip(text: string, chip: ContextChipItem): string {
   return text.slice(0, chip.index) + text.slice(chip.index + chip.raw.length);
 }
+
+/**
+ * 把"已经写完"的 @文件 / $技能 / 行首 /命令 从草稿里摘出来交给 chip。
+ * @文件 / $技能 到结尾就算写完；`/` 命令必须紧跟空白才算写完 ——
+ * 否则刚在 `/` 后输入筛选文字的第一个字符就会被吸成 chip，输入框变空、斜杠菜单关闭。
+ */
+export function absorbContextChips(next: string): { text: string; chips: ContextChipItem[] } {
+  const done = parseContextChips(next).filter((chip) => {
+    const after = next.slice(chip.index + chip.raw.length);
+    if (chip.kind === "command") return /^\s/u.test(after);
+    return after.length === 0 || /^\s/u.test(after);
+  });
+  if (done.length === 0) return { text: next, chips: [] };
+  let text = next;
+  for (const chip of [...done].reverse()) text = removeContextChip(text, chip);
+  return { text: text.replace(/[ \t]{2,}/gu, " "), chips: done };
+}

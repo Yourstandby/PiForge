@@ -9,10 +9,12 @@ import {
   CircleDot,
   Globe,
   Loader2,
+  Plus,
   RefreshCw,
   SquareArrowOutUpRight,
+  X,
 } from "lucide-react";
-import { getElectronApi, type BrowserState } from "@/lib/electron-api";
+import { getElectronApi, type BrowserState, type BrowserTabInfo } from "@/lib/electron-api";
 import { ErrorNotice } from "./ErrorNotice";
 
 /**
@@ -71,6 +73,8 @@ export function BrowserPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [navState, setNavState] = useState({ back: false, forward: false });
+  const [tabs, setTabs] = useState<BrowserTabInfo[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const [processes, setProcesses] = useState<ManagedProcessSummary[]>([]);
   const followedUrlRef = useRef("");
@@ -86,7 +90,9 @@ export function BrowserPanel({
     setPageTitle(state.title);
     setLoading(state.loading);
     setNavState({ back: state.canGoBack, forward: state.canGoForward });
-    if (state.url) setAddress(state.url);
+    setTabs(state.tabs ?? []);
+    setActiveTabId(state.activeTabId ?? null);
+    setAddress(state.url);
   }, []);
 
   useEffect(() => {
@@ -194,6 +200,27 @@ export function BrowserPanel({
     applyState(result.state ?? null);
   }, [api, applyState, t]);
 
+  const openTab = useCallback(async () => {
+    if (!api?.browserOpenTab) return;
+    setError(null);
+    const result = await api.browserOpenTab();
+    if (!result.ok) setError(result.error ?? t("browser.loadFailed"));
+    applyState(result.state ?? null);
+  }, [api, applyState, t]);
+
+  const activateTab = useCallback(async (id: string) => {
+    if (!api?.browserActivateTab) return;
+    setError(null);
+    const result = await api.browserActivateTab(id);
+    applyState(result.state ?? null);
+  }, [api, applyState]);
+
+  const closeTab = useCallback(async (id: string) => {
+    if (!api?.browserCloseTab) return;
+    const result = await api.browserCloseTab(id);
+    applyState(result.state ?? null);
+  }, [api, applyState]);
+
   useEffect(() => {
     let stopped = false;
     const load = async () => {
@@ -236,6 +263,26 @@ export function BrowserPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
+      {supported && (
+        <div className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto border-b border-gray-200/60 bg-[#EFEFF2] px-1.5">
+          {tabs.map((tab) => (
+            <div
+              key={tab.id}
+              className={`flex h-5 min-w-0 max-w-[160px] items-center gap-0.5 rounded px-1 text-[10.5px] ${tab.id === activeTabId ? "bg-white text-ink shadow-sm" : "text-ink-muted hover:bg-[#E4E4E8]"}`}
+            >
+              <button type="button" onClick={() => void activateTab(tab.id)} className="min-w-0 flex-1 truncate text-left" title={tab.url || tab.title}>
+                {tab.title || tab.url || "新标签"}
+              </button>
+              <button type="button" onClick={() => void closeTab(tab.id)} aria-label="关闭标签" className="shrink-0 rounded px-0.5 hover:bg-[#E4E4E8]">
+                <X size={9} strokeWidth={2.4} />
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => void openTab()} title="新建标签" aria-label="新建标签" className={`${iconButton} ml-auto`}>
+            <Plus size={12} strokeWidth={2.2} />
+          </button>
+        </div>
+      )}
       <form
         onSubmit={handleSubmit}
         className="flex h-9 shrink-0 items-center gap-1 border-b border-gray-200/60 bg-[#F5F5F7] px-1.5"

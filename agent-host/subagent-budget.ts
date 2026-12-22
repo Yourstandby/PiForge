@@ -118,9 +118,30 @@ export interface BudgetLedgerSnapshot {
  * 单独成函数是因为账本、派活降档、面板报数三处必须用同一个数 ——
  * 各算一遍就会出现「账本说还有余额，派活却被拒」。
  */
-export function poolCapFor(windowTokens?: number | null): number {
+export const COLLAB_BUDGET_ENV = "PIFORGE_COLLAB_BUDGET_TOKENS";
+
+/**
+ * 协作场（一个主会话 + 它派出的所有席位）的 token 上限。
+ * 显式配置（COLLAB_BUDGET_ENV）> 模型窗口 × SESSION_CAP_RATIO。
+ */
+export function poolCapFor(
+  windowTokens?: number | null,
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env[COLLAB_BUDGET_ENV]?.trim();
+  const explicit = raw ? Number(raw) : NaN;
+  if (Number.isInteger(explicit) && explicit >= MIN_USABLE_TOKENS) return explicit;
   const window = windowTokens && windowTokens > 0 ? windowTokens : DEFAULT_MODEL_WINDOW;
   return Math.round(window * SESSION_CAP_RATIO);
+}
+
+/** 场预算软提醒线：占用到这条线就在回包里提示收尾，不阻断已在跑的活。 */
+export const POOL_WARN_RATIO = 0.8;
+
+/** 场预算占用比例（0–1）：已花 + 已预留都算占用，与账本 remaining 同一口径。 */
+export function poolUsedRatio(snapshot: { cap: number; spent: number; reserved?: number }): number {
+  if (!(snapshot.cap > 0)) return 0;
+  return Math.min(1, (snapshot.spent + (snapshot.reserved ?? 0)) / snapshot.cap);
 }
 
 /**
@@ -232,7 +253,8 @@ export function resolveSubagentBudget(input: ResolveBudgetInput = {}): ResolvedB
       tokens: 0,
       maxTurns: TIER_MAX_TURNS[tier],
       tier,
-      reason: "会话预算已用尽（已花 " + spent + " + 预留 " + reserved + " / 上限 " + cap + "），不再派活",
+      reason: "会话预算已用尽（已花 " + spent + " + 预留 " + reserved + " / 上限 " + cap +
+        "，" + Math.round(((spent + reserved) / Math.max(1, cap)) * 100) + "%），不再派活",
       exhausted: true,
     };
   }

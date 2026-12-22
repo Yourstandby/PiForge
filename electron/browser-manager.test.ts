@@ -27,6 +27,10 @@ class FakeContents implements BrowserPageContents {
   stop(): void { this.actions.push("stop"); }
   async executeJavaScript(): Promise<unknown> { return { text: "hello 世界", url: this.url, title: "标题" }; }
   async capturePage(): Promise<{ toPNG(): Uint8Array }> { return { toPNG: () => new Uint8Array([1, 2, 3]) }; }
+  windowOpenHandler?: (details: { url: string }) => { action: string };
+  setWindowOpenHandler(handler: (details: { url: string }) => { action: string }): void {
+    this.windowOpenHandler = handler;
+  }
   on(event: string, listener: (...args: unknown[]) => void): void {
     const list = this.listeners.get(event) ?? [];
     list.push(listener);
@@ -145,4 +149,64 @@ test("Main browser manager can stop loading", async () => {
   await manager.navigate("http://localhost:3000");
   manager.stop();
   assert.deepEqual(contents.actions, ["stop"]);
+});
+
+function setupMulti() {
+  const contentsList: FakeContents[] = [];
+  const metas: Array<{ visibility: boolean[]; bounds: unknown[]; closed: boolean }> = [];
+  const manager = new BrowserManager({
+    createSurface: () => {
+      const contents = new FakeContents();
+      contentsList.push(contents);
+      const meta = { visibility: [] as boolean[], bounds: [] as unknown[], closed: false };
+      metas.push(meta);
+      return {
+        webContents: contents,
+        setBounds(value) { meta.bounds.push(value); },
+        setVisible(value) { meta.visibility.push(value); },
+        close() { meta.closed = true; },
+      } as BrowserSurface;
+    },
+  });
+  return { manager, contentsList, metas };
+}
+
+test("多标签：新建/切换/关闭，只显示 active 那一张", async () => {
+  const { manager, metas } = setupMulti();
+  manager.setBounds({ x: 0, y: 0, width: 800, height: 600 }, true);
+  await manager.navigate("https://a.example");
+  const firstId = manager.getState().activeTabId;
+  assert.ok(firstId);
+  const secondId = manager.createTab();
+  assert.ok(secondId && secondId !== firstId);
+  await manager.navigate("https://b.example");
+  const state = manager.getState();
+  assert.equal(state.tabs.length, 2);
+  assert.equal(state.activeTabId, secondId);
+  assert.equal(state.url, "https://b.example");
+  assert.equal(state.tabs.find((tab) => tab.id === firstId)?.url, "https://a.example", "切换后旧标签页面状态保留");
+  assert.equal(metas[0]!.visibility.at(-1), false, "非 active 隐藏");
+  assert.equal(metas[1]!.visibility.at(-1), true, "active 显示");
+
+  assert.equal(manager.activateTab(firstId!), true);
+  assert.equal(manager.getState().url, "https://a.example");
+  assert.equal(metas[0]!.visibility.at(-1), true);
+  assert.equal(metas[1]!.visibility.at(-1), false);
+
+  assert.equal(manager.closeTab(secondId!), true);
+  assert.equal(manager.getState().tabs.length, 1);
+  assert.equal(manager.getState().activeTabId, firstId);
+  assert.equal(metas[1]!.closed, true, "关闭标签要释放 surface");
+});
+
+test("多标签：window.open 开新标签而不是顶掉当前页", async () => {
+  const { manager, contentsList } = setupMulti();
+  await manager.navigate("https://a.example");
+  const handler = contentsList[0]!.windowOpenHandler;
+  assert.ok(handler, "BrowserManager 要给页面装 windowOpenHandler");
+  const result = handler!({ url: "https://b.example" });
+  assert.equal(result.action, "deny");
+  const state = manager.getState();
+  assert.equal(state.tabs.length, 2);
+  assert.equal(state.url, "https://b.example", "新标签被激活并载入目标地址");
 });

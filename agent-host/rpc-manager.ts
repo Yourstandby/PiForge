@@ -296,6 +296,8 @@ export class AgentSessionWrapper {
     this.lateEventWindowUntil = Date.now() + AgentSessionWrapper.lateEventWindowMs;
   }
   private suppressQueuedDispatchOnSettled = false;
+  /** abort 在途：流还没真正停下，此时 steer 会进一个马上被 pi 丢掉的队列。 */
+  private abortInFlight = false;
   private resourcesChanged = false;
   private reloadingResources = false;
   /** 在途的资源重载；并发调用复用同一个 promise，不再互相拒收。 */
@@ -385,10 +387,12 @@ export class AgentSessionWrapper {
   }
 
   /** 已经确定没进会话的发送：一次性全告知（abort / 僵尸流强杀时用）。 */
-  private declareUndeliveredEchoes(reason: string): void {
+  private declareUndeliveredEchoes(reason: string, before = Number.POSITIVE_INFINITY): void {
     if (!this.pendingUserEchoes.length) return;
-    const lost = this.pendingUserEchoes;
-    this.pendingUserEchoes = [];
+    const lost = this.pendingUserEchoes.filter((entry) => entry.sentAt < before);
+    if (!lost.length) return;
+    const lostIds = new Set(lost.map((entry) => entry.id));
+    this.pendingUserEchoes = this.pendingUserEchoes.filter((entry) => !lostIds.has(entry.id));
     for (const entry of lost) this.reportUndelivered(entry.id, reason);
   }
 
@@ -989,13 +993,15 @@ export class AgentSessionWrapper {
     if (silentMs < AgentSessionWrapper.stuckSilenceMs) return false;
 
     console.warn("[agent-host] stuck stream detected; aborting", this.sessionId, `silent ${Math.round(silentMs / 1000)}s`);
+    const abortStartedAt = Date.now();
     try {
       await this.inner.abort();
     } catch (error) {
       console.error("[agent-host] abort on stuck stream failed:", error);
     }
     // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
-    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。");
+    // 只判死 aborted 之前登记的发送：abort 期间用户新发的那条不能被一起误杀。
+    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。", abortStartedAt);
     endWatchSession(this.sessionId);
     this.openLateEventWindow();
     if (await this.waitForStreamingStop(AgentSessionWrapper.stuckAbortWaitMs)) {
@@ -1471,16 +1477,21 @@ export class AgentSessionWrapper {
 
       case "abort":
         this.suppressQueuedDispatchOnSettled = true;
+        this.abortInFlight = true;
         try {
+          // 只判死点「停止」之前登记的发送；abort 在途时用户新发的那条不能被一起误杀。
+          const abortStartedAt = Date.now();
           await this.inner.abort();
           // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
-          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。");
+          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。", abortStartedAt);
           endWatchSession(this.sessionId);
           this.openLateEventWindow();
           return null;
         } catch (error) {
           this.suppressQueuedDispatchOnSettled = false;
           throw error;
+        } finally {
+          this.abortInFlight = false;
         }
 
       case "get_state": {
@@ -1702,6 +1713,10 @@ export class AgentSessionWrapper {
        * 两条都不成必须按原位置放回队列，绝不能把用户写的消息弄丢。
        */
       case "expedite_follow_up": {
+        if (this.abortInFlight) {
+          // abort 还没收尾：steer 会进一个马上被 pi 丢掉的车队，原样留在队列里等重试。
+          return this.emitFollowUpQueue(this.followUpQueue.snapshot());
+        }
         const { item, index, snapshot } = this.followUpQueue.take(
           command.id as string,
           command.expectedRevision as number,
@@ -1721,6 +1736,8 @@ export class AgentSessionWrapper {
             }
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
             this.queuedDispatchRetries = 0;
+            // 用户已明确「立即发送」：abort 留下的抑制标记要清，剩余排队消息照常派发。
+            this.suppressQueuedDispatchOnSettled = false;
             this.emitFollowUpDispatched(item);
             return this.withSession(this.followUpQueue.snapshot());
           } catch (error) {
@@ -1749,6 +1766,7 @@ export class AgentSessionWrapper {
         if (this.pendingAgentEnd) {
           const front = this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
           this.queuedDispatchRetries = 0;
+          this.suppressQueuedDispatchOnSettled = false;
           return front;
         }
         // 真空闲才开新一轮，而且要和 `case "prompt"` 撞同一道闸门：判空闲的

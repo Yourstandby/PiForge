@@ -55,6 +55,7 @@ export async function GET(req: Request) {
             sessions: payload.sessions,
             ...(payload.activity ? { activity: payload.activity } : {}),
             ...(payload.usage ? { usage: payload.usage } : {}),
+            ...(payload.pools ? { pools: payload.pools } : {}),
           });
         });
       } catch (error) {

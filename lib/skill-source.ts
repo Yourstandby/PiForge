@@ -15,6 +15,8 @@ export function describeSkillSource(
     return { scope, origin: "package" };
   }
   if (/[\\/]\.agents([\\/]|$)/.test(dir)) return { scope, origin: "agents" };
-  if (/[\\/]\.pi([\\/]|$)/.test(dir)) return { scope, origin: "pi" };
+  // 只有项目级 .pi/skills 才套三硬准入；全局 ~/.pi/agent/skills 也带 .pi，
+  // 但它是用户级技能目录，不能判成 pi。
+  if (scope === "project" && /[\\/]\.pi([\\/]|$)/.test(dir)) return { scope, origin: "pi" };
   return { scope, origin: "other" };
 }

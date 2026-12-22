@@ -26,18 +26,20 @@ import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
   SubagentLifecycleEvent,
+  SubagentPoolBudget,
   SubagentThoughtView,
   SubagentToolCallView,
   SubagentView,
 } from "../contract/domains/subagents.ts";
 import { getSharedAuxRuntime } from "./aux-models.ts";
 import { getCollabBoard } from "./collab-board.ts";
+import { peopleRequestOf } from "../lib/collab/people-request.ts";
 import { summarize } from "../lib/collab/summary.ts";
 import { assistantTextLength } from "./progress-tracker.ts";
 import { checkSubagentVerification } from "./subagent-verification.ts";
 import { evidenceGapNotice } from "./subagent-report.ts";
 import { maybeAutoResume } from "./auto-resume.ts";
-import type { BoardEntry } from "../contract/domains/board.ts";
+import { BOARD_MAX_ENTRIES, type BoardEntry } from "../contract/domains/board.ts";
 import {
   buildSubagentFailureReport,
   checkContextBreaker,
@@ -51,6 +53,8 @@ import {
 import {
   createBudgetLedger,
   poolCapFor,
+  poolUsedRatio,
+  POOL_WARN_RATIO,
   resolveSubagentBudget,
   resolveSpawnMaxTurns,
   type BudgetLedger,
@@ -224,6 +228,13 @@ function ledgerFor(parentSessionId: string, windowTokens?: number | null): Budge
   return ledger;
 }
 
+/** 各父会话的协作场账本快照（key = parentSessionId）：面板画「场预算 已用/上限」用。 */
+export function listSubagentPools(): Record<string, SubagentPoolBudget> {
+  const out: Record<string, SubagentPoolBudget> = {};
+  for (const [sessionId, ledger] of ledgers) out[sessionId] = ledger.snapshot();
+  return out;
+}
+
 /** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */
 function spentTokensForSession(parentSessionId: string): number {
   let total = 0;
@@ -268,8 +279,14 @@ function budgetLineOf(record: SubagentRecord): string {
   const used = record.contextTokens === null ? "n/a" : compactTokens(record.contextTokens);
   const tier = record.budgetTier ? ` · tier ${record.budgetTier}` : "";
   const pool = record.ledger.snapshot();
+  const ratio = poolUsedRatio(pool);
+  const pct = Math.round(ratio * 100);
+  const warn = ratio >= POOL_WARN_RATIO
+    ? `（场预算已用 ${pct}%，请尽快收尾，不要再派新活）`
+    : "";
+  const usedPct = ratio > 0 ? ` · pool used ${pct}%` : "";
   /* 池余额也要报：主 Agent 靠它判断「还能不能再派一个」，而不是撞到拒绝才知道。 */
-  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left`;
+  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left${usedPct}${warn}`;
 }
 
 /** 把这一位没用掉的预留退回池子。幂等：退完把 reserved 归零。 */
@@ -639,6 +656,8 @@ export interface SpawnSubagentInput {
   timeoutMs?: number;
   /** 上下文预算覆盖（最高优先级；不给就按 plan 自动估，见 subagent-budget.ts）。 */
   contextBudgetTokens?: number;
+  /** 回应黑板 `request:people` 申请：填该条目的 seq，Host 用申请里的 `budget:` 当本次下游预算（显式 contextBudgetTokens 仍优先）。 */
+  requestSeq?: number;
   /** 计划形状：显式预算缺失时用它估档（steps 越多、文件越多，给的窗口越大）。 */
   plan?: TaskPlanShape;
   /** 当前模型窗口（派活方知道就传，不知道按 200k 兜底）。 */
@@ -749,12 +768,31 @@ function childResourceLoader(
   return task;
 }
 
+/**
+ * 黑板 `request:people` 申请里声明的下游上下文预算（refs 的 `budget:`）。
+ * 没给 requestSeq 或申请里没写 budget 时返回 null；指向不存在的条目就报错，不静默忽略。
+ */
+function requestBudgetOfBoard(input: SpawnSubagentInput): number | null {
+  if (input.requestSeq === undefined) return null;
+  const seq = input.requestSeq;
+  if (!Number.isInteger(seq) || seq <= 0) throw new SubagentError("requestSeq 非法：" + String(seq));
+  const board = getCollabBoard(getAgentDir(), input.parentSessionId);
+  const page = board.read({ since: 0, limit: BOARD_MAX_ENTRIES });
+  const entry = page.entries.find((item) => item.seq === seq);
+  if (!entry) throw new SubagentError("黑板里找不到 seq=" + seq + " 的条目，requestSeq 必须指向本会话的 request:people 申请");
+  const request = peopleRequestOf(entry);
+  if (!request) throw new SubagentError("seq=" + seq + " 不是 request:people 申请条目");
+  return request.budget;
+}
+
 export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSubagentResult> {
   const name = input.name?.trim();
   const task = input.task?.trim();
   if (!name) throw new SubagentError("name is required");
   if (!task) throw new SubagentError("taskPrompt is required");
   if (input.signal?.aborted) throw new SubagentError("The parent turn was aborted");
+  /** 下游预算：显式 contextBudgetTokens 优先，黑板申请的 budget: 兜底（同样进 20% 配额闸）。 */
+  const requestedBudget = input.contextBudgetTokens ?? requestBudgetOfBoard(input) ?? undefined;
   /**
    * 工具授权：缺权限的请求**在这里**就抛出去（spawn_agent 会把它变成工具错误），
    * 子 Agent 不会带着残缺工具跑到熔断再报「我没法执行」。
@@ -797,7 +835,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   const capacity = checkDelegationCapacity({
     depth: depthOf(input.parentSessionId),
     siblings: childrenOf(input.parentSessionId),
-    ...(input.contextBudgetTokens ? { requestedBudget: input.contextBudgetTokens } : {}),
+    ...(requestedBudget ? { requestedBudget } : {}),
   });
   if (!capacity.ok) {
     /**
@@ -854,7 +892,7 @@ export async function spawnSubagent(input: SpawnSubagentInput): Promise<SpawnSub
   const ledger = ledgerFor(input.parentSessionId, input.windowTokens ?? null);
   const poolBefore = ledger.snapshot();
   const spawnBudget = resolveSubagentBudget({
-    explicitTokens: input.contextBudgetTokens ?? null,
+    explicitTokens: requestedBudget ?? null,
     plan: input.plan ?? null,
     windowTokens: input.windowTokens ?? null,
     sessionSpentTokens: poolBefore.spent,

@@ -175,6 +175,9 @@ const NodeCard = memo(function NodeCard({
         : String(agent.budget.contextTokens)) +
       (agent.budget.maxTurns === null ? "" : " · " + (agent.budget.turns ?? 0) + "/" + agent.budget.maxTurns)
     : "";
+  /** 上下文用到 80% 时给徽标上警示色（只用属性，不改「用 token 不用百分比」的约定）。 */
+  const budgetWarn = agent.budget !== undefined && agent.budget.contextTokens > 0 &&
+    agent.budget.usedTokens !== undefined && agent.budget.usedTokens / agent.budget.contextTokens >= 0.8;
   const capStates = caps.map((cap) => capStateOf(agent, cap, gate));
   const skillsOn = caps.filter((cap, index) => cap.kind === "skill" && capStates[index] === "on").length;
   const mcpOn = caps.filter((cap, index) => cap.kind === "mcp" && capStates[index] === "on").length;
@@ -351,7 +354,7 @@ const NodeCard = memo(function NodeCard({
             </span>
           )}
           {budgetText && (
-            <span className="node-caps" data-budget="true" title={t("collab.budget.title")}>
+            <span className="node-caps" data-budget="true" data-warn={budgetWarn ? "true" : "false"} title={t("collab.budget.title")}>
               {budgetText}
             </span>
           )}
@@ -1146,6 +1149,16 @@ export function CollabBoard({
             {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
             {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
+          {view.pool && (() => {
+            const cap = view.pool.cap;
+            const ratio = cap > 0 ? 1 - view.pool.remaining / cap : 0;
+            return (
+              <p className="board-meta" data-pool-warn={ratio >= 0.8 ? "true" : "false"}>
+                场预算 {fmtPoolTokens(view.pool.spent)} / {fmtPoolTokens(cap)}（已用 {Math.round(ratio * 100)}%）
+                {ratio >= 0.8 ? " · 该收尾了" : ""}
+              </p>
+            );
+          })()}
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
             {boardSignals.length === 0
@@ -1371,4 +1384,9 @@ export function CollabBoard({
       {drawer}
     </section>
   );
+}
+
+/** 场预算数字的紧凑写法（与席位 budgetText 同一口径：>=1k 保留一位小数）。 */
+function fmtPoolTokens(n: number): string {
+  return n >= 1_000 ? Math.round(n / 100) / 10 + "k" : String(n);
 }

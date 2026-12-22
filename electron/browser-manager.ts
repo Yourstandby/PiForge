@@ -76,6 +76,17 @@ export interface BrowserSurface {
   close?(): void;
 }
 
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  ready: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  active: boolean;
+}
+
 export interface BrowserState {
   url: string;
   title: string;
@@ -85,6 +96,8 @@ export interface BrowserState {
   visible: boolean;
   ready: boolean;
   boundsGeneration: number;
+  tabs: BrowserTabInfo[];
+  activeTabId: string | null;
 }
 
 export interface BrowserManagerOptions {
@@ -117,12 +130,23 @@ function normalizeBounds(bounds: BrowserBounds): BrowserBounds {
   };
 }
 
+interface BrowserTab {
+  id: string;
+  surface: BrowserSurface;
+  loading: boolean;
+  ready: boolean;
+}
+
 export class BrowserManager {
   private surface: BrowserSurface | null = null;
   private visible = false;
   private loading = false;
   private ready = false;
   private boundsGeneration = 0;
+  /** 多标签：只显示 active 那一张，其余隐藏但保留页面状态。 */
+  private tabs: BrowserTab[] = [];
+  private activeTabId: string | null = null;
+  private tabSeq = 0;
   private bounds: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
   /**
    * 渲染端还没报过尺寸时的兼底视口。
@@ -140,25 +164,31 @@ export class BrowserManager {
     this.isAllowedUrl = options.isAllowedUrl ?? isAllowedBrowserUrl;
   }
 
-  /** Lazily create the Main-owned view on first use. */
-  private ensureSurface(): BrowserSurface {
-    if (this.surface) return this.surface;
+  /** 建一张新标签（独立 surface）：默认隐藏，由 activateTab 负责显示。 */
+  private bindTab(url?: string): BrowserTab {
     const surface = this.options.createSurface();
-    this.surface = surface;
+    const tab: BrowserTab = { id: "tab-" + String(++this.tabSeq), surface, loading: false, ready: false };
     const contents = surface.webContents;
-
     const emit = () => this.emitState();
+    const setLoading = (value: boolean) => {
+      tab.loading = value;
+      if (this.activeTabId === tab.id) this.loading = value;
+    };
+    const setReady = (value: boolean) => {
+      tab.ready = value;
+      if (this.activeTabId === tab.id) this.ready = value;
+    };
     contents.on("did-start-loading", () => {
-      this.loading = true;
-      this.ready = false;
+      setLoading(true);
+      setReady(false);
       this.emitState();
     });
     contents.on("did-finish-load", () => {
-      this.ready = true;
+      setReady(true);
       this.emitState();
     });
     contents.on("did-stop-loading", () => {
-      this.loading = false;
+      setLoading(false);
       this.emitState();
     });
     for (const event of [
@@ -172,13 +202,20 @@ export class BrowserManager {
       contents.on(event, emit);
     }
     contents.on("did-navigate", (...args) => {
-      const url = typeof args[1] === "string" ? args[1] : contents.getURL();
-      if (url && !this.isAllowedUrl(url)) {
+      const urlNow = typeof args[1] === "string" ? args[1] : contents.getURL();
+      if (urlNow && !this.isAllowedUrl(urlNow)) {
         void contents.loadURL("about:blank").catch(() => undefined);
       }
     });
-    contents.setWindowOpenHandler?.(({ url }) => {
-      if (this.isAllowedUrl(url)) void contents.loadURL(url).catch(() => undefined);
+    /* target=_blank / window.open：不再顶掉当前页，开成新标签。 */
+    contents.setWindowOpenHandler?.(({ url: target }) => {
+      if (this.isAllowedUrl(target)) {
+        try {
+          this.createTab(target);
+        } catch {
+          // ignore: 非法地址已被 isAllowedUrl 挡掉
+        }
+      }
       return { action: "deny" };
     });
     contents.setBackgroundThrottling?.(false);
@@ -189,9 +226,77 @@ export class BrowserManager {
       this.boundsGeneration = Math.max(1, this.boundsGeneration);
     }
     surface.setBounds(usable);
-    surface.setVisible(this.visible);
+    surface.setVisible(false);
+    this.tabs.push(tab);
+    if (url && this.isAllowedUrl(url)) void contents.loadURL(url).catch(() => undefined);
+    return tab;
+  }
+
+  private activeTab(): BrowserTab | null {
+    return this.tabs.find((tab) => tab.id === this.activeTabId) ?? null;
+  }
+
+  /** 新建标签并激活它；返回标签 id。 */
+  createTab(url?: string): string {
+    if (url !== undefined && !this.isAllowedUrl(url)) throw new Error("Only http(s) pages can be previewed");
+    const tab = this.bindTab(url);
+    this.activateTab(tab.id);
+    return tab.id;
+  }
+
+  /** 切换活动标签：只显示这一张，其余隐藏。 */
+  activateTab(id: string): boolean {
+    const next = this.tabs.find((tab) => tab.id === id);
+    if (!next) return false;
+    for (const other of this.tabs) other.surface.setVisible(false);
+    this.activeTabId = id;
+    this.surface = next.surface;
+    this.loading = next.loading;
+    this.ready = next.ready;
+    next.surface.setBounds(this.effectiveBounds());
+    next.surface.setVisible(this.visible);
     this.emitState();
-    return surface;
+    return true;
+  }
+
+  /** 关闭标签；关的是 active 就激活相邻那张，没有剩余就回到空态。 */
+  closeTab(id: string): boolean {
+    const index = this.tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return false;
+    const gone = this.tabs.splice(index, 1)[0];
+    gone?.surface.close?.();
+    if (this.activeTabId === id) {
+      this.activeTabId = null;
+      this.surface = null;
+      this.loading = false;
+      this.ready = false;
+      const next = this.tabs[Math.min(index, this.tabs.length - 1)];
+      if (next) this.activateTab(next.id);
+      else this.emitState();
+    } else {
+      this.emitState();
+    }
+    return true;
+  }
+
+  /** Lazily create the active Main-owned view on first use. */
+  private ensureSurface(): BrowserSurface {
+    const current = this.activeTab();
+    if (current) {
+      this.surface = current.surface;
+      this.loading = current.loading;
+      this.ready = current.ready;
+      return current.surface;
+    }
+    const tab = this.bindTab();
+    this.activeTabId = tab.id;
+    this.surface = tab.surface;
+    this.loading = false;
+    this.ready = false;
+    tab.surface.setBounds(this.effectiveBounds());
+    tab.surface.setVisible(this.visible);
+    this.emitState();
+    return tab.surface;
   }
 
   onStateChange(listener: (state: BrowserState) => void): () => void {
@@ -210,6 +315,20 @@ export class BrowserManager {
       visible: this.visible,
       ready: this.ready,
       boundsGeneration: this.boundsGeneration,
+      tabs: this.tabs.map((tab) => {
+        const wc = tab.surface.webContents;
+        return {
+          id: tab.id,
+          url: wc.getURL(),
+          title: wc.getTitle(),
+          loading: tab.loading,
+          ready: tab.ready,
+          canGoBack: wc.canGoBack(),
+          canGoForward: wc.canGoForward(),
+          active: tab.id === this.activeTabId,
+        };
+      }),
+      activeTabId: this.activeTabId,
     };
   }
 
@@ -224,7 +343,7 @@ export class BrowserManager {
     this.visible = visible;
     if (changed) this.boundsGeneration += 1;
     if (this.visible && valid) this.ensureSurface().setBounds(this.bounds);
-    this.surface?.setVisible(this.visible);
+    this.activeTab()?.surface.setVisible(this.visible);
     this.emitState();
   }
 
@@ -273,12 +392,12 @@ export class BrowserManager {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    this.surface?.setVisible(visible);
+    this.activeTab()?.surface.setVisible(visible);
     this.emitState();
   }
 
   stop(): void {
-    this.surface?.webContents.stop();
+    this.activeTab()?.surface.webContents.stop();
     this.emitState();
   }
 
@@ -286,8 +405,10 @@ export class BrowserManager {
     if (!this.isAllowedUrl(url)) throw new Error("Only http(s) pages can be previewed");
     // Visibility is owned by the renderer placeholder: an agent-driven open
     // must not paint the view over whatever tab the user is currently on.
-    this.ready = false;
     const surface = this.ensureSurface();
+    const tab = this.activeTab();
+    if (tab) tab.ready = false;
+    this.ready = false;
     await surface.webContents.loadURL(url);
     this.emitState();
   }
@@ -416,7 +537,9 @@ export class BrowserManager {
   }
 
   destroy(): void {
-    this.surface?.close?.();
+    for (const tab of this.tabs) tab.surface.close?.();
+    this.tabs = [];
+    this.activeTabId = null;
     this.surface = null;
     this.listeners.clear();
   }

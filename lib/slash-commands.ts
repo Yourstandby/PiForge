@@ -24,6 +24,13 @@ export interface SlashSkill {
 
 export type SlashCommandKind = "command" | "skill" | "insert";
 
+/** 两个斜杠浮层共用的分类标题/角标 i18n key（见 lib/i18n/dictionaries.ts）。 */
+export const SLASH_KIND_KEY = {
+  command: "collab.slash.kindCommand",
+  skill: "collab.slash.kindSkill",
+  insert: "collab.slash.kindInsert",
+} as const satisfies Record<SlashCommandKind, string>;
+
 export interface SlashCommandItem {
   id: string;
   label: string;

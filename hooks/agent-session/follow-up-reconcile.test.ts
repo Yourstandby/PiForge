@@ -22,6 +22,16 @@ test("队列快照把 pending 气泡转 queued，不依赖待回显凭据先登�
   assert.equal((result.messages[0] as UserMessage).deliveryState, "queued");
 });
 
+test("宿主队列确实有这条时，被 abort 竞态误标的 failed 气泡自愈成 queued", () => {
+  const result = reconcileFollowUpQueue(
+    [user("m1", "hi", "failed")] as AgentMessage[],
+    snap([{ id: "q1", message: "hi", clientMessageId: "m1" }]),
+  );
+  assert.equal(result.changed, true);
+  assert.equal((result.messages[0] as UserMessage).deliveryState, "queued");
+  assert.equal(result.messages.length, 1);
+});
+
 test("重复的 queued 气泡只留第一条", () => {
   const result = reconcileFollowUpQueue(
     [user("m1", "hi", "queued"), user("m1", "hi", "queued")] as AgentMessage[],

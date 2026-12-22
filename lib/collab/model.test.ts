@@ -667,3 +667,11 @@ test("board 记录与终稿只留一条：两条都完整时留能点进去的�
   assert.equal(talks.length, 0, "黑板已有同文记录，终稿不该再占一条");
   assert.ok(view.stream.some((item) => item.kind === "board" && item.text === body), "保留的是 board 记录");
 });
+
+test("buildView 带上本协作场的账本快照，没账本就不带这个字段", () => {
+  const pool = { cap: 400_000, spent: 100_000, reserved: 20_000, remaining: 280_000 };
+  const withPool = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [], pool });
+  assert.deepEqual(withPool.pool, pool);
+  const without = buildView({ now: FIXED_NOW, sessionId: "s1", subagents: [], fleet: [], board: [] });
+  assert.equal(without.pool, undefined);
+});
