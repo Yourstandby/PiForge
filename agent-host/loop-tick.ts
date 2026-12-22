@@ -29,7 +29,7 @@ import {
 export const DEFAULT_MAX_PARALLEL = 3;
 
 export type TickDecision =
-  | { kind: "budget-exhausted"; tokensUsed: number; tokenCap: number; usdUsed: number; usdCap: number }
+  | { kind: "budget-exhausted"; tokensUsed: number; tokenCap: number; usdUsed: number; usdCap: number; reason?: "token" | "usd" | "time" }
   | { kind: "complete"; verified: number; total: number; blocked: string[] }
   | { kind: "dispatch"; nodes: string[] }
   | { kind: "split"; taskId: string; reason: string }
@@ -45,6 +45,12 @@ export interface TickInput {
   splitEnabled?: boolean;
   /** 挂着人审门的任务 id。有它就停下等人，不派活、也不算死锁。 */
   pendingApprovals?: readonly string[];
+  /** 事前熔断余量（feature2）：已用 + 余量 >= 上限 就不再派新活。0 = 到上限才停。 */
+  reserveTokens?: number;
+  reserveUsd?: number;
+  /** 本轮已跑时长；timeBudgetMs 未给 = 不按时长熔断。 */
+  elapsedMs?: number;
+  timeBudgetMs?: number;
 }
 
 /**
@@ -79,13 +85,19 @@ export function decideTick(input: TickInput): TickDecision {
   }
 
   const usage = totalUsage(plan);
-  if (usage.tokens >= plan.tokenCap || (plan.usdCap > 0 && usage.usd >= plan.usdCap)) {
+  const reserveTokens = Math.max(0, input.reserveTokens ?? 0);
+  const reserveUsd = Math.max(0, input.reserveUsd ?? 0);
+  const tokenHit = usage.tokens >= Math.max(0, plan.tokenCap - reserveTokens);
+  const usdHit = plan.usdCap > 0 && usage.usd >= Math.max(0, plan.usdCap - reserveUsd);
+  const timeHit = input.timeBudgetMs !== undefined && (input.elapsedMs ?? 0) >= input.timeBudgetMs;
+  if (tokenHit || usdHit || timeHit) {
     return {
       kind: "budget-exhausted",
       tokensUsed: usage.tokens,
       tokenCap: plan.tokenCap,
       usdUsed: usage.usd,
       usdCap: plan.usdCap,
+      reason: timeHit ? "time" : tokenHit ? "token" : "usd",
     };
   }
 

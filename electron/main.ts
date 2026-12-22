@@ -523,7 +523,7 @@ async function startAgentHost(): Promise<void> {
   /**
    * 传输层双实现（默认 utility，行为与切默认前完全一致）：
    *   - utility：`utilityProcess.fork` + `--js-flags=--max-old-space-size=N`（新生代设不了）；
-   *   - node：`ELECTRON_RUN_AS_NODE=1` 普通子进程 + `NODE_OPTIONS`（两个 flag 都生效，
+   *   - node：`ELECTRON_RUN_AS_NODE=1` 普通子进程 + argv 堆参数（不写 `NODE_OPTIONS`，
    *     实测 heap limit 280MB / 空闲 RSS 115–116MB，见 docs/optimizations/l1-run-as-node-probe.md）。
    */
   const hostCwd = app.isPackaged ? path.join(process.resourcesPath, "standalone") : app.getAppPath();
@@ -1580,30 +1580,39 @@ function installWebviewSecurity(window: BrowserWindow) {
 function getBrowserManager(window: BrowserWindow): BrowserManager {
   const existing = browserManagers.get(window.id);
   if (existing) return existing;
-  const view = new WebContentsView({
-    webPreferences: {
-      partition: BROWSER_PARTITION,
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-    },
-  });
-  view.setBackgroundColor("#ffffff");
-  window.contentView.addChildView(view);
   const manager = new BrowserManager({
-    createSurface: () => ({
-      webContents: view.webContents as unknown as import("./browser-manager").BrowserPageContents,
-      setBounds: (bounds) => view.setBounds(bounds),
-      setVisible: (visible) => view.setVisible(visible),
-      close: () => {
-        try {
-          window.contentView.removeChildView(view);
-        } catch {
-          // Window may already be gone.
-        }
-        view.webContents.close();
-      },
-    }),
+    createSurface: () => {
+      // 每个标签独立 WebContentsView，避免新标签覆盖同一页面、关闭后 view 被销毁导致 Object has been destroyed。
+      const view = new WebContentsView({
+        webPreferences: {
+          partition: BROWSER_PARTITION,
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+        },
+      });
+      view.setBackgroundColor("#ffffff");
+      view.setVisible(false);
+      window.contentView.addChildView(view);
+      const destroyed = () => view.webContents.isDestroyed();
+      return {
+        webContents: view.webContents as unknown as import("./browser-manager").BrowserPageContents,
+        setBounds: (bounds) => {
+          if (!destroyed()) view.setBounds(bounds);
+        },
+        setVisible: (visible) => {
+          if (!destroyed()) view.setVisible(visible);
+        },
+        close: () => {
+          try {
+            window.contentView.removeChildView(view);
+          } catch {
+            // Window may already be gone.
+          }
+          if (!destroyed()) view.webContents.close();
+        },
+      };
+    },
   });
   manager.onStateChange((state) => {
     if (!window.isDestroyed()) window.webContents.send("browser:state", state);

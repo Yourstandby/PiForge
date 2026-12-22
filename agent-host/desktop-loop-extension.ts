@@ -14,7 +14,7 @@
 import { Type } from "typebox";
 import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
-import { loadProjectPlan } from "./project-plan.ts";
+import { loadProjectPlan, totalRetries } from "./project-plan.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { runHooks, hookPointForEvent } from "./loop-hooks.ts";
 import { ensureOpenIteration, finishIteration, startIteration } from "./loop-iteration.ts";
@@ -102,7 +102,53 @@ const LoopParams = Type.Object({
   splitEnabled: Type.Optional(
     Type.Boolean({ description: "blocked 任务是否允许自动拆一次（默认 true）" }),
   ),
+  reserveTokens: Type.Optional(Type.Number({ description: "事前熔断余量：已用+余量 >= tokenCap 就停派（默认 0）" })),
+  reserveUsd: Type.Optional(Type.Number({ description: "美元熔断余量（默认 0）" })),
+  timeBudgetMs: Type.Optional(Type.Number({ description: "本轮时长上限毫秒，到点停派（默认不设）" })),
+  failureContextLimit: Type.Optional(Type.Number({ description: "重派最多带几条失败原文（默认 1）" })),
+  routerEnabled: Type.Optional(Type.Boolean({ description: "自适应路由开关（默认关，攒够样本再开）" })),
+  tier: Type.Optional(
+    Type.Union([Type.Literal("default"), Type.Literal("complex")], {
+      description: "档位：complex 由宿主强制放宽预算（tokenCap 5M + quality_first），不靠 prompt 自觉",
+    }),
+  ),
 });
+
+export interface LoopTuning {
+  reserveTokens?: number;
+  reserveUsd?: number;
+  timeBudgetMs?: number;
+  failureContextLimit?: number;
+  routerEnabled?: boolean;
+  preference?: "balanced" | "cost_saver" | "quality_first" | "fastest";
+  tokenCap?: number;
+  tier?: "default" | "complex";
+}
+
+/** 复杂档由宿主强制注入的参数（不依赖 prompt 自觉）。 */
+export const COMPLEX_TIER_TUNING = { preference: "quality_first" as const, tokenCap: 5_000_000 };
+
+/** 把 loop 工具参数里和预算/路由相关的旋钮折算成 runLoop deps 字段；没传的不出现。 */
+export function loopTuningFromParams(params: LoopTuning): LoopTuning {
+  if (params.tier === "complex") {
+    return {
+      ...(params.reserveTokens === undefined ? {} : { reserveTokens: params.reserveTokens }),
+      ...(params.reserveUsd === undefined ? {} : { reserveUsd: params.reserveUsd }),
+      ...(params.timeBudgetMs === undefined ? {} : { timeBudgetMs: params.timeBudgetMs }),
+      ...(params.failureContextLimit === undefined ? {} : { failureContextLimit: params.failureContextLimit }),
+      ...(params.routerEnabled === undefined ? {} : { routerEnabled: params.routerEnabled }),
+      preference: COMPLEX_TIER_TUNING.preference,
+      tokenCap: COMPLEX_TIER_TUNING.tokenCap,
+    };
+  }
+  return {
+    ...(params.reserveTokens === undefined ? {} : { reserveTokens: params.reserveTokens }),
+    ...(params.reserveUsd === undefined ? {} : { reserveUsd: params.reserveUsd }),
+    ...(params.timeBudgetMs === undefined ? {} : { timeBudgetMs: params.timeBudgetMs }),
+    ...(params.failureContextLimit === undefined ? {} : { failureContextLimit: params.failureContextLimit }),
+    ...(params.routerEnabled === undefined ? {} : { routerEnabled: params.routerEnabled }),
+  };
+}
 
 const PlanTaskParams = Type.Object({
   taskId: Type.String({ description: "短 id（字母数字与 -_，最长 64）" }),
@@ -313,6 +359,7 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           ...(params.maxTicks === undefined ? {} : { maxTicks: params.maxTicks }),
           ...(params.maxParallel === undefined ? {} : { maxParallel: params.maxParallel }),
           ...(params.splitEnabled === undefined ? {} : { splitEnabled: params.splitEnabled }),
+          ...loopTuningFromParams(params),
         });
         await Promise.allSettled(hookQueue);
         // 迭代账本：这一轮怎么结束的、下一轮继承什么，都靠这条记录。
@@ -320,6 +367,8 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           outcome: result.outcome,
           verified: result.summary.verified,
           total: result.summary.total,
+          retries: result.plan ? totalRetries(result.plan) : 0,
+          tokens: result.summary.tokens,
         });
         const summary = summarizeLoopResult(result);
         return {

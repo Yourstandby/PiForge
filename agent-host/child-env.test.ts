@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { managedProcessEnv, stripElectronRunAsNode } from "./child-env.ts";
+import { managedProcessEnv, stripElectronRunAsNode, stripNodeOptionsHeapFlags } from "./child-env.ts";
 
 test("stripElectronRunAsNode: 去掉两个 Electron-as-Node 变量，其它原样保留", () => {
   const env = {
@@ -33,6 +33,22 @@ test("managedProcessEnv: extra 最后合并，可覆盖固定项", () => {
 
 test("managedProcessEnv: 空环境也能得到稳定的固定项", () => {
   assert.deepEqual(managedProcessEnv({}), { FORCE_COLOR: "0", NO_COLOR: "1" });
+});
+
+test("managedProcessEnv: 剥掉 NODE_OPTIONS 里的堆上限，保留其它 flag（子进程不再继承小堆）", () => {
+  const env = managedProcessEnv({
+    NODE_OPTIONS: "--enable-source-maps --max-old-space-size=192 --max-semi-space-size=4",
+    PATH: "/bin",
+  });
+  assert.equal(env.NODE_OPTIONS, "--enable-source-maps");
+  const onlyHeap = managedProcessEnv({ NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=4" });
+  assert.equal("NODE_OPTIONS" in onlyHeap, false);
+});
+
+test("stripNodeOptionsHeapFlags: 保留非堆 flag，空值返回 undefined", () => {
+  assert.equal(stripNodeOptionsHeapFlags("--max-old-space-size=192 --max-heap-size=20 --trace-gc"), "--trace-gc");
+  assert.equal(stripNodeOptionsHeapFlags("--max-semi-space-size=4"), undefined);
+  assert.equal(stripNodeOptionsHeapFlags(undefined), undefined);
 });
 
 test("stripElectronRunAsNode: 保留 undefined 键（调用方自行过滤），不抛错", () => {

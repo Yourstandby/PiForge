@@ -60,5 +60,5 @@ test("the startup log line names the pool size, its source and the hint", () => 
   const line = formatCodemodeWorkerPoolLine({ value: 4, source: "env" });
   assert.match(line, /codemode worker pool = 4/);
   assert.match(line, /source=env/);
-  assert.match(line, /raise to 4 via settings or PI_CODEMODE_MAX_WORKERS/);
+  assert.match(line, /raise to 8 via settings or PI_CODEMODE_MAX_WORKERS/);
 });

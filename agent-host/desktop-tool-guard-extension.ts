@@ -157,6 +157,22 @@ export function parallelAdvisory(parallel: number, maxParallel: number): string 
  */
 export const TURN_BUDGET = { softLimit: 12, hardLimit: 24 } as const;
 
+/**
+ * 每用户轮工具调用预算的生效值（env 可调，hardLimit=0 表示关掉预算提醒）：
+ *   PIFORGE_TURN_BUDGET_SOFT / PIFORGE_TURN_BUDGET_HARD（默认 12 / 24）
+ */
+export function resolveTurnBudget(env: Record<string, string | undefined> = process.env): { softLimit: number; hardLimit: number } {
+  const read = (name: string, fallback: number): number => {
+    const raw = env[name];
+    if (raw === undefined || raw.trim() === "") return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : fallback;
+  };
+  const softLimit = read("PIFORGE_TURN_BUDGET_SOFT", TURN_BUDGET.softLimit);
+  const hardLimit = read("PIFORGE_TURN_BUDGET_HARD", TURN_BUDGET.hardLimit);
+  return { softLimit, hardLimit };
+}
+
 export const TURN_SELF_CHECK_HINT =
   "[tool-guard] 本轮已用 12/24 次调用（约一个满载批次）—— 批后自检：现有输出是否已经够直接交付？" +
   "够就停手写结论，不要再补探针；不够就把剩余工作并成一批发完。";
@@ -191,12 +207,21 @@ export function createTurnBudgetTracker(
   hardLimit: number = TURN_BUDGET.hardLimit,
 ) {
   let used = 0;
+  const isDefault = softLimit === TURN_BUDGET.softLimit && hardLimit === TURN_BUDGET.hardLimit;
   return {
     use(nested: boolean): string | undefined {
-      if (nested) return undefined;
+      if (nested || hardLimit <= 0) return undefined;
       used += 1;
-      if (used === softLimit) return TURN_SELF_CHECK_HINT;
-      if (used >= hardLimit) return TURN_BUDGET_EXHAUSTED_HINT;
+      if (softLimit > 0 && used === softLimit) {
+        return isDefault
+          ? TURN_SELF_CHECK_HINT
+          : `[tool-guard] 本轮已用 ${used}/${hardLimit} 次调用 —— 批后自检：现有输出是否已经够直接交付？`;
+      }
+      if (used >= hardLimit) {
+        return isDefault
+          ? TURN_BUDGET_EXHAUSTED_HINT
+          : `[tool-guard] 本轮 ${hardLimit} 次调用已用完：停止新的探测，先交付可验证的结论与剩余待办。`;
+      }
       return undefined;
     },
     reset(): void {
@@ -293,7 +318,8 @@ export function createDesktopToolGuardFactory(
 
   return (pi: ExtensionAPI) => {
     const tracker = createParallelTracker(config.maxParallel);
-    const turnBudget = createTurnBudgetTracker();
+    const turnBudgetLimits = resolveTurnBudget(options.env ?? process.env);
+    const turnBudget = createTurnBudgetTracker(turnBudgetLimits.softLimit, turnBudgetLimits.hardLimit);
     const stats = emptyToolGuardStats();
     /** 单调用脚本提醒每轮只发一次：重复提醒只是噪音（与并行提醒同一口径）。 */
     let singleCallHinted = false;

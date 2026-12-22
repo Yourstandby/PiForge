@@ -30,10 +30,12 @@ Host 有两种可切换的传输层实现（`electron/host-launcher.ts`）：
 
 | 传输层 | 启动方式 | V8 堆参数 | 默认 |
 |---|---|---|---|
-| `node` | `process.execPath` + `ELECTRON_RUN_AS_NODE=1`（普通子进程） | `NODE_OPTIONS`：新生代 + 老生代**都生效**（limit 280 MB） | ✅ 默认 |
+| `node` | `process.execPath` + `ELECTRON_RUN_AS_NODE=1`（普通子进程） | argv：`--max-old-space-size` + `--max-semi-space-size`（limit 280 MB，**不写 `NODE_OPTIONS`**，避免工具子进程继承） | ✅ 默认 |
 | `utility` | `utilityProcess.fork()` | `execArgv: --js-flags=--max-old-space-size=N`（**只能一个 flag**，新生代设不了） | `PIFORGE_HOST_TRANSPORT=utility` 回退 |
 
 切换：`PIFORGE_HOST_TRANSPORT=node|utility`（默认 node），堆参数：`PIFORGE_HOST_HEAP=default` 或 `semi=4,old=192`。
+
+堆参数只作用于 host 自身：继承环境里的 `NODE_OPTIONS` 会在 `buildHostSpawnSpec()` 剥掉堆 flag；受管子进程再经 `agent-host/child-env.ts` 的 `managedProcessEnv()` 二次剥离，保证用户构建命令拿回机器默认堆。
 
 ### 三条不能破的规则
 

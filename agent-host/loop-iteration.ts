@@ -23,6 +23,10 @@ export interface IterationRecord {
   outcome: string | null;
   verified: number;
   total: number;
+  /** 本轮重试次数（各任务 attempt-1 之和）。 */
+  retries: number;
+  /** 本轮花费 token 数。 */
+  tokens: number;
   inheritance: InheritanceMode;
 }
 
@@ -62,6 +66,8 @@ export function readIterations(cwd: string): IterationLedger {
         outcome: record?.outcome === null || record?.outcome === undefined ? null : String(record.outcome),
         verified: Number(record?.verified ?? 0),
         total: Number(record?.total ?? 0),
+        retries: Number(record?.retries ?? 0),
+        tokens: Number(record?.tokens ?? 0),
         inheritance: (["full", "partial", "none"] as const).includes(record?.inheritance as InheritanceMode)
           ? (record?.inheritance as InheritanceMode)
           : "partial",
@@ -166,6 +172,8 @@ export function startIteration(cwd: string, input: StartIterationInput): StartIt
     outcome: null,
     verified: 0,
     total: 0,
+    retries: 0,
+    tokens: 0,
     inheritance,
   };
   // 上一轮的了结：归档也算一种结论，别让它永远挂在 current 上。
@@ -212,6 +220,8 @@ export function ensureOpenIteration(cwd: string, requirement: string): Iteration
     outcome: null,
     verified: 0,
     total: 0,
+    retries: 0,
+    tokens: 0,
     inheritance: "partial",
   };
   const history = ledger.current
@@ -239,7 +249,7 @@ export function abortIteration(cwd: string): IterationRecord | null {
 
 export function finishIteration(
   cwd: string,
-  input: { outcome: string; verified: number; total: number; now?: number },
+  input: { outcome: string; verified: number; total: number; retries?: number; tokens?: number; now?: number },
 ): IterationRecord | null {
   const ledger = readIterations(cwd);
   if (!ledger.current) return null;
@@ -249,6 +259,8 @@ export function finishIteration(
     outcome: input.outcome,
     verified: input.verified,
     total: input.total,
+    retries: input.retries ?? ledger.current.retries ?? 0,
+    tokens: input.tokens ?? ledger.current.tokens ?? 0,
   };
   writeIterations(cwd, { version: 1, current: record, history: ledger.history });
   return record;

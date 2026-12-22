@@ -6,6 +6,7 @@
  */
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { lookup } from "node:dns";
+import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { FABRIC_CTX_MAX_CHARS } from "../../contract/domains/fabric.ts";
 
@@ -345,15 +346,24 @@ export async function scanLan(options: ScanLanOptions = {}): Promise<NearbyDevic
         options.log?.(`fabric scan target ${raw} ignored: bad format`);
         continue;
       }
-      lookup(parsed.host, (error, address) => {
+      const send = (address: string) => {
         if (closed) return;
+        socket.send(probe, parsed.port, address, (sendError) => {
+          if (sendError) options.log?.(`fabric scan unicast ${raw} failed: ${sendError.message}`);
+        });
+      };
+      // IP 字面量不走 DNS：getaddrinfo 占 libuv 线程池，CI 上并发满载时能被拖过
+      // 整个探测窗口（单播目标扫不到 → 假失败）。主机名才需要 lookup。
+      if (isIP(parsed.host)) {
+        send(parsed.host);
+        continue;
+      }
+      lookup(parsed.host, (error, address) => {
         if (error || !address) {
           options.log?.(`fabric scan target ${raw} unresolved: ${error?.message ?? "no address"}`);
           return;
         }
-        socket.send(probe, parsed.port, address, (sendError) => {
-          if (sendError) options.log?.(`fabric scan unicast ${raw} failed: ${sendError.message}`);
-        });
+        send(address);
       });
     }
   };

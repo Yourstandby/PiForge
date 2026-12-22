@@ -572,6 +572,11 @@ export function recordFailure(plan: ProjectPlan, taskId: string, fingerprint: st
   };
 }
 
+/** 各任务重试次数之和（attempt 首次=1，重试 = attempt-1）。 */
+export function totalRetries(plan: ProjectPlan): number {
+  return plan.nodes.reduce((sum, node) => sum + Math.max(0, node.attempt - 1), 0);
+}
+
 export function markVerified(plan: ProjectPlan, taskId: string): ProjectPlan {
   return replaceNode(plan, taskId, (node) => ({
     ...node,

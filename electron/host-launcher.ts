@@ -3,8 +3,9 @@
  *
  * 背景：`utilityProcess.fork()` 的 `execArgv` 只能带**一个** `--js-flags`，
  * 所以新生代（semi-space）收不下去，host 卡在 264–284 MB（见 electron/host-heap.ts）。
- * 同一份 host 用 `ELECTRON_RUN_AS_NODE=1` 跑成普通子进程后，`NODE_OPTIONS` 里的
- * **两个** V8 flag 都生效 —— 实测 heap limit 280 MB、空闲 RSS 115–116 MB
+ * 同一份 host 用 `ELECTRON_RUN_AS_NODE=1` 跑成普通子进程后，`--max-old-space-size` /
+ * `--max-semi-space-size` 两个 V8 flag 都能通过 argv 生效（**不写 NODE_OPTIONS**，避免工具
+ * 子进程继承 host 的小堆上限）—— 实测 heap limit 280 MB、空闲 RSS 115–116 MB
  * （`node scripts/probe-host-runtime.mjs`，报告见
  * docs/optimizations/l1-run-as-node-probe.md）。
  *
@@ -59,7 +60,7 @@ export interface HostHeapPlan {
 export interface HostRuntimePlan {
   /** utility 模式传给 `utilityProcess.fork` 的 execArgv。 */
   execArgv: string[];
-  /** node 模式写进子进程环境变量的 `NODE_OPTIONS`（`null` = 不设）。 */
+  /** 兼容字段：node 模式不再往 `NODE_OPTIONS` 写堆参数（恒为 `null`）。 */
   nodeOptions: string | null;
   /** node 模式必须放在**脚本路径之前**的运行时参数（例如 `--cpu-prof`）。 */
   runtimeFlags: string[];
@@ -82,13 +83,13 @@ function estimateHeapLimitMb(plan: HostHeapPlan, transport: HostTransport): numb
 /**
  * 按传输层给出可用的 V8 参数。差别只有一处，但很关键：
  *   - utility：只能 `--js-flags=--max-old-space-size=N`（单 flag），新生代**设不了**；
- *   - node：`NODE_OPTIONS` 里两个 flag 都生效。
+ *   - node：两个 flag 走 argv（`--max-old-space-size=N --max-semi-space-size=N`），
+ *     不再写 `NODE_OPTIONS`，否则宿主拉起的每个工具子进程都会继承小堆上限。
  */
 export function hostRuntimePlan(input: {
   transport: HostTransport;
   heap: HostHeapPlan;
   extraRuntimeFlags?: string[];
-  existingNodeOptions?: string;
 }): HostRuntimePlan {
   const { transport, heap } = input;
   const extra = input.extraRuntimeFlags ?? [];
@@ -113,20 +114,27 @@ export function hostRuntimePlan(input: {
   const flags: string[] = [];
   if (heap.oldSpaceMb !== null) flags.push(`--max-old-space-size=${heap.oldSpaceMb}`);
   if (heap.semiSpaceMb !== null) flags.push(`--max-semi-space-size=${heap.semiSpaceMb}`);
-  const kept = (input.existingNodeOptions ?? "")
-    .split(/\s+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .filter((part) => !part.startsWith("--max-old-space-size") && !part.startsWith("--max-semi-space-size"));
-  const nodeOptions = [...kept, ...flags].join(" ");
   if (heap.semiSpaceMb !== null) notes.push("node 传输层：新生代 + 老生代都生效（实测 limit 280MB）");
+  notes.push("堆参数走 argv，不写 NODE_OPTIONS（避免工具子进程继承小堆上限）");
   return {
     execArgv: [],
-    nodeOptions: nodeOptions.length > 0 ? nodeOptions : null,
-    runtimeFlags: extra,
+    nodeOptions: null,
+    runtimeFlags: [...flags, ...extra],
     effective: { heapLimitMb: estimateHeapLimitMb(heap, transport), semiSpaceMb: heap.semiSpaceMb, oldSpaceMb: heap.oldSpaceMb },
     notes,
   };
+}
+
+const HEAP_FLAG = /^--(max-old-space-size|max-semi-space-size|max-heap-size)=/;
+
+/** 剥掉 NODE_OPTIONS 里的堆参数（其余 flag 保留）；空串 → undefined。 */
+export function stripHeapNodeOptions(existing: string | undefined): string | undefined {
+  const kept = (existing ?? "")
+    .split(/\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .filter((part) => !HEAP_FLAG.test(part));
+  return kept.length > 0 ? kept.join(" ") : undefined;
 }
 
 export interface HostSpawnSpec {
@@ -159,8 +167,9 @@ export function buildHostSpawnSpec(input: {
     transport: input.decision.transport,
     heap: input.heap,
     extraRuntimeFlags: input.extraRuntimeFlags,
-    existingNodeOptions: input.env.NODE_OPTIONS,
   });
+  // 继承来的 NODE_OPTIONS 只保留非堆参数：否则外部小堆会漏进 host 的所有子进程。
+  const inheritedNodeOptions = stripHeapNodeOptions(input.env.NODE_OPTIONS);
 
   if (input.decision.transport === "utility") {
     // utility：环境里绝不能出现 ELECTRON_RUN_AS_NODE / NODE_OPTIONS 的堆参数
@@ -168,6 +177,8 @@ export function buildHostSpawnSpec(input: {
     const env = { ...input.env };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.ELECTRON_RUN_AS_NODE_ENABLED;
+    if (inheritedNodeOptions) env.NODE_OPTIONS = inheritedNodeOptions;
+    else delete env.NODE_OPTIONS;
     return {
       transport: "utility",
       command: null,
@@ -193,7 +204,7 @@ export function buildHostSpawnSpec(input: {
      */
     PIFORGE_HOST_STDIN_CONTROL: "1",
   };
-  if (plan.nodeOptions) env.NODE_OPTIONS = plan.nodeOptions;
+  if (inheritedNodeOptions) env.NODE_OPTIONS = inheritedNodeOptions;
   else delete env.NODE_OPTIONS;
 
   return {

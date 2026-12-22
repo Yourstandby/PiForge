@@ -49,6 +49,11 @@ import { pendingApprovals, pendingApprovalTaskIds, requestApproval, requiresHuma
 import { loadGotoRule } from "./contract-extras.ts";
 import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
 import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
+import { emptyRouterState, loadRouterState, reinforce, saveRouterState, selectCandidate } from "./loop-router.ts";
+import { preferenceProfile, type LoopPreference } from "./loop-preferences.ts";
+import { backoffMs, type HealingPolicy } from "./loop-healing.ts";
+import { checkConstitution, loadConstitution, type Constitution } from "./loop-constitution.ts";
+import { appendLoopTrace } from "./loop-trace.ts";
 import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
@@ -90,6 +95,8 @@ export interface DispatchResult {
  */
 export interface DispatchContext {
   retryMode: RetryMode | null;
+  /** 多候选执行者路由选中的候选（只在 deps.dispatchCandidates + 路由开启时出现）。 */
+  candidate?: string;
   failures: readonly FailureNote[];
   /**
    * 这次派活被授权的能力（任务契约 needs + 历史缺口补齐的并集）。
@@ -145,6 +152,57 @@ export interface LoopDriverDeps {
   planRoot?: string;
   now?: () => number;
   onEvent?: (event: LoopEvent) => void;
+  /** feature2 开关：false = 关掉事前熔断（退回老行为：到上限才停）。默认 true。 */
+  budgetFuse?: boolean;
+  /** 事前熔断余量：已用 + 余量 >= 上限 就停派。默认 0（或 env PIFORGE_LOOP_RESERVE_*）。 */
+  reserveTokens?: number;
+  reserveUsd?: number;
+  /** 本轮时长上限（毫秒）。不给 = 不按时长熔断（或 env PIFORGE_LOOP_TIME_BUDGET_MS）。 */
+  timeBudgetMs?: number;
+  /** 重派时最多带几条失败记录（默认 1，省 token；env PIFORGE_LOOP_FAILURE_CONTEXT）。 */
+  failureContextLimit?: number;
+  /** 自适应路由开关（默认关；env PIFORGE_LOOP_ROUTER）。攒够样本再开。 */
+  routerEnabled?: boolean;
+  /** 路由采样用随机源，测试注入用。 */
+  routerRandom?: () => number;
+  /** 偏好档位（balanced/cost_saver/quality_first/fastest）：显式旋钮 > 档位 > 默认。 */
+  preference?: LoopPreference;
+  /** 直接覆盖计划的 tokenCap（复杂档宿主注入用）。优先于 env。 */
+  tokenCap?: number;
+  /** Thought Trail 自动落盘到 .pi/supervision/loop-trace.jsonl（默认 true）。 */
+  trace?: boolean;
+  /** 自愈退避：重试前按指数退避等待。不给 = 不等（老行为）。 */
+  healingPolicy?: HealingPolicy;
+  /** 退避等待实现，测试注入用。 */
+  sleep?: (ms: number) => Promise<void>;
+  /** 内置校验规则（可选）：verify 绿后再查，失败按普通 verify 红重派。 */
+  builtinRules?: (input: {
+    taskId: string;
+    verifyCwd: string;
+    commands: readonly string[];
+  }) => Promise<{ ok: boolean; problems: string[] }>;
+  /** 宪法硬规则覆盖（不给就读 .pi/constitution.json）。 */
+  constitution?: Constitution;
+  /** 多候选执行者（单模型时给一个也行）：路由开启时按偏好挑一个塞进 DispatchContext.candidate。 */
+  dispatchCandidates?: (node: PlanNode) => readonly string[];
+  /** 多拆分策略（decompose:<任务类型> 路由候选，路由开启时才生效）。不给 = 老行为。 */
+  splitStrategies?: ReadonlyArray<{
+    name: string;
+    split: (request: SplitRequest) => Promise<Array<{ taskId: string }> | null>;
+  }>;
+}
+
+function envFlag(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  return !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
+}
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
 /** 评审拿到的材料：只有判据和产物，**没有 worker 的对话**（省 token，也没法被话术影响）。 */
@@ -355,10 +413,27 @@ function tailOf(text: string, limit = 120): string {
 export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const planRoot = deps.planRoot ?? deps.cwd;
   const now = deps.now ?? (() => Date.now());
+  const startedAt = now();
+  const profile = deps.preference ? preferenceProfile(deps.preference) : null;
+  const budgetFuse = deps.budgetFuse ?? envFlag("PIFORGE_LOOP_BUDGET_FUSE", true);
+  const reserveTokens = deps.reserveTokens ?? envNumber("PIFORGE_LOOP_RESERVE_TOKENS", profile?.reserveTokens ?? 0);
+  const reserveUsd = deps.reserveUsd ?? envNumber("PIFORGE_LOOP_RESERVE_USD", 0);
+  const timeBudgetMsRaw = deps.timeBudgetMs ?? envNumber("PIFORGE_LOOP_TIME_BUDGET_MS", 0);
+  const timeBudgetMs = timeBudgetMsRaw > 0 ? timeBudgetMsRaw : undefined;
+  const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", profile?.failureContextLimit ?? 1)));
+  const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", profile?.routerEnabled ?? false);
+  const healingPolicy = deps.healingPolicy ?? null;
+  const constitution = deps.constitution ?? loadConstitution(deps.cwd);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let routerState = routerEnabled ? loadRouterState(deps.cwd) : emptyRouterState();
+  const routerRandom = deps.routerRandom ?? Math.random;
+  const splitPicks = new Map<string, { kind: string; candidate: string }>();
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
+  const traceEnabled = deps.trace ?? true;
   const emit = (event: LoopEvent) => {
     events.push(event);
+    if (traceEnabled) appendLoopTrace(planRoot, event);
     deps.onEvent?.(event);
     /*
      * 监督心跳：每 tick 打一次。收尾守卫（turnend-guard）靠它区分
@@ -474,11 +549,32 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   }
   plan = save(plan);
 
+  let verifyLock: Promise<unknown> = Promise.resolve();
+  const serialVerify = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = verifyLock.then(fn, fn);
+    verifyLock = run.catch(() => undefined);
+    return run;
+  };
+
+  // env 可覆盖 tokenCap（不改计划文件），用于临时放宽/收紧预算；deps.tokenCap 优先。
+  const tokenCapOverride = deps.tokenCap ?? envNumber("PIFORGE_LOOP_TOKEN_CAP", 0);
+  if (tokenCapOverride > 0 && plan.tokenCap !== tokenCapOverride) {
+    plan = save({ ...plan, tokenCap: tokenCapOverride });
+  }
+
   for (let tick = 1; tick <= maxTicks; tick += 1) {
     const decision = decideTick({
       plan,
-      maxParallel: deps.maxParallel,
+      maxParallel: deps.maxParallel ?? profile?.maxParallel,
       pendingApprovals: pendingApprovalTaskIds(deps.cwd),
+      ...(budgetFuse
+        ? {
+            reserveTokens,
+            reserveUsd,
+            elapsedMs: now() - startedAt,
+            ...(timeBudgetMs === undefined ? {} : { timeBudgetMs }),
+          }
+        : {}),
     });
 
     if (decision.kind === "complete") {
@@ -573,7 +669,16 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
 
     if (decision.kind === "split") {
       const node = plan.nodes.find((item) => item.taskId === decision.taskId);
-      const children = node && deps.split ? await deps.split({ node, reason: decision.reason }) : null;
+      let splitFn = deps.split;
+      let splitPick: { kind: string; candidate: string } | null = null;
+      const strategies = deps.splitStrategies ?? [];
+      if (routerEnabled && node && strategies.length > 0) {
+        const kind = "decompose:" + decision.taskId.replace(/[-_]?\d+$/, "");
+        const name = selectCandidate(routerState, kind, strategies.map((item) => item.name), routerRandom);
+        splitFn = strategies.find((item) => item.name === name)?.split;
+        splitPick = { kind, candidate: name };
+      }
+      const children = node && splitFn ? await splitFn({ node, reason: decision.reason }) : null;
       const outcome = node && children ? splitNode(plan, node.taskId, children) : null;
       if (!outcome || !outcome.ok) {
         const reason = outcome?.reason ?? "拆分策略没有给出子任务";
@@ -589,15 +694,16 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         };
       }
       plan = save(outcome.plan);
+      if (splitPick) splitPicks.set(decision.taskId, splitPick);
       emit({ type: "split", taskId: decision.taskId, children: children?.map((child) => child.taskId) ?? [] });
       continue;
     }
 
     // dispatch：一个 tick 内串行派。同树并行 + 树级 verify 会互相干扰（`tsc --noEmit`
     // 看的是整棵树），所以并发只能交给 maxParallel 控制"每个 tick 试几个"。
-    for (const taskId of decision.nodes) {
+    await Promise.all(decision.nodes.map(async (taskId) => {
       const current = plan.nodes.find((item) => item.taskId === taskId);
-      if (!current) continue;
+      if (!current) return;
 
       // **派活前**先确认这活有可执行的判据。
       // 跑完一整个 worker 才发现 verify 命令根本不许自动跑，等于白烧一轮 —— 而且烧在
@@ -615,7 +721,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }).plan,
         );
         emit({ type: "no-verify-commands", taskId, reason: commands.reason });
-        continue;
+        return;
       }
       const policy = checkVerifyPolicy(commands.commands);
       if (!policy.ok) {
@@ -631,11 +737,39 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }).plan,
         );
         emit({ type: "preflight-failed", taskId, reason });
-        continue;
+        return;
+      }
+
+      const constitutional = checkConstitution(constitution, { taskId, commands: commands.commands });
+      if (!constitutional.ok) {
+        const reason = constitutional.violations.join("；");
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: "", code: "E_CONSTITUTION", reason },
+          }).plan,
+        );
+        emit({ type: "preflight-failed", taskId, reason });
+        return;
       }
 
       // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
-      const retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
+      let retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
+      let routePick: { kind: string; candidate: RetryMode } | null = null;
+      if (routerEnabled && retryMode !== null) {
+        const kind = "dispatch:" + taskId.replace(/[-_]?\d+$/, "");
+        retryMode = selectCandidate(routerState, kind, ["continue", "fresh-session"], routerRandom) as RetryMode;
+        routePick = { kind, candidate: retryMode };
+      }
+
+      let candidatePick: { kind: string; candidate: string } | null = null;
+      const candidatePool = deps.dispatchCandidates ? [...deps.dispatchCandidates(current)] : [];
+      if (routerEnabled && candidatePool.length > 0) {
+        const kind = "dispatch:" + taskId.replace(/[-_]?\d+$/, "");
+        const chosen = selectCandidate(routerState, kind, candidatePool, routerRandom);
+        candidatePick = { kind, candidate: chosen };
+      }
 
       plan = save(markRunning(plan, [taskId]));
       emit({
@@ -661,10 +795,12 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(skills.length > 0 ? { skills } : {}),
       });
+      if (healingPolicy && attemptNow > 1) await sleep(backoffMs(attemptNow - 1, healingPolicy));
       const dispatched = await deps.dispatch(current, {
         retryMode,
-        failures: failuresByTask.get(taskId) ?? [],
+        failures: (failuresByTask.get(taskId) ?? []).slice(-failureContextLimit),
         capabilities: capabilitiesOf(taskId),
+        ...(candidatePick ? { candidate: candidatePick.candidate } : {}),
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(knowledge.length > 0 ? { knowledge } : {}),
         ...(skills.length > 0 ? { skills } : {}),
@@ -679,7 +815,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const recovered = recordCrash(plan, taskId);
         plan = save(recovered.plan);
         emit({ type: "dispatch-failed", taskId, crashed: true, reason: dispatched.error ?? "宿主崩溃" });
-        continue;
+        return;
       }
 
       if (!dispatched.ok) {
@@ -693,7 +829,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         if (tryRepairCapability(taskId, reason)) {
           plan = save(rearmForCapability(plan, taskId));
         }
-        continue;
+        return;
       }
 
       /**
@@ -709,13 +845,15 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const gone = recordFailure(plan, taskId, "verify:cwd-gone");
         plan = save(gone.plan);
         emit({ type: "dispatch-failed", taskId, crashed: false, reason });
-        continue;
+        return;
       }
-      const verdict = await runVerify(commands.commands, {
-        cwd: verifyCwd,
-        run: deps.run,
-        timeoutMs: deps.timeoutMs,
-      });
+      const verdict = await serialVerify(() =>
+        runVerify(commands.commands, {
+          cwd: verifyCwd,
+          run: deps.run,
+          timeoutMs: deps.timeoutMs,
+        }),
+      );
       /**
        * 命令绿不等于活干对了。两道额外的判据依次过：
        *   1. 产物闸门 —— 契约要求的交付物得真的存在（退出码看不见"文件没生成"）；
@@ -732,9 +870,15 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const artifacts = specs.ok
           ? checkArtifacts(verifyCwd, specList)
           : { ok: false as const, problems: [specs.reason], fingerprint: "artifact:contract" };
+        const builtin =
+          artifacts.ok && deps.builtinRules
+            ? await deps.builtinRules({ taskId, verifyCwd, commands: commands.commands })
+            : null;
         if (!artifacts.ok) {
           emit({ type: "artifact-missing", taskId, problems: artifacts.problems, fingerprint: artifacts.fingerprint });
           finalVerdict = { ...verdict, ok: false, fingerprint: artifacts.fingerprint };
+        } else if (builtin && !builtin.ok) {
+          finalVerdict = { ...verdict, ok: false, fingerprint: "builtin:" + builtin.problems.join("；").slice(0, 80) };
         } else if (deps.review) {
           const contract = loadTaskContract(deps.cwd, taskId);
           const review = await deps.review({
@@ -789,7 +933,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
             artifact,
           });
           plan = save(rearmForCapability(plan, taskId));
-          continue;
+          return;
         }
 
         if (!finalVerdict.ok) {
@@ -804,6 +948,29 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         }
         const applied = applyVerifyOutcome(plan, taskId, finalVerdict);
         plan = save(applied.plan);
+        if (routePick && routerEnabled) {
+          routerState = reinforce(routerState, routePick.kind, routePick.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
+        if (candidatePick && routerEnabled) {
+          routerState = reinforce(routerState, candidatePick.kind, candidatePick.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
+        const splitParent = plan.nodes.find((item) => item.taskId === taskId)?.splitFrom ?? null;
+        const pendingSplit = splitParent ? splitPicks.get(splitParent) : null;
+        if (pendingSplit && routerEnabled) {
+          routerState = reinforce(routerState, pendingSplit.kind, pendingSplit.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
         // 通过 = 产生一条可复用的事实。失败不写：错的结论比没有结论更贵。
         if (applied.blocked === false && finalVerdict.ok) {
           appendKnowledge(deps.cwd, {
@@ -865,7 +1032,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }
         }
       }
-    }
+    }));
   }
 
   return {
