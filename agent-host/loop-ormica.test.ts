@@ -12,6 +12,7 @@ import { autoPlan, decomposeRequirement, splitRequirementItems } from "./loop-pl
 import { checkJsonArtifact, checkNoTestDeletion, checkPathsWithin, runBuiltinRules } from "./loop-verify-rules.ts";
 import { checkConstitution, emptyConstitution, loadConstitution } from "./loop-constitution.ts";
 import { loopMetrics, writeLoopTrace } from "./loop-trace.ts";
+import { baselineFromFiles, checkGuard, sha256File } from "./loop-guard.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -774,6 +775,51 @@ test("Thought Trail：metrics 从事件流汇总，writeLoopTrace 落 JSONL 可�
 test("Thought Trail：空事件流 metrics 全 0、JSONL 为空串", () => {
   const metrics = loopMetrics([]);
   assert.deepEqual(metrics, { totalEvents: 0, dispatches: 0, verifies: 0, verifyFailures: 0, splits: 0, stops: 0 });
+});
+
+test("宿主闸：target 被改判违规", () => {
+  const result = checkGuard({
+    target: 999,
+    baselineTarget: 92,
+    frozen: [],
+    expectedHashes: {},
+    actualHashes: {},
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.violations[0], /target 被改/);
+});
+
+test("宿主闸：frozen 文件哈希不符/缺失判违规，全部一致才放行", () => {
+  const bad = checkGuard({
+    target: 1,
+    baselineTarget: 1,
+    frozen: ["a.ts"],
+    expectedHashes: { "a.ts": "aaa" },
+    actualHashes: { "a.ts": "bbb" },
+  });
+  assert.equal(bad.ok, false);
+  assert.match(bad.violations[0], /frozen 文件被改/);
+  const missing = checkGuard({
+    target: 1,
+    baselineTarget: 1,
+    frozen: ["a.ts", "b.ts"],
+    expectedHashes: { "a.ts": "aaa" },
+    actualHashes: { "a.ts": "aaa", "b.ts": "bbb" },
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.violations.join(""), /没给基线哈希/);
+  const ok = checkGuard({ target: 1, baselineTarget: 1, frozen: ["a.ts"], expectedHashes: { "a.ts": "aaa" }, actualHashes: { "a.ts": "aaa" } });
+  assert.equal(ok.ok, true);
+});
+
+test("宿主闸：baselineFromFiles 对真实文件算稳定哈希，缺文件跳过", async () => {
+  await withTempRepo((cwd) => {
+    writeFileSync(join(cwd, "x.txt"), "hello", "utf8");
+    const a = baselineFromFiles(cwd, ["x.txt", "nope.txt"]);
+    assert.equal(typeof a["x.txt"], "string");
+    assert.equal(a["nope.txt"], undefined);
+    assert.equal(sha256File(join(cwd, "x.txt")), a["x.txt"]);
+  });
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
