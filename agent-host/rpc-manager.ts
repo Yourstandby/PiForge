@@ -1727,6 +1727,8 @@ export class AgentSessionWrapper {
             }
             await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
             this.queuedDispatchRetries = 0;
+            // 用户已明确「立即发送」：abort 留下的抑制标记要清，剩余排队消息照常派发。
+            this.suppressQueuedDispatchOnSettled = false;
             this.emitFollowUpDispatched(item);
             return this.withSession(this.followUpQueue.snapshot());
           } catch (error) {
@@ -1755,6 +1757,7 @@ export class AgentSessionWrapper {
         if (this.pendingAgentEnd) {
           const front = this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
           this.queuedDispatchRetries = 0;
+          this.suppressQueuedDispatchOnSettled = false;
           return front;
         }
         // 真空闲才开新一轮，而且要和 `case "prompt"` 撞同一道闸门：判空闲的

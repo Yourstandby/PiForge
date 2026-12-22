@@ -1318,6 +1318,53 @@ test("abort 只判死停止前登记的发送：abort 在途时新发的消息�
   await w.destroy();
 });
 
+test("abort 后对排队消息点立即发送：settled 一到立刻派发，不被抑制标记压住", async () => {
+  let emitInner: ((event: unknown) => void) | null = null;
+  const prompts: string[] = [];
+  const inner = makeStubInner({
+    isStreaming: true,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    subscribe: (cb) => {
+      emitInner = cb;
+      return () => {};
+    },
+    prompt: async (message) => {
+      prompts.push(message);
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  w.start();
+  const emit = (event: unknown) => {
+    const listener = emitInner as ((value: unknown) => void) | null;
+    assert.ok(listener);
+    listener(event);
+  };
+
+  const queued = (await w.send({ type: "follow_up", message: "queued" })) as {
+    revision: number;
+    items: Array<{ id: string }>;
+  };
+  const itemId = queued.items[0].id;
+
+  await w.send({ type: "abort" });
+  emit({ type: "agent_end", messages: [] });
+  (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+  await w.send({
+    type: "expedite_follow_up",
+    id: itemId,
+    expectedRevision: queued.revision,
+  });
+
+  emit({ type: "agent_settled" });
+  await flushMicrotasks();
+
+  assert.deepEqual(prompts, ["queued"], "立即发送后 settled 应直接派发，不再等兜底重排");
+  await w.destroy();
+});
+
 test("兜底重排撞上仍在流式只重新排队，空闲后照样派发（消息不晾死）", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   try {
