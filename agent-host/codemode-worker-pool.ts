@@ -17,8 +17,11 @@ import {
 
 export const CODEMODE_WORKERS_ENV = "PI_CODEMODE_MAX_WORKERS";
 
-/** 与 SDK 的 `DEFAULT_MAX_CODEMODE_WORKERS` 保持一致。 */
-export const DEFAULT_CODEMODE_MAX_WORKERS = 2;
+/**
+ * SDK 自带的兜底是 2；它没料到脚本内层会跑几分钟的 bash（timeout_ms 可到 400s），
+ * 2 个全局槽被少数会话占住就会让其余会话 60s 拿不到槽而整轮停摆 —— 默认给到 6。
+ */
+export const DEFAULT_CODEMODE_MAX_WORKERS = 6;
 
 export type CodemodeWorkerPoolSource = "setting" | "env" | "default";
 
@@ -55,7 +58,7 @@ export function resolveCodemodeWorkerPool(
 export function formatCodemodeWorkerPoolLine(pool: CodemodeWorkerPool): string {
   return (
     `codemode worker pool = ${pool.value} (source=${pool.source}, ` +
-    `hint: raise to 4 via settings or ${CODEMODE_WORKERS_ENV}; allowed ${CODEMODE_MAX_WORKERS_MIN}-${CODEMODE_MAX_WORKERS_MAX} in settings)`
+    `hint: raise to ${CODEMODE_MAX_WORKERS_MAX} via settings or ${CODEMODE_WORKERS_ENV}; allowed ${CODEMODE_MAX_WORKERS_MIN}-${CODEMODE_MAX_WORKERS_MAX} in settings)`
   );
 }
 

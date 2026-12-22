@@ -72,7 +72,7 @@ export interface DesktopSettings {
   /** `codemodeEnabled` 打开时工具如何呈现给模型（默认 `on`：工具照常声明）。 */
   codemodeMode?: CodemodeMode;
   /**
-   * codemode worker 池上限（1–8）。缺省时跟随 `PI_CODEMODE_MAX_WORKERS`，都没有就是 2。
+   * codemode worker 池上限（1–8）。缺省时跟随 `PI_CODEMODE_MAX_WORKERS`，都没有就是 6。
    * SDK 每次执行脚本都会重读该环境变量，所以改完从下一条脚本起生效（无需重启 Host）。
    */
   codemodeMaxWorkers?: number;
