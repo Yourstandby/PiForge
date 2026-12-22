@@ -53,7 +53,7 @@ export function testBlocks(source: string): Array<{ name: string; text: string }
     .filter((chunk) => chunk.startsWith("test(") || chunk.includes("\ntest("))
     .map((chunk) => chunk.slice(chunk.indexOf("test(")))
     .filter((chunk) => chunk.startsWith("test("))
-    .map((chunk) => ({ name: /^test\(\s*"([^"]+)"/.exec(chunk)?.[1] ?? "(未命名)", text: chunk.trim() }));
+    .map((chunk) => ({ name: /^test\(\s*"([^"]+)"/.exec(chunk)?.[1] ?? "(未命名)", text: chunk.replace(/\r\n/g, "\n").trim() }));
 }
 
 /** 从测试文件 import 里提炼被测模块的导出符号名（排除 .test.ts 自身）。 */
@@ -80,6 +80,8 @@ function substantive(text: string, symbols: readonly string[]): string | null {
   const trivial = text.match(TRIVIAL_RE)?.length ?? 0;
   if (asserts === 0) return "没有断言";
   if (asserts <= trivial) return "只有恒真断言";
+  const hasComparison = /assert\.(?:equal|notEqual|strictEqual|deepEqual|deepStrictEqual|match|doesNotMatch|throws|rejects)\s*\(/.test(text);
+  if (!hasComparison) return "只有真值断言";
   if (symbols.length > 0 && !symbols.some((sym) => new RegExp("\\b" + sym.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&") + "\\b").test(text))) {
     return "没有引用被测实现的符号";
   }

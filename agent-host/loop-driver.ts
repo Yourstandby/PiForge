@@ -53,6 +53,7 @@ import { emptyRouterState, loadRouterState, reinforce, saveRouterState, selectCa
 import { preferenceProfile, type LoopPreference } from "./loop-preferences.ts";
 import { backoffMs, type HealingPolicy } from "./loop-healing.ts";
 import { checkConstitution, loadConstitution, type Constitution } from "./loop-constitution.ts";
+import { appendLoopTrace } from "./loop-trace.ts";
 import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
@@ -168,6 +169,8 @@ export interface LoopDriverDeps {
   preference?: LoopPreference;
   /** 直接覆盖计划的 tokenCap（复杂档宿主注入用）。优先于 env。 */
   tokenCap?: number;
+  /** Thought Trail 自动落盘到 .pi/supervision/loop-trace.jsonl（默认 true）。 */
+  trace?: boolean;
   /** 自愈退避：重试前按指数退避等待。不给 = 不等（老行为）。 */
   healingPolicy?: HealingPolicy;
   /** 退避等待实现，测试注入用。 */
@@ -427,8 +430,10 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const splitPicks = new Map<string, { kind: string; candidate: string }>();
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
+  const traceEnabled = deps.trace ?? true;
   const emit = (event: LoopEvent) => {
     events.push(event);
+    if (traceEnabled) appendLoopTrace(planRoot, event);
     deps.onEvent?.(event);
     /*
      * 监督心跳：每 tick 打一次。收尾守卫（turnend-guard）靠它区分

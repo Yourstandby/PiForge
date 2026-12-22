@@ -1,5 +1,5 @@
 /** Thought Trail / metrics 导出（observe 的思路）：从 loop 事件流算指标，可按需落 JSONL。 */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { LoopEvent } from "./loop-driver.ts";
 
@@ -37,4 +37,11 @@ export function writeLoopTrace(cwd: string, events: readonly LoopEvent[]): strin
   const file = join(cwd, ".pi", "loop-trace.jsonl");
   appendFileSync(file, loopTraceJsonl(events), "utf8");
   return file;
+}
+
+/** 自动落盘：写进 .pi/supervision/，不进 .pi 顶层（不动既有目录清单断言）。 */
+export function appendLoopTrace(cwd: string, event: LoopEvent): void {
+  const dir = join(cwd, ".pi", "supervision");
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, "loop-trace.jsonl"), JSON.stringify(event) + "\n", "utf8");
 }

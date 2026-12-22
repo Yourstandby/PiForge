@@ -971,3 +971,31 @@ test("档位限额可见：默认档显示 12/24 与 500k，复杂档显示不�
 test("cost_saver 余量更温和：5k 不会把小项目直接熔断", () => {
   assert.equal(preferenceProfile("cost_saver").reserveTokens, 5000);
 });
+
+test("Thought Trail 自动落盘：runLoop 每事件写一行 JSON 到 supervision/loop-trace.jsonl", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    const file = join(cwd, ".pi", "supervision", "loop-trace.jsonl");
+    assert.equal(existsSync(file), true);
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    assert.equal(lines.length, result.events.length);
+    const parsed = lines.map((line) => JSON.parse(line) as { type?: string });
+    assert.ok(parsed.some((event) => event.type === "dispatch"));
+    assert.ok(parsed.some((event) => event.type === "stop"));
+  });
+});
+
+test("宿主闸加强：只有 assert.ok(变量) 的真值断言判无价值新测试", () => {
+  const before = 'test("old", () => { assert.equal(checkGuard, checkGuard); });\n';
+  const weak = before + 'test("weak", () => { const r = checkGuard({}); assert.ok(r); });\n';
+  assert.equal(checkNewTestSubstance(before, weak, ["checkGuard"]).ok, false);
+  const strong = before + 'test("strong", () => { assert.equal(typeof checkGuard, "function"); });\n';
+  assert.equal(checkNewTestSubstance(before, strong, ["checkGuard"]).ok, true);
+});
