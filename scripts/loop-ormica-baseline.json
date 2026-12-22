@@ -1,7 +1,7 @@
 {
   "target": 92,
   "hashes": {
-    "scripts/loop-ormica-metric.mjs": "fcf236c09ff358a0046cb9236dc6bec060a068ffa96ed46ce7eb52d762e2aabf",
+    "scripts/loop-ormica-metric.mjs": "9d72e3e0bb145a7c1293f1ccccdf196431aacf6c6b9e04f2b704a8241aea473f",
     "agent-host/loop-tick.test.ts": "1f197e012522805b4b7fdf507a3a25788699371539f93c85d1ec08e89bee2ecd",
     "agent-host/loop-driver.test.ts": "81bae5084a34cffb2ce0c326fcf7ab1a8abe5b49fd02b31922e23596683ef56c",
     "agent-host/loop-iteration.test.ts": "e2d17ccc09ef26071c70c2858859661e824c690f9df6d9c463e52d89748036f7",

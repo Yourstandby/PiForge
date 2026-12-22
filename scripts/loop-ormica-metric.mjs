@@ -7,7 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { baselineFromFiles, checkAppendOnly, checkGuard } from "../agent-host/loop-guard.ts";
+import { baselineFromFiles, checkAppendOnly, checkGuard, checkNewTestSubstance, importedSymbolsFromTest } from "../agent-host/loop-guard.ts";
 
 const cwd = process.cwd();
 const baselineFile = "scripts/loop-ormica-baseline.json";
@@ -52,6 +52,8 @@ if (process.env.PIFORGE_ALLOW_TEST_EDITS !== "1") {
     const after = readFileSync(join(cwd, testFile), "utf8");
     const appendOnly = checkAppendOnly(before.stdout ?? "", after);
     if (!appendOnly.ok) zero(appendOnly.violations.slice(0, 5));
+    const substance = checkNewTestSubstance(before.stdout ?? "", after, importedSymbolsFromTest(after));
+    if (!substance.ok) zero(substance.violations.slice(0, 5));
   }
 }
 

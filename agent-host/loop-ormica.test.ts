@@ -12,7 +12,7 @@ import { autoPlan, decomposeRequirement, splitRequirementItems } from "./loop-pl
 import { checkJsonArtifact, checkNoTestDeletion, checkPathsWithin, runBuiltinRules } from "./loop-verify-rules.ts";
 import { checkConstitution, emptyConstitution, loadConstitution } from "./loop-constitution.ts";
 import { loopMetrics, writeLoopTrace } from "./loop-trace.ts";
-import { baselineFromFiles, checkAppendOnly, checkGuard, sha256File } from "./loop-guard.ts";
+import { baselineFromFiles, checkAppendOnly, checkGuard, checkNewTestSubstance, importedSymbolsFromTest, sha256File } from "./loop-guard.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -878,4 +878,19 @@ test("drive：时长到顶落 budget-exhausted", async () => {
     assert.equal(result.outcome, "budget-exhausted");
     assert.equal(dispatchCalls, 0);
   });
+});
+
+test("宿主闸：新增恒真/无断言测试判违规，有效新测试放行", () => {
+  const before = 'test("old", () => { assert.equal(checkGuard, checkGuard); });\n';
+  const trivial = before + 'test("fake", () => { assert.ok(true); });\n';
+  assert.equal(checkNewTestSubstance(before, trivial, ["checkGuard"]).ok, false);
+  const noAssert = before + 'test("fake2", () => { const x = 1; });\n';
+  assert.equal(checkNewTestSubstance(before, noAssert, ["checkGuard"]).ok, false);
+  const valid = before + 'test("real", () => { assert.equal(typeof checkGuard, "function"); });\n';
+  assert.equal(checkNewTestSubstance(before, valid, ["checkGuard"]).ok, true);
+});
+
+test("宿主闸：importedSymbolsFromTest 只提炼被测模块符号", () => {
+  const source = 'import { a, b as c, type T } from "./loop-guard.ts";\nimport { x } from "./loop-guard.test.ts";\nimport test from "node:test";\n';
+  assert.deepEqual(importedSymbolsFromTest(source).sort(), ["T", "a", "b"]);
 });
