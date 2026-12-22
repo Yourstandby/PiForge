@@ -503,3 +503,41 @@ test("续跑：上一轮的消息快照会被重放给下一轮", { timeout: 300
     await env.cleanup();
   }
 });
+
+test("requestSeq 指向不存在的黑板条目时明确报错", async () => {
+  const env = setupEnv();
+  try {
+    await assert.rejects(
+      spawnSubagent({ name: "x", task: "t", cwd: env.dir, parentSessionId: "p-none", requestSeq: 999 }),
+      /找不到 seq=999/,
+    );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("黑板 request:people 的 budget: 作为下游上下文预算", { timeout: 30000 }, async () => {
+  const env = setupEnv();
+  try {
+    const faux = await registerFaux("subagent-fixture", ["budgeted report"]);
+    const board = getCollabBoard(getAgentDir(), "parent-session");
+    const asked = board.post({
+      author: { id: "user:local", name: "You", role: "user" },
+      kind: "task",
+      text: "need a hand",
+      refs: ["request:people", "budget:100000"],
+    });
+    const result = await spawnSubagent({
+      name: "researcher",
+      task: "Do the thing.",
+      cwd: env.dir,
+      parentSessionId: "parent-session",
+      model: faux.getModel(),
+      requestSeq: asked.seq,
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.agent.budget?.contextTokens, 100_000);
+  } finally {
+    await env.cleanup();
+  }
+});
