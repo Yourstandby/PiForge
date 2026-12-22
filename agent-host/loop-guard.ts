@@ -28,6 +28,24 @@ export function baselineFromFiles(cwd: string, files: readonly string[]): Record
   return out;
 }
 
+/** loop-ormica.test.ts 只许追加：已有行不允许被改/删（否则可以悄悄弱化断言）。 */
+export function checkAppendOnly(before: string, after: string): { ok: boolean; violations: string[] } {
+  const beforeLines = before.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  const counts = new Map<string, number>();
+  for (const line of after.split(/\r?\n/)) {
+    const trimmed = line;
+    counts.set(trimmed, (counts.get(trimmed) ?? 0) + 1);
+  }
+  const violations: string[] = [];
+  const need = new Map<string, number>();
+  for (const line of beforeLines) need.set(line, (need.get(line) ?? 0) + 1);
+  for (const [line, count] of need) {
+    const have = after.split(/\r?\n/).filter((item) => item === line).length;
+    if (have < count) violations.push("已有测试行被改/删：" + line.trim().slice(0, 80));
+  }
+  return { ok: violations.length === 0, violations };
+}
+
 export interface GuardCheckInput {
   target: unknown;
   baselineTarget: unknown;

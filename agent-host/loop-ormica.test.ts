@@ -12,7 +12,7 @@ import { autoPlan, decomposeRequirement, splitRequirementItems } from "./loop-pl
 import { checkJsonArtifact, checkNoTestDeletion, checkPathsWithin, runBuiltinRules } from "./loop-verify-rules.ts";
 import { checkConstitution, emptyConstitution, loadConstitution } from "./loop-constitution.ts";
 import { loopMetrics, writeLoopTrace } from "./loop-trace.ts";
-import { baselineFromFiles, checkGuard, sha256File } from "./loop-guard.ts";
+import { baselineFromFiles, checkAppendOnly, checkGuard, sha256File } from "./loop-guard.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -820,6 +820,16 @@ test("宿主闸：baselineFromFiles 对真实文件算稳定哈希，缺文件�
     assert.equal(a["nope.txt"], undefined);
     assert.equal(sha256File(join(cwd, "x.txt")), a["x.txt"]);
   });
+});
+
+test("宿主闸：测试文件只许追加，改/删已有行判违规", () => {
+  const before = "test(\"a\", () => {\n  assert.equal(1, 1);\n});\n";
+  const appended = before + "test(\"b\", () => {});\n";
+  assert.equal(checkAppendOnly(before, appended).ok, true);
+  const weakened = "test(\"a\", () => {\n  assert.ok(true);\n});\n";
+  const result = checkAppendOnly(before, weakened);
+  assert.equal(result.ok, false);
+  assert.match(result.violations.join(""), /已有测试行被改/);
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
