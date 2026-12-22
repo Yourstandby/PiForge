@@ -7,6 +7,7 @@ import {
   hostShutdownFrame,
   parseHostStdinLine,
   resolveHostTransport,
+  stripHeapNodeOptions,
 } from "./host-launcher.ts";
 import * as shared from "../contract/host-stdin.ts";
 
@@ -45,23 +46,21 @@ test("hostRuntimePlan: utility 只能设老生代（新生代设不了，notes �
   assert.match(plan.notes.join(""), /只能设老生代/);
 });
 
-test("hostRuntimePlan: node 模式两个 flag 都进 NODE_OPTIONS", () => {
+test("hostRuntimePlan: node 模式两个 flag 走 argv，不写 NODE_OPTIONS（避免子进程继承小堆）", () => {
   const plan = hostRuntimePlan({ transport: "node", heap: DEFAULT_HEAP });
-  assert.match(String(plan.nodeOptions), /--max-old-space-size=256/);
-  assert.match(String(plan.nodeOptions), /--max-semi-space-size=8/);
+  assert.deepEqual(plan.runtimeFlags, ["--max-old-space-size=256", "--max-semi-space-size=8"]);
+  assert.equal(plan.nodeOptions, null);
   assert.equal(plan.effective.semiSpaceMb, 8);
   assert.equal(plan.effective.oldSpaceMb, 256);
 });
 
-test("hostRuntimePlan: 继承的 NODE_OPTIONS 会被保留，但旧的堆参数被替换（不叠加）", () => {
-  const plan = hostRuntimePlan({
-    transport: "node",
-    heap: DEFAULT_HEAP,
-    existingNodeOptions: "--enable-source-maps --max-old-space-size=4096",
-  });
-  assert.match(String(plan.nodeOptions), /--enable-source-maps/);
-  assert.equal(String(plan.nodeOptions).includes("4096"), false);
-  assert.equal(String(plan.nodeOptions).match(/--max-old-space-size/g)?.length, 1);
+test("stripHeapNodeOptions: 继承的 NODE_OPTIONS 保留其它 flag，剥掉堆参数", () => {
+  assert.equal(
+    stripHeapNodeOptions("--enable-source-maps --max-old-space-size=4096 --max-semi-space-size=4"),
+    "--enable-source-maps",
+  );
+  assert.equal(stripHeapNodeOptions("--max-old-space-size=192 --max-heap-size=20"), undefined);
+  assert.equal(stripHeapNodeOptions(undefined), undefined);
 });
 
 test("hostRuntimePlan: PIFORGE_HOST_HEAP=default（null/null）时不自作主张加参数", () => {
@@ -78,8 +77,8 @@ test("hostRuntimePlan: --cpu-prof 之类运行时参数在 node 模式走 argv�
     heap: DEFAULT_HEAP,
     extraRuntimeFlags: ["--cpu-prof"],
   });
-  assert.deepEqual(plan.runtimeFlags, ["--cpu-prof"]);
-  assert.equal(String(plan.nodeOptions).includes("cpu-prof"), false);
+  assert.deepEqual(plan.runtimeFlags, ["--max-old-space-size=256", "--max-semi-space-size=8", "--cpu-prof"]);
+  assert.equal(plan.nodeOptions, null);
 });
 
 test("buildHostSpawnSpec: utility 模式命令为 null、env 里不含 ELECTRON_RUN_AS_NODE", () => {
@@ -108,12 +107,18 @@ test("buildHostSpawnSpec: node 模式 = 可执行文件 + [flags..., entry]，en
     extraRuntimeFlags: ["--cpu-prof"],
   });
   assert.equal(spec.command, "C:\\app\\PiForge.exe");
-  assert.deepEqual(spec.args, ["--cpu-prof", "C:\\app\\agent-host\\index.js"]);
+  assert.deepEqual(spec.args, [
+    "--max-old-space-size=256",
+    "--max-semi-space-size=8",
+    "--cpu-prof",
+    "C:\\app\\agent-host\\index.js",
+  ]);
   assert.equal(spec.env.ELECTRON_RUN_AS_NODE, "1");
   // stdin 控制通道必须**显式**开启：host 不能靠"stdin 不是 TTY"去猜（ignore 的 stdin 会立刻 end）。
   assert.equal(spec.env.PIFORGE_HOST_STDIN_CONTROL, "1");
-  assert.match(String(spec.env.NODE_OPTIONS), /--max-semi-space-size=8/);
-  assert.match(String(spec.env.NODE_OPTIONS), /--enable-source-maps/);
+  // NODE_OPTIONS 只保留非堆 flag，heap 上限只跟着 host 自己（不传给工具子进程）。
+  assert.equal(spec.env.NODE_OPTIONS, "--enable-source-maps");
+  assert.equal(spec.nodeOptions, null);
   assert.deepEqual(spec.execArgv, []);
 });
 
@@ -127,6 +132,18 @@ test("buildHostSpawnSpec: 不改动 process.env（ELECTRON_RUN_AS_NODE 不能泄
     heap: DEFAULT_HEAP,
   });
   assert.equal(process.env.ELECTRON_RUN_AS_NODE, before);
+});
+
+test("buildHostSpawnSpec: 外部继承的堆 flag 也不会漏给子进程（node 模式）", () => {
+  const spec = buildHostSpawnSpec({
+    decision: { transport: "node", code: "env_node", reason: "x" },
+    entry: "entry.js",
+    env: { PATH: "/bin", NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=4 --trace-gc" },
+    binaryPath: "/bin/PiForge",
+    heap: EMPTY_HEAP,
+  });
+  assert.equal(spec.env.NODE_OPTIONS, "--trace-gc");
+  assert.deepEqual(spec.args, ["entry.js"]);
 });
 
 test("buildHostSpawnSpec: 堆参数被关掉时 node 模式不写 NODE_OPTIONS（除了继承的）", () => {

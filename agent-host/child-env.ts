@@ -13,6 +13,17 @@
  */
 
 const DENY = new Set(["ELECTRON_RUN_AS_NODE", "ELECTRON_RUN_AS_NODE_ENABLED"]);
+const HEAP_FLAG = /^--(max-old-space-size|max-semi-space-size|max-heap-size)=/;
+
+/** 剥掉 NODE_OPTIONS 里的堆上限 flag，其余 flag 保留（空串 → undefined）。 */
+export function stripNodeOptionsHeapFlags(value: string | undefined): string | undefined {
+  const kept = (value ?? "")
+    .split(/\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .filter((part) => !HEAP_FLAG.test(part));
+  return kept.length > 0 ? kept.join(" ") : undefined;
+}
 
 /** 去掉 Electron-as-Node 控制变量，其余原样保留（不做白名单，避免丢 SystemRoot 之类）。 */
 export function stripElectronRunAsNode(
@@ -37,6 +48,11 @@ export function managedProcessEnv(
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(stripElectronRunAsNode(base))) {
     if (value !== undefined) out[key] = value;
+  }
+  if ("NODE_OPTIONS" in out) {
+    const kept = stripNodeOptionsHeapFlags(out.NODE_OPTIONS);
+    if (kept) out.NODE_OPTIONS = kept;
+    else delete out.NODE_OPTIONS;
   }
   out.FORCE_COLOR = "0";
   out.NO_COLOR = "1";
