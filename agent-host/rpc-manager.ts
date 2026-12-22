@@ -385,10 +385,12 @@ export class AgentSessionWrapper {
   }
 
   /** 已经确定没进会话的发送：一次性全告知（abort / 僵尸流强杀时用）。 */
-  private declareUndeliveredEchoes(reason: string): void {
+  private declareUndeliveredEchoes(reason: string, before = Number.POSITIVE_INFINITY): void {
     if (!this.pendingUserEchoes.length) return;
-    const lost = this.pendingUserEchoes;
-    this.pendingUserEchoes = [];
+    const lost = this.pendingUserEchoes.filter((entry) => entry.sentAt < before);
+    if (!lost.length) return;
+    const lostIds = new Set(lost.map((entry) => entry.id));
+    this.pendingUserEchoes = this.pendingUserEchoes.filter((entry) => !lostIds.has(entry.id));
     for (const entry of lost) this.reportUndelivered(entry.id, reason);
   }
 
@@ -989,13 +991,15 @@ export class AgentSessionWrapper {
     if (silentMs < AgentSessionWrapper.stuckSilenceMs) return false;
 
     console.warn("[agent-host] stuck stream detected; aborting", this.sessionId, `silent ${Math.round(silentMs / 1000)}s`);
+    const abortStartedAt = Date.now();
     try {
       await this.inner.abort();
     } catch (error) {
       console.error("[agent-host] abort on stuck stream failed:", error);
     }
     // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
-    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。");
+    // 只判死 aborted 之前登记的发送：abort 期间用户新发的那条不能被一起误杀。
+    this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。", abortStartedAt);
     endWatchSession(this.sessionId);
     this.openLateEventWindow();
     if (await this.waitForStreamingStop(AgentSessionWrapper.stuckAbortWaitMs)) {
@@ -1472,9 +1476,11 @@ export class AgentSessionWrapper {
       case "abort":
         this.suppressQueuedDispatchOnSettled = true;
         try {
+          // 只判死点「停止」之前登记的发送；abort 在途时用户新发的那条不能被一起误杀。
+          const abortStartedAt = Date.now();
           await this.inner.abort();
           // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
-          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。");
+          this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。", abortStartedAt);
           endWatchSession(this.sessionId);
           this.openLateEventWindow();
           return null;
