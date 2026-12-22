@@ -9,6 +9,9 @@ import { usageOf } from "./loop-runtime.ts";
 import { preferenceProfile } from "./loop-preferences.ts";
 import { backoffMs, resilientHealingPolicy } from "./loop-healing.ts";
 import { autoPlan, decomposeRequirement, splitRequirementItems } from "./loop-planner.ts";
+import { checkJsonArtifact, checkNoTestDeletion, checkPathsWithin, runBuiltinRules } from "./loop-verify-rules.ts";
+import { checkConstitution, emptyConstitution, loadConstitution } from "./loop-constitution.ts";
+import { loopMetrics, writeLoopTrace } from "./loop-trace.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -619,6 +622,158 @@ test("自动拆解：可插拔 planner 覆盖内置拆分器", async () => {
     const loaded = JSON.parse(readFileSync(join(cwd, ".pi", "project.json"), "utf8")) as ProjectPlan;
     assert.deepEqual(loaded.nodes.map((node) => node.taskId), ["api"]);
   });
+});
+
+test("内置校验规则：JSON/越界路径/测试文件减少各自能拦住", () => {
+  assert.equal(checkJsonArtifact('{"a":1}').ok, true);
+  assert.equal(checkJsonArtifact("{bad").ok, false);
+  assert.equal(checkPathsWithin(["src/a.ts"], ["src/a.ts", "src/b.ts"]).ok, false);
+  assert.equal(checkPathsWithin(["src/"], ["src/a.ts"]).ok, true);
+  assert.equal(checkNoTestDeletion(3, 2).ok, false);
+  assert.equal(checkNoTestDeletion(3, 3).ok, true);
+  const all = runBuiltinRules({
+    jsonContent: "{bad",
+    declaredPaths: ["src/"],
+    changedFiles: ["other/x.ts"],
+    testsBefore: 3,
+    testsAfter: 1,
+  });
+  assert.equal(all.ok, false);
+  assert.equal(all.problems.length, 3);
+});
+
+test("内置校验规则接入：verify 绿但规则不通过 → 按失败重派，不签 verified", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    let ruleCalls = 0;
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      builtinRules: async () => {
+        ruleCalls += 1;
+        return { ok: false, problems: ["越界改动：x.ts"] };
+      },
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.equal(result.outcome, "stalled");
+    assert.ok(ruleCalls >= 1);
+    assert.equal(result.summary.verified, 0);
+  });
+});
+
+test("宪法：loadConstitution 默认空规则，.pi/constitution.json 可读；checkConstitution 三条规则", async () => {
+  await withTempRepo((cwd) => {
+    assert.equal(loadConstitution(cwd).requireVerifyContains.length, 0);
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".pi", "constitution.json"),
+      JSON.stringify({ requireVerifyContains: ["tsc"], forbidCommands: ["rm -rf"], forbidTaskIdPrefixes: ["secret"] }),
+      "utf8",
+    );
+    const loaded = loadConstitution(cwd);
+    assert.equal(checkConstitution(loaded, { taskId: "a", commands: ["npx tsc --noEmit"] }).ok, true);
+    assert.equal(checkConstitution(loaded, { taskId: "a", commands: ["node --test x"] }).ok, false);
+    assert.equal(checkConstitution(loaded, { taskId: "a", commands: ["npx tsc --noEmit && rm -rf x"] }).ok, false);
+    assert.equal(checkConstitution(loaded, { taskId: "secret-1", commands: ["npx tsc --noEmit"] }).ok, false);
+    assert.equal(checkConstitution(emptyConstitution(), { taskId: "a", commands: [] }).ok, true);
+  });
+});
+
+test("宪法接入：违反宪法在派活前预检拦下，dispatch 一次不调", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    let calls = 0;
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      constitution: { version: 1, requireVerifyContains: ["tsc"], forbidCommands: [], forbidTaskIdPrefixes: [] },
+      dispatch: async (): Promise<DispatchResult> => {
+        calls += 1;
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "stalled");
+    assert.equal(calls, 0);
+  });
+});
+
+test("候选执行者路由：开启时选中候选并传给 dispatch，结果回灌 router", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    saveRouterState(cwd, {
+      version: 1,
+      kinds: { "dispatch:a": { m1: { score: 0, n: 20 }, m2: { score: 4, n: 25 } } },
+    });
+    const seen: Array<string | undefined> = [];
+    const seq = [0.9, 0.5];
+    let i = 0;
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      routerEnabled: true,
+      routerRandom: () => seq[i++ % seq.length],
+      dispatchCandidates: () => ["m1", "m2"],
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        seen.push(context.candidate);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "complete");
+    assert.deepEqual(seen, ["m2"]);
+    assert.ok(loadRouterState(cwd).kinds["dispatch:a"]["m2"].n > 25);
+  });
+});
+
+test("候选执行者路由：默认关时不出现 candidate 字段", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: Array<string | undefined> = [];
+    await runLoop({
+      cwd,
+      run: greenRun,
+      dispatchCandidates: () => ["m1", "m2"],
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        seen.push(context.candidate);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.deepEqual(seen, [undefined]);
+  });
+});
+
+test("Thought Trail：metrics 从事件流汇总，writeLoopTrace 落 JSONL 可解析", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    const metrics = loopMetrics(result.events);
+    assert.equal(metrics.dispatches, 1);
+    assert.equal(metrics.verifies, 1);
+    assert.equal(metrics.verifyFailures, 0);
+    assert.ok(metrics.stops >= 1);
+    const file = writeLoopTrace(cwd, result.events);
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    assert.equal(lines.length, result.events.length);
+    for (const line of lines) assert.equal(typeof (JSON.parse(line) as { type?: string }).type, "string");
+  });
+});
+
+test("Thought Trail：空事件流 metrics 全 0、JSONL 为空串", () => {
+  const metrics = loopMetrics([]);
+  assert.deepEqual(metrics, { totalEvents: 0, dispatches: 0, verifies: 0, verifyFailures: 0, splits: 0, stops: 0 });
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {

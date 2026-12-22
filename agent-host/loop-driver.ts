@@ -52,6 +52,7 @@ import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
 import { emptyRouterState, loadRouterState, reinforce, saveRouterState, selectCandidate } from "./loop-router.ts";
 import { preferenceProfile, type LoopPreference } from "./loop-preferences.ts";
 import { backoffMs, type HealingPolicy } from "./loop-healing.ts";
+import { checkConstitution, loadConstitution, type Constitution } from "./loop-constitution.ts";
 import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
@@ -93,6 +94,8 @@ export interface DispatchResult {
  */
 export interface DispatchContext {
   retryMode: RetryMode | null;
+  /** 多候选执行者路由选中的候选（只在 deps.dispatchCandidates + 路由开启时出现）。 */
+  candidate?: string;
   failures: readonly FailureNote[];
   /**
    * 这次派活被授权的能力（任务契约 needs + 历史缺口补齐的并集）。
@@ -167,6 +170,16 @@ export interface LoopDriverDeps {
   healingPolicy?: HealingPolicy;
   /** 退避等待实现，测试注入用。 */
   sleep?: (ms: number) => Promise<void>;
+  /** 内置校验规则（可选）：verify 绿后再查，失败按普通 verify 红重派。 */
+  builtinRules?: (input: {
+    taskId: string;
+    verifyCwd: string;
+    commands: readonly string[];
+  }) => Promise<{ ok: boolean; problems: string[] }>;
+  /** 宪法硬规则覆盖（不给就读 .pi/constitution.json）。 */
+  constitution?: Constitution;
+  /** 多候选执行者（单模型时给一个也行）：路由开启时按偏好挑一个塞进 DispatchContext.candidate。 */
+  dispatchCandidates?: (node: PlanNode) => readonly string[];
   /** 多拆分策略（decompose:<任务类型> 路由候选，路由开启时才生效）。不给 = 老行为。 */
   splitStrategies?: ReadonlyArray<{
     name: string;
@@ -405,6 +418,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", profile?.failureContextLimit ?? 1)));
   const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", profile?.routerEnabled ?? false);
   const healingPolicy = deps.healingPolicy ?? null;
+  const constitution = deps.constitution ?? loadConstitution(deps.cwd);
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let routerState = routerEnabled ? loadRouterState(deps.cwd) : emptyRouterState();
   const routerRandom = deps.routerRandom ?? Math.random;
@@ -713,6 +727,20 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         return;
       }
 
+      const constitutional = checkConstitution(constitution, { taskId, commands: commands.commands });
+      if (!constitutional.ok) {
+        const reason = constitutional.violations.join("；");
+        plan = save(
+          applyVerifyOutcome(plan, taskId, {
+            ok: false,
+            fingerprint: "",
+            rejected: { command: "", code: "E_CONSTITUTION", reason },
+          }).plan,
+        );
+        emit({ type: "preflight-failed", taskId, reason });
+        return;
+      }
+
       // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
       let retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
       let routePick: { kind: string; candidate: RetryMode } | null = null;
@@ -720,6 +748,14 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const kind = "dispatch:" + taskId.replace(/[-_]?\d+$/, "");
         retryMode = selectCandidate(routerState, kind, ["continue", "fresh-session"], routerRandom) as RetryMode;
         routePick = { kind, candidate: retryMode };
+      }
+
+      let candidatePick: { kind: string; candidate: string } | null = null;
+      const candidatePool = deps.dispatchCandidates ? [...deps.dispatchCandidates(current)] : [];
+      if (routerEnabled && candidatePool.length > 0) {
+        const kind = "dispatch:" + taskId.replace(/[-_]?\d+$/, "");
+        const chosen = selectCandidate(routerState, kind, candidatePool, routerRandom);
+        candidatePick = { kind, candidate: chosen };
       }
 
       plan = save(markRunning(plan, [taskId]));
@@ -751,6 +787,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         retryMode,
         failures: (failuresByTask.get(taskId) ?? []).slice(-failureContextLimit),
         capabilities: capabilitiesOf(taskId),
+        ...(candidatePick ? { candidate: candidatePick.candidate } : {}),
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(knowledge.length > 0 ? { knowledge } : {}),
         ...(skills.length > 0 ? { skills } : {}),
@@ -820,9 +857,15 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const artifacts = specs.ok
           ? checkArtifacts(verifyCwd, specList)
           : { ok: false as const, problems: [specs.reason], fingerprint: "artifact:contract" };
+        const builtin =
+          artifacts.ok && deps.builtinRules
+            ? await deps.builtinRules({ taskId, verifyCwd, commands: commands.commands })
+            : null;
         if (!artifacts.ok) {
           emit({ type: "artifact-missing", taskId, problems: artifacts.problems, fingerprint: artifacts.fingerprint });
           finalVerdict = { ...verdict, ok: false, fingerprint: artifacts.fingerprint };
+        } else if (builtin && !builtin.ok) {
+          finalVerdict = { ...verdict, ok: false, fingerprint: "builtin:" + builtin.problems.join("；").slice(0, 80) };
         } else if (deps.review) {
           const contract = loadTaskContract(deps.cwd, taskId);
           const review = await deps.review({
@@ -894,6 +937,13 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         plan = save(applied.plan);
         if (routePick && routerEnabled) {
           routerState = reinforce(routerState, routePick.kind, routePick.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
+        if (candidatePick && routerEnabled) {
+          routerState = reinforce(routerState, candidatePick.kind, candidatePick.candidate, {
             passed: finalVerdict.ok,
             tokens: dispatched.tokensUsed ?? 0,
           });
