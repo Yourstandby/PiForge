@@ -298,6 +298,55 @@ test("prompt cache：动态段（轮次/失败/反馈）都在硬约束之后", 
   assert.ok(text.indexOf("人打回") > guardAt);
 });
 
+test("并发派活：同一 tick 两个独立任务并行 dispatch，不再串行等待", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" }), newNode({ taskId: "b" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    writeContract(cwd, "b", ["node --test agent-host/progress-guard.test.ts"]);
+    let active = 0;
+    let maxActive = 0;
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        active -= 1;
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "complete");
+    assert.equal(maxActive, 2);
+  });
+});
+
+test("verify 仍串行：并行派活时同一时刻只跑一个 verify（同树不互扰）", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" }), newNode({ taskId: "b" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    writeContract(cwd, "b", ["node --test agent-host/progress-guard.test.ts"]);
+    let runActive = 0;
+    let maxRun = 0;
+    const slowRun: CommandRunner = async () => {
+      runActive += 1;
+      maxRun = Math.max(maxRun, runActive);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      runActive -= 1;
+      return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+    };
+    const result = await runLoop({
+      cwd,
+      run: slowRun,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.equal(result.outcome, "complete");
+    assert.equal(maxRun, 1);
+  });
+});
+
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
   await withTempRepo(async (cwd) => {
     const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });

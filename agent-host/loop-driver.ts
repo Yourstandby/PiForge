@@ -511,6 +511,13 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   }
   plan = save(plan);
 
+  let verifyLock: Promise<unknown> = Promise.resolve();
+  const serialVerify = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = verifyLock.then(fn, fn);
+    verifyLock = run.catch(() => undefined);
+    return run;
+  };
+
   for (let tick = 1; tick <= maxTicks; tick += 1) {
     const decision = decideTick({
       plan,
@@ -640,9 +647,9 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
 
     // dispatch：一个 tick 内串行派。同树并行 + 树级 verify 会互相干扰（`tsc --noEmit`
     // 看的是整棵树），所以并发只能交给 maxParallel 控制"每个 tick 试几个"。
-    for (const taskId of decision.nodes) {
+    await Promise.all(decision.nodes.map(async (taskId) => {
       const current = plan.nodes.find((item) => item.taskId === taskId);
-      if (!current) continue;
+      if (!current) return;
 
       // **派活前**先确认这活有可执行的判据。
       // 跑完一整个 worker 才发现 verify 命令根本不许自动跑，等于白烧一轮 —— 而且烧在
@@ -660,7 +667,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }).plan,
         );
         emit({ type: "no-verify-commands", taskId, reason: commands.reason });
-        continue;
+        return;
       }
       const policy = checkVerifyPolicy(commands.commands);
       if (!policy.ok) {
@@ -676,7 +683,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }).plan,
         );
         emit({ type: "preflight-failed", taskId, reason });
-        continue;
+        return;
       }
 
       // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
@@ -730,7 +737,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const recovered = recordCrash(plan, taskId);
         plan = save(recovered.plan);
         emit({ type: "dispatch-failed", taskId, crashed: true, reason: dispatched.error ?? "宿主崩溃" });
-        continue;
+        return;
       }
 
       if (!dispatched.ok) {
@@ -744,7 +751,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         if (tryRepairCapability(taskId, reason)) {
           plan = save(rearmForCapability(plan, taskId));
         }
-        continue;
+        return;
       }
 
       /**
@@ -760,13 +767,15 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         const gone = recordFailure(plan, taskId, "verify:cwd-gone");
         plan = save(gone.plan);
         emit({ type: "dispatch-failed", taskId, crashed: false, reason });
-        continue;
+        return;
       }
-      const verdict = await runVerify(commands.commands, {
-        cwd: verifyCwd,
-        run: deps.run,
-        timeoutMs: deps.timeoutMs,
-      });
+      const verdict = await serialVerify(() =>
+        runVerify(commands.commands, {
+          cwd: verifyCwd,
+          run: deps.run,
+          timeoutMs: deps.timeoutMs,
+        }),
+      );
       /**
        * 命令绿不等于活干对了。两道额外的判据依次过：
        *   1. 产物闸门 —— 契约要求的交付物得真的存在（退出码看不见"文件没生成"）；
@@ -840,7 +849,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
             artifact,
           });
           plan = save(rearmForCapability(plan, taskId));
-          continue;
+          return;
         }
 
         if (!finalVerdict.ok) {
@@ -923,7 +932,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
           }
         }
       }
-    }
+    }));
   }
 
   return {
