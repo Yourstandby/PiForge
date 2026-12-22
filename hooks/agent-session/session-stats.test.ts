@@ -189,9 +189,9 @@ test("usage.cost.currency wins over the model registry", () => {
   assert.equal(calculateSessionStats(messages)?.costUsd, 0);
 });
 
-test("DeepSeek 未显式声明币种时按 CNY 兜底（目录价是人民币，不能再乘汇率）", () => {
+test("未显式声明币种时统一按 USD 兜底（pi 目录是美元报价）", () => {
   registerModelCurrencies(null);
-  assert.equal(modelCurrency("deepseek", "deepseek-flash"), "CNY");
+  assert.equal(modelCurrency("deepseek", "deepseek-flash"), "USD");
   assert.equal(modelCurrency("anthropic", "claude-sonnet-4-5"), "USD");
   const raw = {
     role: "assistant" as const,
@@ -206,10 +206,10 @@ test("DeepSeek 未显式声明币种时按 CNY 兜底（目录价是人民币，
     },
   };
   const [stamped] = stampUsageCurrency([raw]);
-  assert.equal((stamped.usage.cost as { currency?: string }).currency, "CNY");
+  assert.equal((stamped.usage.cost as { currency?: string }).currency, "USD");
   assert.equal((raw.usage.cost as { currency?: string }).currency, undefined, "不能改原对象");
-  assert.equal(calculateSessionStats([stamped as never])?.costCny, 0.09);
-  assert.equal(calculateSessionStats([stamped as never])?.costUsd, 0);
+  assert.equal(calculateSessionStats([stamped as never])?.costUsd, 0.09);
+  assert.equal(calculateSessionStats([stamped as never])?.costCny, 0);
 });
 
 test("usageCostBuckets：Transcript 与计费弹窗共用同一分桶（USD 进 usd、CNY 进 cny）", () => {

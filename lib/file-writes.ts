@@ -163,10 +163,14 @@ export function findAttributedRollback(input: {
   sessionId: string;
   leafId: string | null;
   cwd: string;
+  chain?: readonly string[];
 }): AttributedRollbackEntry[] | null {
+  const ids = new Set<string>();
+  if (input.leafId) ids.add(input.leafId);
+  for (const id of input.chain ?? []) if (id) ids.add(id);
   const records = readFileWrites(input.sessionId).filter((record) => {
-    if (record.turnId && record.turnId === input.leafId) return true;
-    if (record.parentLeaf && record.parentLeaf === input.leafId) return true;
+    if (record.turnId && ids.has(record.turnId)) return true;
+    if (record.parentLeaf && ids.has(record.parentLeaf)) return true;
     return false;
   });
   if (records.length === 0) return null;

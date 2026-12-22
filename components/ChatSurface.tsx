@@ -36,9 +36,8 @@ import { branchNodesToTree, buildBranchSwitchMap } from "@/lib/session-branches-
 import { leafChain, planRetract } from "@/lib/session-retract";
 import {
   applyCheckpointRestore,
-  captureTurnCheckpoint,
   fetchCheckpointDiff,
-  fetchCheckpointForLeaf,
+  fetchRollbackForLeaf,
   undoCheckpointRestore,
   type CheckpointDiff,
   type SessionCheckpointInfo,
@@ -340,14 +339,19 @@ function ChatSession({
     turns: number;
     /** 撤回落点（= 被撤消息的父 leaf）：文件回滚按它找快照。 */
     leafId: string | null;
-    /** 这一轮拍到的快照；没有就不显示「回滚文件」（点了也没事发生）。 */
+    /** 被撤消息往上的祖先链（含被撤消息自己）：容忍 system entry 造成的错位。 */
+    chain: string[];
+    /** 这一轮拍到的快照（只有归属日志可回滚时可以是 null）。 */
     checkpoint: SessionCheckpointInfo | null;
+    /** 有快照或有本轮写盘归属记录，才显示「回滚文件」。 */
+    canRollback: boolean;
     /** 已回滚时留下的「回滚前现场」快照：有它才能撤销回滚。 */
     rollbackUndo: SessionCheckpointInfo | null;
   } | null>(null);
   /** 文件回滚确认框：先 dry-run 出清单，用户看清了再动手。 */
   const [fileRollback, setFileRollback] = useState<{
     leafId: string | null;
+    chain: string[];
     diff: CheckpointDiff;
   } | null>(null);
   const [rollbackBusy, setRollbackBusy] = useState(false);
@@ -1282,15 +1286,20 @@ function ChatSession({
         // null = 宿主拒收（还在跑 / 切失败），原因已由 onPromptError 报过。
         if (!result) return;
         if (sid) void chat.loadBranches(sid);
-        // 精确 leafId 常对不上（user 消息前多插了 system entry），带上祖先链兜底。
-        const chain = leafChain(chat.branches?.nodes ?? [], plan.leafId);
-        const checkpoint = sid ? await fetchCheckpointForLeaf(sid, plan.leafId, chain) : null;
+        // 用刚拉到的 nodes（不是闭包里可能过期的 chat.branches），并从被撤消息
+        // 本身往上取链：快照/归属记录可能挂在它的父级或更远的祖先上。
+        const chain = leafChain(nodes, entryId).slice(0, 40);
+        const rollback = sid
+          ? await fetchRollbackForLeaf(sid, plan.leafId, chain)
+          : { checkpoint: null, available: false };
         setRetractNotice({
           restoreLeafId: plan.restoreLeafId,
           removed: plan.removed,
           turns: plan.turns,
           leafId: plan.leafId,
-          checkpoint,
+          chain,
+          checkpoint: rollback.checkpoint,
+          canRollback: rollback.available,
           rollbackUndo: null,
         });
         resumeFollow();
@@ -1313,13 +1322,12 @@ function ChatSession({
     try {
       // 兜底匹配到的快照挂在祖先 leaf 上，diff/restore 要用它自己的 leafId。
       const leafId = notice.checkpoint?.leafId ?? notice.leafId;
-      const diff = await fetchCheckpointDiff(sid, leafId);
-      if (!diff.checkpoint) return;
+      const diff = await fetchCheckpointDiff(sid, leafId, notice.chain);
       if (diff.restore.length === 0 && diff.remove.length === 0) {
         setCompactToast({ ok: true, info: true, text: t("chat.retractRollbackEmpty") });
         return;
       }
-      setFileRollback({ leafId, diff });
+      setFileRollback({ leafId, chain: notice.chain, diff });
     } catch (error) {
       setCompactToast({
         ok: false,
@@ -1336,11 +1344,11 @@ function ChatSession({
     if (!pending || !sid) return;
     setRollbackBusy(true);
     try {
-      const result = await applyCheckpointRestore(sid, pending.leafId);
+      const result = await applyCheckpointRestore(sid, pending.leafId, pending.chain);
       setFileRollback(null);
       // 回滚用掉的是 turn 快照；把「回滚前现场」留在提示条上，撤销回滚从它回来。
       setRetractNotice((prev) =>
-        prev ? { ...prev, checkpoint: null, rollbackUndo: result.undo } : prev,
+        prev ? { ...prev, canRollback: false, checkpoint: null, rollbackUndo: result.undo } : prev,
       );
       setCompactToast({
         ok: result.failed.length === 0,
@@ -2310,7 +2318,7 @@ function ChatSession({
               {rollbackBusy ? t("chat.retractRollbackBusy") : t("chat.retractRollbackUndo")}
             </button>
           )}
-          {retractNotice.checkpoint && (
+          {retractNotice.canRollback && (
             <button
               type="button"
               onClick={() => void handleOpenFileRollback()}
@@ -2364,9 +2372,6 @@ function ChatSession({
             if (outgoing.cancel) return;
             // 手发新消息 = 已经往前走了，撤回提示（含撤销入口）过期。
             setRetractNotice(null);
-            // 同时给工作区拍一张快照（fire-and-forget，不拖慢发送）：
-            // 只有拍了，这次撤回才可能连文件一起回滚。
-            void captureTurnCheckpoint(session?.id ?? "", chat.branches?.leafId ?? null);
             void chat.handleSend(outgoing.text, images);
           });
         }}

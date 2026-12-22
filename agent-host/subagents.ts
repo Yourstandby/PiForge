@@ -19,6 +19,7 @@ import {
   getAgentDir,
 } from "./sdk-adapter.ts";
 import { checkDelegationCapacity } from "./collab-capacity.ts";
+import { loadModelCurrencies, resolveModelCostCurrency } from "../lib/model-currency-server.ts";
 import { createContextPager } from "./context-paging.ts";
 import { createImageHistoryPass } from "./image-history.ts";
 import type { ThinkingLevel } from "./sdk-adapter.ts";
@@ -100,7 +101,17 @@ export function thinkingTextOf(message: unknown): string {
 
 /** 该轮用量 → 事件字段（缺 costing 时不塞 0 成本）。 */
 export function usageOf(message: unknown): SubagentThoughtView["usage"] {
-  const usage = (message as { usage?: { input?: number; cacheRead?: number; output?: number; cost?: { total?: number } } } | null)?.usage;
+  const typed = message as {
+    provider?: string;
+    model?: string;
+    usage?: {
+      input?: number;
+      cacheRead?: number;
+      output?: number;
+      cost?: { total?: number; currency?: string };
+    };
+  } | null;
+  const usage = typed?.usage;
   if (!usage) return undefined;
   const out = {
     input: usage.input ?? 0,
@@ -108,7 +119,14 @@ export function usageOf(message: unknown): SubagentThoughtView["usage"] {
     output: usage.output ?? 0,
   };
   const cost = usage.cost?.total;
-  return typeof cost === "number" ? { ...out, cost } : out;
+  if (typeof cost !== "number") return out;
+  const costCurrency = resolveModelCostCurrency(
+    typed?.provider,
+    typed?.model,
+    usage.cost?.currency,
+    loadModelCurrencies(getAgentDir()),
+  );
+  return { ...out, cost, costCurrency };
 }
 
 /** 把一轮思考并进记录（有界，去重同轮原文）。 */

@@ -499,7 +499,7 @@ export function CollabDrawer({
             <span className="dr-k">用量</span>
             <span className="dr-v mono">
               {usage && usage.reported
-                ? formatCost({ usd: usage.costUsd }, 4) + " · " + formatTokenCount(usage.tokens)
+                ? formatCost({ usd: usage.costUsd, cny: usage.costCny }, 4) + " · " + formatTokenCount(usage.tokens)
                 : t("collab.usage.unreported")}
             </span>
           </div>

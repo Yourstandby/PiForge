@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
 import { recordFileWrite } from "../lib/file-writes.ts";
+import { captureSessionCheckpoint } from "../lib/session-checkpoints.ts";
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
 
@@ -40,6 +41,22 @@ interface PendingWrite {
 export function createDesktopFileWriteFactory(): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     const pending = new Map<string, PendingWrite>();
+    // 每轮开始时用宿主自己的 leaf 拍快照：客户端的分支状态是懒加载的（常为
+    // null/过期），靠它记 leaf 会让撤回永远对不上号、看不到「回滚文件」。
+    pi.on("before_agent_start", async (_event, ctx) => {
+      try {
+        const sessionId = ctx.sessionManager.getSessionId();
+        if (!sessionId) return;
+        // 必须等它拍完：异步跑会和本轮第一个工具写盘抢跑，快照里就混进改动后的内容。
+        await captureSessionCheckpoint({
+          sessionId,
+          cwd: ctx.cwd,
+          leafId: ctx.sessionManager.getLeafId(),
+        });
+      } catch {
+        /* 快照失败不影响开轮 */
+      }
+    });
     pi.on("tool_execution_start", (event, ctx) => {
       if (!WRITE_TOOLS.has(event.toolName)) return;
       const raw = pathFromArgs(event.args);

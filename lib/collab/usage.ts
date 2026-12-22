@@ -18,8 +18,10 @@ import type { CollabAgent, CollabStreamItem } from "./model";
 export interface UsageAmount {
   /** 上报过的 token 总数（input + cacheRead + output）。 */
   tokens: number;
-  /** 上报过的费用（USD）。 */
+  /** 上报过的费用（USD 桶）。 */
   costUsd: number;
+  /** 上报过的费用（CNY 桶，按 thought.costCurrency 分流）。 */
+  costCny: number;
   /** 计入了多少条「有上报」的记录：0 表示这一格没有可信数字。 */
   samples: number;
   /**
@@ -38,6 +40,7 @@ export interface UsageTurn {
   turn: number;
   tokens: number;
   costUsd: number;
+  costCny: number;
   /** 该轮最后一条思考的时间：明细表按它倒序，最近的贵轮先看见。 */
   at: number;
   /** 有没有上报：false 时 tokens/costUsd 都是 0，界面要标「未上报」。 */
@@ -63,13 +66,25 @@ export interface UsageSummary {
   reported: boolean;
 }
 
-const EMPTY: UsageAmount = { tokens: 0, costUsd: 0, samples: 0, reported: false };
+const EMPTY: UsageAmount = { tokens: 0, costUsd: 0, costCny: 0, samples: 0, reported: false };
 
-function add(target: UsageAmount, tokens: number, costUsd: number): void {
+function add(target: UsageAmount, tokens: number, costUsd: number, costCny: number): void {
   target.tokens += tokens;
   target.costUsd += costUsd;
+  target.costCny += costCny;
   target.samples += 1;
   target.reported = true;
+}
+
+/** thought 里的费用按它声明的计价币种分流；缺省按 USD。 */
+function splitThoughtCost(thought: { cost?: number; costCurrency?: "USD" | "CNY" }): {
+  costUsd: number;
+  costCny: number;
+} {
+  const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
+  if (!hasCost) return { costUsd: 0, costCny: 0 };
+  const amount = Math.max(0, thought.cost as number);
+  return thought.costCurrency === "CNY" ? { costUsd: 0, costCny: amount } : { costUsd: amount, costCny: 0 };
 }
 
 /**
@@ -103,6 +118,7 @@ export function aggregateUsage(
     const previous = byTurn.get(turn);
     /* 同一轮取「最后一条」：重试/续跑的用量是替代关系，不是累加。 */
     if (previous && previous.at > item.at) continue;
+    const cost = splitThoughtCost(thought);
     byTurn.set(turn, {
       agentId: item.authorId,
       agentName: names[item.authorId] ?? item.authorName,
@@ -110,7 +126,8 @@ export function aggregateUsage(
       isParent: item.authorId.startsWith("session:"),
       turn,
       tokens: hasTokens ? Math.max(0, thought.tokens as number) : 0,
-      costUsd: hasCost ? Math.max(0, thought.cost as number) : 0,
+      costUsd: cost.costUsd,
+      costCny: cost.costCny,
       at: item.at,
       reported: true,
     });
@@ -133,8 +150,8 @@ export function aggregateUsage(
     const isParent = agentId.startsWith("session:");
     const seat: UsageAmount = { ...EMPTY };
     for (const turn of byTurn.values()) {
-      add(seat, turn.tokens, turn.costUsd);
-      add(isParent ? parent : total, turn.tokens, turn.costUsd);
+      add(seat, turn.tokens, turn.costUsd, turn.costCny);
+      add(isParent ? parent : total, turn.tokens, turn.costUsd, turn.costCny);
       turns.push(turn);
     }
     /* 主 Agent 不进席位表：席位列表回答的是「哪几个人花了钱」。 */
@@ -144,6 +161,7 @@ export function aggregateUsage(
   if (parent.reported) {
     total.tokens += parent.tokens;
     total.costUsd += parent.costUsd;
+    total.costCny += parent.costCny;
     total.samples += parent.samples;
     total.reported = true;
   }
@@ -169,6 +187,7 @@ export interface TurnMeter {
   tools: number;
   tokens: number;
   costUsd: number;
+  costCny: number;
   /** 有没有上报：没有就不该在界面上印 0 —— 「没上报」与「免费」是两件事。 */
   reported: boolean;
 }
@@ -185,7 +204,7 @@ export function meterByTurn(stream: readonly CollabStreamItem[]): Record<string,
     const turn = item.thought?.turn ?? item.turn;
     if (typeof turn !== "number") continue;
     const key = item.authorId + "#" + turn;
-    const meter = (out[key] ??= { tools: 0, tokens: 0, costUsd: 0, reported: false });
+    const meter = (out[key] ??= { tools: 0, tokens: 0, costUsd: 0, costCny: 0, reported: false });
     /* 工具行才计数：思考行不是一次工具调用。运行中的也计 —— 人看的是「调了几次」，
        不是「完成了几个」，半路失败同样花了钱。 */
     if (item.kind === "tool" && !item.thought) meter.tools += 1;
@@ -195,7 +214,11 @@ export function meterByTurn(stream: readonly CollabStreamItem[]): Record<string,
     const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
     if (!hasTokens && !hasCost) continue;
     if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
-    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    if (hasCost) {
+      const cost = splitThoughtCost(thought);
+      meter.costUsd += cost.costUsd;
+      meter.costCny += cost.costCny;
+    }
     meter.reported = true;
   }
   return out;
@@ -215,6 +238,7 @@ export interface SegmentMeter {
   tools: number;
   tokens: number;
   costUsd: number;
+  costCny: number;
   reported: boolean;
   /**
    * 数字来自会话日志而不是实时上报：段的时间窗与日志里的轮次求交得来的。
@@ -238,6 +262,8 @@ export interface UsageRound {
   at: number;
   tokens: number;
   costUsd: number;
+  /** CNY 桶：宿主日志里按人民币计价的轮次金额。 */
+  costCny?: number;
   toolCalls: number;
   /** 命中缓存的输入 token（折扣价）。老日志没有就不拆。 */
   cacheTokens?: number;
@@ -263,6 +289,7 @@ export function meterFromRounds(
   let tools = 0;
   let tokens = 0;
   let costUsd = 0;
+  let costCny = 0;
   let hit = 0;
   /* 只有命中的轮里真带了拆分才累加；全都没有就保持 undefined（老日志），界面退回只印总数。 */
   let cacheTokens: number | undefined;
@@ -274,6 +301,7 @@ export function meterFromRounds(
     tools += Math.max(0, round.toolCalls);
     tokens += Math.max(0, round.tokens);
     costUsd += Math.max(0, round.costUsd);
+    costCny += Math.max(0, round.costCny ?? 0);
     if (typeof round.cacheTokens === "number" && Number.isFinite(round.cacheTokens)) {
       cacheTokens = (cacheTokens ?? 0) + Math.max(0, round.cacheTokens);
     }
@@ -282,7 +310,14 @@ export function meterFromRounds(
     }
   }
   if (hit === 0) return null;
-  const meter: SegmentMeter = { tools, tokens, costUsd, reported: tokens > 0 || costUsd > 0, estimated: true };
+  const meter: SegmentMeter = {
+    tools,
+    tokens,
+    costUsd,
+    costCny,
+    reported: tokens > 0 || costUsd > 0 || costCny > 0,
+    estimated: true,
+  };
   if (cacheTokens !== undefined) meter.cacheTokens = cacheTokens;
   if (realTokens !== undefined) meter.realTokens = realTokens;
   return meter;
@@ -295,7 +330,7 @@ export function meterFromRounds(
  * 但它们在同一段里，所以段仍然能显示这一段里其他行产生的账。
  */
 export function meterForItems(items: readonly CollabStreamItem[]): SegmentMeter {
-  const meter: SegmentMeter = { tools: 0, tokens: 0, costUsd: 0, reported: false };
+  const meter: SegmentMeter = { tools: 0, tokens: 0, costUsd: 0, costCny: 0, reported: false };
   for (const item of items) {
     if (item.kind === "tool" && !item.thought) meter.tools += 1;
     const thought = item.thought;
@@ -304,7 +339,11 @@ export function meterForItems(items: readonly CollabStreamItem[]): SegmentMeter 
     const hasCost = typeof thought.cost === "number" && Number.isFinite(thought.cost);
     if (!hasTokens && !hasCost) continue;
     if (hasTokens) meter.tokens += Math.max(0, thought.tokens as number);
-    if (hasCost) meter.costUsd += Math.max(0, thought.cost as number);
+    if (hasCost) {
+      const cost = splitThoughtCost(thought);
+      meter.costUsd += cost.costUsd;
+      meter.costCny += cost.costCny;
+    }
     meter.reported = true;
   }
   return meter;

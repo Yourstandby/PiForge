@@ -33,6 +33,8 @@ import { laneFor, switchLane } from "./collab-lane.ts";
 import { closeSeatQueue } from "./board-dispatch.ts";
 import { finishSoloLane } from "./collab-solo.ts";
 import type { RunnerExec } from "./neutral-runner.ts";
+import { readSessionUsage } from "./session-usage.ts";
+import { resolveModelCostCurrency } from "../lib/model-currency-server.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -825,11 +827,10 @@ export class AgentSessionWrapper {
    * 永久罢手 —— 排队的消息于是无限期停在队列里，界面上就是「发出去了，没有后续」。
    * 现在两种情形分开算：
    *   - 忙（还在跑 / 等收尾）不算失败，只重新排一次队等它空闲（指数退避）；
-   *   - 真的派发失败才计次（最多 2 次），避免压住消息又不成死循环。
+   *   - 真的派发失败照样按指数退避重试（封顶最大间隔），绝不静默放弃排队消息。
    */
   private scheduleQueuedDispatchRetry(): void {
     if (this.queuedDispatchTimer) return;
-    if (this.queuedDispatchRetries >= 2) return;
     const timer = setTimeout(() => {
       this.queuedDispatchTimer = null;
       if (!this._alive) return;
@@ -851,8 +852,11 @@ export class AgentSessionWrapper {
         this.scheduleQueuedDispatchRetry();
         return;
       }
-      this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
       this.queuedDispatchRetries += 1;
+      this.queuedDispatchRetryDelayMs = Math.min(
+        AgentSessionWrapper.maxQueuedDispatchRetryDelayMs,
+        this.queuedDispatchRetryDelayMs * 2,
+      );
       this.dispatchNextFollowUp(null);
     }, this.queuedDispatchRetryDelayMs);
     (timer as { unref?: () => void }).unref?.();
@@ -940,6 +944,7 @@ export class AgentSessionWrapper {
       void prompt.then(
         () => {
           this.queuedDispatchRetries = 0;
+          this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
           settleWatch();
         },
         (error) => {
@@ -1309,6 +1314,11 @@ export class AgentSessionWrapper {
       contextWindow: contextUsage?.contextWindow ?? 0,
     });
     const sessionStats = this.inner.getSessionStats?.();
+    /* 分桶币种不能丢：只给裸 cost，前端会把它当 USD 再乘一次汇率（DeepSeek 金额贵 ~7 倍）。 */
+    const ledger = readSessionUsage(this.inner.sessionId, this.inner.sessionFile ?? "");
+    const fallbackCurrency = resolveModelCostCurrency(model?.provider, model?.id, undefined);
+    const costUsd = ledger ? ledger.costUsd : fallbackCurrency === "USD" ? sessionStats?.cost ?? 0 : 0;
+    const costCny = ledger ? ledger.costCny : fallbackCurrency === "CNY" ? sessionStats?.cost ?? 0 : 0;
     const reasoningTokens = this.sumReasoningTokens();
     const followUpQueue = this.withSession(this.followUpQueue.snapshot());
     return {
@@ -1349,6 +1359,8 @@ export class AgentSessionWrapper {
               ...(reasoningTokens > 0 ? { reasoning: reasoningTokens } : {}),
             },
             cost: sessionStats.cost,
+            costUsd,
+            costCny,
             cacheHitRate:
               sessionStats.tokens.input + sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite > 0
                 ? (sessionStats.tokens.cacheRead /
