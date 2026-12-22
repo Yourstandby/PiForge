@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyPlan, newNode, saveProjectPlan, type ProjectPlan } from "./project-plan.ts";
@@ -206,6 +206,56 @@ test("router：reward 通过=1 失败=0 扣耗时/花费，分数有上限，且
     const disk = loadRouterState(cwd);
     assert.equal(disk.kinds["decompose:api"]["by-module"].n, 52);
     assert.equal(routerPath(cwd).endsWith(join(".pi", "loop-router.json")), true);
+  });
+});
+
+test("router 接入：开启后按学到的偏好选 retryMode，并把结果落盘", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    saveRouterState(cwd, {
+      version: 1,
+      kinds: { "dispatch:a": { continue: { score: 4, n: 25 }, "fresh-session": { score: 0, n: 20 } } },
+    });
+    const retryModes: Array<string | null> = [];
+    let fails = 0;
+    const redRun: CommandRunner = async () => ({ exitCode: 1, stdout: `✖ 失败 ${++fails}`, stderr: "", timedOut: false });
+    const seq = [0.9, 0.5];
+    let i = 0;
+    await runLoop({
+      cwd,
+      run: redRun,
+      routerEnabled: true,
+      routerRandom: () => seq[i++ % seq.length],
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        retryModes.push(context.retryMode);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.deepEqual(retryModes, [null, "continue", "continue"]);
+    assert.ok(loadRouterState(cwd).kinds["dispatch:a"]["continue"].n > 25);
+  });
+});
+
+test("router 接入：默认关时行为不变，也不生成 .pi/loop-router.json", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const retryModes: Array<string | null> = [];
+    let fails = 0;
+    const redRun: CommandRunner = async () => ({ exitCode: 1, stdout: `✖ 失败 ${++fails}`, stderr: "", timedOut: false });
+    await runLoop({
+      cwd,
+      run: redRun,
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        retryModes.push(context.retryMode);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.deepEqual(retryModes, [null, "continue", "fresh-session"]);
+    assert.equal(existsSync(join(cwd, ".pi", "loop-router.json")), false);
   });
 });
 

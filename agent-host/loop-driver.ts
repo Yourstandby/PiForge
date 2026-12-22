@@ -49,6 +49,7 @@ import { pendingApprovals, pendingApprovalTaskIds, requestApproval, requiresHuma
 import { loadGotoRule } from "./contract-extras.ts";
 import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
 import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
+import { emptyRouterState, loadRouterState, reinforce, saveRouterState, selectCandidate } from "./loop-router.ts";
 import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
@@ -154,6 +155,10 @@ export interface LoopDriverDeps {
   timeBudgetMs?: number;
   /** 重派时最多带几条失败记录（默认 1，省 token；env PIFORGE_LOOP_FAILURE_CONTEXT）。 */
   failureContextLimit?: number;
+  /** 自适应路由开关（默认关；env PIFORGE_LOOP_ROUTER）。攒够样本再开。 */
+  routerEnabled?: boolean;
+  /** 路由采样用随机源，测试注入用。 */
+  routerRandom?: () => number;
 }
 
 function envFlag(name: string, fallback: boolean): boolean {
@@ -384,6 +389,9 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const timeBudgetMsRaw = deps.timeBudgetMs ?? envNumber("PIFORGE_LOOP_TIME_BUDGET_MS", 0);
   const timeBudgetMs = timeBudgetMsRaw > 0 ? timeBudgetMsRaw : undefined;
   const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", 1)));
+  const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", false);
+  let routerState = routerEnabled ? loadRouterState(deps.cwd) : emptyRouterState();
+  const routerRandom = deps.routerRandom ?? Math.random;
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
   const emit = (event: LoopEvent) => {
@@ -672,7 +680,13 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       }
 
       // Q5 的分档：1-2 次续跑、第 3 次换脑；attempt 0 = 首次派活，不是"重派"。
-      const retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
+      let retryMode: RetryMode | null = current.attempt === 0 ? null : retryModeFor(current.attempt);
+      let routePick: { kind: string; candidate: RetryMode } | null = null;
+      if (routerEnabled && retryMode !== null) {
+        const kind = "dispatch:" + taskId.replace(/[-_]?\d+$/, "");
+        retryMode = selectCandidate(routerState, kind, ["continue", "fresh-session"], routerRandom) as RetryMode;
+        routePick = { kind, candidate: retryMode };
+      }
 
       plan = save(markRunning(plan, [taskId]));
       emit({
@@ -841,6 +855,13 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         }
         const applied = applyVerifyOutcome(plan, taskId, finalVerdict);
         plan = save(applied.plan);
+        if (routePick && routerEnabled) {
+          routerState = reinforce(routerState, routePick.kind, routePick.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
         // 通过 = 产生一条可复用的事实。失败不写：错的结论比没有结论更贵。
         if (applied.blocked === false && finalVerdict.ok) {
           appendKnowledge(deps.cwd, {
