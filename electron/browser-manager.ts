@@ -409,7 +409,18 @@ export class BrowserManager {
     const tab = this.activeTab();
     if (tab) tab.ready = false;
     this.ready = false;
-    await surface.webContents.loadURL(url);
+    try {
+      await surface.webContents.loadURL(url);
+    } catch (error) {
+      // Chromium 会用 ERR_ABORTED (-3) 拒绝被重定向/新导航顶掉的加载，这不是失败：
+      // 真实结果由后续 did-navigate / did-stop-loading 事件体现。
+      const message = error instanceof Error ? error.message : String(error);
+      if (/ERR_ABORTED|\(-3\)/.test(message)) {
+        this.emitState();
+        return;
+      }
+      throw error;
+    }
     this.emitState();
   }
 
