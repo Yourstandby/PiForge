@@ -1,6 +1,26 @@
 import type { IpcRendererEvent } from "electron";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
+type BrowserStatePayload = {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  visible: boolean;
+  tabs?: Array<{
+    id: string;
+    url: string;
+    title: string;
+    loading: boolean;
+    ready: boolean;
+    canGoBack: boolean;
+    canGoForward: boolean;
+    active: boolean;
+  }>;
+  activeTabId?: string | null;
+};
+
 const preloadPage = globalThis as typeof globalThis & {
   addEventListener?: (event: string, listener: () => void) => void;
   document?: {
@@ -82,8 +102,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   browserAction: (action: "back" | "forward" | "reload" | "stop") =>
     ipcRenderer.invoke("browser:action", action),
   browserGetState: () => ipcRenderer.invoke("browser:get-state"),
-  onBrowserState: (callback: (state: { url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; visible: boolean }) => void) => {
-    const listener = (_event: IpcRendererEvent, state: { url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; visible: boolean }) => callback(state);
+  browserOpenTab: (url?: string) => ipcRenderer.invoke("browser:tab-open", url),
+  browserActivateTab: (id: string) => ipcRenderer.invoke("browser:tab-activate", id),
+  browserCloseTab: (id: string) => ipcRenderer.invoke("browser:tab-close", id),
+  onBrowserState: (callback: (state: BrowserStatePayload) => void) => {
+    const listener = (_event: IpcRendererEvent, state: BrowserStatePayload) => callback(state);
     ipcRenderer.on("browser:state", listener);
     return () => ipcRenderer.off("browser:state", listener);
   },
