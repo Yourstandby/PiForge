@@ -101,6 +101,30 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
   const failures = input.failures ?? [];
   const lines: string[] = [input.brief.trim()];
 
+  // 稳定前缀（同任务重试时字节不变，便于 prompt cache 命中）：brief → 验收命令 → 技能 → 事实 → 硬约束
+  const commands = (input.verifyCommands ?? []).filter((command) => command.trim().length > 0);
+  if (commands.length > 0) {
+    lines.push("");
+    lines.push("机器会按顺序跑这些命令，全绿才算完成：");
+    for (const command of commands) lines.push(`  ${command}`);
+  }
+
+  const skills = (input.skills ?? []).filter((line) => line.trim().length > 0);
+  if (skills.length > 0) {
+    lines.push("");
+    lines.push(...skills);
+  }
+
+  const knowledge = (input.knowledge ?? []).filter((line) => line.trim().length > 0);
+  if (knowledge.length > 0) {
+    lines.push("");
+    lines.push(...knowledge);
+  }
+
+  lines.push("");
+  lines.push(GUARD_RAIL);
+
+  // 动态尾部（每次重试都会变）：拆分说明 → 重派说明 → 失败原文 → 反馈
   if (input.splitFrom) {
     lines.push("");
     lines.push(
@@ -109,10 +133,7 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
     );
   }
 
-  if (input.retryMode === null && failures.length === 0) {
-    lines.push("");
-    lines.push(GUARD_RAIL);
-  } else if (input.retryMode === "fresh-session") {
+  if (input.retryMode === "fresh-session") {
     lines.push("");
     lines.push(
       `接管说明（这是任务 ${input.taskId} 的第 ${input.attempt} 次尝试）：` +
@@ -126,42 +147,19 @@ export function buildWorkerTaskText(input: WorkerTaskTextInput): string {
       );
     }
     lines.push(...renderFailures(failures, maxTailChars));
-    lines.push("");
-    lines.push(GUARD_RAIL);
-  } else {
+  } else if (input.retryMode !== null || failures.length > 0) {
     lines.push("");
     lines.push(
       `续跑说明（这是同一任务的第 ${input.attempt} 轮）：前面几轮已经在这个工作区里改过文件，` +
         "先看当前状态再动手，**不要重做已经改好的部分**。",
     );
     lines.push(...renderFailures(failures, maxTailChars));
-    lines.push("");
-    lines.push(GUARD_RAIL);
   }
 
   const feedback = (input.feedback ?? []).filter((line) => line.trim().length > 0);
   if (feedback.length > 0) {
     lines.push("");
     lines.push(...feedback);
-  }
-
-  const knowledge = (input.knowledge ?? []).filter((line) => line.trim().length > 0);
-  if (knowledge.length > 0) {
-    lines.push("");
-    lines.push(...knowledge);
-  }
-
-  const skills = (input.skills ?? []).filter((line) => line.trim().length > 0);
-  if (skills.length > 0) {
-    lines.push("");
-    lines.push(...skills);
-  }
-
-  const commands = (input.verifyCommands ?? []).filter((command) => command.trim().length > 0);
-  if (commands.length > 0) {
-    lines.push("");
-    lines.push("机器会按顺序跑这些命令，全绿才算完成：");
-    for (const command of commands) lines.push(`  ${command}`);
   }
 
   return lines.filter((line) => line !== undefined).join("\n");

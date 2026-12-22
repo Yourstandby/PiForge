@@ -7,6 +7,7 @@ import { emptyPlan, newNode, saveProjectPlan, type ProjectPlan } from "./project
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
 import type { CommandRunner } from "./verify-runner.ts";
+import { buildWorkerTaskText } from "./worker-task-text.ts";
 import {
   ROUTER_MAX_STRENGTH,
   ROUTER_MIN_SAMPLES,
@@ -257,6 +258,44 @@ test("router 接入：默认关时行为不变，也不生成 .pi/loop-router.js
     assert.deepEqual(retryModes, [null, "continue", "fresh-session"]);
     assert.equal(existsSync(join(cwd, ".pi", "loop-router.json")), false);
   });
+});
+
+test("prompt cache：同任务两次派活共享稳定前缀（到硬约束那一段字节一致）", () => {
+  const base = {
+    brief: "改 lib/render/foo.ts",
+    taskId: "a",
+    verifyCommands: ["npx tsc --noEmit"],
+    skills: ["skill: render"],
+    knowledge: ["事实：x 已存在"],
+  };
+  const first = buildWorkerTaskText({ ...base, attempt: 1, retryMode: null });
+  const retry = buildWorkerTaskText({
+    ...base,
+    attempt: 2,
+    retryMode: "continue",
+    failures: [{ attempt: 1, fingerprint: "fp-1", outputTail: "✖ 用例A" }],
+  });
+  let i = 0;
+  while (i < first.length && i < retry.length && first[i] === retry[i]) i += 1;
+  const guardIndex = first.indexOf("硬约束：");
+  assert.ok(guardIndex > 0);
+  assert.ok(i > guardIndex, "稳定前缀应至少覆盖 brief+命令+技能+事实+硬约束");
+});
+
+test("prompt cache：动态段（轮次/失败/反馈）都在硬约束之后", () => {
+  const text = buildWorkerTaskText({
+    brief: "b",
+    taskId: "a",
+    attempt: 2,
+    retryMode: "continue",
+    failures: [{ attempt: 1, fingerprint: "fp-1", outputTail: "✖ 用例A" }],
+    feedback: ["人打回：改接口"],
+  });
+  const guardAt = text.indexOf("硬约束：");
+  assert.ok(guardAt > 0);
+  assert.ok(text.indexOf("续跑说明") > guardAt);
+  assert.ok(text.indexOf("第 1 次失败") > guardAt);
+  assert.ok(text.indexOf("人打回") > guardAt);
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
