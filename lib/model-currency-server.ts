@@ -66,6 +66,31 @@ export function loadModelCurrencies(agentDir: string): Record<string, CostCurren
   return map;
 }
 
+/**
+ * 找出有 cost 却没有合法 currency 的模型（"provider/model" 列表）。
+ * 保存模型配置时用它把币种拦在上游，避免人民币报价被默认按 USD 折算。
+ */
+export function missingCostCurrencyModels(data: unknown): string[] {
+  const missing: string[] = [];
+  const root = (data && typeof data === "object" ? data : {}) as { providers?: unknown };
+  const providers = root.providers;
+  if (!providers || typeof providers !== "object") return missing;
+  for (const [providerName, provider] of Object.entries(providers as Record<string, unknown>)) {
+    const models = (provider as { models?: unknown } | null)?.models;
+    if (!Array.isArray(models)) continue;
+    for (const model of models) {
+      const row = model as { id?: unknown; cost?: unknown } | null;
+      if (!row || typeof row !== "object" || !row.cost || typeof row.cost !== "object") continue;
+      const declared = (row.cost as { currency?: unknown }).currency;
+      const raw = typeof declared === "string" ? declared.trim().toUpperCase() : "";
+      if (raw !== "USD" && raw !== "CNY") {
+        missing.push(providerName + "/" + String(row.id ?? "?"));
+      }
+    }
+  }
+  return missing;
+}
+
 /** 计价币种：usage 显式声明 > 模型目录声明 > provider 默认 > USD。 */
 export function resolveModelCostCurrency(
   provider: string | null | undefined,

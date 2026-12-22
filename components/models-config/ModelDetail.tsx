@@ -53,14 +53,14 @@ export function ModelDetail({
   const costVal = (k: CostRateKey) => model.cost?.[k] !== undefined ? String(model.cost[k]) : "";
   const setCost = (k: CostRateKey, v: string) => {
     const n = parseFloat(v);
-    onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: isNaN(n) ? undefined : n } });
+    onChange({ ...model, cost: { ...(model.cost ?? {}), currency: costCurrency, [k]: isNaN(n) ? undefined : n } });
   };
   const costCurrency: ModelCostCurrency = model.cost?.currency ?? "USD";
   const setCostCurrency = (currency: ModelCostCurrency) =>
     onChange({ ...model, cost: { ...(model.cost ?? {}), currency } });
   const tiers = model.cost?.tiers ?? [];
   const setTiers = (next: ModelCostTier[]) =>
-    onChange({ ...model, cost: { ...(model.cost ?? {}), tiers: next.length ? next : undefined } });
+    onChange({ ...model, cost: { ...(model.cost ?? {}), currency: costCurrency, tiers: next.length ? next : undefined } });
   const updateTier = (index: number, patchValue: Partial<ModelCostTier>) =>
     setTiers(tiers.map((tier, i) => (i === index ? { ...tier, ...patchValue } : tier)));
   const testSummary = (() => {
