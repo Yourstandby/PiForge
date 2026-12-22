@@ -197,6 +197,8 @@ export interface AgentsFrame {
    * activity 只活在内存里，进程一重启历史消息的账就没了 —— 这份才是历史的来源。
    */
   usage: SessionUsageView[];
+  /** 协作场账本快照（按 parentSessionId）：场预算用它保持实时，不用等子 Agent 事件。 */
+  pools?: Record<string, SubagentPoolBudget>;
 }
 
 /** 快照端点只给 sessions，activity 缺省保留上一帧（见 createLiveFeed 的 merge）。 */
@@ -204,7 +206,7 @@ async function loadAgentsFrame(): Promise<AgentsFrame | null> {
   const data = await getJson("/api/agents");
   const sessions = listOf<string>(data, "sessions");
   if (!sessions) return null;
-  return { sessions, activity: [], usage: [] };
+  return { sessions, activity: [], usage: [], pools: {} };
 }
 
 export const agentsFeed = createLiveFeed<AgentsFrame>(
@@ -215,12 +217,14 @@ export const agentsFeed = createLiveFeed<AgentsFrame>(
       sessions?: string[];
       activity?: SessionActivityView[];
       usage?: SessionUsageView[];
+      pools?: Record<string, SubagentPoolBudget>;
     } | null;
     if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
     return {
       sessions: data.sessions,
       activity: Array.isArray(data.activity) ? data.activity : [],
       usage: Array.isArray(data.usage) ? data.usage : [],
+      pools: data.pools ?? {},
     };
   },
   loadAgentsFrame,
@@ -233,6 +237,7 @@ export const agentsFeed = createLiveFeed<AgentsFrame>(
     sessions: next.sessions,
     activity: next.activity,
     usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+    pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
   }),
   /**
    * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
@@ -242,6 +247,7 @@ export const agentsFeed = createLiveFeed<AgentsFrame>(
     sessions: next.sessions,
     activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
     usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
+    pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
   }),
 );
 

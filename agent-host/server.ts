@@ -729,6 +729,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         sessions: [...getRpcSessionRegistry().keys()],
         activity: getSessionActivity(),
         usage: sessionUsages(),
+        pools: listSubagentPools(),
       };
       for (const subscription of targets) sendEvent(subscription, topic, payload);
       return;

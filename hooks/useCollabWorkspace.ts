@@ -160,7 +160,6 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
   const subagentsSnapshot =
     useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null);
   const subagents = subagentsSnapshot?.agents ?? EMPTY_SUBAGENTS;
-  const collabPool = subagentsSnapshot?.pools?.[sessionId] ?? null;
   const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
   const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
   /**
@@ -339,6 +338,8 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
    * 一条流覆盖所有会话，前端零轮询。推送还没到时才用兜底探活。
    */
   const agentsFrame = useSyncExternalStore(agentsFeed.subscribe, agentsFeed.getSnapshot, () => null);
+  /** 场预算优先取 agents 流（带主 Agent 活动，更新更及时），缺了回退 subagents 流。 */
+  const collabPool = agentsFrame?.pools?.[sessionId] ?? subagentsSnapshot?.pools?.[sessionId] ?? null;
   /**
    * 主 Agent 的活动（工具行/思考）：右栏 Director 的状态、进度与左栏的工具行都吃它。
    * 与黑板是两条腿：黑板是"说完了什么"，这里是"正在干什么"。

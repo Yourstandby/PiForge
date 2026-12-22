@@ -1022,3 +1022,4 @@
   .pf-collab .board { min-height: 360px; }
   .pf-collab .drawer { width: 100%; }
 }
+.pf-collab .board-meta[data-pool-warn="true"] { color: #8A4008; font-weight: 600; }
