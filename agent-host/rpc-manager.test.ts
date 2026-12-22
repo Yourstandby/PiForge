@@ -1365,6 +1365,52 @@ test("abort 后对排队消息点立即发送：settled 一到立刻派发，不
   await w.destroy();
 });
 
+test("abort 在途时立即发送：消息留在队列里，不 steer 进将被丢弃的流", async () => {
+  let releaseAbort: (() => void) | null = null;
+  let steerCalls = 0;
+  const inner = makeStubInner({
+    isStreaming: true,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    steer: async () => {
+      steerCalls += 1;
+    },
+    abort: () => {
+      if (releaseAbort) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        releaseAbort = resolve;
+      });
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  w.start();
+  const queued = (await w.send({ type: "follow_up", message: "queued" })) as {
+    revision: number;
+    items: Array<{ id: string }>;
+  };
+  const itemId = queued.items[0].id;
+  const aborting = w.send({ type: "abort" });
+  await flushMicrotasks();
+
+  const snap = (await w.send({
+    type: "expedite_follow_up",
+    id: itemId,
+    expectedRevision: queued.revision,
+  })) as { items: Array<{ id: string }> };
+  assert.deepEqual(
+    snap.items.map((i) => i.id),
+    [itemId],
+    "abort 在途时立即发送必须把消息留在队列里",
+  );
+  assert.equal(steerCalls, 0, "不能 steer 进马上被 abort 清空的队列");
+
+  (releaseAbort as unknown as () => void)();
+  await aborting;
+  await w.destroy();
+});
+
 test("兜底重排撞上仍在流式只重新排队，空闲后照样派发（消息不晾死）", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   try {

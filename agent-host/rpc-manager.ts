@@ -296,6 +296,8 @@ export class AgentSessionWrapper {
     this.lateEventWindowUntil = Date.now() + AgentSessionWrapper.lateEventWindowMs;
   }
   private suppressQueuedDispatchOnSettled = false;
+  /** abort 在途：流还没真正停下，此时 steer 会进一个马上被 pi 丢掉的队列。 */
+  private abortInFlight = false;
   private resourcesChanged = false;
   private reloadingResources = false;
   /** 在途的资源重载；并发调用复用同一个 promise，不再互相拒收。 */
@@ -1475,6 +1477,7 @@ export class AgentSessionWrapper {
 
       case "abort":
         this.suppressQueuedDispatchOnSettled = true;
+        this.abortInFlight = true;
         try {
           // 只判死点「停止」之前登记的发送；abort 在途时用户新发的那条不能被一起误杀。
           const abortStartedAt = Date.now();
@@ -1487,6 +1490,8 @@ export class AgentSessionWrapper {
         } catch (error) {
           this.suppressQueuedDispatchOnSettled = false;
           throw error;
+        } finally {
+          this.abortInFlight = false;
         }
 
       case "get_state": {
@@ -1708,6 +1713,10 @@ export class AgentSessionWrapper {
        * 两条都不成必须按原位置放回队列，绝不能把用户写的消息弄丢。
        */
       case "expedite_follow_up": {
+        if (this.abortInFlight) {
+          // abort 还没收尾：steer 会进一个马上被 pi 丢掉的车队，原样留在队列里等重试。
+          return this.emitFollowUpQueue(this.followUpQueue.snapshot());
+        }
         const { item, index, snapshot } = this.followUpQueue.take(
           command.id as string,
           command.expectedRevision as number,
