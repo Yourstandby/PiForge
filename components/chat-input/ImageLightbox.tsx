@@ -378,7 +378,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
   const byteLabel = formatBytes(image.bytes);
   const originalLabel = formatBytes(image.originalBytes);
   const toolbarButton =
-    "flex h-8 w-8 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/15 hover:text-white";
+    "flex h-8 w-8 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
 
   const openContextMenu = (event: React.MouseEvent) => {
     event.preventDefault();
@@ -459,7 +459,7 @@ export function ImageLightbox({ images, index, onIndexChange, onClose }: ImageLi
           </button>
           <button
             type="button"
-            className="ml-1 flex h-8 w-8 items-center justify-center rounded-md bg-white/10 text-white transition-colors hover:bg-white/20"
+            className={`ml-1 ${toolbarButton}`}
             title={t("common.close")}
             aria-label={t("common.close")}
             onClick={requestClose}
