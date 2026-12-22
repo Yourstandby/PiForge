@@ -10,6 +10,7 @@
 import type { BoardAssignment, BoardAttachment, BoardEntry, BoardKind, BoardRole } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
 import type {
+  SubagentPoolBudget,
   SubagentThoughtView,
   SubagentView,
   SubagentToolCallView,
@@ -497,6 +498,8 @@ export interface CollabView {
   recalls: Record<string, number>;
   /** agentId → 名额已释放（黑板上有 `release:<agentId>` 记录）。刷新不丢。 */
   released: Record<string, boolean>;
+  /** 本协作场的 token 账本快照（已用/上限）；缺 = 这场还没有账本。 */
+  pool?: SubagentPoolBudget;
 }
 
 /** 15 张立绘的主色：立绘脚下的光晕靠它，20px 下认人靠颜色不靠脸。 */
@@ -1088,6 +1091,8 @@ export function keepTail<T extends { kind: string }>(items: readonly T[], limit:
 export interface CollabViewInput {
   sessionId: string;
   sessionTitle?: string;
+  /** 本协作场的 token 账本快照；缺 = 还没有账本（还没派过活）。 */
+  pool?: SubagentPoolBudget | null;
   subagents: readonly SubagentView[];
   fleet: readonly HerdrAgentView[];
   board: readonly BoardEntry[];
@@ -1849,6 +1854,7 @@ export function buildView(input: CollabViewInput): CollabView {
   }
 
   return {
+    ...(input.pool ? { pool: input.pool } : {}),
     tasks,
     caps,
     agents,

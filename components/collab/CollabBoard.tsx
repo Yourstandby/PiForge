@@ -1146,6 +1146,16 @@ export function CollabBoard({
             {activeNow > 0 ? "，" + activeNow + " 个在跑" : "，全部空闲"}
             {archived.length > 0 ? "，" + archived.length + " 个归队" : ""}
           </p>
+          {view.pool && (() => {
+            const cap = view.pool.cap;
+            const ratio = cap > 0 ? 1 - view.pool.remaining / cap : 0;
+            return (
+              <p className="board-meta" data-pool-warn={ratio >= 0.8 ? "true" : "false"}>
+                场预算 {fmtPoolTokens(view.pool.spent)} / {fmtPoolTokens(cap)}（已用 {Math.round(ratio * 100)}%）
+                {ratio >= 0.8 ? " · 该收尾了" : ""}
+              </p>
+            );
+          })()}
           <p className="board-sub" data-over={over ? "true" : "false"}>
             <i aria-hidden="true" />
             {boardSignals.length === 0
@@ -1371,4 +1381,9 @@ export function CollabBoard({
       {drawer}
     </section>
   );
+}
+
+/** 场预算数字的紧凑写法（与席位 budgetText 同一口径：>=1k 保留一位小数）。 */
+function fmtPoolTokens(n: number): string {
+  return n >= 1_000 ? Math.round(n / 100) / 10 + "k" : String(n);
 }

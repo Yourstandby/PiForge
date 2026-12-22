@@ -193,8 +193,18 @@ export type SubagentLifecycleEvent =
     }
   | { type: "subagent_finished"; agent: SubagentView; timestamp: number };
 
+/** 协作场（一个父会话 + 它派出的所有席位）的 token 账本快照：面板画「已用/上限」。 */
+export interface SubagentPoolBudget {
+  cap: number;
+  spent: number;
+  reserved: number;
+  remaining: number;
+}
+
 export interface SubagentSnapshot {
   agents: SubagentView[];
+  /** 按 parentSessionId 分场的账本快照；没有账本的会话缺省。 */
+  pools?: Record<string, SubagentPoolBudget>;
   /** Most recent lifecycle event; absent on the initial snapshot. */
   event?: SubagentLifecycleEvent;
   /** Coalesced lifecycle delta since the previous broadcast (ordered). */

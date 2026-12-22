@@ -141,6 +141,7 @@ import {
 } from "./mcp-service.ts";
 import { probeDevEnvironment } from "./dev-tools.ts";
 import {
+  listSubagentPools,
   listSubagents,
   onSubagentsChange,
   reclaimSubagent,
@@ -710,6 +711,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (topic === "subagents") {
       const payload: HostEventPayloads["subagents.changed"] = {
         agents: listSubagents(),
+        pools: listSubagentPools(),
         ...(lastSubagentEvent ? { event: lastSubagentEvent } : {}),
         ...(pendingSubagentEvents.length > 0 ? { events: [...pendingSubagentEvents] } : {}),
       };
@@ -2240,7 +2242,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         return;
       }
       case "subagents.list": {
-        result(state, frame.id, { agents: listSubagents() });
+        result(state, frame.id, { agents: listSubagents(), pools: listSubagentPools() });
         return;
       }
       // ---- 外壳层 HTTP 路由（P1-4：拆掉 Next server 后唯一的数据通道）----

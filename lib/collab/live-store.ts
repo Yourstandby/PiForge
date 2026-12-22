@@ -12,7 +12,7 @@
  */
 import type { BoardEntry } from "@contract/domains/board";
 import type { HerdrAgentView } from "@contract/domains/herdr";
-import type { SubagentView } from "@contract/domains/subagents";
+import type { SubagentPoolBudget, SubagentView } from "@contract/domains/subagents";
 import type { SessionActivityView, SessionUsageView } from "@contract/domains/session-activity";
 
 export interface LiveFeed<T> {
@@ -166,10 +166,21 @@ function listOf<T>(value: unknown, key: string): T[] | null {
   return Array.isArray(inner) ? (inner as T[]) : null;
 }
 
-export const subagentsFeed = createLiveFeed<SubagentView[]>("/api/subagents/events", (value) => {
-  const data = value as { type?: string; agents?: SubagentView[] } | null;
-  return data?.type === "subagents" && Array.isArray(data.agents) ? data.agents : null;
-}, async () => listOf<SubagentView>(await getJson("/api/subagents"), "agents"));
+export interface SubagentsFeedSnapshot {
+  agents: SubagentView[];
+  pools: Record<string, SubagentPoolBudget>;
+}
+
+function subagentsSnapshotOf(value: unknown): SubagentsFeedSnapshot | null {
+  const data = value as { agents?: SubagentView[]; pools?: Record<string, SubagentPoolBudget> } | null;
+  if (!Array.isArray(data?.agents)) return null;
+  return { agents: data.agents, pools: data.pools ?? {} };
+}
+
+export const subagentsFeed = createLiveFeed<SubagentsFeedSnapshot>("/api/subagents/events", (value) => {
+  const data = value as { type?: string } | null;
+  return data?.type === "subagents" ? subagentsSnapshotOf(value) : null;
+}, async () => subagentsSnapshotOf(await getJson("/api/subagents")));
 
 export const fleetFeed = createLiveFeed<HerdrAgentView[]>("/api/fleet/events", (value) => {
   const data = value as { type?: string; agents?: HerdrAgentView[] } | null;

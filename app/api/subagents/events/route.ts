@@ -48,13 +48,14 @@ export async function GET(req: Request) {
         }
       };
 
-      encode({ type: "subagents", agents: initial.agents });
+      encode({ type: "subagents", agents: initial.agents, pools: initial.pools });
 
       try {
         subscription = await client.subscribe("subagents", (payload) => {
           encode({
             type: "subagents",
             agents: payload.agents,
+            pools: payload.pools,
             event: payload.event,
             events: payload.events,
           });

@@ -26,6 +26,7 @@ import type { ThinkingLevel } from "./sdk-adapter.ts";
 import type { Model } from "./sdk-adapter.ts";
 import type {
   SubagentLifecycleEvent,
+  SubagentPoolBudget,
   SubagentThoughtView,
   SubagentToolCallView,
   SubagentView,
@@ -224,6 +225,13 @@ function ledgerFor(parentSessionId: string, windowTokens?: number | null): Budge
     ledgers.set(parentSessionId, ledger);
   }
   return ledger;
+}
+
+/** 各父会话的协作场账本快照（key = parentSessionId）：面板画「场预算 已用/上限」用。 */
+export function listSubagentPools(): Record<string, SubagentPoolBudget> {
+  const out: Record<string, SubagentPoolBudget> = {};
+  for (const [sessionId, ledger] of ledgers) out[sessionId] = ledger.snapshot();
+  return out;
 }
 
 /** 本会话已经烧掉的 token（会话总预算用它判余额，见 subagent-budget.ts）。 */

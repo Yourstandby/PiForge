@@ -157,8 +157,10 @@ export interface CollabWorkspaceData {
 }
 
 export function useCollabWorkspace(sessionId: string, paused = false, cwd?: string): CollabWorkspaceData {
-  const subagents =
-    useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null) ?? EMPTY_SUBAGENTS;
+  const subagentsSnapshot =
+    useSyncExternalStore(subagentsFeed.subscribe, subagentsFeed.getSnapshot, () => null);
+  const subagents = subagentsSnapshot?.agents ?? EMPTY_SUBAGENTS;
+  const collabPool = subagentsSnapshot?.pools?.[sessionId] ?? null;
   const fleet = useSyncExternalStore(fleetFeed.subscribe, fleetFeed.getSnapshot, () => null) ?? EMPTY_FLEET;
   const [board, setBoard] = useState<BoardEntry[]>(() => readBoardCache(sessionId)?.entries ?? []);
   /**
@@ -610,6 +612,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
         buildView({
           sessionId,
           ...(sessionTitle ? { sessionTitle } : {}),
+          ...(collabPool ? { pool: collabPool } : {}),
           subagents,
           fleet,
           board,
@@ -630,7 +633,7 @@ export function useCollabWorkspace(sessionId: string, paused = false, cwd?: stri
      * 需要逐秒变的地方（时长、进度）自己持有小定时器，见 CollabStream / NodeCard。
      */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now 只影响分钟级判定，见上
-    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats],
+    [sessionId, sessionTitle, subagents, fleet, board, agentRunning, parentActivity, parentSettled, seats, collabPool],
   );
 
   return { view, board, seats, now, error, post, dispatchState, agentRunning, parentStreaming, plan, warm };
