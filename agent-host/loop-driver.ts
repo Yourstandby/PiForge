@@ -50,6 +50,8 @@ import { loadGotoRule } from "./contract-extras.ts";
 import { appendKnowledge, loadKnowledge, renderKnowledge, summarizeCompletion } from "./loop-knowledge.ts";
 import { appendSessionRecord, seedFailures } from "./loop-session-log.ts";
 import { emptyRouterState, loadRouterState, reinforce, saveRouterState, selectCandidate } from "./loop-router.ts";
+import { preferenceProfile, type LoopPreference } from "./loop-preferences.ts";
+import { backoffMs, type HealingPolicy } from "./loop-healing.ts";
 import { allSkills, matchSkills, renderSkills } from "./loop-skills.ts";
 import {
   appendFeedback,
@@ -159,6 +161,12 @@ export interface LoopDriverDeps {
   routerEnabled?: boolean;
   /** 路由采样用随机源，测试注入用。 */
   routerRandom?: () => number;
+  /** 偏好档位（balanced/cost_saver/quality_first/fastest）：显式旋钮 > 档位 > 默认。 */
+  preference?: LoopPreference;
+  /** 自愈退避：重试前按指数退避等待。不给 = 不等（老行为）。 */
+  healingPolicy?: HealingPolicy;
+  /** 退避等待实现，测试注入用。 */
+  sleep?: (ms: number) => Promise<void>;
   /** 多拆分策略（decompose:<任务类型> 路由候选，路由开启时才生效）。不给 = 老行为。 */
   splitStrategies?: ReadonlyArray<{
     name: string;
@@ -388,13 +396,16 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const planRoot = deps.planRoot ?? deps.cwd;
   const now = deps.now ?? (() => Date.now());
   const startedAt = now();
+  const profile = deps.preference ? preferenceProfile(deps.preference) : null;
   const budgetFuse = deps.budgetFuse ?? envFlag("PIFORGE_LOOP_BUDGET_FUSE", true);
-  const reserveTokens = deps.reserveTokens ?? envNumber("PIFORGE_LOOP_RESERVE_TOKENS", 0);
+  const reserveTokens = deps.reserveTokens ?? envNumber("PIFORGE_LOOP_RESERVE_TOKENS", profile?.reserveTokens ?? 0);
   const reserveUsd = deps.reserveUsd ?? envNumber("PIFORGE_LOOP_RESERVE_USD", 0);
   const timeBudgetMsRaw = deps.timeBudgetMs ?? envNumber("PIFORGE_LOOP_TIME_BUDGET_MS", 0);
   const timeBudgetMs = timeBudgetMsRaw > 0 ? timeBudgetMsRaw : undefined;
-  const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", 1)));
-  const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", false);
+  const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", profile?.failureContextLimit ?? 1)));
+  const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", profile?.routerEnabled ?? false);
+  const healingPolicy = deps.healingPolicy ?? null;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let routerState = routerEnabled ? loadRouterState(deps.cwd) : emptyRouterState();
   const routerRandom = deps.routerRandom ?? Math.random;
   const splitPicks = new Map<string, { kind: string; candidate: string }>();
@@ -527,7 +538,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   for (let tick = 1; tick <= maxTicks; tick += 1) {
     const decision = decideTick({
       plan,
-      maxParallel: deps.maxParallel,
+      maxParallel: deps.maxParallel ?? profile?.maxParallel,
       pendingApprovals: pendingApprovalTaskIds(deps.cwd),
       ...(budgetFuse
         ? {
@@ -735,6 +746,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(skills.length > 0 ? { skills } : {}),
       });
+      if (healingPolicy && attemptNow > 1) await sleep(backoffMs(attemptNow - 1, healingPolicy));
       const dispatched = await deps.dispatch(current, {
         retryMode,
         failures: (failuresByTask.get(taskId) ?? []).slice(-failureContextLimit),

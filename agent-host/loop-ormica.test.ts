@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { emptyPlan, newNode, saveProjectPlan, totalRetries, type ProjectPlan } from "./project-plan.ts";
 import { finishIteration, readIterations, startIteration } from "./loop-iteration.ts";
 import { usageOf } from "./loop-runtime.ts";
+import { preferenceProfile } from "./loop-preferences.ts";
+import { backoffMs, resilientHealingPolicy } from "./loop-healing.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -479,6 +481,94 @@ test("loopTuningFromParams：只映射传进来的旋钮（预算/时长/失败�
     failureContextLimit: 2,
   });
   assert.deepEqual(loopTuningFromParams({}), {});
+});
+
+test("偏好档位：四档参数不同，balanced 是默认值", () => {
+  const balanced = preferenceProfile("balanced");
+  const saver = preferenceProfile("cost_saver");
+  const quality = preferenceProfile("quality_first");
+  const fastest = preferenceProfile("fastest");
+  assert.equal(balanced.maxParallel, 3);
+  assert.equal(saver.maxParallel, 1);
+  assert.ok(saver.reserveTokens > balanced.reserveTokens);
+  assert.equal(quality.failureContextLimit, 3);
+  assert.ok(fastest.maxParallel > balanced.maxParallel);
+  assert.equal(saver.routerEnabled, true);
+});
+
+test("偏好档位：cost_saver 的 reserveTokens 在派活前生效（余量阈值挡住）", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    let calls = 0;
+    const result = await runLoop({
+      cwd,
+      preference: "cost_saver",
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => {
+        calls += 1;
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "budget-exhausted");
+    assert.equal(calls, 0);
+  });
+});
+
+test("偏好档位：fastest 把每 tick 并行度拉到 5（4 个任务全并发）", async () => {
+  await withTempRepo(async (cwd) => {
+    const ids = ["a", "b", "c", "d"];
+    const plan = planOf(ids.map((taskId) => newNode({ taskId })), { tokenCap: 1000 });
+    saveProjectPlan(cwd, plan, 1);
+    for (const id of ids) writeContract(cwd, id, ["node --test agent-host/progress-guard.test.ts"]);
+    let active = 0;
+    let maxActive = 0;
+    const result = await runLoop({
+      cwd,
+      preference: "fastest",
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        active -= 1;
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "complete");
+    assert.equal(maxActive, 4);
+  });
+});
+
+test("自愈退避：backoffMs 指数退避且有上限", () => {
+  const policy = { baseDelayMs: 200, factor: 2, maxDelayMs: 5000 };
+  assert.equal(backoffMs(1, policy), 200);
+  assert.equal(backoffMs(2, policy), 400);
+  assert.equal(backoffMs(3, policy), 800);
+  assert.equal(backoffMs(10, policy), 5000);
+  assert.ok(backoffMs(1, resilientHealingPolicy()) > 0);
+});
+
+test("自愈退避：重试前按 attempt 等待（sleep 可注入），首次不等", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const slept: number[] = [];
+    let fails = 0;
+    const redRun: CommandRunner = async () => ({ exitCode: 1, stdout: `✖ 失败 ${++fails}`, stderr: "", timedOut: false });
+    await runLoop({
+      cwd,
+      run: redRun,
+      healingPolicy: { baseDelayMs: 5, factor: 2, maxDelayMs: 1000 },
+      sleep: async (ms: number) => {
+        slept.push(ms);
+      },
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.deepEqual(slept, [5, 10]);
+  });
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
