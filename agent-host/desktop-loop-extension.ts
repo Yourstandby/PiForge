@@ -14,7 +14,7 @@
 import { Type } from "typebox";
 import { getAgentDir } from "./sdk-adapter.ts";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension } from "./sdk-adapter.ts";
-import { loadProjectPlan } from "./project-plan.ts";
+import { loadProjectPlan, totalRetries } from "./project-plan.ts";
 import { decideLoopTask } from "./loop-decide.ts";
 import { runHooks, hookPointForEvent } from "./loop-hooks.ts";
 import { ensureOpenIteration, finishIteration, startIteration } from "./loop-iteration.ts";
@@ -320,6 +320,8 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           outcome: result.outcome,
           verified: result.summary.verified,
           total: result.summary.total,
+          retries: result.plan ? totalRetries(result.plan) : 0,
+          tokens: result.summary.tokens,
         });
         const summary = summarizeLoopResult(result);
         return {

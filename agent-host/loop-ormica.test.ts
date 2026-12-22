@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyPlan, newNode, saveProjectPlan, type ProjectPlan } from "./project-plan.ts";
+import { emptyPlan, newNode, saveProjectPlan, totalRetries, type ProjectPlan } from "./project-plan.ts";
+import { finishIteration, readIterations, startIteration } from "./loop-iteration.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
 import type { CommandRunner } from "./verify-runner.ts";
@@ -344,6 +345,56 @@ test("verify 仍串行：并行派活时同一时刻只跑一个 verify（同树
     });
     assert.equal(result.outcome, "complete");
     assert.equal(maxRun, 1);
+  });
+});
+
+test("总重试数：各任务 attempt-1 之和", () => {
+  const plan = planOf(
+    [
+      { ...newNode({ taskId: "a" }), attempt: 3 },
+      { ...newNode({ taskId: "b" }), attempt: 1 },
+      { ...newNode({ taskId: "c" }), attempt: 0 },
+    ],
+    { tokenCap: 100 },
+  );
+  assert.equal(totalRetries(plan), 2);
+});
+
+test("iterations.json：finishIteration 记下 retries 与 tokens，可读回", async () => {
+  await withTempRepo((cwd) => {
+    const started = startIteration(cwd, { requirement: "r", inheritance: "none" });
+    assert.equal(started.ok, true);
+    finishIteration(cwd, { outcome: "complete", verified: 2, total: 2, retries: 3, tokens: 1234 });
+    const ledger = readIterations(cwd);
+    assert.equal(ledger.current?.retries, 3);
+    assert.equal(ledger.current?.tokens, 1234);
+  });
+});
+
+test("iterations.json：老记录缺 retries/tokens 时读回默认 0", async () => {
+  await withTempRepo((cwd) => {
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".pi", "iterations.json"),
+      JSON.stringify({
+        version: 1,
+        current: {
+          id: "iter-old",
+          requirement: "旧",
+          startedAt: 1,
+          finishedAt: 2,
+          outcome: "complete",
+          verified: 1,
+          total: 1,
+          inheritance: "partial",
+        },
+        history: [],
+      }),
+      "utf8",
+    );
+    const ledger = readIterations(cwd);
+    assert.equal(ledger.current?.retries, 0);
+    assert.equal(ledger.current?.tokens, 0);
   });
 });
 
