@@ -1273,6 +1273,51 @@ test("abort 之后再排队：settled 依然会派发这条消息（不留死队
   await w.destroy();
 });
 
+test("abort 只判死停止前登记的发送：abort 在途时新发的消息不被误报未送达", async () => {
+  let releaseAbort: (() => void) | null = null;
+  const inner = makeStubInner({
+    isStreaming: false,
+    sessionManager: {
+      getBranch: () => [],
+      getHeader: () => ({ cwd: "D:/project" }),
+    },
+    prompt: async () => {},
+    abort: () => {
+      if (releaseAbort) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        releaseAbort = resolve;
+      });
+    },
+  });
+  const w = new AgentSessionWrapper(inner);
+  w.start();
+  const events: Array<{ type?: string; clientMessageId?: string; state?: string }> = [];
+  w.onEvent((e) => events.push(e as { type?: string; clientMessageId?: string; state?: string }));
+
+  await w.send({ type: "prompt", message: "old", clientMessageId: "old-id" });
+  // 让 old 的 sentAt 严格早于 abortStartedAt，避免同一毫秒撞车。
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  (inner as unknown as { isStreaming: boolean }).isStreaming = true;
+  const aborting = w.send({ type: "abort" });
+  await flushMicrotasks();
+  assert.ok(releaseAbort, "abort 应停在等待底层停流");
+
+  (inner as unknown as { isStreaming: boolean }).isStreaming = false;
+  await w.send({ type: "prompt", message: "new", clientMessageId: "new-id" });
+
+  (releaseAbort as unknown as () => void)();
+  await aborting;
+
+  const lost = events.filter((e) => e.type === "delivery_state" && e.state === "lost");
+  assert.deepEqual(
+    lost.map((e) => e.clientMessageId),
+    ["old-id"],
+    "停止前登记的发送判死；abort 在途时新发的那条不能被一起误杀",
+  );
+  await w.destroy();
+});
+
 test("兜底重排撞上仍在流式只重新排队，空闲后照样派发（消息不晾死）", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   try {

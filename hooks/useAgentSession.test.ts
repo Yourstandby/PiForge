@@ -79,6 +79,14 @@ test("dispatched queued message gets a user bubble before its echo", () => {
   assert.ok(source.includes("handleFollowUpDispatched,"), "hook 依赖要补上");
 });
 
+test("派发时把被 abort 竞态标成 failed 的气泡恢复成 pending", () => {
+  const block = source.slice(
+    source.indexOf("const handleFollowUpDispatched"),
+    source.indexOf("const handlePendingSteerFailed")
+  );
+  assert.match(block, /existingState === "queued" \|\| existingState === "failed"/);
+});
+
 test("transcript reload prunes expired echoes instead of dropping in-flight sends", () => {
   const block = source.slice(
     source.indexOf("const loadSession = useCallback"),
