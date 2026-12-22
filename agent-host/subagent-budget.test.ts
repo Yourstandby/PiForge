@@ -5,7 +5,11 @@ import {
   FLOOR_TOKENS,
   MIN_USABLE_TOKENS,
   WINDOW_CEILING_RATIO,
+  COLLAB_BUDGET_ENV,
+  POOL_WARN_RATIO,
   createBudgetLedger,
+  poolCapFor,
+  poolUsedRatio,
   estimateTaskTokens,
   resolveSubagentBudget,
   resolveTier,
@@ -116,4 +120,18 @@ test("会话总预算：剩余不够就按余额降档，低于可用线直接�
 test("显式预算也受窗口 80% 与余额双重夹紧", () => {
   const b = resolveSubagentBudget({ explicitTokens: 10_000_000, windowTokens: 200_000 });
   assert.equal(b.tokens, Math.round(200_000 * WINDOW_CEILING_RATIO));
+});
+
+test("协作场预算：环境变量显式覆盖，非法值回落窗口 × 2", () => {
+  assert.equal(poolCapFor(200_000, {}), 400_000);
+  assert.equal(poolCapFor(200_000, { [COLLAB_BUDGET_ENV]: "150000" }), 150_000);
+  assert.equal(poolCapFor(200_000, { [COLLAB_BUDGET_ENV]: "abc" }), 400_000);
+  assert.equal(poolCapFor(200_000, { [COLLAB_BUDGET_ENV]: "100" }), 400_000, "低于可用线当没配");
+});
+
+test("协作场占用比例：已花 + 已预留同口径，到 80% 才提醒", () => {
+  assert.equal(poolUsedRatio({ cap: 400_000, spent: 100_000 }), 0.25);
+  assert.equal(poolUsedRatio({ cap: 400_000, spent: 300_000, reserved: 20_000 }), 0.8);
+  assert.equal(poolUsedRatio({ cap: 0, spent: 10 }), 0);
+  assert.equal(poolUsedRatio({ cap: 400_000, spent: 300_000, reserved: 20_000 }) >= POOL_WARN_RATIO, true);
 });

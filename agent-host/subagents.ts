@@ -51,6 +51,8 @@ import {
 import {
   createBudgetLedger,
   poolCapFor,
+  poolUsedRatio,
+  POOL_WARN_RATIO,
   resolveSubagentBudget,
   resolveSpawnMaxTurns,
   type BudgetLedger,
@@ -268,8 +270,14 @@ function budgetLineOf(record: SubagentRecord): string {
   const used = record.contextTokens === null ? "n/a" : compactTokens(record.contextTokens);
   const tier = record.budgetTier ? ` · tier ${record.budgetTier}` : "";
   const pool = record.ledger.snapshot();
+  const ratio = poolUsedRatio(pool);
+  const pct = Math.round(ratio * 100);
+  const warn = ratio >= POOL_WARN_RATIO
+    ? `（场预算已用 ${pct}%，请尽快收尾，不要再派新活）`
+    : "";
+  const usedPct = ratio > 0 ? ` · pool used ${pct}%` : "";
   /* 池余额也要报：主 Agent 靠它判断「还能不能再派一个」，而不是撞到拒绝才知道。 */
-  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left`;
+  return `budget: turns ${turns} · context ${used}/${compactTokens(record.contextBudget)} tokens${tier} · pool ${compactTokens(pool.remaining)}/${compactTokens(pool.cap)} left${usedPct}${warn}`;
 }
 
 /** 把这一位没用掉的预留退回池子。幂等：退完把 reserved 归零。 */
