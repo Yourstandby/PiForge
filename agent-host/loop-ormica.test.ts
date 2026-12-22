@@ -999,3 +999,62 @@ test("宿主闸加强：只有 assert.ok(变量) 的真值断言判无价值新�
   const strong = before + 'test("strong", () => { assert.equal(typeof checkGuard, "function"); });\n';
   assert.equal(checkNewTestSubstance(before, strong, ["checkGuard"]).ok, true);
 });
+
+test("durable 恢复：上次驱动死在半路留下 running 节点，冷启动记崩溃并重派完成", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf(
+      [{ ...newNode({ taskId: "a" }), status: "running", attempt: 1 }],
+      { tokenCap: 100 },
+    );
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.equal(result.outcome, "complete");
+    assert.ok(result.events.some((event) => event.type === "recovered"));
+    assert.equal(result.plan?.nodes[0].crashes, 1);
+    assert.equal(result.plan?.nodes[0].status, "verified");
+  });
+});
+
+test("goto 并发：两个任务同 tick 触发 goto 都生效，不互相覆盖", async () => {
+  await withTempRepo(async (cwd) => {
+    const base = planOf(
+      [
+        { ...newNode({ taskId: "root" }), status: "verified" },
+        { ...newNode({ taskId: "a", dependsOn: ["root"] }), status: "pending" },
+        { ...newNode({ taskId: "b", dependsOn: ["root"] }), status: "pending" },
+      ],
+      { tokenCap: 1000 },
+    );
+    saveProjectPlan(cwd, base, 1);
+    for (const id of ["a", "b"]) {
+      const dir = join(cwd, ".pi", "tasks", id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "contract.json"),
+        JSON.stringify({
+          taskId: id,
+          onFailure: { goto: "root", maxDepth: 1 },
+          slices: [{ id: "w1", paths: [id + ".ts"], verify: ["node --test agent-host/progress-guard.test.ts"] }],
+        }),
+        "utf8",
+      );
+    }
+    writeContract(cwd, "root", ["node --test agent-host/progress-guard.test.ts"]);
+    let fails = 0;
+    const redRun: CommandRunner = async () => ({ exitCode: 1, stdout: `✖ 失败 ${++fails}`, stderr: "", timedOut: false });
+    const result = await runLoop({
+      cwd,
+      run: redRun,
+      maxTicks: 4,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    const gotos = result.events.filter((event) => event.type === "goto");
+    const gotoIds = new Set(gotos.map((event) => (event as { taskId?: string }).taskId));
+    assert.deepEqual([...gotoIds].sort(), ["a", "b"]);
+  });
+});
