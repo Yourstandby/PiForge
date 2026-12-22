@@ -7,6 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "./sdk-adapter.
 import type { SubagentLifecycleEvent } from "../contract/domains/subagents.ts";
 import {
   SubagentError,
+  listSubagentPools,
   listSubagents,
   onSubagentsChange,
   reclaimSubagent,
@@ -68,6 +69,12 @@ test("spawnSubagent runs an isolated child and returns its final answer", { time
       assert.equal(result.agent.name, "researcher");
       assert.equal(result.agent.status, "completed");
       assert.match(result.text, /sub-agent final report/);
+      const pools = listSubagentPools();
+      const ownPool = pools["parent-session"];
+      assert.ok(ownPool, "派活后这一场应有账本快照");
+      assert.ok(ownPool.cap > 0, "场上限必须为正");
+      assert.equal(ownPool.spent + ownPool.reserved + ownPool.remaining, ownPool.cap, "spent + reserved + remaining = cap");
+      assert.equal(ownPool.reserved, 0, "收尾后预留要退回池子");
       assert.ok(result.agent.endedAt);
       assert.ok(result.agent.durationMs >= 0);
       // No test/build result in the report: the guardrail flags it, but the

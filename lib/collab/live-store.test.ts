@@ -165,3 +165,28 @@ test("推送帧是权威整帧：空 activity 必须清空，不能保留上一�
     "推送里 usage 空着只表示这帧没带：计费是累计账，清掉就等于计费条变空",
   );
 });
+
+test("agents 帧的 pools：缺省空对象，推送/补帧的空 pools 都保留上一帧", async () => {
+  const { parseAgentsFrame, mergeAgentsPush, mergeAgentsLoad } = await import("./live-store.ts");
+  const pool = { cap: 400_000, spent: 100_000, reserved: 0, remaining: 300_000 };
+  const parsed = parseAgentsFrame({ type: "agents", sessions: ["s1"], usage: [], pools: { s1: pool } });
+  assert.deepEqual(parsed?.pools, { s1: pool });
+  assert.deepEqual(parseAgentsFrame({ type: "agents", sessions: ["s1"] })?.pools, {});
+  assert.equal(parseAgentsFrame({ type: "nope", sessions: [] }), null);
+
+  const prev = { sessions: ["s1"], activity: [], usage: [], pools: { s1: pool } };
+  const empty = { sessions: ["s1"], activity: [], usage: [], pools: {} };
+  assert.deepEqual(mergeAgentsPush(prev, empty).pools, { s1: pool }, "空 pools 不许抹掉上一帧");
+  assert.deepEqual(mergeAgentsLoad(prev, empty).pools, { s1: pool }, "补帧同口径");
+  const fresh = { cap: 500_000, spent: 10_000, reserved: 0, remaining: 490_000 };
+  const next = { sessions: ["s1"], activity: [], usage: [], pools: { s1: fresh } };
+  assert.deepEqual(mergeAgentsPush(prev, next).pools, { s1: fresh });
+});
+
+test("subagents 帧解析成 {agents, pools}", async () => {
+  const { subagentsSnapshotOf } = await import("./live-store.ts");
+  const pool = { cap: 400_000, spent: 1, reserved: 2, remaining: 399_997 };
+  assert.deepEqual(subagentsSnapshotOf({ agents: [], pools: { s1: pool } }), { agents: [], pools: { s1: pool } });
+  assert.deepEqual(subagentsSnapshotOf({ agents: [] }), { agents: [], pools: {} });
+  assert.equal(subagentsSnapshotOf({ agents: "nope" }), null);
+});

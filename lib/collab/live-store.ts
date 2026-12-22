@@ -171,7 +171,7 @@ export interface SubagentsFeedSnapshot {
   pools: Record<string, SubagentPoolBudget>;
 }
 
-function subagentsSnapshotOf(value: unknown): SubagentsFeedSnapshot | null {
+export function subagentsSnapshotOf(value: unknown): SubagentsFeedSnapshot | null {
   const data = value as { agents?: SubagentView[]; pools?: Record<string, SubagentPoolBudget> } | null;
   if (!Array.isArray(data?.agents)) return null;
   return { agents: data.agents, pools: data.pools ?? {} };
@@ -209,46 +209,56 @@ async function loadAgentsFrame(): Promise<AgentsFrame | null> {
   return { sessions, activity: [], usage: [], pools: {} };
 }
 
-export const agentsFeed = createLiveFeed<AgentsFrame>(
-  "/api/agents/events",
-  (value) => {
-    const data = value as {
-      type?: string;
-      sessions?: string[];
-      activity?: SessionActivityView[];
-      usage?: SessionUsageView[];
-      pools?: Record<string, SubagentPoolBudget>;
-    } | null;
-    if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
-    return {
-      sessions: data.sessions,
-      activity: Array.isArray(data.activity) ? data.activity : [],
-      usage: Array.isArray(data.usage) ? data.usage : [],
-      pools: data.pools ?? {},
-    };
-  },
-  loadAgentsFrame,
-  /**
-   * 推送帧：activity 是权威的 —— 空数组就是"没人跑了"，必须清空（否则面板永远
-   * 显示「1 个在跑」）。usage 相反：它是累计账，空只可能是"这一帧没带"（订阅首帧
-   * 与心跳帧都带 usage: []），清掉就等于计费条变空。
-   */
-  (previous, next) => ({
+export function parseAgentsFrame(value: unknown): AgentsFrame | null {
+  const data = value as {
+    type?: string;
+    sessions?: string[];
+    activity?: SessionActivityView[];
+    usage?: SessionUsageView[];
+    pools?: Record<string, SubagentPoolBudget>;
+  } | null;
+  if (data?.type !== "agents" || !Array.isArray(data.sessions)) return null;
+  return {
+    sessions: data.sessions,
+    activity: Array.isArray(data.activity) ? data.activity : [],
+    usage: Array.isArray(data.usage) ? data.usage : [],
+    pools: data.pools ?? {},
+  };
+}
+
+/**
+ * 推送帧：activity 是权威的 —— 空数组就是"没人跑了"，必须清空（否则面板永远
+ * 显示「1 个在跑」）。usage 相反：它是累计账，空只可能是"这一帧没带"（订阅首帧
+ * 与心跳帧都带 usage: []），清掉就等于计费条变空。pools 同 usage 口径。
+ */
+export function mergeAgentsPush(previous: AgentsFrame | null, next: AgentsFrame): AgentsFrame {
+  return {
     sessions: next.sessions,
     activity: next.activity,
     usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
     pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
-  }),
-  /**
-   * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
-   * 空字段一律保留上一帧。
-   */
-  (previous, next) => ({
+  };
+}
+
+/**
+ * 补帧：快照端点只给 sessions，activity/usage 都是"没给"而不是"没有"，
+ * 空字段一律保留上一帧。
+ */
+export function mergeAgentsLoad(previous: AgentsFrame | null, next: AgentsFrame): AgentsFrame {
+  return {
     sessions: next.sessions,
     activity: next.activity.length > 0 ? next.activity : (previous?.activity ?? []),
     usage: next.usage.length > 0 ? next.usage : (previous?.usage ?? []),
     pools: next.pools && Object.keys(next.pools).length > 0 ? next.pools : (previous?.pools ?? {}),
-  }),
+  };
+}
+
+export const agentsFeed = createLiveFeed<AgentsFrame>(
+  "/api/agents/events",
+  parseAgentsFrame,
+  loadAgentsFrame,
+  mergeAgentsPush,
+  mergeAgentsLoad,
 );
 
 /** 黑板增量帧：head 是游标，entries 是自上次以来新增的那几条。 */
