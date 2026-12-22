@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyPlan, newNode, saveProjectPlan, type ProjectPlan } from "./project-plan.ts";
 import { decideTick } from "./loop-tick.ts";
-import { runLoop, type DispatchResult } from "./loop-driver.ts";
+import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
 import type { CommandRunner } from "./verify-runner.ts";
 
 function planOf(nodes: ProjectPlan["nodes"], patch: Partial<ProjectPlan> = {}): ProjectPlan {
@@ -118,6 +118,55 @@ test("drive：budgetFuse=false 退回老行为，照常派活", async () => {
     });
     assert.equal(result.outcome, "complete");
     assert.equal(dispatchCalls, 1);
+  });
+});
+
+test("上下文精简：重派默认只带最近 1 条失败（省 token）", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: number[] = [];
+    let fails = 0;
+    const redRun: CommandRunner = async () => ({ exitCode: 1, stdout: `✖ 失败 ${++fails}`, stderr: "", timedOut: false });
+    const result = await runLoop({
+      cwd,
+      run: redRun,
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        seen.push(context.failures.length);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(result.outcome, "stalled");
+    assert.ok(seen.length >= 2);
+    assert.equal(seen[0], 0);
+    assert.equal(Math.max(...seen.slice(1)), 1);
+  });
+});
+
+test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const seen: number[] = [];
+    let fails = 0;
+    const redRun = async (): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> => ({
+      exitCode: 1,
+      stdout: `✖ 失败 ${++fails}`,
+      stderr: "",
+      timedOut: false,
+    });
+    await runLoop({
+      cwd,
+      run: redRun,
+      failureContextLimit: 2,
+      dispatch: async (_node, context: DispatchContext): Promise<DispatchResult> => {
+        seen.push(context.failures.length);
+        return { ok: true, tokensUsed: 0 };
+      },
+    });
+    assert.equal(Math.max(...seen), 2);
   });
 });
 

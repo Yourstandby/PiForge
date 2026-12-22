@@ -152,6 +152,8 @@ export interface LoopDriverDeps {
   reserveUsd?: number;
   /** 本轮时长上限（毫秒）。不给 = 不按时长熔断（或 env PIFORGE_LOOP_TIME_BUDGET_MS）。 */
   timeBudgetMs?: number;
+  /** 重派时最多带几条失败记录（默认 1，省 token；env PIFORGE_LOOP_FAILURE_CONTEXT）。 */
+  failureContextLimit?: number;
 }
 
 function envFlag(name: string, fallback: boolean): boolean {
@@ -381,6 +383,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const reserveUsd = deps.reserveUsd ?? envNumber("PIFORGE_LOOP_RESERVE_USD", 0);
   const timeBudgetMsRaw = deps.timeBudgetMs ?? envNumber("PIFORGE_LOOP_TIME_BUDGET_MS", 0);
   const timeBudgetMs = timeBudgetMsRaw > 0 ? timeBudgetMsRaw : undefined;
+  const failureContextLimit = Math.max(1, Math.trunc(deps.failureContextLimit ?? envNumber("PIFORGE_LOOP_FAILURE_CONTEXT", 1)));
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
   const emit = (event: LoopEvent) => {
@@ -697,7 +700,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       });
       const dispatched = await deps.dispatch(current, {
         retryMode,
-        failures: failuresByTask.get(taskId) ?? [],
+        failures: (failuresByTask.get(taskId) ?? []).slice(-failureContextLimit),
         capabilities: capabilitiesOf(taskId),
         ...(feedback.length > 0 ? { feedback } : {}),
         ...(knowledge.length > 0 ? { knowledge } : {}),
