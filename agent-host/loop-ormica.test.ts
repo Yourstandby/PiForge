@@ -7,6 +7,16 @@ import { emptyPlan, newNode, saveProjectPlan, type ProjectPlan } from "./project
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
 import type { CommandRunner } from "./verify-runner.ts";
+import {
+  ROUTER_MAX_STRENGTH,
+  ROUTER_MIN_SAMPLES,
+  emptyRouterState,
+  loadRouterState,
+  reinforce,
+  routerPath,
+  saveRouterState,
+  selectCandidate,
+} from "./loop-router.ts";
 
 function planOf(nodes: ProjectPlan["nodes"], patch: Partial<ProjectPlan> = {}): ProjectPlan {
   return { ...emptyPlan({ projectId: "p1", requirement: "r", now: 1 }), nodes, ...patch };
@@ -141,6 +151,61 @@ test("上下文精简：重派默认只带最近 1 条失败（省 token）", as
     assert.ok(seen.length >= 2);
     assert.equal(seen[0], 0);
     assert.equal(Math.max(...seen.slice(1)), 1);
+  });
+});
+
+test("router：样本 <20 用默认固定值（候选第一个），不拿噪声赌", () => {
+  let state = emptyRouterState();
+  for (let i = 0; i < ROUTER_MIN_SAMPLES - 1; i += 1) {
+    state = reinforce(state, "dispatch:api", "b", { passed: true });
+  }
+  assert.equal(selectCandidate(state, "dispatch:api", ["a", "b"], () => 0.9), "a");
+});
+
+test("router：样本够了按加权采样，高分候选更常被选中", () => {
+  let state = emptyRouterState();
+  for (let i = 0; i < ROUTER_MIN_SAMPLES; i += 1) {
+    state = reinforce(state, "dispatch:api", "good", { passed: true });
+    state = reinforce(state, "dispatch:api", "bad", { passed: false });
+  }
+  const seq = [0.9, 0.5];
+  let i = 0;
+  const rng = () => seq[i++ % seq.length];
+  assert.equal(selectCandidate(state, "dispatch:api", ["bad", "good"], rng), "good");
+});
+
+test("router：epsilon 探索会把冷门候选也放出来", () => {
+  let state = emptyRouterState();
+  for (let i = 0; i < ROUTER_MIN_SAMPLES; i += 1) {
+    state = reinforce(state, "dispatch:api", "good", { passed: true });
+    state = reinforce(state, "dispatch:api", "bad", { passed: false });
+  }
+  // 第一次 rng 落进 epsilon(<0.05)，第二次决定取哪个候选（0.99 → 最后一个）
+  const seq = [0.01, 0.99];
+  let i = 0;
+  const rng = () => seq[i++ % seq.length];
+  assert.equal(selectCandidate(state, "dispatch:api", ["good", "bad"], rng), "bad");
+});
+
+test("router：reward 通过=1 失败=0 扣耗时/花费，分数有上限，且落盘可读回", async () => {
+  await withTempRepo((cwd) => {
+    let state = emptyRouterState();
+    state = reinforce(state, "decompose:api", "by-module", { passed: true, tokens: 10 });
+    state = reinforce(state, "decompose:api", "by-module", { passed: true, tokens: 10 });
+    state = reinforce(state, "decompose:api", "by-route", { passed: false });
+    const samples = state.kinds["decompose:api"];
+    assert.equal(samples["by-module"].n, 2);
+    assert.ok(samples["by-module"].score > samples["by-route"].score);
+    assert.equal(samples["by-route"].score, 0);
+    for (let k = 0; k < 50; k += 1) {
+      state = reinforce(state, "decompose:api", "by-module", { passed: true });
+    }
+    assert.ok(samples["by-module"].score <= ROUTER_MAX_STRENGTH);
+    assert.ok((state.kinds["decompose:api"]["by-module"].score) <= ROUTER_MAX_STRENGTH);
+    saveRouterState(cwd, state);
+    const disk = loadRouterState(cwd);
+    assert.equal(disk.kinds["decompose:api"]["by-module"].n, 52);
+    assert.equal(routerPath(cwd).endsWith(join(".pi", "loop-router.json")), true);
   });
 });
 
