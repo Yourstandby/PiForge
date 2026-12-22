@@ -52,7 +52,7 @@ import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
 import { LoopButton } from "./LoopButton";
-import { getLoopTier, nextLoopTier, setLoopTier, type LoopTier } from "@/lib/loop-tier";
+import { getLoopTierFor, nextLoopTier, setLoopTierFor, type LoopTier } from "@/lib/loop-tier";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
 import { ModalSurface } from "./ModalSurface";
@@ -277,7 +277,7 @@ function ChatSession({
 
   // Branch tree state — the hook owns the data, BranchNavigator renders it.
   const [branchTree, setBranchTree] = useState<SessionTreeNode[]>([]);
-  const [loopTier, setLoopTierState] = useState<LoopTier>(() => getLoopTier());
+  const [loopTier, setLoopTierState] = useState<LoopTier>(() => getLoopTierFor(session?.id));
   const [branchLeafId, setBranchLeafId] = useState<string | null>(null);
   const branchLeafChangeRef = useRef<((leafId: string | null) => void) | null>(null);
   const [branchModal, setBranchModal] = useState<{
@@ -2062,7 +2062,7 @@ function ChatSession({
           type="button"
           onClick={() => {
             const next = nextLoopTier(loopTier);
-            setLoopTier(next);
+            setLoopTierFor(next, session?.id);
             setLoopTierState(next);
           }}
           title={t("loop.tierHint")}

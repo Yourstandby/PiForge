@@ -935,3 +935,26 @@ test("复杂档宿主注入：deps.tokenCap 覆盖计划 tokenCap，预算不再
     assert.equal(lifted.outcome, "complete");
   });
 });
+
+import { effectiveLoopTier, getLoopTierFor, setLoopTierFor, suggestLoopTier } from "../lib/loop-tier.ts";
+
+test("档位按会话存：会话键互不影响并回落全局", () => {
+  const data: Record<string, string> = {};
+  const storage = {
+    getItem: (k: string): string | null => (k in data ? data[k] : null),
+    setItem: (k: string, v: string) => { data[k] = v; },
+  };
+  setLoopTierFor("complex", "s1", storage);
+  assert.equal(getLoopTierFor("s1", storage), "complex");
+  assert.equal(getLoopTierFor("s2", storage), "default");
+  assert.equal(getLoopTierFor(null, storage), "default");
+});
+
+test("自动判档：条目多/关键词自动升级复杂档", () => {
+  assert.equal(suggestLoopTier("修一个拼写"), "default");
+  assert.equal(suggestLoopTier("1. a\n2. b\n3. c\n4. d"), "complex");
+  assert.equal(suggestLoopTier("跨模块重构整个鉴权"), "complex");
+  assert.equal(effectiveLoopTier("修个 typo", "default"), "default");
+  assert.equal(effectiveLoopTier("修个 typo", "complex"), "complex");
+  assert.equal(effectiveLoopTier("迁移到新协议", "default"), "complex");
+});

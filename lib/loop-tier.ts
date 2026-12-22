@@ -28,6 +28,49 @@ export function setLoopTier(tier: LoopTier, storage?: Pick<Storage, "setItem"> |
   return next;
 }
 
+function scopedKey(sessionId?: string | null): string {
+  return sessionId ? STORAGE_KEY + "." + sessionId : STORAGE_KEY;
+}
+
+/** 按会话读档位：会话键优先，退回全局键（旧数据兼容）。 */
+export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage, "getItem"> | null): LoopTier {
+  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  if (!store) return "default";
+  try {
+    const scoped = store.getItem(scopedKey(sessionId));
+    if (scoped !== null) return parseLoopTier(scoped);
+    return parseLoopTier(store.getItem(STORAGE_KEY));
+  } catch {
+    return "default";
+  }
+}
+
+export function setLoopTierFor(tier: LoopTier, sessionId?: string | null, storage?: Pick<Storage, "setItem"> | null): LoopTier {
+  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const next = parseLoopTier(tier);
+  try {
+    store?.setItem(scopedKey(sessionId), next);
+  } catch {
+    // 写不进去不影响按钮。
+  }
+  return next;
+}
+
+/** 自动判档：条目多/篇幅长/大改造关键词视为复杂任务。 */
+export function suggestLoopTier(goal: string): LoopTier {
+  const text = goal.trim();
+  if (!text) return "default";
+  const items = text.split(/[\n\r]+|\s*[;；]\s*|\s*。\s*/).filter((line) => line.trim().length > 0);
+  if (items.length >= 4 || text.length >= 400) return "complex";
+  if (/(重构|迁移|跨模块|全量|refactor|migrat)/i.test(text)) return "complex";
+  return "default";
+}
+
+/** 生效档位：手动选复杂 或 自动判定复杂 → complex。 */
+export function effectiveLoopTier(goal: string, stored: LoopTier): LoopTier {
+  return stored === "complex" || suggestLoopTier(goal) === "complex" ? "complex" : "default";
+}
+
 export function nextLoopTier(tier: LoopTier): LoopTier {
   return tier === "complex" ? "default" : "complex";
 }

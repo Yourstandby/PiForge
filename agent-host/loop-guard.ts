@@ -59,7 +59,7 @@ export function testBlocks(source: string): Array<{ name: string; text: string }
 /** 从测试文件 import 里提炼被测模块的导出符号名（排除 .test.ts 自身）。 */
 export function importedSymbolsFromTest(source: string): string[] {
   const symbols = new Set<string>();
-  const re = /import\s*\{([^}]+)\}\s*from\s*"\.\/([^"]+)\.ts"/g;
+  const re = /import\s*\{([^}]+)\}\s*from\s*"\.{1,2}\/([^"]+)\.ts"/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(source)) !== null) {
     const moduleName = match[2];

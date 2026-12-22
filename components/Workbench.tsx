@@ -25,6 +25,7 @@ import { SessionExportModal } from "./SessionExportModal";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
 import { buildLoopPrompt } from "@/lib/loop-prompt";
+import { effectiveLoopTier, getLoopTierFor } from "@/lib/loop-tier";
 import { useLoopEnabled } from "@/hooks/useLoopEnabled";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { moveTabGrouped, projectKeyOf, type TabDropSide } from "@/lib/tab-order";
@@ -894,7 +895,9 @@ ${fenced}`
     setLoopBusy(true);
     setLoopError(null);
     try {
-      send(buildLoopPrompt(goal));
+      const loopSessionId = tabs.find((item) => item.key === key)?.session?.id ?? null;
+      const tier = effectiveLoopTier(goal, getLoopTierFor(loopSessionId));
+      send(buildLoopPrompt(goal, tier));
       setDraftForTab(key, "");
       setLoopKeys((prev) => ({ ...prev, [key]: true }));
     } catch (error) {
@@ -903,7 +906,7 @@ ${fenced}`
       setLoopBusy(false);
       refreshLoopStatusRef.current();
     }
-  }, [activeKey, drafts, setDraftForTab, t]);
+  }, [activeKey, drafts, setDraftForTab, tabs, t]);
 
   /* 报错不常驻：几秒后自己收，不然标签栏一直挂着上次失败的提示。 */
   useEffect(() => {

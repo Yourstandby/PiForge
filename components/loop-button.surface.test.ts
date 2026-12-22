@@ -22,7 +22,7 @@ test("Loop 按钮挂在对话栏右上角，且按当前会话投 prompt", () =>
   const wb = read("components/Workbench.tsx");
   // 必须走 ChatSurface 的发送路径：直连 API 会绕过乐观气泡与运行态上报
   assert.match(wb, /const send = tabSendersRef\.current\.get\(key\)/);
-  assert.match(wb, /send\(buildLoopPrompt\(goal\)\)/);
+  assert.match(wb, /send\(buildLoopPrompt\(goal, tier\)\)/);
   assert.ok(!wb.includes("message: buildLoopPrompt(goal)"), "不能直连 /api/agent/<id> 发 prompt");
   assert.match(surface, /onRegisterSend\(\(text: string\) => void handleSendRef\.current\(text\)\)/);
   assert.match(wb, /onRegisterSend=\{handlers\.onRegisterSend\}/);
