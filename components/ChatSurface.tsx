@@ -52,7 +52,7 @@ import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
 import { LoopButton } from "./LoopButton";
-import { getLoopTierFor, nextLoopTier, setLoopTierFor, type LoopTier } from "@/lib/loop-tier";
+import { getLoopTierFor, loopTierLimitText, nextLoopTier, setLoopTierFor, type LoopTier } from "@/lib/loop-tier";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
 import { ModalSurface } from "./ModalSurface";
@@ -2065,12 +2065,13 @@ function ChatSession({
             setLoopTierFor(next, session?.id);
             setLoopTierState(next);
           }}
-          title={t("loop.tierHint")}
+          title={t("loop.tierHint") + "：" + loopTierLimitText(loopTier)}
           aria-label={t("loop.tierHint")}
           style={{ borderColor: "var(--border)", color: "var(--text)" }}
           className="ml-1 inline-flex shrink-0 items-center self-center rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-bg-subtle"
         >
           {t(loopTier === "complex" ? "loop.tierComplex" : "loop.tierDefault")}
+          <span className="ml-1 font-normal opacity-70">{loopTierLimitText(loopTier)}</span>
         </button>
         <LoopButton
           running={loopRunning}

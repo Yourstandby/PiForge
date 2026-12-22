@@ -11,7 +11,7 @@ export interface LoopPreferenceProfile {
 export function preferenceProfile(name: LoopPreference): LoopPreferenceProfile {
   switch (name) {
     case "cost_saver":
-      return { maxParallel: 1, failureContextLimit: 1, routerEnabled: true, reserveTokens: 20_000 };
+      return { maxParallel: 1, failureContextLimit: 1, routerEnabled: true, reserveTokens: 5_000 };
     case "quality_first":
       return { maxParallel: 2, failureContextLimit: 3, routerEnabled: true, reserveTokens: 50_000 };
     case "fastest":

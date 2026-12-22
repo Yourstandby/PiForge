@@ -958,3 +958,16 @@ test("自动判档：条目多/关键词自动升级复杂档", () => {
   assert.equal(effectiveLoopTier("修个 typo", "complex"), "complex");
   assert.equal(effectiveLoopTier("迁移到新协议", "default"), "complex");
 });
+
+import { loopTierLimitText, loopTierLimits } from "../lib/loop-tier.ts";
+
+test("档位限额可见：默认档显示 12/24 与 500k，复杂档显示不限与 5M", () => {
+  assert.deepEqual(loopTierLimits("default"), { soft: 12, hard: 24, tokenCap: 500_000 });
+  assert.deepEqual(loopTierLimits("complex"), { soft: 0, hard: 0, tokenCap: 5_000_000 });
+  assert.match(loopTierLimitText("default"), /12\/24/);
+  assert.match(loopTierLimitText("complex"), /5000000/);
+});
+
+test("cost_saver 余量更温和：5k 不会把小项目直接熔断", () => {
+  assert.equal(preferenceProfile("cost_saver").reserveTokens, 5000);
+});

@@ -75,6 +75,20 @@ export function nextLoopTier(tier: LoopTier): LoopTier {
   return tier === "complex" ? "default" : "complex";
 }
 
+/** 两档对应的限额摘要（UI 显示用）：调用 soft/hard 与 tokenCap。 */
+export function loopTierLimits(tier: LoopTier): { soft: number; hard: number; tokenCap: number } {
+  return tier === "complex"
+    ? { soft: 0, hard: 0, tokenCap: 5_000_000 }
+    : { soft: 12, hard: 24, tokenCap: 500_000 };
+}
+
+export function loopTierLimitText(tier: LoopTier): string {
+  const limits = loopTierLimits(tier);
+  return tier === "complex"
+    ? `调用不限 · ≤${limits.tokenCap} tokens`
+    : `${limits.soft}/${limits.hard} 调用 · ≤${limits.tokenCap} tokens`;
+}
+
 /** 复杂档附加在 loop prompt 末尾的指令；默认档返回空串（行为一字不变）。 */
 export function loopTierDirective(tier: LoopTier): string {
   if (tier !== "complex") return "";
