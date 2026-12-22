@@ -210,3 +210,17 @@ test("多标签：window.open 开新标签而不是顶掉当前页", async () =>
   assert.equal(state.tabs.length, 2);
   assert.equal(state.url, "https://b.example", "新标签被激活并载入目标地址");
 });
+
+test("导航被 ERR_ABORTED 中止不算失败，其它错误照常抛出", async () => {
+  const { manager, contents } = setup();
+  contents.loadURL = async () => {
+    throw new Error("ERR_ABORTED (-3) loading 'https://github.com/Yourstandby/SAG-Wiki/pulls'");
+  };
+  await manager.navigate("https://github.com/Yourstandby/SAG-Wiki/pulls");
+  assert.equal(manager.getState().ready, false);
+
+  contents.loadURL = async () => {
+    throw new Error("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:9'");
+  };
+  await assert.rejects(() => manager.navigate("http://127.0.0.1:9"), /ERR_CONNECTION_REFUSED/);
+});
