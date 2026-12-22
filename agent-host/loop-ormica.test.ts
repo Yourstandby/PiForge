@@ -398,6 +398,63 @@ test("iterations.json：老记录缺 retries/tokens 时读回默认 0", async ()
   });
 });
 
+test("decompose 路由：开启时按学到的偏好选拆分策略，并把结果落盘", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([{ ...newNode({ taskId: "a" }), status: "blocked" }], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    for (const id of ["m1", "m2", "r1", "r2"]) {
+      writeContract(cwd, id, ["node --test agent-host/progress-guard.test.ts"]);
+    }
+    saveRouterState(cwd, {
+      version: 1,
+      kinds: { "decompose:a": { "by-module": { score: 0, n: 20 }, "by-route": { score: 4, n: 25 } } },
+    });
+    const called: string[] = [];
+    const seq = [0.9, 0.5];
+    let i = 0;
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      routerEnabled: true,
+      routerRandom: () => seq[i++ % seq.length],
+      splitStrategies: [
+        { name: "by-module", split: async () => { called.push("by-module"); return [{ taskId: "m1" }, { taskId: "m2" }]; } },
+        { name: "by-route", split: async () => { called.push("by-route"); return [{ taskId: "r1" }, { taskId: "r2" }]; } },
+      ],
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.deepEqual(called, ["by-route"]);
+    assert.equal(result.outcome, "complete");
+    assert.ok(loadRouterState(cwd).kinds["decompose:a"]["by-route"].n > 25);
+  });
+});
+
+test("decompose 路由：默认关时仍走 deps.split，不碰 splitStrategies", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([{ ...newNode({ taskId: "a" }), status: "blocked" }], { tokenCap: 100 });
+    saveProjectPlan(cwd, plan, 1);
+    for (const id of ["m1", "m2", "l1", "l2"]) {
+      writeContract(cwd, id, ["node --test agent-host/progress-guard.test.ts"]);
+    }
+    const called: string[] = [];
+    const result = await runLoop({
+      cwd,
+      run: greenRun,
+      split: async () => {
+        called.push("legacy");
+        return [{ taskId: "l1" }, { taskId: "l2" }];
+      },
+      splitStrategies: [
+        { name: "by-module", split: async () => { called.push("strategy"); return [{ taskId: "m1" }, { taskId: "m2" }]; } },
+      ],
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.deepEqual(called, ["legacy"]);
+    assert.equal(result.outcome, "complete");
+    assert.equal(existsSync(join(cwd, ".pi", "loop-router.json")), false);
+  });
+});
+
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {
   await withTempRepo(async (cwd) => {
     const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100 });

@@ -159,6 +159,11 @@ export interface LoopDriverDeps {
   routerEnabled?: boolean;
   /** 路由采样用随机源，测试注入用。 */
   routerRandom?: () => number;
+  /** 多拆分策略（decompose:<任务类型> 路由候选，路由开启时才生效）。不给 = 老行为。 */
+  splitStrategies?: ReadonlyArray<{
+    name: string;
+    split: (request: SplitRequest) => Promise<Array<{ taskId: string }> | null>;
+  }>;
 }
 
 function envFlag(name: string, fallback: boolean): boolean {
@@ -392,6 +397,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const routerEnabled = deps.routerEnabled ?? envFlag("PIFORGE_LOOP_ROUTER", false);
   let routerState = routerEnabled ? loadRouterState(deps.cwd) : emptyRouterState();
   const routerRandom = deps.routerRandom ?? Math.random;
+  const splitPicks = new Map<string, { kind: string; candidate: string }>();
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
   const emit = (event: LoopEvent) => {
@@ -625,7 +631,16 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
 
     if (decision.kind === "split") {
       const node = plan.nodes.find((item) => item.taskId === decision.taskId);
-      const children = node && deps.split ? await deps.split({ node, reason: decision.reason }) : null;
+      let splitFn = deps.split;
+      let splitPick: { kind: string; candidate: string } | null = null;
+      const strategies = deps.splitStrategies ?? [];
+      if (routerEnabled && node && strategies.length > 0) {
+        const kind = "decompose:" + decision.taskId.replace(/[-_]?\d+$/, "");
+        const name = selectCandidate(routerState, kind, strategies.map((item) => item.name), routerRandom);
+        splitFn = strategies.find((item) => item.name === name)?.split;
+        splitPick = { kind, candidate: name };
+      }
+      const children = node && splitFn ? await splitFn({ node, reason: decision.reason }) : null;
       const outcome = node && children ? splitNode(plan, node.taskId, children) : null;
       if (!outcome || !outcome.ok) {
         const reason = outcome?.reason ?? "拆分策略没有给出子任务";
@@ -641,6 +656,7 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         };
       }
       plan = save(outcome.plan);
+      if (splitPick) splitPicks.set(decision.taskId, splitPick);
       emit({ type: "split", taskId: decision.taskId, children: children?.map((child) => child.taskId) ?? [] });
       continue;
     }
@@ -866,6 +882,15 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
         plan = save(applied.plan);
         if (routePick && routerEnabled) {
           routerState = reinforce(routerState, routePick.kind, routePick.candidate, {
+            passed: finalVerdict.ok,
+            tokens: dispatched.tokensUsed ?? 0,
+          });
+          saveRouterState(deps.cwd, routerState);
+        }
+        const splitParent = plan.nodes.find((item) => item.taskId === taskId)?.splitFrom ?? null;
+        const pendingSplit = splitParent ? splitPicks.get(splitParent) : null;
+        if (pendingSplit && routerEnabled) {
+          routerState = reinforce(routerState, pendingSplit.kind, pendingSplit.candidate, {
             passed: finalVerdict.ok,
             tokens: dispatched.tokensUsed ?? 0,
           });
