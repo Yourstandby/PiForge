@@ -485,6 +485,26 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
         }
       } catch (e) {
         console.error("Failed to send message:", e);
+        // 请求失败 ≠ 没入队：宿主可能已经把这条排进 follow-up 队列（abort / 响应
+        // 丢失竞态）。先对齐一次宿主队列，真在队里就按排队展示，别标成未送达。
+        try {
+          const sid =
+            commandTarget.kind === "existing"
+              ? commandTarget.sessionId
+              : sessionIdRef.current;
+          const state = sid
+            ? await sendAgentCommand<{ followUpQueue?: FollowUpQueueSnapshot }>(sid, {
+                type: "get_state",
+              })
+            : null;
+          const queue = state?.followUpQueue;
+          if (queue?.items.some((item) => item.clientMessageId === clientMessageId)) {
+            onFollowUpQueueSnapshot(queue);
+            return;
+          }
+        } catch {
+          /* 对齐失败按原错误处理 */
+        }
         onPromptError?.(e instanceof Error ? e.message : String(e), {
           clientMessageId,
           text: message,

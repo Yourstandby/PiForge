@@ -4,6 +4,18 @@ import { readFileSync } from "node:fs";
 
 const source = readFileSync(new URL("./use-session-commands.ts", import.meta.url), "utf8");
 
+test("发送请求失败后先对齐宿主 follow-up 队列，真在队里就不标未送达", () => {
+  const block = source.slice(
+    source.indexOf("const handleSend"),
+    source.indexOf("const handleAgentModeChange")
+  );
+  const catchIdx = block.indexOf("} catch (e) {");
+  const resyncIdx = block.indexOf('type: "get_state"');
+  const promptErrIdx = block.indexOf("onPromptError?.(e instanceof Error");
+  assert.ok(catchIdx >= 0 && resyncIdx > catchIdx && promptErrIdx > resyncIdx);
+  assert.match(block.slice(catchIdx, promptErrIdx), /onFollowUpQueueSnapshot\(queue\)/);
+});
+
 test("handleSend reuses an assigned session id even while the render is still new", () => {
   const block = source.slice(
     source.indexOf("const handleSend"),
