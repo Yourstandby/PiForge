@@ -5,6 +5,8 @@
  * 项目里写一次 `.pi/search.json`（metric 命令 / target / editable / frozen / timeBoxSec），
  * 之后每一轮都按同一份契约跑。长度克制：它会占掉会话的第一轮上下文。
  */
+import { getLoopTier, loopTierDirective, type LoopTier } from "./loop-tier.ts";
+
 export const LOOP_PROMPT = [
   "契约：.pi/search.json（metric / target / editable / frozen / timeBoxSec），",
   "没有就按目标自己写一份（metric 必须能独立跑出单个分数）立刻开跑；实在定不出 metric 再用 ask_user 问我。",
@@ -29,11 +31,13 @@ export const LOOP_PROMPT = [
  * 没有目标的 loop 指令会让 agent 自己挑目标跑（白烧 token 且必然跑偏），
  * 所以目标是必填项：调用方拿不到目标就不该发。
  */
-export function buildLoopPrompt(goal: string): string {
+export function buildLoopPrompt(goal: string, tier: LoopTier = getLoopTier()): string {
+  const directive = loopTierDirective(tier);
   return [
     "目标（用户本次给的，不得替换或扩大）：",
     goal.trim(),
     "",
     LOOP_PROMPT,
+    ...(directive ? ["", directive] : []),
   ].join("\n");
 }

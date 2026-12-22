@@ -52,6 +52,7 @@ import { useStickyRunningTools } from "@/hooks/useStickyRunningTools";
 import { estimateTokens } from "@/lib/live-usage";
 import { Composer } from "./Composer";
 import { LoopButton } from "./LoopButton";
+import { getLoopTier, nextLoopTier, setLoopTier, type LoopTier } from "@/lib/loop-tier";
 import type { AttachedImage } from "./chat-input/types";
 import { ExtensionUiDialog } from "./ExtensionUiDialog";
 import { ModalSurface } from "./ModalSurface";
@@ -276,6 +277,7 @@ function ChatSession({
 
   // Branch tree state — the hook owns the data, BranchNavigator renders it.
   const [branchTree, setBranchTree] = useState<SessionTreeNode[]>([]);
+  const [loopTier, setLoopTierState] = useState<LoopTier>(() => getLoopTier());
   const [branchLeafId, setBranchLeafId] = useState<string | null>(null);
   const branchLeafChangeRef = useRef<((leafId: string | null) => void) | null>(null);
   const [branchModal, setBranchModal] = useState<{
@@ -2055,16 +2057,32 @@ function ChatSession({
   /* 开关关掉时三个 handler 都是 undefined，按钮干脆不渲染。 */
   const loopButton =
     onStartLoop && onStopLoop && onOpenLoopPending ? (
-      <LoopButton
-        running={loopRunning}
-        busy={loopBusy}
-        error={loopError}
-        outcome={loopOutcome}
-        pending={loopPending}
-        onStart={onStartLoop}
-        onStop={onStopLoop}
-        onOpenPending={onOpenLoopPending}
-      />
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            const next = nextLoopTier(loopTier);
+            setLoopTier(next);
+            setLoopTierState(next);
+          }}
+          title={t("loop.tierHint")}
+          aria-label={t("loop.tierHint")}
+          style={{ borderColor: "var(--border)", color: "var(--text)" }}
+          className="ml-1 inline-flex shrink-0 items-center self-center rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-bg-subtle"
+        >
+          {t(loopTier === "complex" ? "loop.tierComplex" : "loop.tierDefault")}
+        </button>
+        <LoopButton
+          running={loopRunning}
+          busy={loopBusy}
+          error={loopError}
+          outcome={loopOutcome}
+          pending={loopPending}
+          onStart={onStartLoop}
+          onStop={onStopLoop}
+          onOpenPending={onOpenLoopPending}
+        />
+      </>
     ) : null;
   const composer = (
     <div className="flex flex-col gap-2">
