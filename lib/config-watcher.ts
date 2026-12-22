@@ -39,55 +39,46 @@ declare global {
 }
 
 /**
- * 运行态目录/文件：会话 jsonl、受管进程状态、LTM sqlite、日志与缓存。
- * 它们每写一条都会触发 fs.watch，但和「配置热重载」无关 —— 不过滤的话
- * 每 250ms 就 emit 一次，Next 侧会不停重拉 /api/sessions，左侧会话栏一直跳。
+ * 配置白名单：只有这些顶层文件/目录的改动才会触发热重载。
+ *
+ * 之前用黑名单（sessions / collab / session-checkpoints …），漏一个运行态文件
+ * 就是一次重载风暴：实测 30 分钟里 piforge-session-cache.json 85 次、
+ * sidebar-preferences.json 45 次、file-writes/* 20 次，每次都调
+ * `agent.reloadResources` 并把会话标脏。改成白名单后，新增的运行态文件默认不触发。
  */
-const VOLATILE_PATHS = [
-  "sessions",
-  "process-state",
-  "memory",
-  "logs",
-  "cache",
-  /**
-   * 协作黑板：`collab/<sessionId>.jsonl`，**每条黑板记录都会写一次**。
-   *
-   * 漏了它的时候，发一句话 / 派一次活 / 一条回执 / 一次交付，全都会触发
-   * `agent.reloadResources`（实测日志：`watch collab\*.jsonl → reload v83…v105`
-   * 连着刷）。代价是实打实的三条：
-   *   1. 会话被标脏，下一句 prompt 前先 `await reloadResources()`，与正在跑的那一轮抢资源；
-   *   2. 每轮多十几次无意义的资源重载；
-   *   3. 面板的 config 热重载也跟着跳，看上去就是"发了没反应 / 做完了没反应"。
-   * 黑板的推送通道是 /api/board/events（fs.watch 那条），不该借配置热重载这条路。 */
-  "collab",
-  /**
-   * 会话检查点：每轮都会写 `session-checkpoints/<sessionId>.json`（含 entries /
-   * commit / dirtyFiles），实测 245 行日志里触发 32 次 reload，全部是运行态。
-   */
-  "session-checkpoints",
-  /**
-   * 技能统计：`skill-reads.jsonl` 是 append-only，每读一次技能 / 每次任务结算
-   * 都追加一行。实测触发 16 次 reload，同样与配置无关。
-   * 首段是文件名本身，靠 `head.startsWith("skill-reads.")` 命中。
-   */
-  "skill-reads",
-];
+const CONFIG_FILES = new Set([
+  "models.json",
+  "models-store.json",
+  "auth.json",
+  "mcp.json",
+  "custom-providers.json",
+  "settings.json",
+  "desktop-settings.json",
+  "project-settings.json",
+  "paste-image-to-model.json",
+]);
+
+/** 目录内部（含增删子项）算配置变更：extensions / skills 装东西要热生效，bin 是用户脚本。 */
+const CONFIG_DIRS = new Set(["extensions", "skills", "bin"]);
+
+/** 原子写入的临时件与备份不是配置本身（`sidebar-preferences.json.tmp-27204-xxx`、`models.json.bak2-…`）。 */
+function isWriteNoise(normalized: string): boolean {
+  const tail = normalized.split("/").pop() ?? "";
+  return /\.tmp[-.]/.test(tail) || /\.bak(\d|[-.])/.test(tail) || tail.endsWith(".tmp") || tail.endsWith(".lock");
+}
 
 /**
- * 是否是高频运行态写入（不是配置变更）。
- *
- * `fs.watch(recursive)` 回调给的是**相对 agentDir 的完整路径**，例如
- * `sessions/--D--Pi-PiForge--/2026-….jsonl`。只比顶层名字会把每次会话落盘
- * 都当成「配置变了」，触发整棵树刷新：侧栏每 10s 重拉一次 /api/sessions，
- * 界面跟着抖。所以按**首段**匹配，并兼容 `process-state.json` 这类带后缀的运行态文件。
+ * `fs.watch(recursive)` 回调给的是**相对 agentDir 的路径**，例如
+ * `extensions/foo.ts` 或 `sessions/--D--Pi-PiForge--/2026-….jsonl`。
+ * 只看首段：白名单文件只在顶层，白名单目录看子路径（目录自身改名也算）。
  */
-function isVolatilePath(name: string): boolean {
+export function isConfigPath(name: string): boolean {
   if (!name) return false;
   const normalized = name.replace(/\\/g, "/").replace(/^\/+/, "");
   const head = normalized.split("/")[0] ?? "";
-  return VOLATILE_PATHS.some(
-    (hint) => head === hint || head.startsWith(`${hint}.`) || normalized === hint,
-  );
+  if (!head || head.startsWith(".") || isWriteNoise(normalized)) return false;
+  if (CONFIG_DIRS.has(head)) return normalized.includes("/");
+  return !normalized.includes("/") && CONFIG_FILES.has(head);
 }
 
 const POLL_INTERVAL_MS = 5000;
@@ -115,8 +106,7 @@ async function snapshot(agentDir: string): Promise<string> {
   const parts: string[] = [];
   const entries = await readdir(agentDir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name.startsWith(".")) continue;
-    if (isVolatilePath(entry.name)) continue;
+    if (!isConfigPath(entry.name)) continue;
     const full = join(agentDir, entry.name);
     const info: Stats | null = await stat(full).catch(() => null);
     if (!info) continue;
@@ -172,11 +162,9 @@ export function startAgentConfigWatcher(agentDir: string): void {
   try {
     s.watcher = watch(agentDir, { recursive: true, persistent: false }, (_event, filename) => {
       const name = filename ? String(filename) : "";
-      // Ignore lock/temp noise from atomic writes.
-      if (name.endsWith(".lock") || name.endsWith(".tmp")) return;
-      // 运行态写入（会话记录、进程状态、LTM）不是配置变更，直接忽略。
-      if (isVolatilePath(name)) return;
-      schedule(agentDir, `watch ${name || "*"}`);
+      // 空 filename 无法判断是不是配置，宁可漏一次也别随运行态抖动重载。
+      if (!isConfigPath(name)) return;
+      schedule(agentDir, `watch ${name}`);
     });
     s.watcher.on("error", (error) => {
       console.error("config-watcher fs.watch error:", error);
