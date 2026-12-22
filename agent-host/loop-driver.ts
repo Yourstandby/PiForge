@@ -549,6 +549,12 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
     return run;
   };
 
+  // env 可覆盖 tokenCap（不改计划文件），用于临时放宽/收紧预算。
+  const tokenCapOverride = envNumber("PIFORGE_LOOP_TOKEN_CAP", 0);
+  if (tokenCapOverride > 0 && plan.tokenCap !== tokenCapOverride) {
+    plan = save({ ...plan, tokenCap: tokenCapOverride });
+  }
+
   for (let tick = 1; tick <= maxTicks; tick += 1) {
     const decision = decideTick({
       plan,

@@ -894,3 +894,12 @@ test("宿主闸：importedSymbolsFromTest 只提炼被测模块符号", () => {
   const source = 'import { a, b as c, type T } from "./loop-guard.ts";\nimport { x } from "./loop-guard.test.ts";\nimport test from "node:test";\n';
   assert.deepEqual(importedSymbolsFromTest(source).sort(), ["T", "a", "b"]);
 });
+
+import { resolveTurnBudget } from "./desktop-tool-guard-extension.ts";
+
+test("工具调用预算可配：env 覆写 soft/hard，hard=0 关掉提醒", () => {
+  assert.deepEqual(resolveTurnBudget({}), { softLimit: 12, hardLimit: 24 });
+  assert.deepEqual(resolveTurnBudget({ PIFORGE_TURN_BUDGET_SOFT: "20", PIFORGE_TURN_BUDGET_HARD: "60" }), { softLimit: 20, hardLimit: 60 });
+  assert.equal(resolveTurnBudget({ PIFORGE_TURN_BUDGET_HARD: "0" }).hardLimit, 0);
+  assert.deepEqual(resolveTurnBudget({ PIFORGE_TURN_BUDGET_SOFT: "bad" }), { softLimit: 12, hardLimit: 24 });
+});
