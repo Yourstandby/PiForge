@@ -145,6 +145,26 @@ export interface LoopDriverDeps {
   planRoot?: string;
   now?: () => number;
   onEvent?: (event: LoopEvent) => void;
+  /** feature2 开关：false = 关掉事前熔断（退回老行为：到上限才停）。默认 true。 */
+  budgetFuse?: boolean;
+  /** 事前熔断余量：已用 + 余量 >= 上限 就停派。默认 0（或 env PIFORGE_LOOP_RESERVE_*）。 */
+  reserveTokens?: number;
+  reserveUsd?: number;
+  /** 本轮时长上限（毫秒）。不给 = 不按时长熔断（或 env PIFORGE_LOOP_TIME_BUDGET_MS）。 */
+  timeBudgetMs?: number;
+}
+
+function envFlag(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  return !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
+}
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
 /** 评审拿到的材料：只有判据和产物，**没有 worker 的对话**（省 token，也没法被话术影响）。 */
@@ -355,6 +375,12 @@ function tailOf(text: string, limit = 120): string {
 export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
   const planRoot = deps.planRoot ?? deps.cwd;
   const now = deps.now ?? (() => Date.now());
+  const startedAt = now();
+  const budgetFuse = deps.budgetFuse ?? envFlag("PIFORGE_LOOP_BUDGET_FUSE", true);
+  const reserveTokens = deps.reserveTokens ?? envNumber("PIFORGE_LOOP_RESERVE_TOKENS", 0);
+  const reserveUsd = deps.reserveUsd ?? envNumber("PIFORGE_LOOP_RESERVE_USD", 0);
+  const timeBudgetMsRaw = deps.timeBudgetMs ?? envNumber("PIFORGE_LOOP_TIME_BUDGET_MS", 0);
+  const timeBudgetMs = timeBudgetMsRaw > 0 ? timeBudgetMsRaw : undefined;
   const maxTicks = Math.max(1, deps.maxTicks ?? 100);
   const events: LoopEvent[] = [];
   const emit = (event: LoopEvent) => {
@@ -479,6 +505,14 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
       plan,
       maxParallel: deps.maxParallel,
       pendingApprovals: pendingApprovalTaskIds(deps.cwd),
+      ...(budgetFuse
+        ? {
+            reserveTokens,
+            reserveUsd,
+            elapsedMs: now() - startedAt,
+            ...(timeBudgetMs === undefined ? {} : { timeBudgetMs }),
+          }
+        : {}),
     });
 
     if (decision.kind === "complete") {
