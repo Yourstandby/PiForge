@@ -166,6 +166,8 @@ export interface LoopDriverDeps {
   routerRandom?: () => number;
   /** 偏好档位（balanced/cost_saver/quality_first/fastest）：显式旋钮 > 档位 > 默认。 */
   preference?: LoopPreference;
+  /** 直接覆盖计划的 tokenCap（复杂档宿主注入用）。优先于 env。 */
+  tokenCap?: number;
   /** 自愈退避：重试前按指数退避等待。不给 = 不等（老行为）。 */
   healingPolicy?: HealingPolicy;
   /** 退避等待实现，测试注入用。 */
@@ -549,8 +551,8 @@ export async function runLoop(deps: LoopDriverDeps): Promise<LoopRunResult> {
     return run;
   };
 
-  // env 可覆盖 tokenCap（不改计划文件），用于临时放宽/收紧预算。
-  const tokenCapOverride = envNumber("PIFORGE_LOOP_TOKEN_CAP", 0);
+  // env 可覆盖 tokenCap（不改计划文件），用于临时放宽/收紧预算；deps.tokenCap 优先。
+  const tokenCapOverride = deps.tokenCap ?? envNumber("PIFORGE_LOOP_TOKEN_CAP", 0);
   if (tokenCapOverride > 0 && plan.tokenCap !== tokenCapOverride) {
     plan = save({ ...plan, tokenCap: tokenCapOverride });
   }

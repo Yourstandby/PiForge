@@ -37,7 +37,7 @@ export function loopTierDirective(tier: LoopTier): string {
   if (tier !== "complex") return "";
   return [
     "运行档位：复杂档（用户已切到复杂档）。",
-    "放宽本轮的调用与预算上限：loop_run 传 preference: \"quality_first\"，tokenCap 取 5000000，不设 timeBudgetMs；",
+    "调 loop_run 时传 tier: \"complex\"（宿主会强制放宽预算：tokenCap 5,000,000、preference quality_first），不设 timeBudgetMs；",
     "每轮工具调用上限不适用（可放宽到 120 次），但一次只碰一个方向、仍要 commit + metric 验收。",
   ].join("\n");
 }

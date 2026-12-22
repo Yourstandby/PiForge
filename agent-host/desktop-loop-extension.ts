@@ -107,6 +107,11 @@ const LoopParams = Type.Object({
   timeBudgetMs: Type.Optional(Type.Number({ description: "本轮时长上限毫秒，到点停派（默认不设）" })),
   failureContextLimit: Type.Optional(Type.Number({ description: "重派最多带几条失败原文（默认 1）" })),
   routerEnabled: Type.Optional(Type.Boolean({ description: "自适应路由开关（默认关，攒够样本再开）" })),
+  tier: Type.Optional(
+    Type.Union([Type.Literal("default"), Type.Literal("complex")], {
+      description: "档位：complex 由宿主强制放宽预算（tokenCap 5M + quality_first），不靠 prompt 自觉",
+    }),
+  ),
 });
 
 export interface LoopTuning {
@@ -115,10 +120,27 @@ export interface LoopTuning {
   timeBudgetMs?: number;
   failureContextLimit?: number;
   routerEnabled?: boolean;
+  preference?: "balanced" | "cost_saver" | "quality_first" | "fastest";
+  tokenCap?: number;
+  tier?: "default" | "complex";
 }
+
+/** 复杂档由宿主强制注入的参数（不依赖 prompt 自觉）。 */
+export const COMPLEX_TIER_TUNING = { preference: "quality_first" as const, tokenCap: 5_000_000 };
 
 /** 把 loop 工具参数里和预算/路由相关的旋钮折算成 runLoop deps 字段；没传的不出现。 */
 export function loopTuningFromParams(params: LoopTuning): LoopTuning {
+  if (params.tier === "complex") {
+    return {
+      ...(params.reserveTokens === undefined ? {} : { reserveTokens: params.reserveTokens }),
+      ...(params.reserveUsd === undefined ? {} : { reserveUsd: params.reserveUsd }),
+      ...(params.timeBudgetMs === undefined ? {} : { timeBudgetMs: params.timeBudgetMs }),
+      ...(params.failureContextLimit === undefined ? {} : { failureContextLimit: params.failureContextLimit }),
+      ...(params.routerEnabled === undefined ? {} : { routerEnabled: params.routerEnabled }),
+      preference: COMPLEX_TIER_TUNING.preference,
+      tokenCap: COMPLEX_TIER_TUNING.tokenCap,
+    };
+  }
   return {
     ...(params.reserveTokens === undefined ? {} : { reserveTokens: params.reserveTokens }),
     ...(params.reserveUsd === undefined ? {} : { reserveUsd: params.reserveUsd }),

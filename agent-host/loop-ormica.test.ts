@@ -903,3 +903,35 @@ test("工具调用预算可配：env 覆写 soft/hard，hard=0 关掉提醒", ()
   assert.equal(resolveTurnBudget({ PIFORGE_TURN_BUDGET_HARD: "0" }).hardLimit, 0);
   assert.deepEqual(resolveTurnBudget({ PIFORGE_TURN_BUDGET_SOFT: "bad" }), { softLimit: 12, hardLimit: 24 });
 });
+
+test("复杂档宿主注入：loopTuningFromParams 传 tier=complex 强制 tokenCap+quality_first，默认档不注入", () => {
+  const complex = loopTuningFromParams({ tier: "complex" });
+  assert.equal(complex.preference, "quality_first");
+  assert.equal(complex.tokenCap, 5_000_000);
+  assert.deepEqual(loopTuningFromParams({ tier: "default" }), {});
+  assert.deepEqual(loopTuningFromParams({}), {});
+});
+
+test("复杂档宿主注入：deps.tokenCap 覆盖计划 tokenCap，预算不再提前熔断", async () => {
+  await withTempRepo(async (cwd) => {
+    const plan = planOf([newNode({ taskId: "a" })], { tokenCap: 100, usage: { a: { tokens: 85, usd: 0 } } });
+    saveProjectPlan(cwd, plan, 1);
+    writeContract(cwd, "a", ["node --test agent-host/progress-guard.test.ts"]);
+    const blocked = await runLoop({
+      cwd,
+      run: greenRun,
+      reserveTokens: 20,
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.equal(blocked.outcome, "budget-exhausted");
+    const lifted = await runLoop({
+      cwd,
+      run: greenRun,
+      reserveTokens: 20,
+      tokenCap: 1_000_000,
+      preference: "quality_first",
+      dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
+    });
+    assert.equal(lifted.outcome, "complete");
+  });
+});
