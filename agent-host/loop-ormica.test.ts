@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyPlan, newNode, saveProjectPlan, totalRetries, type ProjectPlan } from "./project-plan.ts";
@@ -8,6 +8,7 @@ import { finishIteration, readIterations, startIteration } from "./loop-iteratio
 import { usageOf } from "./loop-runtime.ts";
 import { preferenceProfile } from "./loop-preferences.ts";
 import { backoffMs, resilientHealingPolicy } from "./loop-healing.ts";
+import { autoPlan, decomposeRequirement, splitRequirementItems } from "./loop-planner.ts";
 import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
@@ -568,6 +569,55 @@ test("自愈退避：重试前按 attempt 等待（sleep 可注入），首次�
       dispatch: async (): Promise<DispatchResult> => ({ ok: true, tokensUsed: 0 }),
     });
     assert.deepEqual(slept, [5, 10]);
+  });
+});
+
+test("自动拆解：按条目切成步骤并串依赖，去掉列表前缀", () => {
+  const items = splitRequirementItems("1. 写接口\n2. 写测试；3. 跑验证");
+  assert.deepEqual(items, ["写接口", "写测试", "跑验证"]);
+  const tasks = decomposeRequirement("1. 写接口\n2. 写测试", ["node --test agent-host/progress-guard.test.ts"], ["a.ts"]);
+  assert.equal(tasks.length, 2);
+  assert.deepEqual(tasks.map((task) => task.taskId), ["step-1", "step-2"]);
+  assert.equal(tasks[0].brief, "写接口");
+  assert.equal(tasks[1].dependsOn?.[0], "step-1");
+  assert.equal(tasks[0].dependsOn, undefined);
+});
+
+test("自动拆解：空需求也至少给一个任务", () => {
+  const tasks = decomposeRequirement("   ", ["node --test agent-host/progress-guard.test.ts"], ["a.ts"]);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].taskId, "step-1");
+});
+
+test("自动拆解：autoPlan 一步落盘 project.json + 每任务契约", async () => {
+  await withTempRepo(async (cwd) => {
+    const result = await autoPlan(cwd, {
+      projectId: "p-auto",
+      requirement: "1. 写接口\n2. 写测试",
+      verify: ["node --test agent-host/progress-guard.test.ts"],
+      paths: ["a.ts"],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(existsSync(join(cwd, ".pi", "project.json")), true);
+    assert.equal(existsSync(join(cwd, ".pi", "tasks", "step-1", "contract.json")), true);
+    const loaded = JSON.parse(readFileSync(join(cwd, ".pi", "project.json"), "utf8")) as ProjectPlan;
+    assert.equal(loaded.nodes.length, 2);
+  });
+});
+
+test("自动拆解：可插拔 planner 覆盖内置拆分器", async () => {
+  await withTempRepo(async (cwd) => {
+    const result = await autoPlan(cwd, {
+      projectId: "p-auto",
+      requirement: "随便什么需求",
+      verify: ["node --test agent-host/progress-guard.test.ts"],
+      planner: () => [
+        { taskId: "api", brief: "写接口", paths: ["a.ts"], verify: ["node --test agent-host/progress-guard.test.ts"] },
+      ],
+    });
+    assert.equal(result.ok, true);
+    const loaded = JSON.parse(readFileSync(join(cwd, ".pi", "project.json"), "utf8")) as ProjectPlan;
+    assert.deepEqual(loaded.nodes.map((node) => node.taskId), ["api"]);
   });
 });
 
