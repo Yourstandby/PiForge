@@ -1,6 +1,6 @@
 "use client";
 
-import { parseContextChips, removeContextChip, type ContextChipItem, type ContextChipKind } from "@/lib/context-chips";
+import type { ContextChipItem, ContextChipKind } from "@/lib/context-chips";
 
 /**
  * composer 的上下文 chip（学 t3 的 context chip）：把已经写进输入框的
@@ -133,17 +133,3 @@ export function ContextChipRow({
   );
 }
 
-/**
- * 把"已经写完"的 @文件 / $技能 从草稿里摘出来交给 chip（token 后面要有空白或到结尾，
- * 打字打到一半不动手）。返回摘干净之后的正文。
- */
-export function absorbContextChips(next: string): { text: string; chips: ContextChipItem[] } {
-  const done = parseContextChips(next).filter((chip) => {
-    const after = next.slice(chip.index + chip.raw.length);
-    return after.length === 0 || /^\s/u.test(after);
-  });
-  if (done.length === 0) return { text: next, chips: [] };
-  let text = next;
-  for (const chip of [...done].reverse()) text = removeContextChip(text, chip);
-  return { text: text.replace(/[ \t]{2,}/gu, " "), chips: done };
-}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseContextChips, removeContextChip } from "./context-chips.ts";
+import { absorbContextChips, parseContextChips, removeContextChip } from "./context-chips.ts";
 
 test("@ 认文件，$ 认技能，行首 / 认命令", () => {
   const chips = parseContextChips("看下 @src/app.tsx 和 $ponytail:full" + String.fromCharCode(10) + "/review 一下");
@@ -34,4 +34,18 @@ test("摘 chip 按位置切，同名第二处不受影响", () => {
 
 test("没有 chip 的普通文本返回空数组", () => {
   assert.deepEqual(parseContextChips("就是一句话"), []);
+});
+
+test("在 / 后输入筛选文字不会被吸成命令 chip", () => {
+  assert.deepEqual(absorbContextChips("/p"), { text: "/p", chips: [] });
+  assert.deepEqual(absorbContextChips("/1"), { text: "/1", chips: [] });
+});
+
+test("命令写到空白后才吸成 chip，@文件 到结尾仍照旧", () => {
+  const r = absorbContextChips("/clear ");
+  assert.equal(r.text.trim(), "");
+  assert.deepEqual(r.chips.map((c) => [c.kind, c.label]), [["command", "clear"]]);
+  const f = absorbContextChips("@a.ts");
+  assert.equal(f.text, "");
+  assert.deepEqual(f.chips.map((c) => [c.kind, c.label]), [["file", "a.ts"]]);
 });

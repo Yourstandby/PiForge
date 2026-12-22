@@ -8,14 +8,14 @@ import type { AttachedImage } from "./chat-input/types";
 import { processImageFile } from "@/lib/image-attachment";
 import { DispatchRemoteButton } from "./DispatchRemoteButton";
 import { AttachmentPreview } from "./chat-input/AttachmentPreview";
-import { absorbContextChips, ContextChip, ContextChipRow } from "./ContextChips";
+import { ContextChip, ContextChipRow } from "./ContextChips";
 
 
 /** /api/skills 的返回里额外带的健康度（只用到这几项）。 */
 type SkillWithHealth = SlashSkill & {
   health?: { state?: string; usage?: string; lastReadAt?: number };
 };
-import type { ContextChipItem } from "@/lib/context-chips";
+import { absorbContextChips, type ContextChipItem } from "@/lib/context-chips";
 import { buildReferenceInsertion, isImageFileLike } from "@/lib/composer-files";
 import { MAX_FILE_ATTACHMENTS, resolveFilePlan } from "@/lib/attachments/plan";
 import { assembleAttachmentPrompt, clampInlineText } from "@/lib/attachments/prompt";
