@@ -209,6 +209,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     void loadSessions(false, true);
   }, [loadSessions]);
   const handleSessionDeleted = useCallback((sessionId: string) => {
+    // 先从本地列表摘掉，别等 DELETE + 全量重拉两趟往返才消失。
+    setAllSessions((previous) => previous.filter((session) => session.id !== sessionId));
     onSessionDeleted?.(sessionId);
     invalidateSessions();
     void loadSessions(false, true);

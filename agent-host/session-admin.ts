@@ -7,7 +7,7 @@
  * destroy wrapper -> unlink parent first -> reparent children.
  */
 import { existsSync } from "node:fs";
-import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { open, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { getAgentDir, SessionManager } from "./sdk-adapter.ts";
 import { rewriteChildHeader } from "../lib/session-cascade.ts";
@@ -27,15 +27,47 @@ function assertSessionPath(filePath: string): void {
   }
 }
 
+/** 只读首行：删会话要扫同目录全部兄弟文件，整份读进来会把大 jsonl 拖成秒级。 */
 async function readFirstLine(filePath: string): Promise<string | null> {
-  let content: string;
+  const MAX = 1024 * 1024;
+  const handle = await open(filePath, "r").catch(() => null);
+  if (!handle) return null;
   try {
-    content = await readFile(filePath, "utf8");
+    const buf = Buffer.alloc(8192);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < MAX) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, total);
+      if (bytesRead === 0) break;
+      const chunk = buf.subarray(0, bytesRead);
+      const newline = chunk.indexOf(0x0a);
+      if (newline !== -1) {
+        chunks.push(Buffer.from(chunk.subarray(0, newline)));
+        return Buffer.concat(chunks).toString("utf8");
+      }
+      chunks.push(Buffer.from(chunk));
+      total += bytesRead;
+      if (bytesRead < buf.length) break;
+    }
+    return chunks.length > 0 ? Buffer.concat(chunks).toString("utf8") : null;
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function readHeader(filePath: string): Promise<Record<string, unknown> | null> {
+  const line = await readFirstLine(filePath);
+  if (!line) return null;
+  try {
+    const header = JSON.parse(line) as unknown;
+    return header !== null && typeof header === "object" && !Array.isArray(header)
+      ? (header as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
-  const index = content.indexOf("\n");
-  return index === -1 ? content : content.slice(0, index);
 }
 
 async function atomicWriteFile(filePath: string, content: string): Promise<void> {
@@ -73,16 +105,11 @@ export async function deleteSession(sessionId: string, filePath: string): Promis
   assertSessionPath(filePath);
 
   // 1. Parent path from the header (used to reparent children).
-  let parentSessionPath: string | null = null;
-  try {
-    const firstLine = await readFirstLine(filePath);
-    if (firstLine) {
-      const header = JSON.parse(firstLine) as { type?: string; parentSession?: string };
-      if (header.type === "session") parentSessionPath = header.parentSession ?? null;
-    }
-  } catch {
-    // malformed parent — grandparent remains null
-  }
+  const parentHeader = await readHeader(filePath);
+  const parentSessionPath =
+    parentHeader?.type === "session" && typeof parentHeader.parentSession === "string"
+      ? parentHeader.parentSession
+      : null;
 
   // 2. Sibling files that may reference this session as their parent.
   const directory = filePath.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
@@ -117,6 +144,9 @@ export async function deleteSession(sessionId: string, filePath: string): Promis
 
   // 5. Reparent surviving children to the grandparent.
   for (const childPath of siblingFiles) {
+    // 只读首行判断：绝大多数兄弟文件不是子会话，不该整份读。
+    const header = await readHeader(childPath);
+    if (header?.type !== "session" || header.parentSession !== filePath) continue;
     let content: string;
     try {
       content = await readFile(childPath, "utf8");
