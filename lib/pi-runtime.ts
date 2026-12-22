@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AuthInteraction, AuthType } from "@earendil-works/pi-ai";
 import { join } from "path";
+import { ensureDeepseekCnyPricing } from "./deepseek-cny-pricing.ts";
 
 export type { AuthInteraction, AuthType };
 
@@ -31,6 +32,8 @@ export async function createPiRuntime(options: CreatePiRuntimeOptions = {}): Pro
   registry: ModelRegistry;
 }> {
   const agentDir = getAgentDir();
+  // DeepSeek 用官方人民币结算；pi 目录只有 USD 价，建 runtime 前把 CNY 单价写进 models.json。
+  if (options.modelsPath === undefined) ensureDeepseekCnyPricing(agentDir);
   const cwd = options.cwd ?? process.cwd();
   const runtime = await ModelRuntime.create({
     authPath: options.authPath ?? join(agentDir, "auth.json"),
