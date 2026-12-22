@@ -9,8 +9,8 @@
  *   当前所在的分支"，所以不能拿主 checkout 当 repoRoot。真正的合流在
  *   `integration/<taskId>` 的**独立工作树**里做（`integration-branch.ts`），
  *   主 checkout 的 HEAD 全程不动 —— 这条性质由 integration-branch 的真 git 测试钉住。
- * - **tokensUsed 拿不到**。worker 的用量没有经 JSON-lines 回传，所以这里返回
- *   undefined。意味着 `tokenCap` 目前**不会触发** —— 这是已知缺口，别把它当已实现。
+ * - **tokensUsed 走 worker 回传的 usage**（input+cacheRead+output），由 `usageOf` 映射成
+ *   dispatch 记账字段；没回传就不记（不返回 0，否则预算永远不耗）。
  * - **repoRoot 就是 options.cwd**。cwd 是仓库子目录时要先 `resolveGitRoot`，
  *   这里没做（loop 的入口约定是从仓库根跑）。
  */
@@ -33,7 +33,7 @@ import { createLoopDispatch, type LoopDispatchDeps, type WorkerHandleResult } fr
  * 只记 output 会把一次 100k 缓存的展开记成几百 token，预算永远耗不完。
  * 没回传就返回空对象，**不返回 0** —— 0 会让预算永远不耗，比没有更糟。
  */
-function usageOf(view: OrchestratorTaskView): Pick<WorkerHandleResult, "tokensUsed" | "usdSpent"> {
+export function usageOf(view: OrchestratorTaskView): Pick<WorkerHandleResult, "tokensUsed" | "usdSpent"> {
   const usage = view.usage;
   if (!usage) return {};
   const tokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.output ?? 0);

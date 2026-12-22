@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyPlan, newNode, saveProjectPlan, totalRetries, type ProjectPlan } from "./project-plan.ts";
 import { finishIteration, readIterations, startIteration } from "./loop-iteration.ts";
+import { usageOf } from "./loop-runtime.ts";
+import { loopTuningFromParams } from "./desktop-loop-extension.ts";
 import { decideTick } from "./loop-tick.ts";
 import { runLoop, type DispatchContext, type DispatchResult } from "./loop-driver.ts";
 import type { CommandRunner } from "./verify-runner.ts";
@@ -453,6 +455,30 @@ test("decompose 路由：默认关时仍走 deps.split，不碰 splitStrategies"
     assert.equal(result.outcome, "complete");
     assert.equal(existsSync(join(cwd, ".pi", "loop-router.json")), false);
   });
+});
+
+test("usageOf：input+cacheRead+output 记为 tokensUsed，cost 记 usdSpent；没回传返回空", () => {
+  const withUsage = { usage: { input: 10, cacheRead: 5, output: 3, cost: 0.25 } } as unknown as Parameters<typeof usageOf>[0];
+  assert.deepEqual(usageOf(withUsage), { tokensUsed: 18, usdSpent: 0.25 });
+  const none = {} as unknown as Parameters<typeof usageOf>[0];
+  assert.deepEqual(usageOf(none), {});
+});
+
+test("usageOf：用量全零也不返回 0（否则预算永远不耗）", () => {
+  const zero = { usage: { input: 0, cacheRead: 0, output: 0, cost: 0 } } as unknown as Parameters<typeof usageOf>[0];
+  assert.deepEqual(usageOf(zero), {});
+});
+
+test("loopTuningFromParams：只映射传进来的旋钮（预算/时长/失败条数/路由）", () => {
+  assert.deepEqual(loopTuningFromParams({ reserveTokens: 100, routerEnabled: true }), {
+    reserveTokens: 100,
+    routerEnabled: true,
+  });
+  assert.deepEqual(loopTuningFromParams({ timeBudgetMs: 5000, failureContextLimit: 2 }), {
+    timeBudgetMs: 5000,
+    failureContextLimit: 2,
+  });
+  assert.deepEqual(loopTuningFromParams({}), {});
 });
 
 test("上下文精简：failureContextLimit 可配（2 就带 2 条）", async () => {

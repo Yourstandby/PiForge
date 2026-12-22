@@ -102,7 +102,31 @@ const LoopParams = Type.Object({
   splitEnabled: Type.Optional(
     Type.Boolean({ description: "blocked 任务是否允许自动拆一次（默认 true）" }),
   ),
+  reserveTokens: Type.Optional(Type.Number({ description: "事前熔断余量：已用+余量 >= tokenCap 就停派（默认 0）" })),
+  reserveUsd: Type.Optional(Type.Number({ description: "美元熔断余量（默认 0）" })),
+  timeBudgetMs: Type.Optional(Type.Number({ description: "本轮时长上限毫秒，到点停派（默认不设）" })),
+  failureContextLimit: Type.Optional(Type.Number({ description: "重派最多带几条失败原文（默认 1）" })),
+  routerEnabled: Type.Optional(Type.Boolean({ description: "自适应路由开关（默认关，攒够样本再开）" })),
 });
+
+export interface LoopTuning {
+  reserveTokens?: number;
+  reserveUsd?: number;
+  timeBudgetMs?: number;
+  failureContextLimit?: number;
+  routerEnabled?: boolean;
+}
+
+/** 把 loop 工具参数里和预算/路由相关的旋钮折算成 runLoop deps 字段；没传的不出现。 */
+export function loopTuningFromParams(params: LoopTuning): LoopTuning {
+  return {
+    ...(params.reserveTokens === undefined ? {} : { reserveTokens: params.reserveTokens }),
+    ...(params.reserveUsd === undefined ? {} : { reserveUsd: params.reserveUsd }),
+    ...(params.timeBudgetMs === undefined ? {} : { timeBudgetMs: params.timeBudgetMs }),
+    ...(params.failureContextLimit === undefined ? {} : { failureContextLimit: params.failureContextLimit }),
+    ...(params.routerEnabled === undefined ? {} : { routerEnabled: params.routerEnabled }),
+  };
+}
 
 const PlanTaskParams = Type.Object({
   taskId: Type.String({ description: "短 id（字母数字与 -_，最长 64）" }),
@@ -313,6 +337,7 @@ export function createDesktopLoopFactory(options?: DesktopLoopOptions): Extensio
           ...(params.maxTicks === undefined ? {} : { maxTicks: params.maxTicks }),
           ...(params.maxParallel === undefined ? {} : { maxParallel: params.maxParallel }),
           ...(params.splitEnabled === undefined ? {} : { splitEnabled: params.splitEnabled }),
+          ...loopTuningFromParams(params),
         });
         await Promise.allSettled(hookQueue);
         // 迭代账本：这一轮怎么结束的、下一轮继承什么，都靠这条记录。
