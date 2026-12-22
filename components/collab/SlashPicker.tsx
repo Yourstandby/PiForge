@@ -9,15 +9,9 @@
  * 高亮下标同样由输入框持有：浮层与键盘是两套事件源，各存一份就会出现
  * 「按 ↓ 屏幕没变化、回车却选了别人」。
  */
-import { useMemo } from "react";
-import type { SlashCommandItem } from "@/lib/slash-commands";
+import { Fragment, useMemo } from "react";
+import { SLASH_KIND_KEY, type SlashCommandItem } from "@/lib/slash-commands";
 import { useI18n } from "../I18nProvider";
-
-const KIND_KEY = {
-  command: "collab.slash.kindCommand",
-  skill: "collab.slash.kindSkill",
-  insert: "collab.slash.kindInsert",
-} as const;
 
 export function SlashPicker({
   items,
@@ -48,20 +42,26 @@ export function SlashPicker({
       onMouseDown={(event) => event.preventDefault()}
     >
       {list.map((item, index) => (
-        <li
-          key={item.id}
-          role="option"
-          aria-selected={index === active}
-          data-active={index === active ? "true" : "false"}
-          className="slash-row"
-          onMouseEnter={() => onActiveChange(index)}
-          onClick={() => onPick(item)}
-        >
-          <span className="slash-label">{item.label}</span>
-          <span className="slash-desc">{item.description}</span>
-          {item.manualOnly && <span className="slash-kind" data-manual="true">{t("collab.slash.manualOnly")}</span>}
-        <span className="slash-kind">{t(KIND_KEY[item.kind] as never)}</span>
-        </li>
+        <Fragment key={item.id}>
+          {(index === 0 || list[index - 1].kind !== item.kind) && (
+            <li className="slash-group" role="presentation">
+              {t(SLASH_KIND_KEY[item.kind] as never)}
+            </li>
+          )}
+          <li
+            role="option"
+            aria-selected={index === active}
+            data-active={index === active ? "true" : "false"}
+            className="slash-row"
+            onMouseEnter={() => onActiveChange(index)}
+            onClick={() => onPick(item)}
+          >
+            <span className="slash-label">{item.label}</span>
+            <span className="slash-desc">{item.description}</span>
+            {item.manualOnly && <span className="slash-kind" data-manual="true">{t("collab.slash.manualOnly")}</span>}
+            <span className="slash-kind">{t(SLASH_KIND_KEY[item.kind] as never)}</span>
+          </li>
+        </Fragment>
       ))}
     </ul>
   );

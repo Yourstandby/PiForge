@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useI18n } from "./I18nProvider";
 import { ArrowUp, ArrowUpToLine, ChevronDown, ChevronUp, File, Folder, GripVertical, ImagePlus, Paperclip, Pencil, Square, X, Zap } from "lucide-react";
@@ -33,6 +33,7 @@ import {
 import {
   buildSlashCommandItems,
   getSlashTriggerQuery,
+  SLASH_KIND_KEY,
   type SlashCommandItem,
   type SlashSkill,
 } from "@/lib/slash-commands";
@@ -1184,28 +1185,34 @@ export function Composer({
             className="material-popover absolute bottom-full left-0 right-0 z-[400] mb-1.5 max-h-60 overflow-y-auto rounded-lg p-1"
           >
             {slashItems.map((item, index) => (
-              <button
-                key={item.id}
-                type="button"
-                role="option"
-                aria-selected={index === slashIndex}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  applySlashItem(item);
-                }}
-                onMouseEnter={() => setSlashIndex(index)}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left ${
-                  index === slashIndex
-                    ? "bg-[#E8EFFB] text-ink"
-                    : "text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
-                }`}
-              >
-                <span className="shrink-0 font-mono text-[12px] font-medium text-ink">{item.label}</span>
-                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">{item.description}</span>
-                <span className="shrink-0 rounded bg-[#EDF3FD] px-1 py-0.5 text-[9px] uppercase text-accent-strong">
-                  {item.kind}
-                </span>
-              </button>
+              <Fragment key={item.id}>
+                {(index === 0 || slashItems[index - 1].kind !== item.kind) && (
+                  <div className="select-none px-2 pb-0.5 pt-1.5 text-[9px] font-medium uppercase tracking-wide text-ink-faint">
+                    {t(SLASH_KIND_KEY[item.kind] as never)}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === slashIndex}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    applySlashItem(item);
+                  }}
+                  onMouseEnter={() => setSlashIndex(index)}
+                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left ${
+                    index === slashIndex
+                      ? "bg-[#E8EFFB] text-ink"
+                      : "text-ink-muted hover:bg-[#ECECEF] hover:text-ink"
+                  }`}
+                >
+                  <span className="shrink-0 font-mono text-[12px] font-medium text-ink">{item.label}</span>
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">{item.description}</span>
+                  <span className="shrink-0 rounded bg-[#EDF3FD] px-1 py-0.5 text-[9px] uppercase text-accent-strong">
+                    {t(SLASH_KIND_KEY[item.kind] as never)}
+                  </span>
+                </button>
+              </Fragment>
             ))}
           </div>
         )}

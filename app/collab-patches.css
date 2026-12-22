@@ -1611,6 +1611,11 @@
   flex: 0 0 auto; padding: 0 4px; border-radius: 3px;
   background: var(--sunken); color: var(--ink-mut); font-size: 9px;
 }
+/* 分类标题：按 command / insert / skill 分组，中文界面显示中文。 */
+.pf-collab.pf-collab .slash-group {
+  padding: 5px 7px 2px; color: var(--ink-mut); font-size: 9px;
+  letter-spacing: 0.04em; text-transform: uppercase; user-select: none;
+}
 :root[data-theme="dark"] .pf-collab.pf-collab .slash-list { background: #1c2027; }
 :root[data-theme="dark"] .pf-collab.pf-collab .slash-row[data-active="true"] { background: #252b34; }
 
