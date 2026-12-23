@@ -65,6 +65,13 @@ export function isCodemodeMaxWorkers(value: unknown): value is number {
   );
 }
 
+export interface ToolGuardSettings {
+  /** 普通对话每用户轮工具调用硬上限（默认 24）。 */
+  maxCallsPerRound?: number;
+  /** loop 轮次每用户轮工具调用硬上限（默认 120）。 */
+  loopMaxCallsPerRound?: number;
+}
+
 export interface DesktopSettings {
   defaultAgentMode: AgentMode;
   defaultToolPreset: ToolPreset;
@@ -159,6 +166,12 @@ export interface DesktopSettings {
    * 以及 loop_run / iteration_start 那整套工具都跟着它。关 = 与做这功能之前一致。
    */
   loopEnabled?: boolean;
+  /**
+   * 工具调用批次护栏（按用户轮计）。不写 = 普通对话 24；loop 轮次（调用过
+   * loop_run / iteration_start 之后）有自己的上限，不写 = 120。改完下一条用户
+   * 消息生效，无需重启 Host。
+   */
+  toolGuard?: ToolGuardSettings;
   /** 当前生效的场景档案（默认 normal）。 */
   activeScene?: SceneName;
   /** 场景档案快照：normal / private 两套模型通道 + 网页权限。 */
@@ -245,6 +258,19 @@ function mergeDesktopLtmSettings(raw: unknown): DesktopLtmSettings | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function isToolGuardLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10000;
+}
+
+function mergeToolGuardSettings(raw: unknown): ToolGuardSettings | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: ToolGuardSettings = {};
+  if (isToolGuardLimit(obj.maxCallsPerRound)) out.maxCallsPerRound = obj.maxCallsPerRound;
+  if (isToolGuardLimit(obj.loopMaxCallsPerRound)) out.loopMaxCallsPerRound = obj.loopMaxCallsPerRound;
+  return out.maxCallsPerRound === undefined && out.loopMaxCallsPerRound === undefined ? undefined : out;
+}
+
 export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   const base = defaultDesktopSettings();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
@@ -322,6 +348,8 @@ export function mergeDesktopSettings(raw: unknown): DesktopSettings {
   if (typeof obj.taskContractGateEnabled === "boolean") {
     result.taskContractGateEnabled = obj.taskContractGateEnabled;
   }
+  const toolGuard = mergeToolGuardSettings(obj.toolGuard);
+  if (toolGuard) result.toolGuard = toolGuard;
   if (isSceneName(obj.activeScene)) result.activeScene = obj.activeScene;
   const sceneProfiles = mergeSceneProfiles(obj.sceneProfiles);
   if (sceneProfiles) result.sceneProfiles = sceneProfiles;
@@ -406,6 +434,17 @@ export function validateDesktopSettingsBody(body: unknown): string | null {
   ] as const) {
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       return `${key} must be a boolean`;
+    }
+  }
+  if (obj.toolGuard !== undefined && obj.toolGuard !== null) {
+    if (typeof obj.toolGuard !== "object" || Array.isArray(obj.toolGuard)) {
+      return "toolGuard must be an object or null";
+    }
+    const tg = obj.toolGuard as Record<string, unknown>;
+    for (const key of ["maxCallsPerRound", "loopMaxCallsPerRound"] as const) {
+      const value = tg[key];
+      if (value === undefined || value === null) continue;
+      if (!isToolGuardLimit(value)) return `toolGuard.${key} must be an integer between 1 and 10000`;
     }
   }
   if (obj.defaultAgentMode !== undefined && !isAgentMode(obj.defaultAgentMode)) {

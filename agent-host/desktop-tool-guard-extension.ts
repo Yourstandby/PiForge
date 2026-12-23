@@ -21,6 +21,7 @@ import type {
   ExtensionFactory,
   InlineExtension,
 } from "./sdk-adapter.ts";
+import { readDesktopSettings, type ToolGuardSettings } from "../lib/desktop-settings.ts";
 import { isDelegateEnabled, looksDelegated, writeToolPaths } from "./delegate-gate.ts";
 import { guardWrite, noteDelegated, noteTouch } from "./delegate-wire.ts";
 
@@ -157,11 +158,24 @@ export function parallelAdvisory(parallel: number, maxParallel: number): string 
  */
 export const TURN_BUDGET = { softLimit: 12, hardLimit: 24 } as const;
 
+/** loop 轮次（调用过 loop_run / iteration_start 之后）的预算：硬上限默认 120。 */
+export const LOOP_TURN_BUDGET = { softLimit: 12, hardLimit: 120 } as const;
+
+/** 进入 loop 轮次的两个工具：它们之后本会话的调用预算切到 loop 上限。 */
+const LOOP_ENTRY_TOOL_NAMES: readonly string[] = ["loop_run", "iteration_start"];
+
 /**
  * 每用户轮工具调用预算的生效值（env 可调，hardLimit=0 表示关掉预算提醒）：
  *   PIFORGE_TURN_BUDGET_SOFT / PIFORGE_TURN_BUDGET_HARD（默认 12 / 24）
  */
-export function resolveTurnBudget(env: Record<string, string | undefined> = process.env): { softLimit: number; hardLimit: number } {
+function validLimit(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined;
+}
+
+export function resolveTurnBudget(
+  env: Record<string, string | undefined> = process.env,
+  settings?: ToolGuardSettings,
+): { softLimit: number; hardLimit: number } {
   const read = (name: string, fallback: number): number => {
     const raw = env[name];
     if (raw === undefined || raw.trim() === "") return fallback;
@@ -169,8 +183,23 @@ export function resolveTurnBudget(env: Record<string, string | undefined> = proc
     return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : fallback;
   };
   const softLimit = read("PIFORGE_TURN_BUDGET_SOFT", TURN_BUDGET.softLimit);
-  const hardLimit = read("PIFORGE_TURN_BUDGET_HARD", TURN_BUDGET.hardLimit);
+  const hardLimit =
+    validLimit(settings?.maxCallsPerRound) ?? read("PIFORGE_TURN_BUDGET_HARD", TURN_BUDGET.hardLimit);
   return { softLimit, hardLimit };
+}
+
+/** loop 轮次的预算：不发软提示，硬上限取 settings.toolGuard.loopMaxCallsPerRound（默认 120）。 */
+export function resolveLoopTurnBudget(
+  env: Record<string, string | undefined> = process.env,
+  settings?: ToolGuardSettings,
+): { softLimit: number; hardLimit: number } {
+  const raw = env.PIFORGE_LOOP_TURN_BUDGET_HARD;
+  const fromEnv = raw !== undefined && raw.trim() !== "" ? Number(raw) : Number.NaN;
+  const envHard =
+    Number.isFinite(fromEnv) && fromEnv >= 0 ? Math.trunc(fromEnv) : LOOP_TURN_BUDGET.hardLimit;
+  const hardLimit = validLimit(settings?.loopMaxCallsPerRound) ?? envHard;
+  // loop 轮次不发自检软提示：12 次就劝停会把 120 的额度白给掉。
+  return { softLimit: 0, hardLimit };
 }
 
 export const TURN_SELF_CHECK_HINT =
@@ -306,6 +335,8 @@ export interface DesktopToolGuardOptions {
   /** 运行期开关（设置页可关）；与 env 开关取与。 */
   enabled?: () => boolean;
   env?: Record<string, string | undefined>;
+  /** 读 desktop-settings.json 的 toolGuard 配置；每用户轮开始重读，改完下一条消息生效。 */
+  agentDir?: string;
 }
 
 export function createDesktopToolGuardFactory(
@@ -316,10 +347,36 @@ export function createDesktopToolGuardFactory(
   /** 派活闸门（默认关闭）：关着时下面两段连路径都不解析。开关 `PIFORGE_DELEGATE`。 */
   const delegateGate = isDelegateEnabled(options.env ?? process.env);
 
+  const env = options.env ?? process.env;
+  const readGuardSettings = (): ToolGuardSettings | undefined => {
+    if (!options.agentDir) return undefined;
+    try {
+      return readDesktopSettings(options.agentDir).toolGuard;
+    } catch {
+      return undefined;
+    }
+  };
+
   return (pi: ExtensionAPI) => {
     const tracker = createParallelTracker(config.maxParallel);
-    const turnBudgetLimits = resolveTurnBudget(options.env ?? process.env);
-    const turnBudget = createTurnBudgetTracker(turnBudgetLimits.softLimit, turnBudgetLimits.hardLimit);
+    let normalLimits: { softLimit: number; hardLimit: number } = {
+      softLimit: TURN_BUDGET.softLimit,
+      hardLimit: TURN_BUDGET.hardLimit,
+    };
+    let loopLimits: { softLimit: number; hardLimit: number } = {
+      softLimit: LOOP_TURN_BUDGET.softLimit,
+      hardLimit: LOOP_TURN_BUDGET.hardLimit,
+    };
+    let loopActive = false;
+    let turnBudget = createTurnBudgetTracker();
+    const refreshBudget = (): void => {
+      const settings = readGuardSettings();
+      normalLimits = resolveTurnBudget(env, settings);
+      loopLimits = resolveLoopTurnBudget(env, settings);
+      const limits = loopActive ? loopLimits : normalLimits;
+      turnBudget = createTurnBudgetTracker(limits.softLimit, limits.hardLimit);
+    };
+    refreshBudget();
     const stats = emptyToolGuardStats();
     /** 单调用脚本提醒每轮只发一次：重复提醒只是噪音（与并行提醒同一口径）。 */
     let singleCallHinted = false;
@@ -334,7 +391,7 @@ export function createDesktopToolGuardFactory(
 
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
     pi.on("before_agent_start", () => {
-      turnBudget.reset();
+      refreshBudget();
       singleCallHinted = false;
     });
 
@@ -361,8 +418,14 @@ export function createDesktopToolGuardFactory(
       const budgetHint = turnBudget.use(Boolean(event.parentToolCallId));
       if (budgetHint) {
         appendAdvisory(event.toolCallId, budgetHint);
-        if (budgetHint === TURN_SELF_CHECK_HINT) stats.turnSelfChecks += 1;
-        else stats.turnBudgetHits += 1;
+        if (budgetHint.includes("已用完")) stats.turnBudgetHits += 1;
+        else stats.turnSelfChecks += 1;
+      }
+
+      // loop 轮次（loop_run / iteration_start 之后）切到 loop 上限；本轮计数从 loop 重新起算。
+      if (LOOP_ENTRY_TOOL_NAMES.includes(event.toolName)) {
+        loopActive = true;
+        turnBudget = createTurnBudgetTracker(loopLimits.softLimit, loopLimits.hardLimit);
       }
 
       if (event.toolName === CODEMODE_TOOL_NAME) {

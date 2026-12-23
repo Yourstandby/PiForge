@@ -994,11 +994,7 @@ export class AgentSessionWrapper {
 
     console.warn("[agent-host] stuck stream detected; aborting", this.sessionId, `silent ${Math.round(silentMs / 1000)}s`);
     const abortStartedAt = Date.now();
-    try {
-      await this.inner.abort();
-    } catch (error) {
-      console.error("[agent-host] abort on stuck stream failed:", error);
-    }
+    await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
     // 同理：强杀这一轮等于把它的 steering 队列清空，等不到回显的都别再挂在「投递中」。
     // 只判死 aborted 之前登记的发送：abort 期间用户新发的那条不能被一起误杀。
     this.declareUndeliveredEchoes("上一轮卡死被强制中止，这条消息没进会话。", abortStartedAt);
@@ -1208,6 +1204,31 @@ export class AgentSessionWrapper {
       this.inner.abortBash?.();
     } catch (error) {
       this.emitAgentError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /**
+   * 触发底层 abort，但最多等 timeoutMs。
+   *
+   * pi 的 abort() 会 await waitForIdle()：底层工具/连接不响应取消时它永不 resolve，
+   * 直接 await 会把 abort 命令和下一轮 prompt 一起卡到客户端超时。先 abortBash 杀
+   * 长命令，再给 abort 设上限；真没停下由调用方的 waitForStreamingStop 判定。
+   */
+  private async abortInnerBounded(timeoutMs: number): Promise<void> {
+    this.abortCurrentTool();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.inner.abort().catch((error) => {
+          console.error("[agent-host] inner abort failed:", error);
+        }),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          (timer as { unref?: () => void }).unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -1468,7 +1489,7 @@ export class AgentSessionWrapper {
         return controlWorker(action, {
           post: async (payload) => {
             if (payload.type === "abort") {
-              await this.inner.abort();
+              await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
               endWatchSession(this.sessionId);
             }
           },
@@ -1481,7 +1502,7 @@ export class AgentSessionWrapper {
         try {
           // 只判死点「停止」之前登记的发送；abort 在途时用户新发的那条不能被一起误杀。
           const abortStartedAt = Date.now();
-          await this.inner.abort();
+          await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
           // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
           this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。", abortStartedAt);
           endWatchSession(this.sessionId);
@@ -2008,11 +2029,7 @@ export class AgentSessionWrapper {
     // lost; DELETE fails on Windows with EPERM because the file is open), and
     // stale wrappers accumulate live AgentSessions holding runtime resources.
     // Best-effort: abort() is a no-op when the loop is already idle.
-    try {
-      await this.inner.abort();
-    } catch (err) {
-      console.error("Error aborting inner agent session:", err);
-    }
+    await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
     try {
       this._uiBridge?.destroy();
     } catch (err) {
@@ -2332,7 +2349,7 @@ export async function startRpcSession(
         desktopDedupeInlineExtension(),
         // 工具护栏：shell 类工具补默认超时 + 封顶（防单条长驻调用把整批挂死），
         // 单批并行过多时追加一次提醒。只补参数 / 只在超时错误后追加一句改法，不改正常结果。
-        desktopToolGuardInlineExtension(),
+        desktopToolGuardInlineExtension({ agentDir }),
         // 会话隔离：跨会话共享配额（全局 + 单会话），超额调用在 tool_call 里排队而不是同时开跑。
         // 必须排在审批扩展之后——被审批拦下的调用不能先占槽位。
         desktopToolSchedulerInlineExtension({ getSessionKey: () => sessionId }),

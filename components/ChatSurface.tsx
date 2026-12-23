@@ -2071,7 +2071,6 @@ function ChatSession({
           className="ml-1 inline-flex shrink-0 items-center self-center rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-bg-subtle"
         >
           {t(loopTier === "complex" ? "loop.tierComplex" : "loop.tierDefault")}
-          <span className="ml-1 font-normal opacity-70">{loopTierLimitText(loopTier)}</span>
         </button>
         <LoopButton
           running={loopRunning}
