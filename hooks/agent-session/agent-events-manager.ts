@@ -267,12 +267,15 @@ export class AgentEventsManager {
   setAgentRunning(running: boolean) {
     this.agentRunning = running;
     if (!running) {
-      this.disconnect();
       // 本轮结束：退避计数属于「上一轮的断流」，带进下一轮会让新一轮刚发出的
-      // 那次 connect 之前的间隙（status 还停在 disconnected）被判成「正在重连」，
-      // 于是每次发消息都闪一下断流提示。
+      // 那次 connect 之前的间隙被判成「正在重连」，于是每次发消息都闪一下断流提示。
+      //
+      // 这里绝不能断流：宿主在 agent_end 之后紧接着派发排队消息
+      // （follow_up_queue_update → follow_up_dispatched → agent_start），
+      // 一收到 agent_end 就翻 false 并 close 会把这一串挡在门外 —— 排队的
+      // 下一轮 / 终止后立刻派发的那条就「发了不显示」。流留到显式
+      // disconnectStream()（切会话）、下一次 connect() 或 cleanup()。
       this.reconnectAttempts = 0;
-      this.setStatus("disconnected");
     }
   }
 
@@ -415,6 +418,13 @@ export class AgentEventsManager {
       this.eventSource.close();
       this.eventSource = null;
     }
+  }
+
+  /** 切会话等显式收尾：空闲后流不再自动断开，由这里关掉。 */
+  disconnectStream() {
+    this.disconnect();
+    this.reconnectAttempts = 0;
+    this.setStatus("disconnected");
   }
 
   cleanup() {

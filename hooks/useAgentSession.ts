@@ -627,6 +627,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     handleAgentEventRef,
     connectEvents,
+    disconnectEvents,
     reconnectEvents,
     getLastAgentEventAt,
     getLastRealAgentEventAt,
@@ -1337,6 +1338,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setEntryIds([]);
     setToolPreset(reset.toolPreset);
     setThinkingLevel(reset.thinkingLevel);
+    disconnectEvents();
     setAgentRunning(reset.agentRunning);
     setAgentPhase(reset.agentPhase);
     dispatch({ type: "reset" });

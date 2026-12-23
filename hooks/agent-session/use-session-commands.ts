@@ -607,9 +607,10 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       // abort 在途时用户已经发了新任务：这一轮由新任务接管，旧的 abort 收尾
       // （清流式态 / 读盘覆盖乐观气泡）会把新任务吞掉，直接让位。
       if (sendEpochRef.current !== epoch) return;
-      // agentRunning=false tears down the SSE stream (see useAgentEvents), so
-      // agent_end won't arrive — end streaming state now and reload the
-      // transcript below to sync the final (aborted) message state.
+      // End streaming state now and reload the transcript below to sync the
+      // final (aborted) message state. The SSE stream stays open (see
+      // AgentEventsManager.setAgentRunning), so a queued follow-up dispatched
+      // by the host right after abort still reaches the UI.
       dispatch({ type: "end" });
       setAgentPhase(null);
     } catch (e) {

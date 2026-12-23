@@ -375,4 +375,24 @@ describe("AgentEventsManager", () => {
       mock.timers.reset();
     }
   });
+  test("agent_end 后排队派发事件仍能收到：setAgentRunning(false) 不主动断流", () => {
+    const manager = new AgentEventsManager();
+    const events: AgentEvent[] = [];
+    manager.setEventHandler((e) => events.push(e));
+    manager.setAgentRunning(true);
+    manager.connect("session-123");
+    const es = MockEventSource.instances[0];
+    es.onmessage!({ data: JSON.stringify({ type: "agent_start" }) });
+    // 上一轮结束：渲染进程翻回空闲。此刻宿主可能刚把排队的下一条派发出去。
+    manager.setAgentRunning(false);
+    assert.equal(es.closed, false, "agent_end 之后不能立刻关流，否则排队派发事件全丢");
+    es.onmessage!({ data: JSON.stringify({ type: "follow_up_dispatched", id: "a", message: "m" }) });
+    es.onmessage!({ data: JSON.stringify({ type: "agent_start" }) });
+    assert.equal(events.length, 3);
+    // 切会话/显式断开才关流
+    manager.disconnectStream();
+    assert.equal(es.closed, true);
+    assert.equal(manager.getStatus(), "disconnected");
+    manager.cleanup();
+  });
 });
