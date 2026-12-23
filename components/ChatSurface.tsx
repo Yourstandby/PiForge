@@ -2067,8 +2067,7 @@ function ChatSession({
           }}
           title={t("loop.tierHint") + "：" + loopTierLimitText(loopTier)}
           aria-label={t("loop.tierHint")}
-          style={{ borderColor: "var(--border)", color: "var(--text)" }}
-          className="ml-1 inline-flex shrink-0 items-center self-center rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-bg-subtle"
+          className="ml-1 inline-flex shrink-0 items-center self-center rounded px-1 py-0.5 text-[11px] text-[var(--text-muted)] transition-colors duration-150 hover:bg-bg-subtle hover:text-[var(--text)]"
         >
           {t(loopTier === "complex" ? "loop.tierComplex" : "loop.tierDefault")}
           <span className="ml-1 font-normal opacity-70">{loopTierLimitText(loopTier)}</span>
