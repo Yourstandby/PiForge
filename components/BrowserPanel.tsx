@@ -47,8 +47,11 @@ const iconButton =
 
 export function BrowserPanel({
   active = true,
+  covered = false,
 }: {
   active?: boolean;
+  /** 上层有 DOM 弹窗（设置/帮助…）时隐藏原生视图 —— WebContentsView 永远在 DOM 之上。 */
+  covered?: boolean;
   /** Kept for FilePanel compatibility; Main captures screenshots directly. */
   onBeforeCapture?: () => Promise<(() => void) | undefined>;
 }) {
@@ -138,7 +141,7 @@ export function BrowserPanel({
       }
       push(
         { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
-        active,
+        active && !covered,
       );
     };
     apply();
@@ -156,7 +159,7 @@ export function BrowserPanel({
       window.removeEventListener("resize", apply);
       void api.browserSetBounds!({ x: 0, y: 0, width: 0, height: 0 }, false);
     };
-  }, [active, api, supported]);
+  }, [active, api, covered, supported]);
 
   const navigate = useCallback(async (raw: string) => {
     const url = normalizeAddress(raw);

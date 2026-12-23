@@ -1826,6 +1826,9 @@ ${fenced}`
               onCollapse={handleRightPanelCollapse}
               onOpenSession={openSessionById}
               onAgentDone={handleAgentDone}
+              browserCovered={Boolean(
+                applyRequest || settingsModal || helpOpen || usageOpen || exportSessionId !== null
+              )}
             />
           </div>
         </div>
