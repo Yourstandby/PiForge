@@ -2332,7 +2332,7 @@ export async function startRpcSession(
         desktopDedupeInlineExtension(),
         // 工具护栏：shell 类工具补默认超时 + 封顶（防单条长驻调用把整批挂死），
         // 单批并行过多时追加一次提醒。只补参数 / 只在超时错误后追加一句改法，不改正常结果。
-        desktopToolGuardInlineExtension(),
+        desktopToolGuardInlineExtension({ agentDir }),
         // 会话隔离：跨会话共享配额（全局 + 单会话），超额调用在 tool_call 里排队而不是同时开跑。
         // 必须排在审批扩展之后——被审批拦下的调用不能先占槽位。
         desktopToolSchedulerInlineExtension({ getSessionKey: () => sessionId }),

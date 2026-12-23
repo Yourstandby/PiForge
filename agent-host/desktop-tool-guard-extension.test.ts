@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   DEFAULT_TOOL_GUARD,
@@ -16,7 +19,9 @@ import {
   isHeavyCommand,
   isTimeoutError,
   parallelAdvisory,
+  resolveLoopTurnBudget,
   resolveToolGuard,
+  resolveTurnBudget,
   type ToolGuardConfig,
 } from "./desktop-tool-guard-extension.ts";
 
@@ -144,7 +149,7 @@ test("timeout errors are recognised, ordinary errors are not", () => {
   assert.equal(isTimeoutError("no such file"), false);
 });
 
-function hookInto(options?: { enabled?: () => boolean; env?: Record<string, string | undefined> }) {
+function hookInto(options?: { enabled?: () => boolean; env?: Record<string, string | undefined>; agentDir?: string }) {
   const handlers: Record<string, (event: unknown) => unknown> = {};
   const pi = {
     on: (name: string, cb: (event: unknown) => unknown) => {
@@ -299,4 +304,82 @@ test("the extension appends the self-check and exhaustion hints to tool results"
     content: { text: string }[];
   };
   assert.match(twelfth.content.map((b) => b.text).join("\n"), /批后自检/);
+});
+
+function settingsDir(toolGuard?: Record<string, number>): string {
+  const dir = mkdtempSync(join(tmpdir(), "tool-guard-settings-"));
+  writeFileSync(
+    join(dir, "desktop-settings.json"),
+    JSON.stringify({ defaultAgentMode: "full", defaultToolPreset: "default", ...(toolGuard ? { toolGuard } : {}) }),
+  );
+  return dir;
+}
+
+test("turn budget limits come from settings: normal 24, loop 120 by default", () => {
+  assert.equal(resolveTurnBudget({}).hardLimit, 24);
+  assert.equal(resolveTurnBudget({}, { maxCallsPerRound: 30 }).hardLimit, 30);
+  assert.equal(resolveLoopTurnBudget({}).hardLimit, 120);
+  assert.equal(resolveLoopTurnBudget({}).softLimit, 0, "loop 不带 12 次自检软提示");
+  assert.equal(resolveLoopTurnBudget({}, {}).hardLimit, 120);
+  assert.equal(resolveLoopTurnBudget({}, { loopMaxCallsPerRound: 60 }).hardLimit, 60);
+  assert.equal(resolveTurnBudget({ PIFORGE_TURN_BUDGET_HARD: "40" }).hardLimit, 40);
+  assert.equal(resolveTurnBudget({ PIFORGE_TURN_BUDGET_HARD: "40" }, { maxCallsPerRound: 30 }).hardLimit, 30);
+});
+
+test("normal chat still stops at a configurable limit and the hint names it", () => {
+  const hooks = hookInto({ agentDir: settingsDir({ maxCallsPerRound: 30 }) });
+  hooks.start();
+  let hint: unknown;
+  for (let i = 1; i <= 29; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `c${i}`, input: {} });
+    hint = hooks.result({ toolCallId: `c${i}`, content: [], isError: false });
+  }
+  assert.equal(hint, undefined, "29 次还没到配置上限 30");
+  hooks.call({ toolName: "read", toolCallId: "c30", input: {} });
+  const text = (hooks.result({ toolCallId: "c30", content: [], isError: false }) as { content: { text: string }[] })
+    .content.map((b) => b.text).join("\n");
+  assert.match(text, /30 次调用已用完/);
+});
+
+test("loop rounds after loop_run(tier: complex) get 120 calls instead of 24", () => {
+  const hooks = hookInto({ agentDir: settingsDir() });
+  hooks.start();
+  hooks.call({ toolName: "loop_run", toolCallId: "l0", input: { tier: "complex" } });
+  hooks.result({ toolCallId: "l0", content: [], isError: false });
+  let hint: unknown;
+  for (let i = 1; i <= 119; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `r${i}`, input: {} });
+    hint = hooks.result({ toolCallId: `r${i}`, content: [], isError: false });
+    assert.equal(hint, undefined, `loop 第 ${i} 次不该被拦`);
+  }
+  hooks.call({ toolName: "read", toolCallId: "r120", input: {} });
+  hint = hooks.result({ toolCallId: "r120", content: [], isError: false });
+  const text = (hint as { content: { text: string }[] }).content.map((b) => b.text).join("\n");
+  assert.match(text, /120 次调用已用完/);
+});
+
+test("settings changes take effect on the next user turn without restarting", () => {
+  const dir = settingsDir({ maxCallsPerRound: 24 });
+  const hooks = hookInto({ agentDir: dir });
+  hooks.start();
+  for (let i = 1; i <= 24; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `d${i}`, input: {} });
+  }
+  const first = hooks.result({ toolCallId: "d24", content: [], isError: false }) as { content: { text: string }[] };
+  assert.match(first.content.map((b) => b.text).join("\n"), /24 次调用已用完/);
+
+  writeFileSync(
+    join(dir, "desktop-settings.json"),
+    JSON.stringify({ defaultAgentMode: "full", defaultToolPreset: "default", toolGuard: { maxCallsPerRound: 40 } }),
+  );
+  hooks.start();
+  let hint: unknown;
+  for (let i = 1; i <= 39; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `n${i}`, input: {} });
+    hint = hooks.result({ toolCallId: `n${i}`, content: [], isError: false });
+  }
+  assert.equal(hint, undefined);
+  hooks.call({ toolName: "read", toolCallId: "n40", input: {} });
+  const next = hooks.result({ toolCallId: "n40", content: [], isError: false }) as { content: { text: string }[] };
+  assert.match(next.content.map((b) => b.text).join("\n"), /40 次调用已用完/);
 });
