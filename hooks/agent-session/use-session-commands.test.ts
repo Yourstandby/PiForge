@@ -90,7 +90,7 @@ test("handleAbort optimistically stops the agent and restores on failure", () =>
   );
   assert.match(block, /setAgentRunning\(false\);/);
   assert.match(block, /await sendAgentCommand\(sid, \{ type: "abort" \}\)/);
-  assert.match(block, /await loadSession\(sid\);/);
+  assert.match(block, /await loadSession\(sid[^)]*\);/);
   const catchIdx = block.indexOf("} catch (e) {");
   assert.ok(catchIdx >= 0, "expected a catch handler");
   const restoreIdx = block.indexOf("setAgentRunning(true)");
@@ -109,7 +109,7 @@ test("handleAbort separates abort failure from transcript reload failure", () =>
   );
 
   const abortIdx = block.indexOf('await sendAgentCommand(sid, { type: "abort" })');
-  const loadIdx = block.indexOf("await loadSession(sid)");
+  const loadIdx = block.indexOf("await loadSession(sid,");
   const restoreIdx = block.indexOf("setAgentRunning(true)");
 
   assert.ok(abortIdx >= 0, "abort POST expected");

@@ -775,6 +775,7 @@ export class AgentSessionWrapper {
       void this.recoverStuckStream()
         .then(() => {
           this.emitAgentError("上一轮超过 " + Math.round(AgentSessionWrapper.stuckSilenceMs / 1000) + "s 无响应，已自动中止；可以直接重发。");
+          this.kickQueuedDispatch();
         })
         .catch((error) => {
           this.stopStuckWatchdog();
@@ -874,6 +875,25 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * 队列里有消息、宿主却可能已经空闲：立刻派发，或者挂上兜底重排。
+   * abort 把流停掉后不一定还有 agent_settled 可等，不主动踢一脚就成了死队列。
+   */
+  private kickQueuedDispatch(): void {
+    if (this.followUpQueue.snapshot().items.length === 0) return;
+    let streaming = false;
+    try {
+      streaming = this.inner.isStreaming;
+    } catch {
+      streaming = false;
+    }
+    if (streaming || this.pendingAgentEnd) {
+      this.scheduleQueuedDispatchRetry();
+      return;
+    }
+    this.dispatchNextFollowUp(null);
+  }
+
+  /**
    * 宿主判忙时把这句话排进 follow-up 队列。
    *
    * 这是「发送通路只有一条」的另一半：前端一律发 `prompt`，忙不忙由宿主判断，
@@ -901,6 +921,9 @@ export class AgentSessionWrapper {
     this.queuedDispatchRetries = 0;
     this.queuedDispatchRetryDelayMs = AgentSessionWrapper.queuedDispatchRetryDelayMs;
     const snapshot = this.emitFollowUpQueue();
+    // 排进来的消息不能只等下一次 agent_settled：流可能已被 abort 停掉、再也不会
+    // 有 settled，兜底重排保证它迟早会被派发，不会被默默吞在队列里。
+    this.scheduleQueuedDispatchRetry();
     return { queued: true, followUpQueue: snapshot };
   }
 
@@ -1505,8 +1528,14 @@ export class AgentSessionWrapper {
           await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
           // abort 会把 pi 的 steering 队列整队丢掉：这些消息不会再有任何回显。
           this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。", abortStartedAt);
-          endWatchSession(this.sessionId);
-          this.openLateEventWindow();
+          // abort 在途时用户可能已经发了新一轮并真的跑起来了：别拿旧 abort 的
+          // 收尾（迟到窗口 / 看门狗收尾）去吞掉新一轮的事件。
+          if (this.runStartedAt <= abortStartedAt) {
+            endWatchSession(this.sessionId);
+            this.openLateEventWindow();
+          }
+          // abort 完成时流已停、也不一定还会有 agent_settled：队列里的新消息立刻派发。
+          this.kickQueuedDispatch();
           return null;
         } catch (error) {
           this.suppressQueuedDispatchOnSettled = false;

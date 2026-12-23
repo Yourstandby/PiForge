@@ -88,7 +88,7 @@ export type UseSessionCommandsOptions = {
   setActiveLeafId: (v: string | null) => void;
   setCanExecutePlan: (v: boolean) => void;
   promptTrust: (payload: NeedsTrustPayload) => Promise<string | null>;
-  loadSession: (sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>;
+  loadSession: (sid: string, showLoading?: boolean, includeState?: boolean, options?: { keepLiveTail?: boolean }) => Promise<unknown>;
   loadContext: (sid: string, leafId: string | null) => Promise<unknown>;
   connectEvents: (sid: string) => void;
   onSessionCreated?: (session: SessionInfo) => void;
@@ -185,6 +185,8 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
     onPromptError,
   } = opts;
   const promptDispatchStateRef = useRef<PromptDispatchState>({ current: false });
+  /** 每次发送自增：abort 的异步收尾据此让位给 abort 期间新发的任务。 */
+  const sendEpochRef = useRef(0);
   /**
    * 运行中再次发送的去处。`handleFollowUp` 定义在下面（它要读排队快照），
    * 这里用 ref 转一手：撞上「还在跑」时把消息排进队列，而不是静默丢弃。
@@ -337,6 +339,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       });
       if (!commandTarget) return;
       if (!tryStartPromptDispatch(promptDispatchStateRef.current)) return;
+      sendEpochRef.current += 1;
 
       // Auto routing: classify this prompt and pick fast/strong before dispatch.
       const routedModel = autoRouting
@@ -515,6 +518,10 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
         setAgentRunning(false);
         setAgentPhase(null);
         dispatch({ type: "end" });
+      } finally {
+        // 闸门只挡同一批重入（RPC 往返期间的双击）：成功/入队后必须放开，
+        // 否则新一轮已在跑时，前 8 秒内发的下一条消息会被静默吞掉。
+        finishPromptDispatch(promptDispatchStateRef.current);
       }
     },
     [
@@ -590,12 +597,16 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    const epoch = sendEpochRef.current;
     // Optimistically reflect the abort so agentRunning isn't stuck true if the
     // agent_end SSE event is lost; roll back + reconnect if the abort command
     // itself fails.
     setAgentRunning(false);
     try {
       await sendAgentCommand(sid, { type: "abort" });
+      // abort 在途时用户已经发了新任务：这一轮由新任务接管，旧的 abort 收尾
+      // （清流式态 / 读盘覆盖乐观气泡）会把新任务吞掉，直接让位。
+      if (sendEpochRef.current !== epoch) return;
       // agentRunning=false tears down the SSE stream (see useAgentEvents), so
       // agent_end won't arrive — end streaming state now and reload the
       // transcript below to sync the final (aborted) message state.
@@ -603,16 +614,20 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       setAgentPhase(null);
     } catch (e) {
       console.error("Failed to abort:", e);
-      setAgentRunning(true);
-      connectEvents(sid);
+      if (sendEpochRef.current === epoch) {
+        setAgentRunning(true);
+        connectEvents(sid);
+      }
       return;
     }
+    if (sendEpochRef.current !== epoch) return;
     // The abort succeeded. A reload failure (e.g. a network blip on the GET)
     // must NOT be treated as an abort failure — the agent is already stopped,
     // so restoring agentRunning here would leave it stuck true forever (no
     // agent_end will ever arrive).
     try {
-      await loadSession(sid);
+      // keepLiveTail：读盘期间刚发出去的新消息（乐观气泡）不能被旧快照抹掉。
+      await loadSession(sid, false, false, { keepLiveTail: true });
     } catch (e) {
       console.error("Failed to reload session after abort:", e);
     }
