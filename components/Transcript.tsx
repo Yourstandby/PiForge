@@ -3404,9 +3404,19 @@ export function Transcript({
    * 历史一律用调用方给的 `precomputedTurns`（与导航共用同一份，且必须是冻结历史），
    * 没给才回落到自己算的 `historyTurns`；流式那条永远追加在末尾。
    */
-  const turns = useMemo(() => {
+  const { turns, liveIndex } = useMemo(() => {
     const base = precomputedTurns ?? historyTurns;
-    return streamingTurns.length > 0 ? [...base, ...streamingTurns] : base;
+    if (streamingTurns.length === 0) {
+      return { turns: base, liveIndex: base.length - 1 };
+    }
+    // 仍标「排队中」的气泡属于未来的轮次：挪到正在流的那条之后，
+    // 否则它会切断本轮思考 / 工具调用的过程聚合，也在视觉上把流劈成两段。
+    let cut = base.length;
+    while (cut > 0 && base[cut - 1].role === "user" && base[cut - 1].deliveryQueued) cut -= 1;
+    return {
+      turns: [...base.slice(0, cut), ...streamingTurns, ...base.slice(cut)],
+      liveIndex: cut + streamingTurns.length - 1,
+    };
   }, [precomputedTurns, historyTurns, streamingTurns]);
 
   /**
@@ -3891,7 +3901,7 @@ export function Transcript({
         const messageIndex = turn.messageIndex;
         const entryId = entryIds?.[messageIndex];
         /** 只有最后一条属于「正在流式输出」，其余历史行一律稳定。 */
-        const live = Boolean(liveTurn) && index === turns.length - 1;
+        const live = Boolean(liveTurn) && index === liveIndex;
         /** 本轮计划卡片：跑着时归输入框上方那张，落定后才钉到这一轮末尾。 */
         const planCard =
           planCardsEnabled === false ||

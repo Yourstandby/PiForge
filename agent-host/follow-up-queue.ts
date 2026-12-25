@@ -42,7 +42,16 @@ export type FollowUpQueueSnapshot = {
 
 export class FollowUpQueue {
   private items: QueuedFollowUp[] = [];
-  private revision = 0;
+  private revision: number;
+
+  /**
+   * 初值默认 0；宿主传 Date.now() 作纪元——宿主重启后新队列的 revision 必须
+   * 大于旧实例，否则前端（按 revision 单调拒绝旧快照）会把新宿主的空队列
+   * 当成过期快照丢掉，排队气泡永远停在「排队中」。
+   */
+  constructor(initialRevision = 0) {
+    this.revision = initialRevision;
+  }
 
   snapshot(): FollowUpQueueSnapshot {
     return {

@@ -45,6 +45,16 @@ export function reconcileFollowUpQueue(
     const id = user.clientMessageId;
     if (!id || !claimed.has(id)) {
       if (id) present.add(id);
+      /**
+       * 宿主队列里已经没有这条，但气泡还挂着「排队中」：宿主重启 / 队列丢失。
+       * 标记未送达（可重试），别让它永远停在「排队中」。派发链路是
+       * 先发队列快照再发 follow_up_dispatched，后者会把 failed 转回 pending。
+       */
+      if (user.deliveryState === "queued") {
+        changed = true;
+        next.push({ ...user, deliveryState: "failed" as const });
+        continue;
+      }
       next.push(message);
       continue;
     }

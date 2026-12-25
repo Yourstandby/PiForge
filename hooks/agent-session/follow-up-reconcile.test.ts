@@ -66,6 +66,15 @@ test("没有 clientMessageId 的队列项用 item.id 作为气泡键", () => {
   assert.equal((result.messages[0] as UserMessage).deliveryState, "queued");
 });
 
+test("队列里没有了的 queued 气泡（宿主重启丢队列）转 failed，不停留在排队中", () => {
+  const result = reconcileFollowUpQueue(
+    [user("m1", "lost", "queued")] as AgentMessage[],
+    snap([]),
+  );
+  assert.equal(result.changed, true);
+  assert.equal((result.messages[0] as UserMessage).deliveryState, "failed");
+});
+
 test("同一快照重复跑结果不变（幂等）", () => {
   const s = snap([{ id: "q1", message: "x", clientMessageId: "m1" }]);
   const first = reconcileFollowUpQueue([user("m1", "x", "pending")] as AgentMessage[], s);

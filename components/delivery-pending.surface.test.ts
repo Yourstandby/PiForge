@@ -53,3 +53,19 @@ test("宿主拒收的消息必须标成「未送达」，不能长得像已送�
   const surface = read("components/ChatSurface.tsx");
   assert.ok(surface.includes("chat.handleRetryDelivery("), "失败提示要能一键重试");
 });
+
+test("排队中的气泡不切断正在进行的思考/调用流", () => {
+  const src = read("components/Transcript.tsx");
+  assert.ok(
+    /base\[cut - 1\]\.deliveryQueued/.test(src),
+    "仍标 queued 的尾部气泡要挪到流式那条之后，不能插在本轮中间",
+  );
+  assert.ok(
+    /turns: \[\.\.\.base\.slice\(0, cut\), \.\.\.streamingTurns, \.\.\.base\.slice\(cut\)\]/.test(src),
+    "重排后流式那条紧跟本轮历史",
+  );
+  assert.ok(
+    src.includes("const live = Boolean(liveTurn) && index === liveIndex;"),
+    "live 判定不能假设流式恒为 turns 末尾（尾部可能挂着排队气泡）",
+  );
+});

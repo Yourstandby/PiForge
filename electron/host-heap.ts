@@ -25,22 +25,24 @@
 
 /**
  * 默认值**按传输层分档**：
- *   - utility：只能设老生代 → 8 / 256（新生代的 8 不生效，只用于日志与 OOM 取证）；
- *   - node：新生代 + 老生代都生效 → 4 / 192（30 轮 soak 验证：RSS 中位 216.9 MB、
- *     峰值 252.9 MB、空闲 CPU 中位 0.35%、0 OOM，见 docs/optimizations/l1-transport-implementation.md）。
+ *   - utility：只能设老生代 → 8 / 512；
+ *   - node：新生代 + 老生代都生效 → 4 / 512。
  *
- * 为什么 node 敢用更小的新生代：新生代只影响 scavenge 频率，4 MB 时实测 CPU 仍是 0.35%；
- * 而 utility 想设也设不了，所以那边保持 8/256 不动。
+ * 为什么老生代从 192/256 提到 512：soak 只跑了轻量会话，实测打包版在长会话
+ * （220 条消息 + 扩展/工具装载）下常驻堆就能顶到 189 MB，随后 V8
+ * mark-compact 失败以 exit 134 崩掉（主进程日志 15 次 OOM），SSE 断流、
+ * 界面停在「后台引擎启动中」、宿主内存里的 follow-up 队列整队丢失。
+ * 上限只是允许堆长到 512，不预分配，正常会话 RSS 不受影响。
  */
 export const DEFAULT_HOST_HEAP = {
   maxSemiSpaceSizeMb: 8,
-  maxOldSpaceSizeMb: 256,
+  maxOldSpaceSizeMb: 512,
 } as const;
 
-/** node 传输层的默认档（soak 已通过）。 */
+/** node 传输层的默认档。 */
 export const NODE_HOST_HEAP = {
   maxSemiSpaceSizeMb: 4,
-  maxOldSpaceSizeMb: 192,
+  maxOldSpaceSizeMb: 512,
 } as const;
 
 /** soak 通过后的激进档（老生代 192 + 新生代 8；保留给手工对比用）。 */
