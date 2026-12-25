@@ -220,7 +220,7 @@ export class AgentSessionWrapper {
    * promise instead.
    */
   private _binding: Promise<void> = Promise.resolve();
-  private followUpQueue = new FollowUpQueue();
+  private followUpQueue = new FollowUpQueue(Date.now());
   /** 这一轮会话有没有真的说过话 —— 首轮预热据此让路，绝不和真 prompt 抢通道。 */
   private promptStarted = false;
   private titleGenerationStarted = false;

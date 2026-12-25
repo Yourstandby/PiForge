@@ -60,3 +60,11 @@ test("a stale reorder cannot overwrite a newer queue and queued images survive d
     { type: "image", data: "base64", mimeType: "image/png" },
   ]);
 });
+
+test("宿主重启后新队列的 revision 大于旧实例，旧快照不会被前端误拒", () => {
+  const oldQueue = new FollowUpQueue();
+  oldQueue.enqueue({ id: "old", message: "old", createdAt: 1 });
+  const fresh = new FollowUpQueue(Date.now());
+  assert.ok(fresh.snapshot().revision > oldQueue.snapshot().revision);
+  assert.throws(() => fresh.remove("x", 0), /queue changed/i);
+});
