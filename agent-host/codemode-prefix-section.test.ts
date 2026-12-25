@@ -53,12 +53,12 @@ test("连接带来的字节变化被锁存，前缀缓存不被打破", () => {
   assert.equal(stabilizeCodemodeSection(AFTER_CONNECT, second.latch).section, FIRST_TURN);
 });
 
-test("真改配置 → 重新锁存一次", () => {
+test("声明 / 命名空间变化也不再改字节（整会话冻结）", () => {
   const first = stabilizeCodemodeSection(FIRST_TURN, null);
-  const changed = [...HEAD, "- mcp__fast_anything (connecting: its tools are not listed yet)"].join("\n");
+  const changed = [...HEAD, "### `mcp__x`", "- mcp__fast_anything (connecting: its tools are not listed yet)"].join("\n");
   const next = stabilizeCodemodeSection(changed, first.latch as CodemodeSectionLatch);
-  assert.equal(next.section, changed);
-  assert.equal(next.latch?.signature, codemodeSectionSignature(changed));
+  assert.equal(next.section, FIRST_TURN);
+  assert.deepEqual(next.latch, first.latch);
 });
 
 test("段消失时原样返回，锁存保持不变", () => {

@@ -87,6 +87,7 @@ export function FilePanel({
   sessionId,
   onOpenSession,
   onAgentDone,
+  browserCovered = false,
 }: {
   cwd: string | null;
   openFile: FloatingFileTarget | null;
@@ -110,6 +111,8 @@ export function FilePanel({
   onOpenSession?: (sessionId: string) => void;
   /** 子 Agent 进入终态：交给 Workbench 弹右下角完成卡片。 */
   onAgentDone?: (event: AgentRailDoneEvent) => void;
+  /** 全屏弹窗打开时收起浏览器原生视图，别盖住弹窗。 */
+  browserCovered?: boolean;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<PanelTab>("files");
@@ -430,6 +433,7 @@ export function FilePanel({
         <div className={tab === "browser" ? "h-full" : "hidden"}>
           <BrowserPanel
             active={tab === "browser"}
+            covered={browserCovered}
             onBeforeCapture={revealForCapture}
           />
         </div>

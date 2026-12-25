@@ -64,6 +64,10 @@ export function useAgentEvents({ agentRunning, onNeedsTrust }: UseAgentEventsOpt
   const reconnectEvents = useCallback(() => {
     managerRef.current?.retryNow();
   }, []);
+  /** 切会话时显式断开上一条流（空闲不再自动断流）。 */
+  const disconnectEvents = useCallback(() => {
+    managerRef.current?.disconnectStream();
+  }, []);
 
   /** 读实时时间戳的取值器：不走 state，避免每个 token 都触发一次渲染。 */
   const getLastAgentEventAt = useCallback(() => {
@@ -78,6 +82,7 @@ export function useAgentEvents({ agentRunning, onNeedsTrust }: UseAgentEventsOpt
   return {
     handleAgentEventRef,
     connectEvents,
+    disconnectEvents,
     reconnectEvents,
     getLastAgentEventAt,
     getLastRealAgentEventAt,

@@ -7,8 +7,9 @@
  * 而且 `(connecting: …)` 的长度还参与 `perLine` 计算 —— 一个命名空间连上，所有命名空间行
  * 的描述截断宽度会一起变。于是整段 system prompt 字节变化，历史按未命中重发。
  *
- * 这里不改 codemode 的加载 / 发现路径（工具仍按需连接），只按「命名空间名 + 已声明的工具」
- * 做结构签名并锁存字节：签名不变 → 沿用第一次看到的字节；真改了配置才重新取一次。
+ * 这里不改 codemode 的加载 / 发现路径（工具仍按需连接），只在首次渲染时锁存字节：
+ * 之后命名空间连上 / 声明增减 / 截断宽度变化都不再改前缀，整段字节在一轮会话里恒定。
+ * 代价：会话中途改 MCP 配置后文档仍是旧字节，开新会话刷新（api() 调用本身仍按实时目录解析）。
  */
 
 export const CODEMODE_SECTION = "codemode";
@@ -48,8 +49,8 @@ export interface CodemodeSectionLatch {
 /**
  * 把「本轮渲染出来的段」收敛成「可以发出去的段」：
  *   - 空 / undefined → 原样返回；
- *   - 签名与锁存一致 → 返回锁存字节（连接状态 / 描述变化不再改字节）；
- *   - 签名变了 → 重新锁存这一版，返回新字节（允许的一次性失效）。
+ *   - 已锁存 → 永远返回首次字节（连接状态 / 描述 / 声明变化都不再改前缀）；
+ *   - 首次 → 锁存这一版。
  *
  * 纯函数 + 显式状态：同样的输入序列永远同样的输出，便于单测。
  */
@@ -58,7 +59,7 @@ export function stabilizeCodemodeSection(
   latch: CodemodeSectionLatch | null
 ): { section: string | undefined; latch: CodemodeSectionLatch | null } {
   if (section === undefined || section.length === 0) return { section, latch };
-  const signature = codemodeSectionSignature(section);
-  if (latch && latch.signature === signature) return { section: latch.section, latch };
-  return { section, latch: { signature, section } };
+  // shortcut: 整会话冻结首次字节，改配置后需开新会话刷新文档
+  if (latch) return { section: latch.section, latch };
+  return { section, latch: { signature: codemodeSectionSignature(section), section } };
 }
