@@ -12,8 +12,8 @@
  * 之后再遇重连 / 配置重载还会继续抖。`sections.mcp_servers` 一抖，整段历史按未命中重发。
  *
  * 这里不改 MCP 扩展的加载与发现路径（工具仍按需连接、经 codemode / tool_search 发现），
- * 只按「服务器名 + 暴露方式」给这段内容做签名与锁存：
- * 签名不变 → 沿用第一次看到的字节；签名变了（用户真的增删 / 开关了服务器）才重新取一次。
+ * 只在首次渲染时锁存字节：之后重连 / 描述补全 / 服务器列表变化都不再改前缀。
+ * 代价：会话中途改 MCP 配置后文档仍是旧字节，开新会话刷新。
  */
 
 export const MCP_SERVERS_SECTION = "mcp_servers";
@@ -43,8 +43,8 @@ export interface McpSectionLatch {
 /**
  * 把「本轮渲染出来的段」收敛成「可以发出去的段」：
  *   - 空 / undefined → 原样返回（段消失是配置变化，交给调用方处理）；
- *   - 签名与锁存一致 → 返回锁存字节（描述有无都不再影响前缀）；
- *   - 签名变了 → 重新锁存这一版，返回新字节（用户显式改配置，允许一次失效）。
+ *   - 已锁存 → 永远返回首次字节；
+ *   - 首次 → 锁存这一版。
  *
  * 纯函数 + 显式状态：同样的输入序列永远同样的输出，便于单测。
  */
@@ -53,7 +53,7 @@ export function stabilizeMcpSection(
   latch: McpSectionLatch | null
 ): { section: string | undefined; latch: McpSectionLatch | null } {
   if (section === undefined || section.length === 0) return { section, latch };
-  const signature = mcpSectionSignature(section);
-  if (latch && latch.signature === signature) return { section: latch.section, latch };
-  return { section, latch: { signature, section } };
+  // shortcut: 整会话冻结首次字节，改 MCP 配置后需开新会话刷新
+  if (latch) return { section: latch.section, latch };
+  return { section, latch: { signature: mcpSectionSignature(section), section } };
 }

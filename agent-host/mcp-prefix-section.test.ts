@@ -52,12 +52,12 @@ test("首轮若已带描述，就保留这份描述（不无谓丢信息）", ()
   assert.equal(later.section, AFTER_CONNECT);
 });
 
-test("服务器集合真变了 → 重新锁存一次（允许的一次性失效）", () => {
+test("服务器集合变化也不再改字节（整会话冻结）", () => {
   const first = stabilizeMcpSection(FIRST_TURN, null);
   const two = [INTRO, "- mcp__fast_anything (codemode)", "- mcp__icon (tool_search)"].join("\n");
   const next = stabilizeMcpSection(two, first.latch as McpSectionLatch);
-  assert.equal(next.section, two);
-  assert.equal(next.latch?.signature, mcpSectionSignature(two));
+  assert.equal(next.section, FIRST_TURN);
+  assert.deepEqual(next.latch, first.latch);
 });
 
 test("段消失时原样返回，锁存保持不变", () => {
