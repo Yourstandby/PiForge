@@ -28,6 +28,7 @@ import { createDesktopAttributionExtension } from "./desktop-attribution-extensi
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
 import { selectLaneTools } from "./collab-tool-policy.ts";
+import { setActiveLoopTier } from "../lib/loop-tier.ts";
 import { hydrateLane, recordLane } from "./collab-lane-store.ts";
 import { laneFor, switchLane } from "./collab-lane.ts";
 import { closeSeatQueue } from "./board-dispatch.ts";
@@ -1448,6 +1449,8 @@ export class AgentSessionWrapper {
 
     switch (type) {
       case "prompt": {
+        // 档位随每条 prompt 刷新：持续跑档由 tool-guard 在 before_agent_start 读取。
+        setActiveLoopTier(this.sessionId, command.tier === "complex" ? "complex" : "default");
         // Server-side backstop: the UI disables the send button while
         // streaming, but a racing / double-fired prompt (double-click, retry
         // after a dropped agent_end) must not start a second agent loop in

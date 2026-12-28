@@ -22,6 +22,7 @@ import type {
   InlineExtension,
 } from "./sdk-adapter.ts";
 import { readDesktopSettings, type ToolGuardSettings } from "../lib/desktop-settings.ts";
+import { getActiveLoopTier, loopTierDirective } from "../lib/loop-tier.ts";
 import { isDelegateEnabled, looksDelegated, writeToolPaths } from "./delegate-gate.ts";
 import { guardWrite, noteDelegated, noteTouch } from "./delegate-wire.ts";
 
@@ -390,9 +391,21 @@ export function createDesktopToolGuardFactory(
     };
 
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
-    pi.on("before_agent_start", () => {
+    pi.on("before_agent_start", (_event, ctx) => {
+      // 普通对话的「持续跑」档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
+      const tier = getActiveLoopTier(sessionIdOf(ctx));
+      loopActive = tier === "complex";
       refreshBudget();
       singleCallHinted = false;
+      if (tier === "complex") {
+        return {
+          message: {
+            customType: "loop-tier",
+            content: loopTierDirective(tier),
+            display: false,
+          },
+        };
+      }
     });
 
     pi.on("tool_call", (event, ctx) => {

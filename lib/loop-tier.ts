@@ -93,8 +93,24 @@ export function loopTierLimitText(tier: LoopTier): string {
 export function loopTierDirective(tier: LoopTier): string {
   if (tier !== "complex") return "";
   return [
-    "运行档位：复杂档（用户已切到复杂档）。",
+    "运行档位：持续跑（用户已切到该档）。",
     "调 loop_run 时传 tier: \"complex\"（宿主会强制放宽预算：tokenCap 5,000,000、preference quality_first），不设 timeBudgetMs；",
-    "每轮工具调用上限不适用（可放宽到 120 次），但一次只碰一个方向、仍要 commit + metric 验收。",
+    "本轮单轮工具调用上限已放宽到 120 次，但一次只碰一个方向、仍要 commit + metric 验收。",
   ].join("\n");
+}
+
+/**
+ * 宿主进程内会话档位：普通对话的 prompt 命令带 tier 时由 rpc-manager 写入，
+ * tool-guard 在 before_agent_start 读取，决定本轮预算并注入持续跑指令。
+ */
+const activeTiers = new Map<string, LoopTier>();
+
+export function setActiveLoopTier(sessionId: string | null | undefined, tier: LoopTier): void {
+  if (!sessionId) return;
+  if (parseLoopTier(tier) === "complex") activeTiers.set(sessionId, "complex");
+  else activeTiers.delete(sessionId);
+}
+
+export function getActiveLoopTier(sessionId?: string | null): LoopTier {
+  return (sessionId ? activeTiers.get(sessionId) : undefined) ?? "default";
 }
