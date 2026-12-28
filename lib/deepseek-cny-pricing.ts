@@ -5,11 +5,12 @@ import { join } from "node:path";
  * DeepSeek 人民币计价适配。
  *
  * pi 内置目录（@earendil-works/pi-ai/dist/providers/data/deepseek.json）只给 USD 报价，
- * 而 DeepSeek 实际按人民币结算。这里按 1 USD = 7.1 CNY 折算成固定人民币单价，
+ * 而 DeepSeek 实际按人民币结算、官方人民币价是整数报价（非 USD×汇率）。
+ * 这里写入官方人民币高峰单价（空闲时段五折尚未支持），
  * 在创建 runtime 时写入 models.json（用户自定义模型文件，不会被目录同步覆盖），
  * pi 的 calculateCost 就会直接用 CNY 数字入账，不再依赖汇率换算。
+ * shortcut: 只按官方高峰价计费，未实现北京时间空闲时段五折（周一至周五 9-12/14-18 以外），需要时再接入时间维度计价。
  */
-const USD_TO_CNY = 7.1;
 
 export const DEEPSEEK_CNY_MODELS = [
   {
@@ -21,7 +22,7 @@ export const DEEPSEEK_CNY_MODELS = [
     reasoning: true,
     thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", max: "max" },
     input: ["text", "image"],
-    cost: { input: 2.13, output: 8.52, cacheRead: 0.043, cacheWrite: 0, currency: "CNY" },
+    cost: { input: 2, output: 8, cacheRead: 0.04, cacheWrite: 0, currency: "CNY" },
     contextWindow: 1000000,
     maxTokens: 384000,
     compat: {
@@ -45,7 +46,7 @@ export const DEEPSEEK_CNY_MODELS = [
     provider: "deepseek",
     reasoning: true,
     input: ["text"],
-    cost: { input: 9.37, output: 28.12, cacheRead: 0.312, cacheWrite: 0, currency: "CNY" },
+    cost: { input: 9, output: 27, cacheRead: 0.3, cacheWrite: 0, currency: "CNY" },
     contextWindow: 1000000,
     maxTokens: 384000,
     compat: {
@@ -60,23 +61,17 @@ export const DEEPSEEK_CNY_MODELS = [
   },
 ];
 
-/** pi 内置目录里的 USD 单价：命中说明是未适配的内置价，可以安全换算。 */
+/** pi 内置目录里的 USD 单价：命中说明是未适配的内置价，可以安全迁移。 */
 const USD_CATALOG_COST: Record<string, { input: number; output: number; cacheRead: number }> = {
   "deepseek-flash": { input: 0.3, output: 1.2, cacheRead: 0.006 },
   "deepseek-v4-pro": { input: 1.32, output: 3.96, cacheRead: 0.044 },
 };
 
-/** 把 DeepSeek 模型的 USD 目录价折算成 CNY 单价（元/百万 token）。 */
-export function usdToCnyCost(cost: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }) {
-  const r = (v: unknown) => Math.round((typeof v === "number" ? v : 0) * USD_TO_CNY * 1000) / 1000;
-  return {
-    input: r(cost?.input),
-    output: r(cost?.output),
-    cacheRead: r(cost?.cacheRead),
-    cacheWrite: r(cost?.cacheWrite),
-    currency: "CNY" as const,
-  };
-}
+/** 旧版按 USD×7.1 折算出的 CNY 价：识别后迁移到官方价，不当作自定义价。 */
+const LEGACY_CNY_COST: Record<string, { input: number; output: number; cacheRead: number }> = {
+  "deepseek-flash": { input: 2.13, output: 8.52, cacheRead: 0.043 },
+  "deepseek-v4-pro": { input: 9.37, output: 28.12, cacheRead: 0.312 },
+};
 
 /**
  * 确保 agentDir/models.json 里 DeepSeek 模型按人民币价计价。
@@ -115,13 +110,20 @@ export function ensureDeepseekCnyPricing(agentDir: string): boolean {
       curCost.input === usd.input &&
       curCost.output === usd.output &&
       curCost.cacheRead === usd.cacheRead;
+    const legacy = LEGACY_CNY_COST[canon.id];
+    const matchesLegacy =
+      !!legacy &&
+      curCost.currency === "CNY" &&
+      curCost.input === legacy.input &&
+      curCost.output === legacy.output &&
+      curCost.cacheRead === legacy.cacheRead;
     const alreadyCny =
       curCost.currency === "CNY" &&
       curCost.input === canon.cost.input &&
       curCost.output === canon.cost.output &&
       curCost.cacheRead === canon.cost.cacheRead;
-    if (alreadyCny) continue; // 已是适配后的 CNY 价，幂等
-    if (!matchesUsd) continue; // 用户自定义价，尊重
+    if (alreadyCny) continue; // 已是官方 CNY 价，幂等
+    if (!matchesUsd && !matchesLegacy) continue; // 用户自定义价，尊重
     byId.set(canon.id, { ...canon });
     changed = true;
   }
