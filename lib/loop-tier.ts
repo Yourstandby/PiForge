@@ -3,12 +3,19 @@ export type LoopTier = "default" | "complex";
 
 const STORAGE_KEY = "piforge.loop.tier";
 
+type TierStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** 不直接引用 window：agent-host / electron 的 tsconfig 没有 DOM lib。 */
+function defaultStorage(): TierStorage | null {
+  return (globalThis as { localStorage?: TierStorage }).localStorage ?? null;
+}
+
 export function parseLoopTier(raw: unknown): LoopTier {
   return raw === "complex" ? "complex" : "default";
 }
 
 export function getLoopTier(storage?: Pick<Storage, "getItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   if (!store) return "default";
   try {
     return parseLoopTier(store.getItem(STORAGE_KEY));
@@ -18,7 +25,7 @@ export function getLoopTier(storage?: Pick<Storage, "getItem"> | null): LoopTier
 }
 
 export function setLoopTier(tier: LoopTier, storage?: Pick<Storage, "setItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   const next = parseLoopTier(tier);
   try {
     store?.setItem(STORAGE_KEY, next);
@@ -34,7 +41,7 @@ function scopedKey(sessionId?: string | null): string {
 
 /** 按会话读档位：会话键优先，退回全局键（旧数据兼容）。 */
 export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage, "getItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   if (!store) return "default";
   try {
     const scoped = store.getItem(scopedKey(sessionId));
@@ -46,7 +53,7 @@ export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage
 }
 
 export function setLoopTierFor(tier: LoopTier, sessionId?: string | null, storage?: Pick<Storage, "setItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   const next = parseLoopTier(tier);
   try {
     store?.setItem(scopedKey(sessionId), next);
