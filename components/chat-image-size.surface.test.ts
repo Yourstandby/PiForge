@@ -53,10 +53,20 @@ test("首 token 之前不报「本轮产出 0」", () => {
   const surface = read("components/ChatSurface.tsx");
   assert.ok(surface.includes('t("chat.waitingFirstTokenShort")'), "要有等待首 token 的文案");
   assert.ok(
-    /chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0[\s\S]{0,400}\{waitingLabel\}/.test(
+    /const waitingFirstToken =\s*chat\.agentRunning && turnOutputTokens \+ liveTokens === 0 && tokensPerSecond === 0/.test(
       surface,
     ),
-    "等待文案只能出现在「跑着但还没产出」的分支",
+    "等待态 = 跑着但还没产出",
+  );
+  assert.ok(
+    /\{waitingFirstToken \?[\s\S]{0,1200}\{waitingLabel\}[\s\S]{0,1200}chat\.turnInput[\s\S]{0,600}tokens\/s[\s\S]{0,400}chat\.turnOutput/.test(
+      surface,
+    ),
+    "等待文案分支里要带已上传 token 计数与 tokens/s，首 token 之后换成本轮产出",
+  );
+  assert.ok(
+    /if \(!waitingFirstToken\)[\s\S]{0,200}setWaitingSeconds\(0\)/.test(surface),
+    "等待计时只在等待态里跑",
   );
 });
 

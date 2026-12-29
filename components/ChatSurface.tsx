@@ -1960,6 +1960,26 @@ function ChatSession({
   }, [chat.messages]);
 
   /**
+   * 首 token 之前给点反馈：本轮上传的输入 token（估算）+ 等待期间的平均上传速率，
+   * 挂在等待文案右侧，首 token 出现后随等待文案一起消失。
+   */
+  const waitingFirstToken =
+    chat.agentRunning && turnOutputTokens + liveTokens === 0 && tokensPerSecond === 0;
+  const uploadedTokens = useMemo(() => estimateContextTokens(chat.messages), [chat.messages]);
+  const [waitingSeconds, setWaitingSeconds] = useState(0);
+  useEffect(() => {
+    if (!waitingFirstToken) {
+      setWaitingSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => setWaitingSeconds((Date.now() - startedAt) / 1000), 500);
+    return () => window.clearInterval(timer);
+  }, [waitingFirstToken]);
+  const uploadTokensPerSecond =
+    waitingSeconds > 0 && uploadedTokens > 0 ? Math.round(uploadedTokens / waitingSeconds) : 0;
+
+  /**
    * 正在跑的工具（并行时会有多个）。
    *
    * 以**消息**为准（有 toolCall、没 toolResult），再把 `agentPhase` 里刚 start、
@@ -2285,13 +2305,29 @@ function ChatSession({
                   不是"这一次请求的新增输入"。写清楚口径，免得看起来像凭空涨了几千。 */}
               {/* 首 token 之前不报「本轮产出 0」：那只是还没开始吐字，
                   写成 0 会让人以为消息没送到、这轮白跑了。 */}
-              {chat.agentRunning && turnOutputTokens + liveTokens === 0 && tokensPerSecond === 0 ? (
-                <span
-                  className="tabular-nums"
-                  title={startingSession ? t("chat.startingSession") : t("chat.waitingFirstToken")}
-                >
-                  {waitingLabel}
-                </span>
+              {waitingFirstToken ? (
+                <>
+                  <span
+                    className="tabular-nums"
+                    title={startingSession ? t("chat.startingSession") : t("chat.waitingFirstToken")}
+                  >
+                    {waitingLabel}
+                  </span>
+                  {uploadedTokens > 0 && (
+                    <>
+                      <span className="text-ink-faint">·</span>
+                      <span className="tabular-nums" title={t("chat.turnInputTitle")}>
+                        {t("chat.turnInput", { tokens: formatTokenCount(uploadedTokens) })}
+                      </span>
+                      {uploadTokensPerSecond > 0 && (
+                        <>
+                          <span className="text-ink-faint">·</span>
+                          <span className="tabular-nums">{uploadTokensPerSecond} tokens/s</span>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
               ) : (
                 <span
                   className="tabular-nums"
