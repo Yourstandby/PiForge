@@ -1,0 +1,576 @@
+{
+  "versions": [
+    {
+      "version": "0.15.1",
+      "en": {
+        "title": "Run tier \"Complex\", host-side loop gates, faster queue and prefix",
+        "theme": "give ordinary chat the loop budget on demand, move loop acceptance to the host, and keep the stream and prefix cache intact.",
+        "items": [
+          "Run tier: a two-character pill in the composer switches a session between default and 复杂 (Complex); the host enforces the loop budget for that session (tokenCap 5,000,000, quality_first, 120 tool calls per turn).",
+          "Loop: planner decomposition into dependency-ordered tasks, host-side metric hard gate, baseline committed to git, test-quality gate, budget/time/failure circuit breakers, adaptive routing, persisted ThoughtTrail.",
+          "Queue / abort: \"send now\" aborts the running turn then dispatches; abort is bounded and kills bash first; queued bubbles stay in the transcript.",
+          "Prefix: the codemode / MCP section is latched once per session and tool families are discovered on demand; empty-project prefix 10.7k → 8.2k tokens.",
+          "Host: old-generation heap 192 MB → 512 MB; Pi core upgraded to 1.12.0; DeepSeek CNY pricing moves to the official peak price.",
+          "UI: multi-tab built-in browser, / popover grouped by command / insert / skill, transcript skips content-less intermediate messages, live collaboration token budget."
+        ]
+      },
+      "zh": {
+        "title": "运行档位「复杂」、宿主侧 Loop 闸门、更快的排队与前缀",
+        "theme": "按需把 loop 预算给到普通对话，判据归宿主，流与前缀缓存都别丢。",
+        "items": [
+          "运行档位：输入框右上角两字按钮在默认与「复杂」之间切换会话档位；宿主对该会话强制放宽（tokenCap 5,000,000、quality_first、单轮 120 次工具调用）。",
+          "Loop：planner 拆出带依赖的任务、判据归宿主（metric 硬闸、baseline 进 git、测试质量门）、预算/耗时/失败熔断、自适应路由、ThoughtTrail 落盘。",
+          "排队 / 中断：「立即发送」先 abort 再派发；abort 有上限且先杀 bash；排队气泡留在对话里。",
+          "前缀：codemode / MCP 段首次锁存后整会话冻结，工具族按需发现；空项目前缀 10.7k → 8.2k tokens。",
+          "宿主：老生代堆 192 MB → 512 MB；Pi 核心升到 1.12.0；DeepSeek 人民币计价改官方高峰价。",
+          "界面：内置浏览器多标签、/ 浮层按命令/插入/技能分组、转录跳过无正文的中间消息、协作场 token 预算实时更新。"
+        ]
+      }
+    },
+    {
+      "version": "0.15.0",
+      "en": {
+        "title": "Pi core 1.10.0, faster cold paths, safer undo",
+        "theme": "upgrade the bundled Pi core, keep cold paths fast, and make undo touch only your own writes.",
+        "items": [
+          "Pi core 1.8.0 → 1.10.0: @earendil-works/pi-ai, pi-coding-agent and pi-mcp move together. The only upstream breaking change (codemode reachesTools no longer returns tools) does not affect PiForge.",
+          "Session list first paint cached on disk: survives restarts, cold read 1021 ms → 7 ms; unrelated session lines are pre-filtered before parsing.",
+          "Usage panel paints local cache first: opens with content and warms up in the background instead of blocking on a disk scan.",
+          "Checkpoint undo with write ownership: reverses only this session's hunk for the turn, preserving uncommitted edits from other tools/sessions.",
+          "Session paging keeps the current turn's user message: the light window starts at that user message.",
+          "Composer refreshes skills at turn start/end: skills loaded mid-turn get a chip without duplicate toasts.",
+          "Skills installed via npm under ~/.pi/agent/npm are recognized as package/node_modules first and no longer misclassified as project-level.",
+          "Repo card and GitHub links: \"Open on GitHub\" and the PR row open in the embedded browser's right pane; no-token direct API failures fall back to the public mirror (with a token the mirror must be explicit); branch PR head encoding no longer mangles : / /.",
+          "Transcript styling: file-reference chips and inline code follow the t3 style (tinted background + accent).",
+          "Third-party licenses regenerated for the 1.10.0 dependency tree."
+        ]
+      },
+      "zh": {
+        "title": "Pi 核心 1.10.0、冷启动更快、撤回更安全",
+        "theme": "升级内置 Pi 核心，冷路径保持快，撤回只动自己的写入。",
+        "items": [
+          "Pi 核心 1.8.0 → 1.10.0：@earendil-works/pi-ai、pi-coding-agent、pi-mcp 一起升级。上游唯一的破坏性变更（codemode reachesTools 不再返回工具）不影响 PiForge。",
+          "会话列表首屏走磁盘缓存：跨重启命中，冷读 1021ms → 7ms；解析前先预筛无关会话行。",
+          "用量面板先画本地缓存：打开即出内容，后台静默预热，不再等扫盘。",
+          "checkpoint 撤回按写盘归属：只反打本会话这一轮的 hunk，保留其他工具/会话的未提交改动。",
+          "会话分页窗口起点拉回本轮用户消息：light 首屏不再把当前问句切掉。",
+          "轮次开始/结束时重拉会话技能：中途加载的技能能出 chip 且不重复弹 toast。",
+          "装在 ~/.pi/agent/npm 下的 npm 包技能先判 package/node_modules，不再误判为项目级。",
+          "仓库卡与 GitHub 链接：「在 GitHub 打开」与 PR 行改在内置浏览器右栏；无 token 直连失败退到公共镜像（带 token 必须显式指定镜像）；分支 PR 的 head 参数不再错误编码 : / /。",
+          "会话样式：文件引用 chip 与行内代码改按 t3 风格（底色 + 强调色）。",
+          "第三方许可证按 1.10.0 依赖树重新生成。"
+        ]
+      }
+    },
+    {
+      "version": "0.14.0",
+      "en": {
+        "title": "Collaboration: seats, a blackboard, and gates",
+        "theme": "a session can be a crew, and the crew stays aligned through a board rather than through conversation. Every default is \"do nothing unless asked\": collab mode must be switched on, the loop stays in dryRun, the delegate gate stays off.",
+        "items": [
+          "Seats: Director / Coder / UI / QA / Ops, each with a card (seat-config.json: name, system prompt, tool allow-list), its own session and state badge. A seat is either a persistent fleet agent or a temporary sub-agent. serial-change jobs are consumed by a per-seat serial queue; an over-budget job is marked stalled and reported, and the queue does not open the next one by itself — two writers on one checkout mix files in a way that cannot be rolled back.",
+          "One blackboard as the only ground truth: append-only note / claim / question / answer / artifact / task / grant. seq has exactly one authority, the host (in-process writers use the local board, out-of-process agents go through board-transport); sub-agent writes fold to the spawning session through board-scope while keeping their own author identity; claim is a lease (- releases, an expired lease can be taken over); cap:<agentId>:<skill|mcp>:<id> grants become the capability table handed to the agent at dispatch time, so \"granted in the panel\" and \"actually allowed\" cannot diverge.",
+          "Dispatch is deterministic and idempotent: an assign on the board starts a real agent, decided on the host side so it works with the panel closed. Resolution order is structured assign → assign:<seat> ref → @seat prefix; the idempotency key is (board seq, seat), so reconnects, replays and remounts never start the same seat twice. An unattended keeper can also start seats from board entries, with a ledger on disk instead of replaying.",
+          "Five gates, decided from facts: admission (every sub-agent carries verification evidence, the board holds a deliverable, no open question, no agent still running), artifact (a green verify never proves a file was written), command (the verify command actually passed), delegate (this turn crossed two top-level directories without dispatching anyone — reject, and leave a solo-audit entry even when bypassed; solo:<reason> is the escape hatch), human approval (a persisted state that survives restarts, other sessions and ten-minute gaps).",
+          "Unattended loop: loop_run plans, dispatches, verifies and merges on integration/<projectId>, never on your branch; dryRun by default; it stops only for complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed; replan --apply is a preview until applied.",
+          "The collab workspace shows conclusions: the middle pane unfolds each turn's first paragraph and folds the rest, but a turn that is still streaming or that contains a tool failure is never folded; the left stream collapses one agent's consecutive calls and thinking into a 180-second turn segment (first tool / count / failures / elapsed) with failures expanded; plan progress rides on the composer; admission checks list only the stuck rows; every collab colour is a token.",
+          "One send path: the client no longer uses agentRunning derived from SSE as the judge — the host decides whether to queue, so the same sentence can no longer appear once as a bubble and once as a queue row.",
+          "\"Not delivered\" instead of \"sending…\" forever: when a message never reaches the session the host says so and the bubble offers a retry; cold-start replies are renamed from queued to dispatched and queue snapshots carry clientMessageId, so the first message after a restart can no longer vanish from the UI.",
+          "UI clean-up: one shell and one control set for settings (Skills / Plugins / Providers / MCP), leftover raw hex values in the sidebar, tab bar and settings moved into tokens, the watchdog panel states what it is doing in one line, and the file preview toolbar gains \"reveal in folder / copy path\".",
+          "npm run dev survives a busy port: it names the process holding the port and shifts instead of dying with a bare EADDRINUSE; several \"green locally, red in CI\" guards and hard-coded paths were fixed."
+        ]
+      },
+      "zh": {
+        "title": "协作：席位、黑板与闸门",
+        "theme": "一个会话可以是一支队伍，而队伍之间靠一块板对齐，不靠对话。 默认行为全部是「不开启就不动」：协作模式要手动切、loop 默认 dryRun、派活闸门默认关。",
+        "items": [
+          "协作席位：Director / Coder / UI / QA / Ops 五席，每席位一张工卡（seat-config.json：名字 / System Prompt / 工具白名单）、自己的会话与状态徽章。席位可以是常驻舰队 Agent，也可以是临时子 Agent；serial-change 进每席位串行队列消化，超预算只标 stalled 并上报，队列不替人开下一单（同一 checkout 两个 writer 比僵死更危险）。",
+          "一块黑板是唯一事实来源：append-only 的 note / claim / question / answer / artifact / task / grant。seq 只有宿主一个权威（同进程写本地板、进程外走 board-transport，避免两个进程各数一套编号撞号）；子 Agent 的写入经 board-scope 折到派它的会话、保留自身作者身份；claim 是租约（- 释放、过期可接手）；cap:<agentId>:<skill|mcp>:<id> 授权在派活时变成子 Agent 的能力表 —— 面板与运行时读同一份记录，\"已授予\"与\"真能用\"不会分叉。",
+          "派活确定且幂等：板上写 assign 就真起 Agent，判定在宿主侧（面板关掉也照跑），识别顺序 结构化 assign → assign:<seat> ref → @seat 前缀；幂等键 (黑板 seq, 席位)，重连 / 重放 / 重挂载都不拉起两次。另有无人值守值守员扫黑板拉起席位，账本落盘不重放。",
+          "五类闸门，用事实判定：准入（每个子 Agent 有校验证据、板上有交付物、无未决提问、无仍在跑的 Agent）、产物（verify 绿了不代表文件写出来了）、命令（验证命令真过了）、派活（这一轮跨两个顶层目录却没派活 → 拦；绕过也留 solo 留痕；solo:<理由> 放行）、人审（落盘的持久状态，重启 / 换会话 / 十分钟后才回来都还在）。",
+          "自动 loop：loop_run 规划 / 派活 / 验收 / 合流都在 integration/<projectId>，不碰当前分支；默认 dryRun；只为五个理由停下（complete / awaiting-approval / stalled / budget-exhausted / integration-verify-failed）；replan --apply 不动就是预览。",
+          "协作界面只给结论：中间栏每轮只展开首段，仍在流式输出或含工具失败的轮次永不折叠；左栏同一 Agent 的连续调用与思考按 180 秒窗收成回合段（首条工具 / 条数 / 失败数 / 耗时），失败默认展开；计划进度接到输入框上沿；准入检查只留卡住的行；协作面所有颜色收进 token。",
+          "发送通路合并成一条：前端不再拿 SSE 推出来的 agentRunning 当判据，忙不忙由宿主决定是否排队，同一句话不会再一次变气泡、一次变队列条。",
+          "「未送达」取代永远「投递中」：消息没进会话时宿主明说并给重试，冷启动回执从 queued 改叫 dispatched、队列快照带上 clientMessageId，重启后第一条消息不会再从界面上整条消失。",
+          "界面收口：设置面板统一成一套外壳与控件（技能 / 插件 / Provider / MCP），侧栏、标签栏、设置里残留的裸色值收进 token，看门狗面板顶部一句话说清「在干嘛 + 多久了」，文件预览工具栏补「到文件夹 / 复制路径」。",
+          "npm run dev 撞端口不再裸崩：报出占用者并顺延；CI 侧把若干「本机绿、CI 红」的守卫与硬编码路径修掉。"
+        ]
+      }
+    },
+    {
+      "version": "0.13.0",
+      "en": {
+        "title": "Lighter install, faster file tree, and a broken package cannot ship",
+        "theme": "",
+        "items": [
+          "Fewer rounds: the rules changed, not the default (measurements: docs/measurements/rounds-ab.md). codemodeMode stays only: on four fixed tasks with three runs per arm, only needed 13 rounds and on needed 15 at the same wall time — flipping the default a third time buys no rounds. What did buy rounds: ①read tier 4 000 → 7 600 chars (6 000 head / 1 600 tail, 240 lines), so reading a 300-line module no longer takes 3–5 rounds; ②a new invariant — a truncated read must stay under the 8 000-char tool-result externalization threshold, otherwise \"just read it, now it is a placeholder, read it again\" adds a round; ③the rules now say that independent edit calls in the same change set may share a batch, and that code search must carry context (rg -n -C 3) instead of a grep-then-sed pair; ④the collab guideline only asks for shared git state before writing files, in one command. Same task set: 16 · 15 rounds → 13 · 13 · 13.",
+          "A single-call codemode script gets one reminder per user turn (appended to the result tail, result text untouched): when a script contains exactly one tools.*( call, codemode sits in its loss-making zone (sandbox start plus a code block without saving any round trip), so the reminder asks to fold independent calls into one script. countScriptToolCalls / CODEMODE_SINGLE_CALL_HINT are importable, and the stats gain singleCallScripts / singleCallHints.",
+          "Removed the rpi (Rust core) base entirely. It was an opt-in second agent runtime behind a settings switch; the two model catalogs never lined up (every pick ended in unknown model), rpi sessions showed up in the sidebar with Session not found, and one extra subprocess per session was not worth it. Gone: agent-host/rpi-*, agent-host/runtimes/rpi-* plus the whole runtimes/ abstraction, /api/rpi/, /api/runtimes, session handoff (session.handoff, lib/session-handoff), lib/rpi-session-index, the rpi index merge in lib/session-reader, agentRuntime in desktop-settings, the rpi/runtime-bridge extraResources entries, scripts/build-rpi.mjs, scripts/build-rust-bridge.mjs and the rust-bridge crate. pi (the in-process SDK) is again the only runtime, exactly as before the switch existed; no user-visible default changed.",
+          "Install size 600 MB → 457 MB (−143 MB, −24%) measured on release/win-unpacked: Electron locales 55 → 2 (en-US / zh-CN, 47 MB), the README-only 16 MB pi.gif out of the static export, .d.ts / sourcemaps / changelogs / @types out of standalone/node_modules (190 MB → 108 MB), and compression: maximum. lib/electron-builder-config.test.mjs asserts all four so they cannot drift back.",
+          "ANSI rendering 1.9× faster: lib/ansi.ts is one linear scan now — no regex plus split/map/join in normalizeTerminalText, no exec of a CSI regex per ESC in parseAnsi. A 4 MB synthetic log goes 250–272 ms → 118–136 ms, with a 90k-case differential against the previous implementation showing zero semantic drift.",
+          "File tree first expand 2365 ms → 11 ms (a several-thousand-entry directory 632 ms → 17 ms): /api/files no longer instantiates the whole Pi SDK through allowed-roots.ts (new agent-dir.ts / session-cwds.ts read the session header instead, cold start 1285 ms → 14 ms), the roots cache TTL goes 5 s → 30 s with parallel realpath, and list does one readdir(withFileTypes) instead of a stat per entry. On top of that: host prewarm after connect, a 5 s directory cache, one-level idle prefetch and an expand skeleton.",
+          "The file tree refreshes when an agent turn ends, so a file the agent just wrote shows up without a manual reload.",
+          "Agent streams can no longer go permanently silent: a failed frame write used to drop the subscription after the watermark had already advanced past that message, and a non-empty hostSubscriptionId stopped the client from ever rebuilding. Delivery failures now throw, session-events advances the watermark only after a successful deliver, agent.keepAlive reports streamSeq / lastDeliveredSeq / running, and the client health-checks every 10 s and rebuilds with an explicit fromSeq (15 s cooldown). lib/agent-subscription-health.ts covers the predicate with 5 cases.",
+          "Queued \"send now\" works again: a draggable row armed a drag on a 1–2 px jitter from an inline icon button, so the browser cancelled the click; arming now follows the pointerdown hit target (never buttons or inputs). handleExpediteFollowUp throws instead of returning silently, and expedite_follow_up re-promotes the message to the head of the queue instead of leaving it dropped when the host rolls back.",
+          "The branch panel closes: capture-phase pointerdown outside, Esc, and picking or distilling a branch all collapse it; both headers carry aria-expanded; components/branch-navigator.surface.test.ts pins the four exit paths.",
+          "New repo-side pieces, neither bundled into the installers: pi-extensions/bg-task (background tasks as a Pi extension — read-only ×4 in parallel, writing tasks in their own worktree merged serially, done → one line ≈18 token) and collab-fabric (A→B→A over a 36-byte shared-memory pointer with UDP name discovery, pure-std Rust).",
+          "dist:mac / pack:mac now run npm run prune:standalone, like dist / pack already did. Without it the macOS app kept standalone/node_modules/next and smoke-packaged-layout failed with \"打包产物不完整\" — the check that next must be gone was added to the smoke later than the four packaging entry points, so only the mac path was still wrong.",
+          "The packaging workflow runs cargo fetch --locked --manifest-path rust-core/Cargo.toml before npm run dist. build:rust-core builds with --offline, and a runner's cargo registry cache is cold, so the brand-new rust-core crate failed with error: no matching package named ignore found on both Windows and Linux until the cache was pre-filled.",
+          "smoke-packaged-layout now verifies resources/app.asar itself, not just the directory layout. It walks the asar header, checks every entry's SHA256 against the hash recorded at pack time, and confirms package.json parses and its main really exists in the archive.",
+          "New module scripts/lib/packaged-asar-integrity.mjs (plus node --test coverage, 11 cases) and a PASS line that prints how many files were verified.",
+          "The Windows/macOS asar no longer ships build/icon.png (linux.files adds it back for Linux only, where electron/app-icon.ts reads it). Windows uses icon.ico, macOS uses icon.icns.",
+          "The asar check also validates paths and image magic: entries outside package.json / build/ / electron/ are reported (a platform files list made only of negations makes electron-builder prepend /*, which packed the whole repo into a 2.4 GB asar), and build/icon.* must start with real PNG/ICO/ICNS magic.",
+          "All packaging entry points now go through scripts/build-installer.mjs (pack, pack:mac, dist, dist:mac), which takes a lock on release/ and deletes the previous unpacked output first — two overlapping builds can no longer write the same app.asar.",
+          "Codemode presentation defaults back to only (it was on from v0.11.0 to v0.13.0): ordinary tools are no longer declared to the model, so reads, searches and edits must leave in one script. Configurations that explicitly picked \"Declared normally\" (codemodeMode: \"on\") are unaffected."
+        ]
+      },
+      "zh": {
+        "title": "装得更轻、文件树更快，坏包发不出去",
+        "theme": "",
+        "items": [
+          "降轮次：改规则不改默认值（实测见 docs/measurements/rounds-ab.md）。codemodeMode 保持 only：4 个固定任务、每臂 3 跑，only 13 轮 vs on 15 轮、墙钟同量级 —— 再翻一次默认值不会降轮次。真正降的是这四条：①read 档 4 000 → 7 600 字符（头 6 000 / 尾 1 600、240 行），读一个 300 行模块不再要 3–5 轮；②新增不变量 —— read 的截断输出必须低于工具结果外置阈值 8 000，否则「刚读完就被换成占位符，改代码再读一遍」凭空多一轮；③规则写明「同一批改动里互不依赖的多个 edit 可以同批」与「搜代码一次带上下文（rg -n -C 3），禁止 grep 拿行号再 sed」；④协作守则只在要写文件之前取共享状态，且一条命令同时取 status 与 log，只读调查不再白跑一轮。同批任务 16 · 15 轮 → 13 · 13 · 13 轮。",
+          "codemode 单调用脚本会被提醒一次（每用户轮最多一次，只追加在结果尾部，不改正文）：脚本里只出现 1 个 tools.*( 时，codemode 属于亏损区（多付沙箱 + 代码块还不省往返），提醒把独立调用并进同一脚本。countScriptToolCalls / CODEMODE_SINGLE_CALL_HINT 可从扩展外直接引用；统计里新增 singleCallScripts / singleCallHints。",
+          "彻底移除 rpi（Rust 核心）底座。 它原本是设置里一个可选的第二底座：两份模型目录永远对不齐（每次选模型都只得到 unknown model），rpi 会话在侧栏里显示 Session not found，每场会话多一条子进程也不划算。删掉的东西：agent-host/rpi-*、agent-host/runtimes/rpi-* 与整个 runtimes/ 抽象、/api/rpi/、/api/runtimes、换基座转交（session.handoff、lib/session-handoff）、lib/rpi-session-index、lib/session-reader 里的 rpi 索引合并、desktop-settings 的 agentRuntime、打包里的 rpi/runtime-bridge extraResources、scripts/build-rpi.mjs、scripts/build-rust-bridge.mjs 与 rust-bridge crate。pi（进程内 SDK）重新成为唯一底座，与引入开关之前完全一致；用户可见的默认行为没有变化。",
+          "安装体积 600 MB → 457 MB（−143 MB，−24%），release/win-unpacked 实测：Electron locales 55 → 2（en-US / zh-CN，省 47 MB）、只被 README 引用的 16 MB pi.gif 不进静态产物、standalone/node_modules 去掉 .d.ts / sourcemap / changelog / @types（190 MB → 108 MB）、compression: maximum。lib/electron-builder-config.test.mjs 对这四条下了断言。",
+          "ANSI 渲染快 1.9 倍：lib/ansi.ts 改成单次线性扫描 —— normalizeTerminalText 不再用正则加 split/map/join，parseAnsi 不再每遇一个 ESC 就 exec 一次 CSI 正则。4 MB 合成日志 250–272 ms → 118–136 ms，与旧实现 9 万次对拍零语义差异。",
+          "文件树第一次展开 2365 ms → 11 ms（几千项目录 632 ms → 17 ms）：/api/files 首请求不再经 allowed-roots.ts 实例化整个 Pi SDK（新增 agent-dir.ts / session-cwds.ts 改读 session header，冷启动 1285 ms → 14 ms），roots 缓存 TTL 5 秒 → 30 秒且 realpath 并行，list 用一次 readdir(withFileTypes) 取代逐条目 stat。配套 host 预热、5 秒目录缓存、idle 预取一级子目录与展开骨架。",
+          "Agent 一轮结束后文件树自己刷新，刚写出的文件不必再手动重新加载。",
+          "Agent 流不会再永久静默：写帧失败时之前只摘订阅、静默返回，而水位已推进过那条消息；客户端又因 hostSubscriptionId 非空永不重建订阅。现在投递失败会抛错，session-events 只在 deliver 成功后才推进水位，agent.keepAlive 回传 streamSeq / lastDeliveredSeq / running，客户端每 10 秒体检一次并在 host 流跑在前面时带显式 fromSeq 重建（15 秒冷却去抖）。lib/agent-subscription-health.ts 以 5 个用例覆盖该判定。",
+          "冷启动窗口不再把消息吞掉：{queued:true} 的本意是「已投递给正在启动的会话」，前端却当成「排进 follow-up 队列」——气泡撤掉、队列条又不来，界面上一条消息都不剩。现在这层回执统一改叫 dispatched（HTTP 202 与 host 的 queueDuringStart 都改），前端只在真的拿到队列快照时才撤气泡；队列快照的 item 补上 clientMessageId，快照一回来就按 id 认领并撤掉那条乐观气泡。",
+          "队列里的「立即发送」恢复响应：draggable 的行让行内小图标按钮上 1–2 px 抖动就触发 dragstart，浏览器随即取消 click；现在按 pointerdown 落点武装（按钮/输入框不武装）。handleExpediteFollowUp 改为抛错而不是静默返回，expedite_follow_up 在宿主回滚时把消息提到队首而不是丢下不管。",
+          "分支面板能收起了：捕获阶段 pointerdown 点外面、Esc、选中或蒸馏分支都会收起；两个标题按钮补 aria-expanded；components/branch-navigator.surface.test.ts 钉死四条退出路径。",
+          "仓库侧新增（不进安装包）：pi-extensions/bg-task（纯 Pi 扩展形态的后台任务 —— 只读 4 路并行，写文件任务进独立 worktree 串行合并，完成只回流一行约 18 token）与 collab-fabric（共享内存 36 字节指针的 A→B→A 闭环 + UDP 名称发现，纯 std Rust）。",
+          "dist:mac / pack:mac 补上 npm run prune:standalone（dist / pack 本来就有）。漏了它，macOS 包里会留下 standalone/node_modules/next，smoke-packaged-layout 直接报「打包产物不完整」—— 「next 必须已裁掉」这条检查晚于四个打包入口出现，只有 mac 那条一直是错的。",
+          "打包工作流在 npm run dist 前先跑 cargo fetch --locked --manifest-path rust-core/Cargo.toml。 build:rust-core 用 --offline 构建，而 runner 的 cargo 注册表缓存是冷的，新加的 rust-core 因此在 Windows / Linux 都报 error: no matching package named ignore found，先把缓存填上才能离线构建。",
+          "smoke-packaged-layout 现在连 resources/app.asar 本体一起验，不再只查目录布局：读 asar 头、逐文件比对打包时记录的 SHA256，并确认 package.json 能解析且它的 main 在归档里真的存在。",
+          "新增 scripts/lib/packaged-asar-integrity.mjs（带 11 个 node --test 用例），PASS 行会打印校验了多少个文件。",
+          "Windows / macOS 的 asar 不再放 build/icon.png（只有 Linux 通过 linux.files 加回来，electron/app-icon.ts 在 linux 才读 png）；win 读 icon.ico、mac 读 icon.icns。",
+          "asar 校验加了两条：路径只允许 package.json / build/ / electron/（平台 files 只写否定项时 electron-builder 会 prepend /*，整个仓库被塞进 asar，实测 2.4 GB）；build/icon.* 必须带真的 PNG/ICO/ICNS 魔数。",
+          "所有打包入口都经 scripts/build-installer.mjs（pack / pack:mac / dist / dist:mac）：它对 release/ 上互斥锁，并先清掉上次的 unpacked 目录 —— 两个构建不能再同时写同一个 app.asar。",
+          "codemode 呈现方式默认改回 only（v0.11.0–v0.13.0 默认 on）：普通工具不再逐条声明给模型，读/查/改只能在一个脚本里批量发出。显式选过「照常声明工具」（codemodeMode: \"on\"）的配置不受影响。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.5",
+      "en": {
+        "title": "Pi core 1.7.0, and the notices it split apart",
+        "theme": "the three upstream packages move 1.6.0 → 1.7.0 (over 1.6.1, which we never shipped) and one breaking change comes with them: the single showCacheMissNotices setting became four separate notices. PiForge renders all four, and an old client's single field still migrates to all four.",
+        "items": [
+          "pi-ai / pi-coding-agent / pi-mcp pinned to exactly 1.7.0. sdk-adapter.ts remains the only seam, so the only code change was the settings migration below.",
+          "app/api/settings: the snapshot now returns notices (cacheMisses / cacheWarming / compactionCosts / reasoningDrops, defaults filled in by SettingsManager.getNotices()), and PUT writes one key at a time with setNotice(). A request still carrying the removed showCacheMissNotices boolean is expanded to all four, mirroring upstream's own settings migration.",
+          "GeneralSettingsModal: one cache-miss switch became four notice switches, with six new dictionary keys in both languages.",
+          "README: the Pi core badge and the \"swappable Pi core\" line say 1.7.0."
+        ]
+      },
+      "zh": {
+        "title": "Pi 核心升到 1.7.0，接住它拆开的通知开关",
+        "theme": "上游三包 1.6.0 → 1.7.0（越过我们没发过的 1.6.1），带来一处破坏性变更：单一",
+        "items": [
+          "pi-ai / pi-coding-agent / pi-mcp 精确锁定 1.7.0，仍只经 sdk-adapter.ts 使用上游， 代码上唯一改动是下面的设置迁移。",
+          "app/api/settings：快照改为返回 notices（cacheMisses / cacheWarming / compactionCosts / reasoningDrops，默认值由 SettingsManager.getNotices() 补齐），PUT 逐键走 setNotice()； 仍在发已删除的 showCacheMissNotices 布尔值的请求会被展开成四条，与上游迁移旧设置文件的规则一致。",
+          "GeneralSettingsModal：单个缓存未命中开关换成四条通知开关，词典新增 6 个键（中英）。",
+          "README：Pi 核心徽章与「Pi 核心可换」一行改为 1.7.0。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.4",
+      "en": {
+        "title": "fully bilingual UI, workers without a shell, self-healing streams",
+        "theme": "the edges were still lying. A Chinese string could survive a switch to English; an orchestrator worker inherited a shell nobody granted it; a stream that died silently kept isStreaming true forever and every later message was rejected until the app restarted. All three are closed, and finishing work can now leave a checkpoint or a single-file bundle behind.",
+        "items": [
+          "Full UI dictionary coverage (lib/i18n/dictionaries.ts + every surface): chat transcript, composer, tabs, status bar, engine menu, plan card, all settings panels, dev environment / skill toggles, Git panel, file tree, terminal, fleet, file viewer, orchestrator, extension dialogs, help panel, sidebar tabs, badges and hints. Surface tests now assert dictionary keys instead of Chinese copy.",
+          "Host-side bilingual text (agent-host/watchdog-text.ts): watchdog conclusion lines, suspected blockers, notifications and intervention receipts follow the request locale (default zh-CN, so old clients and existing assertions are unaffected).",
+          "Orchestrator workers lose the shell by default: read / write / edit / grep / find / ls only; bash requires an explicit allowBash from the spawner. orchestrator_merge_back and the host orchestrator.merge channel merge isolated work back (--no-ff, auto merge --abort on conflict, only finished workers, mergedAt / mergedCommit recorded, failures mapped to WORKTREE_DIRTY / MERGE_CONFLICT / NOT_GIT_REPOSITORY / INVALID_BRANCH / E_BACKPRESSURE).",
+          "Zombie stream self-heal (agent-host/rpc-manager.ts): no pending agent_end plus 90s of silence means abort, wait up to 5s for isStreaming to fall, then send anyway; SESSION_STUCK if the abort does not take.",
+          "\"End and resend\" (hooks/agent-session/session-busy.ts): busy / stuck rejections are translated into a next step instead of the raw English error, and the retry button force-stops the stream (poll up to 6s) before resending.",
+          "3s late-event window: after an abort or a self-heal, incremental events from the abandoned round (message_update, tool_execution_*) are dropped so they cannot splice into the new bubble or flip a tool card back to \"running\"; lifecycle events still flow.",
+          "Checkpoints / bundles / ledger: npm run checkpoint (temporary GIT_INDEX_FILE + commit-tree, refs under refs/piforge/checkpoints/*, user index untouched), npm run session:bundle (single JSON container, manifest with workspace / environment / reproduction command / ledger, per-item sha256, mandatory redaction), npm run grants (authorization ledger). Git hooks injecting GIT_DIR / GIT_INDEX_FILE into child processes no longer redirect git at the wrong repository.",
+          "One verification entry npm run verify (--fast / --full / --changed / --precommit / --ci / --ci-full): step definitions live once in scripts/lib/verify-steps.mjs and CI references the same file; --changed degrades in three tiers; runs are appended to docs/measurements/verify-trend.csv.",
+          "Heap ceiling, three layers: repo .npmrc node-options=6144, a single scripts/lib/node-env.mjs, and npm run check:node-env — the pi host's NODE_OPTIONS=--max-old-space-size=192 can no longer turn \"red locally, green in CI\" into a mystery.",
+          "Parallel-session gates: PIFORGE_BUILD_TAG build isolation, npm run verify:scope scope/budget check, opt-in npm run setup:hooks pre-commit hook, and a size guard plus agents-budget step keeping AGENTS.md at 8506 prefix tokens (was 9407).",
+          "Docs default to English (README / CONTRIBUTING / CHANGELOG / every release note) with Chinese kept as *.zh-CN.md, and a docs/releases/README.md index in both languages. Bare URLs no longer swallow emphasis delimiters when rendered."
+        ]
+      },
+      "zh": {
+        "title": "界面真正双语、worker 默认没有 shell、卡死的流自己解开",
+        "theme": "边缘处还在骗人。 切英文后仍会冒出中文；编排 worker 拿到了没人授予的 shell；静默断掉的流把",
+        "items": [
+          "界面词典全覆盖（lib/i18n/dictionaries.ts + 各表面）：聊天转录、输入框、标签栏、状态栏、引擎菜单、 计划卡片、全部设置面板、开发环境 / 技能开关、Git 面板、文件树、终端、舰队、文件查看层、编排、 扩展弹窗、帮助面板、侧栏 tab、徽章与提示。表面测试改为断言词典键，不再断言中文文案。",
+          "Host 侧双语文案（agent-host/watchdog-text.ts）：看门狗结论条、疑似阻塞点、通知、介入回执按请求 locale 出句，缺省 zh-CN，老客户端与既有断言不受影响。",
+          "编排 worker 默认不给 shell：只给 read / write / edit / grep / find / ls， bash 必须由 spawn 方显式传 allowBash。新增 orchestrator_merge_back 工具与 host orchestrator.merge 通道把隔离成果合回主干（--no-ff、冲突自动 merge --abort、只允许已结束的 worker、 记录 mergedAt / mergedCommit，失败原因映射成 WORKTREE_DIRTY / MERGE_CONFLICT / NOT_GIT_REPOSITORY / INVALID_BRANCH / E_BACKPRESSURE）。",
+          "僵尸流自愈（agent-host/rpc-manager.ts）：无待收尾 agent_end 且静默 90s 即 abort， 等最多 5s 让 isStreaming 复位后照发；abort 无效则抛 SESSION_STUCK。",
+          "「结束并重发」（hooks/agent-session/session-busy.ts）：忙 / 卡死提示翻成说清下一步的中文， 重试按钮先强制停流（轮询最多 6s）再重发。",
+          "3s 迟到事件窗口：abort 或自愈后丢弃被放弃那一轮的增量事件（message_update / tool_execution_*）， 不再把半句话拼进新气泡、让工具卡片重新变「执行中」；生命周期事件照旧投递。",
+          "检查点 / bundle / 账本：npm run checkpoint（临时 GIT_INDEX_FILE + commit-tree， 只挂 refs/piforge/checkpoints/*，不碰用户 index）、npm run session:bundle（单文件 JSON 容器， manifest 带工作区 / 环境 / 复现命令 / 账本，逐项 sha256，出口强制脱敏）、npm run grants（授权账本）。 git 钩子注入的 GIT_DIR / GIT_INDEX_FILE 不再把 git 操作导向错误仓库。",
+          "唯一验证入口 npm run verify（--fast / --full / --changed / --precommit / --ci / --ci-full）：步骤定义只在 scripts/lib/verify-steps.mjs 一处，CI 引用同一文件；--changed 三档降级； 每次运行追加 docs/measurements/verify-trend.csv。",
+          "堆上限三层防线：仓库 .npmrc 的 node-options=6144、单一实现的 scripts/lib/node-env.mjs、 npm run check:node-env —— pi 宿主的 NODE_OPTIONS=--max-old-space-size=192 不会再制造「本地红、线上绿」。",
+          "并行会话闸门：PIFORGE_BUILD_TAG 产物隔离、npm run verify:scope 越界 / 超预算检查、 自愿开启的 npm run setup:hooks pre-commit 钩子，以及把 AGENTS.md 压在 8506 tok（原 9407）的 体积守卫与 agents-budget 步骤。",
+          "文档默认英文（README / CONTRIBUTING / CHANGELOG / 全部发布说明），中文另存 *.zh-CN.md， docs/releases/README.md 双语索引。顺带修掉渲染时裸 URL 吞掉强调定界符的问题。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.3",
+      "en": {
+        "title": "send path: no more \"sent, but nothing happened\"",
+        "theme": "",
+        "items": [
+          "Hitting \"still running\" no longer drops the message silently: handleSend returned early whenever agentRunning was true. If the previous round's agent_end was lost, or the frontend state lagged behind the host, pressing send sent nothing and showed no error. It now goes down the queue path (visible / editable / immediately sendable), and when the host really is idle a new round starts at once.",
+          "The send gate expires on its own (PROMPT_DISPATCH_STALE_MS = 8s): it used to be released only on error or when agentRunning flipped to false, so a single lost event could wedge it forever and every later message was silently swallowed.",
+          "Failures stay visible: a message the host rejects is marked deliveryState: \"failed\", shows \"not delivered\" under the bubble, and keeps a persistent \"this message was not sent: <reason>\" row above the input with retry / dismiss. Retry first removes the optimistic bubble that never entered the session, then resends — you never end up with two identical messages.",
+          "The host no longer rejects messages during a resource reload: reloadResources() changed from \"throw Session is reloading when concurrent\" to reusing the same in-flight promise; the hard rejection of prompt on isStreaming || reloadingResources narrowed to block isStreaming only. The config watcher can trigger a dozen reloads in one session, and hitting one used to lose a message."
+        ]
+      },
+      "zh": {
+        "title": "发送链路：不再「发出去没动静」",
+        "theme": "",
+        "items": [
+          "撞上「还在跑」不再静默丢弃：handleSend 遇到 agentRunning 为真直接 return。 上一轮的 agent_end 丢了、或前端状态比宿主滞后时，用户按发送一个字都不发、界面也不 报错。现在改走排队（可见 / 可编辑 / 可立即发送），宿主真空闲时会立刻开新一轮。",
+          "发送闸门会自己过期（PROMPT_DISPATCH_STALE_MS = 8s）：原来只在出错或 agentRunning 翻 false 时释放，一次丢事件就能把它永久卡住，之后每条消息都被静默吞掉。",
+          "失败会留下来：宿主拒收的消息标 deliveryState: \"failed\"，气泡下方显示「未送达」， 输入框上方常驻「这条消息没有发出去：<原因>」+ 重试 / 忽略。重试先撤掉那条从没进过会话 的乐观气泡再重发，不会冒出两条一样的消息。",
+          "宿主不再拒收重载中的消息：reloadResources() 从「并发就抛 Session is reloading」 改成复用同一个在途 promise；prompt 的 isStreaming || reloadingResources 硬拒收窄成 只挡 isStreaming。config-watcher 一次会话能刷十几次重载，正好撞上就丢一条消息。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.2",
+      "en": {
+        "title": "conversations stop disappearing, queued messages are editable, plans get an ending",
+        "theme": "running no longer looks stuck, queued messages are editable, plans no longer rot, and a connected MCP server no longer breaks the prefix cache.",
+        "items": [
+          "Conversation history is no longer blanked out while running: useSessionLoader had two paths that silently called setMessages([]) — when fetchSession returned null (host busy / write race) and when a re-fetch of the same session returned an empty context.messages. A running round re-fetches repeatedly, so hitting one of them produced permanent blankness (only agent_end reloads before the round ends, and that is precisely the thing that has not happened yet). Both cases now keep what is already on screen; while running with genuinely zero history, the UI explains the situation, offers \"reload\", and retries automatically 6 times with 1.5s→6s backoff.",
+          "tokens/s no longer freezes: the rate drops to zero when thinking / streaming ends instead of hanging onto last second's number; the tokens/s on a tool card only shows while running and disappears the moment it finishes.",
+          "No more flashing \"reconnecting event stream\": after send, agentRunning flips to true first while connectEvents runs after an await, so that gap read the previous round's disconnected and leftover reconnectAttempts. The counter now resets the moment the round ends, evaluateStreamHealth grants a 3s grace at the start, and connecting / disconnected with attempts=0 is always treated as a normal start.",
+          "Clickability rules unified with the visuals: body text and inline code share parseLinkableFileReference; a bare file name (seed.ts) is always plain text, and only a separator or an @ prefix makes a link. Clickable = accent + underline + cursor-pointer; not clickable = cursor-text. External links allow only http / https / mailto / tel; every other scheme degrades to plain text.",
+          "Image sizing collapsed into two constants: message images (user bubbles / assistant body / markdown inline) use CHAT_IMAGE_SIZE = \"max-h-64 max-w-full\", tool-produced images use TOOL_IMAGE_SIZE = \"max-h-72 max-w-full\". Four places used to hardcode max-h-64 / 72 / 80, so the same reference image appeared in three sizes in different bubbles; and all of them capped height but not width — when the width derived from the height exceeded the bubble, the flex item (min-width:auto) refused to shrink and wide images were clipped sideways by the scroll container. Image wrappers also gained max-w-full / min-w-0.",
+          "One submit per 800ms of the same text (DUPLICATE_SUBMIT_MS): double-clicking send, mashing Enter, or \"thought it did not go through so pressed again\" no longer produces two duplicate bubbles in the same second.",
+          "No more \"0 produced this round\" before the first token: it now reads \"waiting for the first token…\" and states that the message reached the host.",
+          "Delivery state is visible: after a steer / queued submit the bubble shows \"delivering…\" until the host takes it (deliveryState cleared); the state is part of the round cache's reference key, so the mark cannot stick on screen.",
+          "Host side: a late or duplicate agent_settled with no evidence that the round ended no longer dispatches the next queued message; it only closes the round and hands off to the fallback retry, avoiding two queued messages landing in the database at the same instant.",
+          "Editable: clicking the text or the pencil opens inline editing (Enter saves / Esc cancels), changing the text in place while keeping the id, position and attachments (previously you had to delete and retype, losing both attachments and order). Delete is hidden while editing to avoid accidental loss.",
+          "⚡ Send now: steers during streaming, starts a new round when idle; a failed steer degrades to a new prompt, and if that is rejected too the message goes back into the queue unchanged.",
+          "⏫ Move to the front: the host queue gained update / take / restoreAt; take returns the original index and a failed delivery puts the message back where it was; new commands update_follow_up / expedite_follow_up.",
+          "Plans are no longer shelved silently: the old implementation returned null once \"the round ended and it was not waiting for approval\", so a plan stopped at 3/6 vanished on the spot — the user did not know what remained and the model would never bring it up again. Now an unsettled plan on a stopped agent gets a \"not finished\" label plus two exits, \"continue\" and \"drop the rest\"; dropped is a terminal state (not counted as done), and abandonPlan settles locally by planKey without spending another round.",
+          "Completed steps lose the strikethrough: done only drops to text-ink-muted (4.8:1) and completion is expressed by a filled checkbox; line-through is reserved for dropped. When the list is expanded, finished steps collapse into a single \"N steps done\" line.",
+          "The card no longer lingers for 1-2s: livePlan only serves the round that is running; it is cleared when the prompt is enqueued instead of waiting for agent_start to arrive — in that window planProgress would pass off the previous round's finished card as this round's progress.",
+          "The fleet / orchestrator panels gained a manual spawn entry: AgentSpawnTrigger (name may be left empty to auto-name, plus a task brief); the panel passes the current project cwd to the host; new RPC herdr.spawn (cwd goes through the file policy first); the POST handlers of /api/herdr and /api/orchestrator each accept action=spawn.",
+          "The mcp_servers section is byte-latched: the MCP extension re-renders that section from live state every round; indirect servers (codemode / deferred) do not wait for a connection in the first round, and once connected connection.instructions is added to the description — any change to those bytes means the whole history misses and is resent. The first bytes are now latched under a signature of \"server name + exposure mode\" and reused while the signature holds; only a real configuration change (adding / removing / toggling a server) swaps them once. The load and discovery paths are untouched."
+        ]
+      },
+      "zh": {
+        "title": "对话不丢、排队能改、计划有收尾",
+        "theme": "运行中不再看着像卡死，排队消息想改就改，计划不烂尾，MCP 连上也不再打破前缀缓存。",
+        "items": [
+          "运行中不再把对话历史抹成空白：useSessionLoader 有两条路径会静默 setMessages([]) —— fetchSession 返回 null（宿主忙 / 写盘竞态）时，以及同一会话重取到空 context.messages 时。 运行中的回合会反复重取，一撞上就永久空白（本轮结束前只有 agent_end 会触发重载，而那正是 还没发生的事）。现在这两种情况都保留已上屏对话；运行中且 0 条历史时给出说明 + 「重新加载」， 并按 1.5s→6s 退避自动补取 6 次。",
+          "tokens/s 不再冻结：思考 / 流式结束后速率归零，不再挂着上一秒的数字；工具卡上的 tokens/s 只在运行中显示，跑完立刻消失。",
+          "不再闪「事件流重连中」：发送后 agentRunning 先翻 true、connectEvents 在 await 之后才跑， 这段间隙读到的是上一轮的 disconnected 与残留的 reconnectAttempts。现在本轮结束即清零 计数，且 evaluateStreamHealth 给 3s 起步宽限，attempts=0 的 connecting / disconnected 一律视为正常开局。",
+          "可点击性判定与视觉统一：正文与 inline code 共用 parseLinkableFileReference，裸文件名 （seed.ts）一律纯文本，只有带分隔符或 @ 前缀才成链接；可点 = accent + 下划线 + cursor-pointer， 不可点 = cursor-text。外链只放行 http / https / mailto / tel，其余 scheme 降级为纯文本。",
+          "图片尺寸收成两个常量：消息图（用户气泡 / 助手正文 / markdown 内联）统一走 CHAT_IMAGE_SIZE = \"max-h-64 max-w-full\"，工具产出图走 TOOL_IMAGE_SIZE = \"max-h-72 max-w-full\"。 此前四处分别写死 max-h-64 / 72 / 80，同一张参考图在不同气泡里就是三个大小；而且都只限高 不限宽 —— 按高度换算出的宽度超过气泡时，flex 项（min-width:auto）不肯收缩，宽图会被滚动 容器横向裁掉半张。图片外壳同时补 max-w-full / min-w-0。",
+          "同一段话 800ms 内只提交一次（DUPLICATE_SUBMIT_MS）：双击发送、Enter 连按、以及 「以为没发出去又按一次」都不会再产生两条同一秒的重复气泡。",
+          "首 token 之前不再显示「本轮产出 0」：改成「等待首个 token…」，并说明消息已送达宿主。",
+          "投递态可见：steer / 排队提交后气泡下方显示「投递中…」，被宿主接住（deliveryState 被清掉） 即消失；投递态同时进轮次缓存的引用键，标记不会卡在界面上。",
+          "宿主侧：没有「这一轮结束」证据的迟到 / 重复 agent_settled 不再派发下一条排队消息， 只收尾并交给兜底重试，避免两条排队消息在同一瞬间落库。",
+          "可编辑：点击文案或铅笔进入行内编辑（Enter 保存 / Esc 取消），就地改文案并保留 id、位置与 附件（以前只能删了重打，附件和顺序一起丢）。编辑态隐藏删除按钮，避免误删。",
+          "⚡ 立即发送：流式中走 steer，空闲则直接开新一轮；steer 失败退成新 prompt，prompt 也被拒 则原样回队。",
+          "⏫ 插到队首：宿主队列新增 update / take / restoreAt，take 带回原下标， 投递失败按原位置放回；新增 update_follow_up / expedite_follow_up 命令。",
+          "计划不再静默搁置：旧实现「本轮结束且不在等批准」直接返回 null，计划停在 3/6 就地消失， 用户不知道还剩什么、模型也不会再提。现在未结算且已停机 → 「未完成」标签 + 「继续执行 / 放弃剩余」两个出口；dropped 成为终态（不算完成），abandonPlan 按 planKey 本地结算， 不额外跑一轮。",
+          "完成态不再划删除线：done 只降到 text-ink-muted（4.8:1），完成由实心勾选框表达； line-through 只留给 dropped。展开列表时已完成步收成「已完成 N 步」一行。",
+          "卡片不再残留 1-2s：livePlan 只服务「正在跑的这一轮」，改在 prompt 入队时清零，不再等 agent_start 抵达 —— 那之间 planProgress 会拿上一轮已完成的卡冒充本轮进度。",
+          "舰队 / 编排面板补手动派生入口：AgentSpawnTrigger（名称可留空自动取名 + 任务简报）， 面板把当前项目 cwd 传给 Host；新增 RPC herdr.spawn（cwd 先过文件策略）， /api/herdr 与 /api/orchestrator 的 POST 各加 action=spawn。",
+          "mcp_servers 段字节锁存：MCP 扩展每轮按 live 状态重渲染该段，间接服务器（codemode / deferred）首轮不等连接，连上后 connection.instructions 补进描述 —— 这段字节一变就是整段 历史未命中重发。现在按「服务器名 + 暴露方式」签名锁存首次字节，签名不变就沿用旧字节， 真改配置（增删 / 开关服务器）才换一次。加载与发现路径没有动。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.1",
+      "en": {
+        "title": "plan mode no longer resends context",
+        "theme": "switching into plan no longer burns the whole cache, and the progress card actually appears for the first time.",
+        "items": [
+          "Entering / leaving plan no longer invalidates the request prefix: plan mode used to change both the system prompt (appending a plan section) and the tool array (plan loaded in full on its own plus a narrowed declaration set); both live in the prefix, so the next request resent the whole history (visible as \"prefix invalidated, this request will resend ≈N tok\"). The declaration set is now decided solely by the tool preset, independent of mode, and the plan section is injected as a trailing display:false message — plan and execute produce byte-identical prefixes.",
+          "The read-only constraint moved to execution time: plan mode no longer implements read-only by withholding tools; tool_call rejects writes via PLAN_TOOLS / isPlanAllowedDomainCall, with the reason Plan mode: planning only spelled out (no longer the misleading Blocked by user).",
+          "Plan progress card fixed: tool call blocks in a session are {id, name, arguments}, while the folding function only understood {toolCallId, toolName, input}, so nothing ever matched in a real session and the card never rendered. Both shapes are accepted now. The same shape bug pushed every entry of \"tool call statistics\" into unknown, which is fixed too.",
+          "The plan tool is always declared: it could be reduced to a stub (name only), and without a schema the model would not call it; it is now always present, like tool_search / desktop_use_tool."
+        ]
+      },
+      "zh": {
+        "title": "计划模式不再重发上下文",
+        "theme": "切 plan 不再烧掉整段缓存，进度卡片第一次真的会出现。",
+        "items": [
+          "切到 / 切出 plan 不再作废请求前缀：过去 plan 模式会同时改 system prompt（追加计划段落） 和工具数组（plan 单独全量装载 + 声明集合收窄），两处都在前缀里，于是下一次请求整段历史重发 （界面表现为「前缀已失效，本次请求将重发 ≈N tok」）。现在声明集合只由工具预设决定、与模式无关， 计划段落改为尾部 display:false 消息注入 —— plan 与执行模式的前缀字节完全一致。",
+          "只读约束改为执行期拦截：plan 模式不再靠「不给工具」实现只读，而是 tool_call 里按 PLAN_TOOLS / isPlanAllowedDomainCall 拒绝写操作，拒绝理由写清 Plan mode: planning only（不再复用误导性的 Blocked by user）。",
+          "计划进度卡片修复：会话里的工具调用块是 {id, name, arguments}，折叠函数此前只认 {toolCallId, toolName, input}，真实会话里一次都匹配不上 → 卡片永不渲染。两种形状都认。 同一形状 bug 也让「工具调用统计」全部落进 unknown，一并修好。",
+          "plan 工具常驻声明：它原本可能被工具存根（只留名字），模型拿不到 schema 就不会调用； 现在与 tool_search / desktop_use_tool 一样恒常驻。"
+        ]
+      }
+    },
+    {
+      "version": "0.12.0",
+      "en": {
+        "title": "projects belong to the user · numbers and switches tell the truth",
+        "theme": "the left column is yours to manage, usage and the watchdog tell the truth first, injection switches state their defaults first.",
+        "items": [
+          "README fully rewritten: the Pi core version lines up with 1.5.0, and it gained the v0.12.0 highlights, a table of switch defaults, the dev:electron static-artifact guard note and the unsigned-installer disclosure; stale numbers and old claims were removed.",
+          "docs/releases/v0.12.0.md added: CI's desktop-packages.yml uses it as the Release Notes when no release exists yet, with install notes for all three platforms (SmartScreen / Gatekeeper / unsigned deb needing root).",
+          "dev:electron pre-flight guard (scripts/check-dev-static-freshness.mjs, unit test dev-static-freshness.test.mjs): when out/ is older than app/ components/ lib/ hooks/ public/ or the root config, it fails loudly and tells you to run npm run build:static. The renderer loads the static export under piforge://app/, so rebuilding only the main process means you keep running the old UI. Tolerance is 5s; --warn or PIFORGE_SKIP_STATIC_FRESHNESS=1 only warns."
+        ]
+      },
+      "zh": {
+        "title": "项目归用户管 · 数字与开关说真话",
+        "theme": "左栏项目自己做主，用量与看门狗先说真话，注入开关先说默认。",
+        "items": [
+          "README 全量重写：Pi 核心版本对齐到 1.5.0，新增 v0.12.0 亮点、开关默认值一览、 dev:electron 静态产物护栏提示与未签名安装包披露，删掉过期数字与旧说法。",
+          "新增 docs/releases/v0.12.0.md：CI 的 desktop-packages.yml 在没有现成 Release 时 用它做 Release Notes，三端安装提示（SmartScreen / Gatekeeper / deb 未签名需 root）写全。",
+          "dev:electron 前置护栏（scripts/check-dev-static-freshness.mjs、单测 dev-static-freshness.test.mjs）：out/ 比 app/ components/ lib/ hooks/ public/ 或根配置旧时直接报错，提示先跑 npm run build:static。渲染进程加载的是 piforge://app/ 下的静态导出，只重编主进程就会一直跑旧 UI。容差 5s； --warn 或 PIFORGE_SKIP_STATIC_FRESHNESS=1 只警告不拦。"
+        ]
+      }
+    },
+    {
+      "version": "0.11.4",
+      "en": {
+        "title": "projects can be renamed and hidden · the watchdog watches long jobs",
+        "theme": "the left column's projects are yours to manage, and the watchdog stops killing long jobs by mistake. Four things: rename / hide projects, watchdog stall threshold defaulting to 90s with 90s as the floor, usage numbers abbreviated above one thousand, and Pi core moving to 1.5.0.",
+        "items": [
+          "Rename a project (components/session-sidebar/ProjectGroup.tsx, components/SessionSidebar.tsx): the ⋯ at the end of a hovered row, or a right-click on the project row → \"rename project\"; an inline input submits on Enter and cancels on Esc. Only the displayed name in the left column changes; the directory on disk and session ownership stay put. An empty name or the original folder name restores the default.",
+          "Remove from sidebar (same files): \"remove from sidebar\" takes the project out of both the regular area and the \"other projects\" folder. It writes a single local preference (hiddenProjects in pi-sidebar-projects-v1), deletes no session and touches no directory; picking the same directory again with \"new project\" restores it.",
+          "Custom names persist in the same place (projectNames), validated item by item on parse with invalid values dropped (components/session-sidebar/projects.ts).",
+          "Stall threshold defaults to 90s, and 90s is also the floor (agent-host/watchdog.ts): default 20s → 90s, runtime floor 5s → 90s (a smaller value passed to watchdog.configure is clamped to 90s, the upper bound stays 10min). The scan period is still 5s with two consecutive over-threshold scans to escalate, so by default it goes red after about 100s without meaningful progress.",
+          "Dropdown presets are now 90 / 120 / 300 / 600 seconds (hooks/useWatchdogStatus.ts); older locally stored values (15/30/60s) are clamped into the new range on read, so the panel never shows a number the host will rewrite.",
+          "The two usage lines and \"produced this round\": exact integers below 1000, one-decimal abbreviation at or above (2.9K / 69.8K), carrying to 1.0M at ≥ 999,950. The rules are centralized in lib/token-format.ts.",
+          "@earendil-works/pi-* 1.4.0 → 1.5.0 (pinned exactly; transitive dependencies gain pi-schema). Upstream breaking changes (tool arguments validated by pi-schema, pi-ai no longer exposing TypeBox) do not affect PiForge: we never used Type.Refine / BigInt / Undefined / codec-defined tool arguments. The only adaptation is in agent-host/mcp-service.ts, where the clientRegistration type widens with upstream to \"auto\" | \"dcr\" | \"cimd\" (that field does not participate in PiForge's own loopback login flow).",
+          "dev:electron frontend-artifact guard (scripts/check-dev-static-freshness.mjs, scripts/lib/dev-static-freshness.mjs, unit test dev-static-freshness.test.mjs): when out/ is older than app/ components/ lib/ hooks/ public/ or the root config, it fails and exits, telling you to run npm run build:static. The renderer loads the static export under piforge://app/, and dev:electron only rebuilds the main process and agent-host, never the export — without a rebuild you keep running the old UI (that is exactly how this round's rename / remove work was misjudged as \"not implemented\"). Tolerance is 5s, ignoring unit tests, docs, build artifacts and dependencies; --warn or PIFORGE_SKIP_STATIC_FRESHNESS=1 only warns."
+        ]
+      },
+      "zh": {
+        "title": "项目可改名可移除 · 看门狗看长活",
+        "theme": "左栏项目归用户自己管，看门狗别误杀长活。四件事：项目重命名 / 从侧栏移除、",
+        "items": [
+          "项目重命名（components/session-sidebar/ProjectGroup.tsx、components/SessionSidebar.tsx）： 悬停行尾 ⋯ 或右键项目行 →「重命名项目」，行内输入框回车提交、Esc 取消。只改左栏显示名， 磁盘目录与会话归属都不动；改成空或改回文件夹原名 = 恢复默认。",
+          "从侧栏移除（同上）：「从侧栏移除」把项目从常规区和「其他项目」收纳盒里一起摘掉。 只写一条本地偏好（pi-sidebar-projects-v1 的 hiddenProjects），不删会话、不碰目录； 以后用「新建项目」重新选回同一目录即自动恢复显示。",
+          "自定义名称同处持久化（projectNames），解析时逐项校验、非法值丢弃 （components/session-sidebar/projects.ts）。",
+          "停滞阈值默认 90s，90s 同时是最低档（agent-host/watchdog.ts）：默认值 20s → 90s， 运行期下限 5s → 90s（watchdog.configure 传更小的值会被钳到 90s，上限仍 10min）。 扫描周期仍 5s、连续 2 次超阈值升级，因此默认约 100s 无有效进展才亮红灯。",
+          "下拉框预设改为 90 / 120 / 300 / 600 秒（hooks/useWatchdogStatus.ts）；本地存过的旧值 （15/30/60s）读取时钳进新区间，避免面板显示一个 Host 会改写的数字。",
+          "用量两行与「本轮产出」：< 1000 精确整数，≥ 1000 用一位小数缩写（2.9K / 69.8K）， ≥ 999,950 进位到 1.0M。规则集中到 lib/token-format.ts。",
+          "@earendil-works/pi-* 1.4.0 → 1.5.0（精确锁定，传递依赖新增 pi-schema）。上游破坏性变更 （工具参数改由 pi-schema 校验、pi-ai 不再透出 TypeBox）不影响 PiForge：我们没有用 Type.Refine / BigInt / Undefined / codec 定义工具参数。唯一适配是 agent-host/mcp-service.ts 的 clientRegistration 类型跟随上游放宽到 \"auto\" | \"dcr\" | \"cimd\"（该字段不参与 PiForge 自己的 loopback 登录流程）。",
+          "dev:electron 前端产物护栏（scripts/check-dev-static-freshness.mjs、 scripts/lib/dev-static-freshness.mjs，单测 dev-static-freshness.test.mjs）： out/ 比 app/ components/ lib/ hooks/ public/ 或根配置旧时直接报错退出， 提示 npm run build:static。渲染进程加载的是 piforge://app/ 下的静态导出， dev:electron 只重编主进程与 agent-host，不重建导出 —— 不重建就一直在跑旧 UI （本次项目重命名 / 移除就是这样被误判成\"功能没做\"）。容差 5s，忽略单测、文档、 构建产物与依赖；--warn 或 PIFORGE_SKIP_STATIC_FRESHNESS=1 只警告不拦。"
+        ]
+      }
+    },
+    {
+      "version": "0.11.3",
+      "en": {
+        "title": "usage tells the truth · injection and budgets tightened",
+        "theme": "batching calls is the actual speed-up. Multiple tool calls in one assistant message already run in",
+        "items": [
+          "Cost reports only accumulated real usage (lib/live-usage.ts, components/UsageStrip.tsx): the estimate added during streaming is gone; without usage there is no number.",
+          "Live usage is isolated per session (components/ChatSurface.tsx): another session running no longer adds to the current session's usage strip.",
+          "Streaming events are coalesced per frame (hooks/useAgentSession.ts, components/Transcript.tsx): increments within one frame are committed once; the tool-card stopwatch tick is localized instead of re-rendering the whole tree.",
+          "Re-render pruning (components/Workbench.tsx, SessionSidebar.tsx, components/session-sidebar/SessionTree.tsx): jank from typing / switching sessions / switching panels is addressed.",
+          "Thinking level defaults to medium (agent-host/settings-defaults.ts, lib/thinking-level.ts): new sessions default from low to \"balanced\".",
+          "The compaction summary is always Chinese and more concise (agent-host/compaction-plan.ts): by default it only takes over the summary body.",
+          "Context file injection switches (lib/project-settings.ts, agent-host/rpc-manager.ts): AGENTS.md / CLAUDE.md can be turned off, global + project-level three-state (follow global / on / off), on by default.",
+          "HANDOFF.md continuation injection (lib/handoff.ts): a HANDOFF.md at the project root or under docs/ can be injected into the system prompt, off by default.",
+          "The dev-environment switch became a status pill (components/DevEnvironmentConfig.tsx): the slider geometry is gone, eliminating overflow at small sizes completely."
+        ]
+      },
+      "zh": {
+        "title": "用量说真话 · 注入与预算收口",
+        "theme": "合并调用才是加速手段。pi 同一条助手消息里的多个 tool call 本就并行执行，",
+        "items": [
+          "费用只报真实 usage 累计（lib/live-usage.ts、components/UsageStrip.tsx）： 去掉流式阶段的估算叠加，没收到 usage 就不显示数字。",
+          "实时用量按会话隔离（components/ChatSurface.tsx）：别的会话在跑，不再累加到 当前会话的用量条。",
+          "流式事件按帧合并（hooks/useAgentSession.ts、components/Transcript.tsx）： 同一帧内的增量只提交一次；工具卡秒表 tick 局部化，不再整树重渲染。",
+          "重渲染剪枝（components/Workbench.tsx、SessionSidebar.tsx、 components/session-sidebar/SessionTree.tsx）：打字 / 切会话 / 切面板卡顿收口。",
+          "思考等级默认 medium（agent-host/settings-defaults.ts、lib/thinking-level.ts）： 新会话默认从 low 改为「均衡」。",
+          "压缩摘要固定中文且更简洁（agent-host/compaction-plan.ts）：默认只接管摘要正文。",
+          "上下文文件注入开关（lib/project-settings.ts、agent-host/rpc-manager.ts）： AGENTS.md / CLAUDE.md 可关，全局 + 项目级三态（跟随全局 / 开 / 关），默认开。",
+          "HANDOFF.md 接续注入（lib/handoff.ts）：项目根或 docs/ 下的 HANDOFF.md 可注入 系统提示词，默认关。",
+          "开发环境开关改为状态胶囊（components/DevEnvironmentConfig.tsx）：去掉滑块几何， 彻底消除小尺寸下的溢出。"
+        ]
+      }
+    },
+    {
+      "version": "0.11.2",
+      "en": {
+        "title": "sessions bucketed by time (counts and content from one source)",
+        "theme": "what you open is what you see, and numbers tell the truth first. The sidebar no longer reveals sessions piecemeal through \"show all / load more\" but files them into time buckets, and the collapsed header shows the real count you get when you open it.",
+        "items": [
+          "First screen fetches everything at once (lib/sessions-cache.ts): SESSION_PAGE_SIZE 20 → 200 (the server-side single-request cap). Pagination remains only as a fallback for the extreme case of \"more sessions than one page\" and no longer drives scroll loading.",
+          "Time buckets (components/session-sidebar/date-groups.ts rewritten): today / yesterday / the past 7 days by day, within 12 months by calendar month (October 2026), older by calendar year (2025); unparseable timestamps go to \"unknown time\" at the very end. The older bin is gone — month and year dimensions are no longer erased in the data layer.",
+          "Counts count root sessions only: SessionDateGroup.count comes from the same source as nodes, so branch sub-sessions are not counted twice.",
+          "Only today / yesterday expand by default; the rest are collapsed. Expanding is pure setState — no request, and never an empty one.",
+          "Three fighting mechanisms removed: autoLoadPaused (which silently stopped scroll loading whenever any project sat in preview state, so scrolling to the bottom did nothing), the scroll sentinel, and the \"show all N\" button."
+        ]
+      },
+      "zh": {
+        "title": "会话按时间分桶（计数与内容同源）",
+        "theme": "点开就能看见，数字先说真话。侧栏会话不再靠「显示全部 / 加载更多」逐段揭示，",
+        "items": [
+          "首屏一次取满（lib/sessions-cache.ts）：SESSION_PAGE_SIZE 20 → 200（服务端单次上限）。 分页退回只兜「会话总数超过一页」的极端情况，不再驱动滚动加载。",
+          "时间分桶（components/session-sidebar/date-groups.ts 重写）：今天 / 昨天 / 过去 7 天按天， 12 个月内按自然月（2026年10月），更早按自然年（2025年）；无法解析时间的归「时间未知」 并排在最后。older 垃圾桶取消 —— 月 / 年维度不再在数据层就被抹掉。",
+          "计数只数根会话：SessionDateGroup.count 与 nodes 同源，分支子会话不重复计数。",
+          "默认只展开今天 / 昨天，其余桶收起；点开是纯 setState，不发请求、不会空。",
+          "删掉三处互相打架的旧机制：autoLoadPaused（只要还有项目停在预览态就静默停掉滚动加载， 于是滚到底什么都不会发生）、滚动哨兵、「显示全部 N 条」按钮。"
+        ]
+      }
+    },
+    {
+      "version": "0.11.1",
+      "en": {
+        "title": "paste lag / stopwatch / stream health / project isolation (off by default)",
+        "theme": "fixing the three \"looks stuck\" spots 0.11.0 missed, plus a project-level file isolation that is off by default. Call budget and tool defaults are untouched; the content of v0.11.0 is preserved by merging the v0.11.0 tag.",
+        "items": [
+          "Pasting images no longer blocks the main thread (lib/image-attachment.ts): scaling goes through createImageBitmap's resize options (decode + resample on a worker thread) and the main thread only moves small images; transparency is probed with a 24×24 sample, only genuinely transparent images stay PNG (the rest are JPEG at 0.92), GIF/SVG are sent as-is; a 160px thumbnail previewUrl and a downsampled full image fullUrl are generated, and the ImageBitmap is explicitly close()d.",
+          "Paste interaction (components/Composer.tsx): a \"processing\" placeholder is inserted synchronously, multiple images are handled serially with one frame yielded per image, sending is blocked while processing, and both object URLs are revoked on remove / send / unmount.",
+          "Tool-card stopwatch (lib/tool-clock.ts / components/Transcript.tsx): duration is finalized from tool_execution_end and frozen on completion instead of counting along with the latest call.",
+          "Stream health (hooks/agent-session/stream-health.ts + components/StreamHealthBanner.tsx): distinguishes reconnecting / failed / stalled (30 s with no real increment) and says plainly when the event stream breaks instead of sitting at \"PiForge is thinking…\".",
+          "Project isolation (new switch, off by default): projectIsolation in desktop-settings.json; the host's authorizePath(target, op, scope?) requires the path to be inside the current project when enabled, and fails closed without a current project; new RPC files.setScope + Next route /api/files/scope (Workbench reports the active cwd), with file-index / git / statusline / processes each treating cwd as their scope."
+        ]
+      },
+      "zh": {
+        "title": "贴图卡顿 / 秒表 / 流健康 / 项目隔离（默认关）",
+        "theme": "修 0.11.0 漏掉的三处「看着像卡死」，并补一个默认关闭的项目级文件隔离。",
+        "items": [
+          "贴图不再卡主线程（lib/image-attachment.ts）：缩放改走 createImageBitmap 的 resize 选项（解码 + 重采样在工作线程），主线程只搬小图；24×24 抽样探测透明，只有真透明才 PNG （其余 JPEG 0.92），GIF/SVG 原样发送；额外生成 160px 缩略图 previewUrl 与降采样整图 fullUrl，ImageBitmap 显式 close()。",
+          "贴图交互（components/Composer.tsx）：粘贴后先同步插入「处理中」占位，多图串行 + 每张让 一帧；处理中禁止发送；移除/发送/卸载时两个 object URL 一并 revoke。",
+          "工具卡秒表（lib/tool-clock.ts / components/Transcript.tsx）：耗时以 tool_execution_end 为准完成即冻结，不再跟着最新调用一直数。",
+          "流健康（hooks/agent-session/stream-health.ts + components/StreamHealthBanner.tsx）：区分 reconnecting / failed / stalled（30 s 无真实增量），事件流断了明确告知，不再停在 「PiForge 正在思考…」。",
+          "项目隔离（新开关，默认关）：desktop-settings.json 的 projectIsolation；Host 的 authorizePath(target, op, scope?) 在开启时要求路径落在当前项目内，无当前项目即 fail-closed； 新增 RPC files.setScope + Next 路由 /api/files/scope（Workbench 上报活动 cwd）， file-index / git / statusline / processes 各自把 cwd 当 scope。"
+        ]
+      }
+    },
+    {
+      "version": "0.11.0",
+      "en": {
+        "title": "call budget and jank tightened up (tool overhead / codemode / UI timing / smoke scripts)",
+        "theme": "turning \"stuck\" into visible numbers. The per-user-turn tool call budget is hard-coded (<8 calls, self-check at the 4th), fixed tool overhead is compressed overall, codemode returns to declaring tools one by one and reports in-script progress, the UI fixes \"clicked and nothing happened\", \"scrolling up yanks me back\" and \"the tool card keeps ticking\", and measurement / smoke scripts no longer hang silently.",
+        "items": [
+          "Call budget: BATCHING_RULES split into \"call budget (hard-coded)\" and \"mid-run self-check\" (simple ≤4 / ordinary ≤8 / research ≤10, self-check at call 4, no du -sh and no full grep -r, timeout 30); tool-guard gained TURN_BUDGET + createTurnBudgetTracker(), appending a reminder at calls 4 and 8, reset on before_agent_start, with nested codemode calls not double-counted.",
+          "Tool overhead: the output budget default goes 4000 → 24000 characters (9000 from each end, 400 lines, the read tier not scaled, second trimming idempotent); timeouts go 120/900 → 45/300 s; scheduler heavy slots 4/2 → 6/4.",
+          "codemode: pool size configurable (settings page > PI_CODEMODE_MAX_WORKERS > 2); default mode only → on; in-script call progress is folded into one line and returned through liveOutput; on timeout / cancellation the observation extension logs an inferred slot held (pool=N); hotfix scripts for packaged builds ship as scripts/hotfix/hotfix-codemode.{ps1,sh}.",
+          "Interface: a tool card's duration freezes on completion (lib/tool-clock.ts, a module-level Map keyed by toolCallId, preferring pi's durationMs); tab switching / sidebar session clicks commit synchronously (the startTransition that streaming updates kept interrupting is gone); the scroll listener's deps gain showTranscript and smooth scrolling becomes behavior:'instant'; intervention text gets a [system prompt] prefix and renders as a gray system card that stays out of turn navigation.",
+          "Session sidebar: the first screen adds each project's newest session and returns a nextOffset cursor, so historical project groups no longer vanish wholesale.",
+          "Scripts no longer hang silently: a 60 s hard deadline waiting for frames, immediate rejection on host exit / disconnect with the exit code folded into the error (HOST_EXIT_GRACE_MS=700); new scripts/lib/host-spawn.mjs (spawnNodeHost / hostChildEnv) with 12 scripts moved onto the factory and the stdin guard written in one place; smoke:prefix-budget prints progress per step and has a hard timeout (PIFORGE_SMOKE_STEP_TIMEOUT_MS, using taskkill /F /T on Windows)."
+        ]
+      },
+      "zh": {
+        "title": "调用预算与卡顿收口（工具开销 / codemode / 界面计时 / 冒烟脚本）",
+        "theme": "把「卡住」变成看得见的数字。每用户轮工具调用预算写死（<8 次，第 4 次自检），",
+        "items": [
+          "调用预算：BATCHING_RULES 拆出「调用预算（写死）」与「中途自检」（简单 ≤4 / 普通 ≤8 / 调研 ≤10、第 4 次自检、禁 du -sh 与全量 grep -r、timeout 30）；tool-guard 新增 TURN_BUDGET + createTurnBudgetTracker()，第 4/8 次在结果尾部追加提醒，before_agent_start 复位，codemode 嵌套调用不重复计数。",
+          "工具开销：输出预算默认 4000→24000 字符（头尾各 9000、400 行，read 档位不缩放， 二次裁剪幂等）；超时默认 120/900→45/300 s；调度器重型 4/2→6/4。",
+          "codemode：池上限可配（设置页 > PI_CODEMODE_MAX_WORKERS > 2）；默认模式 only→on； 脚本内调用进度折成一行经 liveOutput 回传；超时/取消时观察扩展推断 slot held (pool=N) 日志； 附 scripts/hotfix/hotfix-codemode.{ps1,sh} 打包版热修复脚本。",
+          "界面：工具卡耗时完成即冻结（lib/tool-clock.ts，toolCallId 模块级 Map，优先 pi 的 durationMs）；标签切换/侧栏会话点击改为同步提交（去掉被流式更新打断的 startTransition）； 滚动监听 deps 补 showTranscript、取消平滑滚动改 behavior:'instant'；介入文本加 [系统提示] 前缀，渲染为灰色系统卡、不进回合导航。",
+          "会话侧栏：首屏给每个项目补一条最新会话并返回 nextOffset 游标，历史项目分组不再整块消失。",
+          "脚本不再静默挂死：等帧 60 s 硬期限、host 退出/断连立即 reject 并把退出码并入错误 （HOST_EXIT_GRACE_MS=700）；新增 scripts/lib/host-spawn.mjs（spawnNodeHost / hostChildEnv）， 12 个脚本改走工厂，stdin 护栏只写一处；smoke:prefix-budget 每步输出进度 + 硬超时 （PIFORGE_SMOKE_STEP_TIMEOUT_MS，Windows 用 taskkill /F /T）。"
+        ]
+      }
+    },
+    {
+      "version": "0.10.0",
+      "en": {
+        "title": "boundaries tightened (branches / queue / watchdog / tool scheduling and timeouts)",
+        "theme": "clicking should react. The frontend removes \"clicked and nothing happened\" and \"clicked and had to wait\" one by one; the host side gains a tool execution scheduler and a hard shell timeout guard. Three default-behavior changes are listed under \"did default behavior change\".",
+        "items": [
+          "Branches: the dropdown uses getBranches's full graph (the old implementation relied on tree, which only holds the current path, so hasBranch() was always false); multiple root .jsonl files are merged into a virtual root before deciding branching; switching branches can tick \"distill the branch being left\" (navigateTree(target, { summarize: true }), with the conclusion reattached to the target node as branch_summary without breaking the prefix cache); branching / forking is disabled during streaming with a stated reason, and failures no longer go only to the console.",
+          "Queued messages: deletable (red on hover); the host dequeues by revision, the frontend updates optimistically and refetches on conflict.",
+          "Watchdog: agent.intervene accepts synchronously and returns a receipt immediately while delivery runs in the background; on a forced skip, a tool already running >10 s gets abortBash() first, then delivery; the stall marker points only at the line that is really stuck (stuckToolCallIds); the verdict bar is not rendered when verdict is missing (compatible with older hosts).",
+          "File authorization uses its own RPC connection (lib/host-files.ts + __piforgeFilesHostClient): no longer shares the main connection with agent events, so files can be clicked while tools run.",
+          "Tool execution scheduler (agent-host/desktop-tool-scheduler-extension.ts, on by default): global heavy 4 / light 12, per-session heavy 2 / light 6; over-quota calls queue inside that call's tool_call hook; after waiting 60 s without a slot the call gives up on queuing and runs normally, forced reclamation at 15 min, cleared on session_shutdown; codemode / tool_search / nested calls are exempt.",
+          "Hard shell timeout guard (agent-host/desktop-tool-guard-extension.ts, on by default): the tool_call stage fills in input.timeout (120 s ordinary, 900 s heavy, caps 600 / 900); invalid values are corrected rather than thrown; when a batch runs more than 8 in parallel, only the first over-limit call in that batch gets a reminder at the end of its result.",
+          "Prompt: BATCHING_RULES gains \"at most 8 parallel in one batch\" and \"pass timeout explicitly for heavy commands\"; exploration becomes \"rg -l first for file names, then targeted read\". Still a static constant, +26 characters on the prefix.",
+          "Measurement: npm run measure:prefix -- --summary prints at most 10 decision numbers.",
+          "Packaged host loaded no extensions (severe): the single-file bundle missed the Pi SDK's PI_BUNDLED_NODE define, so the SDK thought it was running in an unbundled dist tree and resolved aliases by bundle path, loading ~/.pi/agent/extensions/* and swallowing the failures — the host was ready and every RPC worked, but not one user extension took effect (since v0.9.2). Fixed, with a smoke:extension-ui-bundled guard added; dist / pack also gained smoke-packaged-standalone (previously only macOS ran it)."
+        ]
+      },
+      "zh": {
+        "title": "边界收口（分支 / 排队 / 看门狗 / 工具调度与超时）",
+        "theme": "点了要有反应。前端把「点了没反应」「点了要等」逐个拆掉；Host 侧新增工具执行",
+        "items": [
+          "分支：下拉改用 getBranches 的完整分支图（旧实现依赖只含当前路径的 tree， hasBranch() 恒 false）；多根 .jsonl 先合成虚拟根再判分支；切分支可勾「蒸馏要离开的分支」 （navigateTree(target, { summarize: true })，结论以 branch_summary 接回目标节点，不破坏前缀缓存）； 流式期间禁用分支/派生并给出原因，失败不再只打 console。",
+          "排队消息：可删除（hover 变红），Host 按 revision 出队，前端乐观更新 + 冲突重拉。",
+          "看门狗：agent.intervene 同步受理立即回执、投递走后台；强制跳过时工具已跑 >10 s 先 abortBash() 再投递；卡顿只标到真正卡住的那一行（stuckToolCallIds）；verdict 缺失时 不渲染结论条（兼容旧 Host）。",
+          "文件授权走独立 RPC 连接（lib/host-files.ts + __piforgeFilesHostClient）：不再和 agent 事件流共用主连接，工具跑着也能点文件。",
+          "工具执行调度器（agent-host/desktop-tool-scheduler-extension.ts，默认开）：全局 heavy 4 / light 12、单会话 heavy 2 / light 6，超额在本调用的 tool_call 钩子里排队；60 s 等不到槽位就 放弃排队照常执行，15 min 强制回收，session_shutdown 清空；codemode / tool_search / 嵌套调用豁免。",
+          "shell 超时硬护栏（agent-host/desktop-tool-guard-extension.ts，默认开）：tool_call 阶段 补 input.timeout（普通 120 s、重型 900 s，上限 600 / 900），非法值修正而非抛错；单批并行 >8 时只在该批首个超限调用结果尾部提醒一次。",
+          "提示词：BATCHING_RULES 增补「同一批并行 ≤ 8」「重型命令显式传 timeout」，探索改成 「先 rg -l 拿文件名再定向 read」。仍是静态常量，前缀 +26 字符。",
+          "度量：npm run measure:prefix -- --summary 只打 ≤10 行决策数字。",
+          "打包版 Host 不加载扩展（严重）：单文件 bundle 漏了 Pi SDK 的 PI_BUNDLED_NODE define， SDK 以为自己在跑未打包的 dist 树，按 bundle 路径算 alias 加载 ~/.pi/agent/extensions/*， 失败被吞掉——Host 就绪、RPC 全通，但用户扩展一条不生效（v0.9.2 起）。已修并加 smoke:extension-ui-bundled 护栏；dist / pack 也补上 smoke-packaged-standalone （之前只有 macOS 跑）。"
+        ]
+      }
+    },
+    {
+      "version": "0.9.4",
+      "en": {
+        "title": "night mode",
+        "theme": "",
+        "items": [
+          "The regular settings gain \"night mode\": follow system / light / dark, written to localStorage[\"pi-theme\"]; <html data-theme> + color-scheme are applied first by an inline boot script (no flash), and components/ThemeBoot.tsx corrects them on mount and watches prefers-color-scheme when set to \"follow system\".",
+          "app/globals.css: a new :root[data-theme=\"dark\"] token group (--color-* plus the older --bg/--text series); hardcoded light literals in the rules are replaced with tokens; literals such as bg-white / bg-[#hex] in older components are caught by a mapping table at the end of the file (generated by scripts/gen-dark-remap.mjs).",
+          "Two hardcoded light spots fixed along the way: explorerTokens in components/FilePanel.tsx (it overrode global tokens inline, leaving the file tree with dark text in night mode) and the empty-session canvas in ChatSurface, which now uses --empty-canvas."
+        ]
+      },
+      "zh": {
+        "title": "夜晚模式",
+        "theme": "",
+        "items": [
+          "常规设置新增「夜晚模式」：跟随系统 / 浅色 / 深色，写入 localStorage[\"pi-theme\"]， <html data-theme> + color-scheme 由内联启动脚本先落一次（无闪烁）， components/ThemeBoot.tsx 挂载后校正并在「跟随系统」时监听 prefers-color-scheme。",
+          "app/globals.css：新增 :root[data-theme=\"dark\"] 令牌组（--color-* 与旧 --bg/--text 系列）； 规则区里写死的浅色字面量统一换成令牌；历史组件里的 bg-white / bg-[#hex] 等字面量由 文件末尾的映射表兜底（scripts/gen-dark-remap.mjs 生成）。",
+          "顺手修掉两处硬编码浅色：components/FilePanel.tsx 的 explorerTokens（行内覆盖了全局令牌， 导致文件树在夜晚模式下仍用深色字）；ChatSurface 空会话画布改用 --empty-canvas。"
+        ]
+      }
+    },
+    {
+      "version": "0.9.2",
+      "en": {
+        "title": "agent-host cold-start bundle · context hard cap scales with the window",
+        "theme": "cold start back from 32s to the sub-second range. The host is bundled into a single file, and the context budget now follows the model window.",
+        "items": [
+          "agent-host is bundled into a single esbuild file (agent-host/bundle/host.mjs): cold start no longer parses 5,917 ESM modules one by one (module graph load 3.1–3.5 s → 0.70–0.74 s). A missing bundle falls back to the per-file tree.",
+          "Zero-dependency phase timings added (agent-host/host-phases.ts, [agent-host] [phase] <name> ms=<n> delta=<n>); bench/startup_stats.py parses main.log into p50/p95 and a phase table per start.",
+          "Compaction defaults back to pi: PiForge's own desktop compaction extension is no longer registered; triggering and summarizing both go through pi's native shouldCompact + DEFAULT_COMPACTION_SETTINGS (reserve 16k / keepRecent 20k). The self-built \"window / budget / hard cap\" triggers only take over when PIFORGE_DESKTOP_COMPACTION=1; the code and unit tests are kept, ready for A/B at any time.",
+          "The budget hint changes from a percentage to used / window tokens, whose denominator is the model window alone and includes no compaction cap.",
+          "The message area's lazy rendering moves to a dual-threshold hysteresis (hydrate 1200px / unmount 2000px — a single threshold oscillates at the boundary), scroll-up locks the sticky-bottom takeover, and it is only released when the real distance from the bottom is < 40px."
+        ]
+      },
+      "zh": {
+        "title": "agent-host 冷启动 bundle · 上下文硬顶随窗口缩放",
+        "theme": "冷启动从 32s 回到秒级。host 打单文件 bundle，上下文预算改成跟模型窗口联动。",
+        "items": [
+          "agent-host 打 esbuild 单文件 bundle（agent-host/bundle/host.mjs）：冷启动不再逐文件解析 5,917 个 ESM 模块（图加载 3.1–3.5 s → 0.70–0.74 s）。缺 bundle 时自动回退逐文件树。",
+          "新增零依赖阶段打点（agent-host/host-phases.ts，[agent-host] [phase] <name> ms=<n> delta=<n>）， bench/startup_stats.py 解析 main.log 出每次启动的 p50/p95 与阶段表。",
+          "压缩策略默认交回 pi：不再注册 PiForge 自研的桌面压缩扩展，触发与摘要都走 pi 原生 shouldCompact + DEFAULT_COMPACTION_SETTINGS（reserve 16k / keepRecent 20k）。 自研的「窗口 / 预算 / 硬顶」触发只在 PIFORGE_DESKTOP_COMPACTION=1 时接管， 代码与单测保留，随时可 A/B。",
+          "预算提示从百分比改为 已用 / 窗口 token，分母只有模型窗口，不掺任何压缩硬顶。",
+          "消息区懒渲染改双阈值滞回（水合 1200px / 卸载 2000px，单阈值会在边界反复抖）， 上滚即锁住贴底接管，解除点是真正距底 < 40px。"
+        ]
+      }
+    },
+    {
+      "version": "0.9.1",
+      "en": {
+        "title": "sub-agent turn valve fixed · output contract · Pi core 1.4.0",
+        "theme": "sub-agents are no longer declared dead after two turns. Only the valve, the settlement order and the failure response change; the parallel architecture and the prompt contract stay.",
+        "items": [
+          "The sub-agent turn limit goes 3 → 6 (PIFORGE_SUBAGENT_MAX_TURNS overrides), the predicate is fixed to used <= maxTurns so only turn maxTurns+1 is blocked, and settlement is reordered to \"idling → context → turns\" so progress-guard gets a chance to act.",
+          "The ok:false response becomes a structured need_help (turns / last_action / reason / next_steps) instead of a bare Cancelled.",
+          "The sub-agent output contract is fixed: patch must be a diff that git apply accepts; JSON only constrains the final reply; PIFORGE_SUBAGENT_PROMPT=legacy|contract (default contract) rolls back.",
+          "Pi core @earendil-works/pi-* 1.1.0 → 1.4.0 (pinned exactly); interface adaptation stays entirely in agent-host/sdk-adapter.ts.",
+          "A weekly auto-upgrade radar is added: .github/workflows/pi-auto-upgrade.yml (opens PRs only, never releases)."
+        ]
+      },
+      "zh": {
+        "title": "子 Agent 轮数阀门修复 · 输出契约 · Pi 核心 1.4.0",
+        "theme": "子 Agent 不再两轮被判死。只改阀门、结算顺序与失败回包，不动并行架构与提示词契约。",
+        "items": [
+          "子 Agent 轮数上限 3 → 6（PIFORGE_SUBAGENT_MAX_TURNS 可覆盖），判据修成 used <= maxTurns， 第 maxTurns+1 轮才拦；结算顺序改为「空转 → 上下文 → 轮数」，让 progress-guard 有机会生效。",
+          "ok:false 回包改为结构化 need_help（turns / last_action / reason / next_steps），不再只剩 Cancelled。",
+          "子 Agent 输出契约固化：patch 必须是可 git apply 的 diff；JSON 只约束最终回复； PIFORGE_SUBAGENT_PROMPT=legacy|contract（默认 contract）可回退。",
+          "Pi 核心 @earendil-works/pi-* 1.1.0 → 1.4.0（精确锁定）；接口适配只落在 agent-host/sdk-adapter.ts。",
+          "新增每周自动升级雷达 .github/workflows/pi-auto-upgrade.yml（只提 PR，不发版）。"
+        ]
+      }
+    }
+  ]
+}
