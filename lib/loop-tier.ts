@@ -100,7 +100,7 @@ export function loopTierLimitText(tier: LoopTier): string {
 export function loopTierDirective(tier: LoopTier): string {
   if (tier !== "complex") return "";
   return [
-    "运行档位：复杂档（用户已切到复杂档）。",
+    "运行档位：复杂（用户已切到该档）。",
     "调 loop_run 时传 tier: \"complex\"（宿主会强制放宽预算：tokenCap 5,000,000、preference quality_first），不设 timeBudgetMs；",
     "本轮单轮工具调用上限已放宽到 120 次，但一次只碰一个方向、仍要 commit + metric 验收。",
   ].join("\n");
