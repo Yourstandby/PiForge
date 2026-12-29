@@ -9,6 +9,13 @@ import {
   SettingsSectionTitle as SectionTitle,
 } from "./SettingsPrimitives";
 import "./about-settings.css";
+import "../release-notes.css";
+import {
+  findReleaseNote,
+  loadReleaseNotes,
+  pickReleaseSection,
+  type ReleaseNoteSection,
+} from "@/lib/release-notes";
 
 type ThirdPartyPackage = {
   name: string;
@@ -25,7 +32,7 @@ const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "";
 /** 设置 › 关于：版本 + 隐私政策 + 开源许可。 */
 export function AboutSettingsSection() {
   const { t } = useI18n();
-  const [dialog, setDialog] = useState<"privacy" | "licenses" | null>(null);
+  const [dialog, setDialog] = useState<"privacy" | "licenses" | "releaseNotes" | null>(null);
 
   return (
     <>
@@ -33,6 +40,14 @@ export function AboutSettingsSection() {
       <div className="settings-group">
         <SettingsRow label={t("settings.about.version")}>
           <span className="about-version">{APP_VERSION || "—"}</span>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.about.releaseNotes")}
+          hint={t("settings.about.releaseNotesHint")}
+        >
+          <SettingsButton onClick={() => setDialog("releaseNotes")}>
+            {t("settings.about.read")}
+          </SettingsButton>
         </SettingsRow>
       </div>
 
@@ -56,6 +71,7 @@ export function AboutSettingsSection() {
         </AboutDialog>
       )}
       {dialog === "licenses" && <LicensesDialog onClose={() => setDialog(null)} />}
+      {dialog === "releaseNotes" && <ReleaseNotesDialog onClose={() => setDialog(null)} />}
     </>
   );
 }
@@ -217,6 +233,59 @@ function LicensesDialog({ onClose }: { onClose: () => void }) {
           ))}
         </ul>
       )}
+    </AboutDialog>
+  );
+}
+
+function ReleaseNotesDialog({ onClose }: { onClose: () => void }) {
+  const { t, locale } = useI18n();
+  const [state, setState] = useState<
+    | { status: "loading" }
+    | { status: "failed" }
+    | { status: "empty" }
+    | { status: "ready"; section: ReleaseNoteSection }
+  >({ status: "loading" });
+
+  useEffect(() => {
+    let alive = true;
+    void loadReleaseNotes().then((payload) => {
+      if (!alive) return;
+      if (!payload) {
+        setState({ status: "failed" });
+        return;
+      }
+      const note = findReleaseNote(payload, APP_VERSION);
+      const section = note ? pickReleaseSection(note, locale) : null;
+      setState(section ? { status: "ready", section } : { status: "empty" });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
+
+  return (
+    <AboutDialog title={t("settings.about.releaseNotes")} onClose={onClose}>
+      <div className="release-notes-dialog-body">
+        {state.status === "loading" && (
+          <p className="about-paragraph">{t("releaseNotes.loading")}</p>
+        )}
+        {state.status === "failed" && (
+          <p className="about-paragraph">{t("releaseNotes.loadFailed")}</p>
+        )}
+        {state.status === "empty" && <p className="about-paragraph">{t("releaseNotes.empty")}</p>}
+        {state.status === "ready" && (
+          <>
+            <span className="release-notes-badge">v{APP_VERSION}</span>
+            <h4 className="release-notes-title">{state.section.title}</h4>
+            {state.section.theme && <p className="release-notes-theme">{state.section.theme}</p>}
+            <ul className="release-notes-items">
+              {state.section.items.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </AboutDialog>
   );
 }

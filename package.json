@@ -60,6 +60,7 @@
     "grants": "node scripts/grants-report.mjs",
     "check:node-env": "node scripts/check-node-env.mjs",
     "gen:licenses": "node scripts/gen-third-party-licenses.mjs",
+    "gen:release-notes": "node scripts/gen-release-notes.mjs",
     "gen:agent-events": "node scripts/generate-agent-events.mjs",
     "check:agent-events": "node scripts/generate-agent-events.mjs --check",
     "agui:tail": "node scripts/agui-tail.mjs",

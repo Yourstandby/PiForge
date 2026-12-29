@@ -1,0 +1,124 @@
+/* 更新简述：升级后的卡片通知 + 设置 › 关于里的对话框。颜色全部走主题令牌。 */
+.release-notes-card {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(420px, calc(100vh - 32px));
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-overlay);
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+}
+.release-notes-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.release-notes-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.release-notes-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.release-notes-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.release-notes-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-strong);
+}
+.release-notes-theme {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.release-notes-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.release-notes-items li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.release-notes-items li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.release-notes-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.release-notes-btn {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.release-notes-btn-primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.release-notes-btn-primary:hover {
+  filter: brightness(0.94);
+}
+.release-notes-btn-ghost {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+.release-notes-btn-ghost:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.release-notes-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}

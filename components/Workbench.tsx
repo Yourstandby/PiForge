@@ -22,6 +22,7 @@ import { ChatSurface } from "./ChatSurface";
 import { CollabSurface } from "./collab/CollabSurface";
 import { FilePanel } from "./FilePanel";
 import { SessionExportModal } from "./SessionExportModal";
+import { ReleaseNotesCard } from "./ReleaseNotesCard";
 import { SessionSidebar } from "./SessionSidebar";
 import { SessionTabBar, type SessionTabStatus } from "./SessionTabBar";
 import { buildLoopPrompt } from "@/lib/loop-prompt";
@@ -1867,6 +1868,7 @@ ${fenced}`
         onClose={() => setExportSessionId(null)}
         sessionId={exportSessionId}
       />
+      <ReleaseNotesCard />
     </div>
   );
 }
