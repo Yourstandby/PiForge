@@ -1,0 +1,4 @@
+# piforge-core-mcp.exe 要随免安装包跑在别人机器上：静态链接 CRT，
+# 否则依赖 VCRUNTIME140.dll（VC++ 运行库），缺库时进程起不来 → MCP connection closed。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
