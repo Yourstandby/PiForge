@@ -3,12 +3,19 @@ export type LoopTier = "default" | "complex";
 
 const STORAGE_KEY = "piforge.loop.tier";
 
+type TierStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** 不直接引用 window：agent-host / electron 的 tsconfig 没有 DOM lib。 */
+function defaultStorage(): TierStorage | null {
+  return (globalThis as { localStorage?: TierStorage }).localStorage ?? null;
+}
+
 export function parseLoopTier(raw: unknown): LoopTier {
   return raw === "complex" ? "complex" : "default";
 }
 
 export function getLoopTier(storage?: Pick<Storage, "getItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   if (!store) return "default";
   try {
     return parseLoopTier(store.getItem(STORAGE_KEY));
@@ -18,7 +25,7 @@ export function getLoopTier(storage?: Pick<Storage, "getItem"> | null): LoopTier
 }
 
 export function setLoopTier(tier: LoopTier, storage?: Pick<Storage, "setItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   const next = parseLoopTier(tier);
   try {
     store?.setItem(STORAGE_KEY, next);
@@ -34,7 +41,7 @@ function scopedKey(sessionId?: string | null): string {
 
 /** 按会话读档位：会话键优先，退回全局键（旧数据兼容）。 */
 export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage, "getItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   if (!store) return "default";
   try {
     const scoped = store.getItem(scopedKey(sessionId));
@@ -46,7 +53,7 @@ export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage
 }
 
 export function setLoopTierFor(tier: LoopTier, sessionId?: string | null, storage?: Pick<Storage, "setItem"> | null): LoopTier {
-  const store = storage ?? (typeof window === "undefined" ? null : window.localStorage);
+  const store = storage ?? defaultStorage();
   const next = parseLoopTier(tier);
   try {
     store?.setItem(scopedKey(sessionId), next);
@@ -93,8 +100,24 @@ export function loopTierLimitText(tier: LoopTier): string {
 export function loopTierDirective(tier: LoopTier): string {
   if (tier !== "complex") return "";
   return [
-    "运行档位：复杂档（用户已切到复杂档）。",
+    "运行档位：复杂（用户已切到该档）。",
     "调 loop_run 时传 tier: \"complex\"（宿主会强制放宽预算：tokenCap 5,000,000、preference quality_first），不设 timeBudgetMs；",
-    "每轮工具调用上限不适用（可放宽到 120 次），但一次只碰一个方向、仍要 commit + metric 验收。",
+    "本轮单轮工具调用上限已放宽到 120 次，但一次只碰一个方向、仍要 commit + metric 验收。",
   ].join("\n");
+}
+
+/**
+ * 宿主进程内会话档位：普通对话的 prompt 命令带 tier 时由 rpc-manager 写入，
+ * tool-guard 在 before_agent_start 读取，决定本轮预算并注入复杂档指令。
+ */
+const activeTiers = new Map<string, LoopTier>();
+
+export function setActiveLoopTier(sessionId: string | null | undefined, tier: LoopTier): void {
+  if (!sessionId) return;
+  if (parseLoopTier(tier) === "complex") activeTiers.set(sessionId, "complex");
+  else activeTiers.delete(sessionId);
+}
+
+export function getActiveLoopTier(sessionId?: string | null): LoopTier {
+  return (sessionId ? activeTiers.get(sessionId) : undefined) ?? "default";
 }

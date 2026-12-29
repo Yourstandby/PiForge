@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextLoopTier, parseLoopTier, getLoopTier, setLoopTier, loopTierDirective } from "./loop-tier.ts";
+import { nextLoopTier, parseLoopTier, getLoopTier, setLoopTier, loopTierDirective, setActiveLoopTier, getActiveLoopTier } from "./loop-tier.ts";
 import { buildLoopPrompt } from "./loop-prompt.ts";
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -33,5 +33,13 @@ test("loop 档位：复杂档指令只在复杂档附加，默认档 prompt 不�
   const complex = buildLoopPrompt("做完这个任务", "complex");
   assert.equal(buildLoopPrompt("做完这个任务", "default"), base);
   assert.ok(complex.length > base.length);
-  assert.match(complex, /复杂档/);
+  assert.match(complex, /复杂/);
+});
+
+test("运行时会话档位：按会话记录，默认档清除", () => {
+  setActiveLoopTier("s1", "complex");
+  assert.equal(getActiveLoopTier("s1"), "complex");
+  assert.equal(getActiveLoopTier("s2"), "default");
+  setActiveLoopTier("s1", "default");
+  assert.equal(getActiveLoopTier("s1"), "default");
 });

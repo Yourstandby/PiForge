@@ -900,10 +900,12 @@ test("updating a queued follow-up edits it in place instead of delete+requeue", 
   await w.destroy();
 });
 
-test("expediting a queued follow-up steers the running loop and dequeues it", async () => {
+test("expediting a queued follow-up aborts the running loop, then dispatches it", async () => {
   let emitInner: ((event: unknown) => void) | null = null;
+  const aborts: number[] = [];
   const steered: string[] = [];
   const prompts: string[] = [];
+  const box: { inner?: { isStreaming: boolean } } = {};
   const inner = makeStubInner({
     isStreaming: true,
     sessionManager: {
@@ -914,6 +916,10 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
       emitInner = cb;
       return () => {};
     },
+    abort: async () => {
+      aborts.push(1);
+      if (box.inner) box.inner.isStreaming = false;
+    },
     steer: async (message: string) => {
       steered.push(message);
     },
@@ -921,6 +927,7 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
       prompts.push(message);
     },
   });
+  box.inner = inner as unknown as { isStreaming: boolean };
   const w = new AgentSessionWrapper(inner);
   const events: Array<{ type?: string; message?: string; clientMessageId?: string }> = [];
   w.onEvent((event) => { events.push(event as (typeof events)[number]); });
@@ -938,8 +945,9 @@ test("expediting a queued follow-up steers the running loop and dequeues it", as
     expectedRevision: first.revision,
   }) as { items: Array<{ message: string }> };
 
-  assert.deepEqual(steered, ["skip ahead"]);
-  assert.deepEqual(prompts, [], "流式中走 steer，不再另开一轮");
+  assert.equal(aborts.length, 1, "立即发送必须先打断当前这一轮");
+  assert.deepEqual(steered, [], "长工具下 steer 会等到工具跑完，不能再走它");
+  assert.deepEqual(prompts, ["skip ahead"], "abort 完立刻把这条作为新一轮发出去");
   assert.deepEqual(snapshot.items, [], "立刻发送的那条必须从队列里出队");
 
   // 立即发送也要通知前端补气泡，否则只能等回显（迟到/被重载覆盖就整条消失）。
@@ -1095,8 +1103,9 @@ test("长回合（超过待回显 TTL）后回显才到也不会被误判没落�
   await w.destroy();
 });
 
-test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把消息放回原位", async () => {
+test("流式没被 abort 停住时：立即发送把消息留在队首等待，不假装投递中", async () => {
   let emitInner: ((event: unknown) => void) | null = null;
+  let steerCalls = 0;
   const inner = makeStubInner({
     isStreaming: true,
     sessionManager: {
@@ -1108,7 +1117,7 @@ test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把�
       return () => {};
     },
     steer: async () => {
-      throw new Error("steer boom");
+      steerCalls += 1;
     },
   });
   const w = new AgentSessionWrapper(inner);
@@ -1122,23 +1131,22 @@ test("流式中 steer 失败且仍在跑：立即发送必须明说失败并把�
     items: Array<{ id: string }>;
   };
 
-  // 以前这里只 emitAgentError 然后继续走 prompt，消息被静默放回队列 ——
-  // 界面上就是「点了立即发送毫无反应」。现在命令必须失败，前端才有 toast。
-  await assert.rejects(
-    () =>
-      w.send({
-        type: "expedite_follow_up",
-        id: first.items[0].id,
-        expectedRevision: first.revision,
-      }),
-    /steer boom/,
-  );
+  const snap = (await w.send({
+    type: "expedite_follow_up",
+    id: first.items[0].id,
+    expectedRevision: first.revision,
+  })) as { items: Array<{ message: string }> };
 
-  const lastQueueEvent = [...events].reverse().find((event) => event.type === "follow_up_queue_update");
   assert.deepEqual(
-    lastQueueEvent?.items?.map((item) => item.message),
+    snap.items.map((item) => item.message),
     ["try now"],
-    "失败的立即发送要把消息放回原位置",
+    "没停住就留在队首等流结束后派发，消息不能丢",
+  );
+  assert.equal(steerCalls, 0, "不再 steer 进长工具队列");
+  assert.equal(
+    events.some((event) => event.type === "follow_up_dispatched"),
+    false,
+    "还没真正派发就不能通知前端转成投递中",
   );
 
   await w.destroy();

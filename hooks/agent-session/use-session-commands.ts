@@ -14,6 +14,7 @@ import { EXECUTE_PLAN_PROMPT } from "@/lib/approval-policy";
 import { ensureTrustThenFetch } from "@/lib/trust-fetch";
 import type { NeedsTrustPayload } from "@/lib/trust-types";
 import type { AttachedImage } from "@/components/chat-input/types";
+import { getLoopTierFor } from "@/lib/loop-tier";
 import { resolveSessionCommandTarget } from "./session-command-target";
 import {
   finishPromptDispatch,
@@ -339,6 +340,11 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       });
       if (!commandTarget) return;
       if (!tryStartPromptDispatch(promptDispatchStateRef.current)) return;
+      // 普通对话也按会话档位发：宿主据此放宽本轮预算并注入复杂档指令。
+      const promptTier = getLoopTierFor(
+        commandTarget.kind === "existing" ? commandTarget.sessionId : null,
+      );
+      const tierField = promptTier === "complex" ? { tier: "complex" as const } : {};
       sendEpochRef.current += 1;
 
       // Auto routing: classify this prompt and pick fast/strong before dispatch.
@@ -408,6 +414,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
                 toolNames,
                 agentMode,
                 toolPreset,
+                ...tierField,
                 ...(piImages?.length ? { images: piImages } : {}),
                 ...(selectedModel
                   ? { provider: selectedModel.provider, modelId: selectedModel.modelId }
@@ -469,6 +476,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
               type: "prompt",
               message,
               clientMessageId,
+              ...tierField,
               ...(piImages?.length ? { images: piImages } : {}),
             },
             promptTrust,

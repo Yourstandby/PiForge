@@ -3463,7 +3463,7 @@ export const zhCN: Record<TranslationKey, string> = {
   "loop.startHint": "在本会话启动自动 loop：它会自己迭代，直到目标达成",
   "loop.tierDefault": "默认",
   "loop.tierComplex": "复杂",
-  "loop.tierHint": "切换 loop 档位：复杂档放宽单轮工具调用与 token 上限",
+  "loop.tierHint": "切换运行档位：复杂放宽单轮工具调用与 token 上限",
   "loop.stop": "停止",
   "loop.pendingShort": "待批",
   "loop.stopHint": "中断本会话正在跑的 loop",

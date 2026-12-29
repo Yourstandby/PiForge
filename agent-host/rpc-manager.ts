@@ -28,6 +28,7 @@ import { createDesktopAttributionExtension } from "./desktop-attribution-extensi
 import { desktopLtmInlineExtension } from "./desktop-ltm-extension.ts";
 import { readDesktopSettings, type CodemodeMode } from "../lib/desktop-settings.ts";
 import { selectLaneTools } from "./collab-tool-policy.ts";
+import { setActiveLoopTier } from "../lib/loop-tier.ts";
 import { hydrateLane, recordLane } from "./collab-lane-store.ts";
 import { laneFor, switchLane } from "./collab-lane.ts";
 import { closeSeatQueue } from "./board-dispatch.ts";
@@ -1448,6 +1449,8 @@ export class AgentSessionWrapper {
 
     switch (type) {
       case "prompt": {
+        // 档位随每条 prompt 刷新：复杂档由 tool-guard 在 before_agent_start 读取。
+        setActiveLoopTier(this.sessionId, command.tier === "complex" ? "complex" : "default");
         // Server-side backstop: the UI disables the send button while
         // streaming, but a racing / double-fired prompt (double-click, retry
         // after a dropped agent_end) must not start a second agent loop in
@@ -1780,35 +1783,26 @@ export class AgentSessionWrapper {
           streaming = false;
         }
         if (streaming) {
+          // 立即发送 = 打断当前这一轮。steer 只会在当前工具调用跑完后才注入
+          // （pi 文档：delivered after the current assistant turn finishes its tool calls），
+          // 长工具下界面会一直停在「投递中…」；所以先 abort，再把消息提到队首派发。
+          this.emitFollowUpQueue(this.followUpQueue.restoreFront(item));
+          this.abortInFlight = true;
+          this.suppressQueuedDispatchOnSettled = true;
           try {
-            if (item.clientMessageId) {
-              this.expectUserEcho({ clientMessageId: item.clientMessageId, message: item.message });
+            const abortStartedAt = Date.now();
+            await this.abortInnerBounded(AgentSessionWrapper.stuckAbortWaitMs);
+            this.declareUndeliveredEchoes("这一轮已停止，这条消息没进会话。", abortStartedAt);
+            if (this.runStartedAt <= abortStartedAt) {
+              endWatchSession(this.sessionId);
+              this.openLateEventWindow();
             }
-            await this.inner.steer(item.message, item.images?.length ? item.images : undefined);
-            this.queuedDispatchRetries = 0;
-            // 用户已明确「立即发送」：abort 留下的抑制标记要清，剩余排队消息照常派发。
-            this.suppressQueuedDispatchOnSettled = false;
-            this.emitFollowUpDispatched(item);
-            return this.withSession(this.followUpQueue.snapshot());
-          } catch (error) {
-            // steer 失败多半是循环刚好收尾；只有**确实空闲**才落到下面开新一轮，
-            // 还在跑就把失败明说出来，不能塞回队列装作没发生。
-            let stillStreaming = false;
-            try {
-              stillStreaming = this.inner.isStreaming;
-            } catch {
-              stillStreaming = false;
-            }
-            if (item.clientMessageId) {
-              this.pendingUserEchoes = this.pendingUserEchoes.filter(
-                (echo) => echo.id !== item.clientMessageId,
-              );
-            }
-            if (stillStreaming) {
-              this.emitFollowUpQueue(this.followUpQueue.restoreAt(index, item));
-              throw error;
-            }
+          } finally {
+            this.abortInFlight = false;
           }
+          this.suppressQueuedDispatchOnSettled = false;
+          this.kickQueuedDispatch();
+          return this.withSession(this.followUpQueue.snapshot());
         }
         // 这一轮的 agent_end 还在路上：settled 之后会自动派发队首。
         // 把它提到队首 = 收尾后立刻发，既不跟收尾抢 runStartedAt，也不会让
