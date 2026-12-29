@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.12.0-111)](https://github.com/earendil-works/pi)
 
-v0.15.0 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
+v0.15.1 · Windows / macOS / Linux · 内置 Pi Coding Agent，无需单独安装
 
 </div>
 
@@ -46,7 +46,7 @@ PiForge 把这一整套搬进一个原生窗口：
 | **双轨分支** | 物理 Fork（独立会话文件）与会话内回退两条路径，配合分支导航器对比不同试错结果 |
 | **会话导出** | 任意会话导出为 HTML 或 Markdown，便于归档与分享 |
 | **检查点与 bundle** | `npm run checkpoint` 把工作区（含未跟踪文件）钉到 `refs/piforge/checkpoints/*`，不碰你的 index；`npm run session:bundle` 产出一个 JSON 文件 —— 转录、补丁、环境、复现命令，出口脱敏且逐项 sha256；`npm run grants` 打印那次会话被允许做什么 |
-| **右侧工作区** | 文件树 / 查看器、内置浏览器（含域名权限）、终端、Git 面板（worktree、branch clone）、舰队、编排、插件、MCP 资源 |
+| **右侧工作区** | 文件树 / 查看器、内置浏览器（多标签，含域名权限）、终端、Git 面板（worktree、branch clone）、舰队、编排、插件、MCP 资源 |
 | **原生外壳** | 系统托盘常驻、关闭窗口先问（最小化到托盘 / 退出，可记住选择）、自动更新检查 |
 | **外观与语言** | 浅色 / 深色 / Glacier 三套主题，中文 / English 界面（可跟随系统）；每一处可见文案都走同一份词典，切语言后不留中文 |
 
@@ -68,6 +68,7 @@ PiForge 把这一整套搬进一个原生窗口：
 - **工具预设**：`none` / `default` / `full` 三档，决定模型能看到哪些工具。
 - **文件授权链路**：访问范围按授权根目录 + 路径策略校验，「文件不存在」与「越权」分开报。
 - **codemode 默认 `only`**：脚本在沙箱 worker 里跑，不默认放开全部能力。
+- **单轮工具调用上限可配**：默认 12/24 次（Loop 轮次 120 次），在工具守卫设置里按需放宽。
 - **扩展 UI 原生桥**：扩展的 confirm / select / input / editor / notify 走原生弹窗，不退回终端。
 
 ### 多智能体
@@ -138,6 +139,8 @@ PiForge 把这一整套搬进一个原生窗口：
 只为 `complete`、`awaiting-approval`、`stalled`、`budget-exhausted`、`integration-verify-failed` 停下。
 `replan --apply` 不动就是预览。
 
+普通对话也有**运行档位**按钮（在 loop 按钮旁）：切到 `复杂` 本轮直接走 Loop 预算（tokenCap 5,000,000、`quality_first`、单轮 120 次工具调用），默认档一字不变。
+
 ### 工作台只给结论
 
 - 中间栏每轮只展开**首段**，其余折叠；仍在流式输出、或含工具失败的轮次，永不折叠。
@@ -149,17 +152,18 @@ PiForge 把这一整套搬进一个原生窗口：
 
 ---
 
-## 最新版本 v0.15.0
+## 最新版本 v0.15.1
 
-主题：**Pi 核心 1.10.0、冷启动更快、撤回更安全。**
+主题：**普通对话的运行档位、宿主侧 Loop 闸门、更快的排队与前缀缓存。**
 
-- **Pi 核心 1.10.0**：三个 `@earendil-works/pi-*` 包一起从 1.8.0 升到 1.10.0；上游唯一的破坏性变更（codemode `reachesTools`）不影响 PiForge。
-- **冷路径更快**：会话列表首屏走磁盘缓存、跨重启命中（1021ms → 7ms）；用量面板先画本地缓存；会话分页窗口起点拉回本轮用户消息。
-- **撤回更安全**：checkpoint 撤回按写盘归属只反打本会话这一轮的 hunk，保留其他未提交改动。
-- **GitHub 与仓库卡**：「在 GitHub 打开」与 PR 行改在内置浏览器右栏；无 token 直连失败自动退到公共镜像；修分支 PR 的 `head` 编码。
-- **界面与技能**：文件引用 chip 与行内代码按 t3 风格；轮次开始/结束重拉技能；`~/.pi/agent/npm` 下的 npm 包技能不再误判为项目级。
+- **运行档位「复杂」**：loop 按钮旁的两字按钮把本会话的单轮预算放宽（tokenCap 5,000,000、`quality_first`、单轮 120 次工具调用）；默认档一字不变。
+- **Loop 闸门搬到宿主**：planner 拆解、metric 硬闸、baseline 进 git、测试质量门、预算/耗时/失败熔断、自适应路由、ThoughtTrail 落盘。
+- **排队与中断**：「立即发送」先 abort 再派发；abort 有上限且先杀 bash；排队气泡留在对话里。
+- **前缀缓存**：codemode / MCP 段首次锁存后整会话冻结，工具族按需发现（空项目 10.7k → 8.2k tokens）。
+- **稳定与核心**：宿主老生代堆 192 MB → 512 MB；Pi 核心 1.12.0；DeepSeek 人民币计价改官方高峰价。
+- **界面**：内置浏览器多标签、`/` 浮层分组、转录跳过无正文中间消息、协作场 token 预算实时更新。
 
-完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.0.md](./docs/releases/v0.15.0.md)
+完整变更：[CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.1.md](./docs/releases/v0.15.1.md)
 ---
 
 ## 安装
