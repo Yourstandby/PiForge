@@ -165,12 +165,12 @@ export function findAttributedRollback(input: {
   cwd: string;
   chain?: readonly string[];
 }): AttributedRollbackEntry[] | null {
-  const ids = new Set<string>();
-  if (input.leafId) ids.add(input.leafId);
-  for (const id of input.chain ?? []) if (id) ids.add(id);
+  // chain[0] 就是被撤回的那条消息本身（= 本轮的 turnId）。祖先链只用于兜底找
+  // 快照；拿整条链匹配归属会把之前每一轮的改动一起反打，第二次回滚就无事可做。
+  const turnKey = input.chain?.[0] || input.leafId;
   const records = readFileWrites(input.sessionId).filter((record) => {
-    if (record.turnId && ids.has(record.turnId)) return true;
-    if (record.parentLeaf && ids.has(record.parentLeaf)) return true;
+    if (record.turnId && record.turnId === turnKey) return true;
+    if (record.parentLeaf && record.parentLeaf === turnKey) return true;
     return false;
   });
   if (records.length === 0) return null;

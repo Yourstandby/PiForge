@@ -90,6 +90,64 @@ test("归属回滚：同一行被别的会话改过 → 冲突跳过，不覆盖
   }
 });
 
+test("归属回滚：撤回只认本轮，祖先链上的旧轮改动不被重复反打", async () => {
+  const root = mkdtempSync(join(tmpdir(), "piforge-file-writes-chain-"));
+  const agent = join(root, "agent");
+  const repo = join(root, "repo");
+  mkdirSync(repo, { recursive: true });
+  const file = join(repo, "app.ts");
+  writeFileSync(file, "one\n");
+  try {
+    await withEnv(agent, async () => {
+      const mod = await import("./file-writes.ts");
+      mod.recordFileWrite({
+        sessionId: "s4",
+        turnId: "u1",
+        parentLeaf: "leaf0",
+        tool: "edit",
+        path: file,
+        before: Buffer.from("one\n"),
+        after: Buffer.from("two\n"),
+      });
+      writeFileSync(file, "two\n");
+      mod.recordFileWrite({
+        sessionId: "s4",
+        turnId: "u2",
+        parentLeaf: "leaf1",
+        tool: "edit",
+        path: file,
+        before: Buffer.from("two\n"),
+        after: Buffer.from("three\n"),
+      });
+      writeFileSync(file, "three\n");
+      // 撤回 u2：叶子移到 leaf1，祖先链里带着 u1 和 leaf0
+      const entries = mod.findAttributedRollback({
+        sessionId: "s4",
+        leafId: "leaf1",
+        chain: ["u2", "leaf1", "u1", "leaf0"],
+        cwd: repo,
+      });
+      assert.ok(entries && entries.length === 1);
+      const result = await mod.applyAttributedRollback(repo, entries);
+      assert.deepEqual(result.restored, ["app.ts"]);
+      assert.equal(readFileSync(file, "utf8"), "two\n", "只回到 u2 之前，不越过 u1");
+      // 再撤回 u1：第二次回滚还能把 u1 的改动反打回原始内容
+      const first = mod.findAttributedRollback({
+        sessionId: "s4",
+        leafId: "leaf0",
+        chain: ["u1", "leaf0"],
+        cwd: repo,
+      });
+      assert.ok(first && first.length === 1);
+      const second = await mod.applyAttributedRollback(repo, first);
+      assert.deepEqual(second.restored, ["app.ts"]);
+      assert.equal(readFileSync(file, "utf8"), "one\n", "多次撤回可以连续回滚");
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("归属回滚：新建/删除文件按是否被人动过决定，且只认本回合的记录", async () => {
   const root = mkdtempSync(join(tmpdir(), "piforge-file-writes-create-"));
   const agent = join(root, "agent");
