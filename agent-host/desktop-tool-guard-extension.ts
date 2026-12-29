@@ -392,7 +392,7 @@ export function createDesktopToolGuardFactory(
 
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
     pi.on("before_agent_start", (_event, ctx) => {
-      // 普通对话的「持续跑」档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
+      // 普通对话的复杂档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
       const tier = getActiveLoopTier(sessionIdOf(ctx));
       loopActive = tier === "complex";
       refreshBudget();

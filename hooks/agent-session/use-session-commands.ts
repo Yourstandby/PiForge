@@ -340,7 +340,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
       });
       if (!commandTarget) return;
       if (!tryStartPromptDispatch(promptDispatchStateRef.current)) return;
-      // 普通对话也按会话档位发：宿主据此放宽本轮预算并注入持续跑指令。
+      // 普通对话也按会话档位发：宿主据此放宽本轮预算并注入复杂档指令。
       const promptTier = getLoopTierFor(
         commandTarget.kind === "existing" ? commandTarget.sessionId : null,
       );

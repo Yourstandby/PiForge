@@ -33,7 +33,7 @@ test("loop 档位：复杂档指令只在复杂档附加，默认档 prompt 不�
   const complex = buildLoopPrompt("做完这个任务", "complex");
   assert.equal(buildLoopPrompt("做完这个任务", "default"), base);
   assert.ok(complex.length > base.length);
-  assert.match(complex, /持续跑/);
+  assert.match(complex, /复杂档/);
 });
 
 test("运行时会话档位：按会话记录，默认档清除", () => {
