@@ -4,6 +4,23 @@
 
 Entries are organized around "what changed / did any default change / how to use the switches". Detailed data lives in `docs/measurements/` (three separate lenses — a recording provider, a real deepseek session, and an A/B of repeated scenarios — do not mix them).
 
+## v0.15.1 — Run tier "Complex", host-side loop gates, faster queue and prefix
+
+Theme: **give ordinary chat the loop budget on demand, move loop acceptance to the host, and keep the stream and prefix cache intact.**
+
+### What changed
+
+- **Run tier**: a two-character pill in the composer switches a session between default and `复杂` (Complex); the host enforces the loop budget for that session (tokenCap 5,000,000, `quality_first`, 120 tool calls per turn).
+- **Loop**: planner decomposition into dependency-ordered tasks, host-side metric hard gate, baseline committed to git, test-quality gate, budget/time/failure circuit breakers, adaptive routing, persisted ThoughtTrail.
+- **Queue / abort**: "send now" aborts the running turn then dispatches; abort is bounded and kills bash first; queued bubbles stay in the transcript.
+- **Prefix**: the codemode / MCP section is latched once per session and tool families are discovered on demand; empty-project prefix 10.7k → 8.2k tokens.
+- **Host**: old-generation heap 192 MB → 512 MB; Pi core upgraded to 1.12.0; DeepSeek CNY pricing moves to the official peak price.
+- **UI**: multi-tab built-in browser, `/` popover grouped by command / insert / skill, transcript skips content-less intermediate messages, live collaboration token budget.
+
+### Did any default change
+
+No. The tier is opt-in; per-turn tool-call limits are configurable in tool-guard settings (loop turns default to 120).
+
 ## v0.15.0 — Pi core 1.10.0, faster cold paths, safer undo
 
 Theme: **upgrade the bundled Pi core, keep cold paths fast, and make undo touch only your own writes.**

@@ -14,7 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Pi Core](https://img.shields.io/badge/pi--coding--agent-1.12.0-111)](https://github.com/earendil-works/pi)
 
-v0.15.0 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
+v0.15.1 · Windows / macOS / Linux · Pi Coding Agent bundled, nothing else to install
 
 </div>
 
@@ -46,7 +46,7 @@ The main agent writes code; sub-agents research read-only and audit, each with i
 | **Two kinds of branching** | Physical fork (a separate session file) and in-session rewind, plus a branch navigator to compare attempts |
 | **Session export** | Any session exports to HTML or Markdown for archiving and sharing |
 | **Checkpoints and bundles** | `npm run checkpoint` pins the workspace (untracked files included) to `refs/piforge/checkpoints/*` without touching your index; `npm run session:bundle` produces one JSON file — transcript, patch, environment, repro commands — redacted at the boundary and hashed item by item; `npm run grants` prints what that session was allowed to do |
-| **Right-hand workspace** | File tree / viewer, built-in browser with per-domain permissions, terminal, Git panel (worktrees, branch clones), fleet, orchestrator, plugins, MCP resources |
+| **Right-hand workspace** | File tree / viewer, built-in browser (multi-tab, per-domain permissions), terminal, Git panel (worktrees, branch clones), fleet, orchestrator, plugins, MCP resources |
 | **Native shell** | Tray residency, asks before closing (minimize to tray or quit, choice can be remembered), update checks |
 | **Look and language** | Light / dark / Glacier themes, 中文 / English UI (follow system); every visible string comes from one dictionary, so switching language leaves no stray Chinese behind |
 
@@ -64,6 +64,7 @@ The main agent writes code; sub-agents research read-only and audit, each with i
 - **Tool presets**: `none` / `default` / `full`, deciding which tools the model can even see.
 - **File authorization chain**: access is checked against authorized roots plus path policy, and "file missing" is reported separately from "not allowed".
 - **codemode defaults to `only`**: scripts run in a sandbox worker, with no capability open by default.
+- **Per-turn tool-call limit is configurable**: 12/24 calls by default (loop turns 120), adjustable under tool guard settings.
 - **Native bridge for extension UI**: extension confirm / select / input / editor / notify use native dialogs, never falling back to a terminal.
 
 ### Multi-agent
@@ -121,6 +122,8 @@ The human gate is a **recoverable state**, not a pause button: after a restart, 
 
 `loop_run` never touches your branch — it merges into `integration/<projectId>`. It defaults to `dryRun` (schedules and traces only, writes nothing) and stops only for `complete`, `awaiting-approval`, `stalled`, `budget-exhausted`, `integration-verify-failed`. `replan` without `--apply` is a preview.
 
+Ordinary chat also has a **run tier** pill next to the loop button: `复杂` runs the turn on the loop budget (tokenCap 5,000,000, `quality_first`, 120 tool calls), and the default tier changes nothing.
+
 ### The workspace shows conclusions
 
 - The middle column expands only the **first paragraph** of a turn, folding the rest; turns still streaming or containing tool failures never fold.
@@ -131,17 +134,18 @@ The human gate is a **recoverable state**, not a pause button: after a restart, 
 
 ---
 
-## Latest release v0.15.0
+## Latest release v0.15.1
 
-Theme: **Pi core 1.10.0, faster cold paths, and safer undo.**
+Theme: **a run tier for ordinary chat, host-side loop gates, and faster queue and prefix cache.**
 
-- **Pi core 1.10.0**: the three `@earendil-works/pi-*` packages move together from 1.8.0 to 1.10.0; the one upstream breaking change (codemode `reachesTools`) does not touch PiForge.
-- **Faster cold paths**: session list first paint cached on disk across restarts (1021 ms → 7 ms); the usage panel paints local cache first; session paging keeps the current turn's user message.
-- **Safer undo**: checkpoint undo records write ownership and reverses only this session's hunk for the turn, preserving other uncommitted edits.
-- **GitHub and repo cards**: "Open on GitHub" and the PR row open in the embedded browser's right pane; no-token API failures fall back to the public mirror; branch PR `head` encoding fixed.
-- **UI and skills**: transcript file-reference chips and inline code follow the t3 style; skills refresh at turn start/end; npm-installed skills under `~/.pi/agent/npm` are no longer misclassified as project-level.
+- **Run tier "Complex"**: a two-character pill next to the loop button relaxes this session's per-turn budget (tokenCap 5,000,000, `quality_first`, 120 tool calls); the default tier is unchanged.
+- **Loop gates live in the host**: planner decomposition, metric hard gate, baseline in git, test-quality gate, budget/time/failure circuit breakers, adaptive routing, ThoughtTrail on disk.
+- **Queue and abort**: "send now" aborts before dispatching; abort is bounded and kills bash first; queued bubbles stay in the transcript.
+- **Prefix cache**: codemode / MCP section latched once per session, tool families discovered on demand (10.7k → 8.2k tokens for an empty project).
+- **Stability and core**: host old-gen heap 192 MB → 512 MB; Pi core 1.12.0; DeepSeek CNY pricing at the official peak price.
+- **UI**: multi-tab built-in browser, grouped `/` popover, transcript skips content-less intermediate messages, live collaboration token budget.
 
-Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.0.md](./docs/releases/v0.15.0.md)
+Full changes: [CHANGELOG.md](./CHANGELOG.md) · [docs/releases/v0.15.1.md](./docs/releases/v0.15.1.md)
 ---
 
 ## Install
