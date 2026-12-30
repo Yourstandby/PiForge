@@ -372,6 +372,25 @@ test("持续跑/复杂档本轮 token 预算耗尽后宿主真的拦下顶层调
   assert.equal(hooks.call({ toolName: "read", toolCallId: "t3", input: {} }), undefined);
 });
 
+test("到硬上限后顶层工具调用被真正拦下（默认 24），嵌套不拦，新轮复位", () => {
+  const hooks = hookInto({ sessionId: "cap-session" });
+  hooks.start();
+  for (let i = 1; i <= 24; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `c${i}`, input: {} });
+    hooks.result({ toolCallId: `c${i}`, content: [], isError: false });
+  }
+  const blocked = hooks.call({ toolName: "read", toolCallId: "c25", input: {} }) as { block: boolean; reason: string };
+  assert.equal(blocked?.block, true, "第 25 次顶层调用必须被拦下");
+  assert.match(blocked.reason, /24 次调用已用完/);
+  assert.equal(
+    hooks.call({ toolName: "read", toolCallId: "c26", parentToolCallId: "c25", input: {} }),
+    undefined,
+    "嵌套调用不拦",
+  );
+  hooks.start();
+  assert.equal(hooks.call({ toolName: "read", toolCallId: "n1", input: {} }), undefined, "新用户轮复位");
+});
+
 test("loop rounds after loop_run(tier: complex) get 120 calls instead of 24", () => {
   const hooks = hookInto({ agentDir: settingsDir() });
   hooks.start();

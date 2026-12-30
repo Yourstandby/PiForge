@@ -382,11 +382,13 @@ export function createDesktopToolGuardFactory(
     /** 本轮已消耗 tokens（input + output + cacheRead + cacheWrite，来自 message_end）与档位上限（仅复杂档启用）。 */
     let turnTokens = 0;
     let turnTokenCap = 0;
+    let activeHardLimit: number = TURN_BUDGET.hardLimit;
     const refreshBudget = (): void => {
       const settings = readGuardSettings();
       normalLimits = resolveTurnBudget(env, settings);
       loopLimits = resolveLoopTurnBudget(env, settings);
       const limits = loopActive ? loopLimits : normalLimits;
+      activeHardLimit = limits.hardLimit;
       turnBudget = createTurnBudgetTracker(limits.softLimit, limits.hardLimit);
     };
     refreshBudget();
@@ -459,6 +461,15 @@ export function createDesktopToolGuardFactory(
         else if (outcome?.action === "repaired") stats.repaired += 1;
       }
 
+      // 硬上限（默认 24；持续跑/loop 轮 120）：到顶就真的拦下顶层调用，不只是往结果尾部贴提醒。
+      if (!event.parentToolCallId && activeHardLimit > 0 && turnBudget.used >= activeHardLimit) {
+        stats.turnBudgetHits += 1;
+        return {
+          block: true,
+          reason: `[tool-guard] 本轮 ${activeHardLimit} 次调用已用完：停止新的探测，先交付可验证的结论与剩余待办，留给下一轮继续。`,
+        };
+      }
+
       const budgetHint = turnBudget.use(Boolean(event.parentToolCallId));
       if (budgetHint) {
         appendAdvisory(event.toolCallId, budgetHint);
@@ -469,6 +480,7 @@ export function createDesktopToolGuardFactory(
       // loop 轮次（loop_run / iteration_start 之后）切到 loop 上限；本轮计数从 loop 重新起算。
       if (LOOP_ENTRY_TOOL_NAMES.includes(event.toolName)) {
         loopActive = true;
+        activeHardLimit = loopLimits.hardLimit;
         turnBudget = createTurnBudgetTracker(loopLimits.softLimit, loopLimits.hardLimit);
       }
 
