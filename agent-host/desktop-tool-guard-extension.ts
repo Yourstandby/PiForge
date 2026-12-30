@@ -22,7 +22,7 @@ import type {
   InlineExtension,
 } from "./sdk-adapter.ts";
 import { readDesktopSettings, type ToolGuardSettings } from "../lib/desktop-settings.ts";
-import { getActiveLoopTier, loopTierDirective } from "../lib/loop-tier.ts";
+import { getActiveLoopTier, loopTierDirective, loopTierLimits } from "../lib/loop-tier.ts";
 import { isDelegateEnabled, looksDelegated, writeToolPaths } from "./delegate-gate.ts";
 import { guardWrite, noteDelegated, noteTouch } from "./delegate-wire.ts";
 
@@ -210,6 +210,15 @@ export const TURN_SELF_CHECK_HINT =
 export const TURN_BUDGET_EXHAUSTED_HINT =
   "[tool-guard] 本轮 24 次调用已用完（约两个满载批次）：停止新的探测，先交付可验证的结论与剩余待办，留给下一轮继续。";
 
+/**
+ * 复杂/持续跑档本轮 token 预算（`loopTierLimits("complex").tokenCap`）耗尽：
+ * 宿主真的拦下后续顶层工具调用，而不只是提醒——提示词早已写「宿主会强制放宽预算 5,000,000」，
+ * 但此前这个数只在 loop_run 内部生效，普通对话轮 213 次请求 / 25M tokens 一路放行（2026-12-30 实测）。
+ */
+export function turnTokenBudgetHint(used: number, cap: number): string {
+  return `[tool-guard] 本轮 token 预算已用完（${used}/${cap} tokens，持续跑档上限）：停止调用工具，直接总结已完成的结论与剩余待办，留给下一轮继续。`;
+}
+
 /** codemode 的工具名（与 `desktop-codemode-observer-extension` 同一口径）。 */
 const CODEMODE_TOOL_NAME = "codemode";
 
@@ -370,6 +379,9 @@ export function createDesktopToolGuardFactory(
     };
     let loopActive = false;
     let turnBudget = createTurnBudgetTracker();
+    /** 本轮已消耗 tokens（input + output + cacheRead + cacheWrite，来自 message_end）与档位上限（仅复杂档启用）。 */
+    let turnTokens = 0;
+    let turnTokenCap = 0;
     const refreshBudget = (): void => {
       const settings = readGuardSettings();
       normalLimits = resolveTurnBudget(env, settings);
@@ -395,6 +407,8 @@ export function createDesktopToolGuardFactory(
       // 普通对话的复杂档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
       const tier = getActiveLoopTier(sessionIdOf(ctx));
       loopActive = tier === "complex";
+      turnTokens = 0;
+      turnTokenCap = tier === "complex" ? loopTierLimits("complex").tokenCap : 0;
       refreshBudget();
       singleCallHinted = false;
       if (tier === "complex") {
@@ -406,6 +420,17 @@ export function createDesktopToolGuardFactory(
           },
         };
       }
+    });
+
+    // 记本轮已消耗 tokens：assistant 的 usage 在 message_end 落定。
+    pi.on("message_end", (event) => {
+      const message = event.message as {
+        role?: string;
+        usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+      };
+      if (message?.role !== "assistant" || !message.usage) return;
+      const u = message.usage;
+      turnTokens += (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
     });
 
     pi.on("tool_call", (event, ctx) => {
@@ -420,6 +445,12 @@ export function createDesktopToolGuardFactory(
         }
       }
       if (!isEnabled()) return;
+
+      // 持续跑档的 tokenCap：超了就真拦下顶层调用，不再靠模型自觉。
+      if (turnTokenCap > 0 && turnTokens >= turnTokenCap && !event.parentToolCallId) {
+        stats.turnBudgetHits += 1;
+        return { block: true, reason: turnTokenBudgetHint(turnTokens, turnTokenCap) };
+      }
 
       if (isShellTool(event.toolName)) {
         const outcome = guardShellTimeout(event.input as Record<string, unknown>, config);

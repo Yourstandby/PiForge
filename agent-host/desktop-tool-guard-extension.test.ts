@@ -149,19 +149,27 @@ test("timeout errors are recognised, ordinary errors are not", () => {
   assert.equal(isTimeoutError("no such file"), false);
 });
 
-function hookInto(options?: { enabled?: () => boolean; env?: Record<string, string | undefined>; agentDir?: string }) {
-  const handlers: Record<string, (event: unknown) => unknown> = {};
+function hookInto(options?: {
+  enabled?: () => boolean;
+  env?: Record<string, string | undefined>;
+  agentDir?: string;
+  sessionId?: string;
+}) {
+  const handlers: Record<string, (event: unknown, ctx?: unknown) => unknown> = {};
   const pi = {
-    on: (name: string, cb: (event: unknown) => unknown) => {
+    on: (name: string, cb: (event: unknown, ctx?: unknown) => unknown) => {
       handlers[name] = cb;
       return () => {};
     },
   };
   createDesktopToolGuardFactory(options)(pi as never);
+  const sessionId = options?.sessionId ?? "test-session";
+  const ctx = { sessionManager: { getSessionId: () => sessionId } };
   return {
-    start: () => handlers.before_agent_start?.({}),
-    call: (event: unknown) => handlers.tool_call?.(event),
-    result: (event: unknown) => handlers.tool_result?.(event),
+    start: () => handlers.before_agent_start?.({}, ctx),
+    call: (event: unknown) => handlers.tool_call?.(event, ctx),
+    result: (event: unknown) => handlers.tool_result?.(event, ctx),
+    end: (event: unknown) => handlers.message_end?.(event, ctx),
   };
 }
 
@@ -339,6 +347,29 @@ test("normal chat still stops at a configurable limit and the hint names it", ()
   const text = (hooks.result({ toolCallId: "c30", content: [], isError: false }) as { content: { text: string }[] })
     .content.map((b) => b.text).join("\n");
   assert.match(text, /30 次调用已用完/);
+});
+
+test("持续跑/复杂档本轮 token 预算耗尽后宿主真的拦下顶层调用", async () => {
+  const { setActiveLoopTier } = await import("../lib/loop-tier.ts");
+  const hooks = hookInto({ sessionId: "tier-session" });
+  setActiveLoopTier("tier-session", "complex");
+  hooks.start();
+  const usage = { input: 5000, output: 4000, cacheRead: 2_500_000, cacheWrite: 0 };
+  hooks.end({ message: { role: "assistant", usage } });
+  hooks.end({ message: { role: "assistant", usage } });
+  const blocked = hooks.call({ toolName: "read", toolCallId: "t1", input: {} }) as { block: boolean; reason: string };
+  assert.equal(blocked?.block, true, "超 5M tokens 后顶层调用必须被拦下");
+  assert.match(blocked.reason, /token 预算已用完/);
+  assert.equal(
+    hooks.call({ toolName: "read", toolCallId: "t2", parentToolCallId: "t1", input: {} }),
+    undefined,
+    "嵌套调用不拦",
+  );
+  // 默认档不启用 token 硬闸（原有 24 次提醒不变）。
+  setActiveLoopTier("tier-session", "default");
+  hooks.start();
+  hooks.end({ message: { role: "assistant", usage: { input: 9_000_000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+  assert.equal(hooks.call({ toolName: "read", toolCallId: "t3", input: {} }), undefined);
 });
 
 test("loop rounds after loop_run(tier: complex) get 120 calls instead of 24", () => {
