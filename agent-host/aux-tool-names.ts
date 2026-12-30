@@ -10,3 +10,19 @@ export const FABRIC_CONTINUE_TOOL_NAME = "continue_remote";
 export const BOARD_TOOL_NAME = "board";
 /** 主 Agent 收编（停止/休眠）舰队 Agent：没有它就没人管得住常驻子 Agent。 */
 export const HERDR_STOP_TOOL_NAME = "herdr_stop";
+/** 自动 loop 的入口与配套工具（见 desktop-loop-extension.ts）。 */
+export const PLAN_CREATE_TOOL_NAME = "plan_create";
+export const LOOP_RUN_TOOL_NAME = "loop_run";
+export const LOOP_APPROVE_TOOL_NAME = "loop_approve";
+export const LOOP_REJECT_TOOL_NAME = "loop_reject";
+export const ITERATION_START_TOOL_NAME = "iteration_start";
+export const LOOP_NEXT_TOOL_NAME = "loop_next";
+/** 注册即进候选声明集合：提示词会点名 loop_run，漏了模型就永远调不到（见 desktop-runtime-tools.ts）。 */
+export const LOOP_TOOL_NAMES: readonly string[] = [
+  PLAN_CREATE_TOOL_NAME,
+  LOOP_RUN_TOOL_NAME,
+  LOOP_APPROVE_TOOL_NAME,
+  LOOP_REJECT_TOOL_NAME,
+  ITERATION_START_TOOL_NAME,
+  LOOP_NEXT_TOOL_NAME,
+];
