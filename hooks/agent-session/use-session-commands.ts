@@ -14,7 +14,7 @@ import { EXECUTE_PLAN_PROMPT } from "@/lib/approval-policy";
 import { ensureTrustThenFetch } from "@/lib/trust-fetch";
 import type { NeedsTrustPayload } from "@/lib/trust-types";
 import type { AttachedImage } from "@/components/chat-input/types";
-import { getLoopTierFor } from "@/lib/loop-tier";
+import { adoptDraftLoopTier, getLoopTierFor } from "@/lib/loop-tier";
 import { resolveSessionCommandTarget } from "./session-command-target";
 import {
   finishPromptDispatch,
@@ -434,6 +434,7 @@ export function useSessionCommands(opts: UseSessionCommandsOptions) {
           }
           const result = (await res.json()) as { sessionId: string };
           const realId = result.sessionId;
+          adoptDraftLoopTier(realId);
           sessionIdRef.current = realId;
           connectEvents(realId);
           // 先登记再回调：onSessionCreated 会让 session prop 立刻换 id，

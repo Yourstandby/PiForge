@@ -154,6 +154,7 @@ function hookInto(options?: {
   env?: Record<string, string | undefined>;
   agentDir?: string;
   sessionId?: string;
+  isLoopEnabled?: () => boolean;
 }) {
   const handlers: Record<string, (event: unknown, ctx?: unknown) => unknown> = {};
   const pi = {
@@ -347,6 +348,20 @@ test("normal chat still stops at a configurable limit and the hint names it", ()
   const text = (hooks.result({ toolCallId: "c30", content: [], isError: false }) as { content: { text: string }[] })
     .content.map((b) => b.text).join("\n");
   assert.match(text, /30 次调用已用完/);
+});
+
+test("loop 开关关闭时不认复杂档：不注入 loop_run 指令也不放宽预算", async () => {
+  const { setActiveLoopTier } = await import("../lib/loop-tier.ts");
+  setActiveLoopTier("tier-off", "complex");
+  const hooks = hookInto({ sessionId: "tier-off", isLoopEnabled: () => false });
+  assert.equal(hooks.start(), undefined, "loop_enabled=false 时不注入复杂档指令");
+  for (let i = 1; i <= 24; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `o${i}`, input: {} });
+    hooks.result({ toolCallId: `o${i}`, content: [], isError: false });
+  }
+  const blocked = hooks.call({ toolName: "read", toolCallId: "o25", input: {} }) as { block?: boolean };
+  assert.equal(blocked?.block, true, "仍按默认 24 次上限拦");
+  setActiveLoopTier("tier-off", "default");
 });
 
 test("持续跑/复杂档本轮 token 预算耗尽后宿主真的拦下顶层调用", async () => {

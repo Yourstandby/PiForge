@@ -35,18 +35,19 @@ export function setLoopTier(tier: LoopTier, storage?: Pick<Storage, "setItem"> |
   return next;
 }
 
+/** 新对话草稿档位键；旧全局键 piforge.loop.tier 不再读取 —— 它曾让每个新对话继承复杂档。 */
+const DRAFT_KEY = STORAGE_KEY + ".draft";
+
 function scopedKey(sessionId?: string | null): string {
-  return sessionId ? STORAGE_KEY + "." + sessionId : STORAGE_KEY;
+  return sessionId ? STORAGE_KEY + "." + sessionId : DRAFT_KEY;
 }
 
-/** 按会话读档位：会话键优先，退回全局键（旧数据兼容）。 */
+/** 按会话读档位：已有会话只读自己的键；新对话只读草稿键，缺省 default。 */
 export function getLoopTierFor(sessionId?: string | null, storage?: Pick<Storage, "getItem"> | null): LoopTier {
   const store = storage ?? defaultStorage();
   if (!store) return "default";
   try {
-    const scoped = store.getItem(scopedKey(sessionId));
-    if (scoped !== null) return parseLoopTier(scoped);
-    return parseLoopTier(store.getItem(STORAGE_KEY));
+    return parseLoopTier(store.getItem(scopedKey(sessionId)));
   } catch {
     return "default";
   }
@@ -61,6 +62,22 @@ export function setLoopTierFor(tier: LoopTier, sessionId?: string | null, storag
     // 写不进去不影响按钮。
   }
   return next;
+}
+
+/** 新对话拿到真实 sessionId 后调用：把草稿档位落到该会话并清空草稿，下个新对话不再继承。 */
+export function adoptDraftLoopTier(
+  sessionId: string,
+  storage?: Pick<Storage, "getItem" | "setItem"> | null,
+): void {
+  const store = storage ?? defaultStorage();
+  if (!store) return;
+  try {
+    const draft = parseLoopTier(store.getItem(DRAFT_KEY));
+    if (draft === "complex") store.setItem(scopedKey(sessionId), draft);
+    store.setItem(DRAFT_KEY, "default");
+  } catch {
+    // 写不进去不影响发送。
+  }
 }
 
 /** 自动判档：条目多/篇幅长/大改造关键词视为复杂任务。 */

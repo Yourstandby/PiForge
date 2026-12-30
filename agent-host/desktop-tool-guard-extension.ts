@@ -347,6 +347,8 @@ export interface DesktopToolGuardOptions {
   env?: Record<string, string | undefined>;
   /** 读 desktop-settings.json 的 toolGuard 配置；每用户轮开始重读，改完下一条消息生效。 */
   agentDir?: string;
+  /** loop 实验开关：关着时 loop_run 没注册，复杂档不能注入要调 loop_run 的指令或放宽预算。 */
+  isLoopEnabled?: () => boolean;
 }
 
 export function createDesktopToolGuardFactory(
@@ -407,7 +409,9 @@ export function createDesktopToolGuardFactory(
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
     pi.on("before_agent_start", (_event, ctx) => {
       // 普通对话的复杂档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
-      const tier = getActiveLoopTier(sessionIdOf(ctx));
+      const requestedTier = getActiveLoopTier(sessionIdOf(ctx));
+      const tier =
+        requestedTier === "complex" && (options.isLoopEnabled?.() ?? true) ? "complex" : "default";
       loopActive = tier === "complex";
       turnTokens = 0;
       turnTokenCap = tier === "complex" ? loopTierLimits("complex").tokenCap : 0;
