@@ -6,10 +6,10 @@ import { join } from "node:path";
  *
  * pi 内置目录（@earendil-works/pi-ai/dist/providers/data/deepseek.json）只给 USD 报价，
  * 而 DeepSeek 实际按人民币结算、官方人民币价是整数报价（非 USD×汇率）。
- * 这里写入官方人民币高峰单价（空闲时段五折尚未支持），
+ * 这里写入官方人民币高峰单价，空闲时段五折由 applyDeepseekTimeDiscount 按消息时间套用。
  * 在创建 runtime 时写入 models.json（用户自定义模型文件，不会被目录同步覆盖），
  * pi 的 calculateCost 就会直接用 CNY 数字入账，不再依赖汇率换算。
- * shortcut: 只按官方高峰价计费，未实现北京时间空闲时段五折（周一至周五 9-12/14-18 以外），需要时再接入时间维度计价。
+ * shortcut: 空闲时段只按「周一至周五 9-12/14-18 以外」判定，官方节假日表未接入，需要时再补。
  */
 
 export const DEEPSEEK_CNY_MODELS = [
@@ -77,6 +77,39 @@ const LEGACY_CNY_COST: Record<string, { input: number; output: number; cacheRead
  * 确保 agentDir/models.json 里 DeepSeek 模型按人民币价计价。
  * 幂等；用户自己改过的非目录价不会被覆盖。
  */
+/** DeepSeek 官方时段折扣系数（北京时间）：高峰（周一至周五 9-12 / 14-18）原价，其余空闲时段五折。 */
+export function deepseekOffPeakFactor(at: number): number {
+  const bj = new Date(at + 8 * 60 * 60 * 1000);
+  const day = bj.getUTCDay();
+  const minutes = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  const peak =
+    day >= 1 && day <= 5 && ((minutes >= 9 * 60 && minutes < 12 * 60) || (minutes >= 14 * 60 && minutes < 18 * 60));
+  return peak ? 1 : 0.5;
+}
+
+type CostMessage = {
+  role?: string;
+  provider?: string;
+  model?: string;
+  timestamp?: number;
+  usage?: { cost?: Record<string, number> & { offPeakFactor?: number } };
+};
+
+/** 按消息时间给 DeepSeek assistant 的 usage.cost 套时段折扣。已调过 / 非 DeepSeek / 高峰原价返回 null。 */
+export function applyDeepseekTimeDiscount<T extends CostMessage>(message: T, fallbackNow = Date.now()): T | null {
+  if (message.role !== "assistant" || message.provider !== "deepseek") return null;
+  const cost = message.usage?.cost;
+  if (!cost || typeof cost.total !== "number" || cost.total <= 0 || typeof cost.offPeakFactor === "number") return null;
+  const factor = deepseekOffPeakFactor(message.timestamp ?? fallbackNow);
+  if (factor === 1) return null;
+  const nextCost: Record<string, number> = { ...cost, offPeakFactor: factor };
+  for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"]) {
+    const value = cost[key];
+    if (typeof value === "number") nextCost[key] = value * factor;
+  }
+  return { ...message, usage: { ...message.usage, cost: nextCost } };
+}
+
 export function ensureDeepseekCnyPricing(agentDir: string): boolean {
   const file = join(agentDir, "models.json");
   let data: Record<string, unknown>;

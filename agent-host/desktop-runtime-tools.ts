@@ -1,7 +1,7 @@
 import type { ToolInfo } from "../lib/pi-types.ts";
 import { effectiveToolsForMode, type AgentMode, type ToolPreset } from "../lib/approval-policy.ts";
 import { DOMAIN_TOOL_NAMES, enabledOnDemandDomains, isDiscoveryOnlyDomain } from "../lib/domain-tools.ts";
-import { BOARD_TOOL_NAME, CLASSIFY_DECISION_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME } from "./aux-tool-names.ts";
+import { BOARD_TOOL_NAME, CLASSIFY_DECISION_TOOL_NAME, GENERATE_IMAGE_TOOL_NAME, LOOP_TOOL_NAMES } from "./aux-tool-names.ts";
 import { TOOL_HISTORY_TOOL_NAME } from "./tool-outputs.ts";
 import { PLAN_TOOL_NAME } from "../lib/plan-progress.ts";
 import { TOOL_USE_TOOL_NAME } from "./tool-stubs.ts";
@@ -57,6 +57,11 @@ export function desktopRuntimeTools(mode: AgentMode, preset: ToolPreset, codemod
   // 计划进度：注册即声明。设置项关掉时扩展根本不注册，这里自然拿不到名字 ——
   // 关闭是「整条链路消失」，不是「声明了但不用」。
   if (registered.some((tool) => tool.name === PLAN_TOOL_NAME)) names.push(PLAN_TOOL_NAME);
+  // 自动 loop：注册即进候选声明集合（与 plan 同理）。提示词点名 loop_run，漏了模型只能自己
+  // 一轮里手动跑几十次工具调用（2026-12-30 SAG-Wiki 会话实测 44 次/轮、¥0.35）。
+  for (const name of LOOP_TOOL_NAMES) {
+    if (registered.some((tool) => tool.name === name)) names.push(name);
+  }
   // Sandboxed plugins: always visible when the plugin manager loaded them.
   // plan 模式同样声明（一致性优先于「少声明几个」）——它们的写请求由执行期拦截挡下。
   for (const tool of registered) {

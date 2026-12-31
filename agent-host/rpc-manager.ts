@@ -77,6 +77,7 @@ import { resolveContextFilesEnabled, resolveHandoffEnabled } from "../lib/projec
 import { buildHandoffBlock } from "../lib/handoff.ts";
 import { desktopRuntimeTools } from "./desktop-runtime-tools.ts";
 import { desktopDedupeInlineExtension } from "./desktop-dedupe-extension.ts";
+import { deepseekBillingInlineExtension } from "./deepseek-billing-extension.ts";
 import { desktopToolGuardInlineExtension } from "./desktop-tool-guard-extension.ts";
 import { desktopToolSchedulerInlineExtension } from "./desktop-tool-scheduler-extension.ts";
 import { desktopFileOriginInlineExtension } from "./desktop-file-origin-extension.ts";
@@ -2370,9 +2371,11 @@ export async function startRpcSession(
         desktopToolSearchAlignmentInlineExtension(),
         // 每轮增量去重：重复 read / 重复命令只回一句或尾部差异（错误永远完整返回）。
         desktopDedupeInlineExtension(),
+        // DeepSeek 时段折扣：message_end 按消息时间套官方空闲时段五折，持久化前生效。
+        deepseekBillingInlineExtension(),
         // 工具护栏：shell 类工具补默认超时 + 封顶（防单条长驻调用把整批挂死），
         // 单批并行过多时追加一次提醒。只补参数 / 只在超时错误后追加一句改法，不改正常结果。
-        desktopToolGuardInlineExtension({ agentDir }),
+        desktopToolGuardInlineExtension({ agentDir, isLoopEnabled: () => desktop.loopEnabled === true }),
         // 会话隔离：跨会话共享配额（全局 + 单会话），超额调用在 tool_call 里排队而不是同时开跑。
         // 必须排在审批扩展之后——被审批拦下的调用不能先占槽位。
         desktopToolSchedulerInlineExtension({ getSessionKey: () => sessionId }),

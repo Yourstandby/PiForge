@@ -28,17 +28,23 @@ import { createIntegrationVerify, createOrchestratorDispatch } from "./loop-runt
 import { formatPreflight, preflightPlan } from "./plan-preflight.ts";
 import { writePlanBundle, type PlanCreateInput } from "./plan-create.ts";
 
-export const PLAN_CREATE_TOOL_NAME = "plan_create";
+import {
+  ITERATION_START_TOOL_NAME,
+  LOOP_APPROVE_TOOL_NAME,
+  LOOP_NEXT_TOOL_NAME,
+  LOOP_REJECT_TOOL_NAME,
+  LOOP_RUN_TOOL_NAME,
+  PLAN_CREATE_TOOL_NAME,
+} from "./aux-tool-names.ts";
 
-export const LOOP_RUN_TOOL_NAME = "loop_run";
-
-export const LOOP_APPROVE_TOOL_NAME = "loop_approve";
-
-export const LOOP_REJECT_TOOL_NAME = "loop_reject";
-
-export const ITERATION_START_TOOL_NAME = "iteration_start";
-
-export const LOOP_NEXT_TOOL_NAME = "loop_next";
+export {
+  ITERATION_START_TOOL_NAME,
+  LOOP_APPROVE_TOOL_NAME,
+  LOOP_NEXT_TOOL_NAME,
+  LOOP_REJECT_TOOL_NAME,
+  LOOP_RUN_TOOL_NAME,
+  PLAN_CREATE_TOOL_NAME,
+};
 
 /** 与输出风格同一注入机制（promptGuidelines 是提示词稳定尾段，前缀缓存不抖）。 */
 export const LOOP_GUIDELINES: readonly string[] = [

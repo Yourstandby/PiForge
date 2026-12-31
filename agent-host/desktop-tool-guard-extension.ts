@@ -22,7 +22,7 @@ import type {
   InlineExtension,
 } from "./sdk-adapter.ts";
 import { readDesktopSettings, type ToolGuardSettings } from "../lib/desktop-settings.ts";
-import { getActiveLoopTier, loopTierDirective } from "../lib/loop-tier.ts";
+import { getActiveLoopTier, loopTierDirective, loopTierLimits } from "../lib/loop-tier.ts";
 import { isDelegateEnabled, looksDelegated, writeToolPaths } from "./delegate-gate.ts";
 import { guardWrite, noteDelegated, noteTouch } from "./delegate-wire.ts";
 
@@ -210,6 +210,15 @@ export const TURN_SELF_CHECK_HINT =
 export const TURN_BUDGET_EXHAUSTED_HINT =
   "[tool-guard] 本轮 24 次调用已用完（约两个满载批次）：停止新的探测，先交付可验证的结论与剩余待办，留给下一轮继续。";
 
+/**
+ * 复杂/持续跑档本轮 token 预算（`loopTierLimits("complex").tokenCap`）耗尽：
+ * 宿主真的拦下后续顶层工具调用，而不只是提醒——提示词早已写「宿主会强制放宽预算 5,000,000」，
+ * 但此前这个数只在 loop_run 内部生效，普通对话轮 213 次请求 / 25M tokens 一路放行（2026-12-30 实测）。
+ */
+export function turnTokenBudgetHint(used: number, cap: number): string {
+  return `[tool-guard] 本轮 token 预算已用完（${used}/${cap} tokens，持续跑档上限）：停止调用工具，直接总结已完成的结论与剩余待办，留给下一轮继续。`;
+}
+
 /** codemode 的工具名（与 `desktop-codemode-observer-extension` 同一口径）。 */
 const CODEMODE_TOOL_NAME = "codemode";
 
@@ -225,6 +234,14 @@ const CODEMODE_TOOL_NAME = "codemode";
 export const CODEMODE_SINGLE_CALL_HINT =
   "[tool-guard] 这个脚本只调了 1 个工具：codemode 的收益从 2–3 个调用起，单调用等于多付一层沙箱与代码块。" +
   "下一批把互相独立的读取/查询并进同一个脚本；真有串行依赖再拆轮。";
+
+/**
+ * 同一用户轮第二个起的单调用脚本直接拦下（不再只提醒）。
+ * 串行依赖的单调用在脚本首行写 `// serial` 放行。
+ */
+export const CODEMODE_SINGLE_CALL_BLOCK_HINT =
+  "[tool-guard] 本轮已有单调用脚本，再发会被拦下：把剩余互不依赖的调用全部并进一个 codemode 脚本重发" +
+  "（Promise.allSettled([...])）。确属串行依赖的单调用，请在脚本首行写 // serial 再发。";
 
 /** 数一个脚本里出现了几次 `tools.<name>(`（模型写的是纯 JS 源，只能文本数）。 */
 export function countScriptToolCalls(code: string): number {
@@ -272,9 +289,10 @@ export interface ToolGuardStats {
   peakParallel: number;
   turnSelfChecks: number;
   turnBudgetHits: number;
-  /** 落到 codemode 亏损区（单调用脚本）的次数，以及实际发出的提醒次数。 */
+  /** 落到 codemode 亏损区（单调用脚本）的次数、实际发出的提醒次数、被硬拦的次数。 */
   singleCallScripts: number;
   singleCallHints: number;
+  singleCallBlocks: number;
 }
 
 export function emptyToolGuardStats(): ToolGuardStats {
@@ -289,6 +307,7 @@ export function emptyToolGuardStats(): ToolGuardStats {
     turnBudgetHits: 0,
     singleCallScripts: 0,
     singleCallHints: 0,
+    singleCallBlocks: 0,
   };
 }
 
@@ -338,6 +357,8 @@ export interface DesktopToolGuardOptions {
   env?: Record<string, string | undefined>;
   /** 读 desktop-settings.json 的 toolGuard 配置；每用户轮开始重读，改完下一条消息生效。 */
   agentDir?: string;
+  /** loop 实验开关：关着时 loop_run 没注册，复杂档不能注入要调 loop_run 的指令或放宽预算。 */
+  isLoopEnabled?: () => boolean;
 }
 
 export function createDesktopToolGuardFactory(
@@ -370,17 +391,24 @@ export function createDesktopToolGuardFactory(
     };
     let loopActive = false;
     let turnBudget = createTurnBudgetTracker();
+    /** 本轮已消耗 tokens（input + output + cacheRead + cacheWrite，来自 message_end）与档位上限（仅复杂档启用）。 */
+    let turnTokens = 0;
+    let turnTokenCap = 0;
+    let activeHardLimit: number = TURN_BUDGET.hardLimit;
     const refreshBudget = (): void => {
       const settings = readGuardSettings();
       normalLimits = resolveTurnBudget(env, settings);
       loopLimits = resolveLoopTurnBudget(env, settings);
       const limits = loopActive ? loopLimits : normalLimits;
+      activeHardLimit = limits.hardLimit;
       turnBudget = createTurnBudgetTracker(limits.softLimit, limits.hardLimit);
     };
     refreshBudget();
     const stats = emptyToolGuardStats();
     /** 单调用脚本提醒每轮只发一次：重复提醒只是噪音（与并行提醒同一口径）。 */
     let singleCallHinted = false;
+    /** 本轮已放行的单调用脚本数；第二个起直接 block，逼模型合并。 */
+    let singleCallCount = 0;
     /** toolCallId → 待追加到该条结果尾部的提示（并行提醒 / 轮预算提醒）。 */
     const pendingAdvisory = new Map<string, string[]>();
 
@@ -393,10 +421,15 @@ export function createDesktopToolGuardFactory(
     // 每用户轮开始复位预算计数；工具结果触发的继续循环不会重置。
     pi.on("before_agent_start", (_event, ctx) => {
       // 普通对话的复杂档：本轮直接走 loop 预算，不再等首次调 loop_run 才放宽。
-      const tier = getActiveLoopTier(sessionIdOf(ctx));
+      const requestedTier = getActiveLoopTier(sessionIdOf(ctx));
+      const tier =
+        requestedTier === "complex" && (options.isLoopEnabled?.() ?? true) ? "complex" : "default";
       loopActive = tier === "complex";
+      turnTokens = 0;
+      turnTokenCap = tier === "complex" ? loopTierLimits("complex").tokenCap : 0;
       refreshBudget();
       singleCallHinted = false;
+      singleCallCount = 0;
       if (tier === "complex") {
         return {
           message: {
@@ -406,6 +439,17 @@ export function createDesktopToolGuardFactory(
           },
         };
       }
+    });
+
+    // 记本轮已消耗 tokens：assistant 的 usage 在 message_end 落定。
+    pi.on("message_end", (event) => {
+      const message = event.message as {
+        role?: string;
+        usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+      };
+      if (message?.role !== "assistant" || !message.usage) return;
+      const u = message.usage;
+      turnTokens += (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
     });
 
     pi.on("tool_call", (event, ctx) => {
@@ -421,11 +465,44 @@ export function createDesktopToolGuardFactory(
       }
       if (!isEnabled()) return;
 
+      // 持续跑档的 tokenCap：超了就真拦下顶层调用，不再靠模型自觉。
+      if (turnTokenCap > 0 && turnTokens >= turnTokenCap && !event.parentToolCallId) {
+        stats.turnBudgetHits += 1;
+        return { block: true, reason: turnTokenBudgetHint(turnTokens, turnTokenCap) };
+      }
+
       if (isShellTool(event.toolName)) {
         const outcome = guardShellTimeout(event.input as Record<string, unknown>, config);
         if (outcome?.action === "defaulted") stats.defaulted += 1;
         else if (outcome?.action === "clamped") stats.clamped += 1;
         else if (outcome?.action === "repaired") stats.repaired += 1;
+      }
+
+      // 硬上限（默认 24；持续跑/loop 轮 120）：到顶就真的拦下顶层调用，不只是往结果尾部贴提醒。
+      if (!event.parentToolCallId && activeHardLimit > 0 && turnBudget.used >= activeHardLimit) {
+        stats.turnBudgetHits += 1;
+        return {
+          block: true,
+          reason: `[tool-guard] 本轮 ${activeHardLimit} 次调用已用完：停止新的探测，先交付可验证的结论与剩余待办，留给下一轮继续。`,
+        };
+      }
+
+      if (event.toolName === CODEMODE_TOOL_NAME && !event.parentToolCallId) {
+        const code = String((event.input as Record<string, unknown>).code ?? "");
+        const serial = /^\s*\/\/\s*serial\b/m.test(code);
+        if (countScriptToolCalls(code) <= 1 && !serial) {
+          stats.singleCallScripts += 1;
+          if (singleCallCount >= 1) {
+            stats.singleCallBlocks += 1;
+            return { block: true, reason: CODEMODE_SINGLE_CALL_BLOCK_HINT };
+          }
+          singleCallCount += 1;
+          if (!singleCallHinted) {
+            singleCallHinted = true;
+            stats.singleCallHints += 1;
+            appendAdvisory(event.toolCallId, CODEMODE_SINGLE_CALL_HINT);
+          }
+        }
       }
 
       const budgetHint = turnBudget.use(Boolean(event.parentToolCallId));
@@ -438,19 +515,8 @@ export function createDesktopToolGuardFactory(
       // loop 轮次（loop_run / iteration_start 之后）切到 loop 上限；本轮计数从 loop 重新起算。
       if (LOOP_ENTRY_TOOL_NAMES.includes(event.toolName)) {
         loopActive = true;
+        activeHardLimit = loopLimits.hardLimit;
         turnBudget = createTurnBudgetTracker(loopLimits.softLimit, loopLimits.hardLimit);
-      }
-
-      if (event.toolName === CODEMODE_TOOL_NAME) {
-        const code = String((event.input as Record<string, unknown>).code ?? "");
-        if (countScriptToolCalls(code) <= 1) {
-          stats.singleCallScripts += 1;
-          if (!singleCallHinted) {
-            singleCallHinted = true;
-            stats.singleCallHints += 1;
-            appendAdvisory(event.toolCallId, CODEMODE_SINGLE_CALL_HINT);
-          }
-        }
       }
 
       const advisory = tracker.begin(event.toolCallId, Boolean(event.parentToolCallId));

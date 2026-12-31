@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextLoopTier, parseLoopTier, getLoopTier, setLoopTier, loopTierDirective, setActiveLoopTier, getActiveLoopTier } from "./loop-tier.ts";
+import { nextLoopTier, parseLoopTier, getLoopTier, setLoopTier, loopTierDirective, setActiveLoopTier, getActiveLoopTier, getLoopTierFor, setLoopTierFor, adoptDraftLoopTier } from "./loop-tier.ts";
 import { buildLoopPrompt } from "./loop-prompt.ts";
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -24,6 +24,21 @@ test("loop 档位：缺省/非法值回落 default，complex 可持久化", () =
   assert.equal(getLoopTier(storage), "complex");
   assert.equal(nextLoopTier("complex"), "default");
   assert.equal(nextLoopTier("default"), "complex");
+});
+
+test("loop 档位：新对话不继承旧全局键/上个会话，草稿档位随新会话落地后清空", () => {
+  const legacy = fakeStorage({ "piforge.loop.tier": "complex" });
+  assert.equal(getLoopTierFor(null, legacy), "default", "旧全局键不再泄漏进新对话");
+  const storage = fakeStorage();
+  assert.equal(getLoopTierFor("s1", storage), "default");
+  setLoopTierFor("complex", null, storage);
+  assert.equal(getLoopTierFor(null, storage), "complex", "新对话草稿可以切复杂档");
+  assert.equal(getLoopTierFor("s1", storage), "default", "未创建的会话不受草稿影响");
+  adoptDraftLoopTier("s1", storage);
+  assert.equal(getLoopTierFor("s1", storage), "complex", "档位落到创建出的会话");
+  assert.equal(getLoopTierFor(null, storage), "default", "草稿清空，下个新对话回到默认档");
+  setLoopTierFor("complex", "s1", storage);
+  assert.equal(getLoopTierFor(null, storage), "default", "已有会话切档位不影响新对话");
 });
 
 test("loop 档位：复杂档指令只在复杂档附加，默认档 prompt 不变", () => {

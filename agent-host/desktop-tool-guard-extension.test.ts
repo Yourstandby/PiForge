@@ -45,9 +45,20 @@ test("a single-call codemode script gets one batching reminder per user turn", (
   };
   assert.match(first.content.map((b) => b.text).join("\n"), /只调了 1 个工具/);
 
-  // 同一轮里第二个单调用脚本不再重复唠叨（正文原样，不加块）。
-  hooks.call({ toolName: "codemode", toolCallId: "s2", input: single });
-  assert.equal(hooks.result({ toolCallId: "s2", content: [], isError: false }), undefined);
+  // 同一轮里第二个单调用脚本直接拦下，逼模型合并成一个脚本。
+  const second = hooks.call({ toolName: "codemode", toolCallId: "s2", input: single }) as
+    | { block?: boolean; reason?: string }
+    | undefined;
+  assert.equal(second?.block, true);
+  assert.match(second?.reason ?? "", /并进一个 codemode 脚本/);
+
+  // 串行依赖用 // serial 放行。
+  const serial = hooks.call({
+    toolName: "codemode",
+    toolCallId: "s2b",
+    input: { code: "// serial\nconst r = await tools.bash({command: 'ls'}); console.log(r.output);" },
+  });
+  assert.equal(serial, undefined);
 
   // 新用户轮：重新提醒一次。
   hooks.start();
@@ -149,19 +160,28 @@ test("timeout errors are recognised, ordinary errors are not", () => {
   assert.equal(isTimeoutError("no such file"), false);
 });
 
-function hookInto(options?: { enabled?: () => boolean; env?: Record<string, string | undefined>; agentDir?: string }) {
-  const handlers: Record<string, (event: unknown) => unknown> = {};
+function hookInto(options?: {
+  enabled?: () => boolean;
+  env?: Record<string, string | undefined>;
+  agentDir?: string;
+  sessionId?: string;
+  isLoopEnabled?: () => boolean;
+}) {
+  const handlers: Record<string, (event: unknown, ctx?: unknown) => unknown> = {};
   const pi = {
-    on: (name: string, cb: (event: unknown) => unknown) => {
+    on: (name: string, cb: (event: unknown, ctx?: unknown) => unknown) => {
       handlers[name] = cb;
       return () => {};
     },
   };
   createDesktopToolGuardFactory(options)(pi as never);
+  const sessionId = options?.sessionId ?? "test-session";
+  const ctx = { sessionManager: { getSessionId: () => sessionId } };
   return {
-    start: () => handlers.before_agent_start?.({}),
-    call: (event: unknown) => handlers.tool_call?.(event),
-    result: (event: unknown) => handlers.tool_result?.(event),
+    start: () => handlers.before_agent_start?.({}, ctx),
+    call: (event: unknown) => handlers.tool_call?.(event, ctx),
+    result: (event: unknown) => handlers.tool_result?.(event, ctx),
+    end: (event: unknown) => handlers.message_end?.(event, ctx),
   };
 }
 
@@ -259,6 +279,7 @@ test("stats start empty and the advisory text names the actual numbers", () => {
     turnBudgetHits: 0,
     singleCallScripts: 0,
     singleCallHints: 0,
+    singleCallBlocks: 0,
   });
   assert.match(parallelAdvisory(25, 8), /并行 25 个调用（建议 ≤8）/);
   assert.match(parallelAdvisory(25, 8), /codemode/);
@@ -339,6 +360,62 @@ test("normal chat still stops at a configurable limit and the hint names it", ()
   const text = (hooks.result({ toolCallId: "c30", content: [], isError: false }) as { content: { text: string }[] })
     .content.map((b) => b.text).join("\n");
   assert.match(text, /30 次调用已用完/);
+});
+
+test("loop 开关关闭时不认复杂档：不注入 loop_run 指令也不放宽预算", async () => {
+  const { setActiveLoopTier } = await import("../lib/loop-tier.ts");
+  setActiveLoopTier("tier-off", "complex");
+  const hooks = hookInto({ sessionId: "tier-off", isLoopEnabled: () => false });
+  assert.equal(hooks.start(), undefined, "loop_enabled=false 时不注入复杂档指令");
+  for (let i = 1; i <= 24; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `o${i}`, input: {} });
+    hooks.result({ toolCallId: `o${i}`, content: [], isError: false });
+  }
+  const blocked = hooks.call({ toolName: "read", toolCallId: "o25", input: {} }) as { block?: boolean };
+  assert.equal(blocked?.block, true, "仍按默认 24 次上限拦");
+  setActiveLoopTier("tier-off", "default");
+});
+
+test("持续跑/复杂档本轮 token 预算耗尽后宿主真的拦下顶层调用", async () => {
+  const { setActiveLoopTier } = await import("../lib/loop-tier.ts");
+  const hooks = hookInto({ sessionId: "tier-session" });
+  setActiveLoopTier("tier-session", "complex");
+  hooks.start();
+  const usage = { input: 5000, output: 4000, cacheRead: 2_500_000, cacheWrite: 0 };
+  hooks.end({ message: { role: "assistant", usage } });
+  hooks.end({ message: { role: "assistant", usage } });
+  const blocked = hooks.call({ toolName: "read", toolCallId: "t1", input: {} }) as { block: boolean; reason: string };
+  assert.equal(blocked?.block, true, "超 5M tokens 后顶层调用必须被拦下");
+  assert.match(blocked.reason, /token 预算已用完/);
+  assert.equal(
+    hooks.call({ toolName: "read", toolCallId: "t2", parentToolCallId: "t1", input: {} }),
+    undefined,
+    "嵌套调用不拦",
+  );
+  // 默认档不启用 token 硬闸（原有 24 次提醒不变）。
+  setActiveLoopTier("tier-session", "default");
+  hooks.start();
+  hooks.end({ message: { role: "assistant", usage: { input: 9_000_000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+  assert.equal(hooks.call({ toolName: "read", toolCallId: "t3", input: {} }), undefined);
+});
+
+test("到硬上限后顶层工具调用被真正拦下（默认 24），嵌套不拦，新轮复位", () => {
+  const hooks = hookInto({ sessionId: "cap-session" });
+  hooks.start();
+  for (let i = 1; i <= 24; i += 1) {
+    hooks.call({ toolName: "read", toolCallId: `c${i}`, input: {} });
+    hooks.result({ toolCallId: `c${i}`, content: [], isError: false });
+  }
+  const blocked = hooks.call({ toolName: "read", toolCallId: "c25", input: {} }) as { block: boolean; reason: string };
+  assert.equal(blocked?.block, true, "第 25 次顶层调用必须被拦下");
+  assert.match(blocked.reason, /24 次调用已用完/);
+  assert.equal(
+    hooks.call({ toolName: "read", toolCallId: "c26", parentToolCallId: "c25", input: {} }),
+    undefined,
+    "嵌套调用不拦",
+  );
+  hooks.start();
+  assert.equal(hooks.call({ toolName: "read", toolCallId: "n1", input: {} }), undefined, "新用户轮复位");
 });
 
 test("loop rounds after loop_run(tier: complex) get 120 calls instead of 24", () => {

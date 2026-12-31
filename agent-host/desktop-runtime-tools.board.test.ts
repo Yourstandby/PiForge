@@ -34,3 +34,17 @@ test("没有注册就不声明（没装就是没装，不制造工具不存在�
 test("preset=none 依然什么都不声明", () => {
   assert.deepEqual(desktopRuntimeTools("full", "none", false, REGISTERED), []);
 });
+
+test("loop 工具注册后进候选声明集合（提示词点名 loop_run，不能漏）", () => {
+  const withLoop = [
+    ...REGISTERED,
+    { name: "loop_run", description: "" },
+    { name: "iteration_start", description: "" },
+  ];
+  for (const codemode of [true, false]) {
+    const tools = desktopRuntimeTools("full", "default", codemode, withLoop);
+    assert.ok(tools.includes("loop_run"), "codemode=" + codemode);
+    assert.ok(tools.includes("iteration_start"), "codemode=" + codemode);
+  }
+  assert.equal(desktopRuntimeTools("full", "default", true, REGISTERED).includes("loop_run"), false);
+});
