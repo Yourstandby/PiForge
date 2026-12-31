@@ -235,6 +235,14 @@ export const CODEMODE_SINGLE_CALL_HINT =
   "[tool-guard] 这个脚本只调了 1 个工具：codemode 的收益从 2–3 个调用起，单调用等于多付一层沙箱与代码块。" +
   "下一批把互相独立的读取/查询并进同一个脚本；真有串行依赖再拆轮。";
 
+/**
+ * 同一用户轮第二个起的单调用脚本直接拦下（不再只提醒）。
+ * 串行依赖的单调用在脚本首行写 `// serial` 放行。
+ */
+export const CODEMODE_SINGLE_CALL_BLOCK_HINT =
+  "[tool-guard] 本轮已有单调用脚本，再发会被拦下：把剩余互不依赖的调用全部并进一个 codemode 脚本重发" +
+  "（Promise.allSettled([...])）。确属串行依赖的单调用，请在脚本首行写 // serial 再发。";
+
 /** 数一个脚本里出现了几次 `tools.<name>(`（模型写的是纯 JS 源，只能文本数）。 */
 export function countScriptToolCalls(code: string): number {
   return (code.match(/tools\.[A-Za-z_$][\w$]*\s*\(/g) ?? []).length;
@@ -281,9 +289,10 @@ export interface ToolGuardStats {
   peakParallel: number;
   turnSelfChecks: number;
   turnBudgetHits: number;
-  /** 落到 codemode 亏损区（单调用脚本）的次数，以及实际发出的提醒次数。 */
+  /** 落到 codemode 亏损区（单调用脚本）的次数、实际发出的提醒次数、被硬拦的次数。 */
   singleCallScripts: number;
   singleCallHints: number;
+  singleCallBlocks: number;
 }
 
 export function emptyToolGuardStats(): ToolGuardStats {
@@ -298,6 +307,7 @@ export function emptyToolGuardStats(): ToolGuardStats {
     turnBudgetHits: 0,
     singleCallScripts: 0,
     singleCallHints: 0,
+    singleCallBlocks: 0,
   };
 }
 
@@ -397,6 +407,8 @@ export function createDesktopToolGuardFactory(
     const stats = emptyToolGuardStats();
     /** 单调用脚本提醒每轮只发一次：重复提醒只是噪音（与并行提醒同一口径）。 */
     let singleCallHinted = false;
+    /** 本轮已放行的单调用脚本数；第二个起直接 block，逼模型合并。 */
+    let singleCallCount = 0;
     /** toolCallId → 待追加到该条结果尾部的提示（并行提醒 / 轮预算提醒）。 */
     const pendingAdvisory = new Map<string, string[]>();
 
@@ -417,6 +429,7 @@ export function createDesktopToolGuardFactory(
       turnTokenCap = tier === "complex" ? loopTierLimits("complex").tokenCap : 0;
       refreshBudget();
       singleCallHinted = false;
+      singleCallCount = 0;
       if (tier === "complex") {
         return {
           message: {
@@ -474,6 +487,24 @@ export function createDesktopToolGuardFactory(
         };
       }
 
+      if (event.toolName === CODEMODE_TOOL_NAME && !event.parentToolCallId) {
+        const code = String((event.input as Record<string, unknown>).code ?? "");
+        const serial = /^\s*\/\/\s*serial\b/m.test(code);
+        if (countScriptToolCalls(code) <= 1 && !serial) {
+          stats.singleCallScripts += 1;
+          if (singleCallCount >= 1) {
+            stats.singleCallBlocks += 1;
+            return { block: true, reason: CODEMODE_SINGLE_CALL_BLOCK_HINT };
+          }
+          singleCallCount += 1;
+          if (!singleCallHinted) {
+            singleCallHinted = true;
+            stats.singleCallHints += 1;
+            appendAdvisory(event.toolCallId, CODEMODE_SINGLE_CALL_HINT);
+          }
+        }
+      }
+
       const budgetHint = turnBudget.use(Boolean(event.parentToolCallId));
       if (budgetHint) {
         appendAdvisory(event.toolCallId, budgetHint);
@@ -486,18 +517,6 @@ export function createDesktopToolGuardFactory(
         loopActive = true;
         activeHardLimit = loopLimits.hardLimit;
         turnBudget = createTurnBudgetTracker(loopLimits.softLimit, loopLimits.hardLimit);
-      }
-
-      if (event.toolName === CODEMODE_TOOL_NAME) {
-        const code = String((event.input as Record<string, unknown>).code ?? "");
-        if (countScriptToolCalls(code) <= 1) {
-          stats.singleCallScripts += 1;
-          if (!singleCallHinted) {
-            singleCallHinted = true;
-            stats.singleCallHints += 1;
-            appendAdvisory(event.toolCallId, CODEMODE_SINGLE_CALL_HINT);
-          }
-        }
       }
 
       const advisory = tracker.begin(event.toolCallId, Boolean(event.parentToolCallId));

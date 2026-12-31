@@ -45,9 +45,20 @@ test("a single-call codemode script gets one batching reminder per user turn", (
   };
   assert.match(first.content.map((b) => b.text).join("\n"), /只调了 1 个工具/);
 
-  // 同一轮里第二个单调用脚本不再重复唠叨（正文原样，不加块）。
-  hooks.call({ toolName: "codemode", toolCallId: "s2", input: single });
-  assert.equal(hooks.result({ toolCallId: "s2", content: [], isError: false }), undefined);
+  // 同一轮里第二个单调用脚本直接拦下，逼模型合并成一个脚本。
+  const second = hooks.call({ toolName: "codemode", toolCallId: "s2", input: single }) as
+    | { block?: boolean; reason?: string }
+    | undefined;
+  assert.equal(second?.block, true);
+  assert.match(second?.reason ?? "", /并进一个 codemode 脚本/);
+
+  // 串行依赖用 // serial 放行。
+  const serial = hooks.call({
+    toolName: "codemode",
+    toolCallId: "s2b",
+    input: { code: "// serial\nconst r = await tools.bash({command: 'ls'}); console.log(r.output);" },
+  });
+  assert.equal(serial, undefined);
 
   // 新用户轮：重新提醒一次。
   hooks.start();
@@ -268,6 +279,7 @@ test("stats start empty and the advisory text names the actual numbers", () => {
     turnBudgetHits: 0,
     singleCallScripts: 0,
     singleCallHints: 0,
+    singleCallBlocks: 0,
   });
   assert.match(parallelAdvisory(25, 8), /并行 25 个调用（建议 ≤8）/);
   assert.match(parallelAdvisory(25, 8), /codemode/);
